@@ -1,0 +1,102 @@
+//! If a change makes the way of a change to live longer than the limit of the project.
+
+use crate::deploy_change::pipelines;
+use crate::deploy_start::way::{self, Way};
+use crate::deploy_start::{Found, Project, TOO_LONG, line_of};
+use crate::git::{self, Change};
+use crate::jobs;
+use crate::project;
+use crate::work::CheckError;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+#[derive(Default)]
+pub(crate) struct Weighed {
+    pub(crate) new: Vec<Found>,
+    pub(crate) old: usize,
+}
+
+fn ways(paths: &[String], read: &way::Read<'_>) -> (Vec<Way>, BTreeMap<String, String>) {
+    let texts: BTreeMap<String, String> = paths
+        .iter()
+        .filter_map(|path| Some((path.clone(), read(path)?)))
+        .collect();
+    let base = read(project::FILE).and_then(|text| project::named_base(&text));
+    let project = Project {
+        texts: &texts,
+        base_branch: base.as_deref(),
+    };
+    (way::ways(&project, read), texts)
+}
+
+pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weighed, CheckError> {
+    let seen = RefCell::new(BTreeSet::new());
+    let now = |path: &str| {
+        seen.borrow_mut().insert(path.to_owned());
+        git::project_text(root, path)
+    };
+    let mut paths = pipelines(root);
+    let (all, texts) = ways(&paths, &now);
+    let wished = now(project::FILE).and_then(|text| project::way_minutes(&text));
+    let limit = |way: &Way| match wished {
+        Some(minutes) => minutes,
+        None if way.file == jobs::WORKFLOW => way::OWN_WAY,
+        None => way::LIMIT,
+    };
+    let long: Vec<Way> = all
+        .into_iter()
+        .filter(|way| way.minutes > limit(way))
+        .collect();
+    if long.is_empty() {
+        return Ok(Weighed::default());
+    }
+    let changed: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    if !changed.iter().any(|path| seen.borrow().contains(*path)) {
+        return Ok(Weighed {
+            new: Vec::new(),
+            old: long.len(),
+        });
+    }
+    let gone = changed.iter().map(|path| (*path).to_owned());
+    paths.extend(gone.filter(|path| path.starts_with(".github/workflows/")));
+    let fault = RefCell::new(None);
+    let before = |path: &str| {
+        if !changed.contains(path) {
+            return git::project_text(root, path);
+        }
+        match git::file_at(root, base, path) {
+            Ok(text) => text.and_then(|text| String::from_utf8(text).ok()),
+            Err(why) => {
+                fault.borrow_mut().get_or_insert(why);
+                None
+            }
+        }
+    };
+    let (was, _) = ways(&paths, &before);
+    if let Some(why) = fault.into_inner() {
+        return Err(why.into());
+    }
+    let mut weighed = Weighed::default();
+    for way in long {
+        let is_old = was.iter().any(|old| {
+            let is_same = old.file == way.file || !texts.contains_key(&old.file);
+            is_same && old.start == way.start && old.minutes >= way.minutes
+        });
+        if is_old {
+            weighed.old += 1;
+            continue;
+        }
+        let (file, text) = texts
+            .get_key_value(&way.slowest.file)
+            .map_or((way.file.as_str(), ""), |(file, text)| (file, text));
+        weighed.new.push(Found {
+            file: file.to_owned(),
+            line: line_of(text, &way.slowest.job, file),
+            by: way.told(limit(&way)),
+            job: way.slowest.job.clone(),
+            rule: TOO_LONG,
+        });
+    }
+    Ok(weighed)
+}

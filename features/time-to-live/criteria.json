@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "outcome": "Nobody can make the way of a change to live slow without a person who agrees. A new check of six hours is refused with its hours and the name of the slowest job.",
+  "scope": "The rule `way-too-long` adds up the `timeout-minutes` of the jobs in GitHub's workflows that a request and then a push wait for, also in called workflows and in runs that a script asks for although a person starts them. What was there before is counted and stops nothing. `way_minutes` in hard-eng.json sets another limit, and only a person merges a change of it. Not judged: the pipeline of GitLab, the time that a run waits for a machine, and the real time of past runs.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "long-gate",
+      "text": "A new job of six hours is refused with its hours, and a job of 20 minutes beside the others passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_new_gate_of_six_hours_is_refused_with_its_hours"
+      }
+    },
+    {
+      "id": "in-a-row",
+      "text": "Jobs that wait for each other count together, also the parts of a matrix that run one after another, and jobs side by side do not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "jobs_in_a_row_count_together_and_jobs_side_by_side_do_not"
+      }
+    },
+    {
+      "id": "by-hand",
+      "text": "Runs that a person starts count when a script of a check waits for them, one time for each round that the script names.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "rounds_that_a_person_starts_count_when_a_check_of_the_request_waits_for_them"
+      }
+    },
+    {
+      "id": "through-names",
+      "text": "Such a wait is found behind a script name in package.json and in a shell file too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_wait_that_comes_in_through_a_named_script_or_a_shell_file_is_found"
+      }
+    },
+    {
+      "id": "beside-the-work",
+      "text": "A run by the clock and rounds that nothing waits for are no part of the way.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "rounds_that_nothing_waits_for_and_a_run_by_the_clock_are_nobodys_wait"
+      }
+    },
+    {
+      "id": "own-limit",
+      "text": "A project can give itself more time or less with `way_minutes`.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_person_can_give_a_project_more_time_or_less"
+      }
+    },
+    {
+      "id": "person-decides",
+      "text": "A changed `way_minutes` is left to a person.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "more_time_for_the_way_to_live_is_left_to_a_person"
+      }
+    }
+  ]
+}
