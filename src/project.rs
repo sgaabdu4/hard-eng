@@ -44,6 +44,9 @@ pub struct Project {
     /// What the settings and the code of a backend function do not tell.
     #[serde(default)]
     pub functions: Vec<BackendFunction>,
+    /// The longest way of a change through the checks of a request, or through a push, in minutes. Only a person changes it.
+    #[serde(default)]
+    pub way_minutes: Option<u64>,
     pub deploy_units: Vec<DeployUnit>,
 }
 
@@ -320,6 +323,10 @@ fn text(root: &Path) -> Result<String, ProjectError> {
 /// The base branch that this text of the project file names, when the file is valid.
 pub(crate) fn named_base(text: &str) -> Option<String> {
     Project::partial(text).ok()?.base_branch
+}
+
+pub(crate) fn way_minutes(text: &str) -> Option<u64> {
+    Project::partial(text).ok()?.way_minutes
 }
 
 fn is_outside(path: &str) -> bool {
