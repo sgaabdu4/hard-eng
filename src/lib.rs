@@ -130,6 +130,7 @@ mod model_values;
 mod named_commits;
 mod named_files;
 mod named_value;
+mod noticed;
 mod of_tree;
 mod old;
 mod old_format;
