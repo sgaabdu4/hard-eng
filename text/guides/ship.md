@@ -3,7 +3,7 @@
 The task ends at the delivery that the person named, not at the merge. Say the exact word: opened, merged, deployed, submitted, live.
 
 1. Commit. Each commit holds one change, and its message says why.
-2. `check` passes, then `hard-eng review --base <commit>` and, for changed screens, `hard-eng look`. A small change (guide `plan`) needs no review. A separate session that did not write the code answers each brief; store it with `--reply <file>`.
+2. `check` passes, then `hard-eng review --base <commit>` and, for changed screens, `hard-eng look`. A separate session that did not write the code answers each brief; store it with `--reply <file>`.
 3. Repair all must-fix points in one go, each at its cause and in every place. Then test and review again. When the same file fails twice, change the approach. Decline a wrong point: `hard-eng review --base <commit> --decline <point> --reason <text>`; a reader judges the reason.
 4. Push, and open one pull request; `hard-eng request write --base <branch>` drafts its body.
 5. Wait without a loop: a monitor of the host, or one background command that ends when the checks end.

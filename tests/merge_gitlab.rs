@@ -1,6 +1,7 @@
 mod command;
 mod fake_gitlab;
 mod fake_host;
+mod reviewed;
 mod scratch;
 
 use command::program;
@@ -9,6 +10,7 @@ use fake_gitlab::{
     request, route,
 };
 use fake_host::{Fake, Reply, Seen, serve};
+use reviewed::reviewed;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -65,7 +67,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     Ok(text(&out.stdout).trim().to_owned())
 }
 
-/// A judged merge request whose change is small, so that it needs no review.
+/// A judged merge request with a stored review.
 fn case(name: &str) -> Result<Case, Box<dyn Error>> {
     let root = scratch::scratch(name)?;
     for (path, body) in FILES {
@@ -94,6 +96,7 @@ fn case(name: &str) -> Result<Case, Box<dyn Error>> {
         .filter_map(|item| item["job"].as_str().map(str::to_owned))
         .collect();
     assert!(jobs.len() >= 4, "{jobs:?}");
+    reviewed(program()?, &root, &base, &head, "[]")?;
     git(&root, &["checkout", "-q", "--detach", &base])?;
     Ok(Case {
         root,

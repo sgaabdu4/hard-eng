@@ -160,6 +160,8 @@ mod merge_gitlab;
 mod mockup;
 #[path = "../model_calls.rs"]
 mod model_calls;
+#[path = "../noticed.rs"]
+mod noticed;
 #[path = "../old_version.rs"]
 mod old_version;
 #[path = "../one_package.rs"]

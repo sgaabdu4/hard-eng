@@ -1895,6 +1895,7 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
     assert!(!project.started()?, "the same commit was taken again");
 
     project.commit(&[("a.html", &row("Save"))])?;
+    project.command(&["review", "--base", &base])?;
     let second = project.look(&base, &[])?;
     second.says(
         0,
@@ -1942,6 +1943,7 @@ fn a_wrong_point_is_declined_and_after_three_looks_the_person_is_asked() -> Test
             "a.html",
             &page("", &format!("<p>{shows}</p><p>Save {turn}</p>")),
         )])?;
+        project.command(&["review", "--base", &base])?;
         let brief = project.look(&base, &[])?;
         let rest = if turn == 1 {
             CROWDED.to_owned()
