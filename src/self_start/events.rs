@@ -99,6 +99,18 @@ pub(super) fn parse(event: &str) -> Parsed {
     }
 }
 
+/// The kind and the ids of a table or a bucket, written like the start of an event.
+pub(super) fn place(name: &str) -> Option<(Kind, Ids)> {
+    match parse(name) {
+        Parsed::Fired(event) if event.action.is_none() => {
+            let (row, holder) = event.ids.split_last()?;
+            let is_whole = row.is_none() && holder.iter().all(Option::is_some);
+            is_whole.then_some((event.kind, event.ids))
+        }
+        _ => None,
+    }
+}
+
 impl Event {
     /// `ids` is `None` for a call that does not show its target.
     pub(super) fn fit(&self, kind: Kind, action: Action, ids: Option<&Ids>) -> Fit {
