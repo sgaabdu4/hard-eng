@@ -18,6 +18,14 @@ const RULES: &[(&str, &str)] = &[
         "the errors of this environment reach nobody, or stand under another name. The note of this job names the setting",
     ),
     (
+        "events-not-named",
+        "the code reads its event, and the project names none. Name them in appwrite.config.json or `functions` of hard-eng.json: `hard-eng read settings`",
+    ),
+    (
+        "functions-in-a-circle",
+        "this write starts another function, which leads back to this one without end. Let one of them write to a source that none of them watches",
+    ),
+    (
         "query-too-long",
         "the service refuses so long a query. Ask in parts, each with fewer values",
     ),
