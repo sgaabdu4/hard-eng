@@ -36,6 +36,23 @@ fn plan_name(path: &str) -> Option<&str> {
     (folder == "features" || folder.ends_with("/features")).then_some(name)
 }
 
+/// Whether a pattern as it stands takes no file with this ending: its own end is one plain ending or a list of them, such as `*.{ts,tsx}`.
+pub(crate) fn is_foreign(pattern: &str, wanted: &str) -> bool {
+    let end = pattern.rsplit('/').next().unwrap_or(pattern);
+    let Some((stem, ending)) = end.rsplit_once('.') else {
+        return false;
+    };
+    let list = ending
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'));
+    let mut words = list.unwrap_or(ending).split(',');
+    let is_plain = |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric());
+    !pattern.contains(['$', '\\', '!', '('])
+        && !stem.contains(['{', '}', ','])
+        && (list.is_some() || !ending.contains(','))
+        && words.all(|word| is_plain(word) && word != wanted)
+}
+
 /// Whether a text can lead to a plan: by a walk of any folder, by its folder or by its name without an ending.
 fn leads_to_plan(text: &str, name: &str) -> bool {
     let mut walks = WALKS.iter().chain(&[".sync(", ".scan"]);
