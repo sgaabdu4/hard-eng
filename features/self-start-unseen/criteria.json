@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A backend function that starts itself again and again is stopped also when its events, its table or the other half of the circle are not plain in the code.",
+  "scope": "Appwrite functions in JavaScript, TypeScript, Python and Dart. No live server is asked. A web request whose address comes from code that is not followed is named and not judged. Code that the change does not touch counts as old.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "web-request", "text": "A write by a plain web request to the own source is a finding.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "a_write_by_a_plain_web_request_counts" } },
+    { "id": "circle", "text": "Functions that start each other are a finding.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "functions_that_start_each_other_are_found" } },
+    { "id": "events-named", "text": "A function that reads its event needs its events in the project.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "a_function_that_reads_its_event_needs_its_events_in_the_project" } },
+    { "id": "events-elsewhere", "text": "A project can name events that its settings files do not hold, and they are judged alike.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "events_in_the_project_file_are_judged_like_those_of_the_settings" } },
+    { "id": "target-shown", "text": "A write whose table the code does not show is named and stops nothing, and the line says how to have it judged.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "a_target_that_the_code_does_not_tell_is_named_and_stops_nothing" } },
+    { "id": "tables-elsewhere", "text": "A project can name tables whose ids come from outside the code, and they are judged alike.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "a_project_names_the_tables_that_its_code_gets_from_outside" } },
+    { "id": "no-false-circle", "text": "Functions of two servers make no circle.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "functions_of_two_servers_make_no_circle" } },
+    { "id": "no-false-stop", "text": "A call of another service, a log line and a key of a store are no finding.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "a_call_that_is_no_write_of_a_row_is_no_finding" } },
+    { "id": "old-stays-old", "text": "An old write stays old when its folder moves.",
+      "proof": { "kind": "test", "file": "tests/self_start.rs", "test": "an_old_write_stays_old_when_its_folder_moves_or_the_project_file_repeats_its_event" } }
+  ]
+}
