@@ -11,7 +11,7 @@ use ws::{Repo, git, text};
 type Fine = Result<(), Box<dyn Error>>;
 
 const WORKFLOW: &str = ".github/workflows/deploy.yml";
-const RELEASE: &str = "on:\n  push:\n    branches: [main]\nconcurrency: deploy\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: ./deploy.sh\n";
+const RELEASE: &str = "on:\n  push:\n    branches: [main]\nconcurrency: deploy\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: production\n    timeout-minutes: 5\n    steps:\n      - run: ./deploy.sh\n";
 const BY_REQUEST: &str = ".github/workflows/deploy.yml:7 production-deploy-by-request: a pull request deploys to production before its merge. Let the job run only on a push to the release branch (own-rules)";
 const ON_REQUEST: &str =
     "own-rules: .github/workflows/deploy.yml: job `ship` goes to production on a pull request";
@@ -203,7 +203,7 @@ fn a_deploy_after_the_close_of_a_request_that_each_open_one_starts_now_is_new() 
     let mut repo = ready("deploy-closed")?;
     let text = |types: &str| {
         format!(
-            "on:\n  pull_request:\n    types: [{types}]\nconcurrency: ship\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: ./deploy.sh\n"
+            "on:\n  pull_request:\n    types: [{types}]\nconcurrency: ship\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: production\n    timeout-minutes: 5\n    steps:\n      - run: ./deploy.sh\n"
         )
     };
     let path = ".github/workflows/ship.yml";
