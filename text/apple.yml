@@ -17,14 +17,14 @@
       - name: See if the change reaches iPhone or Mac code
         id: plan
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || needs.stage.outputs.base || github.event.before }}
           IS_PRIVATE: ${{ github.event.repository.private }}
           MAC: ${{ vars.CI_MACOS_RUNS_ON }}
         run: .he/hard-eng apple plan --base "$BASE_SHA"
 
   apple:
     name: apple
-    needs: apple-plan
+    needs: [stage, apple-plan]
     if: ${{ !cancelled() && needs.apple-plan.result == 'success' && needs.apple-plan.outputs.mac == 'true' }}
     runs-on: ${{ github.event.repository.private && vars.CI_MACOS_RUNS_ON && fromJSON(vars.CI_MACOS_RUNS_ON) || 'macos-latest' }}
     timeout-minutes: 60
@@ -36,7 +36,8 @@
           persist-credentials: false
       - name: Install the pinned Bun
         run: .he/hard-eng tools install bun
-@MAC_PACKAGES@      - name: Check format, copies, pods, build and tests
+      # @MAC_PACKAGES@
+      - name: Check format, copies, pods, build and tests
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || needs.stage.outputs.base || github.event.before }}
         run: .he/hard-eng apple --base "$BASE_SHA"

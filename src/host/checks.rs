@@ -42,6 +42,27 @@ impl Host {
         listed(&path, Some(runs.total_count), runs.workflow_runs, next)
     }
 
+    /// The commits of the newest pushes to a branch that the workflow ran for, or found green, the newest first.
+    pub(crate) fn pushes(
+        &self,
+        repo: &str,
+        branch: &str,
+        workflow: &str,
+        is_green: bool,
+    ) -> Result<Vec<String>, HostError> {
+        let branch = super::url_path(branch);
+        // A list of all workflows would hold fewer pushes.
+        let file = workflow.rsplit('/').next().unwrap_or(workflow);
+        let status = if is_green { "&status=success" } else { "" };
+        let path = format!(
+            "/repos/{repo}/actions/workflows/{file}/runs?branch={branch}&event=push{status}&per_page={PAGE}"
+        );
+        let (runs, _): (Runs, Next) = self.page(&path)?;
+        let own = runs.workflow_runs.into_iter();
+        let own = own.filter(|run| run.path == workflow && run.event == "push");
+        Ok(own.map(|run| run.head_sha).collect())
+    }
+
     /// What each app of the host reported for a commit.
     pub fn suites(&self, repo: &str, commit: &str) -> Result<Vec<Suite>, HostError> {
         let path = format!("/repos/{repo}/commits/{commit}/check-suites?per_page={PAGE}");

@@ -770,6 +770,8 @@ struct World {
     artifacts: Option<Value>,
     blob: Option<Vec<u8>>,
     verify: Option<Vec<u8>>,
+    /// The commit of the last green push.
+    green: Option<String>,
     pause: Duration,
     limits: Limits,
     next: Vec<(&'static str, &'static str)>,
@@ -783,6 +785,8 @@ fn pull(number: u64, head: &str, merged: bool, base_ref: &str, base: &str) -> Va
         "base": {"ref": base_ref, "sha": base, "repo": {"id": 1}}
     })
 }
+
+const UNKNOWN: &str = "stage: the last green push is not known, so this run stays red and the next push is judged from it. Next step: run it again";
 
 fn whole_world(repo: &Repo) -> Result<World, Box<dyn Error>> {
     Ok(World {
@@ -813,6 +817,7 @@ fn whole_world(repo: &Repo) -> Result<World, Box<dyn Error>> {
         jobs: Some(json!({"total_count": 0, "jobs": []})),
         blob: Some(archive(repo)?),
         verify: None,
+        green: Some(repo.before.clone()),
         pause: Duration::ZERO,
         limits: hard_eng::stage_run::limits(),
         next: Vec::new(),
@@ -837,6 +842,20 @@ fn serve_world(world: World) -> std::io::Result<fake_host::Fake> {
             listed("pulls", &world.pulls)
         } else if path.starts_with("/repos/owner/name/compare/") {
             found(&world.compare)
+        } else if path == "/repos/owner/name/actions/workflows/ci.yml/runs" {
+            let mut runs = world.runs.clone().unwrap_or_default();
+            let run = &mut runs["workflow_runs"][0];
+            run["event"] = json!("push");
+            run["head_sha"] = json!(world.green);
+            if world.green.is_none() {
+                // The push before this one is the only one, and it is red.
+                let before = world.compare.as_ref();
+                run["head_sha"] = json!(before.map(|it| &it["base_commit"]["sha"]));
+                if seen.target.contains("status=success") {
+                    runs["workflow_runs"] = json!([]);
+                }
+            }
+            Reply::json(&runs)
         } else if path == "/repos/owner/name/actions/runs" {
             listed("runs", &world.runs)
         } else if path.starts_with("/repos/owner/name/actions/runs/200/attempts/")
@@ -1518,7 +1537,7 @@ fn the_kept_line_counts_each_reply_that_could_not_be_kept() -> Result<(), Box<dy
         lines.iter().rev().take(2).collect::<Vec<_>>(),
         vec![
             "parts: check run, verify run",
-            "kept: 1 replies, 1 not kept"
+            "kept: 2 replies, 2 not kept"
         ],
         "{lines:#?}"
     );
@@ -1681,6 +1700,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
             {"id": 12, "name": "records-verify-1", "expired": false, "workflow_run": owner}
         ]})),
         blob: Some(writer.finish()?.into_inner()),
+        green: Some(repo.before.clone()),
         verify: None,
         pause: Duration::ZERO,
         limits: hard_eng::stage_run::limits(),
@@ -2495,6 +2515,7 @@ fn request_run(way: Way, name: &str) -> Result<Request, Box<dyn Error>> {
             .arg(&records)
             .env("CI", "true")
             .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_EVENT_NAME", "pull_request")
             .env(
                 "GITHUB_WORKFLOW_REF",
                 format!("{REPO}/.github/workflows/ci.yml@refs/heads/{BRANCH}"),
@@ -2771,9 +2792,10 @@ fn a_keep_folder_that_is_not_empty_is_refused_before_the_host_connection()
     let refused = (
         vec![
             "stage: refused, the keep folder is not empty".to_owned(),
+            UNKNOWN.to_owned(),
             "parts: check run, verify run".to_owned(),
         ],
-        0,
+        1,
     );
     assert_eq!(
         run(&words, &get, &read, &any_output, &connect, no_owner()),
@@ -2794,9 +2816,10 @@ fn a_keep_folder_that_is_not_empty_is_refused_before_the_host_connection()
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
+                UNKNOWN.to_owned(),
                 "parts: check run, verify run".to_owned()
             ],
-            0
+            1
         )
     );
     assert_eq!(calls.get(), 1);
@@ -2897,9 +2920,10 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
+                UNKNOWN.to_owned(),
                 "parts: check run, verify run".to_owned()
             ],
-            0
+            1
         )
     );
     assert_eq!(calls.get(), 1);
@@ -2911,9 +2935,10 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
         (
             vec![
                 "stage: refused, the project is not in a repository".to_owned(),
+                UNKNOWN.to_owned(),
                 "parts: check run, verify run".to_owned()
             ],
-            0
+            1
         )
     );
     assert_eq!(calls.get(), 1);
@@ -5477,7 +5502,7 @@ fn a_push_through_the_binary_keeps_one_row_for_each_call_and_stops_at_the_byte_c
         format!("gap {head} switch-offs-added jobs.jobs[].name"),
         format!("gap {head} secrets jobs.jobs[].name"),
         format!("proof: check is not covered, {PROOF}"),
-        "kept: 7 replies, 0 not kept".to_owned(),
+        "kept: 8 replies, 0 not kept".to_owned(),
         "parts: check run, verify run".to_owned(),
     ];
     assert_eq!(out, format!("{}\n", want.join("\n")));
@@ -5485,18 +5510,19 @@ fn a_push_through_the_binary_keeps_one_row_for_each_call_and_stops_at_the_byte_c
     assert_eq!(
         std::fs::read_to_string(dir.join("keep/index.tsv"))?,
         [
-            format!("0001\t/repos/owner/name/commits/{pushed}/pulls?per_page=100\t200\tnext no\t0001.body"),
-            format!("0002\t/repos/owner/name/compare/{before}...{head}?per_page=1\t200\tnext no\t0002.body"),
-            format!("0003\t/repos/owner/name/actions/runs?head_sha={head}&event=pull_request&per_page=100\t200\tnext no\t0003.body"),
-            "0004\t/repos/owner/name/actions/runs/200/attempts/1/jobs?per_page=100\t200\tnext no\t0004.body".to_owned(),
-            "0005\t/repos/owner/name/actions/runs/200/artifacts?per_page=100\t200\tnext no\t0005.body".to_owned(),
-            format!("0006\t{zip}\t302\tnext no\t-"),
-            format!("0007\tsigned:{zip}\t200\t-\t0007.body"),
+            format!("0001\t/repos/owner/name/actions/workflows/ci.yml/runs?branch={BRANCH}&event=push&status=success&per_page=100\t200\tnext no\t0001.body"),
+            format!("0002\t/repos/owner/name/commits/{pushed}/pulls?per_page=100\t200\tnext no\t0002.body"),
+            format!("0003\t/repos/owner/name/compare/{before}...{head}?per_page=1\t200\tnext no\t0003.body"),
+            format!("0004\t/repos/owner/name/actions/runs?head_sha={head}&event=pull_request&per_page=100\t200\tnext no\t0004.body"),
+            "0005\t/repos/owner/name/actions/runs/200/attempts/1/jobs?per_page=100\t200\tnext no\t0005.body".to_owned(),
+            "0006\t/repos/owner/name/actions/runs/200/artifacts?per_page=100\t200\tnext no\t0006.body".to_owned(),
+            format!("0007\t{zip}\t302\tnext no\t-"),
+            format!("0008\tsigned:{zip}\t200\t-\t0008.body"),
             String::new(),
         ]
         .join("\n")
     );
-    assert_eq!(std::fs::read(dir.join("keep/0007.body"))?, archive(&repo)?);
+    assert_eq!(std::fs::read(dir.join("keep/0008.body"))?, archive(&repo)?);
     for entry in std::fs::read_dir(dir.join("keep"))? {
         let bytes = std::fs::read(entry?.path())?;
         let holds = |part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
@@ -5520,13 +5546,15 @@ fn a_push_through_the_binary_keeps_one_row_for_each_call_and_stops_at_the_byte_c
         "key switch-offs-added: no record, the job of a request run is not read".to_owned(),
         "key secrets: no record, the job of a request run is not read".to_owned(),
         "stage: refused, byte-limit".to_owned(),
-        "kept: 1 replies, 0 not kept".to_owned(),
+        "kept: 2 replies, 0 not kept".to_owned(),
         "parts: check run, verify run".to_owned(),
     ];
     assert_eq!(out, format!("{}\n", want.join("\n")));
     assert_eq!(
         std::fs::read_to_string(dir.join("keep-large/index.tsv"))?,
-        format!("0001\t/repos/owner/name/commits/{pushed}/pulls?per_page=100\tover-cap\t-\t-\n")
+        format!(
+            "0001\t/repos/owner/name/actions/workflows/ci.yml/runs?branch={BRANCH}&event=push&status=success&per_page=100\t200\tnext no\t0001.body\n0002\t/repos/owner/name/commits/{pushed}/pulls?per_page=100\tover-cap\t-\t-\n"
+        )
     );
     Ok(())
 }
@@ -5724,6 +5752,29 @@ fn a_release_merge_is_covered_by_its_request_when_the_last_release_brought_no_ch
         world,
     } = request_run(Way::Release, name)?;
     let dir = scratch::scratch("stage-run-release-files")?;
+    // A test that was red before the request, and that the request does not reach, is in no record of it.
+    let older = git(&repo.root, &["rev-parse", &format!("{}~1", repo.before)])?;
+    for (green, keep) in [(Some(older), "keep-red"), (None, "keep-none")] {
+        let world = World {
+            green: green.clone(),
+            ..world.clone()
+        };
+        let program = command::program()?;
+        let (_, out, err) = stage_program(program, &repo, &project, world, &dir, keep)?;
+        assert!(
+            out.ends_with("parts: check run, verify run\n"),
+            "{green:?}: {out}\n{err}"
+        );
+        let told = std::fs::read_to_string(output_of(&dir, keep))?;
+        // With no green push the oldest one that is known starts the row.
+        let commit = green.unwrap_or(git(
+            &repo.root,
+            &["rev-parse", &format!("{}~1", repo.before)],
+        )?);
+        let base = Some(format!("base={commit}"));
+        let last = told.lines().find(|line| line.starts_with("base="));
+        assert_eq!(last, base.as_deref(), "{told}");
+    }
     let program = command::program()?;
     let (code, out, err) = stage_program(program, &repo, &project, world, &dir, "keep")?;
     assert_eq!(code, Some(0), "{err}");
@@ -5924,7 +5975,13 @@ fn the_step_output_says_run_for_both_parts_before_the_host_is_asked() -> Result<
         let get = |name: &str| vars.get(name).cloned();
         let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
         let (lines, code) = run(&words, &get, &read, &append, &connect, no_owner());
-        assert_eq!(code, 0, "{case}");
+        let is_unknown = lines.iter().any(|line| line == UNKNOWN);
+        assert_eq!(code, u8::from(is_unknown), "{case}");
+        assert_eq!(
+            is_unknown,
+            steps.contains(&"connect") && case != "not in Actions",
+            "{case}"
+        );
         assert_eq!(*seen.borrow(), steps, "{case}");
         assert_eq!(
             lines.iter().any(|line| line == unwritten),

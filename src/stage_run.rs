@@ -994,15 +994,20 @@ pub fn run(
     let output = output.as_deref();
     let actions = get("GITHUB_ACTIONS").as_deref() == Some("true");
     let open = actions && starts(output, append);
-    let (mut lines, parts) = match event(get, read, flags.base_branch, flags.base) {
+    let (mut lines, parts, from) = match event(get, read, flags.base_branch, flags.base) {
         Err(faults) => (
             faults
                 .iter()
                 .map(|fault| format!("stage: refused, {} is not valid", fault.word()))
                 .collect(),
             Parts::default(),
+            From::Green,
         ),
-        Ok(Event::Other(word)) => (vec![format!("stage: none, {word}")], Parts::default()),
+        Ok(Event::Other(word)) => (
+            vec![format!("stage: none, {word}")],
+            Parts::default(),
+            From::Green,
+        ),
         Ok(Event::Push(push)) => pushed(&push, &flags, get, connect, owners),
     };
     // The jobs of GitLab read the last line.
@@ -1011,11 +1016,21 @@ pub fn run(
     } else {
         written(parts, output.filter(|_| open), append)
     };
-    if actions && (!open || shown != parts) {
+    let is_told = match &from {
+        From::Older(Some(base)) => {
+            output.is_some_and(|path| open && append(path, &format!("base={base}\n")))
+        }
+        From::Green | From::Older(None) | From::Unread => true,
+    };
+    if actions && (!open || shown != parts || !is_told) {
         lines.push("stage: the step output is not written".to_owned());
     }
+    let is_unknown = matches!(from, From::Unread);
+    if actions && is_unknown {
+        lines.push("stage: the last green push is not known, so this run stays red and the next push is judged from it. Next step: run it again".to_owned());
+    }
     lines.push(format!("parts: {shown}"));
-    (lines, 0)
+    (lines, u8::from(actions && (is_unknown || !is_told)))
 }
 
 fn empty_or_missing(dir: &Path) -> bool {
@@ -1025,19 +1040,67 @@ fn empty_or_missing(dir: &Path) -> bool {
     }
 }
 
+/// The commit that a push is judged from.
+enum From {
+    /// The commit before the push, which is green.
+    Green,
+    /// An older one, or the one before when no push is known.
+    Older(Option<String>),
+    /// The host did not say it. The run must not end green then, or what a red push left would be forgotten.
+    Unread,
+}
+
+/// A red push can leave something that no later request reaches, so all that came after the last green one is judged
+/// again, until a push is green.
+fn judged_from(push: &Push, top: &Path, host: &Host, lines: &mut Vec<String>) -> From {
+    let Some(before) = push.before.as_deref() else {
+        return From::Older(None);
+    };
+    let (repo, branch) = (&push.repo, &push.base_branch);
+    let is_below = |commit: &str| {
+        is_object_id(commit)
+            && git::merge_base(top, commit, before).is_ok_and(|base| base == commit)
+    };
+    let read = || {
+        let green = host.pushes(repo, branch, push.workflow, true)?;
+        if let Some(last) = green.into_iter().find(|commit| is_below(commit)) {
+            return Ok(Some(last));
+        }
+        let mut all = host.pushes(repo, branch, push.workflow, false)?;
+        all.retain(|commit| is_below(commit));
+        let first = all.pop();
+        Ok(first.and_then(|first| git::resolve(top, &format!("{first}~1")).ok()))
+    };
+    match read() {
+        Ok(Some(last)) if last == before => From::Green,
+        Ok(last) => {
+            lines.push(format!(
+                "the push before this one is not green, so all is judged from {}",
+                last.as_deref().unwrap_or(before)
+            ));
+            From::Older(last)
+        }
+        Err(error) => {
+            lines.push(unread("green pushes", &error));
+            From::Unread
+        }
+    }
+}
+
 fn pushed(
     push: &Push,
     flags: &Flags,
     get: &dyn Fn(&str) -> Option<String>,
     connect: &dyn Fn() -> Result<Host, String>,
     owners: Owners,
-) -> (Vec<String>, Parts) {
+) -> (Vec<String>, Parts, From) {
     let none = Parts::default();
     let project = Path::new(flags.root);
     let Ok(top) = git::repository(project) else {
         return (
             vec!["stage: refused, the project is not in a repository".to_owned()],
             none,
+            From::Unread,
         );
     };
     if let Some(dir) = flags.keep
@@ -1046,9 +1109,16 @@ fn pushed(
         return (
             vec!["stage: refused, the keep folder is not empty".to_owned()],
             none,
+            From::Unread,
         );
     }
-    let no_host = || (vec!["stage: refused, no host connection".to_owned()], none);
+    let no_host = || {
+        (
+            vec!["stage: refused, no host connection".to_owned()],
+            none,
+            From::Unread,
+        )
+    };
     let real = project.canonicalize();
     let listed = push.before.as_deref().and_then(|before| {
         let found = jobs::at(project, before).ok()?;
@@ -1065,7 +1135,10 @@ fn pushed(
         let host = address
             .zip(token)
             .and_then(|(address, token)| GitlabJobs::new(&address, token, &top, &push.after).ok());
-        return host.map_or_else(no_host, |host| report(push, &place, &host, listed, owners));
+        return host.map_or_else(no_host, |host| {
+            let (lines, parts) = report(push, &place, &host, listed, owners);
+            (lines, parts, From::Green)
+        });
     }
     let Ok(host) = connect() else {
         return no_host();
@@ -1075,11 +1148,18 @@ fn pushed(
         Some(dir) => host.keeping(PathBuf::from(dir)),
         None => host,
     };
-    let (mut lines, parts) = report(push, &place, &host, listed, owners);
+    let mut told = Vec::new();
+    // The first question, so that no limit of the calls stops it.
+    let from = judged_from(push, &top, &host, &mut told);
+    let (mut lines, mut parts) = report(push, &place, &host, listed, owners);
+    lines.extend(told);
+    if !matches!(from, From::Green) {
+        parts = Parts::default();
+    }
     if let Some((kept, faults)) = host.kept() {
         lines.push(format!("kept: {kept} replies, {faults} not kept"));
     }
-    (lines, parts)
+    (lines, parts, from)
 }
 
 pub fn command(

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "outcome": "After a small change GitHub starts only the JavaScript tests that the change can reach, as a computer already does.",
+  "scope": "JavaScript and TypeScript tests in `verify`. Each changed line still needs a test that runs it, and a removed test is still named. The least part of a package that its tests run (cover-floor) is judged only in a run of all its tests: after a change of a package file, a lock file, a setting, any file that is no code, or a deleted file. A test that can read a changed file by a name that it puts together runs too. Open: a change of documents alone is chosen as before, so a test that reads one by a name that it puts together does not run; a text outside of each package that a test reads through a link, a list of a folder or the state of Git starts no test, as before; and an edit that makes an existing test run fewer lines shows in the next such run.",
+  "undo": "Revert the commit. No stored result has a new form.",
+  "criteria": [
+    {
+      "id": "affected-only",
+      "text": "A run on GitHub starts the tests that the change reaches, and all of them when that cannot be known.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/verify.rs",
+        "test": "a_run_on_github_starts_only_the_tests_that_the_change_reaches"
+      }
+    },
+    {
+      "id": "floor-in-full-runs",
+      "text": "The floor is judged when all tests run, and says nothing in a run of a part.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/test_rules.rs",
+        "test": "a_package_that_is_only_picked_is_not_judged_and_a_changed_one_is"
+      }
+    },
+    {
+      "id": "hidden-ways",
+      "text": "A test that reads a changed file by a way that no import and no name shows runs on GitHub too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/verify.rs",
+        "test": "a_test_with_a_hidden_way_to_a_file_runs_on_github"
+      }
+    },
+    {
+      "id": "red-before",
+      "text": "After a merge the tests of the request count for the push only when the push before it was green. Else all that came after the last green push is judged again, so a test that was red before is not forgotten.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_run.rs",
+        "test": "a_release_merge_is_covered_by_its_request_when_the_last_release_brought_no_change_of_its_own"
+      }
+    }
+  ]
+}

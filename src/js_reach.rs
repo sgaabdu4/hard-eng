@@ -1,10 +1,14 @@
 //! The JavaScript tests that a change can reach, by import and by name.
 
+#[path = "free_reads.rs"]
+mod free_reads;
+
 use crate::covered::project_path;
 use crate::graph::{self, Edges};
 use crate::small_change::is_text_for_people;
 use crate::verify::is_test_file;
 use crate::{bunfig, documents, git, languages, tsc, work};
+use free_reads::Reads;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -131,45 +135,85 @@ pub(crate) fn only_documents(loaded: &work::Loaded) -> bool {
 
 /// The tests of `tests` that the change can reach, or why all of them must run.
 pub(crate) fn reached(loaded: &work::Loaded, tests: &Paths) -> Result<Paths, String> {
-    let mut changed = Paths::new();
-    for change in &loaded.changes {
-        let is_known = tsc::is_source(&change.path)
-            || is_text_for_people(&change.path)
-            || documents::is_plan(&loaded.root, &change.path);
-        if change.deleted {
-            return Err(format!("{} is gone", change.path));
-        }
-        if !is_known || !git::is_project_file(&loaded.root, &change.path) {
-            return Err(format!("any test can depend on {}", change.path));
-        }
-        changed.insert(change.path.clone());
-    }
-    if loaded.own_names.is_none() {
-        return Err("a package from outside can load one of the project".to_owned());
-    }
-    Project::read(loaded).reached(tests, &changed)
+    let changed = all_known(loaded)?;
+    Project::read(loaded)?.reached(tests, &changed)
 }
+
+/// The same for a run that nobody repeats, so a test that can read a changed file by a name that it puts together runs too.
+pub(crate) fn surely_reached(loaded: &work::Loaded, tests: &Paths) -> Result<Paths, String> {
+    let changed = all_known(loaded)?;
+    if changed.len() > FOLLOWED {
+        return Err(format!("{} files changed", changed.len()));
+    }
+    let project = Project::read(loaded)?;
+    let mut found = project.reached(tests, &changed)?;
+    let each: Vec<_> = std::thread::scope(|scope| {
+        let project = &project;
+        let started: Vec<_> = changed
+            .iter()
+            .map(|file| scope.spawn(move || (file, project.stale(tests, file))))
+            .collect();
+        started.into_iter().map(|one| one.join()).collect()
+    });
+    for one in each {
+        let Ok((file, reached)) = one else {
+            return Err("the choice stopped".to_owned());
+        };
+        found.extend(reached.ok_or_else(|| format!("each test can load {file}"))?);
+    }
+    Ok(found)
+}
+
+fn all_known(loaded: &work::Loaded) -> Result<Paths, String> {
+    let changes = loaded.changes.iter();
+    changes.map(|one| known(loaded, one).cloned()).collect()
+}
+
+/// The path of a change whose readers can be found.
+fn known<'a>(loaded: &work::Loaded, change: &'a git::Change) -> Result<&'a String, String> {
+    let path = &change.path;
+    let is_known =
+        tsc::is_source(path) || is_text_for_people(path) || documents::is_plan(&loaded.root, path);
+    if change.deleted {
+        return Err(format!("{path} is gone"));
+    }
+    if !is_known || !git::is_project_file(&loaded.root, path) {
+        return Err(format!("any test can depend on {path}"));
+    }
+    Ok(path)
+}
+
+/// More changed files than this cost more time to follow one by one than their tests save.
+const FOLLOWED: usize = 60;
 
 /// The files of the project that can name another file, with their texts.
 struct Project<'a> {
     loaded: &'a work::Loaded,
     texts: Vec<(&'a String, String)>,
     edges: OnceLock<Edges>,
+    reads: OnceLock<Vec<(&'a String, Reads)>>,
+    /// What `is_open` accepts, and what it accepts with each program.
+    open: [OnceLock<Paths>; 2],
 }
 
 impl<'a> Project<'a> {
-    fn read(loaded: &'a work::Loaded) -> Self {
+    fn read(loaded: &'a work::Loaded) -> Result<Self, String> {
+        if loaded.own_names.is_none() {
+            return Err("a package from outside can load one of the project".to_owned());
+        }
         let files = loaded.listed.iter().filter(|file| documents::is_code(file));
         let read = |file: &String| match loaded.texts.get(file) {
             Some(text) => text.clone(),
             None => loaded.text(file),
         };
         let texts = files.filter_map(|file| Some((file, read(file)?)));
-        Self {
+        Ok(Self {
             loaded,
             texts: texts.collect(),
             edges: OnceLock::new(),
-        }
+            reads: OnceLock::new(),
+            open: Default::default(),
+        })
     }
 
     /// The changed files and those that read one of them by its name.
@@ -223,20 +267,79 @@ impl<'a> Project<'a> {
         edges
     }
 
+    /// The files that lead to a target, with each one that can run code that no import names.
+    fn consumers(&self, mut targets: Paths, any_program: bool) -> Paths {
+        let edges = self.edges.get_or_init(|| self.edges());
+        targets.extend(edges.unknown.iter().cloned());
+        let [open, with_programs] = &self.open;
+        let open = if any_program { with_programs } else { open };
+        let open = open.get_or_init(|| {
+            let open = self
+                .texts
+                .iter()
+                .filter(|(_, text)| is_open(text, any_program));
+            open.map(|(file, _)| (*file).clone()).collect()
+        });
+        targets.extend(open.iter().cloned());
+        edges.consumers(targets)
+    }
+
+    /// The file, those that name it, and those that can read it by a name that does not stand in them.
+    fn leading(&self, file: &str) -> Paths {
+        let mut found = self.readers(&Paths::from([file.to_owned()]));
+        let reads = self.reads.get_or_init(|| {
+            let scripts = self.texts.iter().filter(|(one, _)| can_run(one));
+            let own = self.loaded.own_names.clone().unwrap_or_default();
+            scripts
+                .map(|(one, text)| (*one, Reads::of(one, text, &own)))
+                .collect()
+        });
+        let free = reads.iter().filter(|(_, reads)| reads.holds(file));
+        found.extend(free.map(|(one, _)| (*one).clone()));
+        found
+    }
+
+    /// The tests whose earlier result says nothing after an edit of the file, or `None` for each test.
+    fn stale(&self, tests: &Paths, file: &str) -> Option<Paths> {
+        let changed = Paths::from([file.to_owned()]);
+        let reached = self.reached(tests, &changed).ok()?;
+        let base = &self.loaded.base_files;
+        let is_new = |folder: &&str| {
+            let inside = format!("{folder}/");
+            !folder.is_empty() && !base.iter().any(|old| old.starts_with(&inside))
+        };
+        let folders = Path::new(file).ancestors().skip(1).filter_map(Path::to_str);
+        let names: Vec<&str> = folders
+            .filter(is_new)
+            .filter_map(|folder| folder.rsplit('/').next())
+            .collect();
+        let mut targets = self.leading(file);
+        if !names.is_empty() {
+            let names_one = |text: &str| {
+                graph::quoted(text)
+                    .flat_map(|(_, named)| named.split('/'))
+                    .any(|part| names.iter().any(|name| part.eq_ignore_ascii_case(name)))
+            };
+            let named = self.texts.iter().filter(|(_, text)| names_one(text));
+            targets.extend(named.map(|(file, _)| (*file).clone()));
+        }
+        let all = self.consumers(targets, true);
+        let edges = self.edges.get_or_init(|| self.edges());
+        if !preloaded(self.loaded, edges).is_disjoint(&all) {
+            return None;
+        }
+        Some(tests.intersection(&all).chain(&reached).cloned().collect())
+    }
+
     fn reached(&self, tests: &Paths, changed: &Paths) -> Result<Paths, String> {
-        let mut targets = self.readers(changed);
+        let targets = self.readers(changed);
         let only_documents = changed.iter().all(|file| is_text_for_people(file));
         if targets == *changed && only_documents {
             return Ok(Paths::new());
         }
         let edges = self.edges.get_or_init(|| self.edges());
-        targets.extend(edges.unknown.iter().cloned());
         let is_plan = |file: &String| !tsc::is_source(file) && !is_text_for_people(file);
-        let has_plan = changed.iter().any(is_plan);
-        let open = self.texts.iter();
-        let open = open.filter(|(_, text)| is_open(text, has_plan));
-        targets.extend(open.map(|(file, _)| (*file).clone()));
-        let reached = edges.consumers(targets);
+        let reached = self.consumers(targets, changed.iter().any(is_plan));
         if let Some(file) = preloaded(self.loaded, edges).intersection(&reached).next() {
             return Err(format!("each test loads {file} first"));
         }
@@ -253,6 +356,13 @@ impl<'a> Project<'a> {
         }
         Ok(tests.intersection(&reached).cloned().collect())
     }
+}
+
+fn can_run(file: &str) -> bool {
+    tsc::is_source(file)
+        || [".vue", ".svelte", ".astro"]
+            .iter()
+            .any(|end| file.ends_with(end))
 }
 
 fn preloaded(loaded: &work::Loaded, edges: &Edges) -> Paths {

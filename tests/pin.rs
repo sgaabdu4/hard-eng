@@ -750,7 +750,14 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
             if job == "stage" && key == "if" {
                 continue;
             }
-            assert_eq!(written.pointer(&place), ours.pointer(&place), "{place}");
+            let mut of_project = written.pointer(&place).cloned();
+            if let Some(outputs) = of_project.as_mut().and_then(Value::as_object_mut) {
+                // The tests of this repository are not chosen by reach, so its pushes need no older base.
+                let base = outputs.remove("base");
+                assert_eq!(base.is_some(), place == "/jobs/stage/outputs", "{place}");
+            }
+            let own = ours.pointer(&place).cloned();
+            assert_eq!(of_project, own, "{place}");
         }
         let step = |file: &Value, action: &str| {
             let steps = file.pointer(&format!("/jobs/{job}/steps")).cloned();
