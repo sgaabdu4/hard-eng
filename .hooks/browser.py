@@ -77,6 +77,8 @@ FIND_LOCATORS = frozenset(
     {"role", "text", "label", "placeholder", "alt", "title", "testid", "first", "last"}
 )
 MAX_ACTIONS = 500
+MAX_NOTED_STEPS = 8
+PLAIN_FLAGS = frozenset({"--json", "--headed", "--debug", "--annotate"})
 
 PAGE_SCRIPT = """(async () => {
 const phone = /(?<!\\d)(?:\\+\\d{1,3}[\\s.-]?)?(?:\\(\\d{2,5}\\)|\\d{2,5})[\\s.-]?\\d{3,5}(?:[\\s.-]?\\d{3,5})?(?!\\d)/g;
@@ -335,16 +337,42 @@ def refusal(steps: list[str]) -> str | None:
     return None
 
 
-def action_mark(argv: list[str]) -> tuple[str, str] | None:
-    """The session and the verb of a step that commits input, read from `--session S <step>` only."""
+def session_step(argv: list[str]) -> tuple[str, list[str]] | None:
+    """The session and the step words of `--session S <step>`; nothing for any other form."""
     if argv[:1] == ["--session"]:
         session, steps = (argv[1] if len(argv) > 1 else ""), argv[2:]
     elif argv and argv[0].startswith("--session="):
         session, steps = argv[0].removeprefix("--session="), argv[1:]
     else:
         return None
-    if not SESSION_NAME.fullmatch(session):
+    return (session, steps) if SESSION_NAME.fullmatch(session) else None
+
+
+def pointer_mark(argv: list[str]) -> tuple[str, bool] | None:
+    """The session and whether the pointer stays on the page after a step: a hover or a mouse move keeps it, a click, a tap, a drag, a mouse button or a new page moves it away; any other step leaves it as it was."""
+    if (
+        found := session_step([item for item in argv if item not in PLAIN_FLAGS])
+    ) is None:
         return None
+    session, steps = found
+    verb = steps
+    if steps[:1] == ["find"]:
+        verb = steps[4:] if steps[1:2] == ["nth"] else steps[3:]
+    match verb:
+        case ["hover", *_] | ["mouse", "move", *_]:
+            return session, True
+        case [("click" | "dblclick" | "tap" | "drag" | "open"), *_]:
+            return session, False
+        case ["mouse", ("down" | "up"), *_]:
+            return session, False
+    return None
+
+
+def action_mark(argv: list[str]) -> tuple[str, str] | None:
+    """The session and the verb of a step that commits input, read from `--session S <step>` only."""
+    if (found := session_step(argv)) is None:
+        return None
+    session, steps = found
     match steps:
         case [verb, *_] if verb in INPUT_VERBS:
             return session, verb
@@ -375,6 +403,37 @@ def record_action(folder: Path, argv: list[str]) -> None:
             handle.write(f"{time.time_ns() // 1_000_000} {mark[1]}\n")
     except OSError:
         return
+
+
+def pointer_file(folder: Path, session: str) -> Path:
+    return folder / f"pointer-{session}.txt"
+
+
+def record_pointer(folder: Path, argv: list[str]) -> None:
+    """Note whether the last pointer step of the session left the pointer on the page; a failure here never touches the step."""
+    mark = pointer_mark(argv)
+    if mark is None:
+        return
+    try:
+        pointer_file(folder, mark[0]).write_text("held\n" if mark[1] else "moved\n")
+    except OSError:
+        return
+
+
+def forget_session(folder: Path, session: str) -> None:
+    """Drop what a closed or unopened session left: its init scripts and its pointer note."""
+    route_file(folder, session).unlink(missing_ok=True)
+    pointer_file(folder, session).unlink(missing_ok=True)
+
+
+def pointer_held(folder: Path, session: str) -> bool:
+    """Whether the last hover or mouse move of the session still holds the pointer on the page."""
+    if not SESSION_NAME.fullmatch(session):
+        return False
+    try:
+        return pointer_file(folder, session).read_text() == "held\n"
+    except OSError:
+        return False
 
 
 def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
@@ -512,7 +571,7 @@ def limit_sessions(tool: str, folder: Path, session: str) -> None:
     except (ValueError, KeyError, TypeError, AttributeError):
         return
     if session not in open_names and SESSION_NAME.fullmatch(session):
-        route_file(folder, session).unlink(missing_ok=True)
+        forget_session(folder, session)
     if session in open_names or len(open_names) < MAX_SESSIONS:
         return
     closers = "; ".join(
@@ -539,7 +598,7 @@ def run_tool(
         timeout=STEP_TIMEOUT,
     )
     if arguments[:1] == ("close",) and SESSION_NAME.fullmatch(session):
-        route_file(folder, session).unlink(missing_ok=True)
+        forget_session(folder, session)
     return done
 
 
@@ -655,6 +714,8 @@ def shoot_page(
 
     folder = output_folder(root)
     require_readable_document(tool, folder, session)
+    if not pointer_held(folder, session):
+        require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
     findings, measured = measure_page(tool, folder, session)
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
@@ -671,9 +732,24 @@ def shoot_page(
         require(run_tool(tool, folder, session, "screenshot", "--full", str(image)))
         unread_frames(tool, folder, session, width)
         require_readable_document(tool, folder, session, masked=True)
-        route = json.loads(
-            require(run_tool(tool, folder, session, "eval", "location.pathname"))
+        route, viewport_height, loaded_at = json.loads(
+            json.loads(
+                require(
+                    run_tool(
+                        tool,
+                        folder,
+                        session,
+                        "eval",
+                        "JSON.stringify([location.pathname, innerHeight, performance.timeOrigin])",
+                    )
+                )
+            )
         )
+        steps = [
+            verb
+            for stamp, verb in session_actions(folder, session)
+            if stamp > loaded_at
+        ][-MAX_NOTED_STEPS:]
         write_record(
             root,
             image,
@@ -682,6 +758,9 @@ def shoot_page(
             str(route),
             ring_boxes=ring_boxes,
             measured=measured,
+            image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
+            viewport_height=int(viewport_height),
+            steps=steps,
         )
     except BaseException:
         image.unlink(missing_ok=True)
@@ -708,6 +787,7 @@ def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) ->
     ]
     for step in steps:
         require(run_tool(tool, output_folder(root), args.session, *step))
+    pointer_file(output_folder(root), args.session).unlink(missing_ok=True)
     return shoot_page(tool, root, args.session, args.ring, args.name, width)
 
 
@@ -835,8 +915,9 @@ def dispatch(root: Path, argv: list[str]) -> int:
     if scripts:
         keep_route_scripts(folder, session, scripts)
     record_action(folder, steps)
+    record_pointer(folder, steps)
     if step_verb(steps) == "close" and SESSION_NAME.fullmatch(session):
-        route_file(folder, session).unlink(missing_ok=True)
+        forget_session(folder, session)
     os.chdir(folder)
     os.execve(tool, [tool, *steps], checkout_space(folder, session))
 

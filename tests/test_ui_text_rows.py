@@ -107,3 +107,8 @@ def test_ux_text_states_the_measured_limits() -> None:
     assert f"{LIMITS['control_px']} × {LIMITS['control_px']} px on the web" in reference
     assert f"{LIMITS['link_px']} × {LIMITS['link_px']} px (WCAG" in reference
     assert f"over {LIMITS['secondary_words']} words" in reference
+    assert (
+        f"a row over {LIMITS['wide_row_px']} px wide, a gap over half of it"
+        in reference
+    )
+    assert LIMITS["far_gap_share"] == 0.5

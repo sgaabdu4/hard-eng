@@ -16,7 +16,26 @@ TRIGGER = {
         r"(?i)\b(?:not\s+cent(?:red|ered)|uncent(?:red|ered)|off[- ]cent(?:re|er)(?:d)?|cent(?:red|ered))\b"
     ),
     "gap": re.compile(r"(?i)\b(?:touch(?:es|ing)?|no gap)\b"),
+    "tap": re.compile(
+        r"(?i)\b(?:too\s+(?:small|tiny|narrow|short)\s+(?:to|for)\s+(?:tap|click|press)(?:ping)?|"
+        r"(?:tap|touch)[- ](?:target|size)s?\s+(?:is\s+|are\s+)?(?:too\s+)?(?:small|tiny|narrow|short)|"
+        r"hard\s+to\s+(?:tap|hit|press))\b"
+    ),
+    "far": re.compile(
+        r"(?i)\b(?:far\s+(?:away\s+)?from\s+(?:its|the|their)\s+(?:text|label|number|value|title|heading|name|copy)|"
+        r"(?:across|over)\s+(?:a\s+)?(?:wide|large|big|long)\s+(?:(?:blank|empty)\s+)?(?:span|gap|space|stretch|distance)\s+from|"
+        r"far\s+(?:side|end|edge)\s+of\s+(?:a|the)\s+(?:\w+\s+)?row)\b"
+    ),
 }
+TAP_LIMIT = re.compile(
+    r"(?i)\b(?:(?:tap|touch)[- ](?:target|size)s?\s+(?:[\w'’-]+\s+){0,3}?"
+    r"(?:below|under|less\s+than|smaller\s+than)\s+(?:the\s+|a\s+)?(?:[\w-]+\s+){0,2}?"
+    r"(?:\d|minimum|min|floor|limit|threshold|recommended|required|guideline|standard)\b|"
+    r"(?:below|under|less\s+than|smaller\s+than)\s+(?:the\s+)?(?:tap|touch)[- ](?:minimum|floor|size)\b)"
+)
+NOT_A_SIZE_CLAIM = re.compile(
+    r"(?i)\b(?:between|gaps?|spacing|space|apart|distance|margins?|overlaps?|overlapping|next\s+to)\b"
+)
 LEAD = (
     r"(?:(?!(?:not|never|no|nor|off|but|than|rather|instead|should|must|needs?|do|does|don't|doesn't|"
     r"isn't|aren't|wasn't|weren't|can't|cannot|won't|would|could|may|might|without)\b)[\w'’-]+\s+){0,6}"
@@ -153,6 +172,26 @@ def tap_facts(measured: dict[str, object]) -> list[Fact]:
     return found
 
 
+def reach_facts(measured: dict[str, object]) -> list[Fact]:
+    wide, share = LIMITS["wide_row_px"], LIMITS["far_gap_share"]
+    found: list[Fact] = []
+    rows = [row for row in _rows(measured, "reach") if "gap" in row and "row" in row]
+    for key, row in _named(rows, _at):
+        gap, width = int(_num(row.get("gap"))), int(_num(row.get("row")))
+        far = width > wide and gap > share * width
+        state = "far" if far else "not far"
+        found.append(
+            Fact(
+                key,
+                not far,
+                share * width - gap if width > wide else wide - width,
+                f"{key}: {gap} px from {fact_key(row.get('to'))}, row {width} px, {state}",
+                f"control is {gap} px from its text in a {width} px row, {state}: far means a row over {wide} px and a gap over {share:.0%} of it",
+            )
+        )
+    return found
+
+
 def _weights(measured: dict[str, object]) -> dict[str, tuple[str, float]]:
     rows = [
         (own, row)
@@ -223,6 +262,7 @@ FACTS: dict[str, Callable[[dict[str, object]], list[Fact]]] = {
     "size": size_facts,
     "colour": colour_facts,
     "tap": tap_facts,
+    "far": reach_facts,
     "weight": weight_facts,
     "align": align_facts,
     "gap": gap_facts,
@@ -291,6 +331,13 @@ def _covered(kind: str, facts: list[Fact]) -> str:
             f"tap size: checked for all {count} controls: {outside} under their floor "
             f"({LIMITS['control_px']} px; {LIMITS['link_px']} px for a link at {LIMITS['desktop_px']} px and wider)"
         )
+    if kind == "far":
+        if not count:
+            return "far: no reach facts in this record, so code does not decide far"
+        return (
+            f"far: checked for all {count} controls with text before them: {outside} far from it "
+            f"(a row over {LIMITS['wide_row_px']} px wide and a gap over {LIMITS['far_gap_share']:.0%} of it)"
+        )
     if kind == "align":
         counted = sum(fact.ok is not None for fact in facts)
         if not counted:
@@ -302,6 +349,7 @@ def _covered(kind: str, facts: list[Fact]) -> str:
 NOTES = {
     "size": f"each at or over the {LIMITS['text_px']} px floor",
     "tap": "each at or over its floor",
+    "far": "each not far from its text",
 }
 CLAIM_ONLY = {
     "colour": "colour: code does not decide colours, so a colour item is judgement",
@@ -330,8 +378,20 @@ def item_keys(measured: dict[str, object]) -> dict[str, frozenset[str]]:
 
 
 def claim_word(kind: str, text: str) -> str:
-    """The word of a claim form that the text holds for this kind, or an empty text: `square`, `squared` or `sharp` for a radius; `centred`, `not centred`, `uncentred` or `off-centre` for an alignment; `touch`, `touches`, `touching` or `no gap` for a gap."""
-    found = TRIGGER[kind].search(text) if kind in TRIGGER else None
+    """The word of a claim form that the text holds for this kind, or an empty text: `square`, `squared` or `sharp` for a radius; `centred`, `not centred`, `uncentred` or `off-centre` for an alignment; `touch`, `touches`, `touching` or `no gap` for a gap; `too small to tap`, `tap target too small`, `hard to tap`, `tap target below the minimum` or `under the tap minimum` for a tap size; the last three forms are no claim when the text talks of a gap, spacing or an overlap."""
+    other_cause = kind == "tap" and NOT_A_SIZE_CLAIM.search(text)
+    found = next(
+        (
+            hit
+            for hit in TRIGGER[kind].finditer(text)
+            if not (other_cause and hit[0].lower().startswith("hard"))
+        )
+        if kind in TRIGGER
+        else iter(()),
+        None,
+    )
+    if found is None and kind == "tap" and not other_cause:
+        found = TAP_LIMIT.search(text)
     return found[0].lower() if found else ""
 
 
@@ -449,6 +509,11 @@ def _weight_claim(
                 f"weight {_shown(weights[element])}, not {word} than {key} ({_shown(weights[key])})",
             )
     return None
+
+
+def decided_by_code(kind: str, note: str) -> bool:
+    """True when code gives a Pass or a Fail for an item of this kind with this note, whatever the fact is: `size`, `tap`, `far`, and `align` with no claim in the note. A claim-only kind, and a note that claims `centred`, are decided only in one direction (a true claim stays with the reviewer), so they are not."""
+    return kind in FACTS and kind not in CLAIM_ONLY and not claimed_state(kind, note)
 
 
 def verdict(

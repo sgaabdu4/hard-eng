@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import look_records
-from test_look_facts import text_fact, values
+from test_look_facts import control, text_fact, values
 from test_look_keys import judged_with_keys
 
 CHIPS = [
@@ -247,3 +247,75 @@ def test_a_curly_apostrophe_or_off_centred_never_flips_a_claim(tmp_path: Path) -
         found = decided(f"{rule}: Fail — image-1.png: {item} Fix: change it.", measured)
         assert "Pass" not in found, item
         assert (" — code:" in found) == (rule == "Alignment"), item
+
+
+TAPS = values(
+    sizes={"controls": [control("Save"), control("Cancel", 60, 30), control("Go", 90)]}
+)
+
+
+def test_a_tap_size_claim_is_checked_against_the_size_of_its_control(
+    tmp_path: Path,
+) -> None:
+    for note in ("too small to tap", "a tap target too small", "hard to tap"):
+        refused = judged_with_keys(
+            f"image-1.png: Save is {note} [judgement] Fix: enlarge it", TAPS
+        )
+        assert refused[0].startswith("not done: "), note
+        assert "states a claim about a measured element" in refused[0], note
+        assert "image-1.png: Save [tap] <note>" in refused[0], note
+        assert refused[1] == [], note
+    stays = [
+        "image-1.png: Save label is blue [judgement] Fix: use the accent",
+        "image-1.png: Save tap target overlaps Cancel [judgement] Fix: space them",
+        "image-1.png: Save touch size is set by the label [judgement] Fix: pad it",
+        "image-1.png: the page title is too small to tap [judgement] Fix: enlarge it",
+        "image-1.png: Save [tap] too small to tap Fix: enlarge it",
+    ]
+    for item in stays:
+        assert not judged_with_keys(item, TAPS)[0].startswith("not done: "), item
+    disproved = decided(
+        "Usability: Fail — image-1.png: Save [tap] too small to tap Fix: enlarge it.",
+        TAPS,
+    )
+    assert disproved.startswith("Usability: Pass — code checked: ")
+    true_small = decided(
+        "Usability: Fail — image-1.png: Cancel [tap] too small to tap Fix: enlarge it.",
+        TAPS,
+    )
+    assert true_small.startswith("Usability: Fail")
+    assert "control is 60x30 px, under its 44 px floor" in true_small
+
+
+def test_a_tap_size_claim_in_other_words_is_refused_and_a_spacing_note_is_not(
+    tmp_path: Path,
+) -> None:
+    for note in (
+        "Save is below the 44 px minimum",
+        "Save is under the tap minimum",
+        "Save tap target is 38px",
+        "Save tap target is below the minimum",
+        "Save touch size is less than the floor",
+        "Save is too small to tap near the bottom of the screen",
+        "Save tap target is below the WCAG minimum",
+        "Save is hard to tap",
+        "Save is hard to tap because the tap target is too small despite the space around it",
+    ):
+        refused = judged_with_keys(
+            f"image-1.png: {note} [judgement] Fix: enlarge it", TAPS
+        )
+        assert refused[0].startswith("not done: "), note
+        assert refused[1] == [], note
+    for note in (
+        "Save tap target overlaps Cancel",
+        "the spacing between tap targets is below the grid step",
+        "Save and Cancel sit under the tap targets of the footer bar",
+        "Save is below the fold",
+        "The tap target extends below the bottom of the dialog",
+        "Save tap target sits under the sticky footer",
+        "Save is hard to tap because the sticky footer overlaps it",
+    ):
+        stays = judged_with_keys(
+            f"image-1.png: {note} [judgement] Fix: change it", TAPS
+        )
+        assert not stays[0].startswith("not done: "), note

@@ -6,6 +6,7 @@ import look_records
 import pytest
 from test_look import look_project
 from test_look_facts import (
+    CITE,
     answer_with,
     look_with,
     stored_rule,
@@ -56,8 +57,8 @@ def test_a_full_answer_keeps_judgement_items_with_no_number_as_reviewer_fails(
         gaps=[{"at": "Row", "to": "Next", "px": 12, "axis": "y"}],
     )
     answer = answer_with(
-        "image-1.png: the body text colour is not in the colour tokens [judgement]; "
-        "image-1.png: the title to close icon spacing is no spacing token [judgement] "
+        f"image-1.png: the body text colour is not in the colour tokens [judgement] {CITE}; "
+        f"image-1.png: the title to close icon spacing is no spacing token [judgement] {CITE} "
         "Fix: use a token"
     )
     record, _ = look_with(tmp_path, project, measured, answer)
@@ -97,8 +98,8 @@ def test_a_gap_and_a_radius_outside_the_token_lists_stay_with_the_reviewer(
     tmp_path: Path, project: Path
 ) -> None:
     answer = answer_with(
-        "image-1.png: Row to Next [gap] 12 px is not a spacing token; "
-        "image-1.png: Chip [radius] 7 px is not a rounded token Fix: use a token."
+        f"image-1.png: Row to Next [gap] 12 px is not a spacing token {CITE}; "
+        f"image-1.png: Chip [radius] 7 px is not a rounded token {CITE} Fix: use a token."
     )
     record, _ = look_with(tmp_path, project, OUTSIDE_THE_LISTS, answer)
     line = stored_rule(record, "Design system")

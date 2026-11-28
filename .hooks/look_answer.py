@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from look_facts import claim_in
+from look_facts import claim_in, decided_by_code
 from plans import split_rule_line, usability_lines, usability_rules
 
 WORD = re.compile(r"\w")
@@ -15,10 +15,15 @@ CLAIM = re.compile(
     r"(?i)\d+(?:\.\d+)?\s*(?:px|pt|rem|em)\b|\d+(?:\.\d+)?\s*:\s*1\b|#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})\b|#(?=\d*[a-f])[0-9a-f]{4}\b|\b(?:rgb|hsl)a?\("
 )
 FRAME = re.compile(r"image-\d+\.png")
+DOC_HEADING = re.compile(r"(?m)^### (?:DESIGN|UI-LIBRARY)\.md$")
+QUOTE = re.compile(r"[\"“]([^\"”]+)[\"”]")
+CITE_MIN = 8
 CLAIM_NOTES = {
     "radius": "Start the note with the claim, such as `square corners`, only when you claim that the corners are square; any other note is judgement",
     "align": "Start the note with the claim, such as `centred`, only when you claim that the text is centred; write `not centred` when you claim that it is not",
     "gap": "Start the note with the claim, such as `chips touch`, only when you claim that the neighbours touch; any other note is judgement",
+    "tap": "Code decides the tap size of this control from its measured size, so write the note as `too small to tap`",
+    "far": "Code decides the distance from this control to its text from the measured row, so write the note as `far from its text`",
 }
 RECHECK_LINE = re.compile(r"(?i)^recheck\s+R(\d+)\s*:\s*(still shown|gone)\b(.*)")
 NUMBER = re.compile(r"\d+")
@@ -166,6 +171,47 @@ def item_problem(rule_lines: list[str], keys: Keys | None = None) -> str | None:
     return None
 
 
+def _folded(text: str) -> str:
+    plain = text.replace("*", "").replace("`", "").replace("’", "'")
+    return " ".join(plain.lower().split())
+
+
+def _is_cite(quote: str, design: str) -> bool:
+    words = _folded(quote)
+    return len(words) >= CITE_MIN and words in _folded(DOC_HEADING.sub("", design))
+
+
+def without_cites(line: str, design: str) -> str:
+    """The Design system line with each double-quoted text that the design text holds taken out, so the words of DESIGN.md never count as the reviewer's own claim, number or key; any other line stays whole. The file heading that `look` adds is no part of the design text."""
+    return (
+        _uncited(line, design) if split_rule_line(line)[0] == "Design system" else line
+    )
+
+
+def _uncited(text: str, design: str) -> str:
+    return QUOTE.sub(lambda hit: "" if _is_cite(hit[1], design) else hit[0], text)
+
+
+def cite_problem(rule_lines: list[str], design: str) -> str | None:
+    """Why a Design system Fail line cannot stand: an item that code does not decide and quotes no DESIGN.md words and names no token or component of the design text, in double quotes."""
+    for line in rule_lines:
+        if split_rule_line(line)[:2] != ("Design system", "Fail"):
+            continue
+        for part in fail_parts(line)[0]:
+            item = part_item(part)[1]
+            if (
+                item
+                and not decided_by_code(item.kind, item.note)
+                and _uncited(part, design) == part
+            ):
+                return (
+                    f"not done: `{item.text}` breaks a Design system rule but cites no source. "
+                    f"Quote, in double quotes, the DESIGN.md words it breaks, or name the token or component, "
+                    f"{CITE_MIN} characters or more, exactly as DESIGN.md writes it, or drop the item: {line}"
+                )
+    return None
+
+
 def key_problem(item: Item, keys: Keys, line: str) -> str | None:
     """Why an item cannot stand by its key: an item of a measured kind whose element is no key of its image for that kind, or an item of another kind that states a claim form about a measured element, which code must check."""
     from ui_measure import MEASURED_KINDS
@@ -190,6 +236,21 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
 
 
 def rule_refusal(
+    rule_lines: list[str],
+    names: list[str],
+    keys: Keys | None = None,
+    design: str = "",
+) -> str | None:
+    """Why a Fail line cannot stand: its form (see `form_refusal`, checked with each verified DESIGN.md quote taken out), or, with the design text and when the form is right, a Design system item that cites no source."""
+    checked = (
+        [without_cites(line, design) for line in rule_lines] if design else rule_lines
+    )
+    return form_refusal(checked, names, keys) or (
+        cite_problem(rule_lines, design) if design else None
+    )
+
+
+def form_refusal(
     rule_lines: list[str], names: list[str], keys: Keys | None = None
 ) -> str | None:
     """Why a Fail line cannot stand: its own count says 0 removed, it names no fix or no frame of the run, it states a measured fact outside a measured item, or a measured item has no key."""
@@ -309,7 +370,7 @@ def judge(
     names: list[str],
     read: dict[str, bool],
     *,
-    require_design: bool = False,
+    design: str = "",
     unmeasured: bool = False,
     rechecks: list[str] | None = None,
     keys: Keys | None = None,
@@ -341,7 +402,7 @@ def judge(
             [],
             {},
         )
-    if require_design and split_rule_line(found["Design system"])[1] == "N/A":
+    if design and split_rule_line(found["Design system"])[1] == "N/A":
         return (
             "not done: Design system cannot be N/A when DESIGN.md is present",
             [],
@@ -362,7 +423,7 @@ def judge(
             {},
         )
     rule_lines = [line for line, _ in claimed]
-    if refusal := rule_refusal(rule_lines, names, keys):
+    if refusal := rule_refusal(rule_lines, names, keys, design):
         return refusal, [], {}
     if refusal := recheck_problem(lines, rule_lines, rechecks or [], names):
         return refusal, [], {}

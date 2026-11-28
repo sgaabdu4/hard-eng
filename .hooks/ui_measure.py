@@ -11,6 +11,8 @@ LIMITS = {
     "control_px": 44,
     "link_px": 24,
     "desktop_px": 1280,
+    "wide_row_px": 768,
+    "far_gap_share": 0.5,
     "accent_colours": 2,
     "secondary_words": 20,
     "frame_ratio": 1.1,
@@ -44,6 +46,7 @@ ITEM_KINDS = {
     "gap": "a claim that two neighbours touch, which opens its note after the tag with that claim, such as chips touch; any other gap item is judgement",
     "radius": "a claim that the corners are square, which opens its note after the tag with that claim, such as square corners; any other radius item is judgement",
     "tap": "the control size against its tap floor",
+    "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text",
     "weight": "a claim that the element is bolder or lighter than named elements, which opens its note after the tag with bolder than or lighter than; a weight that is only unlike a neighbour is judgement",
     "align": "whether the text is centred in its parent: a claim that it is not (the default), or, when the note after the tag opens with the claim centred, a claim that it is; any other alignment claim is judgement",
     "judgement": "anything else: placement, any other alignment or weight claim, line count, wording",
@@ -189,7 +192,8 @@ const hue = ([r, g, b]) => {
   const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return Math.round(((h * 60) + 360) % 360 / 30);
 };
-const controls = [...document.querySelectorAll("button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=link]")].filter(visible);
+const CONTROLS = "button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=link]";
+const controls = [...document.querySelectorAll(CONTROLS)].filter(visible);
 const name = (el) => (el.innerText || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30);
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^["']./.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
@@ -444,7 +448,7 @@ for (const el of document.body.querySelectorAll("*")) {
   const clipsY = s.overflowY === "hidden" || s.overflowY === "clip";
   if (s.position === "sticky" && !clipsY) continue;
   const limitY = s.position === "fixed" ? (clipsY ? Math.min(b.bottom, innerHeight) : innerHeight) : b.bottom;
-  for (const ctrl of el.querySelectorAll("a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link]")) {
+  for (const ctrl of el.querySelectorAll(CONTROLS)) {
     if (!visible(ctrl) || reportedChrome.has(ctrl) || inScroller(ctrl, el)) continue;
     if (ctrl.getBoundingClientRect().bottom > limitY + 2) {
       reportedChrome.add(ctrl);
@@ -618,6 +622,46 @@ for (const parent of document.body.querySelectorAll("*")) {
     if (!seenGaps.has(key)) { seenGaps.add(key); gaps.push(gap); }
   }
 }
+const lines = [];
+for (const host of texts) {
+  if (host.closest(CONTROLS) && !host.closest("a[href],[role=link]")) continue;
+  for (const n of host.childNodes) {
+    if (n.nodeType !== 3 || !n.nodeValue.trim()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1);
+    if (rects.length) lines.push({ n, host, rects });
+  }
+}
+const reach = [];
+const seenReach = new Set();
+const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
+for (const el of controls) {
+  const at = factName(el);
+  if (!at) continue;
+  const b = el.getBoundingClientRect();
+  const chain = new Map();
+  let depth = 0;
+  for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
+  let best = null;
+  for (const run of lines) {
+    if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
+    const near = run.rects.filter((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1 && r.right <= b.left + 1);
+    if (!near.length) continue;
+    let common = run.host;
+    while (common && !chain.has(common)) common = common.parentElement;
+    if (!common) continue;
+    const right = Math.max(...near.map((r) => r.right)), level = chain.get(common);
+    if (!best || level < best.level || (level === best.level && right > best.right)) best = { level, right, common, text: run.n.nodeValue };
+  }
+  const block = best && blockOf(best.common);
+  if (!block) continue;
+  const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
+  const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
+  const fact = { at, to: best.text.replace(/\\s+/g, " ").trim().slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
+  const key = JSON.stringify(fact);
+  if (!seenReach.has(key)) { seenReach.add(key); reach.push(fact); }
+}
 const sizes = { controls: [...controlFacts.values()] };
 const cornersOf = (el) => {
   const s = getComputedStyle(el);
@@ -641,7 +685,7 @@ for (const el of rounded) {
   const key = fact && JSON.stringify(fact);
   if (fact && !seenRadii.has(key)) { seenRadii.add(key); radii.push(fact); }
 }
-const measured = { texts: [...textFacts.values()], gaps, sizes, radii, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
@@ -715,6 +759,9 @@ def write_record(
     route: str = "",
     ring_boxes: list[dict[str, int]] | None = None,
     measured: dict[str, object] | None = None,
+    image_height: int = 0,
+    viewport_height: int = 0,
+    steps: list[str] | None = None,
 ) -> Path:
     payload: dict[str, object] = {
         "image": image.name,
@@ -728,6 +775,11 @@ def write_record(
         payload["ring_boxes"] = list(ring_boxes)
     if measured:
         payload["measured"] = measured
+    if image_height and viewport_height:
+        payload["image_height"] = image_height
+        payload["viewport_height"] = viewport_height
+    if steps:
+        payload["steps"] = list(steps)
     record = image.with_suffix(".json")
     record.write_text(json.dumps(payload, indent=2) + "\n")
     return record
