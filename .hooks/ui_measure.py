@@ -281,13 +281,15 @@ for (const [parent, members] of groups) {
   if (members.length > 1) {
     const behind = getComputedStyle(parent).backgroundColor;
     const under = solid(parent);
-    const stepped = (c) => {
+    const stepped = (m) => {
+      const c = getComputedStyle(m).backgroundColor;
       if (!under || hue(rgb(c), true) === null) return false;
       const [r, g, b, a] = rgb(c);
-      const painted = [r, g, b].map((v, i) => v * a + under[i] * (1 - a));
+      const o = parseFloat(getComputedStyle(m).opacity);
+      const painted = [r, g, b].map((v, i) => o * (v * a + under[i] * (1 - a)) + (1 - o) * under[i]);
       return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
     };
-    const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && (hue(rgb(c)) !== null || stepped(c)); });
+    const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && (hue(rgb(c)) !== null || stepped(m)); });
     if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
     const seenLabels = new Map();
     for (const m of members) {
