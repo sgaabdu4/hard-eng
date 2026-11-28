@@ -878,13 +878,13 @@ def ui_evidence(
 
     try:
         urls = attachment_urls(pull.body, file_names(files, patterns), patterns)
+        kinds = {url: check_attachment(root, url) for url in urls}
     except ValueError as error:
         if not merged:
             raise
         raise ValueError(
             f"{error}. {MERGE_ROUTE.format(commit=merged[:12])}"
         ) from error
-    kinds = {url: check_attachment(root, url) for url in urls}
     final = urls[len(urls) // 2 :]
     after = [url for url in final if kinds[url].startswith("image/")]
     videos = sum(kinds[url].startswith("video/") for url in final)
