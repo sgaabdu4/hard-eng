@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from look_facts import GROUPED_KIND, claim_in, claim_word, decided_by_code
 from plans import split_rule_line, usability_lines, usability_rules
+from ui_measure import NO_REACH_CONTROLS
 
 WORD = re.compile(r"\w")
 FIX_PART = re.compile(r"(?i)\bfix:\s*\S")
@@ -26,8 +27,8 @@ CLAIM_NOTES = {
     "far": "Code decides the distance from this control to its text from the measured row, so write the note as `far from its text`",
 }
 NO_REACH = (
-    "no reach fact in that image, so code cannot prove it: a control in a "
-    "header, nav, footer, toolbar or tab list, or with no text before it in its row, has no reach fact. "
+    f"no reach fact in that image, so code cannot prove it: {NO_REACH_CONTROLS}, "
+    "or a control with no text before it in its row, has no reach fact. "
     "Drop the item"
 )
 RECHECK_LINE = re.compile(r"(?i)^recheck\s+R(\d+)\s*:\s*(still shown|gone)\b(.*)")

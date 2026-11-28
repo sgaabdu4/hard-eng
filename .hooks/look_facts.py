@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
-from ui_measure import LIMITS
+from ui_measure import LIMITS, NO_REACH_CONTROLS
 
 FACT_BYTES = 1500
 UNSAFE_IN_KEY = re.compile(r"[;:\[\]`*\"\s]+")
@@ -207,7 +207,7 @@ def reach_facts(measured: dict[str, object]) -> list[Fact]:
 
 
 def grouped_names(measured: dict[str, object]) -> frozenset[str]:
-    """The names of the controls that sit in a header, nav, footer, toolbar or tab list, which have no reach fact: each bare name, and its ` #n` key when another control shares the name."""
+    """The names of the controls that have no reach fact because they sit in a page bar or a control group: each bare name, and its ` #n` key when another control shares the name."""
     named = [
         (key, row)
         for key, row in _named(_reach_rows(measured), _at)
@@ -359,11 +359,11 @@ def _covered(kind: str, facts: list[Fact], measured: dict[str, object]) -> str:
         if not _has_reach(measured):
             return "far: no reach facts in this record, so code does not decide far"
         if not count:
-            return "far: no control with text before it in this record outside a header, nav, footer, toolbar or tab list, so a far claim is refused"
+            return f"far: no control with text before it in this record outside {NO_REACH_CONTROLS}, so a far claim is refused"
         return (
             f"far: checked for all {count} controls with text before them: {outside} far from it "
             f"(a row over {LIMITS['wide_row_px']} px wide and a gap over {LIMITS['far_gap_share']:.0%} of it); "
-            "a control in a header, nav, footer, toolbar or tab list has no fact, so a far claim on it is refused"
+            f"{NO_REACH_CONTROLS} has no fact, so a far claim on it is refused"
         )
     if kind == "align":
         counted = sum(fact.ok is not None for fact in facts)

@@ -73,22 +73,34 @@ def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
 
 
 ICON = "<svg width=16 height=16 aria-hidden=true><circle cx=8 cy=8 r=6 /></svg>"
-GROUPS = (
-    "<!doctype html><html lang=en><title>Groups</title>"
+STYLE = (
     "<style>body{margin:0;font:16px sans-serif}"
     ".bar{display:flex;justify-content:space-between;align-items:center;width:1280px}"
     ".end{display:flex;gap:8px;align-items:center}</style>"
-    "<body>"
-    f"<header class=bar><span>Acme</span><span>Admin Portal</span><div class=end>"
+)
+ACTIONS = (
+    "<div class=end>"
     f"<button aria-label='Ask' style='{BUTTON}'>{ICON}</button>"
     f"<button aria-label='Notifications' style='{BUTTON}'>{ICON}</button>"
-    f"<button style='{BUTTON}'>Logout</button></div></header>"
-    "<main><h1>Units</h1>"
-    "<article style='width:1200px'><header class=bar style='width:1200px'><span>Unit 9</span>"
-    f"<button style='{BUTTON}'>Edit card</button></header></article>"
-    "<article style='width:1200px'><header class=bar style='width:1200px'><span>Unit 10</span>"
-    f"<button style='{BUTTON}'>Edit card</button></header></article>"
-    "<nav class=bar style='width:1200px'><span>Section</span>"
+    f"<button style='{BUTTON}'>Logout</button></div>"
+)
+PERIODS = (
+    "<article style='width:1200px'><header class=bar style='width:1200px'>"
+    "<span>Showing: 1 Nov to 7 Nov</span>"
+    + "".join(
+        f"<button style='{BUTTON}'>{name}</button>"
+        for name in ("This Week", "This Month", "Last Month", "Custom")
+    )
+    + "</header></article>"
+)
+STICKY_BAR = (
+    "<!doctype html><html lang=en><title>Bars</title>"
+    f"{STYLE}<body><main>"
+    f"<header class=bar style='position:sticky;top:0'><span>Acme</span><span>Admin Portal</span>{ACTIONS}</header>"
+    f"<h1>Units</h1>{PERIODS}"
+    "<nav class=bar style='position:sticky;top:0;width:800px'><span>Section</span>"
+    f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
+    "<nav class=bar style='position:sticky;top:0;width:800px'><span>Other</span>"
     f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
     "<div role=toolbar class=bar style='width:1200px'><span>Bulk</span>"
     f"<button style='{BUTTON}'>Archive</button></div>"
@@ -102,26 +114,53 @@ GROUPS = (
     f"<footer class=bar><span>Terms</span><button style='{BUTTON}'>Contact us</button></footer>"
     "</body>"
 )
+WIDE_BAR = (
+    "<!doctype html><html lang=en><title>Wide bars</title>"
+    f"{STYLE}<body>"
+    f"<header class=bar><span>Acme</span><span>Admin Portal</span>{ACTIONS}</header>"
+    f"<main><div style='height:200px'></div>{PERIODS}"
+    "<nav class=bar style='width:1200px'><span>Section</span>"
+    f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
+    "<footer class=bar style='width:1200px'><span>Card</span>"
+    f"<button style='{BUTTON}'>Card footer</button></footer>"
+    "<div style='height:200px'></div></main></body>"
+)
+CARD_BUTTONS = ["Custom", "Last Month", "This Month", "This Week"]
 
 
-def test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    record = json.loads(measured_page(tmp_path, site, browser, "groups", GROUPS))
+def reach_of(
+    tmp_path: Path, site: str, browser: ModuleType, page: str, html: str
+) -> tuple[list[str], list[str], dict[str, bool]]:
+    record = json.loads(measured_page(tmp_path, site, browser, page, html))
     reach = record["measured"]["reach"]
     facts = sorted(item["at"] for item in reach if "gap" in item)
-    assert facts == ["Call landlord", "Call tenant"], facts
     marked = sorted(item["at"] for item in reach if item.get("grouped") is True)
+    far = {fact.key: fact.ok for fact in reach_facts(record["measured"])}
+    return facts, marked, far
+
+
+def test_a_control_in_a_sticky_or_wide_page_bar_or_a_control_group_has_no_reach_fact(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    facts, marked, far = reach_of(tmp_path, site, browser, "bars", STICKY_BAR)
+    assert facts == sorted([*CARD_BUTTONS, "Call landlord", "Call tenant"]), facts
     assert marked == [
         "Archive",
         "Ask",
         "Contact us",
-        "Edit card",
-        "Edit card",
+        "Go on",
         "Go on",
         "Logout",
         "Notifications",
         "Tab end",
     ], marked
-    far = {fact.key: fact.ok for fact in reach_facts(record["measured"])}
-    assert far == {"Call landlord": False, "Call tenant": True}
+    assert far["Call landlord"] is False
+    assert far["Call tenant"] is True
+
+
+def test_a_header_at_the_page_top_is_a_page_bar_and_a_card_header_or_footer_is_not(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    facts, marked, _ = reach_of(tmp_path, site, browser, "wide", WIDE_BAR)
+    assert marked == ["Ask", "Logout", "Notifications"], marked
+    assert facts == sorted([*CARD_BUTTONS, "Card footer", "Go on"]), facts
