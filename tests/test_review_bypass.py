@@ -558,16 +558,24 @@ def test_ship_ready_adds_exactly_one_branch_rule_query(
     assert sum("viewerCanAdminister" in query for query in queries) == 1
 
 
-def test_a_ready_run_with_a_failed_check_and_no_required_check_gets_the_rule_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _queued_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: JsonValue
+) -> tuple[pytest.ExceptionInfo[shipping.ShippingError], FakeGitHub]:
     fixture = _fixture(tmp_path)
     queued = _check(fixture.head, status="queued", conclusion=None, completed_at=None)
     fake = FakeGitHub(_pull(fixture), [queued])
-    fake.rules = rules_answer(_NO_RULE)
+    fake.rules = rules_answer(base)
     _patch_gh(monkeypatch, fake)
-    with pytest.raises(shipping.ShippingError, match="main does not require build"):
+    with pytest.raises(shipping.ShippingError) as refused:
         shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+    return refused, fake
+
+
+def test_a_ready_run_with_a_failed_check_and_no_required_check_gets_the_rule_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused, fake = _queued_run(tmp_path, monkeypatch, _NO_RULE)
+    assert str(refused.value).startswith("main does not require build")
     queries = [call[-1] for call in fake.calls if call[1] == "graphql"]
     assert sum("viewerCanAdminister" in query for query in queries) == 1
 
@@ -575,13 +583,8 @@ def test_a_ready_run_with_a_failed_check_and_no_required_check_gets_the_rule_ref
 def test_a_refused_ready_run_shows_only_the_refusal_when_the_base_requires_the_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fixture = _fixture(tmp_path)
-    queued = _check(fixture.head, status="queued", conclusion=None, completed_at=None)
-    fake = FakeGitHub(_pull(fixture), [queued])
-    fake.rules = rules_answer(required_rule("build"))
-    _patch_gh(monkeypatch, fake)
-    with pytest.raises(shipping.PendingCheck) as refused:
-        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+    refused, _ = _queued_run(tmp_path, monkeypatch, required_rule("build"))
+    assert isinstance(refused.value, shipping.PendingCheck)
     assert str(refused.value) == "required check has not completed: build"
 
 
