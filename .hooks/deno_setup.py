@@ -2,6 +2,7 @@
 
 import json
 import os
+import posixpath
 import re
 import urllib.parse
 from collections.abc import Callable
@@ -17,6 +18,7 @@ from untrusted_input import DECLARATIONS, STRICT, jsonc_config
 
 DENO_MANIFESTS = ("deno.json", "deno.jsonc")
 DENO_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
+EXTERNAL_PREFIXES = ("npm:", "jsr:", "http://", "https://")
 ROOT_SCAFFOLD_EXCLUDES = (".hooks", ".agents", ".claude")
 ROOT_FMT_EXCLUDES = (
     "AGENTS.md",
@@ -47,45 +49,67 @@ DENO_GLOBAL_FORBIDDEN_FLAGS = frozenset(
         "--lock-write",
         "--no-lock",
         "--import-map",
+        "-h",
+        "--help",
+        "-V",
+        "--version",
     }
 )
 DENO_FORBIDDEN_FLAGS: dict[str, frozenset[str]] = {
-    "lint": frozenset({"--rules-exclude", "--ignore", "--permit-no-files"}),
+    "lint": frozenset({"--rules-exclude", "--ignore", "--permit-no-files", "--rules"}),
     "fmt": frozenset({"--ignore", "--permit-no-files"}),
-    "check": frozenset({"--no-check"}),
+    "check": frozenset({"--no-check", "--doc-only"}),
     "audit": frozenset({"--ignore", "--ignore-registry-errors", "--level"}),
     "install": frozenset(),
-    "test": frozenset({"--doc-only"}),
+    "test": frozenset({"--doc-only", "--no-run", "--watch"}),
     "outdated": frozenset(),
 }
-DENO_VALUE_FLAGS = frozenset(
-    {
-        "--junit-path",
-        "--coverage",
-        "--reporter",
-        "--env-file",
-        "--cert",
-        "--log-level",
-        "--seed",
-        "--v8-flags",
-        "--permission-set",
-        "-P",
-        "--ext",
-        "--line-width",
-        "--indent-width",
-        "--prose-wrap",
-        "--rules-tags",
-        "--rules-include",
-    }
-)
+DENO_SUBCOMMAND_VALUE_FLAGS: dict[str, frozenset[str]] = {
+    "lint": frozenset({"--rules-tags", "--rules-include", "--ext", "--log-level"}),
+    "fmt": frozenset(
+        {"--ext", "--line-width", "--indent-width", "--prose-wrap", "--log-level"}
+    ),
+    "check": frozenset(
+        {"--ext", "--cert", "--log-level", "--conditions", "--node-modules-linker"}
+    ),
+    "test": frozenset(
+        {
+            "--junit-path",
+            "--reporter",
+            "--coverage-threshold",
+            "--repeats",
+            "--ext",
+            "--cert",
+            "--log-level",
+            "--seed",
+            "--preload",
+            "--require",
+            "--conditions",
+            "--node-modules-linker",
+            "--location",
+        }
+    ),
+    "install": frozenset(
+        {
+            "--entrypoint",
+            "--cert",
+            "--log-level",
+            "--conditions",
+            "--node-modules-linker",
+        }
+    ),
+    "audit": frozenset({"--log-level"}),
+    "outdated": frozenset({"--log-level"}),
+}
 DENO_OUTDATED_ROW = re.compile(
     r"^│\s*(?P<pkg>(?:jsr|npm):[^│\s]+)\s*│\s*(?P<current>[^│\s]+)\s*│\s*(?P<update>[^│\s]+)\s*│\s*(?P<latest>[^│\s]+)\s*│$"
 )
 INLINE_EXTERNAL_SPECIFIER = re.compile(
     r"(?:(?:from|import)\s+['\"](?:npm|jsr|https?):[^'\"]+['\"]"
-    r"|\bimport\s*\(\s*['\"](?:npm|jsr|https?):[^'\"]+['\"]\s*\)"
+    r"|\bimport\s*\(\s*(?:['\"](?:npm|jsr|https?):[^'\"]+['\"]|`(?:npm|jsr|https?):[^`$]+`)\s*\)"
     r"|\brequire\s*\(\s*['\"](?:npm|jsr):[^'\"]+['\"]\s*\))"
 )
+SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 Fetch = Callable[[str], object]
 
 
@@ -210,21 +234,34 @@ def filter_deno_manifests(
     ]
 
 
+def _is_external_specifier(value: object) -> bool:
+    return isinstance(value, str) and value.startswith(EXTERNAL_PREFIXES)
+
+
 def _manifest_declares_deps(config: dict[str, object]) -> bool:
-    for key in ("imports", "scopes"):
-        value = config.get(key)
-        if isinstance(value, dict) and value:
-            return True
+    imports = config.get("imports")
+    if isinstance(imports, dict) and any(
+        _is_external_specifier(val) for val in imports.values()
+    ):
+        return True
+    scopes = config.get("scopes")
+    if isinstance(scopes, dict):
+        for scope in scopes.values():
+            if isinstance(scope, dict) and any(
+                _is_external_specifier(val) for val in scope.values()
+            ):
+                return True
     return False
 
 
-def _sources_have_external_specifiers(directory: Path) -> bool:
-    for rel in tracked(directory, DENO_SUFFIXES):
+def inline_external_files(directory: Path) -> list[str]:
+    found: list[str] = []
+    for rel in sorted(tracked(directory, DENO_SUFFIXES)):
         path = directory / rel
         cleaned = code_without_comments(path.read_text(errors="replace"), path.suffix)
         if INLINE_EXTERNAL_SPECIFIER.search(cleaned):
-            return True
-    return False
+            found.append(rel)
+    return found
 
 
 def has_deno_dependencies(directory: Path) -> bool:
@@ -236,18 +273,43 @@ def has_deno_dependencies(directory: Path) -> bool:
     for child in _workspace_member_manifests(directory):
         if _manifest_declares_deps(read_deno_config(child)):
             return True
-    return _sources_have_external_specifiers(directory)
+    return bool(inline_external_files(directory))
 
 
 def deno_dependency(directory: Path) -> tuple[str, list[str], str]:
     lockfile = "deno.lock"
     if has_deno_dependencies(directory) and not (directory / lockfile).exists():
+        inline = inline_external_files(directory)
+        entry_hint = " --entrypoint " + " ".join(inline[:3]) if inline else ""
         raise missing_lock_error(
             directory,
             lockfile,
-            f"{directory}: deno.lock is required; run `deno install --lockfile-only` and commit deno.lock",
+            f"{directory}: deno.lock is required; run `deno install --lockfile-only{entry_hint}` and commit deno.lock",
         )
     return "deno", ["deno", "install", "--frozen"], lockfile
+
+
+def prepare_deno_command(
+    directory: Path, command: list[str], role: str | None
+) -> list[str]:
+    """Bind Deno install/check/test gates to inline entrypoints and frozen lockfile."""
+    if not command or Path(command[0]).name != "deno" or len(command) < 2:
+        return command
+    subcommand = command[1]
+    if role == "lockfiles" and subcommand == "install":
+        inline = inline_external_files(directory)
+        if inline and "--entrypoint" not in command:
+            return [*command, *(arg for rel in inline for arg in ("--entrypoint", rel))]
+    if (
+        subcommand in {"check", "test"}
+        and (directory / "deno.lock").is_file()
+        and not any(
+            arg.split("=", 1)[0] in {"--frozen", "--frozen-lockfile"}
+            for arg in command[2:]
+        )
+    ):
+        return [command[0], subcommand, "--frozen", *command[2:]]
+    return command
 
 
 def _normalized_patterns(values: object) -> list[str]:
@@ -272,15 +334,30 @@ def _is_allowed_exclude(pattern: str, field: str, at_root: bool) -> bool:
     return field == "fmt.exclude" and clean in ROOT_FMT_EXCLUDES
 
 
+def _normalize_pattern(pattern: str) -> str:
+    trailing = pattern.endswith("/")
+    norm = posixpath.normpath(pattern)
+    if norm == ".":
+        return ""
+    return f"{norm}/" if trailing else norm
+
+
 def _pattern_matches(pattern: str, candidate: str) -> bool:
-    clean = pattern.removeprefix("./")
-    if clean.endswith("/"):
-        return _segment_glob_regex(f"{clean}**").fullmatch(candidate) is not None
-    if _segment_glob_regex(clean).fullmatch(candidate) is not None:
+    clean = _normalize_pattern(pattern)
+    if not clean:
         return True
-    if not any(ch in clean for ch in "*?"):
-        return _segment_glob_regex(f"{clean}/**").fullmatch(candidate) is not None
-    return False
+    if clean.endswith("/"):
+        regex = _segment_glob_regex(f"{clean}**")
+        return regex.fullmatch(candidate) is not None
+    regex = _segment_glob_regex(clean)
+    if regex.fullmatch(candidate) is not None:
+        return True
+    ancestors = [
+        parent.as_posix()
+        for parent in PurePosixPath(candidate).parents
+        if parent.as_posix() != "."
+    ]
+    return any(regex.fullmatch(ancestor) is not None for ancestor in ancestors)
 
 
 def _owned_deno_files(
@@ -530,7 +607,8 @@ def validate_deno_config(
         _require_untrusted_types(current, root)
 
 
-def deno_positional_targets(flags: list[str]) -> list[str]:
+def deno_positional_targets(subcommand: str, flags: list[str]) -> list[str]:
+    value_flags = DENO_SUBCOMMAND_VALUE_FLAGS.get(subcommand, frozenset())
     targets: list[str] = []
     skip_next = False
     for argument in flags:
@@ -540,20 +618,34 @@ def deno_positional_targets(flags: list[str]) -> list[str]:
         if argument == "--":
             break
         if argument.startswith("-"):
-            if "=" not in argument and argument in DENO_VALUE_FLAGS:
+            if "=" not in argument and argument in value_flags:
                 skip_next = True
             continue
         targets.append(argument)
     return targets
 
 
+def _is_forbidden_flag(argument: str, forbidden: frozenset[str]) -> bool:
+    flag = argument.split("=", 1)[0]
+    if flag in forbidden:
+        return True
+    if argument.startswith("-") and not argument.startswith("--") and len(argument) > 2:
+        return argument[:2] in forbidden
+    return False
+
+
 def reject_deno_test_targets(command: list[str], arguments: list[str]) -> None:
     from gate_config import performance_suites
 
+    tail = arguments[2:] if arguments[:2] == ["deno", "test"] else arguments
+    for arg in tail:
+        if arg.startswith("-c") and not arg.startswith("--"):
+            raise ValueError(
+                f"Focused test selection is not allowed in the full-suite gate: {arg}"
+            )
     if performance_suites(command):
         return
-    tail = arguments[2:] if arguments[:2] == ["deno", "test"] else arguments
-    if targets := deno_positional_targets(tail):
+    if targets := deno_positional_targets("test", tail):
         raise ValueError(
             f"Focused test selection is not allowed in the full-suite gate: {targets[0]}"
         )
@@ -598,15 +690,14 @@ def validate_deno_command(command: list[str], role: str | None) -> None:
         subcommand, frozenset()
     )
     for argument in flags:
-        flag = argument.split("=", 1)[0]
-        if flag in forbidden:
+        if _is_forbidden_flag(argument, forbidden):
             raise ValueError(
-                f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass {flag}"
+                f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass {argument.split('=', 1)[0]}"
             )
     if (
         subcommand in {"lint", "fmt", "check"}
         or (subcommand == "test" and role != "performance")
-    ) and (targets := deno_positional_targets(flags)):
+    ) and (targets := deno_positional_targets(subcommand, flags)):
         raise ValueError(
             f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot restrict targets to {targets[0]!r}; check the whole package"
         )
@@ -713,6 +804,40 @@ def _configure_deno_manifest(
         fmt_dict["exclude"] = [*fmt_excludes, *missing_fmt]
         plain["fmt"] = fmt_dict
     changes[name] = json_file(root, plain)
+
+
+def _collect_import_aliases(manifest: Path, aliases: dict[str, list[str]]) -> None:
+    try:
+        imports = read_deno_config(manifest).get("imports")
+    except (OSError, ValueError):
+        return
+    if not isinstance(imports, dict):
+        return
+    for key, value in imports.items():
+        if (
+            isinstance(key, str)
+            and isinstance(value, str)
+            and (match := SPEC_PACKAGE.match(value))
+        ):
+            canonical = f"{match['scheme']}:{match['pkg']}"
+            aliases.setdefault(canonical, []).append(key.rstrip("/"))
+
+
+def deno_update_filters(directory: Path, specs: list[str]) -> list[str]:
+    """Map registry specifiers to declared import-map alias keys; return [] if any cannot be mapped."""
+    manifest = deno_manifest(directory)
+    if manifest is None:
+        return []
+    aliases: dict[str, list[str]] = {}
+    for current in [manifest, *_workspace_member_manifests(directory)]:
+        _collect_import_aliases(current, aliases)
+    chosen: list[str] = []
+    for spec in specs:
+        keys = aliases.get(spec)
+        if not keys:
+            return []
+        chosen.extend(alias for alias in keys if alias not in chosen)
+    return chosen
 
 
 def validate_deno_audit(path: Path) -> None:

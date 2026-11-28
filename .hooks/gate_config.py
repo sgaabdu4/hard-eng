@@ -196,6 +196,11 @@ def nonproduction_source(relative: Path) -> bool:
         or relative.name.startswith("test_")
         or relative.name.endswith("Tests.swift")
         or relative.stem.endswith(("_test", ".test", ".spec"))
+        or (
+            relative.stem == "test"
+            and relative.suffix
+            in {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+        )
         or relative.name.endswith((".d.ts", ".d.mts", ".d.cts"))
     )
 

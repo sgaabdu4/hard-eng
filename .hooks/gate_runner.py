@@ -190,16 +190,16 @@ def every_group(groups: list[Group] | None) -> list[Group]:
 def prepare_command(
     group: Group, gate: Gate, timeout: float, groups: list[Group] | None = None
 ) -> list[str]:
+    from deno_setup import prepare_deno_command
+    from hot_paths import semgrep_options
     from reports import osv_lockfiles
     from shellcheck_rc import ignoring_settings
 
-    command = osv_lockfiles(
-        managed_command(gate["command"], ROOT / group["path"]), ROOT / group["path"]
-    )
+    directory = ROOT / group["path"]
+    command = osv_lockfiles(managed_command(gate["command"], directory), directory)
     if not command:
         return []
-    from hot_paths import semgrep_options
-
+    command = prepare_deno_command(directory, command, gate.get("role"))
     command = ignoring_settings(
         without_fixes(semgrep_options(ROOT, group, gate, command))
     )

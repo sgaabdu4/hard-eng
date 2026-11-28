@@ -824,11 +824,15 @@ def typescript_config(
             changes[name] = text.replace(f'"{declarations}"', "", 1)
         for config in configs:
             declared_config(root, config, changes)
-        for child in exclude:
-            current = changes.get(name) or target.read_text()
-            updated = json_listed(name, current, "exclude", child, [])
-            if updated is not None:
-                changes[name] = updated
+            for child in exclude:
+                config_name = str(config.relative_to(root))
+                rel_child = Path(
+                    os.path.relpath(directory / child, config.parent)
+                ).as_posix()
+                current = changes.get(config_name) or config.read_text()
+                updated = json_listed(config_name, current, "exclude", rel_child, [])
+                if updated is not None:
+                    changes[config_name] = updated
     else:
         options = {"strict": True, "allowJs": True, "checkJs": True, "noEmit": True}
         include = [*sources, "test", "tests", declarations]

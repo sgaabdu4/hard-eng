@@ -24,10 +24,13 @@ def test_non_supabase_repo_installs_no_supabase_files_or_mcp(
     repository(tmp_path)
     (tmp_path / "src/app.py").parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / "src/app.py").write_text(
-        "# from supabase import create_client\ndef greet() -> str:\n    return 'hi'\n"
+        "# from supabase import create_client\n"
+        'DOC = "import supabase"\n'
+        "def greet() -> str:\n    return DOC\n"
     )
     (tmp_path / "src/web.ts").write_text(
-        '// import { createClient } from "@supabase/supabase-js";\nexport const ok = 1;\n'
+        '// import { createClient } from "@supabase/supabase-js";\n'
+        "export const note = 'import \"@supabase/supabase-js\"';\n"
     )
     (tmp_path / "other").mkdir()
     (tmp_path / "other/config.toml").write_text("project_id = 'plain'\n")
@@ -50,12 +53,14 @@ def test_non_supabase_repo_installs_no_supabase_files_or_mcp(
         ("supabase/config.jsonc", '// supabase\n{ "project_id": "demo" }\n'),
         ("src/db.ts", 'import { createClient } from "@supabase/supabase-js";\n'),
         ("src/lazy.ts", 'export const load = () => import("@supabase/supabase-js");\n'),
+        ("src/tpl.ts", "export const load = () => import(`@supabase/supabase-js`);\n"),
         ("src/ssr.ts", 'import { createServerClient } from "@supabase/ssr";\n'),
         (
             "supabase/functions/a/index.ts",
             'import { createClient } from "npm:@supabase/supabase-js@2.49.0";\n',
         ),
         ("src/client.py", "from supabase import create_client\n"),
+        ("src/multi.py", "import os, supabase\n"),
         ("lib/main.dart", "import 'package:supabase_flutter/supabase_flutter.dart';\n"),
     ],
 )
@@ -225,7 +230,53 @@ def test_supabase_mcp_url_allowlist_and_existing_entry_validation(
     )
     with pytest.raises(ValueError, match="Unsupported existing Supabase MCP entry"):
         supabase_server(tmp_path)
+
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "supabase": {
+                        "type": "stdio",
+                        "url": "https://mcp.supabase.com/mcp?project_ref=demo-proj-1",
+                    }
+                }
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="Unsupported existing Supabase MCP entry"):
+        supabase_server(tmp_path)
+
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"supabase": "https://mcp.supabase.com/mcp"}})
+    )
+    with pytest.raises(TypeError, match="expected an object"):
+        supabase_server(tmp_path)
+
+    _clear_supabase_env(monkeypatch)
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "supabase": {
+                        "type": "http",
+                        "url": "https://mcp.supabase.com/mcp?project_ref=prod-ref&read_only=true",
+                    }
+                }
+            }
+        )
+    )
+    (tmp_path / ".codex").mkdir(exist_ok=True)
+    (tmp_path / ".codex/config.toml").write_text(
+        '[mcp_servers.supabase]\nurl = "https://mcp.supabase.com/mcp?read_only=true&project_ref=prod-ref"\n'
+    )
+    assert supabase_server(tmp_path) == {
+        "url": "https://mcp.supabase.com/mcp?project_ref=prod-ref&read_only=true"
+    }
+    monkeypatch.setenv("SUPABASE_URL", "https://staging-ref.supabase.co")
+    with pytest.raises(ValueError, match="Conflicting SUPABASE_URL project"):
+        supabase_server(tmp_path)
     (tmp_path / ".mcp.json").unlink()
+    (tmp_path / ".codex/config.toml").unlink()
 
     _clear_supabase_env(monkeypatch)
     monkeypatch.setenv("SUPABASE_PROJECT_REF", "INVALID REF!")
@@ -270,7 +321,8 @@ CREATE FUNCTION g() RETURNS text LANGUAGE sql AS $body$
 $body$;
 SELECT 'CREATE POLICY "in_str" ON items USING (user_id = auth.uid());';
 CREATE POLICY "ok_uid" ON items FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
-CREATE POLICY "ok_jwt" ON items FOR SELECT TO authenticated USING (((SELECT auth.jwt()) -> 'roles' ->> 0) = 'admin');
+CREATE POLICY "ok_coalesce" ON items FOR SELECT TO authenticated USING (user_id = (SELECT COALESCE(auth.uid(), '00000000-0000-0000-0000-000000000000'::uuid)));
+CREATE POLICY "ok_jwt" ON items FOR SELECT TO authenticated USING ((((SELECT auth.jwt()) -> 'roles') ->> 0) = 'admin');
 CREATE POLICY "ok_role" ON items FOR SELECT TO authenticated USING ((SELECT auth.role()) = 'authenticated');
 ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
 """
@@ -280,6 +332,12 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
     bad_sql = (
         'CREATE POLICY "with_comment" ON items FOR SELECT TO authenticated\n'
         "/* allow owner */ USING (user_id = auth.uid());\n"
+        'CREATE POLICY "quoted_and_commented" ON items FOR SELECT TO authenticated USING (\n'
+        '  user_id = "auth"."uid"() OR role_name = auth /* c */ . role()\n'
+        ");\n"
+        'CREATE POLICY "correlated_where" ON items FOR SELECT TO authenticated USING (\n'
+        "  user_id = (SELECT auth.uid() WHERE items.active)\n"
+        ");\n"
         'CREATE POLICY "in_exists" ON items FOR SELECT TO authenticated USING (\n'
         "  EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = auth.uid())\n"
         ");\n"
@@ -295,9 +353,17 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
     assert hits == [
         (2, "auth.uid()"),
         (4, "auth.uid()"),
-        (8, "auth.role()"),
-        (610, "auth.jwt()"),
+        (4, "auth.role()"),
+        (7, "auth.uid()"),
+        (10, "auth.uid()"),
+        (14, "auth.role()"),
+        (616, "auth.jwt()"),
     ]
+
+    non_git = tmp_path / "plain-dir"
+    non_git.mkdir()
+    (non_git / "a.sql").write_text(bad_sql)
+    assert len(hot_paths.sql_rls_results(non_git, ["."])) == 7
 
     repo = tmp_path / "sql-repo"
     init(repo)
@@ -306,7 +372,7 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
     commit(repo, "sql")
     with pytest.raises(ValueError, match="HE-HOT-PATH"):
         whole_project.validate_whole_project(repo)
-    assert len(hot_paths.sql_rls_results(repo, None)) == 4
+    assert len(hot_paths.sql_rls_results(repo, None)) == 7
 
     (repo / "supabase/migrations/001.sql").write_text(good_sql)
     assert hot_paths.sql_rls_results(repo, None) == []
