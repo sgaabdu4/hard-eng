@@ -39,24 +39,35 @@ TOOLTIP = (
 TIP_COLOUR = (200, 0, 200)
 
 
+def tooltip_pixel(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    *steps: tuple[str, ...],
+) -> tuple[int, ...]:
+    """The colour inside the tooltip box of a measured image, after the steps."""
+    page(tmp_path, "tip.html", TOOLTIP)
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "768", "900")
+    plain_step(tmp_path, name, "open", f"{site}/tip.html")
+    for step in steps:
+        plain_step(tmp_path, name, *(part.format(site=site) for part in step))
+    code = browser.browser_command(
+        tmp_path, ["measure", "--session", name, "--name", "tip"]
+    )
+    plain_step(tmp_path, name, "close")
+    assert code == 0
+    _, _, rows, size = decode(tmp_path / ".hard-eng/browser/tip-768.png")
+    return tuple(rows[120][100 * size : 100 * size + 3])
+
+
 @pytest.mark.parametrize(
     "pointer_step", [("hover", "#t"), ("mouse", "move", "50", "20")]
 )
 def test_measure_keeps_the_tooltip_that_a_hover_step_opened(
     tmp_path: Path, site: str, browser: ModuleType, pointer_step: tuple[str, ...]
 ) -> None:
-    page(tmp_path, "tip.html", TOOLTIP)
-    name = session()
-    plain_step(tmp_path, name, "set", "viewport", "768", "900")
-    plain_step(tmp_path, name, "open", f"{site}/tip.html")
-    plain_step(tmp_path, name, *pointer_step)
-    code = browser.browser_command(
-        tmp_path, ["measure", "--session", name, "--name", "tip"]
-    )
-    plain_step(tmp_path, name, "close")
-    assert code == 0
-    _, _, rows, step = decode(tmp_path / ".hard-eng/browser/tip-768.png")
-    assert tuple(rows[120][100 * step : 100 * step + 3]) == TIP_COLOUR
+    assert tooltip_pixel(tmp_path, site, browser, pointer_step) == TIP_COLOUR
 
 
 @pytest.mark.parametrize(
@@ -65,19 +76,8 @@ def test_measure_keeps_the_tooltip_that_a_hover_step_opened(
 def test_measure_drops_the_tooltip_once_a_later_step_moves_the_pointer(
     tmp_path: Path, site: str, browser: ModuleType, later_step: tuple[str, ...]
 ) -> None:
-    page(tmp_path, "tip.html", TOOLTIP)
-    name = session()
-    plain_step(tmp_path, name, "set", "viewport", "768", "900")
-    plain_step(tmp_path, name, "open", f"{site}/tip.html")
-    plain_step(tmp_path, name, "hover", "#t")
-    plain_step(tmp_path, name, *(part.format(site=site) for part in later_step))
-    code = browser.browser_command(
-        tmp_path, ["measure", "--session", name, "--name", "tip"]
-    )
-    plain_step(tmp_path, name, "close")
-    assert code == 0
-    _, _, rows, step = decode(tmp_path / ".hard-eng/browser/tip-768.png")
-    assert tuple(rows[120][100 * step : 100 * step + 3]) != TIP_COLOUR
+    shown = tooltip_pixel(tmp_path, site, browser, ("hover", "#t"), later_step)
+    assert shown != TIP_COLOUR
 
 
 @pytest.mark.parametrize(
