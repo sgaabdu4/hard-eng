@@ -1,6 +1,6 @@
 # Give a wrong judgement Fail a way out
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -57,8 +57,8 @@ N/A — check messages and reviewer rules only; no visible UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: The focused look, measure, dispute and skill link tests pass, with the six new cite tests, the six new far tests and the browser test that runs the real measure script. Static gates pass: format, lint, complexity, annotations, types, dead-code, Semgrep. The challenge of the final head is clean. The Complete gate ran once on this head against `origin/develop`; its result is in the PR text.
 Review: three fresh reviews found eight items. Fixed: a verified quote hid a claim on another rule (the quote is now removed on the Design system line only); a heading that `look` adds counted as a source; a measured tag exempted an item from the source rule (now only when code gives a Pass or a Fail in both directions); a row title that is a link was not found; a `display: contents` wrapper gave a zero row width; the baseline line cited a revision that predates the new tests.
 Review declined: An action link beside the control counts as its text, so a `[far]` claim passes when `Edit` stands between `Unit 6` and `Pay rent` :: the rule is the nearest text before the control on its line, as the plan says; the two other readings lose a case that is as common (a row title that is a link is then never found, and a control then has no text to measure from); code only passes a claim here, and a reader sees `Pay rent` next to `Edit`, so a pass is a fair reading of "next to their text"; the Fail the project may still hold is a reviewer one, which the dispute command handles.
 E2E: N/A — no user journey changes; the browser test drives a real browser through `browser measure`.
