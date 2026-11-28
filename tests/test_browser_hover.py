@@ -102,3 +102,18 @@ def test_the_pointer_note_follows_the_last_step_that_moves_it(
     assert browser.pointer_mark(["--session", "s", *steps]) == expected
     assert browser.pointer_mark(["--session=s", *steps]) == expected
     assert browser.pointer_mark([*steps, "--session", "s"]) is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--session", "s", "--json", "click", "#t"], ("s", False)),
+        (["--session", "s", "--headed", "--json", "hover", "#t"], ("s", True)),
+        (["--json", "--session", "s", "click", "#t"], ("s", False)),
+        (["--session", "s", "--state", "x.json", "click", "#t"], None),
+    ],
+)
+def test_a_plain_flag_beside_the_step_is_read_past(
+    browser: ModuleType, argv: list[str], expected: tuple[str, bool] | None
+) -> None:
+    assert browser.pointer_mark(argv) == expected
