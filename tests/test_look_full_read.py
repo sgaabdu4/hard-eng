@@ -81,12 +81,17 @@ def test_look_all_reads_every_image_again_and_ready_then_passes(
     assert look_problem_at(project, images, head) is None
 
 
-def test_look_all_does_not_reread_a_full_read(tmp_path: Path, project: Path) -> None:
+def read_two_in_one_run(tmp_path: Path, project: Path) -> list[Path]:
     (project / ".gitignore").write_text(".hard-eng/\n")
     commit(project, "inputs")
     images = make_images(project, 2)
     install_agent(tmp_path, "claude", 2, good_answer(2))
     run_look(project, "claude", images)
+    return images
+
+
+def test_look_all_does_not_reread_a_full_read(tmp_path: Path, project: Path) -> None:
+    images = read_two_in_one_run(tmp_path, project)
     log = install_agent(tmp_path, "claude", 2, good_answer(2))
     log.unlink()
     run_look(project, "claude", images, extra=["--all"])
@@ -109,11 +114,7 @@ def test_a_later_head_that_changes_only_a_test_keeps_the_full_read(
 def test_a_single_run_that_read_every_image_needs_no_second_read(
     tmp_path: Path, project: Path
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    commit(project, "inputs")
-    images = make_images(project, 2)
-    install_agent(tmp_path, "claude", 2, good_answer(2))
-    run_look(project, "claude", images)
+    images = read_two_in_one_run(tmp_path, project)
     head = git(project, "rev-parse", "HEAD").strip()
     assert look_problem_at(project, images, head) is None
 
