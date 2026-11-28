@@ -478,9 +478,9 @@ def unanswered_findings(root: Path, record: dict[str, str], revision: str) -> li
     if not found:
         return [] if declined else ["findings that name no file and line"]
     answered = {
-        match[1]
+        cited
         for line in declined
-        if (match := CITED_LINE.search(line.split(" :: ")[0]))
+        for cited in CITED_LINE.findall(line.split(" :: ")[0])
     }
     return [item for item in found if item not in answered]
 
@@ -512,7 +512,8 @@ def shipping_note(root: Path, revision: str) -> str | None:
             f"The independent review of revision {revision} found problems that nothing answers: "
             f"{', '.join(open_findings)}. Reviewer output: {record['output']}. "
             "Answer each one in one of two ways, then run `python3 .hooks/hard-eng.py challenge` again: "
-            "fix it in a commit, or add the plan line `Review declined: <file:line> <finding> :: <reason>`."
+            "fix it in a commit, or add the plan line `Review declined: <file:line> <finding> :: <reason>`; "
+            "a decline answers each file:line that it names before the `::`."
         )
     if fresh := record.get("fresh"):
         return f"{fresh_review(record['reviewer']).capitalize()} (other agents failed: {fresh}): {record['outcome']}"

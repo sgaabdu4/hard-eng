@@ -197,18 +197,20 @@ const visible = (el) => !decorated(el) && shown(el);
 COLOUR_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
 const solid = (el) => {
-  const layers = [];
-  let covered = false;
-  for (let n = el; n; n = n.parentElement) {
-    const s = getComputedStyle(n);
-    if (parseFloat(s.opacity) < 1) return null;
-    if (covered) continue;
-    if (s.backgroundImage !== "none") return null;
+  const chain = [];
+  for (let n = el; n; n = n.parentElement) chain.unshift(n);
+  const paint = (i, back) => {
+    const s = getComputedStyle(chain[i]);
+    const o = parseFloat(s.opacity);
     const c = rgb(s.backgroundColor);
-    layers.push(c);
-    covered = c[3] >= 1;
-  }
-  return layers.reduceRight((bg, c) => bg.map((v, i) => c[i] * c[3] + v * (1 - c[3])), [255, 255, 255]);
+    const own = s.backgroundImage !== "none"
+      ? { c: back.c, known: false }
+      : { c: back.c.map((v, k) => c[k] * c[3] + v * (1 - c[3])), known: c[3] >= 1 || back.known };
+    const inner = i === chain.length - 1 ? own : paint(i + 1, own);
+    return { c: inner.c.map((v, k) => o * v + (1 - o) * back.c[k]), known: inner.known && (o >= 1 || back.known) };
+  };
+  const result = paint(0, { c: [255, 255, 255], known: true });
+  return result.known ? result.c : null;
 };
 const hue = ([r, g, b], pale = false) => {
   r /= 255; g /= 255; b /= 255;

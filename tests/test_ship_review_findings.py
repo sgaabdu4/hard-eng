@@ -225,11 +225,22 @@ def test_a_decline_for_a_longer_path_does_not_answer_the_shorter_one(
         challenge.shipping_note(branch, head)
 
 
-def test_a_decline_whose_text_names_another_finding_does_not_answer_it(
+def test_a_decline_answers_every_file_and_line_it_cites_before_its_reason(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     big(branch)
-    declined_plan(branch, "src/b.py:9 retries the write at src/a.py:3 :: fine")
+    declined_plan(
+        branch, "src/b.py:9 and src/a.py:3 share one cause :: fixed by the caller"
+    )
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    assert challenge.shipping_note(branch, head) is not None
+
+
+def test_a_file_and_line_named_only_in_the_reason_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "src/b.py:9 leak :: tracked separately at src/a.py:3")
     head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
     with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
         challenge.shipping_note(branch, head)
