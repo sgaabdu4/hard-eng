@@ -802,7 +802,11 @@ def declared_config(root: Path, target: Path, changes: dict[str, str]) -> None:
 
 
 def typescript_config(
-    root: Path, directory: Path, sources: list[str], changes: dict[str, str]
+    root: Path,
+    directory: Path,
+    sources: list[str],
+    changes: dict[str, str],
+    exclude: list[str] | tuple[str, ...] = (),
 ) -> None:
     """Write or extend the package tsconfig so it compiles the untrusted-input declarations."""
     target = directory / "tsconfig.json"
@@ -820,10 +824,20 @@ def typescript_config(
             changes[name] = text.replace(f'"{declarations}"', "", 1)
         for config in configs:
             declared_config(root, config, changes)
+        for child in exclude:
+            current = changes.get(name) or target.read_text()
+            updated = json_listed(name, current, "exclude", child, [])
+            if updated is not None:
+                changes[name] = updated
     else:
         options = {"strict": True, "allowJs": True, "checkJs": True, "noEmit": True}
         include = [*sources, "test", "tests", declarations]
-        config = {"compilerOptions": options, "include": include}
-        changes[name] = json_file(root, config)
+        generated: dict[str, object] = {
+            "compilerOptions": options,
+            "include": include,
+        }
+        if exclude:
+            generated["exclude"] = list(exclude)
+        changes[name] = json_file(root, generated)
     if directory == root:
         fallow_ignores_hooks(root, changes)

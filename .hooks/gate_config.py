@@ -126,7 +126,8 @@ def package_manifests(root: Path, files: list[Path]) -> set[tuple[str, str]]:
             for path in candidates
             if ".agents" not in path.relative_to(root).parts
             and str(path.relative_to(root)) not in generated
-        ]
+        ],
+        root,
     )
     return {
         (str(path.parent.relative_to(root)), LANGUAGES[path.name])
@@ -140,6 +141,11 @@ def fixture_manifest(root: Path, manifest: Path, manifests: list[Path]) -> bool:
     from project_setup import workspace_matches, workspace_members
 
     directory, language = manifest.parent, LANGUAGES[manifest.name]
+    matcher = workspace_matches
+    if language == "deno":
+        from deno_setup import deno_workspace_matches
+
+        matcher = deno_workspace_matches
     return (
         nonproduction_source(manifest.relative_to(root))
         and not any((directory / name).exists() for name in LOCKFILES[language])
@@ -147,7 +153,7 @@ def fixture_manifest(root: Path, manifest: Path, manifests: list[Path]) -> bool:
             owner != manifest
             and owner.name == manifest.name
             and directory.is_relative_to(owner.parent)
-            and workspace_matches(
+            and matcher(
                 str(directory.relative_to(owner.parent)),
                 workspace_members(owner.parent, language),
             )

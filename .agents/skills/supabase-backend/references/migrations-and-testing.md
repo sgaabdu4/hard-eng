@@ -19,7 +19,7 @@ Track every schema change in Git so staging, production, and fresh clones reprod
 
 - Pin the Supabase CLI version in CI (`supabase/setup-cli` with SHA-pinned action + explicit `version`).
 - CLI v3 flags and config:
-  - Pass `--remote --yes` explicitly in CI (`supabase db push --remote --yes`, `supabase functions deploy`) because CLI v3 `db push` defaults to local without `--remote`.
+  - On fresh CI runners, link the environment project first (`supabase link --project-ref "$SUPABASE_PROJECT_REF" --yes`) and pass `--remote --yes` explicitly (`supabase db push --remote --yes`, `supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF"`) because CLI v3 `db push` requires a linked project and defaults to local without `--remote`.
   - `supabase/config.jsonc` (alongside `supabase/config.toml`) is detected by Hard Eng for conditional Supabase support.
   - Seed buckets and `[db.vault]` entries belong in declarative project config rather than manual dashboard clicks; never commit plaintext secrets in `config.toml` / `config.jsonc` (reference `env(VAR_NAME)` instead).
 

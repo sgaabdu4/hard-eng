@@ -9740,17 +9740,7 @@ rules:
       include: ["*.sql", "*.prisma"]
       exclude: *excluded
     patterns:
-      - pattern-regex: (?im)^(?:(?>\bauth\.jwt\s*\(\s*\)(?:\s*\))*(?:\s*(?:->|->>|#>>)\s*'[^'\n]*')+)|(?!\bauth\.jwt\s*\()(?:[^'"\n/-]|'[^'\n]*'|"[^"\n]*"|-(?!-)|/(?!/)))*?(?:(?<!::)\bjsonb?\b|->>|#>>)
-      - pattern-not-regex: (?s)/\*.*?\*/
-  - id: uncached-rls-auth-sql
-    languages: [generic]
-    severity: ERROR
-    message: Wrap auth.uid(), auth.jwt() and auth.role() in (SELECT ...) inside CREATE POLICY so Postgres caches the result once per query instead of per row.
-    paths:
-      include: ["*.sql"]
-      exclude: *excluded
-    patterns:
-      - pattern-regex: (?im)^(?:[^'"\n/-]|'[^'\n]*'|"[^"\n]*"|-(?!-)|/(?!\*))*?\bCREATE\s+POLICY\b(?:(?>--[^\n]*)|(?>/\*[\s\S]*?\*/)|(?>'[^']*')|(?>\bselect\s+\(?\s*auth\.(?:uid|jwt|role)\s*\(\s*\))|(?!\bselect\s+\(?\s*auth\.(?:uid|jwt|role)\s*\()(?!\bauth\.(?:uid|jwt|role)\s*\()(?:[^;'/-]|-(?!-)|/(?!\*)))*?\bauth\.(?:uid|jwt|role)\s*\(\s*\)
+      - pattern-regex: (?im)^(?:(?>/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\*/)|(?>\bauth\.jwt\s*\(\s*\)(?:\s*\)|\s*(?:->|->>|#>>)\s*(?:'[^'\n]*'|\d+))*)|(?!\bauth\.jwt\s*\()(?:[^'"\n/-]|'[^'\n]*'|"[^"\n]*"|-(?!-)|/(?![/*])))*?(?:(?<!::)\bjsonb?\b|->>|#>>)
       - pattern-not-regex: (?s)/\*.*?\*/
   - id: json-column-python
     languages: [python]

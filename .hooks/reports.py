@@ -726,8 +726,8 @@ def osv_lockfiles(command: list[str], directory: Path) -> list[str]:
 
 
 def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> bool:
-    """An empty jscpd scope is real only if the smallest --min-tokens still scans nothing."""
-    options = {"--min-tokens", "-k", "--output", "-o"}
+    """An empty jscpd scope is real only if the smallest token and line limits still scan nothing."""
+    options = {"--min-tokens", "-k", "--min-lines", "-l", "--output", "-o"}
     rescan = [
         argument
         for index, argument in enumerate(command)
@@ -736,7 +736,7 @@ def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> 
     ]
     with tempfile.TemporaryDirectory(prefix="hard-eng-jscpd-") as output:
         subprocess.run(
-            [*rescan, "--min-tokens", "1", "--output", output],
+            [*rescan, "--min-tokens", "1", "--min-lines", "1", "--output", output],
             cwd=directory,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

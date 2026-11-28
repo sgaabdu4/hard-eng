@@ -647,7 +647,7 @@ def integrated_services(root: Path) -> list[str]:
             found.update(
                 name for name, pattern in patterns.items() if re.search(pattern, source)
             )
-            if uses_supabase(source):
+            if uses_supabase(source, path.suffix):
                 found.add("Supabase")
     return sorted(found)
 

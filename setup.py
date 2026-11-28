@@ -430,7 +430,7 @@ def configure_language(
     elif language == "python":
         configure_python(root, directory, package, changes)
     elif language == "javascript":
-        configure_javascript(root, directory, package, changes)
+        configure_javascript(root, directory, package, packages, changes)
     elif language == "deno":
         from deno_setup import configure_deno
 
@@ -438,7 +438,11 @@ def configure_language(
 
 
 def configure_javascript(
-    root: Path, directory: Path, package: Group, changes: dict[str, str]
+    root: Path,
+    directory: Path,
+    package: Group,
+    packages: list[Group],
+    changes: dict[str, str],
 ) -> None:
     from project_files import read_project_file
     from project_setup import javascript_manager, native_typecheck
@@ -450,7 +454,10 @@ def configure_javascript(
         # Land the update so the migration can be committed under the new gates.
         print(f"Bun migration pending: {error}", file=sys.stderr)
         manager = "bun"
-    typescript_config(root, directory, package["sources"], changes)
+    from deno_setup import nested_deno_children
+
+    deno_children = nested_deno_children(root, directory, package, packages)
+    typescript_config(root, directory, package["sources"], changes, deno_children)
     scripts = read_project_file(directory / "package.json", root).get("scripts", {})
     if native_typecheck(scripts, package["checks"]):
         wrapper = {"name": "project-typecheck", "role": "project-typecheck"}

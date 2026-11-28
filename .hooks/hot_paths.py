@@ -267,9 +267,52 @@ def describe(result: dict[str, object]) -> str:
     return f"{result['path']}:{start['line']} {extra['message']}"
 
 
+def sql_rls_results(root: Path, paths: list[str] | None) -> list[dict[str, object]]:
+    from supabase_setup import RLS_AUTH_HEADER, uncached_rls_auth_lines
+
+    prefixes = tuple(
+        PurePosixPath(p).as_posix().rstrip("/")
+        for p in (paths or ["."])
+        if p not in {".", "./"}
+    )
+    sql_files = [
+        path.relative_to(root).as_posix()
+        for path in repository_files(root)
+        if path.suffix == ".sql"
+        and not path.relative_to(root).as_posix().startswith((".agents/", ".hooks/"))
+        and not nonproduction_source(path.relative_to(root))
+        and (
+            not prefixes
+            or any(
+                path.relative_to(root).as_posix() == pref
+                or path.relative_to(root).as_posix().startswith(f"{pref}/")
+                for pref in prefixes
+            )
+        )
+    ]
+    if not sql_files:
+        return []
+    skipped = generated_sources(root, sql_files)
+    found: list[dict[str, object]] = []
+    for name in sorted(sql_files):
+        if name in skipped:
+            continue
+        text = (root / name).read_text(errors="replace")
+        for line, call in uncached_rls_auth_lines(text):
+            found.append(
+                {
+                    "check_id": "uncached-rls-auth-sql",
+                    "path": name,
+                    "start": {"line": line, "col": 1},
+                    "extra": {"message": f"{RLS_AUTH_HEADER} ({call})"},
+                }
+            )
+    return found
+
+
 def scan_all(root: Path, timeout: float = 600, paths: list[str] | None = None) -> int:
     """List every finding in the named files, else the whole repository."""
-    results = findings(root, paths or ["."], timeout)
+    results = [*findings(root, paths or ["."], timeout), *sql_rls_results(root, paths)]
     for result in results:
         print(describe(result))
     print(f"HE-HOT-PATH: {len(results)} findings")
