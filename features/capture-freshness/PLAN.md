@@ -39,7 +39,7 @@ Single source: (1) "Is this capture record current at H?" gets one owner, `captu
 
 Blockers: None
 Handoff: Approval
-Authority: Autonomous mode. The maintainer's build brief of 2026-11-28 approves the build of this plan on a task branch into `develop`. It gives no authority to run `ship` or to merge.
+Authority: Autonomous mode. The maintainer's build brief of 2026-11-28 approves the build of this plan on a task branch into `develop`. The coordinator merges through ship; the builder does not ship or merge.
 Rule:
 1. A record with `commit == head` is judged as today, with no new git call.
 2. A record of another commit counts only when it was clean (`dirty` false) and git knows both commits.
@@ -124,3 +124,6 @@ Real service: N/A — the change calls no outside service. The GitHub attachment
 Review: the first independent review found six items. Fixed: a submodule pin change hid behind `ignore = all` (the diff now sets `--ignore-submodules=none`); plan captures were classified from the working tree, so an untracked plan made a local check and a pre-push snapshot disagree (they now read the plan folders of the head commit); the rule text told users to capture again after a test-named file change and at the exact base and head; the rebase test used straight history (a diverged-history test now refuses a capture whose UI change the head lacks); the plan text pre-judged a risk and named a `measure` trace that the test does not run. The third review found two more, both fixed: the guide did not send the reader back to the PR branch after a Before capture, and the unchanged pair test used straight history (it now replays the topic onto a moved base). The second review found four more. Fixed: a symlinked plan counted as a plan (the lookup now skips mode 120000); the plan folder lookup ran for each width (it is asked once for each head); the positive rebase test used straight history (a replayed commit test now exists); the ship guide told readers to capture the base and head before it said that existing captures can count (the commands are now conditional).
 Review declined: a `.gitignore` edit can change the files that a Tailwind v4 build finds :: the plan lists `.gitignore` as neutral on purpose, because a Hard Eng update can write it; the case needs an edit that ignores the only template that uses a utility class, and a project that builds this way can list `.gitignore` under `ui_paths`, which makes it refuse.
 Retro: (1) the first plan counted a capture at the base as stale in two existing tests only because their fixtures changed no file in git; the fixtures now hold a real UI change, so the refuse check proves the new rule → `tests/test_ui_quality.py::test_unchanged_pair_needs_equal_captures` and `tests/test_ui_capture_match.py::test_unchanged_pair_uses_pr_base_sha_after_merge`.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
