@@ -29,7 +29,7 @@ PAGE = (
 
 def measured_page(
     tmp_path: Path, site: str, browser: ModuleType, page: str, html: str
-) -> dict[str, dict[str, object]]:
+) -> str:
     (tmp_path / f"pages/{page}.html").write_text(html)
     name = session()
     plain_step(tmp_path, name, "set", "viewport", "1280", "900")
@@ -41,13 +41,13 @@ def measured_page(
         assert code == 0
     finally:
         plain_step(tmp_path, name, "close")
-    return json.loads((tmp_path / ".hard-eng/browser/state-1280.json").read_text())
+    return (tmp_path / ".hard-eng/browser/state-1280.json").read_text()
 
 
 def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    record = measured_page(tmp_path, site, browser, "reach", PAGE)
+    record = json.loads(measured_page(tmp_path, site, browser, "reach", PAGE))
     rows = {item["at"]: item for item in record["measured"]["reach"]}
     assert rows["Call tenant"]["row"] == 340
     assert rows["Call tenant"]["to"] == "412 3rd Ave"
@@ -105,7 +105,7 @@ GROUPS = (
 def test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    record = measured_page(tmp_path, site, browser, "groups", GROUPS)
+    record = json.loads(measured_page(tmp_path, site, browser, "groups", GROUPS))
     reach = record["measured"]["reach"]
     facts = sorted(item["at"] for item in reach if "gap" in item)
     assert facts == ["Call landlord", "Call tenant"], facts
