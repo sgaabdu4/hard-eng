@@ -333,6 +333,8 @@ def deno_freshness_step_text(
 def _reject_unowned_in_dir(
     fn_root: Path, manifests: list[Path], manifest_dirs: set[Path], root: Path
 ) -> None:
+    from gate_config import SKIPPED_FOLDERS
+
     if not fn_root.is_dir() or fn_root.resolve() in manifest_dirs:
         return
     fn_dirs = sorted(
@@ -346,8 +348,13 @@ def _reject_unowned_in_dir(
     if not fn_dirs:
         return
     local_dirs = {d for d in manifest_dirs if d.is_relative_to(fn_root.resolve())}
-    for item in sorted(fn_root.rglob("*")):
+    scan_root = fn_root / "_shared" if (fn_root / "package.json").is_file() else fn_root
+    if not scan_root.is_dir():
+        return
+    for item in sorted(scan_root.rglob("*")):
         if not item.is_file() or item.suffix not in DENO_SUFFIXES:
+            continue
+        if SKIPPED_FOLDERS & set(item.relative_to(fn_root).parts):
             continue
         res = item.resolve()
         if any(res.is_relative_to(folder) for folder in local_dirs):

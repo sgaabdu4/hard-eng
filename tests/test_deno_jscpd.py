@@ -856,3 +856,47 @@ def test_advisor_review_fixes_m1_to_m6_and_minors(
     deno_setup.validate_deno_command(
         ["deno", "check", "--unstable-kv"], "types", deno_repo, "deno"
     )
+
+
+def test_rls_natural_order_db_isolation_and_js_tooling_beside_deno(
+    tmp_path: Path,
+) -> None:
+    """Keep db/<svc> isolated, replay v2 before v10, and allow JS tooling/node_modules beside per-function Deno."""
+    import supabase_rls
+
+    bad = "CREATE TABLE public.notes (user_id uuid);\nCREATE POLICY p ON public.notes FOR SELECT USING (user_id = auth.uid());\n"
+    good = "ALTER POLICY p ON public.notes USING (user_id = (SELECT auth.uid()));\n"
+    reintroduced = "ALTER POLICY p ON public.notes USING (user_id = auth.uid());\n"
+    db_hits = supabase_rls.rls_hits_for_files(
+        [("db/accounts/V1.sql", bad), ("db/billing/V1.sql", good)]
+    )
+    assert any(path == "db/accounts/V1.sql" for path, _, _ in db_hits)
+    nat_hits = supabase_rls.rls_hits_for_files(
+        [
+            ("db/migration/v10/V10.sql", reintroduced),
+            ("db/migration/v1/V1.sql", bad),
+            ("db/migration/v2/V2.sql", good),
+        ]
+    )
+    assert any(path == "db/migration/v10/V10.sql" for path, _, _ in nat_hits)
+
+    js_side = _seed(
+        tmp_path / "js-beside-deno",
+        {
+            "supabase/functions/package.json": '{"name": "fn-tools"}\n',
+            "supabase/functions/deno.json": '{"workspace": ["./fn1"]}\n',
+            "supabase/functions/vitest.config.ts": "export default {};\n",
+            "supabase/functions/node_modules/pkg/index.ts": "export const x = 1;\n",
+            "supabase/functions/fn1/deno.json": "{}\n",
+            "supabase/functions/fn1/index.ts": "export const ok = 1;\n",
+        },
+    )
+    kept = deno_setup.filter_deno_manifests(
+        [
+            js_side / "supabase/functions/package.json",
+            js_side / "supabase/functions/deno.json",
+            js_side / "supabase/functions/fn1/deno.json",
+        ],
+        js_side,
+    )
+    assert js_side / "supabase/functions/fn1/deno.json" in kept

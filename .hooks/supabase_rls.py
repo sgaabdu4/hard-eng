@@ -828,19 +828,26 @@ def _collect_active_hits(
 
 
 def _supabase_project_scope(name: str) -> str:
-    """Group SQL files by project root (supabase, migrations, migration, drizzle, db) so sibling databases stay isolated without splitting per-migration/release folders."""
+    """Group SQL files by migration root (supabase, migrations, migration, drizzle) or parent dir so sibling databases stay isolated."""
     path = PurePosixPath(name)
     parts = path.parts
-    for marker in ("supabase", "migrations", "migration", "drizzle", "db"):
+    for marker in ("supabase", "migrations", "migration", "drizzle"):
         if marker in parts:
             return "/".join(parts[: parts.index(marker) + 1])
     return str(path.parent)
 
 
+def _natural_sql_key(item: tuple[str, str]) -> list[tuple[int, int, str]]:
+    return [
+        (0, int(part), "") if part.isdigit() else (1, 0, part.lower())
+        for part in re.split(r"(\d+)", item[0])
+    ]
+
+
 def rls_hits_for_files(
     files: list[tuple[str, str]], wanted: set[str] | None = None
 ) -> list[tuple[str, int, str]]:
-    """Replay SQL files chronologically per database scope, returning active uncached RLS auth calls."""
+    """Replay SQL files in natural migration order per database scope, returning active uncached RLS auth calls."""
     grouped: dict[str, list[tuple[str, str]]] = {}
     for name, text in files:
         grouped.setdefault(_supabase_project_scope(name), []).append((name, text))
@@ -849,7 +856,7 @@ def rls_hits_for_files(
         known: dict[TableKey, set[str]] = {}
         policies: PolicyState = {}
         untracked: list[PolicyHit] = []
-        for name, text in scope_files:
+        for name, text in sorted(scope_files, key=_natural_sql_key):
             _scan_sql_in_place(text, name, 0, known, policies, untracked)
         active.extend(_collect_active_hits(policies, untracked))
     active.sort(key=lambda item: (item[0], item[1]))
