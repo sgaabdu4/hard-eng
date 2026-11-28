@@ -1,0 +1,59 @@
+# The reach fact skips a top bar's actions, and a far claim with no fact cannot stand
+
+Status: Complete
+
+## Outcome + scope
+
+A control inside a page landmark or a control group gets no reach fact, so a top bar with its actions at the right end no longer fails Alignment as far from the brand text. A far claim on a control with no reach fact is refused as one that code cannot prove. Non-goals: changing the far limits; the gap, align, size and radius facts.
+
+## Sources + coverage
+
+Sources: N/A — the request is the only source: the coordinator's message of 2026-11-28 with the measure of a real admin page at 1280 px, where three global actions in a `<header>` were recorded as far from the brand text (gaps 725, 785 and 861 px in a 1232 px row).
+Deliverables: None
+
+## Repository context
+
+Owners: `.hooks/ui_measure.py` (the reach script, `GROUPED` list) owns which controls get a reach fact. `.hooks/look_facts.py` (`item_keys`, `_covered`) owns which far keys exist. `.hooks/look_answer.py` (`key_problem`) owns the refusal of an item.
+Same cause: PR 754 added the reach fact. It paired each control with the nearest text before it on the same line, in their common ancestor, with no check for the kind of ancestor. A page landmark (`header`, `nav`, `footer`, `banner`, `navigation`, `contentinfo`) or a control group (`toolbar`, `menubar`, `tablist`) puts actions at its far end on purpose, so the pair says nothing about the control. The reach script is the only place that pairs a control with the nearest text before it.
+Other facts that pair elements, checked for a landmark mis-pair: gaps pair two neighbouring children of one parent and only when the measured space equals the declared margin or gap, so a space-between top bar gives no gap fact and a header with a real `gap: 8px` gives a true fact about two neighbours; align reads one text against its own parent; size, tap and radii read one element; duplicate and competing buttons group the buttons of one parent and are not a distance claim. None of them pairs across a landmark by "nearest text before", so none changes.
+Header inside a card or article: also skipped, because `closest` matches any `header`. This loses a real far case where a card header holds a title at the left and an action far at the right, in a row over 768 px. That layout is the same intended top bar pattern, so the loss is accepted.
+Single source: the landmark list is one constant in the reach script. The refusal text is one constant, `NO_REACH`, in `look_answer.py`. No other copy was found by searching `.hooks` and `tests` for `header`, `nav` and `toolbar` lists.
+Claim with no fact, the choice: refuse. Keeping the claim as judgement would let the same false Fail stand: the reviewer writes `[judgement]` far from its text, code has no fact to disprove it, and the look record fails Alignment again. A refusal cannot recreate that Fail. A record made before reach facts existed has no `reach` list, so there the claim stays with the reviewer, as before.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: The coordinator merges through ship; this builder does not ship or merge. The brief named the fault, the fix and the tests.
+
+## Acceptance + steps
+
+- [x] The real measure script at 1280 px records no reach fact for a `<header>` brand with three right-end actions, for a `header` inside an `article`, a `nav`, a `footer`, and role `toolbar` and `tablist` groups → `tests/test_look_reach_browser.py::test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact`
+- [x] A button pushed across a 1200 px row still has a fact and is far, and a button at the right end of a 340 px strip still has a fact and passes → `tests/test_look_reach_browser.py::test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact` and `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`
+- [x] The same `[far]` items on controls with no reach fact (`Ask`, `Notifications`, `Logout`) are refused, as `[far]` and as `[judgement]`, and a decided old line does not become a code Fail; a record with no reach control gives a covered line that says so → `tests/test_look_reach.py::test_a_far_claim_on_a_control_with_no_reach_fact_cannot_stand`
+- [x] A record made before reach facts keeps the claim with the reviewer → `tests/test_look_reach.py::test_an_unnamed_control_or_an_old_record_leaves_the_claim_to_the_reviewer`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On `origin/develop` the new browser test fails (`['Archive', 'Ask', 'Call landlord', 'Call tenant', 'Contact us', 'Edit card', ...]` has a fact for every landmark control) and the new look test fails (the `[far]` item for `Ask` is refused with the old "names no key" text, and a record with no reach control still lists the far kind). The existing reach tests pass before the edit.
+Execution: One builder in an isolated worktree: the landmark list in the reach script, the far kind kept only for a record that holds reach facts, one refusal text, two new tests.
+
+## Risks + recovery
+
+A reviewer who now writes a far claim for a top bar action gets the refusal and must drop the item. A real far control inside a card header is no longer measured. Recovery: revert the commit.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Passed
+Evidence: The focused tests (127 in the reach, keys, cite, facts and proof kinds files), the static gates and the Complete check passed on the head.
+E2E: N/A — the browser test drives the real measure script in a real browser session on a page that has the failing layout, and no other user journey changes.
+Real service: N/A — no service is called.
+Retro: Escaped bug: the gate that should have caught it is the tests gate, `tests/test_look_reach_browser.py`: its page held rows and a table but no top bar with global actions, so the pairing with the brand text was never a row. Fix: skip landmarks and control groups in the reach script, refuse a far claim with no fact, and add a page with every landmark kind.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
