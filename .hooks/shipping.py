@@ -928,7 +928,9 @@ def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
 
     review_bypass, identity = False, (owner, name, number)
     rule_note = (
-        branch_rule_note(resolved_root, policy, identity) if stage == "ready" else None
+        branch_rule_note(resolved_root, policy, identity, pull.base_ref)
+        if stage == "ready"
+        else None
     )
     with Noted(rule_note):
         if stage == "ready":

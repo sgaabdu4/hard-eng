@@ -110,11 +110,11 @@ def _visible_rules(ref: dict[str, JsonValue]) -> tuple[set[str], bool, bool]:
 
 
 def branch_rule_note(
-    root: Path, policy: ShippingPolicy, identity: tuple[str, str, int]
+    root: Path, policy: ShippingPolicy, identity: tuple[str, str, int], base: str
 ) -> str | None:
-    """A line when the rules cannot be read; a refusal when the base branch is readable and does not require every shipping check."""
+    """A line when the rules of the PR's base branch cannot be read; a refusal when they are readable and do not require every shipping check."""
     owner, name, number = identity
-    checks, base = policy["checks"], policy["base"]
+    checks = policy["checks"]
     try:
         data, pull = _graphql_pull(root, owner, name, number, _RULE_QUERY)
         ref = _dict(pull.get("baseRef"))

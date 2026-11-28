@@ -46,7 +46,7 @@ HISTORY = (
 )
 HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 RESETS = ("branch: Created from", "branch: Reset to")
-FINDING_START = re.compile(r"^[\s>*#`\-\d.)]*([\w./-]+\.\w+:\d+)")
+FINDING_START = re.compile(r"^[\s>*#`\[\-\d.)]*([\w./-]+\.\w+:\d+)")
 
 
 def agy_read_only_paths(root: Path) -> list[Path]:
@@ -476,7 +476,11 @@ def unanswered_findings(root: Path, record: dict[str, str], revision: str) -> li
     declined = declined_findings(root, point, revision) if point else []
     if not found:
         return [] if declined else ["findings that name no file and line"]
-    return [item for item in found if not any(item in line for line in declined)]
+    return [
+        item
+        for item in found
+        if not any(re.search(re.escape(item) + r"(?!\d)", line) for line in declined)
+    ]
 
 
 def shipping_note(root: Path, revision: str) -> str | None:
