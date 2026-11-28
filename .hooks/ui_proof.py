@@ -65,6 +65,7 @@ TOOL_FILES = frozenset(
 )
 TOOL_FILE_NAMES = frozenset((".semgrepignore", "analysis_options.yaml"))
 CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
+PLAN_FOLDERS: dict[tuple[str, str], set[Path]] = {}
 
 
 @dataclass(frozen=True)
@@ -330,18 +331,24 @@ def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
 
 
 def committed_plan_folders(root: Path, head: str) -> set[Path]:
-    """The folders of the plans that the head commit holds, so a local check and a pre-push snapshot of the same head agree."""
-    done = subprocess.run(
-        ["git", "ls-tree", "-r", "-z", "--name-only", head],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    names = done.stdout.split("\0") if done.returncode == 0 else []
-    return {Path(name).parent for name in names if is_plan_path(Path(name))} - {
-        Path(".")
-    }
+    """The folders of the regular plan files that the head commit holds (no symlink), so a local check and a pre-push snapshot of the same head agree; asked once for each head."""
+    key = (str(root), head)
+    if key not in PLAN_FOLDERS:
+        done = subprocess.run(
+            ["git", "ls-tree", "-r", "-z", head],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        entries = done.stdout.split("\0") if done.returncode == 0 else []
+        PLAN_FOLDERS[key] = {
+            Path(name).parent
+            for mode_and_sha, _, name in (entry.partition("\t") for entry in entries)
+            if mode_and_sha and not mode_and_sha.startswith("120000")
+            if is_plan_path(Path(name))
+        } - {Path(".")}
+    return PLAN_FOLDERS[key]
 
 
 def carry_changes(
