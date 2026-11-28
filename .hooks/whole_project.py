@@ -433,14 +433,13 @@ def rls_auth_hits(root: Path, texts: dict[str, str]) -> list[str]:
     ]
     if not sql_files:
         return []
-    from supabase_setup import uncached_rls_auth_hits
+    from supabase_rls import rls_hits_for_files
 
     skipped = generated_sources(root, sql_files)
+    ordered = [(name, texts[name]) for name in sorted(sql_files) if name not in skipped]
     return [
-        hit
-        for name in sorted(sql_files)
-        if name not in skipped
-        for hit in uncached_rls_auth_hits(name, texts[name])
+        f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
+        for name, line, call in rls_hits_for_files(ordered)
     ]
 
 

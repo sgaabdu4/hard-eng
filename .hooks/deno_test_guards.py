@@ -8,11 +8,11 @@ from source_scan import scanned_spans, unescape_js_string
 from untrusted_input import CAST_RULE
 
 DENO_TEST_CALL = re.compile(
-    r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*\("""
+    r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*(?:\?\.\s*)?\("""
 )
 DENO_TEST_PROP_OFF = re.compile(
     r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*"""
-    r"""(?:\.\s*(?:ignore|only)|\[\s*['"`](?:ignore|only)['"`]\s*\])\s*\("""
+    r"""(?:\??\.\s*(?:ignore|only)|(?:\?\.)?\s*\[\s*['"`](?:ignore|only)['"`]\s*\])\s*(?:\?\.\s*)?\("""
 )
 DENO_TEST_OPT_OFF = re.compile(
     r"""(?:\b(?:skip|ignore)|(?:\[\s*)?['"`](?:skip|ignore)['"`](?:\s*\])?)\s*:\s*(?:true\b|['"`])"""
@@ -108,7 +108,7 @@ def has_deno_test_call(path: Path) -> bool:
     if path.suffix not in DENO_SUFFIXES or not path.is_file():
         return False
     raw = path.read_text(errors="replace")
-    if "Deno" not in raw:
+    if "Deno" not in raw and "\\u" not in raw:
         return False
     masked = _mask_non_key_literals(raw, path.suffix)
     return (
@@ -159,7 +159,7 @@ def deno_test_switch_offs(
     if not target.is_file():
         return []
     raw = target.read_text(errors="replace")
-    if "Deno" not in raw:
+    if "Deno" not in raw and "\\u" not in raw:
         return []
     masked = _mask_non_key_literals(raw, suffix)
     added_lines = {number for number, _ in added}
@@ -185,8 +185,8 @@ def deno_test_switch_offs(
 
 
 def validate_deno_biome_typing(command: list[str]) -> None:
-    """Require a direct Biome lint gate enforcing noUnsafeTypeAssertion across the whole Deno package."""
-    if not command or Path(command[0]).name != "biome" or command[1:2] != ["lint"]:
+    """Require a direct bare `biome lint` gate enforcing noUnsafeTypeAssertion across the whole Deno package."""
+    if not command or command[0] != "biome" or command[1:2] != ["lint"]:
         actual = command[0] if command else ""
         raise ValueError(
             f"HE-NO-SWITCH-OFF: Deno typing-style gate must invoke `biome lint` directly instead of {actual!r}"

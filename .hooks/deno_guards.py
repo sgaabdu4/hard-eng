@@ -193,6 +193,7 @@ def _normalize_pattern(pattern: str, directory: Path | None = None) -> str:
     trailing = pattern.endswith("/")
     text = pattern
     if text.startswith("/"):
+        matched_base = False
         if directory is not None:
             for base in (
                 directory.as_posix().rstrip("/"),
@@ -202,8 +203,12 @@ def _normalize_pattern(pattern: str, directory: Path | None = None) -> str:
                     return ""
                 if text.startswith(f"{base}/"):
                     text = text[len(base) + 1 :]
+                    matched_base = True
                     break
-        text = text.lstrip("/")
+        if not matched_base:
+            if not any(ch in text for ch in "*?[{"):
+                return posixpath.normpath(text)
+            text = text.lstrip("/")
     if not text:
         return ""
     norm = posixpath.normpath(text)
@@ -483,26 +488,24 @@ def _test_owned_files(
     from deno_setup import has_deno_test_call
 
     all_owned = _effective_owned(directory, children, scoped_owned, tests_only=False)
-    selected = {item for item in all_owned if is_deno_test_file(PurePosixPath(item))}
+    selected = {
+        item
+        for item in all_owned
+        if is_deno_test_file(PurePosixPath(item))
+        or has_deno_test_call(directory / item)
+    }
     positive = [
         raw
         for raw in _normalized_patterns(table.get("include"))
         if not raw.startswith("!")
     ]
-    if not positive:
-        return sorted(selected)
     exact = {
-        _normalize_pattern(raw)
+        _normalize_pattern(raw, directory)
         for raw in positive
         if not any(ch in raw for ch in "*?[{")
     }
     for item in all_owned:
-        if item in selected:
-            continue
-        if item in exact or (
-            any(_pattern_matches(raw, item, match_ancestors=True) for raw in positive)
-            and has_deno_test_call(directory / item)
-        ):
+        if item in exact:
             selected.add(item)
     return sorted(selected)
 
@@ -810,13 +813,12 @@ def _validate_deno_role_requirements(
 
 def _validate_non_deno_command(
     command: list[str],
-    executable: str,
     role: str | None,
     directory: Path | None,
     language: str | None,
 ) -> None:
     if language == "deno" and role == "duplicates":
-        if executable != "jscpd":
+        if command[0] != "jscpd":
             raise ValueError(
                 f"HE-NO-SWITCH-OFF: Deno duplicates gate must invoke `jscpd` directly instead of {command[0]!r}"
             )
@@ -835,6 +837,10 @@ def _validate_non_deno_command(
         raise ValueError(
             f"HE-NO-SWITCH-OFF: Deno {role} gate must invoke `deno` directly instead of {command[0]!r}"
         )
+    if Path(command[0]).name == "deno":
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: invoke `deno` directly instead of {command[0]!r}"
+        )
     from command_words import direct
 
     unwrapped = direct(command, directory or Path())
@@ -850,12 +856,11 @@ def validate_deno_command(
     directory: Path | None = None,
     language: str | None = None,
 ) -> None:
-    """Require direct Deno/jscpd/Biome invocation and enforce flag allowlists and whole-package scope."""
+    """Require direct bare Deno/jscpd/Biome invocation and enforce flag allowlists and whole-package scope."""
     if not command:
         return
-    executable = Path(command[0]).name
-    if executable != "deno":
-        _validate_non_deno_command(command, executable, role, directory, language)
+    if command[0] != "deno":
+        _validate_non_deno_command(command, role, directory, language)
         return
     expected_sub = DENO_ROLE_SUBCOMMANDS.get(role or "")
     if expected_sub is not None and (len(command) < 2 or command[1] != expected_sub):
@@ -879,6 +884,44 @@ def validate_deno_command(
     _validate_deno_role_requirements(subcommand, flags, role, directory)
 
 
+def _prepare_deno_special(
+    directory: Path,
+    command: list[str],
+    role: str | None,
+    group: Group,
+    groups: list[Group] | None,
+) -> list[str] | None:
+    if role == "duplicates":
+        if command[0] != "jscpd":
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno duplicates gate must invoke `jscpd` directly instead of {command[0]!r}"
+            )
+        from deno_jscpd import validate_deno_jscpd
+        from gate_runner import production_files
+
+        validate_deno_jscpd(
+            directory,
+            group,
+            command,
+            production_files(directory, group, groups=groups),
+        )
+        return command
+    if role == "typing-style":
+        from deno_test_guards import (
+            deno_isolated_biome_config,
+            validate_deno_biome_typing,
+        )
+
+        validate_deno_biome_typing(command)
+        cfg = deno_isolated_biome_config()
+        return [command[0], command[1], f"--config-path={cfg}", *command[2:]]
+    if role in MANDATORY_DENO_ROLES and command[0] != "deno":
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: Deno {role} gate must invoke `deno` directly instead of {command[0]!r}"
+        )
+    return None
+
+
 def prepare_deno_command(
     directory: Path,
     command: list[str],
@@ -887,37 +930,17 @@ def prepare_deno_command(
     groups: list[Group] | None = None,
 ) -> list[str]:
     """Bind Deno install/check/test gates to inline entrypoints/frozen lock, validate jscpd, and isolate Biome typing-style."""
-    from deno_jscpd import validate_deno_jscpd
     from deno_setup import deno_workspace_root, inline_external_files
 
     if not command:
         return command
-    executable = Path(command[0]).name
-    if group is not None and group.get("language") == "deno":
-        if role == "duplicates":
-            if executable != "jscpd":
-                raise ValueError(
-                    f"HE-NO-SWITCH-OFF: Deno duplicates gate must invoke `jscpd` directly instead of {command[0]!r}"
-                )
-            from gate_runner import production_files
-
-            validate_deno_jscpd(
-                directory,
-                group,
-                command,
-                production_files(directory, group, groups=groups),
-            )
-            return command
-        if role == "typing-style":
-            from deno_test_guards import (
-                deno_isolated_biome_config,
-                validate_deno_biome_typing,
-            )
-
-            validate_deno_biome_typing(command)
-            cfg = deno_isolated_biome_config()
-            return [command[0], command[1], f"--config-path={cfg}", *command[2:]]
-    if executable != "deno" or len(command) < 2:
+    if (
+        group is not None
+        and group.get("language") == "deno"
+        and (special := _prepare_deno_special(directory, command, role, group, groups))
+    ):
+        return special
+    if command[0] != "deno" or len(command) < 2:
         return command
     from deno_test_guards import active_deno_flags, deno_entrypoints
 

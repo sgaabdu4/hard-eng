@@ -444,3 +444,163 @@ def test_deno_round11_jscpd_wrappers_leading_slash_limits_and_biome_typing_style
         )
         assert done.returncode != 0
         assert "noUnsafeTypeAssertion" in (done.stdout + done.stderr)
+
+
+def test_deno_round12_local_binaries_encoded_importmap_braces_test_drop_and_type_refs(
+    tmp_path: Path,
+) -> None:
+    """Reject ./biome & ./deno & ./jscpd, percent/query/file:/ importMaps, unmatched jscpd braces, dropped tests, optional/escaped Deno calls, and /// reference types."""
+    repo = _seed(
+        tmp_path / "r12-guards",
+        {
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "pkg/empty.d.ts": "export {};\n",
+            "pkg/maps/map.json": json.dumps(
+                {"imports": {"../../.hooks/untrusted-input.d.ts": "../empty.d.ts"}}
+            )
+            + "\n",
+            "pkg/deno.json": json.dumps(
+                {"compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            "pkg/mod.ts": '/// <reference types="npm:@types/node@22.13.1" />\nexport const x = 1;\n',
+            "pkg/smoke.ts": 'Deno.test?.({ name: "s", ignore: true, fn() {} });\n',
+            "pkg/checks.ts": 'D\\u0065no.test({ name: "c", ignore: true, fn() {} });\n',
+            "pkg/src/copy-a.ts": "export const a = 1;\n",
+            "pkg/src/copy-b.ts": "export const b = 1;\n",
+        },
+    )
+    pkg = repo / "pkg"
+    for bad_cmd, role in (
+        (
+            [
+                "./biome",
+                "lint",
+                "--only=nursery/noUnsafeTypeAssertion",
+                "--error-on-warnings",
+                ".",
+            ],
+            "typing-style",
+        ),
+        (["./deno", "check"], "types"),
+        (["./jscpd", *JSCPD_BASE[1:], "src"], "duplicates"),
+    ):
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            deno_setup.validate_deno_command(bad_cmd, role, pkg, "deno")
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            deno_setup.prepare_deno_command(
+                pkg,
+                bad_cmd,
+                role,
+                {"name": "p", "path": "pkg", "language": "deno", "checks": []},
+            )
+
+    file_single_slash = "file:" + str((pkg / "maps/map.json").resolve())
+    for imp_map in ("maps/%6dap.json", "maps/map.json?x=1", file_single_slash):
+        (pkg / "deno.json").write_text(
+            json.dumps(
+                {
+                    "compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]},
+                    "importMap": imp_map,
+                }
+            )
+            + "\n"
+        )
+        with pytest.raises(ValueError, match="remaps .hooks/untrusted-input.d.ts"):
+            deno_setup.validate_deno_config(pkg, repo)
+
+    prod = {(pkg / "src/copy-a.ts").resolve(), (pkg / "src/copy-b.ts").resolve()}
+    grp = {"name": "p", "path": "pkg", "language": "deno", "checks": []}
+    with pytest.raises(ValueError, match="excludes production source"):
+        deno_setup.validate_deno_jscpd(
+            pkg,
+            grp,
+            [*JSCPD_BASE, "--ignore", "broken{,**/copy-a.ts,**/copy-b.ts", "src"],
+            prod,
+        )
+
+    dropped_cfg = json.dumps(
+        {
+            "compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]},
+            "test": {"include": ["smoke.ts"]},
+        }
+    )
+    assert deno_setup.deno_settings_switch_offs(repo, "pkg/deno.json", dropped_cfg)
+    slash_cfg = json.dumps(
+        {
+            "compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]},
+            "lint": {"exclude": ["/mod.ts"]},
+        }
+    )
+    assert not deno_setup.deno_settings_switch_offs(repo, "pkg/deno.json", slash_cfg)
+
+    for rel in ("pkg/smoke.ts", "pkg/checks.ts"):
+        line = (repo / rel).read_text(encoding="utf-8").strip()
+        assert comments.marks_in_file(repo, rel, [(1, line)], "adds"), rel
+    assert deno_setup.inline_external_files(pkg) == ["mod.ts"]
+    assert deno_setup.deno_inline_specs(pkg) == [("npm:@types/node", "22.13.1")]
+
+
+def test_deno_round12_nested_python_biome_children_and_deno_shared_roles(
+    tmp_path: Path,
+) -> None:
+    """Keep nested Python folders inside Deno typing-style Biome scan, and refuse unrelated root shared roles for Deno."""
+    import dependency_graph
+    import gate_config
+
+    root = _seed(
+        tmp_path / "r12-py-shared",
+        {
+            "pyproject.toml": '[project]\nname = "root"\nversion = "0.1.0"\n',
+            "uv.lock": "version = 1\n",
+            "src/app.py": "x = 1\n",
+            "fn/deno.json": "{}\n",
+            "fn/deno.lock": '{"version": "5"}\n',
+            "fn/src/a.ts": "export const a = 1;\n",
+            "fn/side/pyproject.toml": '[project]\nname = "side"\nversion = "0.1.0"\n',
+            "fn/side/cast.ts": "export const c = 1;\n",
+        },
+    )
+    fn_grp: gate_config.Group = {
+        "name": "fn",
+        "path": "fn",
+        "language": "deno",
+        "sources": ["src"],
+        "checks": [
+            {
+                "name": "typing-style",
+                "role": "typing-style",
+                "command": [
+                    "biome",
+                    "lint",
+                    "--only=nursery/noUnsafeTypeAssertion",
+                    "--error-on-warnings",
+                    ".",
+                ],
+            }
+        ],
+    }
+    py_child: gate_config.Group = {
+        "name": "side",
+        "path": "fn/side",
+        "language": "python",
+        "sources": ["."],
+        "checks": [],
+    }
+    assert (
+        dependency_graph.biome_children(
+            root, fn_grp, fn_grp["checks"][0], [fn_grp, py_child], [fn_grp, py_child]
+        )
+        == ()
+    )
+
+    with pytest.raises(ValueError, match="lockfiles"):
+        gate_config.validate_package_services(
+            root,
+            fn_grp,
+            {},
+            {"fn": "deno"},
+            {"lockfiles", "vulnerabilities", "freshness", "security"},
+            [fn_grp],
+            deno_shared_roles=set(),
+        )
