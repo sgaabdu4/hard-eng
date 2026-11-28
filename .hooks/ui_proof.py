@@ -53,7 +53,7 @@ MERGE_ROUTE = (
     "A PR that was merged outside ship has one more route: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
     "(`browser capture` for a web screen, native screenshots for a native one), then run "
-    "`look <After images>`; put those After images and the `Look review:` block in the PR body, then run delivered again"
+    "`look <After images>`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone, then run delivered again"
 )
 
 
