@@ -170,6 +170,13 @@ TONAL = {
         ),
         1,
     ),
+    "dimmed-card-over-a-gradient": (
+        (
+            "<div style='background-image:linear-gradient(#fff,#f3f4f6)'>"
+            f"<div style='background:#fff;opacity:.5'>{pair('color:#1e3a8a;background:#dbeafe')}</div></div>"
+        ),
+        0,
+    ),
     "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
 }
 

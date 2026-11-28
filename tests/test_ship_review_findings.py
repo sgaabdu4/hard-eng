@@ -9,6 +9,7 @@ import challenge
 import pytest
 import ship_actions
 from conftest import commit, fake_cli, git
+from ship_record import record_ship
 from test_challenge import big, record_of, shipment
 
 TWO_FINDINGS = (
@@ -206,6 +207,7 @@ def test_a_refused_or_interrupted_review_check_leaves_no_ship_record(
         Mock(return_value=replace(shipment(branch), method="rebase")),
     )
     monkeypatch.setattr(ship_actions, "shipping_note", Mock(side_effect=failure))
+    record_ship(branch, 1, git(branch, "rev-parse", "HEAD"), "rebase")
     with pytest.raises(type(failure)):
         run_ready(branch)
     assert not (branch / ".git/hard-eng/ship/1.json").exists()
@@ -221,3 +223,27 @@ def test_a_decline_for_a_longer_path_does_not_answer_the_shorter_one(
     )
     with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
         challenge.shipping_note(branch, head)
+
+
+def test_a_decline_whose_text_names_another_finding_does_not_answer_it(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "src/b.py:9 retries the write at src/a.py:3 :: fine")
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_finding_in_a_dot_folder_is_answered_by_its_decline(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, ".hooks/x.py:483 reason text :: the caller never passes one")
+    head = review_with(
+        branch,
+        tmp_path,
+        monkeypatch,
+        "1. .hooks/x.py:483 reason text\nVERDICT: findings",
+    )
+    assert challenge.shipping_note(branch, head) is not None
