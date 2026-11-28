@@ -87,9 +87,11 @@ NOTICES = {
         1,
     ),
     "two-short-lines": (
-        f"<main>{HEADING}"
-        f"<div style='{NOTICE}'>Rent is due on the first day of each month</div>"
-        f"<div style='{NOTICE}'>Late fees start on the fifth day of the month</div></main>",
+        (
+            f"<main>{HEADING}"
+            f"<div style='{NOTICE}'>Rent is due on the first day of each month</div>"
+            f"<div style='{NOTICE}'>Late fees start on the fifth day of the month</div></main>"
+        ),
         1,
     ),
     "status-pill": (
