@@ -196,7 +196,11 @@ UPGRADES = {
 
 
 def stale_dependencies(
-    tool: str, text: str, fetch: Fetch, now: datetime
+    tool: str,
+    text: str,
+    fetch: Fetch,
+    now: datetime,
+    directory: Path | None = None,
 ) -> list[Stale]:
     cutoff = now - WAIT
     if tool == "bun":
@@ -204,7 +208,7 @@ def stale_dependencies(
     if tool == "deno":
         from deno_setup import deno_stale
 
-        return deno_stale(text, fetch, cutoff)
+        return deno_stale(text, fetch, cutoff, directory)
     if tool == "poetry":
         return poetry_rows(text)
     if tool in {"dart", "flutter"}:
@@ -334,7 +338,7 @@ def validate_freshness(
     now = now or datetime.now(UTC)
     tool = Path(gate["command"][0]).name
     try:
-        stale = stale_dependencies(tool, path.read_text(), fetch, now)
+        stale = stale_dependencies(tool, path.read_text(), fetch, now, directory)
     except OSError as error:
         raise ValueError(f"Registry unreachable: {error}") from error
     except (KeyError, TypeError, ValueError, AttributeError) as error:

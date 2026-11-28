@@ -20,8 +20,9 @@ Hard Eng installs `supabase-backend` and configures Supabase MCP only when the r
 Use GitHub Environment secrets directly when simple secret storage suffices; when a project needs staging + production parity and clean client account handover, keep environment config in one reviewed place using SOPS + `age`:
 
 - Commit `.sops.yaml` with **partial encryption** so non-secret IDs and URLs stay readable in diffs while secrets and database URLs stay ciphertext:
-  - `encrypted_regex: '^(.*(KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|DSN|DB_URL|DATABASE_URL|CONNECTION|WEBHOOK).*)$'`
+  - `encrypted_regex: '^(.*(KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|DSN|POSTGRES|PG_|DB_URL|DB_URI|DATABASE_URL|DATABASE_URI|CONNECTION|WEBHOOK).*)$'`
   - `mac_only_encrypted: true`
+  - Inspect the encrypted dotenv file before committing to confirm every password-bearing or secret key (including any custom database URI name) is `ENC[...]` ciphertext.
 - Store one `.env` file per environment (`config/staging.enc.env`, `config/production.enc.env`) so SOPS auto-detects dotenv format cleanly. SOPS ciphertext passes Gitleaks with zero exceptions.
 - Put **only** the environment's `SOPS_AGE_KEY` in GitHub Environment secrets (never repository-wide secrets on jobs without `environment:`, which Hard Eng's `zizmor` gate rejects).
 - In GitHub Actions:

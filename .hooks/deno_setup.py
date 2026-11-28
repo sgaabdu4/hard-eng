@@ -38,7 +38,15 @@ INLINE_EXTERNAL_SPECIFIER = re.compile(
     r"|\bimport\s*\(\s*(?:['\"](?:npm|jsr|https?):[^'\"]+['\"]|`(?:npm|jsr|https?):[^`$]+`)\s*\)"
     r"|\brequire\s*\(\s*['\"](?:npm|jsr):[^'\"]+['\"]\s*\))"
 )
+INLINE_REGISTRY_SPEC = re.compile(
+    r"(?:(?:from|import)\s+['\"]((?:npm|jsr):[^'\"]+)['\"]"
+    r"|\bimport\s*\(\s*(?:['\"]((?:npm|jsr):[^'\"]+)['\"]|`((?:npm|jsr):[^`$]+)`)\s*\)"
+    r"|\brequire\s*\(\s*['\"]((?:npm|jsr):[^'\"]+)['\"]\s*\))"
+)
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
+SPEC_VERSION = re.compile(
+    r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)(?:@(?P<ver>[^/]+))?"
+)
 Fetch = Callable[[str], object]
 
 __all__ = [
@@ -47,6 +55,7 @@ __all__ = [
     "configure_deno",
     "deno_dependency",
     "deno_eligible",
+    "deno_inline_specs",
     "deno_manifest",
     "deno_rows",
     "deno_settings_switch_offs",
@@ -54,6 +63,7 @@ __all__ = [
     "deno_update_filters",
     "deno_workspace_matches",
     "deno_workspace_members",
+    "deno_workspace_root",
     "filter_deno_manifests",
     "has_deno_dependencies",
     "inline_external_files",
@@ -236,9 +246,28 @@ def has_deno_dependencies(directory: Path) -> bool:
     return bool(inline_external_files(directory))
 
 
+def deno_workspace_root(directory: Path, root: Path | None = None) -> Path:
+    """Return the owning ancestor Deno workspace root if directory is a declared member, else directory."""
+    resolved = directory.resolve()
+    bound = root.resolve() if root is not None else None
+    for ancestor in resolved.parents:
+        if bound is not None and not ancestor.is_relative_to(bound):
+            break
+        if deno_manifest(ancestor) is not None and (
+            members := deno_workspace_members(ancestor)
+        ):
+            relative = resolved.relative_to(ancestor).as_posix()
+            if deno_workspace_matches(relative, members):
+                return ancestor
+        if bound is None and (ancestor / ".git").exists():
+            break
+    return directory
+
+
 def deno_dependency(directory: Path) -> tuple[str, list[str], str]:
     lockfile = "deno.lock"
-    if has_deno_dependencies(directory) and not (directory / lockfile).exists():
+    lock_dir = deno_workspace_root(directory)
+    if has_deno_dependencies(directory) and not (lock_dir / lockfile).exists():
         inline = inline_external_files(directory)
         entry_hint = " --entrypoint " + " ".join(inline[:3]) if inline else ""
         raise missing_lock_error(
@@ -519,8 +548,61 @@ def deno_rows(text: str) -> list[tuple[str, str, str]]:
     return rows
 
 
+def _lock_specifiers(directory: Path) -> dict[str, str]:
+    lock_path = deno_workspace_root(directory) / "deno.lock"
+    if not lock_path.is_file():
+        return {}
+    try:
+        parsed = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    specs = parsed.get("specifiers") if isinstance(parsed, dict) else None
+    if not isinstance(specs, dict):
+        return {}
+    return {
+        key: val
+        for key, val in specs.items()
+        if isinstance(key, str) and isinstance(val, str)
+    }
+
+
+def _resolve_inline_version(
+    raw_spec: str, canonical: str, declared: str | None, locked: dict[str, str]
+) -> str | None:
+    base_spec = f"{canonical}@{declared}" if declared else canonical
+    raw_locked = locked.get(raw_spec) or locked.get(base_spec)
+    if raw_locked:
+        return raw_locked.split("_", 1)[0].strip()
+    if declared:
+        return declared.lstrip("^~>=<").strip() or None
+    return None
+
+
+def deno_inline_specs(directory: Path) -> list[tuple[str, str]]:
+    """Return (canonical npm/jsr package, current version) pairs for inline source imports."""
+    locked = _lock_specifiers(directory)
+    seen: dict[str, str] = {}
+    for rel in inline_external_files(directory):
+        path = directory / rel
+        cleaned = code_without_comments(path.read_text(errors="replace"), path.suffix)
+        for match in INLINE_REGISTRY_SPEC.finditer(cleaned):
+            raw_spec = next((group for group in match.groups() if group), "")
+            parsed = SPEC_VERSION.match(raw_spec)
+            if not parsed:
+                continue
+            canonical = f"{parsed['scheme']}:{parsed['pkg']}"
+            if canonical in seen:
+                continue
+            version = _resolve_inline_version(
+                raw_spec, canonical, parsed.group("ver"), locked
+            )
+            if version:
+                seen[canonical] = version
+    return list(seen.items())
+
+
 def deno_eligible(
-    spec: str, fetch: Fetch, cutoff: datetime, ceiling: str
+    spec: str, fetch: Fetch, cutoff: datetime, ceiling: str | None
 ) -> str | None:
     from freshness import newer, newest, released_before
 
@@ -538,7 +620,7 @@ def deno_eligible(
                 if isinstance(meta, dict)
                 and not meta.get("yanked")
                 and released_before(meta.get("createdAt"), cutoff)
-                and not newer(version, ceiling)
+                and (ceiling is None or not newer(version, ceiling))
             ]
         )
     if spec.startswith("npm:"):
@@ -556,18 +638,29 @@ def deno_eligible(
                 for version, stamp in package["time"].items()
                 if version in known
                 and released_before(stamp, cutoff)
-                and not newer(version, ceiling)
+                and (ceiling is None or not newer(version, ceiling))
             ]
         )
     return None
 
 
-def deno_stale(text: str, fetch: Fetch, cutoff: datetime) -> list[tuple[str, str, str]]:
+def deno_stale(
+    text: str,
+    fetch: Fetch,
+    cutoff: datetime,
+    directory: Path | None = None,
+) -> list[tuple[str, str, str]]:
     from freshness import behind
 
     rows = deno_rows(text)
-    ceilings = {spec: latest for spec, _, latest in rows}
+    ceilings: dict[str, str | None] = {spec: latest for spec, _, latest in rows}
+    pairs = [(spec, current) for spec, current, _ in rows]
+    if directory is not None:
+        for spec, current in deno_inline_specs(directory):
+            if spec not in ceilings:
+                ceilings[spec] = None
+                pairs.append((spec, current))
     return behind(
-        [(spec, current) for spec, current, _ in rows],
+        pairs,
         lambda spec: deno_eligible(spec, fetch, cutoff, ceilings[spec]),
     )
