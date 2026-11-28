@@ -251,6 +251,10 @@ WRAPPED = {
     "grey": (deeper("color:#111;background:#f3f4f6"), 0),
     "faded": (deeper(f"{SAGE};opacity:.5"), 0),
     "disabled": (deeper(SAGE, attrs=" disabled"), 0),
+    "inside-an-aria-disabled-wrapper": (
+        deeper(SAGE, " aria-disabled='true'"),
+        0,
+    ),
     "inside-a-disabled-fieldset": (
         f"<fieldset disabled style='border:0;margin:0;padding:0'>{deeper(SAGE)}</fieldset>",
         0,
