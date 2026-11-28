@@ -131,7 +131,8 @@ def merge_method(root: Path, repository: str, pull: Pull, base: str) -> str:
     return "rebase"
 
 
-def ship_folder(root: Path) -> Path:
+def record_ship(root: Path, number: int, head: str, method: str) -> None:
+    """Write the record `ship ready` leaves for the merge hook: head, time, result and method."""
     path = subprocess.run(
         ["git", "rev-parse", "--git-path", "hard-eng/ship"],
         cwd=root,
@@ -139,17 +140,7 @@ def ship_folder(root: Path) -> Path:
         text=True,
         check=True,
     ).stdout.strip()
-    return root / path
-
-
-def forget_ship(root: Path, number: int) -> None:
-    """Remove the record of a `ship ready` that a later check refused."""
-    (ship_folder(root) / f"{number}.json").unlink(missing_ok=True)
-
-
-def record_ship(root: Path, number: int, head: str, method: str) -> None:
-    """Write the record `ship ready` leaves for the merge hook: head, time, result and method."""
-    folder = ship_folder(root)
+    folder = root / path
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{number}.json").write_text(
         json.dumps(
@@ -161,13 +152,3 @@ def record_ship(root: Path, number: int, head: str, method: str) -> None:
             }
         )
     )
-
-
-def ship_method(
-    root: Path, repository: str, pull: Pull, base: str, stage: str, number: int
-) -> str:
-    """The merge method for this pull request; the `ready` stage also records it for the merge hook."""
-    method = merge_method(root, repository, pull, base)
-    if stage == "ready":
-        record_ship(root, number, pull.head_sha, method)
-    return method

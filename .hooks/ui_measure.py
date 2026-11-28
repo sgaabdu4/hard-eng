@@ -197,16 +197,15 @@ const visible = (el) => !decorated(el) && shown(el);
 COLOUR_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
 const solid = (el) => {
-  let bg = [255, 255, 255];
-  const chain = [];
-  for (let n = el; n; n = n.parentElement) chain.unshift(n);
-  for (const n of chain) {
+  const layers = [];
+  for (let n = el; n; n = n.parentElement) {
     const s = getComputedStyle(n);
     if (s.backgroundImage !== "none") return null;
     const c = rgb(s.backgroundColor);
-    bg = bg.map((v, i) => c[i] * c[3] + v * (1 - c[3]));
+    layers.push(c);
+    if (c[3] >= 1) break;
   }
-  return bg;
+  return layers.reduceRight((bg, c) => bg.map((v, i) => c[i] * c[3] + v * (1 - c[3])), [255, 255, 255]);
 };
 const hue = ([r, g, b], pale = false) => {
   r /= 255; g /= 255; b /= 255;
@@ -589,7 +588,7 @@ const backed = (el) => {
   const b = range.getBoundingClientRect();
   const x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
   return [...document.body.querySelectorAll("*")].some((o) => {
-    if (o === el || o.contains(el) || el.contains(o) || !visible(o)) return false;
+    if (o === el || o.contains(el) || el.contains(o) || !shown(o)) return false;
     const r = o.getBoundingClientRect();
     if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
     const s = getComputedStyle(o);
