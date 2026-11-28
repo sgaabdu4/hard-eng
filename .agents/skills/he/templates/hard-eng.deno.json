@@ -17,6 +17,12 @@
         { "name": "lint", "role": "lint", "parallel": true, "command": ["deno", "lint"] },
         { "name": "types", "role": "types", "parallel": true, "command": ["deno", "check"] },
         {
+          "name": "typing-style",
+          "role": "typing-style",
+          "parallel": true,
+          "command": ["biome", "lint", "--only=nursery/noUnsafeTypeAssertion", "--error-on-warnings", "."]
+        },
+        {
           "name": "tests",
           "role": "tests",
           "command": ["deno", "test", "--clean", "--junit-path=coverage/junit.xml", "--coverage=coverage/deno"],
@@ -93,7 +99,7 @@
       "name": "vulnerabilities",
       "role": "vulnerabilities",
       "parallel": true,
-      "command": ["deno", "audit", "--ignore-unfixable"],
+      "command": ["deno", "audit"],
       "report": { "type": "deno-audit", "path": "coverage/deno-audit.txt", "stdout": true }
     },
     {

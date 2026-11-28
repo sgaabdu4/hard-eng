@@ -146,7 +146,7 @@ DENO_ALLOWED_FLAGS: dict[str, frozenset[str]] = {
             "--env-file",
         }
     ),
-    "audit": frozenset({"--ignore-unfixable", "--quiet", "-q", "--socket"}),
+    "audit": frozenset({"--quiet", "-q", "--socket"}),
     "outdated": frozenset({"--latest", "-r", "--recursive", "--quiet", "-q"}),
 }
 DENO_SUBCOMMAND_VALUE_FLAGS: dict[str, frozenset[str]] = {
@@ -189,20 +189,39 @@ def _is_allowed_exclude(pattern: str, field: str, at_root: bool) -> bool:
     return field == "fmt.exclude" and clean in ROOT_FMT_EXCLUDES
 
 
-def _normalize_pattern(pattern: str) -> str:
+def _normalize_pattern(pattern: str, directory: Path | None = None) -> str:
     trailing = pattern.endswith("/")
-    norm = posixpath.normpath(pattern)
+    text = pattern
+    if text.startswith("/"):
+        if directory is not None:
+            for base in (
+                directory.as_posix().rstrip("/"),
+                directory.resolve().as_posix().rstrip("/"),
+            ):
+                if text.rstrip("/") == base:
+                    return ""
+                if text.startswith(f"{base}/"):
+                    text = text[len(base) + 1 :]
+                    break
+        text = text.lstrip("/")
+    if not text:
+        return ""
+    norm = posixpath.normpath(text)
     if norm == ".":
         return ""
     return f"{norm}/" if trailing else norm
 
 
 def _pattern_matches(
-    pattern: str, candidate: str, *, match_ancestors: bool = True
+    pattern: str,
+    candidate: str,
+    *,
+    match_ancestors: bool = True,
+    directory: Path | None = None,
 ) -> bool:
     from deno_setup import _segment_glob_regex
 
-    clean = _normalize_pattern(pattern)
+    clean = _normalize_pattern(pattern, directory)
     if not clean:
         return True
     has_glob = any(ch in clean for ch in "*?[{")
@@ -294,37 +313,45 @@ def _effective_owned(
     return scoped_owned
 
 
-def _is_dir_or_catchall_exclude(pattern: str, item: str) -> bool:
-    clean = _normalize_pattern(pattern)
-    if clean == "*" or clean.endswith(("/*", "/**")):
+def _is_dir_or_catchall_exclude(
+    pattern: str, item: str, directory: Path | None = None
+) -> bool:
+    clean = _normalize_pattern(pattern, directory)
+    if clean in {"", "*"} or clean.endswith(("/*", "/**")):
         return True
     return any(
-        _pattern_matches(pattern, parent.as_posix(), match_ancestors=False)
+        _pattern_matches(
+            pattern, parent.as_posix(), match_ancestors=False, directory=directory
+        )
         for parent in PurePosixPath(item).parents
         if parent.as_posix() != "."
     )
 
 
-def _apply_exclude_patterns(custom: list[str], owned: list[str]) -> set[str]:
+def _apply_exclude_patterns(
+    custom: list[str], owned: list[str], directory: Path | None = None
+) -> set[str]:
     dir_dropped: set[str] = set()
     file_dropped: set[str] = set()
     for raw in custom:
         if raw.startswith("!"):
             target = raw[1:]
-            clean = _normalize_pattern(target)
+            clean = _normalize_pattern(target, directory)
             if not any(ch in clean for ch in "*?[{"):
                 dir_dropped.discard(clean)
                 file_dropped.discard(clean)
             else:
                 file_dropped -= {
-                    item for item in file_dropped if _pattern_matches(target, item)
+                    item
+                    for item in file_dropped
+                    if _pattern_matches(target, item, directory=directory)
                 }
         else:
             for item in owned:
-                if _pattern_matches(raw, item):
+                if _pattern_matches(raw, item, directory=directory):
                     (
                         dir_dropped
-                        if _is_dir_or_catchall_exclude(raw, item)
+                        if _is_dir_or_catchall_exclude(raw, item, directory)
                         else file_dropped
                     ).add(item)
     return dir_dropped | file_dropped
@@ -348,7 +375,7 @@ def _exclude_hits(
     owned = _effective_owned(directory, children, scoped_owned, tests_only=tests_only)
     if not owned:
         return []
-    dropped = _apply_exclude_patterns(custom, owned)
+    dropped = _apply_exclude_patterns(custom, owned, directory)
     if not dropped:
         return []
     return [
@@ -725,110 +752,9 @@ def validate_deno_config(
         _require_untrusted_types(current, root, member_children)
 
 
-def deno_positional_targets(subcommand: str, flags: list[str]) -> list[str]:
-    value_flags = DENO_SUBCOMMAND_VALUE_FLAGS.get(subcommand, frozenset())
-    targets: list[str] = []
-    skip_next = False
-    for argument in flags:
-        if skip_next:
-            skip_next = False
-            continue
-        if argument == "--":
-            break
-        if argument.startswith("-"):
-            if "=" not in argument and argument in value_flags:
-                skip_next = True
-            continue
-        targets.append(argument)
-    return targets
-
-
-def _validate_flag_list(subcommand: str, flags: list[str]) -> None:
-    allowed = DENO_ALLOWED_FLAGS.get(subcommand)
-    if allowed is None:
-        return
-    value_flags = DENO_SUBCOMMAND_VALUE_FLAGS.get(subcommand, frozenset())
-    index = 0
-    while index < len(flags):
-        argument = flags[index]
-        if argument == "--":
-            if subcommand != "test":
-                raise ValueError(
-                    f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass `--`"
-                )
-            break
-        if not argument.startswith("-"):
-            index += 1
-            continue
-        flag, has_eq, value = argument.partition("=")
-        if flag not in allowed:
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass {flag}"
-            )
-        if (
-            flag in {"--frozen", "--frozen-lockfile"}
-            and has_eq
-            and value.lower() == "false"
-        ):
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot disable frozen lockfile with {argument}"
-            )
-        if flag == "--rules-tags":
-            tag_value = (
-                value
-                if has_eq
-                else (flags[index + 1] if index + 1 < len(flags) else "")
-            )
-            tags = {tag.strip() for tag in tag_value.split(",") if tag.strip()}
-            if "recommended" not in tags:
-                raise ValueError(
-                    "HE-NO-SWITCH-OFF: `deno lint --rules-tags` must include 'recommended'"
-                )
-        index += 2 if not has_eq and flag in value_flags else 1
-
-
-def _deno_entrypoints(flags: list[str]) -> list[str]:
-    entries: list[str] = []
-    index = 0
-    while index < len(flags):
-        arg = flags[index]
-        if arg == "--":
-            break
-        if arg == "--entrypoint" and index + 1 < len(flags):
-            entries.append(flags[index + 1])
-            index += 2
-        elif arg.startswith("--entrypoint="):
-            entries.append(arg.removeprefix("--entrypoint="))
-            index += 1
-        else:
-            index += 1
-    return entries
-
-
-def _active_deno_flags(flags: list[str]) -> list[str]:
-    return flags[: flags.index("--")] if "--" in flags else flags
-
-
-def reject_deno_test_targets(command: list[str], arguments: list[str]) -> None:
-    from gate_config import performance_suites
-
-    tail = arguments[2:] if arguments[:2] == ["deno", "test"] else arguments
-    try:
-        _validate_flag_list("test", tail)
-    except ValueError as error:
-        raise ValueError(
-            f"Focused test selection is not allowed in the full-suite gate: {error}"
-        ) from error
-    if performance_suites(command):
-        return
-    if targets := deno_positional_targets("test", tail):
-        raise ValueError(
-            f"Focused test selection is not allowed in the full-suite gate: {targets[0]}"
-        )
-
-
 def _validate_deno_install_role(flags: list[str], directory: Path | None) -> None:
     from deno_setup import inline_external_files
+    from deno_test_guards import deno_entrypoints
 
     frozen = {
         arg.split("=", 1)[0]
@@ -839,7 +765,7 @@ def _validate_deno_install_role(flags: list[str], directory: Path | None) -> Non
         raise ValueError("deno lockfiles gate must pass --frozen")
     if directory is None:
         return
-    explicit = _deno_entrypoints(flags)
+    explicit = deno_entrypoints(flags)
     if not explicit:
         return
     covered = {(directory / item).resolve() for item in explicit}
@@ -859,8 +785,9 @@ def _validate_deno_role_requirements(
     subcommand: str, flags: list[str], role: str | None, directory: Path | None
 ) -> None:
     from deno_setup import deno_workspace_members, deno_workspace_root
+    from deno_test_guards import active_deno_flags
 
-    active = _active_deno_flags(flags)
+    active = active_deno_flags(flags)
     if role == "format" and subcommand == "fmt" and "--check" not in active:
         raise ValueError("deno format gate must pass --check")
     if role == "lockfiles" and subcommand == "install":
@@ -881,35 +808,54 @@ def _validate_deno_role_requirements(
             )
 
 
-def validate_deno_command(
+def _validate_non_deno_command(
     command: list[str],
+    executable: str,
     role: str | None,
-    directory: Path | None = None,
-    language: str | None = None,
+    directory: Path | None,
+    language: str | None,
 ) -> None:
-    """Require direct Deno invocation and enforce per-subcommand flag allowlists and whole-package scope."""
-    if not command:
-        return
-    executable = Path(command[0]).name
-    if language == "deno" and role == "duplicates" and executable == "jscpd":
+    if language == "deno" and role == "duplicates":
+        if executable != "jscpd":
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno duplicates gate must invoke `jscpd` directly instead of {command[0]!r}"
+            )
         from deno_jscpd import parse_deno_jscpd, reject_jscpd_project_config
 
         if directory is not None:
             reject_jscpd_project_config(directory)
         parse_deno_jscpd(command)
         return
-    if executable != "deno":
-        if language == "deno" and role in MANDATORY_DENO_ROLES:
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: Deno {role} gate must invoke `deno` directly instead of {command[0]!r}"
-            )
-        from command_words import direct
+    if language == "deno" and role == "typing-style":
+        from deno_test_guards import validate_deno_biome_typing
 
-        unwrapped = direct(command, directory or Path())
-        if unwrapped and Path(unwrapped[0]).name == "deno":
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: invoke `deno` directly instead of wrapping it with {command[0]!r}"
-            )
+        validate_deno_biome_typing(command)
+        return
+    if language == "deno" and role in MANDATORY_DENO_ROLES:
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: Deno {role} gate must invoke `deno` directly instead of {command[0]!r}"
+        )
+    from command_words import direct
+
+    unwrapped = direct(command, directory or Path())
+    if unwrapped and Path(unwrapped[0]).name == "deno":
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: invoke `deno` directly instead of wrapping it with {command[0]!r}"
+        )
+
+
+def validate_deno_command(
+    command: list[str],
+    role: str | None,
+    directory: Path | None = None,
+    language: str | None = None,
+) -> None:
+    """Require direct Deno/jscpd/Biome invocation and enforce flag allowlists and whole-package scope."""
+    if not command:
+        return
+    executable = Path(command[0]).name
+    if executable != "deno":
+        _validate_non_deno_command(command, executable, role, directory, language)
         return
     expected_sub = DENO_ROLE_SUBCOMMANDS.get(role or "")
     if expected_sub is not None and (len(command) < 2 or command[1] != expected_sub):
@@ -919,8 +865,10 @@ def validate_deno_command(
         )
     if len(command) < 2:
         return
+    from deno_test_guards import deno_positional_targets, validate_deno_flag_list
+
     subcommand, flags = command[1], command[2:]
-    _validate_flag_list(subcommand, flags)
+    validate_deno_flag_list(subcommand, flags)
     if (
         subcommand in {"lint", "fmt", "check", "outdated", "audit", "install"}
         or (subcommand == "test" and role != "performance")
@@ -938,31 +886,45 @@ def prepare_deno_command(
     group: Group | None = None,
     groups: list[Group] | None = None,
 ) -> list[str]:
-    """Bind Deno install/check/test gates to inline entrypoints and frozen lockfile, and validate Deno jscpd scope."""
+    """Bind Deno install/check/test gates to inline entrypoints/frozen lock, validate jscpd, and isolate Biome typing-style."""
     from deno_jscpd import validate_deno_jscpd
     from deno_setup import deno_workspace_root, inline_external_files
 
     if not command:
         return command
     executable = Path(command[0]).name
-    if (
-        executable == "jscpd"
-        and group is not None
-        and group.get("language") == "deno"
-        and role == "duplicates"
-    ):
-        from gate_runner import production_files
+    if group is not None and group.get("language") == "deno":
+        if role == "duplicates":
+            if executable != "jscpd":
+                raise ValueError(
+                    f"HE-NO-SWITCH-OFF: Deno duplicates gate must invoke `jscpd` directly instead of {command[0]!r}"
+                )
+            from gate_runner import production_files
 
-        validate_deno_jscpd(
-            directory, group, command, production_files(directory, group, groups=groups)
-        )
-        return command
+            validate_deno_jscpd(
+                directory,
+                group,
+                command,
+                production_files(directory, group, groups=groups),
+            )
+            return command
+        if role == "typing-style":
+            from deno_test_guards import (
+                deno_isolated_biome_config,
+                validate_deno_biome_typing,
+            )
+
+            validate_deno_biome_typing(command)
+            cfg = deno_isolated_biome_config()
+            return [command[0], command[1], f"--config-path={cfg}", *command[2:]]
     if executable != "deno" or len(command) < 2:
         return command
+    from deno_test_guards import active_deno_flags, deno_entrypoints
+
     subcommand = command[1]
     if role == "lockfiles" and subcommand == "install":
         explicit = {
-            (directory / item).resolve() for item in _deno_entrypoints(command[2:])
+            (directory / item).resolve() for item in deno_entrypoints(command[2:])
         }
         missing = [
             rel
@@ -979,7 +941,7 @@ def prepare_deno_command(
         and (deno_workspace_root(directory) / "deno.lock").is_file()
         and not any(
             arg.split("=", 1)[0] in {"--frozen", "--frozen-lockfile"}
-            for arg in _active_deno_flags(command[2:])
+            for arg in active_deno_flags(command[2:])
         )
     ):
         return [command[0], subcommand, "--frozen", *command[2:]]

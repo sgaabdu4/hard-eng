@@ -357,7 +357,7 @@ def _decode_js_unicode(raw: str, idx: int) -> tuple[str, int] | None:
 
 def _decode_js_escape(raw: str, idx: int) -> tuple[str, int]:
     ch = raw[idx]
-    if ch in "\r\n":
+    if ch in "\r\n\u2028\u2029":
         return "", idx + (2 if raw[idx : idx + 2] == "\r\n" else 1)
     if (
         ch == "x"

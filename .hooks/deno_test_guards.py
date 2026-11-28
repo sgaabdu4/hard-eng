@@ -1,10 +1,11 @@
-"""Deno test call and switch-off scanners (Deno.test options, bracketed calls, and property skips)."""
+"""Deno test switch-off scanners and isolated Biome typing-style validation."""
 
 import re
 from pathlib import Path
 
 from deno_guards import DENO_SUFFIXES
 from source_scan import scanned_spans, unescape_js_string
+from untrusted_input import CAST_RULE
 
 DENO_TEST_CALL = re.compile(
     r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*\("""
@@ -18,6 +19,11 @@ DENO_TEST_OPT_OFF = re.compile(
     r"""|(?:\bonly|(?:\[\s*)?['"`]only['"`](?:\s*\])?)\s*:\s*true\b"""
 )
 DENO_BRACKET_TEST_KEYS = frozenset({"test", "ignore", "only"})
+DENO_NORMALIZED_KEYS = frozenset({"test", "skip", "ignore", "only"})
+JS_IDENT_UNICODE = re.compile(r"\\u(?:\{([0-9A-Fa-f]+)\}|([0-9A-Fa-f]{4}))")
+DENO_ISOLATED_BIOME_JSON = (
+    '{"root": true, "vcs": {"enabled": false}, "files": {"maxSize": 104857600}}\n'
+)
 
 
 def _blank_span(buf: list[str], start: int, end: int) -> None:
@@ -49,6 +55,37 @@ def _is_preserved_literal(
     return cursor < length and no_comments[cursor] == ":"
 
 
+def _decode_ident_unicode(text: str) -> str:
+    if "\\u" not in text:
+        return text
+
+    def repl(match: re.Match[str]) -> str:
+        code = int(match.group(1) or match.group(2), 16)
+        if 0 <= code <= 0x10FFFF:
+            ch = chr(code)
+            if ch != "\n":
+                return ch
+        return match.group(0)
+
+    return JS_IDENT_UNICODE.sub(repl, text)
+
+
+def _normalize_preserved_literal(
+    text: str, out: list[str], start: int, end: int
+) -> None:
+    raw = text[start:end]
+    if "\\" not in raw or end < start + 2:
+        return
+    quote = raw[0]
+    decoded = unescape_js_string(raw[1:-1])
+    if decoded not in DENO_NORMALIZED_KEYS:
+        return
+    newlines = raw.count("\n")
+    out[start] = f"{quote}{decoded}{quote}" + ("\n" * newlines)
+    for pos in range(start + 1, end):
+        out[pos] = ""
+
+
 def _mask_non_key_literals(text: str, suffix: str) -> str:
     spans = scanned_spans(text, suffix)
     no_comments = list(text)
@@ -57,9 +94,13 @@ def _mask_non_key_literals(text: str, suffix: str) -> str:
             _blank_span(no_comments, start, end)
     out = list(no_comments)
     for is_comment, start, end, _ in spans:
-        if not is_comment and not _is_preserved_literal(text, no_comments, start, end):
+        if is_comment:
+            continue
+        if _is_preserved_literal(text, no_comments, start, end):
+            _normalize_preserved_literal(text, out, start, end)
+        else:
             _blank_span(out, start, end)
-    return "".join(out)
+    return _decode_ident_unicode("".join(out))
 
 
 def has_deno_test_call(path: Path) -> bool:
@@ -110,7 +151,7 @@ def _scan_deno_test_call(masked: str, start: int) -> list[tuple[int, str]]:
 def deno_test_switch_offs(
     root: Path, name: str, added: list[tuple[int, str]], verb: str
 ) -> list[str]:
-    """Catch skip/ignore/only options on Deno.test(...) calls across any JS/TS file, key form, or line split."""
+    """Catch skip/ignore/only options on Deno.test(...) calls across any JS/TS file, key form, or escape."""
     suffix = Path(name).suffix
     if suffix not in DENO_SUFFIXES:
         return []
@@ -141,3 +182,151 @@ def deno_test_switch_offs(
                         f"{name}:{start_line} {verb} {' '.join(match.group(0).split())!r}"
                     )
     return found
+
+
+def validate_deno_biome_typing(command: list[str]) -> None:
+    """Require a direct Biome lint gate enforcing noUnsafeTypeAssertion across the whole Deno package."""
+    if not command or Path(command[0]).name != "biome" or command[1:2] != ["lint"]:
+        actual = command[0] if command else ""
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: Deno typing-style gate must invoke `biome lint` directly instead of {actual!r}"
+        )
+    args = command[2:]
+    if CAST_RULE not in args:
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: Deno typing-style gate must pass {CAST_RULE}"
+        )
+    if "--error-on-warnings" not in args:
+        raise ValueError(
+            "HE-NO-SWITCH-OFF: Deno typing-style gate must pass --error-on-warnings"
+        )
+    if "." not in args:
+        raise ValueError(
+            "HE-NO-SWITCH-OFF: Deno typing-style gate must target `.` to check the whole package"
+        )
+    for arg in args:
+        if arg not in {".", "--error-on-warnings"} and not arg.startswith("--only="):
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno typing-style gate cannot pass {arg!r}"
+            )
+
+
+def deno_isolated_biome_config() -> Path:
+    """Return a clean Biome config directory so parent biome.json excludes cannot hide Deno type casts."""
+    from tool_setup import temporary_root
+
+    cfg_dir = temporary_root() / "hard-eng-deno-biome"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_file = cfg_dir / "biome.json"
+    if (
+        not cfg_file.is_file()
+        or cfg_file.read_text(encoding="utf-8") != DENO_ISOLATED_BIOME_JSON
+    ):
+        cfg_file.write_text(DENO_ISOLATED_BIOME_JSON, encoding="utf-8")
+    return cfg_dir
+
+
+def deno_positional_targets(subcommand: str, flags: list[str]) -> list[str]:
+    from deno_guards import DENO_SUBCOMMAND_VALUE_FLAGS
+
+    value_flags = DENO_SUBCOMMAND_VALUE_FLAGS.get(subcommand, frozenset())
+    targets: list[str] = []
+    skip_next = False
+    for argument in flags:
+        if skip_next:
+            skip_next = False
+            continue
+        if argument == "--":
+            break
+        if argument.startswith("-"):
+            if "=" not in argument and argument in value_flags:
+                skip_next = True
+            continue
+        targets.append(argument)
+    return targets
+
+
+def validate_deno_flag_list(subcommand: str, flags: list[str]) -> None:
+    from deno_guards import DENO_ALLOWED_FLAGS, DENO_SUBCOMMAND_VALUE_FLAGS
+
+    allowed = DENO_ALLOWED_FLAGS.get(subcommand)
+    if allowed is None:
+        return
+    value_flags = DENO_SUBCOMMAND_VALUE_FLAGS.get(subcommand, frozenset())
+    index = 0
+    while index < len(flags):
+        argument = flags[index]
+        if argument == "--":
+            if subcommand != "test":
+                raise ValueError(
+                    f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass `--`"
+                )
+            break
+        if not argument.startswith("-"):
+            index += 1
+            continue
+        flag, has_eq, value = argument.partition("=")
+        if flag not in allowed:
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass {flag}"
+            )
+        if (
+            flag in {"--frozen", "--frozen-lockfile"}
+            and has_eq
+            and value.lower() == "false"
+        ):
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot disable frozen lockfile with {argument}"
+            )
+        if flag == "--rules-tags":
+            tag_value = (
+                value
+                if has_eq
+                else (flags[index + 1] if index + 1 < len(flags) else "")
+            )
+            tags = {tag.strip() for tag in tag_value.split(",") if tag.strip()}
+            if "recommended" not in tags:
+                raise ValueError(
+                    "HE-NO-SWITCH-OFF: `deno lint --rules-tags` must include 'recommended'"
+                )
+        index += 2 if not has_eq and flag in value_flags else 1
+
+
+def deno_entrypoints(flags: list[str]) -> list[str]:
+    entries: list[str] = []
+    index = 0
+    while index < len(flags):
+        arg = flags[index]
+        if arg == "--":
+            break
+        if arg == "--entrypoint" and index + 1 < len(flags):
+            entries.append(flags[index + 1])
+            index += 2
+        elif arg.startswith("--entrypoint="):
+            entries.append(arg.removeprefix("--entrypoint="))
+            index += 1
+        else:
+            index += 1
+    return entries
+
+
+def active_deno_flags(flags: list[str]) -> list[str]:
+    return flags[: flags.index("--")] if "--" in flags else flags
+
+
+def reject_deno_test_targets(command: list[str], arguments: list[str]) -> None:
+    from gate_config import performance_suites
+
+    tail = arguments[2:] if arguments[:2] == ["deno", "test"] else arguments
+    try:
+        validate_deno_flag_list("test", tail)
+    except ValueError as error:
+        raise ValueError(
+            f"Focused test selection is not allowed in the full-suite gate: {error}"
+        ) from error
+    if performance_suites(command):
+        return
+    if targets := deno_positional_targets("test", tail):
+        raise ValueError(
+            f"Focused test selection is not allowed in the full-suite gate: {targets[0]}"
+        )
