@@ -625,7 +625,7 @@ def deno_settings_switch_offs(
         + _lock_hits(name, config)
     )
     if remapped := import_map_remaps_target(
-        directory, config, root, (root / DECLARATIONS).resolve()
+        directory, config, root, (root / DECLARATIONS).resolve(), root / name
     ):
         found.append(
             f"{name}:1 remaps {DECLARATIONS} via import map key {remapped!r}; remove that mapping so Deno loads the real declarations"
@@ -696,7 +696,7 @@ def _require_untrusted_types(
             f"HE-UNTRUSTED-JSON: {name} omits {DECLARATIONS}; "
             f'add "{entry}" to compilerOptions.types'
         )
-    if remapped := import_map_remaps_target(directory, config, root, target):
+    if remapped := import_map_remaps_target(directory, config, root, target, manifest):
         raise ValueError(
             f"HE-UNTRUSTED-JSON: {name} remaps {DECLARATIONS} via import map key {remapped!r}; "
             "remove that mapping so Deno loads the real declarations"

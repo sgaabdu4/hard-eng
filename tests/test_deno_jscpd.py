@@ -540,6 +540,37 @@ def test_deno_round12_local_binaries_encoded_importmap_braces_test_drop_and_type
     assert deno_setup.inline_external_files(pkg) == ["mod.ts"]
     assert deno_setup.deno_inline_specs(pkg) == [("npm:@types/node", "22.13.1")]
 
+    (pkg / "mod.ts").write_text(
+        '/// <reference resolution-mode="import" types="npm:@types/node@22.13.1" />\n'
+        '// @deno-types="npm:@types/lodash@4.17.20"\n'
+        "export const x = 1;\n",
+        encoding="utf-8",
+    )
+    assert deno_setup.deno_inline_specs(pkg) == [
+        ("npm:@types/node", "22.13.1"),
+        ("npm:@types/lodash", "4.17.20"),
+    ]
+    unrelated_scope_cfg = json.dumps(
+        {
+            "compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]},
+            "scopes": {"./other/": {"../.hooks/untrusted-input.d.ts": "./empty.d.ts"}},
+        }
+    )
+    assert not deno_setup.deno_settings_switch_offs(
+        repo, "pkg/deno.json", unrelated_scope_cfg
+    )
+    manifest_scope_cfg = json.dumps(
+        {
+            "compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]},
+            "scopes": {
+                "./deno.json": {"../.hooks/untrusted-input.d.ts": "./empty.d.ts"}
+            },
+        }
+    )
+    assert deno_setup.deno_settings_switch_offs(
+        repo, "pkg/deno.json", manifest_scope_cfg
+    )
+
 
 def test_deno_round12_nested_python_biome_children_and_deno_shared_roles(
     tmp_path: Path,
