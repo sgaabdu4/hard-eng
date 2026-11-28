@@ -23,6 +23,7 @@ LIMITS = {
     "large_px": 24,
     "large_bold_px": 18.66,
     "pill_words": 4,
+    "fill_step": 1.15,
     "cls": 0.1,
     "fetch_waves": 3,
     "request_hold_ms": 150,
@@ -195,11 +196,23 @@ const decorated = DECORATED_JSFN;
 const visible = (el) => !decorated(el) && shown(el);
 COLOUR_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
-const hue = ([r, g, b]) => {
+const solid = (el) => {
+  let bg = [255, 255, 255];
+  const chain = [];
+  for (let n = el; n; n = n.parentElement) chain.unshift(n);
+  for (const n of chain) {
+    const s = getComputedStyle(n);
+    if (s.backgroundImage !== "none") return null;
+    const c = rgb(s.backgroundColor);
+    bg = bg.map((v, i) => c[i] * c[3] + v * (1 - c[3]));
+  }
+  return bg;
+};
+const hue = ([r, g, b], pale = false) => {
   r /= 255; g /= 255; b /= 255;
   const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   const l = (max + min) / 2, s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  if (s < 0.25 || l < 0.12 || l > 0.92) return null;
+  if (s < 0.25 || l < 0.12 || (!pale && l > 0.92)) return null;
   const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return Math.round(((h * 60) + 360) % 360 / 30);
 };
@@ -263,7 +276,9 @@ const pageLevel = (el) => ["BODY", "MAIN"].includes(el.tagName) || Boolean(pageH
 for (const [parent, members] of groups) {
   if (members.length > 1) {
     const behind = getComputedStyle(parent).backgroundColor;
-    const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && hue(rgb(c)) !== null; });
+    const under = solid(parent);
+    const stepped = (c) => under && hue(rgb(c), true) !== null && (Math.max(lum(rgb(c)), lum(under)) + 0.05) / (Math.min(lum(rgb(c)), lum(under)) + 0.05) >= LIMITS.fill_step;
+    const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && (hue(rgb(c)) !== null || stepped(c)); });
     if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
     const seenLabels = new Map();
     for (const m of members) {
@@ -536,18 +551,6 @@ if (cls > LIMITS.cls) {
   found.push({ rule: "layout-shift", at: "page", cls: +cls.toFixed(3) });
 }
 const hex = (c) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
-const solid = (el) => {
-  let bg = [255, 255, 255];
-  const chain = [];
-  for (let n = el; n; n = n.parentElement) chain.unshift(n);
-  for (const n of chain) {
-    const s = getComputedStyle(n);
-    if (s.backgroundImage !== "none") return null;
-    const c = rgb(s.backgroundColor);
-    bg = bg.map((v, i) => c[i] * c[3] + v * (1 - c[3]));
-  }
-  return bg;
-};
 const raw8 = (c) => c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("") + Math.round(c[3] * 255).toString(16).padStart(2, "0");
 const fillOf = (el) => {
   for (let n = el; n; n = n.parentElement) {
