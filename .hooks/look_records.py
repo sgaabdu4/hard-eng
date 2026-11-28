@@ -8,12 +8,13 @@ from typing import cast
 
 from challenge import store
 from look_answer import KIND_TAG, Item, fail_parts, part_item
-from look_facts import claimed_state
+from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from plans import split_rule_line, usability_rules
 
 STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
+CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
 
 
@@ -421,15 +422,22 @@ def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> s
     return f"{head}: Fail — {'; '.join(live)} {fix}" if live else f"{head}: Pass"
 
 
+def _lost_stamp(part: str) -> bool:
+    item = part_item(part)[1]
+    return CODE_STAMP in part and item is not None and not decided_by_code(item.kind)
+
+
 def earlier_split(
     line: str, measured: dict[str, dict[str, object] | None]
 ) -> tuple[str, list[str]]:
-    """The text of an earlier Fail line to recheck (its judgement items, other parts and the measured items that code cannot find; empty when none is left), and the item text of each measured item that code still fails now. A measured item that code passes is dropped."""
+    """The text of an earlier Fail line to recheck (its judgement items, other parts and the measured items that code cannot find; empty when none is left), and the item text of each measured item that code still fails now. A measured item that code passes is dropped, and so is a code-stamped part that code no longer decides (an old align Fail): code stamped it, not the reviewer, so nothing is left to recheck."""
     kept, passed, failed, fix = sort_parts(line, measured)
-    if not passed and not failed:
+    stamped = [part for part in kept if _lost_stamp(part)]
+    if not passed and not failed and not stamped:
         return line, []
     head = line.partition(": Fail")[0]
-    return (f"{head}: Fail — {'; '.join(kept)} {fix}" if kept else ""), failed
+    own = [part for part in kept if part not in stamped]
+    return (f"{head}: Fail — {'; '.join(own)} {fix}" if own else ""), failed
 
 
 def _on_branch(root: Path, ancestor: str, head: str) -> bool:
@@ -583,7 +591,7 @@ def decide_item(
 def code_item(item: Item, why: str) -> str:
     state = claimed_state(item.kind, item.note)
     claim = f" {state}" if state else ""
-    return f"{item.frame}: {item.element} [{item.kind}]{claim} — code: {why}"
+    return f"{item.frame}: {item.element} [{item.kind}]{claim}{CODE_STAMP} {why}"
 
 
 def sort_parts(
@@ -661,7 +669,7 @@ def with_earlier_fails(
     for rule, text in fails:
         for index, line in enumerate(lines):
             label, verdict, _, _ = split_rule_line(line)
-            if label != rule or text.partition(" — code:")[0] in line:
+            if label != rule or text.partition(CODE_STAMP)[0] in line:
                 continue
             head = line.partition(f": {verdict}")[0]
             if verdict == "Fail":
