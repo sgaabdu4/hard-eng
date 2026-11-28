@@ -593,6 +593,12 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
     commit(exact_scope, "exact")
     assert "Supabase" not in agent_hooks.integrated_services(exact_scope)
 
+
+def test_supabase_round8_null_imports_subpath_and_do_block_rls(tmp_path: Path) -> None:
+    """Inactive importMap vs imports:null, exact vs prefix alias subpaths, and DO $policy$ blocks."""
+    import supabase_setup
+    from conftest import commit, init
+
     inactive_map = tmp_path / "inactive-map"
     init(inactive_map)
     (inactive_map / "deno.json").write_text(
@@ -610,3 +616,46 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
     )
     commit(inactive_map, "inactive")
     assert "Supabase" not in agent_hooks.integrated_services(inactive_map)
+
+    null_map = tmp_path / "null-imports-map"
+    init(null_map)
+    (null_map / "deno.json").write_text(
+        json.dumps({"imports": None, "importMap": "./map.json"}) + "\n"
+    )
+    (null_map / "map.json").write_text(
+        json.dumps({"imports": {"sb": "npm:@supabase/supabase-js@2.49.0"}}) + "\n"
+    )
+    (null_map / "src").mkdir()
+    (null_map / "src/main.ts").write_text('import { createClient } from "sb";\n')
+    commit(null_map, "null-imp")
+    assert "Supabase" in agent_hooks.integrated_services(null_map)
+
+    subpath_local = tmp_path / "subpath-local"
+    init(subpath_local)
+    (subpath_local / "deno.json").write_text(
+        json.dumps(
+            {
+                "imports": {
+                    "db": "npm:@supabase/supabase-js@2.49.0",
+                    "db/types": "./lib.ts",
+                }
+            }
+        )
+        + "\n"
+    )
+    (subpath_local / "src").mkdir()
+    (subpath_local / "src/main.ts").write_text('import type { Row } from "db/types";\n')
+    commit(subpath_local, "subpath")
+    assert "Supabase" not in agent_hooks.integrated_services(subpath_local)
+
+    do_bad = (
+        "DO $policy$\n"
+        "BEGIN\n"
+        "  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'p') THEN\n"
+        '    CREATE POLICY "p" ON items FOR SELECT USING (auth.uid() = user_id);\n'
+        "  END IF;\n"
+        "END $policy$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(do_bad) == [(4, "auth.uid()")]
+    do_ok = do_bad.replace("auth.uid()", "(SELECT auth.uid())")
+    assert supabase_setup.uncached_rls_auth_lines(do_ok) == []

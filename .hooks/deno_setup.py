@@ -45,7 +45,8 @@ INLINE_REGISTRY_SPEC = re.compile(
 )
 DENO_TEST_CALL = re.compile(r"\bDeno\s*\.\s*test\s*\(")
 DENO_TEST_OPT_OFF = re.compile(
-    r"""(?:\b(?:skip|ignore)|['"](?:skip|ignore)['"])\s*:\s*(?:true\b|['"`])|(?:\bonly|['"]only['"])\s*:\s*true\b"""
+    r"""(?:\b(?:skip|ignore)|(?:\[\s*)?['"](?:skip|ignore)['"](?:\s*\])?)\s*:\s*(?:true\b|['"`])"""
+    r"""|(?:\bonly|(?:\[\s*)?['"]only['"](?:\s*\])?)\s*:\s*true\b"""
 )
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 SPEC_VERSION = re.compile(
@@ -233,7 +234,9 @@ def _mapping_declares_deps(config: dict[str, object]) -> bool:
 
 
 def _manifest_declares_deps(manifest: Path, config: dict[str, object]) -> bool:
-    if "imports" in config or "scopes" in config:
+    if isinstance(config.get("imports"), dict) or isinstance(
+        config.get("scopes"), dict
+    ):
         return _mapping_declares_deps(config)
     imp_map = config.get("importMap")
     if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
@@ -723,6 +726,39 @@ def deno_stale(
     return behind(pairs, lookup)
 
 
+def deno_freshness_step(
+    directory: Path, command: list[str], stale: list[tuple[str, str, str]]
+) -> str:
+    """Return an accurate repair instruction covering manifest and/or inline Deno dependencies."""
+    names_list = list(dict.fromkeys(name for name, _, _ in stale))
+    inline_pkgs = {pkg for pkg, _ in deno_inline_specs(directory)}
+    manifest_filters: list[str] = []
+    stale_inline: list[str] = []
+    for name in names_list:
+        if mapped := deno_update_filters(directory, [name]):
+            manifest_filters.extend(m for m in mapped if m not in manifest_filters)
+        if name in inline_pkgs:
+            stale_inline.append(name)
+    recursive = "-r " if "-r" in command or "--recursive" in command else ""
+    parts: list[str] = []
+    if manifest_filters:
+        joined = " ".join(manifest_filters)
+        parts.append(
+            f"Run `deno update {recursive}--latest --min-dep-age=P2D {joined}`"
+        )
+    if stale_inline:
+        files = inline_external_files(directory)
+        entry_hint = " --entrypoint " + " ".join(files[:3]) if files else ""
+        parts.append(
+            "update inline specifier(s) in source files for "
+            f"{', '.join(stale_inline)} and run `deno install --lockfile-only{entry_hint}`"
+        )
+    if not parts:
+        parts.append(f"Run `deno update {recursive}--latest --min-dep-age=P2D`")
+    joined_steps = "; and ".join(parts)
+    return f"{joined_steps[0].upper()}{joined_steps[1:]} in a separate PR first (baseline repair)."
+
+
 def _blank_span(buf: list[str], start: int, end: int) -> None:
     for pos in range(start, end):
         if buf[pos] != "\n":
@@ -745,6 +781,10 @@ def _mask_non_key_literals(text: str, suffix: str) -> str:
         cursor = end
         while cursor < length and no_comments[cursor] in " \t\r\n":
             cursor += 1
+        if cursor < length and no_comments[cursor] == "]":
+            cursor += 1
+            while cursor < length and no_comments[cursor] in " \t\r\n":
+                cursor += 1
         if cursor >= length or no_comments[cursor] != ":":
             _blank_span(out, start, end)
     return "".join(out)

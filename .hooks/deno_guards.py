@@ -425,6 +425,8 @@ def _section_scope_hits(
     table: dict[str, object],
     children: frozenset[str],
     scoped_owned: list[str] | None = None,
+    *,
+    check_includes: bool = True,
 ) -> list[str]:
     tests_only = section == "test"
     found = _exclude_hits(
@@ -437,7 +439,7 @@ def _section_scope_hits(
         tests_only=tests_only,
         scoped_owned=scoped_owned,
     )
-    if "include" in table:
+    if check_includes and "include" in table:
         owned = _effective_owned(
             directory, children, scoped_owned, tests_only=tests_only
         )
@@ -460,6 +462,8 @@ def _lint_hits(
     config: dict[str, object],
     children: frozenset[str],
     scoped_owned: list[str] | None = None,
+    *,
+    check_includes: bool = True,
 ) -> list[str]:
     lint = config.get("lint")
     if not isinstance(lint, dict):
@@ -478,7 +482,14 @@ def _lint_hits(
                 f"{name}:1 sets lint.rules.tags without 'recommended', which drops default lint rules"
             )
     found += _section_scope_hits(
-        root, directory, name, "lint", lint, children, scoped_owned
+        root,
+        directory,
+        name,
+        "lint",
+        lint,
+        children,
+        scoped_owned,
+        check_includes=check_includes,
     )
     return found
 
@@ -489,6 +500,8 @@ def deno_settings_switch_offs(
     text: str,
     children: frozenset[str] = frozenset(),
     scoped_owned: list[str] | None = None,
+    *,
+    check_includes: bool = True,
 ) -> list[str]:
     """HE-NO-SWITCH-OFF checks on deno.json and deno.jsonc."""
     try:
@@ -498,7 +511,15 @@ def deno_settings_switch_offs(
     directory = (root / name).parent
     found = (
         _compiler_hits(name, config)
-        + _lint_hits(root, directory, name, config, children, scoped_owned)
+        + _lint_hits(
+            root,
+            directory,
+            name,
+            config,
+            children,
+            scoped_owned,
+            check_includes=check_includes,
+        )
         + _lock_hits(name, config)
     )
     found += _exclude_hits(
@@ -510,7 +531,7 @@ def deno_settings_switch_offs(
         children,
         scoped_owned=scoped_owned,
     )
-    if isinstance(config.get("include"), list):
+    if check_includes and isinstance(config.get("include"), list):
         owned = _effective_owned(directory, children, scoped_owned, tests_only=False)
         found += _include_hits(
             name, "include", _normalized_patterns(config.get("include")), owned
@@ -519,7 +540,14 @@ def deno_settings_switch_offs(
         table = config.get(section)
         if isinstance(table, dict):
             found += _section_scope_hits(
-                root, directory, name, section, table, children, scoped_owned
+                root,
+                directory,
+                name,
+                section,
+                table,
+                children,
+                scoped_owned,
+                check_includes=check_includes,
             )
     return found
 
@@ -594,7 +622,11 @@ def validate_deno_config(
         rel_member = directory.resolve().relative_to(ws_root.resolve()).as_posix()
         member_owned = [f"{rel_member}/{item}" for item in owned]
         if ws_hits := deno_settings_switch_offs(
-            root, ws_name, ws_manifest.read_text(), scoped_owned=member_owned
+            root,
+            ws_name,
+            ws_manifest.read_text(),
+            scoped_owned=member_owned,
+            check_includes=False,
         ):
             raise ValueError("HE-NO-SWITCH-OFF: " + "; ".join(ws_hits))
     manifests = [manifest, *_workspace_member_manifests(directory)]
