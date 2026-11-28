@@ -22,6 +22,7 @@ CLAIM_NOTES = {
     "align": "Start the note with the claim, such as `centred`, only when you claim that the text is centred; write `not centred` when you claim that it is not",
     "gap": "Start the note with the claim, such as `chips touch`, only when you claim that the neighbours touch; any other note is judgement",
     "tap": "Code decides the tap size of this control from its measured size, so write the note as `too small to tap`",
+    "far": "Code decides the distance from this control to its text from the measured row, so write the note as `far from its text`",
 }
 RECHECK_LINE = re.compile(r"(?i)^recheck\s+R(\d+)\s*:\s*(still shown|gone)\b(.*)")
 NUMBER = re.compile(r"\d+")
@@ -193,7 +194,11 @@ def cite_problem(rule_lines: list[str], design: str) -> str | None:
             continue
         for part in fail_parts(line)[0]:
             item = part_item(part)[1]
-            if item and item.kind not in MEASURED_KINDS and without_cites(part, design) == part:
+            if (
+                item
+                and item.kind not in MEASURED_KINDS
+                and without_cites(part, design) == part
+            ):
                 return (
                     f"not done: `{item.text}` breaks a Design system rule but cites no source. "
                     f"Quote, in double quotes, the DESIGN.md words it breaks, or name the token or component, "
@@ -226,9 +231,16 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
 
 
 def rule_refusal(
-    rule_lines: list[str], names: list[str], keys: Keys | None = None
+    rule_lines: list[str],
+    names: list[str],
+    keys: Keys | None = None,
+    design: str = "",
 ) -> str | None:
-    """Why a Fail line cannot stand: its own count says 0 removed, it names no fix or no frame of the run, it states a measured fact outside a measured item, or a measured item has no key."""
+    """Why a Fail line cannot stand: its own count says 0 removed, it names no fix or no frame of the run, it states a measured fact outside a measured item, a measured item has no key, or, with the design text, a Design system item cites no source."""
+    if design:
+        if cited := cite_problem(rule_lines, design):
+            return cited
+        rule_lines = [without_cites(line, design) for line in rule_lines]
     if empty := [
         line
         for line in rule_lines
@@ -398,10 +410,7 @@ def judge(
             {},
         )
     rule_lines = [line for line, _ in claimed]
-    if design and (refusal := cite_problem(rule_lines, design)):
-        return refusal, [], {}
-    checked = [without_cites(line, design) if design else line for line in rule_lines]
-    if refusal := rule_refusal(checked, names, keys):
+    if refusal := rule_refusal(rule_lines, names, keys, design):
         return refusal, [], {}
     if refusal := recheck_problem(lines, rule_lines, rechecks or [], names):
         return refusal, [], {}

@@ -15,7 +15,7 @@ import ui_proof
 from conftest import commit, git
 from plans import usability_rules
 from test_look import install_agent, look_project, make_images, next_head, run_look
-from test_look_facts import DESIGN, answer_with, look_with, text_fact, values
+from test_look_facts import CITE, DESIGN, answer_with, look_with, text_fact, values
 from test_look_proof_kinds import prompt_of
 
 project = pytest.fixture(look_project)
@@ -124,7 +124,7 @@ def test_a_scripted_stands_answer_keeps_the_item_and_records_the_dispute(
 
 CASES = [
     (
-        "image-1.png: the Email label lacks the required asterisk [judgement]",
+        'image-1.png: the Email label lacks the required asterisk [judgement] "Fields marked required carry an asterisk"',
         {"src/save.ts": FORM, "DESIGN.md": DESIGN_LINES},
         ["src/save.ts:2-2", "DESIGN.md:3-4"],
         "cite 1 line 2",
@@ -225,7 +225,7 @@ def test_the_dispute_prompt_holds_only_the_item_the_image_and_the_cited_bytes(
 ) -> None:
     monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
     write_files(project, {"src/form.ts": FORM})
-    item = "image-1.png: the chips look cramped [judgement]"
+    item = f"image-1.png: the chips look cramped [judgement] {CITE}"
     measured = values(
         radii=[{"at": "Chip", "px": 6, "corners": [6, 6, 6, 6], "clamped": False}]
     )
