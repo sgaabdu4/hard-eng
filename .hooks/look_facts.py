@@ -19,9 +19,14 @@ TRIGGER = {
     "tap": re.compile(
         r"(?i)\b(?:too\s+(?:small|tiny|narrow|short)\s+(?:to|for)\s+(?:tap|click|press)(?:ping)?|"
         r"(?:tap|touch)[- ](?:target|size)s?\s+(?:is\s+|are\s+)?(?:too\s+)?(?:small|tiny|narrow|short)|"
+        r"(?:tap|touch)[- ](?:target|size)s?\s+(?:[\w'’-]+\s+){0,3}?(?:below|under|less\s+than|smaller\s+than)\b|"
+        r"(?:below|under|less\s+than|smaller\s+than)\s+(?:the\s+)?(?:tap|touch)[- ](?:minimum|floor|size|target)|"
         r"hard\s+to\s+(?:tap|hit|press))\b"
     ),
 }
+NOT_A_SIZE_CLAIM = re.compile(
+    r"(?i)\b(?:between|gaps?|spacing|space|apart|distance|margins?|overlaps?|overlapping|next\s+to|near)\b"
+)
 LEAD = (
     r"(?:(?!(?:not|never|no|nor|off|but|than|rather|instead|should|must|needs?|do|does|don't|doesn't|"
     r"isn't|aren't|wasn't|weren't|can't|cannot|won't|would|could|may|might|without)\b)[\w'’-]+\s+){0,6}"
@@ -335,8 +340,10 @@ def item_keys(measured: dict[str, object]) -> dict[str, frozenset[str]]:
 
 
 def claim_word(kind: str, text: str) -> str:
-    """The word of a claim form that the text holds for this kind, or an empty text: `square`, `squared` or `sharp` for a radius; `centred`, `not centred`, `uncentred` or `off-centre` for an alignment; `touch`, `touches`, `touching` or `no gap` for a gap; `too small to tap`, `tap target too small` or `hard to tap` for a tap size."""
+    """The word of a claim form that the text holds for this kind, or an empty text: `square`, `squared` or `sharp` for a radius; `centred`, `not centred`, `uncentred` or `off-centre` for an alignment; `touch`, `touches`, `touching` or `no gap` for a gap; `too small to tap`, `tap target too small`, `tap target below ...`, `under the tap minimum` or `hard to tap` for a tap size, unless the text talks of a gap, spacing or an overlap."""
     found = TRIGGER[kind].search(text) if kind in TRIGGER else None
+    if found and kind == "tap" and NOT_A_SIZE_CLAIM.search(text):
+        return ""
     return found[0].lower() if found else ""
 
 

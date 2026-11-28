@@ -285,3 +285,30 @@ def test_a_tap_size_claim_is_checked_against_the_size_of_its_control(
     )
     assert true_small.startswith("Usability: Fail")
     assert "control is 60x30 px, under its 44 px floor" in true_small
+
+
+def test_a_tap_size_claim_in_other_words_is_refused_and_a_spacing_note_is_not(
+    tmp_path: Path,
+) -> None:
+    for note in (
+        "Save is below the 44 px minimum",
+        "Save is under the tap minimum",
+        "Save tap target is 38px",
+        "Save tap target is below the minimum",
+        "Save touch size is less than the floor",
+    ):
+        refused = judged_with_keys(
+            f"image-1.png: {note} [judgement] Fix: enlarge it", TAPS
+        )
+        assert refused[0].startswith("not done: "), note
+        assert refused[1] == [], note
+    for note in (
+        "Save tap target overlaps Cancel",
+        "the spacing between tap targets is below the grid step",
+        "Save and Cancel sit under the tap targets of the footer bar",
+        "Save is below the fold",
+    ):
+        stays = judged_with_keys(
+            f"image-1.png: {note} [judgement] Fix: change it", TAPS
+        )
+        assert not stays[0].startswith("not done: "), note
