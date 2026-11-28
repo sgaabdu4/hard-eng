@@ -194,10 +194,10 @@ def _collect_alias_scopes(
     scopes_base: Path,
     config: dict[str, object],
     root_resolved: Path,
-    out: list[tuple[Path, bool, dict[str, bool]]],
+    out: list[tuple[Path, bool, bool, dict[str, bool]]],
 ) -> None:
     if top := _alias_flags(config.get("imports")):
-        out.append((imports_root, False, top))
+        out.append((imports_root, False, True, top))
     scopes = config.get("scopes")
     if not isinstance(scopes, dict):
         return
@@ -210,17 +210,17 @@ def _collect_alias_scopes(
             continue
         target = (scopes_base / prefix).resolve()
         if target.is_relative_to(root_resolved):
-            out.append((target, True, scoped))
+            out.append((target, True, prefix.endswith("/"), scoped))
 
 
 def supabase_deno_alias_scopes(
     root: Path, files: Iterable[Path]
-) -> list[tuple[Path, bool, dict[str, bool]]]:
-    """Collect scoped Deno import-map aliases (including external importMap files and overrides)."""
+) -> list[tuple[Path, bool, bool, dict[str, bool]]]:
+    """Collect scoped Deno import-map aliases (including external importMap files and exact vs prefix scopes)."""
     from untrusted_input import jsonc_config
 
     root_resolved = root.resolve()
-    found: list[tuple[Path, bool, dict[str, bool]]] = []
+    found: list[tuple[Path, bool, bool, dict[str, bool]]] = []
     for path in files:
         if path.name not in {"deno.json", "deno.jsonc"}:
             continue
@@ -252,7 +252,7 @@ def supabase_deno_alias_scopes(
 
 
 def deno_aliases_for(
-    path: Path, scopes: list[tuple[Path, bool, dict[str, bool]]]
+    path: Path, scopes: list[tuple[Path, bool, bool, dict[str, bool]]]
 ) -> frozenset[str]:
     """Return Supabase Deno import-map aliases active for a file after applying more specific overrides."""
     if not scopes:
@@ -261,11 +261,11 @@ def deno_aliases_for(
     matching = [
         item
         for item in scopes
-        if resolved == item[0] or resolved.is_relative_to(item[0])
+        if resolved == item[0] or (item[2] and resolved.is_relative_to(item[0]))
     ]
-    matching.sort(key=lambda item: (len(item[0].parts), item[1]))
+    matching.sort(key=lambda item: (len(item[0].parts), item[1], not item[2]))
     effective: dict[str, bool] = {}
-    for _, _, mapping in matching:
+    for _, _, _, mapping in matching:
         effective.update(mapping)
     return frozenset(key for key, is_sb in effective.items() if is_sb)
 

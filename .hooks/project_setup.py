@@ -410,9 +410,11 @@ def adapt_packages(root: Path, config: GateConfig) -> None:
         adapt_sources(root, package, owned[directory])
         lock_name = adapt_package(directory, package)
         if lock_name == "deno.lock":
-            from deno_setup import deno_workspace_root
+            from deno_setup import deno_adapt_workspace
 
-            locks[package["path"]] = deno_workspace_root(directory, root) / lock_name
+            locks[package["path"]] = deno_adapt_workspace(
+                root, directory, package, lock_name
+            )
         else:
             locks[package["path"]] = directory / lock_name
         adapt_boundaries(package)

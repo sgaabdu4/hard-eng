@@ -9,6 +9,8 @@ from pathlib import Path, PurePosixPath
 
 from deno_guards import (
     DENO_SUFFIXES,
+    JSCPD_ALLOWED_FLAGS,
+    JSCPD_VALUE_FLAGS,
     ROOT_FMT_EXCLUDES,
     ROOT_SCAFFOLD_EXCLUDES,
     deno_relative_specifier,
@@ -20,7 +22,6 @@ from deno_guards import (
     reject_deno_test_targets,
     validate_deno_command,
     validate_deno_config,
-    validate_deno_jscpd,
 )
 from gate_config import Group, json_file, nonproduction_source
 from project_files import missing_lock_error
@@ -297,6 +298,25 @@ def nested_deno_children(
     )
 
 
+def deno_adapt_workspace(
+    root: Path, directory: Path, package: Group, lock_name: str
+) -> Path:
+    """Resolve the effective deno.lock path and ensure workspace members run `deno outdated -r`."""
+    ws_root = deno_workspace_root(directory, root)
+    if deno_workspace_members(directory) or ws_root != directory.resolve():
+        for gate in package["checks"]:
+            command = gate["command"]
+            if (
+                gate.get("role") == "freshness"
+                and command
+                and command[0] == "deno"
+                and "-r" not in command
+                and "--recursive" not in command
+            ):
+                command.append("-r")
+    return ws_root / lock_name
+
+
 def without_child_packages(
     root: Path,
     directory: Path,
@@ -314,9 +334,14 @@ def without_child_packages(
         }
     if not groups:
         return result
+    from dependency_graph import SOURCE_SUFFIXES
+
     base = directory.resolve()
     children = [
-        (root / other["path"]).resolve()
+        (
+            (root / other["path"]).resolve(),
+            SOURCE_SUFFIXES.get(other.get("language", ""), frozenset()),
+        )
         for other in groups
         if other["path"] != group["path"]
         and (root / other["path"]).resolve().is_relative_to(base)
@@ -324,7 +349,12 @@ def without_child_packages(
     if not children:
         return result
     return {
-        path for path in result if not any(path.is_relative_to(c) for c in children)
+        path
+        for path in result
+        if not any(
+            path.is_relative_to(child_dir) and path.suffix in child_suffixes
+            for child_dir, child_suffixes in children
+        )
     }
 
 
@@ -699,7 +729,7 @@ def _mask_non_key_literals(text: str, suffix: str) -> str:
     for is_comment, start, end, _ in scanned_spans(text, suffix):
         if not is_comment:
             cursor = end
-            while cursor < length and text[cursor] in " \t":
+            while cursor < length and text[cursor] in " \t\r\n":
                 cursor += 1
             if cursor < length and text[cursor] == ":":
                 continue
@@ -712,7 +742,7 @@ def _mask_non_key_literals(text: str, suffix: str) -> str:
 def deno_test_switch_offs(
     root: Path, name: str, added: list[tuple[int, str]], verb: str
 ) -> list[str]:
-    """Catch skip/ignore/only options in Deno test files (including bare test.ts and quoted keys)."""
+    """Catch skip/ignore/only options in Deno test files (including bare test.ts, quoted keys, and multiline skips)."""
     from plans import _is_test as is_test_path
 
     suffix = Path(name).suffix
@@ -727,11 +757,202 @@ def deno_test_switch_offs(
     raw = target.read_text(errors="replace")
     if not (_in_deno_tree(target, root) or "Deno.test" in raw):
         return []
-    masked_lines = _mask_non_key_literals(raw, suffix).splitlines()
-    found: list[str] = []
-    for number, _ in added:
-        if 1 <= number <= len(masked_lines) and (
-            hit := DENO_TEST_OPT_OFF.search(masked_lines[number - 1])
+    masked = _mask_non_key_literals(raw, suffix)
+    added_lines = {number for number, _ in added}
+    return [
+        f"{name}:{start_line} {verb} {' '.join(match.group(0).split())!r}"
+        for match in DENO_TEST_OPT_OFF.finditer(masked)
+        for start_line in (masked.count("\n", 0, match.start()) + 1,)
+        if any(
+            line in added_lines
+            for line in range(start_line, start_line + match.group(0).count("\n") + 1)
+        )
+    ]
+
+
+JSCPD_SIZE_UNITS: dict[str, int] = {
+    "": 1,
+    "b": 1,
+    "kb": 1024,
+    "mb": 1024**2,
+    "gb": 1024**3,
+    "tb": 1024**4,
+}
+JSCPD_FORMAT_BY_SUFFIX: dict[str, str] = {
+    ".ts": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".tsx": "tsx",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "jsx",
+}
+
+
+def _reject_jscpd_project_config(directory: Path, root: Path | None = None) -> None:
+    resolved = directory.resolve()
+    bound = root.resolve() if root is not None else None
+    for folder in (resolved, *resolved.parents):
+        if bound is not None and not folder.is_relative_to(bound):
+            break
+        if (folder / ".jscpd.json").exists():
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: {folder / '.jscpd.json'} overrides Deno jscpd scope; "
+                "remove .jscpd.json so hard-eng.gates.json controls duplicates scanning"
+            )
+        pkg = folder / "package.json"
+        if pkg.is_file():
+            try:
+                parsed = json.loads(pkg.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("jscpd"):
+                raise ValueError(
+                    f"HE-NO-SWITCH-OFF: {pkg} configures jscpd; remove its 'jscpd' key "
+                    "so hard-eng.gates.json controls duplicates scanning"
+                )
+        if bound is None and (folder / ".git").exists():
+            break
+
+
+def _split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
+    arg = command[index]
+    if arg.startswith(("-i=", "-o=")):
+        return arg[:2], arg[3:], index + 1
+    if arg.startswith(("-i", "-o")) and len(arg) > 2:
+        return arg[:2], arg[2:], index + 1
+    flag, has_eq, value = arg.partition("=")
+    if has_eq:
+        return flag, value, index + 1
+    if flag in JSCPD_VALUE_FLAGS:
+        if index + 1 >= len(command):
+            raise ValueError(f"HE-NO-SWITCH-OFF: jscpd {flag} requires a value")
+        return flag, command[index + 1], index + 2
+    return flag, "", index + 1
+
+
+def _parse_jscpd_bytes(raw: str) -> int | None:
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*", raw)
+    if not match:
+        return None
+    factor = JSCPD_SIZE_UNITS.get(match[2].lower())
+    return None if factor is None else int(float(match[1]) * factor)
+
+
+def _expand_braces(pattern: str) -> list[str]:
+    start = pattern.find("{")
+    if start < 0:
+        return [pattern]
+    end = pattern.find("}", start)
+    if end < 0:
+        return [pattern]
+    prefix, suffix = pattern[:start], pattern[end + 1 :]
+    out: list[str] = []
+    for option in pattern[start + 1 : end].split(","):
+        out.extend(_expand_braces(f"{prefix}{option}{suffix}"))
+    return out
+
+
+def _jscpd_ignore_matches(pattern: str, rel: str) -> bool:
+    for expanded in _expand_braces(pattern):
+        target = expanded + "**" if expanded.endswith("/") else expanded
+        if "/" not in target:
+            target = f"**/{target}"
+        if _segment_glob_regex(target).fullmatch(rel) is not None:
+            return True
+    return False
+
+
+def _split_ignore_patterns(raw: str) -> list[str]:
+    parts: list[str] = []
+    start, depth = 0, 0
+    for idx, ch in enumerate(raw):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            if piece := raw[start:idx].strip():
+                parts.append(piece)
+            start = idx + 1
+    if tail := raw[start:].strip():
+        parts.append(tail)
+    return parts
+
+
+def _validate_jscpd_flag_value(
+    flag: str, value: str, ignores: list[str], formats: set[str]
+) -> None:
+    if flag in {"--ignore", "-i"}:
+        ignores.extend(_split_ignore_patterns(value))
+    elif flag == "--threshold" and value != "0":
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
+        )
+    elif flag == "--max-size":
+        size = _parse_jscpd_bytes(value)
+        if size is None or size < 100 * 1024 * 1024:
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno jscpd --max-size must be at least 100mb (b/kb/mb/gb/tb), not {value!r}"
+            )
+    elif flag == "--max-lines":
+        if not value.isdigit() or int(value) < 1_000_000:
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno jscpd --max-lines must be at least 1000000, not {value!r}"
+            )
+    elif flag == "--format":
+        formats.update(p.strip().lower() for p in value.split(",") if p.strip())
+
+
+def _parse_deno_jscpd(command: list[str]) -> tuple[list[str], list[str], set[str]]:
+    roots: list[str] = []
+    ignores: list[str] = []
+    formats: set[str] = set()
+    index = 1
+    while index < len(command):
+        arg = command[index]
+        if arg == "--":
+            raise ValueError("HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass `--`")
+        if not arg.startswith("-"):
+            roots.append(arg)
+            index += 1
+            continue
+        flag, value, index = _split_jscpd_flag(command, index)
+        if flag not in JSCPD_ALLOWED_FLAGS:
+            raise ValueError(f"HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass {flag}")
+        _validate_jscpd_flag_value(flag, value, ignores, formats)
+    return roots, ignores, formats
+
+
+def validate_deno_jscpd(
+    directory: Path, group: Group, command: list[str], prod_files: set[Path]
+) -> None:
+    """Ensure a Deno jscpd gate has no .jscpd.json override, uses only allowed flags, and checks every prod file."""
+    if not command or Path(command[0]).name != "jscpd":
+        return
+    _reject_jscpd_project_config(directory)
+    roots, ignores, formats = _parse_deno_jscpd(command)
+    base = directory.resolve()
+    resolved_roots = [(base / item).resolve() for item in roots]
+    for prod in sorted(prod_files):
+        rel = prod.relative_to(base).as_posix()
+        if (
+            formats
+            and (need := JSCPD_FORMAT_BY_SUFFIX.get(prod.suffix))
+            and need not in formats
         ):
-            found.append(f"{name}:{number} {verb} {hit[0].strip()!r}")
-    return found
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: jscpd --format omits {need} required for {rel}"
+            )
+        if not any(
+            prod == root or prod.is_relative_to(root) for root in resolved_roots
+        ):
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: jscpd gate omits production source {rel}; include its source root"
+            )
+        for pattern in ignores:
+            if _jscpd_ignore_matches(pattern, rel):
+                raise ValueError(
+                    f"HE-NO-SWITCH-OFF: jscpd --ignore {pattern!r} excludes production source {rel}; remove it so jscpd checks every production file"
+                )
