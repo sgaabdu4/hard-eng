@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import shlex
 from pathlib import Path
 from typing import cast
 from urllib.parse import quote
@@ -110,7 +112,7 @@ def _visible_rules(ref: dict[str, JsonValue]) -> tuple[set[str], bool, bool]:
 def branch_rule_note(
     root: Path, policy: ShippingPolicy, identity: tuple[str, str, int]
 ) -> str | None:
-    """A line when the base branch may not require every shipping check; never a refusal."""
+    """A line when the rules cannot be read; a refusal when the base branch is readable and does not require every shipping check."""
     owner, name, number = identity
     checks, base = policy["checks"], policy["base"]
     try:
@@ -130,15 +132,37 @@ def branch_rule_note(
     if not complete or not readable:
         return f"{unknown} (the base branch rules are unreadable or incomplete)."
     who = (
-        "A repository admin adds it"
-        if admin is True
-        else "Ask a repository admin to add it"
+        "A repository admin runs" if admin is True else "Ask a repository admin to run"
     )
+    raise ShippingError(
+        f"{base} does not require {missing}, so a PR can merge while that check is "
+        "missing or failed. This refusal is intended and has no waiver; fix the "
+        f"project's rules for {base}, never skip it. {who} this command, which "
+        f"requires {', '.join(checks)}, then runs this stage again: "
+        f"{_ruleset_command(owner, name, base, checks)}"
+    )
+
+
+def _ruleset_command(owner: str, name: str, base: str, checks: list[str]) -> str:
+    """The `gh api` command that adds a branch ruleset requiring the given checks."""
+    ruleset = {
+        "name": f"Require checks on {base}",
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {"ref_name": {"include": [f"refs/heads/{base}"], "exclude": []}},
+        "rules": [
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": False,
+                    "required_status_checks": [{"context": check} for check in checks],
+                },
+            }
+        ],
+    }
     return (
-        f"Warning: {base} does not require {missing}, so a PR can merge while that "
-        f"check is missing or failed. {who} at "
-        f"https://github.com/{owner}/{name}/settings/rules (branch ruleset for "
-        f"{base}, Require status checks to pass, add {missing})."
+        f"printf '%s' {shlex.quote(json.dumps(ruleset))} | "
+        f"gh api --method POST repos/{owner}/{name}/rulesets --input -"
     )
 
 
