@@ -1,0 +1,146 @@
+"""A Design system Fail item must quote the DESIGN.md words or name the token or component it breaks, in double quotes that the design text holds."""
+
+import look_answer
+import look_dispute
+import look_records
+import ui_proof
+from test_look import judged_rule_names
+from test_look_facts import text_fact, values
+from test_look_keys import keyed
+
+DESIGN = (
+    "# Design\n\n## Components\n\n"
+    "- Search field: an icon inside the field and no text button beside it.\n"
+    "- Primary button: one filled button with 8px corners.\n"
+    "- Header line: text is centred above the list.\n"
+)
+NO_PLACEMENT = "- Primary button: one filled button with 8px corners.\n"
+ITEM = "image-1.png: Add a landlord [judgement] is separated from the title by the search field"
+SAMPLE = f"{ITEM} Fix: Put Add a landlord beside the title"
+MEASURED = values(texts=[text_fact("Header line", 14, align="start", centred=False)])
+MOVE = "Fix: move it"
+
+
+def judged(
+    fail: str,
+    design: str = DESIGN,
+    measured: dict[str, object] | None = None,
+    rule: str = "Design system",
+) -> tuple[str, list[str]]:
+    lines = [
+        f"- {name}: Fail — {fail}" if name == rule else f"- {name}: Pass — looked at it"
+        for name in judged_rule_names()
+    ]
+    answer = "\n".join([*lines, "Image image-1.png: a card", "VERDICT: findings"])
+    outcome, rules, _ = look_answer.judge(
+        answer,
+        ["image-1.png"],
+        {"image-1.png": True},
+        design=design,
+        keys=keyed(measured) if measured is not None else {"image-1.png": {}},
+    )
+    return outcome, rules
+
+
+def stands(fail: str) -> bool:
+    outcome, rules = judged(fail)
+    return outcome == "findings" and any(
+        line.startswith("Design system: Fail") for line in rules
+    )
+
+
+def refused(fail: str, design: str = DESIGN) -> bool:
+    return judged(fail, design)[0].startswith("not done: ")
+
+
+def test_a_design_system_fail_with_no_source_is_refused() -> None:
+    outcome, rules = judged(SAMPLE, NO_PLACEMENT)
+    assert outcome.startswith("not done: "), outcome
+    assert "quote" in outcome and "DESIGN.md" in outcome
+    assert ITEM in outcome
+    assert rules == []
+    for loose in (
+        f"{ITEM} sits far from the title {MOVE}",
+        f"image-1.png: Add a landlord [judgement] breaks the search field rule {MOVE}",
+        f"image-1.png: Add a landlord {MOVE}",
+    ):
+        assert refused(loose), loose
+
+
+def test_a_fail_that_quotes_a_design_line_or_names_a_token_still_fails_the_screen() -> (
+    None
+):
+    for source in (
+        '"an icon inside the field"',
+        '"Search field"',
+        '"AN ICON  inside the FIELD and no text button"',
+        '"**Primary button**"',
+    ):
+        assert stands(
+            f"image-1.png: Add a landlord [judgement] breaks {source} {MOVE}"
+        ), source
+    assert stands(
+        'image-1.png: Add a landlord [judgement] breaks "no text button beside it"; '
+        "image-1.png: Add a tenant [judgement] same Fix: use an icon"
+    )
+
+
+def test_a_quote_the_design_text_lacks_is_no_source() -> None:
+    for source in (
+        '"a button right of the title"',
+        '"Search"',
+        '"Search field in the header"',
+        "an icon inside the field",
+        "`Search field`",
+    ):
+        assert refused(
+            f"image-1.png: Add a landlord [judgement] breaks {source} {MOVE}"
+        ), source
+    assert refused(
+        'image-1.png: Add a landlord [judgement] breaks "Search field"; '
+        "image-1.png: Add a tenant [judgement] sits too high Fix: move both"
+    )
+
+
+def test_a_verified_quote_may_hold_a_size_and_a_claim_word_beside_a_key() -> None:
+    sized = f'image-1.png: Add a landlord [judgement] breaks "one filled button with 8px corners" {MOVE}'
+    assert stands(sized)
+    assert refused(
+        f"image-1.png: Add a landlord [judgement] has 8px corners {MOVE}"
+    )
+    assert refused(
+        f'image-1.png: Add a landlord [judgement] breaks "a button with 9px corners" {MOVE}'
+    )
+    quoted = (
+        'image-1.png: Add a landlord [judgement] breaks "Header line: text is centred above the list" '
+        "Fix: left-align it"
+    )
+    outcome, rules = judged(quoted, measured=MEASURED)
+    assert outcome == "findings", outcome
+    assert any("text is centred above the list" in line for line in rules)
+    bare = "image-1.png: Header line [judgement] is centred Fix: left-align it"
+    named = judged(bare, measured=MEASURED, rule="Alignment")[0]
+    assert "states a claim about a measured element" in named
+
+
+def test_only_a_design_system_item_of_a_judgement_kind_needs_a_source() -> None:
+    assert judged(f"{ITEM} {MOVE}", rule="Spacing")[0] == "findings"
+    assert judged(
+        "image-1.png: Header line [size] Fix: bigger", measured=MEASURED
+    )[0] == "findings"
+    assert stands(
+        f'The page repeats a card. image-1.png: Add a landlord [judgement] breaks "Search field" {MOVE}'
+    )
+    assert judged(SAMPLE, "")[0] == "findings"
+
+
+def test_an_old_record_with_an_uncited_design_fail_still_reads() -> None:
+    line = f"Design system: Fail — {ITEM} Fix: Put Add a landlord beside the title."
+    record: dict[str, object] = {"outcome": "findings", "rules": [line]}
+    found = look_dispute.locate(record, ITEM)
+    assert [item.label for item in found] == ["Design system"]
+    assert look_records.decide_line(line, {"image-1.png": MEASURED}) == line
+    problem = ui_proof._look_rules_problem(
+        {"outcome": "clean", "rules": [line]}, ["Design system"]
+    )
+    assert problem is not None and "holds a Fail" in problem
