@@ -41,8 +41,9 @@ DENO_OUTDATED_ROW = re.compile(
     r"^│\s*(?P<pkg>(?:jsr|npm):[^│\s]+)\s*│\s*(?P<current>[^│\s]+)\s*│\s*(?P<update>[^│\s]+)\s*│\s*(?P<latest>[^│\s]+)\s*│$"
 )
 DENO_COMMENT_EXTERNAL_SPEC = re.compile(
-    r"""(?:///+\s*<reference\s+(?:types|path)\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*/?>"""
-    r"""|(?://|/\*)\s*@ts-types\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*)"""
+    r"""(?:///+\s*<reference\b[^>]*\b(?:types|path)\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')"""
+    r"""|(?://|/\*)\s*@(?:deno|ts)-types\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')"""
+    r"""|@import\s+[^"'\n]*\bfrom\s*(?:"([^"\n]+)"|'([^'\n]+)'))"""
 )
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 SPEC_VERSION = re.compile(
@@ -882,8 +883,21 @@ def _config_import_maps(
     return [], None
 
 
+def _scope_applies_to(base: Path, prefix: str, referrer: Path) -> bool:
+    scope_path = _resolve_file_url(base, prefix)
+    if scope_path is None:
+        return False
+    return referrer == scope_path or (
+        prefix.endswith("/") and referrer.is_relative_to(scope_path)
+    )
+
+
 def import_map_remaps_target(
-    directory: Path, config: dict[str, object], root: Path, target: Path
+    directory: Path,
+    config: dict[str, object],
+    root: Path,
+    target: Path,
+    manifest_path: Path | None = None,
 ) -> str | None:
     """Return the offending import-map key if manifest or workspace import maps remap target elsewhere."""
     sources, err = _config_import_maps(directory, config)
@@ -900,12 +914,19 @@ def import_map_remaps_target(
             sources.extend(ws_sources)
         except (OSError, ValueError, TypeError):
             pass
+    referrer = (
+        manifest_path or deno_manifest(directory) or (directory / "deno.json")
+    ).resolve()
     for base, cfg in sources:
         if hit := _mapping_remaps_target(base, cfg.get("imports"), target):
             return hit
         scopes = cfg.get("scopes")
         if isinstance(scopes, dict):
-            for scoped in scopes.values():
-                if hit := _mapping_remaps_target(base, scoped, target):
+            for prefix, scoped in scopes.items():
+                if (
+                    isinstance(prefix, str)
+                    and _scope_applies_to(base, prefix, referrer)
+                    and (hit := _mapping_remaps_target(base, scoped, target))
+                ):
                     return hit
     return None
