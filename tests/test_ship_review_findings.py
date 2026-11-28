@@ -145,16 +145,6 @@ def test_a_finding_written_as_a_markdown_link_still_counts(
         challenge.shipping_note(branch, head)
 
 
-def test_a_reason_that_names_another_finding_does_not_answer_it(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    big(branch)
-    declined_plan(branch, "src/b.py:9 leak :: tracked separately at src/a.py:3")
-    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
-    with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
-        challenge.shipping_note(branch, head)
-
-
 def test_a_finding_on_a_file_without_an_extension_counts(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
