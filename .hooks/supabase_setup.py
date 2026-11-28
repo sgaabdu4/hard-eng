@@ -6,10 +6,11 @@ import os
 import re
 import sys
 import tomllib
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, urlparse
 
-from gate_config import JsonObject
+from gate_config import JsonObject, nonproduction_source
 from project_files import read_project_file
 from source_scan import SLASH, scanned_spans
 
@@ -18,13 +19,20 @@ SUPABASE_CONFIG_NAMES = frozenset({"config.toml", "config.jsonc"})
 SUPABASE_PROJECT_REF = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 SUPABASE_FEATURES = re.compile(r"^[a-z][a-z0-9_-]*(?:,[a-z][a-z0-9_-]*)*$")
 SUPABASE_JS_PKG = (
-    r"(?:(?:npm|jsr):)?@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)(?:@[^'\"`$]+)?"
+    r"(?:(?:npm|jsr):|https://(?:esm\.sh|cdn\.jsdelivr\.net/npm|unpkg\.com)/)?"
+    r"@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)(?:@[^'\"`$]+)?"
 )
+SUPABASE_SPEC = re.compile(rf"^{SUPABASE_JS_PKG}(?:/.*)?$")
 SUPABASE_JS_IMPORT = re.compile(
     rf"(?:(?:from|import)\s+['\"]{SUPABASE_JS_PKG}['\"]"
     rf"|\bimport\s*\(\s*(?:['\"]{SUPABASE_JS_PKG}['\"]|`{SUPABASE_JS_PKG}`)\s*\)"
     rf"|\brequire\s*\(\s*['\"]@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)['\"]\s*\)"
     r"|\b(?:import|export)\s+['\"]package:supabase(?:_flutter)?/)"
+)
+JS_MODULE_SPEC = re.compile(
+    r"(?:(?:from|import)\s+['\"]([^'\"\n]+)['\"]"
+    r"|\bimport\s*\(\s*(?:['\"]([^'\"\n]+)['\"]|`([^`$\n]+)`)\s*\)"
+    r"|\brequire\s*\(\s*['\"]([^'\"\n]+)['\"]\s*\))"
 )
 SUPABASE_PY_FALLBACK = re.compile(
     r"^\s*(?:from\s+supabase(?:\.\w+)*\s+import\b|import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*supabase\b)",
@@ -36,7 +44,7 @@ SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 RLS_AUTH_FUNCTIONS = frozenset({"uid", "jwt", "role"})
 RLS_AUTH_HEADER = (
     "HE-HOT-PATH: Wrap auth.uid(), auth.jwt() and auth.role() in (SELECT ...) "
-    "inside CREATE POLICY so Postgres caches the result once per query instead of per row."
+    "inside CREATE/ALTER POLICY so Postgres caches the result once per query instead of per row."
 )
 MCP_FILES = (
     (".mcp.json", "mcpServers"),
@@ -45,6 +53,68 @@ MCP_FILES = (
 )
 CORRELATED_KEYWORDS = frozenset({"from", "where", "join"})
 ALLOWED_SCHEMAS = frozenset({"auth", "pg_catalog"})
+INITPLAN_SAFE_WORDS = frozenset(
+    {
+        "select",
+        "null",
+        "true",
+        "false",
+        "and",
+        "or",
+        "not",
+        "is",
+        "in",
+        "like",
+        "ilike",
+        "between",
+        "case",
+        "when",
+        "then",
+        "else",
+        "end",
+        "as",
+        "cast",
+        "distinct",
+        "array",
+        "text",
+        "uuid",
+        "int",
+        "int2",
+        "int4",
+        "int8",
+        "integer",
+        "bigint",
+        "smallint",
+        "numeric",
+        "decimal",
+        "real",
+        "float",
+        "float4",
+        "float8",
+        "boolean",
+        "bool",
+        "json",
+        "jsonb",
+        "varchar",
+        "char",
+        "character",
+        "varying",
+        "timestamptz",
+        "timestamp",
+        "date",
+        "time",
+        "interval",
+        "regrole",
+        "double",
+        "precision",
+        "with",
+        "without",
+        "zone",
+        "current_user",
+        "session_user",
+        "current_role",
+    }
+)
 
 
 def is_supabase_config(relative: Path | PurePosixPath) -> bool:
@@ -54,6 +124,43 @@ def is_supabase_config(relative: Path | PurePosixPath) -> bool:
         and len(relative.parts) >= 2
         and relative.parts[-2] == "supabase"
     )
+
+
+def _aliases_in_mapping(mapping: object, found: set[str]) -> None:
+    if not isinstance(mapping, dict):
+        return
+    for key, value in mapping.items():
+        if (
+            isinstance(key, str)
+            and isinstance(value, str)
+            and SUPABASE_SPEC.match(value)
+        ):
+            found.add(key.rstrip("/"))
+
+
+def supabase_deno_aliases(root: Path, files: Iterable[Path]) -> frozenset[str]:
+    """Collect Deno import-map aliases pointing to Supabase SDK packages."""
+    from untrusted_input import jsonc_config
+
+    found: set[str] = set()
+    for path in files:
+        if path.name not in {"deno.json", "deno.jsonc"}:
+            continue
+        relative = path.relative_to(root)
+        if nonproduction_source(relative) or {".agents", ".claude", ".hooks"} & set(
+            relative.parts
+        ):
+            continue
+        try:
+            config = jsonc_config(path.name, path.read_text(errors="replace"))
+        except (OSError, ValueError, TypeError):
+            continue
+        _aliases_in_mapping(config.get("imports"), found)
+        scopes = config.get("scopes")
+        if isinstance(scopes, dict):
+            for scope in scopes.values():
+                _aliases_in_mapping(scope, found)
+    return frozenset(found)
 
 
 def _python_imports_supabase(source: str) -> bool:
@@ -76,22 +183,35 @@ def _python_imports_supabase(source: str) -> bool:
     return False
 
 
-def _slash_imports_supabase(source: str, suffix: str) -> bool:
+def _slash_imports_supabase(
+    source: str, suffix: str, aliases: frozenset[str] = frozenset()
+) -> bool:
     spans = [(start, end) for _, start, end, _ in scanned_spans(source, suffix)]
     for match in SUPABASE_JS_IMPORT.finditer(source):
         pos = match.start()
         if not any(start <= pos < end for start, end in spans):
             return True
+    if not aliases:
+        return False
+    for match in JS_MODULE_SPEC.finditer(source):
+        pos = match.start()
+        if any(start <= pos < end for start, end in spans):
+            continue
+        spec = next((group for group in match.groups() if group), "")
+        if spec in aliases or any(spec.startswith(f"{alias}/") for alias in aliases):
+            return True
     return False
 
 
-def uses_supabase(source: str, suffix: str = "") -> bool:
-    if "supabase" not in source:
+def uses_supabase(
+    source: str, suffix: str = "", aliases: frozenset[str] = frozenset()
+) -> bool:
+    if "supabase" not in source and not any(alias in source for alias in aliases):
         return False
     if suffix == ".py":
         return _python_imports_supabase(source)
     if suffix in SLASH:
-        return _slash_imports_supabase(source, suffix)
+        return _slash_imports_supabase(source, suffix, aliases)
     return SUPABASE_JS_IMPORT.search(source) is not None or _python_imports_supabase(
         source
     )
@@ -197,7 +317,11 @@ def _raw_supabase_entries(root: Path) -> list[tuple[str, JsonObject]]:
 def _validate_url_entry(host_file: str, server: JsonObject) -> None:
     url = server.get("url")
     server_url = server.get("serverUrl")
-    if host_file.endswith(".toml") and ("serverUrl" in server or "type" in server):
+    if host_file in {".mcp.json", ".codex/config.toml"} and "serverUrl" in server:
+        raise ValueError(
+            f"Unsupported existing Supabase MCP entry in {host_file}; use 'url' instead of 'serverUrl'"
+        )
+    if host_file.endswith(".toml") and "type" in server:
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
         )
@@ -482,26 +606,53 @@ def _paren_pairs(tokens: list[tuple[str, str, int]]) -> dict[int, int]:
     return pairs
 
 
+def _is_cast_type_position(
+    tokens: list[tuple[str, str, int]], idx: int, start: int
+) -> bool:
+    if (
+        idx >= start + 2
+        and tokens[idx - 1][:2] == ("PUNCT", ":")
+        and tokens[idx - 2][:2] == ("PUNCT", ":")
+    ):
+        return True
+    if idx >= start + 1 and tokens[idx - 1][:2] == ("WORD", "as"):
+        return True
+    return (
+        idx >= start + 4
+        and tokens[idx - 1][:2] == ("PUNCT", ".")
+        and tokens[idx - 3][:2] == ("PUNCT", ":")
+        and tokens[idx - 4][:2] == ("PUNCT", ":")
+    )
+
+
+def _is_allowed_initplan_ident(
+    tokens: list[tuple[str, str, int]], idx: int, start: int, end: int
+) -> bool:
+    kind, value, _ = tokens[idx]
+    if kind == "WORD" and value in INITPLAN_SAFE_WORDS:
+        return True
+    if idx + 1 < end and tokens[idx + 1][:2] == ("PUNCT", "("):
+        return True
+    if _is_cast_type_position(tokens, idx, start):
+        return True
+    return (
+        value in ALLOWED_SCHEMAS
+        and idx + 3 < end
+        and tokens[idx + 1][:2] == ("PUNCT", ".")
+        and tokens[idx + 2][0] in {"WORD", "IDENT"}
+        and tokens[idx + 3][:2] == ("PUNCT", "(")
+    )
+
+
 def _subquery_is_uncorrelated_initplan(
     tokens: list[tuple[str, str, int]], start: int, end: int
 ) -> bool:
-    depth = 0
     for idx in range(start + 2, end):
         kind, value, _ = tokens[idx]
-        if kind == "PUNCT" and value == "(":
-            depth += 1
-            continue
-        if kind == "PUNCT" and value == ")":
-            depth -= 1
-            continue
-        if depth == 0 and kind == "WORD" and value in CORRELATED_KEYWORDS:
+        if kind == "WORD" and value in CORRELATED_KEYWORDS:
             return False
-        if (
-            kind in {"WORD", "IDENT"}
-            and value not in ALLOWED_SCHEMAS
-            and idx + 2 < end
-            and tokens[idx + 1][:2] == ("PUNCT", ".")
-            and tokens[idx + 2][0] in {"WORD", "IDENT"}
+        if kind in {"WORD", "IDENT"} and not _is_allowed_initplan_ident(
+            tokens, idx, start, end
         ):
             return False
     return True
@@ -529,7 +680,7 @@ def _policy_uncached_calls(
     if (
         len(tokens) < 7
         or tokens[0][0] != "WORD"
-        or tokens[0][1] != "create"
+        or tokens[0][1] not in {"create", "alter"}
         or tokens[1][0] != "WORD"
         or tokens[1][1] != "policy"
     ):
@@ -553,7 +704,7 @@ def _policy_uncached_calls(
 
 
 def uncached_rls_auth_lines(text: str) -> list[tuple[int, str]]:
-    """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE POLICY."""
+    """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE/ALTER POLICY."""
     lowered = text.lower()
     if "policy" not in lowered or "auth" not in lowered:
         return []
@@ -564,6 +715,6 @@ def uncached_rls_auth_lines(text: str) -> list[tuple[int, str]]:
 
 def uncached_rls_auth_hits(name: str, text: str) -> list[str]:
     return [
-        f"{name}:{line} calls {call} inside CREATE POLICY without (SELECT {call})"
+        f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
         for line, call in uncached_rls_auth_lines(text)
     ]

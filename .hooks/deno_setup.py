@@ -1,106 +1,35 @@
-"""Deno package discovery, strict config enforcement, audit and freshness checks."""
+"""Deno package discovery, manifest configuration, audit and freshness checks."""
 
 import json
-import os
-import posixpath
 import re
 import urllib.parse
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from deno_guards import (
+    DENO_SUFFIXES,
+    ROOT_FMT_EXCLUDES,
+    ROOT_SCAFFOLD_EXCLUDES,
+    deno_relative_specifier,
+    deno_settings_switch_offs,
+    has_deno_js_sources,
+    has_untrusted_types_entry,
+    is_deno_test_file,
+    prepare_deno_command,
+    reject_deno_test_targets,
+    validate_deno_command,
+    validate_deno_config,
+    validate_deno_jscpd,
+)
 from gate_config import Group, json_file, nonproduction_source
-from plans import _is_test as is_test_path
 from project_files import missing_lock_error
-from scope_check import left_out, tracked
+from scope_check import tracked
 from source_scan import code_without_comments
-from untrusted_input import DECLARATIONS, STRICT, jsonc_config
+from untrusted_input import DECLARATIONS, jsonc_config
 
 DENO_MANIFESTS = ("deno.json", "deno.jsonc")
-DENO_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
 EXTERNAL_PREFIXES = ("npm:", "jsr:", "http://", "https://")
-ROOT_SCAFFOLD_EXCLUDES = (".hooks", ".agents", ".claude")
-ROOT_FMT_EXCLUDES = (
-    "AGENTS.md",
-    "CLAUDE.md",
-    "GEMINI.md",
-    "AGENTS.override.md",
-    "hard-eng.gates.json",
-)
-ALLOWED_EXCLUDES = frozenset(
-    {
-        "coverage",
-        "coverage/",
-        "coverage/**",
-        ".hard-eng",
-        ".hard-eng/",
-        ".hard-eng/**",
-        "node_modules",
-        "node_modules/",
-        "node_modules/**",
-    }
-)
-DENO_GLOBAL_FORBIDDEN_FLAGS = frozenset(
-    {
-        "-c",
-        "--config",
-        "--no-config",
-        "--lock",
-        "--lock-write",
-        "--no-lock",
-        "--import-map",
-        "-h",
-        "--help",
-        "-V",
-        "--version",
-    }
-)
-DENO_FORBIDDEN_FLAGS: dict[str, frozenset[str]] = {
-    "lint": frozenset({"--rules-exclude", "--ignore", "--permit-no-files", "--rules"}),
-    "fmt": frozenset({"--ignore", "--permit-no-files"}),
-    "check": frozenset({"--no-check", "--doc-only"}),
-    "audit": frozenset({"--ignore", "--ignore-registry-errors", "--level"}),
-    "install": frozenset(),
-    "test": frozenset({"--doc-only", "--no-run", "--watch"}),
-    "outdated": frozenset(),
-}
-DENO_SUBCOMMAND_VALUE_FLAGS: dict[str, frozenset[str]] = {
-    "lint": frozenset({"--rules-tags", "--rules-include", "--ext", "--log-level"}),
-    "fmt": frozenset(
-        {"--ext", "--line-width", "--indent-width", "--prose-wrap", "--log-level"}
-    ),
-    "check": frozenset(
-        {"--ext", "--cert", "--log-level", "--conditions", "--node-modules-linker"}
-    ),
-    "test": frozenset(
-        {
-            "--junit-path",
-            "--reporter",
-            "--coverage-threshold",
-            "--repeats",
-            "--ext",
-            "--cert",
-            "--log-level",
-            "--seed",
-            "--preload",
-            "--require",
-            "--conditions",
-            "--node-modules-linker",
-            "--location",
-        }
-    ),
-    "install": frozenset(
-        {
-            "--entrypoint",
-            "--cert",
-            "--log-level",
-            "--conditions",
-            "--node-modules-linker",
-        }
-    ),
-    "audit": frozenset({"--log-level"}),
-    "outdated": frozenset({"--log-level"}),
-}
 DENO_OUTDATED_ROW = re.compile(
     r"^│\s*(?P<pkg>(?:jsr|npm):[^│\s]+)\s*│\s*(?P<current>[^│\s]+)\s*│\s*(?P<update>[^│\s]+)\s*│\s*(?P<latest>[^│\s]+)\s*│$"
 )
@@ -111,6 +40,34 @@ INLINE_EXTERNAL_SPECIFIER = re.compile(
 )
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 Fetch = Callable[[str], object]
+
+__all__ = [
+    "DENO_MANIFESTS",
+    "DENO_SUFFIXES",
+    "configure_deno",
+    "deno_dependency",
+    "deno_eligible",
+    "deno_manifest",
+    "deno_rows",
+    "deno_settings_switch_offs",
+    "deno_stale",
+    "deno_update_filters",
+    "deno_workspace_matches",
+    "deno_workspace_members",
+    "filter_deno_manifests",
+    "has_deno_dependencies",
+    "inline_external_files",
+    "is_deno_test_file",
+    "nested_deno_children",
+    "prepare_deno_command",
+    "read_deno_config",
+    "reject_deno_test_targets",
+    "validate_deno_audit",
+    "validate_deno_command",
+    "validate_deno_config",
+    "validate_deno_jscpd",
+    "without_child_packages",
+]
 
 
 def deno_manifest(directory: Path) -> Path | None:
@@ -152,12 +109,15 @@ def _segment_glob_regex(pattern: str) -> re.Pattern[str]:
 
 
 def deno_workspace_matches(relative: str, members: list[str]) -> bool:
+    """Match workspace patterns sequentially in Deno's declaration order (last match wins)."""
     clean = relative.removeprefix("./").rstrip("/")
-    positive = [m for m in members if not m.startswith("!")]
-    negative = [m[1:] for m in members if m.startswith("!")]
-    return any(_segment_glob_regex(p).fullmatch(clean) for p in positive) and not any(
-        _segment_glob_regex(p).fullmatch(clean) for p in negative
-    )
+    matched = False
+    for raw in members:
+        neg = raw.startswith("!")
+        pattern = _normalize_member(raw[1:] if neg else raw)
+        if pattern and _segment_glob_regex(pattern).fullmatch(clean):
+            matched = not neg
+    return matched
 
 
 def deno_workspace_members(directory: Path) -> list[str]:
@@ -289,368 +249,6 @@ def deno_dependency(directory: Path) -> tuple[str, list[str], str]:
     return "deno", ["deno", "install", "--frozen"], lockfile
 
 
-def prepare_deno_command(
-    directory: Path, command: list[str], role: str | None
-) -> list[str]:
-    """Bind Deno install/check/test gates to inline entrypoints and frozen lockfile."""
-    if not command or Path(command[0]).name != "deno" or len(command) < 2:
-        return command
-    subcommand = command[1]
-    if role == "lockfiles" and subcommand == "install":
-        inline = inline_external_files(directory)
-        if inline and "--entrypoint" not in command:
-            return [*command, *(arg for rel in inline for arg in ("--entrypoint", rel))]
-    if (
-        subcommand in {"check", "test"}
-        and (directory / "deno.lock").is_file()
-        and not any(
-            arg.split("=", 1)[0] in {"--frozen", "--frozen-lockfile"}
-            for arg in command[2:]
-        )
-    ):
-        return [command[0], subcommand, "--frozen", *command[2:]]
-    return command
-
-
-def _normalized_patterns(values: object) -> list[str]:
-    if not isinstance(values, list):
-        return []
-    return [item for item in values if isinstance(item, str) and item.strip()]
-
-
-def _is_allowed_exclude(pattern: str, field: str, at_root: bool) -> bool:
-    clean = pattern.removeprefix("./")
-    if clean in ALLOWED_EXCLUDES:
-        return True
-    if not at_root:
-        return False
-    scaffold = {
-        form
-        for folder in ROOT_SCAFFOLD_EXCLUDES
-        for form in (folder, f"{folder}/", f"{folder}/**")
-    }
-    if clean in scaffold:
-        return True
-    return field == "fmt.exclude" and clean in ROOT_FMT_EXCLUDES
-
-
-def _normalize_pattern(pattern: str) -> str:
-    trailing = pattern.endswith("/")
-    norm = posixpath.normpath(pattern)
-    if norm == ".":
-        return ""
-    return f"{norm}/" if trailing else norm
-
-
-def _pattern_matches(pattern: str, candidate: str) -> bool:
-    clean = _normalize_pattern(pattern)
-    if not clean:
-        return True
-    if clean.endswith("/"):
-        regex = _segment_glob_regex(f"{clean}**")
-        return regex.fullmatch(candidate) is not None
-    regex = _segment_glob_regex(clean)
-    if regex.fullmatch(candidate) is not None:
-        return True
-    ancestors = [
-        parent.as_posix()
-        for parent in PurePosixPath(candidate).parents
-        if parent.as_posix() != "."
-    ]
-    return any(regex.fullmatch(ancestor) is not None for ancestor in ancestors)
-
-
-def _owned_deno_files(
-    directory: Path, children: frozenset[str], *, tests_only: bool = False
-) -> list[str]:
-    names = tracked(directory, DENO_SUFFIXES)
-    if not names:
-        return []
-    owned = left_out(directory, DENO_SUFFIXES, set(), children)
-    if tests_only:
-        return [item for item in owned if is_test_path(PurePosixPath(item))]
-    return owned
-
-
-def _exclude_hits(
-    root: Path,
-    directory: Path,
-    name: str,
-    field: str,
-    patterns: list[str],
-    children: frozenset[str],
-    *,
-    tests_only: bool = False,
-) -> list[str]:
-    at_root = directory.resolve() == root.resolve()
-    custom = [p for p in patterns if not _is_allowed_exclude(p, field, at_root)]
-    if not custom:
-        return []
-    owned = _owned_deno_files(directory, children, tests_only=tests_only)
-    if not owned:
-        return []
-    dropped: set[str] = set()
-    for raw in custom:
-        if raw.startswith("!"):
-            target = raw[1:]
-            dropped -= {item for item in dropped if _pattern_matches(target, item)}
-        else:
-            dropped |= {item for item in owned if _pattern_matches(raw, item)}
-    if not dropped:
-        return []
-    first = min(dropped)
-    return [
-        f"{name}:1 {field} excludes tracked source {first}; remove it so Deno checks every source file"
-    ]
-
-
-def _include_hits(
-    directory: Path,
-    name: str,
-    field: str,
-    patterns: list[str],
-    children: frozenset[str],
-    *,
-    tests_only: bool = False,
-) -> list[str]:
-    if not patterns:
-        return []
-    owned = _owned_deno_files(directory, children, tests_only=tests_only)
-    if not owned:
-        return []
-    included: set[str] = set()
-    for raw in patterns:
-        if raw.startswith("!"):
-            target = raw[1:]
-            included -= {item for item in included if _pattern_matches(target, item)}
-        else:
-            included |= {item for item in owned if _pattern_matches(raw, item)}
-    omitted = sorted(set(owned) - included)
-    if not omitted:
-        return []
-    return [
-        f"{name}:1 {field} omits tracked source {omitted[0]}; remove or widen {field} so Deno checks every source file"
-    ]
-
-
-def _compiler_hits(name: str, config: dict[str, object]) -> list[str]:
-    options = config.get("compilerOptions")
-    if not isinstance(options, dict):
-        return []
-    found: list[str] = []
-    for key in ("strict", *STRICT):
-        if options.get(key) is False:
-            found.append(f"{name}:1 sets compilerOptions.{key} to false")
-    if options.get("noCheck") is True:
-        found.append(f"{name}:1 sets compilerOptions.noCheck to true")
-    return found
-
-
-def _lock_hits(name: str, config: dict[str, object]) -> list[str]:
-    lock = config.get("lock")
-    if lock is False:
-        return [f"{name}:1 disables the lockfile with lock: false"]
-    if isinstance(lock, str) and lock.removeprefix("./") != "deno.lock":
-        return [f"{name}:1 redirects lock to {lock!r}; use the default deno.lock"]
-    if isinstance(lock, dict):
-        found: list[str] = []
-        if lock.get("frozen") is False:
-            found.append(f"{name}:1 sets lock.frozen to false")
-        path = lock.get("path")
-        if isinstance(path, str) and path.removeprefix("./") != "deno.lock":
-            found.append(
-                f"{name}:1 redirects lock.path to {path!r}; use the default deno.lock"
-            )
-        return found
-    return []
-
-
-def _section_scope_hits(
-    root: Path,
-    directory: Path,
-    name: str,
-    section: str,
-    table: dict[str, object],
-    children: frozenset[str],
-) -> list[str]:
-    tests_only = section == "test"
-    found = _exclude_hits(
-        root,
-        directory,
-        name,
-        f"{section}.exclude",
-        _normalized_patterns(table.get("exclude")),
-        children,
-        tests_only=tests_only,
-    )
-    if "include" in table:
-        patterns = _normalized_patterns(table.get("include"))
-        if patterns:
-            found += _include_hits(
-                directory,
-                name,
-                f"{section}.include",
-                patterns,
-                children,
-                tests_only=tests_only,
-            )
-        elif isinstance(table.get("include"), list):
-            owned = _owned_deno_files(directory, children, tests_only=tests_only)
-            if owned:
-                found.append(
-                    f"{name}:1 sets {section}.include to an empty list, omitting {owned[0]}"
-                )
-    return found
-
-
-def _lint_hits(
-    root: Path,
-    directory: Path,
-    name: str,
-    config: dict[str, object],
-    children: frozenset[str],
-) -> list[str]:
-    lint = config.get("lint")
-    if not isinstance(lint, dict):
-        return []
-    found: list[str] = []
-    rules = lint.get("rules")
-    if isinstance(rules, dict):
-        excluded_rules = rules.get("exclude")
-        if isinstance(excluded_rules, list) and excluded_rules:
-            found.append(
-                f"{name}:1 excludes Deno lint rules {excluded_rules!r}; fix findings instead of turning rules off"
-            )
-        tags = rules.get("tags")
-        if isinstance(tags, list) and "recommended" not in tags:
-            found.append(
-                f"{name}:1 sets lint.rules.tags without 'recommended', which drops default lint rules"
-            )
-    found += _section_scope_hits(root, directory, name, "lint", lint, children)
-    return found
-
-
-def deno_settings_switch_offs(
-    root: Path, name: str, text: str, children: frozenset[str] = frozenset()
-) -> list[str]:
-    """HE-NO-SWITCH-OFF checks on deno.json and deno.jsonc."""
-    try:
-        config = jsonc_config(name, text)
-    except (ValueError, TypeError):
-        return []
-    directory = (root / name).parent
-    found = (
-        _compiler_hits(name, config)
-        + _lint_hits(root, directory, name, config, children)
-        + _lock_hits(name, config)
-    )
-    found += _exclude_hits(
-        root,
-        directory,
-        name,
-        "exclude",
-        _normalized_patterns(config.get("exclude")),
-        children,
-    )
-    if isinstance(config.get("include"), list):
-        found += _include_hits(
-            directory,
-            name,
-            "include",
-            _normalized_patterns(config.get("include")),
-            children,
-        )
-    for section in ("fmt", "test"):
-        table = config.get(section)
-        if isinstance(table, dict):
-            found += _section_scope_hits(
-                root, directory, name, section, table, children
-            )
-    return found
-
-
-def _require_untrusted_types(manifest: Path, root: Path) -> None:
-    directory = manifest.parent
-    name = manifest.relative_to(root).as_posix()
-    config = jsonc_config(name, manifest.read_text())
-    options = config.get("compilerOptions")
-    listed = options.get("types") if isinstance(options, dict) else None
-    types = (
-        [item for item in listed if isinstance(item, str)]
-        if isinstance(listed, list)
-        else []
-    )
-    target = (root / DECLARATIONS).resolve()
-    if not any((directory / item).resolve() == target for item in types):
-        entry = Path(os.path.relpath(target, directory)).as_posix()
-        raise ValueError(
-            f"HE-UNTRUSTED-JSON: {name} omits {DECLARATIONS}; "
-            f'add "{entry}" to compilerOptions.types'
-        )
-
-
-def validate_deno_config(
-    directory: Path, root: Path, children: frozenset[str] = frozenset()
-) -> None:
-    """Enforce strict compiler options, untrusted-input declarations and no Deno switch-offs across root and workspace members."""
-    manifest = deno_manifest(directory)
-    if manifest is None:
-        raise ValueError(f"{directory}: Deno package requires deno.json or deno.jsonc")
-    manifests = [manifest, *_workspace_member_manifests(directory)]
-    for current in manifests:
-        name = current.relative_to(root).as_posix()
-        member_children = children if current == manifest else frozenset()
-        if hits := deno_settings_switch_offs(
-            root, name, current.read_text(), member_children
-        ):
-            raise ValueError("HE-NO-SWITCH-OFF: " + "; ".join(hits))
-        _require_untrusted_types(current, root)
-
-
-def deno_positional_targets(subcommand: str, flags: list[str]) -> list[str]:
-    value_flags = DENO_SUBCOMMAND_VALUE_FLAGS.get(subcommand, frozenset())
-    targets: list[str] = []
-    skip_next = False
-    for argument in flags:
-        if skip_next:
-            skip_next = False
-            continue
-        if argument == "--":
-            break
-        if argument.startswith("-"):
-            if "=" not in argument and argument in value_flags:
-                skip_next = True
-            continue
-        targets.append(argument)
-    return targets
-
-
-def _is_forbidden_flag(argument: str, forbidden: frozenset[str]) -> bool:
-    flag = argument.split("=", 1)[0]
-    if flag in forbidden:
-        return True
-    if argument.startswith("-") and not argument.startswith("--") and len(argument) > 2:
-        return argument[:2] in forbidden
-    return False
-
-
-def reject_deno_test_targets(command: list[str], arguments: list[str]) -> None:
-    from gate_config import performance_suites
-
-    tail = arguments[2:] if arguments[:2] == ["deno", "test"] else arguments
-    for arg in tail:
-        if arg.startswith("-c") and not arg.startswith("--"):
-            raise ValueError(
-                f"Focused test selection is not allowed in the full-suite gate: {arg}"
-            )
-    if performance_suites(command):
-        return
-    if targets := deno_positional_targets("test", tail):
-        raise ValueError(
-            f"Focused test selection is not allowed in the full-suite gate: {targets[0]}"
-        )
-
-
 def nested_deno_children(
     root: Path, directory: Path, package: Group, packages: list[Group]
 ) -> list[str]:
@@ -664,10 +262,22 @@ def nested_deno_children(
 
 
 def without_child_packages(
-    root: Path, directory: Path, group: Group, groups: list[Group], files: set[Path]
+    root: Path,
+    directory: Path,
+    group: Group,
+    groups: list[Group],
+    files: set[Path],
+    *,
+    include_tests: bool = False,
 ) -> set[Path]:
+    result = files
+    if group.get("language") == "deno" and not include_tests:
+        base = directory.resolve()
+        result = {
+            path for path in result if not is_deno_test_file(path.relative_to(base))
+        }
     if not groups:
-        return files
+        return result
     base = directory.resolve()
     children = [
         (root / other["path"]).resolve()
@@ -676,41 +286,10 @@ def without_child_packages(
         and (root / other["path"]).resolve().is_relative_to(base)
     ]
     if not children:
-        return files
-    return {path for path in files if not any(path.is_relative_to(c) for c in children)}
-
-
-def validate_deno_command(command: list[str], role: str | None) -> None:
-    """Refuse Deno CLI flags or positional targets that narrow scope, swap configs, or bypass frozen installs."""
-    if not command or Path(command[0]).name != "deno" or len(command) < 2:
-        return
-    subcommand = command[1]
-    flags = command[2:]
-    forbidden = DENO_GLOBAL_FORBIDDEN_FLAGS | DENO_FORBIDDEN_FLAGS.get(
-        subcommand, frozenset()
-    )
-    for argument in flags:
-        if _is_forbidden_flag(argument, forbidden):
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass {argument.split('=', 1)[0]}"
-            )
-    if (
-        subcommand in {"lint", "fmt", "check"}
-        or (subcommand == "test" and role != "performance")
-    ) and (targets := deno_positional_targets(subcommand, flags)):
-        raise ValueError(
-            f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot restrict targets to {targets[0]!r}; check the whole package"
-        )
-    if role == "format" and subcommand == "fmt" and "--check" not in flags:
-        raise ValueError("deno format gate must pass --check")
-    if role == "lockfiles" and subcommand == "install":
-        frozen = {
-            arg
-            for arg in flags
-            if arg.split("=", 1)[0] in {"--frozen", "--frozen-lockfile"}
-        }
-        if not frozen or any(arg.endswith("=false") for arg in frozen):
-            raise ValueError("deno lockfiles gate must pass --frozen")
+        return result
+    return {
+        path for path in result if not any(path.is_relative_to(c) for c in children)
+    }
 
 
 def configure_deno(
@@ -720,7 +299,7 @@ def configure_deno(
     packages: list[Group],
     changes: dict[str, str],
 ) -> None:
-    """Wire untrusted-input.d.ts, root scaffold/fmt excludes and parent Fallow ignores for Deno."""
+    """Wire untrusted-input.d.ts, checkJs, root scaffold/fmt excludes and parent Fallow ignores for Deno."""
     from untrusted_input import fallow_ignores_pattern
 
     manifest = deno_manifest(directory)
@@ -757,48 +336,122 @@ def _missing_root_fmt_excludes(
     return fmt_dict, fmt_excludes, missing
 
 
-def _configure_deno_manifest(
-    root: Path, directory: Path, manifest: Path, changes: dict[str, str]
-) -> None:
-    name = manifest.relative_to(root).as_posix()
-    text = changes.get(name) or manifest.read_text()
-    config = jsonc_config(name, text)
-    declarations = Path(os.path.relpath(root / DECLARATIONS, directory)).as_posix()
+def _deno_manifest_edits(
+    root: Path, directory: Path, config: dict[str, object]
+) -> tuple[
+    dict[str, object],
+    list[object],
+    bool,
+    bool,
+    list[str],
+    dict[str, object],
+    list[str],
+    list[str],
+]:
     options = config.get("compilerOptions")
-    options_dict = dict(options) if isinstance(options, dict) else {}
+    options_dict: dict[str, object] = (
+        {str(key): value for key, value in options.items()}
+        if isinstance(options, dict)
+        else {}
+    )
     raw_types = options_dict.get("types")
-    types = list(raw_types) if isinstance(raw_types, list) else []
+    types: list[object] = list(raw_types) if isinstance(raw_types, list) else []
     target = (root / DECLARATIONS).resolve()
-    needs_types = not any(
-        isinstance(item, str) and (directory / item).resolve() == target
-        for item in types
+    needs_types = not has_untrusted_types_entry(types, target, directory)
+    needs_check_js = (
+        has_deno_js_sources(directory) and options_dict.get("checkJs") is not True
     )
     at_root = directory.resolve() == root.resolve()
     raw_excludes = config.get("exclude")
-    excludes = list(raw_excludes) if isinstance(raw_excludes, list) else []
+    excludes: list[object] = (
+        list(raw_excludes) if isinstance(raw_excludes, list) else []
+    )
     missing_excludes = (
         [folder for folder in ROOT_SCAFFOLD_EXCLUDES if folder not in excludes]
         if at_root
         else []
     )
     fmt_dict, fmt_excludes, missing_fmt = _missing_root_fmt_excludes(config, at_root)
-    if not needs_types and not missing_excludes and not missing_fmt:
+    return (
+        options_dict,
+        types,
+        needs_types,
+        needs_check_js,
+        missing_excludes,
+        fmt_dict,
+        fmt_excludes,
+        missing_fmt,
+    )
+
+
+def _jsonc_manifest_error(
+    name: str,
+    declarations: str,
+    needs_types: bool,
+    needs_check_js: bool,
+    missing_excludes: list[str],
+    missing_fmt: list[str],
+) -> str:
+    steps = [
+        step
+        for needed, step in (
+            (needs_types, f'add "{declarations}" to compilerOptions.types'),
+            (needs_check_js, "set compilerOptions.checkJs to true"),
+            (bool(missing_excludes), f"add {missing_excludes!r} to exclude"),
+            (bool(missing_fmt), f"add {missing_fmt!r} to fmt.exclude"),
+        )
+        if needed
+    ]
+    return f"{name}: {'; '.join(steps)}, then rerun setup"
+
+
+def _configure_deno_manifest(
+    root: Path, directory: Path, manifest: Path, changes: dict[str, str]
+) -> None:
+    name = manifest.relative_to(root).as_posix()
+    text = changes.get(name) or manifest.read_text()
+    config = jsonc_config(name, text)
+    target = (root / DECLARATIONS).resolve()
+    declarations = deno_relative_specifier(target, directory)
+    (
+        options_dict,
+        types,
+        needs_types,
+        needs_check_js,
+        missing_excludes,
+        fmt_dict,
+        fmt_excludes,
+        missing_fmt,
+    ) = _deno_manifest_edits(root, directory, config)
+    if not (needs_types or needs_check_js or missing_excludes or missing_fmt):
         return
     try:
         plain = json.loads(text)
     except json.JSONDecodeError as error:
-        steps: list[str] = []
-        if needs_types:
-            steps.append(f'add "{declarations}" to compilerOptions.types')
-        if missing_excludes:
-            steps.append(f"add {missing_excludes!r} to exclude")
-        if missing_fmt:
-            steps.append(f"add {missing_fmt!r} to fmt.exclude")
-        raise ValueError(f"{name}: {'; '.join(steps)}, then rerun setup") from error
+        raise ValueError(
+            _jsonc_manifest_error(
+                name,
+                declarations,
+                needs_types,
+                needs_check_js,
+                missing_excludes,
+                missing_fmt,
+            )
+        ) from error
     if needs_types:
-        options_dict["types"] = [*types, declarations]
+        cleaned = [
+            item
+            for item in types
+            if not (isinstance(item, str) and (directory / item).resolve() == target)
+        ]
+        options_dict["types"] = [*cleaned, declarations]
+    if needs_check_js:
+        options_dict["checkJs"] = True
+    if needs_types or needs_check_js:
         plain["compilerOptions"] = options_dict
     if missing_excludes:
+        raw_excludes = config.get("exclude")
+        excludes = list(raw_excludes) if isinstance(raw_excludes, list) else []
         plain["exclude"] = [*excludes, *missing_excludes]
     if missing_fmt:
         fmt_dict["exclude"] = [*fmt_excludes, *missing_fmt]
