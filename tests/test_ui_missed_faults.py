@@ -61,9 +61,11 @@ CONTRAST = {
         0,
     ),
     "dark-backdrop-sibling": (
-        "<div style='position:relative;height:60px'>"
-        "<div style='position:absolute;inset:0;background:#000'></div>"
-        "<p style='position:relative;margin:0;font-size:14px;color:#fff'>Overdue rent</p></div>",
+        (
+            "<div style='position:relative;height:60px'>"
+            "<div style='position:absolute;inset:0;background:#000'></div>"
+            "<p style='position:relative;margin:0;font-size:14px;color:#fff'>Overdue rent</p></div>"
+        ),
         0,
     ),
     "disabled-button": (
