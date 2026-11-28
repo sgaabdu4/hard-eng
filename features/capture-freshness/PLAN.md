@@ -1,6 +1,6 @@
 # A capture stays current across commits that do not change the screen
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -83,14 +83,14 @@ Uncertainty: None. The update evidence above answers how often updates write fil
 - [ ] `ship ready` and the local Complete check pass with a carried capture and refuse after a UI commit → `tests/test_capture_freshness.py::test_ship_and_the_local_check_give_the_same_answer_for_a_carried_capture` passes for both readers.
 - [ ] The pre-push check inside the snapshot carries a capture of an earlier commit, as `check` does → `tests/test_capture_freshness.py::test_the_pre_push_snapshot_carries_a_capture_of_an_earlier_commit` passes, beside `tests/test_local_ui_proof.py::test_local_complete_check_reads_owner_evidence_inside_pre_push_snapshot`.
 - [ ] A record at the head makes no git call, and a check with no visible change makes none → `tests/test_capture_freshness.py::test_a_capture_of_the_head_makes_no_git_call` passes.
-- [ ] The rule text says the same as the code → `.agents/skills/he-ship/references/checks.md` (the After bullet and the `look` bullet) and the refusal messages name the earlier-commit rule; `tests/test_skill_links.py` passes.
+- [ ] The rule text says the same as the code → `.agents/skills/he-ship/references/checks.md` (the After bullet and the `look` bullet) and the refusal message names the earlier-commit rule → `tests/test_capture_freshness.py::test_the_rule_text_and_the_refusal_message_name_the_earlier_commit_rule` passes, and `tests/test_skill_links.py` passes.
 - [ ] Real journey: a real `browser capture` of a served page, then a test-only commit, then the local check passes; then a UI file commit, and the local check refuses → `tests/test_capture_freshness.py::test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit` passes.
 Steps (one commit each): (1) the failing tests, with the trace test for `TAKING_FILES`; (2) `plans.is_test_name` split out of `_is_test`; (3) `TAKING_FILES`, `screen_neutral` and `capture_current` in `ui_proof.py`; (4) the five readers call the owner; (5) the rule text and the messages.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending — the Draft check on the starting code, `python3 .hooks/hard-eng.py check --plan-stage Draft --base origin/develop` on develop 9d3d31c3, is run again with this plan committed.
+Result: Passed
+Evidence: `python3 .hooks/hard-eng.py check --plan-stage Draft --base origin/develop` on develop 9d3d31c3 with this plan committed exited 0. The change is Markdown only, so no package ran and the secret scan alone ran (both its scans passed).
 Execution: one implementation builder for steps 1 to 5 in one task branch. Then a fresh review subagent and `challenge` on the candidate commit, before the Complete gate. The first slice is step 1 with step 3: the owner and the refuse tests. This tests the main uncertainty, the neutral class, before any reader changes.
 
 ## Risks + recovery

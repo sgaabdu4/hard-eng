@@ -1,0 +1,488 @@
+"""A capture of an earlier clean commit counts at the head when no file that can change the screen changed between the two trees."""
+
+import ast
+import json
+import os
+import re
+import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from types import FrameType, ModuleType
+
+import local_ui_proof
+import pytest
+import ui_measure
+import ui_proof
+from conftest import SOURCE, commit, git, init
+from test_local_ui_proof import clear_ci, web_change_repo
+from test_browser import session
+from test_look import good_answer, install_agent, look_project, run_look
+from test_ui_quality import REAL_UX, UNCHANGED_UX, write_look
+from tool_setup import TOOL_OWNER
+from ui_capture import capture
+
+project = pytest.fixture(look_project)
+
+IMAGE = b"after-390"
+WIDTHS = (390, 768, 1280)
+TREE = {
+    "src/App.tsx": "export const App = () => <p>Old</p>;\n",
+    "src/api.ts": "export const api = 1;\n",
+    "DESIGN.md": "# Design\n",
+    "UI-LIBRARY.md": "# Library\n",
+    "package.json": '{"name": "app"}\n',
+    "tsconfig.json": "{}\n",
+    "bun.lock": "lock 1\n",
+    "vite.config.ts": "export default {};\n",
+    "README.md": "# App\n",
+    "PLAN.md": "# Plan\n",
+    ".gitignore": ".hard-eng/\n",
+    "biome.json": "{}\n",
+    ".hooks/look.py": "x = 1\n",
+    ".hooks/browser.py": "x = 1\n",
+    ".hooks/ui_measure.py": "x = 1\n",
+    ".hooks/tool_setup.py": "x = 1\n",
+    "features/a/PLAN.md": "# A\n",
+    "tests/test_app.py": "def test_a() -> None: ...\n",
+    "tests/fixtures/data.json": "{}\n",
+    "src/components/Button.test.tsx": "export {};\n",
+}
+
+
+def gates(patterns: list[str]) -> str:
+    return json.dumps({"version": 1, "shipping": {"ui_paths": patterns}}) + "\n"
+
+
+def ui_repo(tmp_path: Path, patterns: list[str] | None = None) -> Path:
+    root = tmp_path / "repo"
+    init(root)
+    (root / ".git/info/exclude").write_text(".hard-eng/\n")
+    files = {**TREE, "hard-eng.gates.json": gates(patterns or ["src/**"])}
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    commit(root, "base")
+    return root
+
+
+def write_capture(
+    root: Path,
+    name: str = "after",
+    findings: list[dict[str, object]] | None = None,
+    *,
+    dirty: bool = False,
+    commit_id: str | None = None,
+    image: Callable[[int], bytes] = lambda width: f"after-{width}".encode(),
+) -> None:
+    folder = root / ".hard-eng/browser"
+    folder.mkdir(parents=True, exist_ok=True)
+    for width in WIDTHS:
+        path = folder / f"{name}-{width}.png"
+        path.write_bytes(image(width))
+        record = ui_measure.write_record(root, path, width, findings or [], "/account")
+        data = json.loads(record.read_text())
+        data["dirty"] = dirty
+        if commit_id:
+            data["commit"] = commit_id
+        record.write_text(json.dumps(data))
+
+
+def change(root: Path, files: dict[str, str | None]) -> str:
+    for name, text in files.items():
+        path = root / name
+        if text is None:
+            git(root, "rm", "-q", "-f", name)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return commit(root, "change")
+
+
+def after_problem(root: Path) -> str | None:
+    head = git(root, "rev-parse", "HEAD")
+    return ui_proof.measured_problem(root, head, [IMAGE], ["/account"])
+
+
+def captured_then(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, str]:
+    root = ui_repo(tmp_path)
+    write_capture(root)
+    change(root, files)
+    return root, git(root, "rev-parse", "HEAD")
+
+
+def test_a_capture_carries_across_a_commit_that_changes_only_plan_and_test_files(
+    tmp_path: Path,
+) -> None:
+    root, _ = captured_then(
+        tmp_path,
+        {
+            "features/a/PLAN.md": "# A changed\n",
+            "features/a/shot.png": "not a real image",
+            "PLAN.md": "# Plan changed\n",
+            "tests/test_app.py": "def test_b() -> None: ...\n",
+        },
+    )
+    assert after_problem(root) is None
+
+
+def test_a_capture_carries_across_a_hard_eng_update_that_changes_no_taking_file(
+    tmp_path: Path,
+) -> None:
+    root, _ = captured_then(
+        tmp_path,
+        {
+            ".hooks/look.py": "x = 2\n",
+            "hard-eng.gates.json": gates(["src/**"]).replace("{", "{ ", 1),
+            ".gitignore": ".hard-eng/\n.scratch/\n",
+            "biome.json": '{ "root": true }\n',
+            ".agents/skills/he/SKILL.md": "# skill\n",
+        },
+    )
+    assert after_problem(root) is None
+
+
+def test_a_capture_carries_across_a_test_file_beside_a_component(
+    tmp_path: Path,
+) -> None:
+    root, _ = captured_then(
+        tmp_path, {"src/components/Button.test.tsx": "export const x = 1;\n"}
+    )
+    assert after_problem(root) is None
+
+
+def test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root, "before", image=lambda width: f"same-{width}".encode())
+    base = change(root, {"PLAN.md": "# moved base\n"})
+    write_capture(root, "after", image=lambda width: f"same-{width}".encode())
+    head = change(root, {"tests/test_app.py": "def test_c() -> None: ...\n"})
+    assert ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base) is None
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"src/App.tsx": "export const App = () => <p>New</p>;\n"},
+        {"src/App.tsx": None, "lib/App.tsx": "export const App = 1;\n"},
+    ],
+    ids=["edit", "rename out of ui_paths"],
+)
+def test_a_ui_file_change_refuses_the_carried_capture(
+    tmp_path: Path, files: dict[str, str | None]
+) -> None:
+    root, _ = captured_then(tmp_path, files)
+    problem = after_problem(root)
+    assert problem is not None
+    assert "not taken at the head" in problem
+    assert "src/App.tsx" in problem
+
+
+@pytest.mark.parametrize("name", ["DESIGN.md", "UI-LIBRARY.md"])
+def test_a_design_file_change_refuses_the_carried_capture(
+    tmp_path: Path, name: str
+) -> None:
+    root, _ = captured_then(tmp_path, {name: "# changed\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "package.json",
+        "tsconfig.json",
+        "bun.lock",
+        "vite.config.ts",
+        "src/api.ts",
+        "README.md",
+    ],
+)
+def test_a_build_input_change_refuses_the_carried_capture(
+    tmp_path: Path, name: str
+) -> None:
+    root, _ = captured_then(tmp_path, {name: "changed\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+
+
+def test_a_dirty_capture_never_carries(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root, dirty=True)
+    change(root, {"tests/test_app.py": "def test_d() -> None: ...\n"})
+    problem = after_problem(root)
+    assert problem is not None and "not taken at the head" in problem
+
+
+@pytest.mark.parametrize(
+    "name", [".hooks/browser.py", ".hooks/ui_measure.py", ".hooks/tool_setup.py"]
+)
+def test_a_taking_hook_change_refuses_the_carried_capture(
+    tmp_path: Path, name: str
+) -> None:
+    root, _ = captured_then(tmp_path, {name: "x = 2\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+
+
+@pytest.mark.parametrize("pin", ["PACKAGES", "RELEASE_AGE_SECONDS"])
+def test_a_browser_tool_pin_change_refuses_the_carried_capture(
+    tmp_path: Path, pin: str
+) -> None:
+    setup = SOURCE / ".hooks/tool_setup.py"
+    text = setup.read_text()
+    assert re.search(rf"(?m)^{pin}\b", text)
+    assert ".hooks/tool_setup.py" in ui_proof.TAKING_FILES
+    root = ui_repo(tmp_path)
+    (root / ".hooks/tool_setup.py").write_text(text)
+    commit(root, "real tool setup")
+    write_capture(root)
+    change(
+        root,
+        {".hooks/tool_setup.py": re.sub(rf"(?m)^({pin}\b.*)$", r"\1  ", text, 1)},
+    )
+    problem = after_problem(root)
+    assert problem is not None and ".hooks/tool_setup.py" in problem
+
+
+def reached_hook_files(run: Callable[[], object]) -> set[str]:
+    hooks = (SOURCE / ".hooks").resolve()
+    found: set[str] = set()
+
+    def watch(frame: FrameType, event: str, _arg: object) -> None:
+        code = frame.f_code
+        if event == "call" and code.co_name != "<module>":
+            path = Path(code.co_filename).resolve()
+            if path.parent == hooks:
+                found.add(f".hooks/{path.name}")
+
+    before = sys.getprofile()
+    sys.setprofile(watch)
+    try:
+        run()
+    finally:
+        sys.setprofile(before)
+    return found
+
+
+def tool_setup_reached_names() -> set[str]:
+    """The names from other hook modules that the tool setup functions of a capture use, by the source of the file, so an install-only path counts too."""
+    tree = ast.parse((SOURCE / ".hooks/tool_setup.py").read_text())
+    others = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module
+        and (SOURCE / ".hooks" / f"{node.module}.py").is_file()
+        for alias in node.names
+    }
+    functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    seen: set[str] = set()
+    todo = ["provision_batch", "shared_tool_folder"]
+    used: set[str] = set()
+    while todo:
+        name = todo.pop()
+        if name in seen or name not in functions:
+            continue
+        seen.add(name)
+        for node in ast.walk(functions[name]):
+            if isinstance(node, ast.Name):
+                todo.append(node.id)
+                if node.id in others:
+                    used.add(node.id)
+    return used
+
+
+def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages/shot.html").write_text(
+        "<!doctype html><html lang=en><title>Page</title><body><p>Hello</p></body>"
+    )
+    init(tmp_path / "work")
+    root = tmp_path / "work"
+    (root / ".gitignore").write_text(".hard-eng/\n")
+    commit(root, "base")
+    threads = threading.active_count()
+    reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
+    assert threading.active_count() == threads
+    assert reached == set(ui_proof.TAKING_FILES)
+    assert tool_setup_reached_names() == set()
+
+
+@pytest.mark.parametrize(
+    "name", ["tests/fixtures/data.json", "tests/fixtures/stub/handler.ts"]
+)
+def test_a_fixture_in_a_test_folder_refuses_the_carried_capture(
+    tmp_path: Path, name: str
+) -> None:
+    root, _ = captured_then(tmp_path, {name: '{"changed": true}\n'})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+
+
+@pytest.mark.parametrize("name", ["features/a/PLAN.md", ".hooks/look.py"])
+def test_a_neutral_path_under_ui_paths_refuses_the_carried_capture(
+    tmp_path: Path, name: str
+) -> None:
+    root = ui_repo(tmp_path, ["src/**", "features/**", ".hooks/look.py"])
+    write_capture(root)
+    change(root, {name: "changed\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+
+
+def test_an_unknown_capture_commit_refuses(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root, commit_id="a" * 40)
+    change(root, {"tests/test_app.py": "def test_e() -> None: ...\n"})
+    assert after_problem(root) is not None
+
+
+@pytest.mark.parametrize("commit_id", ["--output=outside.txt", "HEAD", "abc", "A" * 40])
+def test_a_capture_commit_that_is_not_a_full_id_makes_no_git_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, commit_id: str
+) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root, commit_id=commit_id)
+    head = change(root, {"tests/test_app.py": "def test_f() -> None: ...\n"})
+    trace = tmp_path / "git-trace.txt"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    assert ui_proof.measured_problem(root, head, [IMAGE], ["/account"]) is not None
+    assert " diff" not in (trace.read_text() if trace.exists() else "")
+    assert not (root / "outside.txt").exists()
+
+
+def test_a_carried_set_with_a_finding_refuses_beside_a_clean_head_set(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root, "a-first", [{"rule": "tap-size", "at": "btn"}])
+    change(root, {"tests/test_app.py": "def test_g() -> None: ...\n"})
+    write_capture(root, "b-later")
+    problem = after_problem(root)
+    assert problem is not None and "tap-size" in problem
+
+
+def test_look_keeps_a_carried_capture_and_starts_no_reviewer(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_proof_kinds import captures
+
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "ignore")
+    images = captures(project)
+    log = install_agent(tmp_path, "claude", 3, good_answer(3))
+    assert run_look(project, "codex", images)["outcome"] == "clean"
+    log.unlink()
+    (project / "tests").mkdir()
+    (project / "tests/test_x.py").write_text("def test_x() -> None: ...\n")
+    commit(project, "a test")
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "clean"
+    assert not log.exists()
+
+
+def test_ship_and_the_local_check_give_the_same_answer_for_a_carried_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path)
+    after = write_capture_for(root)
+    write_look(root, git(root, "rev-parse", "HEAD"), after)
+    (root / "tests").mkdir()
+    (root / "tests/test_app.py").write_text("def test_h() -> None: ...\n")
+    head = commit(root, "a test")
+    write_look(root, head, after)
+    assert ui_proof.measured_problem(root, head, [after], ["/account"]) is None
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    (root / "src/App.tsx").write_text("export const App = () => <p>Newer</p>;\n")
+    head = commit(root, "a ui change")
+    write_look(root, head, after)
+    shipped = ui_proof.measured_problem(root, head, [after], ["/account"])
+    local = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert shipped is not None and "not taken at the head" in shipped
+    assert local is not None and "browser capture" in local
+
+
+def write_capture_for(root: Path) -> bytes:
+    from test_local_ui_proof import write_clean_browser
+
+    return write_clean_browser(root, route="/account")
+
+
+def test_the_pre_push_snapshot_carries_a_capture_of_an_earlier_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    owner = web_change_repo(tmp_path / "owner")
+    first = git(owner, "rev-parse", "HEAD")
+    after = write_capture_for(owner)
+    write_look(owner, first, after)
+    (owner / "tests").mkdir()
+    (owner / "tests/test_app.py").write_text("def test_i() -> None: ...\n")
+    head = commit(owner, "a test")
+    write_look(owner, head, after)
+    snapshot = tmp_path / "snap"
+    git(owner, "worktree", "add", "--detach", str(snapshot), head)
+    try:
+        monkeypatch.setenv(
+            TOOL_OWNER, os.pathsep.join([str(snapshot.resolve()), str(owner.resolve())])
+        )
+        assert local_ui_proof.local_ui_proof_problem(snapshot, "origin/main") is None
+    finally:
+        git(owner, "worktree", "remove", "--force", str(snapshot))
+
+
+def test_a_capture_of_the_head_makes_no_git_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root)
+    head = git(root, "rev-parse", "HEAD")
+    trace = tmp_path / "git-trace.txt"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    assert ui_proof.measured_problem(root, head, [IMAGE], ["/account"]) is None
+    assert not trace.exists() or trace.read_text() == ""
+
+
+def test_the_rule_text_and_the_refusal_message_name_the_earlier_commit_rule(
+    tmp_path: Path,
+) -> None:
+    text = (SOURCE / ".agents/skills/he-ship/references/checks.md").read_text()
+    assert "an earlier commit" in text
+    root, _ = captured_then(tmp_path, {"src/App.tsx": "changed\n"})
+    problem = after_problem(root)
+    assert problem is not None and "earlier commit" in problem
+
+
+def test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path / "work", ux=REAL_UX)
+    page = tmp_path / "pages/account"
+    page.mkdir(parents=True)
+    (page / "index.html").write_text(
+        "<!doctype html><html lang=en><title>Account</title><body><p>Hello</p></body>"
+    )
+    code = browser.browser_command(
+        root, ["capture", f"{site}/account/", "--session", session(), "--name", "after"]
+    )
+    assert code == 0
+    image = (root / ".hard-eng/browser/after-390.png").read_bytes()
+    write_look(root, git(root, "rev-parse", "HEAD"), image)
+    (root / "tests").mkdir()
+    (root / "tests/test_app.py").write_text("def test_j() -> None: ...\n")
+    head = commit(root, "a test")
+    write_look(root, head, image)
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    (root / "src/App.tsx").write_text("export const App = () => <p>Newer</p>;\n")
+    commit(root, "a ui change")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "browser capture" in problem
