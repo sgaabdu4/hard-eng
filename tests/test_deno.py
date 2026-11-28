@@ -895,6 +895,27 @@ def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome
         ]
     )
     assert prisma_hits == []
+    drizzle_hits = supabase_rls.rls_hits_for_files(
+        [
+            (
+                "apps/alpha/drizzle/0000_init.sql",
+                "CREATE TABLE public.notes (user_id uuid);\nCREATE POLICY p ON public.notes FOR SELECT USING (user_id = auth.uid());\n",
+            ),
+            (
+                "apps/beta/drizzle/0000_init.sql",
+                "CREATE TABLE public.notes (user_id uuid);\nCREATE POLICY p ON public.notes FOR SELECT USING (user_id = (SELECT auth.uid()));\n",
+            ),
+        ]
+    )
+    assert any(
+        path == "apps/alpha/drizzle/0000_init.sql" for path, _, _ in drizzle_hits
+    )
+    step = deno_setup.deno_freshness_step(
+        dn_map,
+        ["deno", "outdated", "--latest"],
+        [("jsr:@std/assert", "1.0.0", "1.0.19"), ("npm:zod", "3.20.0", "3.24.0")],
+    )
+    assert "external import map" in step and "jsr:@std/assert" in step
 
     # 4. Shared `deno audit` gate selects `deno-audit` scanner.
     assert (
@@ -916,6 +937,8 @@ def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome
         nested,
         {
             "pyproject.toml": '[project]\nname = "root"\nversion = "0.1.0"\n',
+            "package.json": '{"name": "root"}\n',
+            "deno.json": "{}\n",
             "apps/api/supabase/functions/fn1/deno.json": "{}\n",
             "apps/api/supabase/functions/fn1/index.ts": "export const ok = 1;\n",
             "apps/api/supabase/functions/_shared/util.ts": "export const u = 1;\n",
@@ -925,6 +948,8 @@ def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome
         deno_setup.filter_deno_manifests(
             [
                 nested / "pyproject.toml",
+                nested / "package.json",
+                nested / "deno.json",
                 nested / "apps/api/supabase/functions/fn1/deno.json",
             ],
             nested,

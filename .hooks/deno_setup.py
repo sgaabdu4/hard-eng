@@ -854,33 +854,10 @@ def deno_stale(
 def deno_freshness_step(
     directory: Path, command: list[str], stale: list[tuple[str, str, str]]
 ) -> str:
-    """Return an accurate repair instruction covering manifest and/or inline Deno dependencies."""
-    names_list = list(dict.fromkeys(name for name, _, _ in stale))
-    inline_pkgs = {pkg for pkg, _ in deno_inline_specs(directory)}
-    manifest_filters: list[str] = []
-    stale_inline: list[str] = []
-    for name in names_list:
-        if mapped := deno_update_filters(directory, [name]):
-            manifest_filters.extend(m for m in mapped if m not in manifest_filters)
-        if name in inline_pkgs:
-            stale_inline.append(name)
-    recursive = "-r " if "-r" in command or "--recursive" in command else ""
-    parts: list[str] = []
-    if manifest_filters:
-        joined = " ".join(manifest_filters)
-        parts.append(
-            f"Run `deno update {recursive}--latest --min-dep-age=P2D {joined}`"
-        )
-    if stale_inline:
-        entry_hint = _entrypoint_args_hint(inline_external_files(directory))
-        parts.append(
-            "update inline specifier(s) in source files for "
-            f"{', '.join(stale_inline)} and run `deno install --lockfile-only{entry_hint}`"
-        )
-    if not parts:
-        parts.append(f"Run `deno update {recursive}--latest --min-dep-age=P2D`")
-    joined_steps = "; and ".join(parts)
-    return f"{joined_steps[0].upper()}{joined_steps[1:]} in a separate PR first (baseline repair)."
+    """Return an accurate repair instruction covering manifest, import-map, and inline Deno dependencies."""
+    from deno_test_guards import deno_freshness_step_text
+
+    return deno_freshness_step_text(directory, command, stale)
 
 
 def _resolve_file_url(base: Path, spec: str) -> Path | None:
