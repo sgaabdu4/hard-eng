@@ -1,14 +1,17 @@
 """Deno test switch-off scanners and isolated Biome typing-style validation."""
 
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from deno_guards import DENO_SUFFIXES
+from deno_guards import DENO_SUFFIXES, is_deno_test_file
 from source_scan import scanned_spans, unescape_js_string
 from untrusted_input import CAST_RULE
 
 DENO_TEST_CALL = re.compile(
     r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*(?:\?\.\s*)?\("""
+)
+DENO_STEP_CALL = re.compile(
+    r"""(?:\??\.\s*step|(?:\?\.)?\s*\[\s*['"`]step['"`]\s*\])\s*(?:\?\.\s*)?\("""
 )
 DENO_TEST_PROP_OFF = re.compile(
     r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*"""
@@ -18,8 +21,8 @@ DENO_TEST_OPT_OFF = re.compile(
     r"""(?:\b(?:skip|ignore)|(?:\[\s*)?['"`](?:skip|ignore)['"`](?:\s*\])?)\s*:\s*(?:true\b|['"`])"""
     r"""|(?:\bonly|(?:\[\s*)?['"`]only['"`](?:\s*\])?)\s*:\s*true\b"""
 )
-DENO_BRACKET_TEST_KEYS = frozenset({"test", "ignore", "only"})
-DENO_NORMALIZED_KEYS = frozenset({"test", "skip", "ignore", "only"})
+DENO_BRACKET_TEST_KEYS = frozenset({"test", "step", "ignore", "only"})
+DENO_NORMALIZED_KEYS = frozenset({"test", "step", "skip", "ignore", "only"})
 JS_IDENT_UNICODE = re.compile(r"\\u(?:\{([0-9A-Fa-f]+)\}|([0-9A-Fa-f]{4}))")
 DENO_ISOLATED_BIOME_JSON = (
     '{"root": true, "vcs": {"enabled": false}, "files": {"maxSize": 104857600}}\n'
@@ -148,10 +151,31 @@ def _scan_deno_test_call(masked: str, start: int) -> list[tuple[int, str]]:
     return blocks
 
 
+def _scan_opt_calls(
+    masked: str,
+    pattern: re.Pattern[str],
+    name: str,
+    verb: str,
+    added_lines: set[int],
+) -> list[str]:
+    found: list[str] = []
+    for call in pattern.finditer(masked):
+        for base_offset, block in _scan_deno_test_call(masked, call.end()):
+            base_line = masked.count("\n", 0, base_offset) + 1
+            for match in DENO_TEST_OPT_OFF.finditer(block):
+                start_line = base_line + block.count("\n", 0, match.start())
+                end_line = start_line + match.group(0).count("\n")
+                if any(line in added_lines for line in range(start_line, end_line + 1)):
+                    found.append(
+                        f"{name}:{start_line} {verb} {' '.join(match.group(0).split())!r}"
+                    )
+    return found
+
+
 def deno_test_switch_offs(
     root: Path, name: str, added: list[tuple[int, str]], verb: str
 ) -> list[str]:
-    """Catch skip/ignore/only options on Deno.test(...) calls across any JS/TS file, key form, or escape."""
+    """Catch skip/ignore/only options on Deno.test(...) and t.step(...) calls across any JS/TS file, key form, or escape."""
     suffix = Path(name).suffix
     if suffix not in DENO_SUFFIXES:
         return []
@@ -159,7 +183,7 @@ def deno_test_switch_offs(
     if not target.is_file():
         return []
     raw = target.read_text(errors="replace")
-    if "Deno" not in raw and "\\u" not in raw:
+    if "Deno" not in raw and "step" not in raw and "\\u" not in raw:
         return []
     masked = _mask_non_key_literals(raw, suffix)
     added_lines = {number for number, _ in added}
@@ -171,16 +195,13 @@ def deno_test_switch_offs(
             found.append(
                 f"{name}:{start_line} {verb} {' '.join(prop.group(0).split())!r}"
             )
-    for call in DENO_TEST_CALL.finditer(masked):
-        for base_offset, block in _scan_deno_test_call(masked, call.end()):
-            base_line = masked.count("\n", 0, base_offset) + 1
-            for match in DENO_TEST_OPT_OFF.finditer(block):
-                start_line = base_line + block.count("\n", 0, match.start())
-                end_line = start_line + match.group(0).count("\n")
-                if any(line in added_lines for line in range(start_line, end_line + 1)):
-                    found.append(
-                        f"{name}:{start_line} {verb} {' '.join(match.group(0).split())!r}"
-                    )
+    found.extend(_scan_opt_calls(masked, DENO_TEST_CALL, name, verb, added_lines))
+    if (
+        is_deno_test_file(PurePosixPath(name))
+        or "TestContext" in masked
+        or DENO_TEST_CALL.search(masked) is not None
+    ):
+        found.extend(_scan_opt_calls(masked, DENO_STEP_CALL, name, verb, added_lines))
     return found
 
 

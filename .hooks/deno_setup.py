@@ -233,7 +233,19 @@ def _mapping_declares_deps(config: dict[str, object]) -> bool:
     return False
 
 
+def _manifest_external_types(config: dict[str, object]) -> list[str]:
+    options = config.get("compilerOptions")
+    if not isinstance(options, dict):
+        return []
+    types = options.get("types")
+    if not isinstance(types, list):
+        return []
+    return [item for item in types if _is_external_specifier(item)]
+
+
 def _manifest_declares_deps(manifest: Path, config: dict[str, object]) -> bool:
+    if _manifest_external_types(config):
+        return True
     if isinstance(config.get("imports"), dict) or isinstance(
         config.get("scopes"), dict
     ):
@@ -281,13 +293,51 @@ def _entrypoint_args_hint(files: list[str]) -> str:
     return "".join(f" --entrypoint {shlex.quote(rel)}" for rel in files)
 
 
+def _types_dep_entrypoints(directory: Path, tracked_files: list[str]) -> list[str]:
+    manifest = deno_manifest(directory)
+    if manifest is None or not tracked_files:
+        return []
+    base = directory.resolve()
+    extra: list[str] = []
+    for current in (manifest, *_workspace_member_manifests(directory)):
+        try:
+            cfg = read_deno_config(current)
+        except (OSError, ValueError, TypeError):
+            continue
+        if not _manifest_external_types(cfg):
+            continue
+        member_dir = current.parent.resolve()
+        prefix = (
+            ""
+            if member_dir == base
+            else member_dir.relative_to(base).as_posix().rstrip("/") + "/"
+        )
+        match = next(
+            (
+                rel
+                for rel in tracked_files
+                if (not prefix or rel.startswith(prefix))
+                and PurePosixPath(rel).parts[0] not in ROOT_SCAFFOLD_EXCLUDES
+                and not rel.endswith((".d.ts", ".d.mts", ".d.cts"))
+            ),
+            None,
+        )
+        if match and match not in extra:
+            extra.append(match)
+    return extra
+
+
 def inline_external_files(directory: Path) -> list[str]:
+    tracked_files = sorted(tracked(directory, DENO_SUFFIXES))
     found: list[str] = []
-    for rel in sorted(tracked(directory, DENO_SUFFIXES)):
+    for rel in tracked_files:
         path = directory / rel
         if _inline_external_specifiers(path.read_text(errors="replace"), path.suffix):
             found.append(rel)
-    return found
+    for rel in _types_dep_entrypoints(directory, tracked_files):
+        if rel not in found:
+            found.append(rel)
+    return sorted(found)
 
 
 def has_deno_dependencies(directory: Path) -> bool:
@@ -690,26 +740,41 @@ def _resolve_inline_version(
     return None
 
 
+def _add_inline_spec(
+    raw_spec: str,
+    locked: dict[str, str],
+    seen: list[tuple[str, str]],
+    seen_set: set[tuple[str, str]],
+) -> None:
+    parsed = SPEC_VERSION.match(raw_spec)
+    if not parsed:
+        return
+    canonical = f"{parsed['scheme']}:{parsed['pkg']}"
+    version = _resolve_inline_version(raw_spec, canonical, parsed.group("ver"), locked)
+    if version and (canonical, version) not in seen_set:
+        seen_set.add((canonical, version))
+        seen.append((canonical, version))
+
+
 def deno_inline_specs(directory: Path) -> list[tuple[str, str]]:
-    """Return all distinct (canonical npm/jsr package, current version) pairs for inline source imports."""
+    """Return all distinct (canonical npm/jsr package, current version) pairs for inline and compilerOptions.types deps."""
     locked = _lock_specifiers(directory)
     seen: list[tuple[str, str]] = []
     seen_set: set[tuple[str, str]] = set()
+    if manifest := deno_manifest(directory):
+        for current in (manifest, *_workspace_member_manifests(directory)):
+            try:
+                cfg = read_deno_config(current)
+            except (OSError, ValueError, TypeError):
+                continue
+            for raw_spec in _manifest_external_types(cfg):
+                _add_inline_spec(raw_spec, locked, seen, seen_set)
     for rel in inline_external_files(directory):
         path = directory / rel
         for raw_spec in _inline_external_specifiers(
             path.read_text(errors="replace"), path.suffix
         ):
-            parsed = SPEC_VERSION.match(raw_spec)
-            if not parsed:
-                continue
-            canonical = f"{parsed['scheme']}:{parsed['pkg']}"
-            version = _resolve_inline_version(
-                raw_spec, canonical, parsed.group("ver"), locked
-            )
-            if version and (canonical, version) not in seen_set:
-                seen_set.add((canonical, version))
-                seen.append((canonical, version))
+            _add_inline_spec(raw_spec, locked, seen, seen_set)
     return seen
 
 

@@ -635,3 +635,47 @@ def test_deno_round12_nested_python_biome_children_and_deno_shared_roles(
             [fn_grp],
             deno_shared_roles=set(),
         )
+
+
+def test_deno_round13_compiler_types_dep_and_ignored_test_step(tmp_path: Path) -> None:
+    """Lock and freshness-check compilerOptions.types deps, and catch ignored t.step(...) substeps."""
+    repo = _seed(
+        tmp_path / "r13-types-step",
+        {
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "deno.json": json.dumps(
+                {
+                    "compilerOptions": {
+                        "types": [
+                            "./.hooks/untrusted-input.d.ts",
+                            "npm:@types/node@22.13.1",
+                        ]
+                    }
+                }
+            )
+            + "\n",
+            "src/mod.ts": "export const ok = 1;\n",
+            "src/mod_test.ts": (
+                'Deno.test("suite", async (t) => {\n'
+                '  await t.step({ name: "skip", ignore: true, fn() {} });\n'
+                '  await t["st\\u0065p"]({ name: "esc", ["ignore"]: true, fn() {} });\n'
+                "});\n"
+            ),
+        },
+    )
+    assert deno_setup.has_deno_dependencies(repo)
+    assert deno_setup.inline_external_files(repo) == ["src/mod.ts"]
+    assert deno_setup.deno_inline_specs(repo) == [("npm:@types/node", "22.13.1")]
+    prepared = deno_setup.prepare_deno_command(
+        repo, ["deno", "install", "--frozen"], "lockfiles"
+    )
+    assert prepared == ["deno", "install", "--frozen", "--entrypoint", "src/mod.ts"]
+
+    lines = (repo / "src/mod_test.ts").read_text(encoding="utf-8").splitlines()
+    hits = comments.marks_in_file(
+        repo,
+        "src/mod_test.ts",
+        [(idx + 1, line) for idx, line in enumerate(lines)],
+        "adds",
+    )
+    assert len(hits) == 2
