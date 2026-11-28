@@ -192,6 +192,10 @@ TONAL = {
         ),
         1,
     ),
+    "pale-fill-with-its-own-opacity": (
+        pair("color:#1e3a8a;background:#dbeafe;opacity:.5"),
+        0,
+    ),
     "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
 }
 
