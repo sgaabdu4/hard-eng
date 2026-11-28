@@ -791,3 +791,168 @@ def test_root_deno_install_passes_fmt_and_small_jscpd(
                 root_deno / "coverage/jscpd/jscpd-report.json",
                 lambda: reports.jscpd_below_minimum(jscpd_cmd, root_deno, 30),
             )
+
+
+def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix code findings from Codex challenge reviews on PR #759."""
+    import supabase_rls
+    import supabase_setup
+
+    # 1. Existing Claude local MCP URL conflicts with Cloud env target.
+    sb = tmp_path / "sb-conflict"
+    _write(
+        sb,
+        {
+            "supabase/config.toml": 'project_id = "demo"\n',
+            ".mcp.json": json.dumps(
+                {"mcpServers": {"supabase": {"url": "http://localhost:54321/mcp"}}}
+            )
+            + "\n",
+        },
+    )
+    monkeypatch.setenv("SUPABASE_PROJECT_REF", "abcdefghijklmnopqrst")
+    with pytest.raises(ValueError, match="local MCP conflicts with Cloud OAuth"):
+        supabase_setup.supabase_server(sb)
+    monkeypatch.delenv("SUPABASE_PROJECT_REF", raising=False)
+
+    # 2. Empty `deno outdated` stdout with declared or import-mapped deps fails offline.
+    def offline_fetch(_url: str) -> object:
+        raise OSError("network unreachable")
+
+    outdated_gate: gate_config.Gate = {
+        "name": "freshness",
+        "role": "freshness",
+        "command": ["deno", "outdated", "--latest"],
+    }
+    dn = tmp_path / "dn-offline"
+    _write(
+        dn,
+        {
+            "deno.json": json.dumps(
+                {"imports": {"@std/assert": "jsr:@std/assert@1.0.0"}}
+            )
+            + "\n",
+            "coverage/freshness-deno.txt": "",
+        },
+    )
+    dn_map = tmp_path / "dn-offline-import-map"
+    _write(
+        dn_map,
+        {
+            "deno.json": json.dumps({"importMap": "./import_map.json"}) + "\n",
+            "import_map.json": json.dumps(
+                {"imports": {"@std/assert": "jsr:@std/assert@1.0.0"}}
+            )
+            + "\n",
+            "coverage/freshness-deno.txt": "",
+        },
+    )
+    for target_dir in (dn, dn_map):
+        with pytest.raises(ValueError, match="Registry unreachable"):
+            freshness.validate_freshness(
+                target_dir / "coverage/freshness-deno.txt",
+                outdated_gate,
+                fetch=offline_fetch,
+                now=datetime(2026, 11, 28, tzinfo=UTC),
+                directory=target_dir,
+            )
+
+    # 3. Sibling Supabase projects stay isolated while per-migration folders share one DB scope.
+    rls_hits = supabase_rls.rls_hits_for_files(
+        [
+            (
+                "apps/a/supabase/migrations/01.sql",
+                (
+                    "CREATE TABLE public.notes (user_id uuid);\n"
+                    "CREATE POLICY p ON public.notes FOR SELECT USING (user_id = auth.uid());\n"
+                ),
+            ),
+            (
+                "apps/b/supabase/migrations/01.sql",
+                (
+                    "CREATE TABLE public.notes (user_id uuid);\n"
+                    "CREATE POLICY p ON public.notes FOR SELECT USING (user_id = (SELECT auth.uid()));\n"
+                ),
+            ),
+        ]
+    )
+    assert any(path == "apps/a/supabase/migrations/01.sql" for path, _, _ in rls_hits)
+    prisma_hits = supabase_rls.rls_hits_for_files(
+        [
+            (
+                "prisma/migrations/01_init/migration.sql",
+                (
+                    "CREATE TABLE public.notes (user_id uuid);\n"
+                    "CREATE POLICY p ON public.notes FOR SELECT USING (user_id = auth.uid());\n"
+                ),
+            ),
+            (
+                "prisma/migrations/02_fix/migration.sql",
+                "ALTER POLICY p ON public.notes USING (user_id = (SELECT auth.uid()));\n",
+            ),
+        ]
+    )
+    assert prisma_hits == []
+
+    # 4. Shared `deno audit` gate selects `deno-audit` scanner.
+    assert (
+        tool_setup.gate_scanner(
+            {"path": ".", "checks": []},
+            {
+                "name": "vulnerabilities",
+                "role": "vulnerabilities",
+                "command": ["deno", "audit"],
+            },
+            None,
+        )
+        == "deno-audit"
+    )
+
+    # 5. Nested `apps/api/supabase/functions/_shared` without workspace manifest is refused even under a parent manifest.
+    nested = tmp_path / "nested-sb"
+    _write(
+        nested,
+        {
+            "pyproject.toml": '[project]\nname = "root"\nversion = "0.1.0"\n',
+            "apps/api/supabase/functions/fn1/deno.json": "{}\n",
+            "apps/api/supabase/functions/fn1/index.ts": "export const ok = 1;\n",
+            "apps/api/supabase/functions/_shared/util.ts": "export const u = 1;\n",
+        },
+    )
+    with pytest.raises(ValueError, match="apps/api/supabase/functions/deno.json"):
+        deno_setup.filter_deno_manifests(
+            [
+                nested / "pyproject.toml",
+                nested / "apps/api/supabase/functions/fn1/deno.json",
+            ],
+            nested,
+        )
+
+    # 6. Non-root JS group (`apps/web`) excludes nested child Deno group from Biome.
+    biome_gate: gate_config.Gate = {
+        "name": "biome",
+        "role": "format-lint",
+        "command": ["biome", "ci", "."],
+    }
+    web_group: gate_config.Group = {
+        "name": "web",
+        "path": "apps/web",
+        "language": "javascript",
+        "checks": [biome_gate],
+    }
+    deno_child: gate_config.Group = {
+        "name": "fn",
+        "path": "apps/web/supabase/functions",
+        "language": "deno",
+        "checks": [],
+    }
+    excluded = dependency_graph.biome_children(
+        nested,
+        web_group,
+        biome_gate,
+        [web_group, deno_child],
+        [web_group, deno_child],
+    )
+    assert excluded == (nested / "apps/web/supabase/functions",)

@@ -828,12 +828,12 @@ def _collect_active_hits(
 
 
 def _supabase_project_scope(name: str) -> str:
-    """Group SQL migrations by Supabase project directory so sibling projects never erase each other's policy state."""
+    """Group SQL migrations by Supabase/migrations project root so sibling databases stay isolated without splitting per-migration folders."""
     parts = PurePosixPath(name).parts
-    for index, part in enumerate(parts):
-        if part == "supabase":
-            return "/".join(parts[: index + 1])
-    return str(PurePosixPath(name).parent)
+    for marker in ("supabase", "migrations"):
+        if marker in parts:
+            return "/".join(parts[: parts.index(marker) + 1])
+    return ""
 
 
 def rls_hits_for_files(

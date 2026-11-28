@@ -230,10 +230,30 @@ def deno_test_switch_offs(
     return found
 
 
+def _collect_mapping_specs(
+    map_cfg: dict[str, object],
+    locked: dict[str, str],
+    seen: list[tuple[str, str]],
+    seen_set: set[tuple[str, str]],
+) -> None:
+    from deno_setup import _add_inline_spec
+
+    mappings: list[object] = [map_cfg.get("imports")]
+    scopes = map_cfg.get("scopes")
+    if isinstance(scopes, dict):
+        mappings.extend(scopes.values())
+    for mapping in mappings:
+        if not isinstance(mapping, dict):
+            continue
+        for val in mapping.values():
+            if isinstance(val, str) and val.startswith(("npm:", "jsr:")):
+                _add_inline_spec(val, locked, seen, seen_set)
+
+
 def deno_manifest_specs(directory: Path) -> list[tuple[str, str]]:
-    """Return distinct (canonical npm/jsr package, current version) pairs declared in deno.json imports/scopes."""
+    """Return distinct (canonical npm/jsr package, current version) pairs from deno.json or external import maps."""
     from deno_setup import (
-        _add_inline_spec,
+        _config_import_maps,
         _lock_specifiers,
         _workspace_member_manifests,
         deno_manifest,
@@ -251,15 +271,9 @@ def deno_manifest_specs(directory: Path) -> list[tuple[str, str]]:
             cfg = read_deno_config(current)
         except (OSError, ValueError, TypeError):
             continue
-        mappings: list[object] = [cfg.get("imports")]
-        scopes = cfg.get("scopes")
-        if isinstance(scopes, dict):
-            mappings.extend(scopes.values())
-        for mapping in mappings:
-            if isinstance(mapping, dict):
-                for val in mapping.values():
-                    if isinstance(val, str) and val.startswith(("npm:", "jsr:")):
-                        _add_inline_spec(val, locked, seen, seen_set)
+        sources, _ = _config_import_maps(current.parent, cfg)
+        for _, map_cfg in sources:
+            _collect_mapping_specs(map_cfg, locked, seen, seen_set)
     return seen
 
 
@@ -302,7 +316,9 @@ def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> 
     """Refuse supabase/functions/<fn>/deno.json + sibling unowned _shared TS/JS files at any depth without a workspace manifest."""
     if root is None:
         return
-    manifest_dirs = {m.parent.resolve() for m in manifests}
+    manifest_dirs = {
+        m.parent.resolve() for m in manifests if m.name in {"deno.json", "deno.jsonc"}
+    }
     fn_roots = sorted(
         {
             m.parent.resolve().parent
