@@ -588,7 +588,7 @@ def review(
         answer,
         names,
         {name: name in times for name in names},
-        require_design=bool(design),
+        design=design,
         unmeasured=unmeasured,
         rechecks=[rule for rule, _ in items],
         keys={
