@@ -828,10 +828,10 @@ def _collect_active_hits(
 
 
 def _supabase_project_scope(name: str) -> str:
-    """Group SQL migrations by project/migration root so sibling databases stay isolated without splitting per-migration folders."""
+    """Group SQL files by project root (supabase, migrations, migration, drizzle, db) so sibling databases stay isolated without splitting per-migration/release folders."""
     path = PurePosixPath(name)
     parts = path.parts
-    for marker in ("supabase", "migrations", "drizzle"):
+    for marker in ("supabase", "migrations", "migration", "drizzle", "db"):
         if marker in parts:
             return "/".join(parts[: parts.index(marker) + 1])
     return str(path.parent)

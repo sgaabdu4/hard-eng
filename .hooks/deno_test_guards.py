@@ -333,11 +333,7 @@ def deno_freshness_step_text(
 def _reject_unowned_in_dir(
     fn_root: Path, manifests: list[Path], manifest_dirs: set[Path], root: Path
 ) -> None:
-    if (
-        not fn_root.is_dir()
-        or (fn_root / "deno.json").is_file()
-        or (fn_root / "deno.jsonc").is_file()
-    ):
+    if not fn_root.is_dir() or fn_root.resolve() in manifest_dirs:
         return
     fn_dirs = sorted(
         {
@@ -371,7 +367,10 @@ def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> 
     if root is None:
         return
     manifest_dirs = {
-        m.parent.resolve() for m in manifests if m.name in {"deno.json", "deno.jsonc"}
+        m.parent.resolve()
+        for m in manifests
+        if m.name in {"deno.json", "deno.jsonc"}
+        and not (m.parent / "package.json").is_file()
     }
     fn_roots = sorted(
         {

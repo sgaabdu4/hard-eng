@@ -910,6 +910,14 @@ def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome
     assert any(
         path == "apps/alpha/drizzle/0000_init.sql" for path, _, _ in drizzle_hits
     )
+    v1 = "CREATE TABLE public.notes (user_id uuid);\nCREATE POLICY p ON public.notes FOR SELECT USING (user_id = auth.uid());\n"
+    v2 = "ALTER POLICY p ON public.notes USING (user_id = (SELECT auth.uid()));\n"
+    assert (
+        supabase_rls.rls_hits_for_files(
+            [("db/migration/v1/V1.sql", v1), ("db/migration/v2/V2.sql", v2)]
+        )
+        == []
+    )
     step = deno_setup.deno_freshness_step(
         dn_map,
         ["deno", "outdated", "--latest"],
@@ -939,6 +947,8 @@ def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome
             "pyproject.toml": '[project]\nname = "root"\nversion = "0.1.0"\n',
             "package.json": '{"name": "root"}\n',
             "deno.json": "{}\n",
+            "apps/api/supabase/functions/package.json": '{"name": "fn-pkg"}\n',
+            "apps/api/supabase/functions/deno.json": '{"workspace": ["./fn1"]}\n',
             "apps/api/supabase/functions/fn1/deno.json": "{}\n",
             "apps/api/supabase/functions/fn1/index.ts": "export const ok = 1;\n",
             "apps/api/supabase/functions/_shared/util.ts": "export const u = 1;\n",
@@ -950,6 +960,8 @@ def test_challenge_round_fixes_mcp_conflict_freshness_rls_audit_shared_and_biome
                 nested / "pyproject.toml",
                 nested / "package.json",
                 nested / "deno.json",
+                nested / "apps/api/supabase/functions/package.json",
+                nested / "apps/api/supabase/functions/deno.json",
                 nested / "apps/api/supabase/functions/fn1/deno.json",
             ],
             nested,
