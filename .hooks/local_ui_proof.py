@@ -23,7 +23,6 @@ from ui_proof import (
     Change,
     _stem,
     browser_record_files,
-    capture_current,
     capture_set_problem,
     guideline_problem,
     is_native,
@@ -217,6 +216,8 @@ def _local_browser_proof(
     dirty_tree: bool,
     min_mtime_ns: int,
 ) -> tuple[set[str], str | None]:
+    from capture_fresh import capture_current
+
     items = browser_record_files(evidence)
     by_image = {str(rec["image"]): (path, rec) for path, rec in items}
     stems = list(
