@@ -558,19 +558,6 @@ def test_ship_ready_adds_exactly_one_branch_rule_query(
     assert sum("viewerCanAdminister" in query for query in queries) == 1
 
 
-def _refused_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: JsonValue
-) -> tuple[str, FakeGitHub]:
-    fixture = _fixture(tmp_path)
-    queued = _check(fixture.head, status="queued", conclusion=None, completed_at=None)
-    fake = FakeGitHub(_pull(fixture), [queued])
-    fake.rules = rules_answer(base)
-    _patch_gh(monkeypatch, fake)
-    with pytest.raises(shipping.PendingCheck) as refused:
-        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
-    return str(refused.value), fake
-
-
 def test_a_ready_run_with_a_failed_check_and_no_required_check_gets_the_rule_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
