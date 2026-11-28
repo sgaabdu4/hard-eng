@@ -9,8 +9,6 @@ from pathlib import Path, PurePosixPath
 
 from deno_guards import (
     DENO_SUFFIXES,
-    JSCPD_ALLOWED_FLAGS,
-    JSCPD_VALUE_FLAGS,
     ROOT_FMT_EXCLUDES,
     ROOT_SCAFFOLD_EXCLUDES,
     deno_relative_specifier,
@@ -23,6 +21,7 @@ from deno_guards import (
     validate_deno_command,
     validate_deno_config,
 )
+from deno_jscpd import validate_deno_jscpd
 from gate_config import Group, json_file, nonproduction_source
 from project_files import missing_lock_error
 from scope_check import tracked
@@ -44,6 +43,7 @@ INLINE_REGISTRY_SPEC = re.compile(
     r"|\bimport\s*\(\s*(?:['\"]((?:npm|jsr):[^'\"]+)['\"]|`((?:npm|jsr):[^`$]+)`)\s*(?:,|\))"
     r"|\brequire\s*\(\s*['\"]((?:npm|jsr):[^'\"]+)['\"]\s*\))"
 )
+DENO_TEST_CALL = re.compile(r"\bDeno\s*\.\s*test\s*\(")
 DENO_TEST_OPT_OFF = re.compile(
     r"""(?:\b(?:skip|ignore)|['"](?:skip|ignore)['"])\s*:\s*(?:true\b|['"`])|(?:\bonly|['"]only['"])\s*:\s*true\b"""
 )
@@ -216,7 +216,7 @@ def _is_external_specifier(value: object) -> bool:
     return isinstance(value, str) and value.startswith(EXTERNAL_PREFIXES)
 
 
-def _manifest_declares_deps(config: dict[str, object]) -> bool:
+def _mapping_declares_deps(config: dict[str, object]) -> bool:
     imports = config.get("imports")
     if isinstance(imports, dict) and any(
         _is_external_specifier(val) for val in imports.values()
@@ -229,6 +229,20 @@ def _manifest_declares_deps(config: dict[str, object]) -> bool:
                 _is_external_specifier(val) for val in scope.values()
             ):
                 return True
+    return False
+
+
+def _manifest_declares_deps(manifest: Path, config: dict[str, object]) -> bool:
+    if "imports" in config or "scopes" in config:
+        return _mapping_declares_deps(config)
+    imp_map = config.get("importMap")
+    if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
+        map_path = (manifest.parent / imp_map).resolve()
+        if map_path.is_file():
+            try:
+                return _mapping_declares_deps(read_deno_config(map_path))
+            except (OSError, ValueError, TypeError):
+                return False
     return False
 
 
@@ -246,10 +260,10 @@ def has_deno_dependencies(directory: Path) -> bool:
     manifest = deno_manifest(directory)
     if manifest is None:
         return False
-    if _manifest_declares_deps(read_deno_config(manifest)):
+    if _manifest_declares_deps(manifest, read_deno_config(manifest)):
         return True
     for child in _workspace_member_manifests(directory):
-        if _manifest_declares_deps(read_deno_config(child)):
+        if _manifest_declares_deps(child, read_deno_config(child)):
             return True
     return bool(inline_external_files(directory))
 
@@ -709,40 +723,68 @@ def deno_stale(
     return behind(pairs, lookup)
 
 
-def _in_deno_tree(path: Path, root: Path) -> bool:
-    bound = root.resolve()
-    current = path.parent.resolve()
-    while current.is_relative_to(bound):
-        if deno_manifest(current) is not None:
-            return True
-        if current == bound:
-            break
-        current = current.parent
-    return False
+def _blank_span(buf: list[str], start: int, end: int) -> None:
+    for pos in range(start, end):
+        if buf[pos] != "\n":
+            buf[pos] = " "
 
 
 def _mask_non_key_literals(text: str, suffix: str) -> str:
     from source_scan import scanned_spans
 
-    out = list(text)
-    length = len(text)
-    for is_comment, start, end, _ in scanned_spans(text, suffix):
-        if not is_comment:
-            cursor = end
-            while cursor < length and text[cursor] in " \t\r\n":
-                cursor += 1
-            if cursor < length and text[cursor] == ":":
-                continue
-        for pos in range(start, end):
-            if out[pos] != "\n":
-                out[pos] = " "
+    spans = scanned_spans(text, suffix)
+    no_comments = list(text)
+    for is_comment, start, end, _ in spans:
+        if is_comment:
+            _blank_span(no_comments, start, end)
+    out = list(no_comments)
+    length = len(out)
+    for is_comment, start, end, _ in spans:
+        if is_comment:
+            continue
+        cursor = end
+        while cursor < length and no_comments[cursor] in " \t\r\n":
+            cursor += 1
+        if cursor >= length or no_comments[cursor] != ":":
+            _blank_span(out, start, end)
     return "".join(out)
+
+
+def _scan_deno_test_call(masked: str, start: int) -> list[tuple[int, str]]:
+    blocks: list[tuple[int, str]] = []
+    idx, paren, brace, last = start, 1, 0, "("
+    opt_start: int | None = None
+    buf: list[str] = []
+    while idx < len(masked) and paren > 0:
+        ch = masked[idx]
+        if ch == "{":
+            if paren == 1 and brace == 0 and last in "(,":
+                opt_start, buf = idx, ["{"]
+            elif opt_start is not None:
+                buf.append(" ")
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+            if opt_start is not None:
+                closing = paren == 1 and brace == 0
+                buf.append("}" if closing else " ")
+                if closing:
+                    blocks.append((opt_start, "".join(buf)))
+                    opt_start = None
+        else:
+            paren += (ch == "(") - (ch == ")")
+            if opt_start is not None:
+                buf.append(ch if (paren == 1 and brace == 1) or ch == "\n" else " ")
+        if ch not in " \t\r\n":
+            last = ch
+        idx += 1
+    return blocks
 
 
 def deno_test_switch_offs(
     root: Path, name: str, added: list[tuple[int, str]], verb: str
 ) -> list[str]:
-    """Catch skip/ignore/only options in Deno test files (including bare test.ts, quoted keys, and multiline skips)."""
+    """Catch skip/ignore/only options on Deno.test(...) calls (bare test.ts, quoted keys, multiline/commented)."""
     from plans import _is_test as is_test_path
 
     suffix = Path(name).suffix
@@ -755,204 +797,19 @@ def deno_test_switch_offs(
     if not target.is_file():
         return []
     raw = target.read_text(errors="replace")
-    if not (_in_deno_tree(target, root) or "Deno.test" in raw):
+    if "Deno.test" not in raw:
         return []
     masked = _mask_non_key_literals(raw, suffix)
     added_lines = {number for number, _ in added}
-    return [
-        f"{name}:{start_line} {verb} {' '.join(match.group(0).split())!r}"
-        for match in DENO_TEST_OPT_OFF.finditer(masked)
-        for start_line in (masked.count("\n", 0, match.start()) + 1,)
-        if any(
-            line in added_lines
-            for line in range(start_line, start_line + match.group(0).count("\n") + 1)
-        )
-    ]
-
-
-JSCPD_SIZE_UNITS: dict[str, int] = {
-    "": 1,
-    "b": 1,
-    "kb": 1024,
-    "mb": 1024**2,
-    "gb": 1024**3,
-    "tb": 1024**4,
-}
-JSCPD_FORMAT_BY_SUFFIX: dict[str, str] = {
-    ".ts": "typescript",
-    ".mts": "typescript",
-    ".cts": "typescript",
-    ".tsx": "tsx",
-    ".js": "javascript",
-    ".mjs": "javascript",
-    ".cjs": "javascript",
-    ".jsx": "jsx",
-}
-
-
-def _reject_jscpd_project_config(directory: Path, root: Path | None = None) -> None:
-    resolved = directory.resolve()
-    bound = root.resolve() if root is not None else None
-    for folder in (resolved, *resolved.parents):
-        if bound is not None and not folder.is_relative_to(bound):
-            break
-        if (folder / ".jscpd.json").exists():
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: {folder / '.jscpd.json'} overrides Deno jscpd scope; "
-                "remove .jscpd.json so hard-eng.gates.json controls duplicates scanning"
-            )
-        pkg = folder / "package.json"
-        if pkg.is_file():
-            try:
-                parsed = json.loads(pkg.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                parsed = None
-            if isinstance(parsed, dict) and parsed.get("jscpd"):
-                raise ValueError(
-                    f"HE-NO-SWITCH-OFF: {pkg} configures jscpd; remove its 'jscpd' key "
-                    "so hard-eng.gates.json controls duplicates scanning"
-                )
-        if bound is None and (folder / ".git").exists():
-            break
-
-
-def _split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
-    arg = command[index]
-    if arg.startswith(("-i=", "-o=")):
-        return arg[:2], arg[3:], index + 1
-    if arg.startswith(("-i", "-o")) and len(arg) > 2:
-        return arg[:2], arg[2:], index + 1
-    flag, has_eq, value = arg.partition("=")
-    if has_eq:
-        return flag, value, index + 1
-    if flag in JSCPD_VALUE_FLAGS:
-        if index + 1 >= len(command):
-            raise ValueError(f"HE-NO-SWITCH-OFF: jscpd {flag} requires a value")
-        return flag, command[index + 1], index + 2
-    return flag, "", index + 1
-
-
-def _parse_jscpd_bytes(raw: str) -> int | None:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*", raw)
-    if not match:
-        return None
-    factor = JSCPD_SIZE_UNITS.get(match[2].lower())
-    return None if factor is None else int(float(match[1]) * factor)
-
-
-def _expand_braces(pattern: str) -> list[str]:
-    start = pattern.find("{")
-    if start < 0:
-        return [pattern]
-    end = pattern.find("}", start)
-    if end < 0:
-        return [pattern]
-    prefix, suffix = pattern[:start], pattern[end + 1 :]
-    out: list[str] = []
-    for option in pattern[start + 1 : end].split(","):
-        out.extend(_expand_braces(f"{prefix}{option}{suffix}"))
-    return out
-
-
-def _jscpd_ignore_matches(pattern: str, rel: str) -> bool:
-    for expanded in _expand_braces(pattern):
-        target = expanded + "**" if expanded.endswith("/") else expanded
-        if "/" not in target:
-            target = f"**/{target}"
-        if _segment_glob_regex(target).fullmatch(rel) is not None:
-            return True
-    return False
-
-
-def _split_ignore_patterns(raw: str) -> list[str]:
-    parts: list[str] = []
-    start, depth = 0, 0
-    for idx, ch in enumerate(raw):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth = max(0, depth - 1)
-        elif ch == "," and depth == 0:
-            if piece := raw[start:idx].strip():
-                parts.append(piece)
-            start = idx + 1
-    if tail := raw[start:].strip():
-        parts.append(tail)
-    return parts
-
-
-def _validate_jscpd_flag_value(
-    flag: str, value: str, ignores: list[str], formats: set[str]
-) -> None:
-    if flag in {"--ignore", "-i"}:
-        ignores.extend(_split_ignore_patterns(value))
-    elif flag == "--threshold" and value != "0":
-        raise ValueError(
-            f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
-        )
-    elif flag == "--max-size":
-        size = _parse_jscpd_bytes(value)
-        if size is None or size < 100 * 1024 * 1024:
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: Deno jscpd --max-size must be at least 100mb (b/kb/mb/gb/tb), not {value!r}"
-            )
-    elif flag == "--max-lines":
-        if not value.isdigit() or int(value) < 1_000_000:
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: Deno jscpd --max-lines must be at least 1000000, not {value!r}"
-            )
-    elif flag == "--format":
-        formats.update(p.strip().lower() for p in value.split(",") if p.strip())
-
-
-def _parse_deno_jscpd(command: list[str]) -> tuple[list[str], list[str], set[str]]:
-    roots: list[str] = []
-    ignores: list[str] = []
-    formats: set[str] = set()
-    index = 1
-    while index < len(command):
-        arg = command[index]
-        if arg == "--":
-            raise ValueError("HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass `--`")
-        if not arg.startswith("-"):
-            roots.append(arg)
-            index += 1
-            continue
-        flag, value, index = _split_jscpd_flag(command, index)
-        if flag not in JSCPD_ALLOWED_FLAGS:
-            raise ValueError(f"HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass {flag}")
-        _validate_jscpd_flag_value(flag, value, ignores, formats)
-    return roots, ignores, formats
-
-
-def validate_deno_jscpd(
-    directory: Path, group: Group, command: list[str], prod_files: set[Path]
-) -> None:
-    """Ensure a Deno jscpd gate has no .jscpd.json override, uses only allowed flags, and checks every prod file."""
-    if not command or Path(command[0]).name != "jscpd":
-        return
-    _reject_jscpd_project_config(directory)
-    roots, ignores, formats = _parse_deno_jscpd(command)
-    base = directory.resolve()
-    resolved_roots = [(base / item).resolve() for item in roots]
-    for prod in sorted(prod_files):
-        rel = prod.relative_to(base).as_posix()
-        if (
-            formats
-            and (need := JSCPD_FORMAT_BY_SUFFIX.get(prod.suffix))
-            and need not in formats
-        ):
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: jscpd --format omits {need} required for {rel}"
-            )
-        if not any(
-            prod == root or prod.is_relative_to(root) for root in resolved_roots
-        ):
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: jscpd gate omits production source {rel}; include its source root"
-            )
-        for pattern in ignores:
-            if _jscpd_ignore_matches(pattern, rel):
-                raise ValueError(
-                    f"HE-NO-SWITCH-OFF: jscpd --ignore {pattern!r} excludes production source {rel}; remove it so jscpd checks every production file"
-                )
+    found: list[str] = []
+    for call in DENO_TEST_CALL.finditer(masked):
+        for base_offset, block in _scan_deno_test_call(masked, call.end()):
+            base_line = masked.count("\n", 0, base_offset) + 1
+            for match in DENO_TEST_OPT_OFF.finditer(block):
+                start_line = base_line + block.count("\n", 0, match.start())
+                end_line = start_line + match.group(0).count("\n")
+                if any(line in added_lines for line in range(start_line, end_line + 1)):
+                    found.append(
+                        f"{name}:{start_line} {verb} {' '.join(match.group(0).split())!r}"
+                    )
+    return found

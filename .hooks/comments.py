@@ -276,9 +276,7 @@ RUST_CFG_ATTR = re.compile(
 )
 TEST_OFF = {
     ".dart": r"\b(skip|solo):(?=\s*(?!false\b)\S)",
-    **dict.fromkeys(
-        JAVASCRIPT, r"\b(?:skip|ignore):\s*(true\b|['\"`])|\bonly:\s*true\b"
-    ),
+    **dict.fromkeys(JAVASCRIPT, r"\bskip:\s*(true\b|['\"`])|\bonly:\s*true\b"),
 }
 SECURITY_OFF = re.compile(
     r"\bno(semgrep|sem)\b|gitleaks:allow|jscpd:ignore|fallow-ignore"

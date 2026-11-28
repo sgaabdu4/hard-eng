@@ -718,3 +718,111 @@ def test_deno_round6_jscpd_config_formats_multiline_skip_and_mixed_children(
     assert deno_setup.without_child_packages(
         mixed, mixed, js_grp, [js_grp, py_grp], {browser}
     ) == {browser}
+
+
+def test_deno_round7_dir_readd_commented_skip_readers_above_ignore_and_ws_exclude(
+    tmp_path: Path,
+) -> None:
+    """Dir re-add, commented skip vs test data, Deno readers_above, .ignore/.git/info/exclude, space max-size, importMap lock, parent ws exclude, and parent .jscpd.json."""
+    import comments
+    import dependency_graph
+
+    repo = _seed(
+        tmp_path / "r7-guards",
+        {
+            "deno.json": json.dumps(
+                {"compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "src/a.ts": "export const a = 1;\n",
+            "src/b.ts": "export const b = 1;\n",
+            "src/root_test.ts": 'Deno.test("r", () => {});\n',
+            "src/nested/sub_test.ts": 'Deno.test("s", () => {});\n',
+            "test.ts": 'Deno.test("ok", () => { const options = { ignore: true }; return options; });\n',
+        },
+    )
+    assert deno_setup.deno_settings_switch_offs(
+        repo,
+        "deno.json",
+        json.dumps({"test": {"include": ["src", "!src/nested", "src/nested"]}}),
+    )
+    comments.validate_suppressions(repo, "HEAD", screens=False, full=True)
+    (repo / "test.ts").write_text(
+        'Deno.test({ name: "s", "ignore" /* reason */: true, fn() {} });\n'
+    )
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        comments.validate_suppressions(repo, "HEAD", screens=False, full=True)
+    (repo / "test.ts").write_text('Deno.test("ok", () => {});\n')
+
+    by_path: dict[str, gate_config.Group] = {
+        ".": {
+            "name": "root",
+            "path": ".",
+            "language": "deno",
+            "sources": ["src"],
+            "checks": [],
+        },
+        "nested/python": {
+            "name": "py",
+            "path": "nested/python",
+            "language": "python",
+            "sources": ["."],
+            "checks": [],
+        },
+    }
+    assert dependency_graph.readers_above(
+        by_path, "nested/python/generate.ts", "nested/python"
+    ) == {"."}
+
+    grp = by_path["."]
+    prod = {(repo / "src/a.ts").resolve(), (repo / "src/b.ts").resolve()}
+    with pytest.raises(ValueError, match="--max-size"):
+        deno_setup.validate_deno_jscpd(
+            repo, grp, ["jscpd", "src", "--max-size", "100 mb"], prod
+        )
+    (repo / ".ignore").write_text("src/b.ts\n")
+    with pytest.raises(ValueError, match=".ignore"):
+        deno_setup.validate_deno_jscpd(repo, grp, ["jscpd", "src"], prod)
+    (repo / ".ignore").unlink()
+    (repo / ".git/info/exclude").write_text("src/b.ts\n")
+    with pytest.raises(ValueError, match="exclude"):
+        deno_setup.validate_deno_jscpd(repo, grp, ["jscpd", "src"], prod)
+    (repo / ".git/info/exclude").write_text("")
+
+    ext_lock = _seed(
+        tmp_path / "r7-ext-lock",
+        {
+            "deno.json": json.dumps({"importMap": "./import_map.json"}) + "\n",
+            "import_map.json": json.dumps({"imports": {"pc": "npm:picocolors@1.1.1"}})
+            + "\n",
+            "src/mod.ts": 'import pc from "pc";\nexport const x = pc;\n',
+        },
+    )
+    assert deno_setup.has_deno_dependencies(ext_lock)
+    with pytest.raises(ValueError, match="deno.lock"):
+        deno_setup.deno_dependency(ext_lock)
+
+    ws_exc = _seed(
+        tmp_path / "r7-ws-exc",
+        {
+            "package.json": '{"name": "app"}\n',
+            ".jscpd.json": '{"pattern": "**/ok.ts"}\n',
+            "deno.json": json.dumps(
+                {"workspace": ["./member"], "exclude": ["member/src/a_test.ts"]}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "member/deno.json": json.dumps(
+                {"compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            "member/src/a_test.ts": 'Deno.test("a", () => {});\n',
+            "member/src/b_test.ts": 'Deno.test("b", () => {});\n',
+        },
+    )
+    member = ws_exc / "member"
+    with pytest.raises(ValueError, match="member/src/a_test.ts"):
+        deno_setup.validate_deno_config(member, ws_exc)
+    (ws_exc / "deno.json").write_text(json.dumps({"workspace": ["./member"]}) + "\n")
+    deno_setup.validate_deno_config(member, ws_exc)
