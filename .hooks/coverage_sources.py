@@ -298,12 +298,18 @@ def source_roots(directory: Path, language: str, files: list[Path]) -> set[str]:
         ):
             continue
         relative = path.relative_to(directory)
+        deno_test = False
+        if language == "deno":
+            from deno_setup import is_deno_test_file
+
+            deno_test = is_deno_test_file(relative)
         if (
             language == "javascript"
             and len(relative.parts) == 1
             and root_tool_config(relative.name)
         ) or (
-            nonproduction_source(relative)
+            deno_test
+            or nonproduction_source(relative)
             or {".hooks", ".agents"} & set(relative.parts)
         ):
             continue

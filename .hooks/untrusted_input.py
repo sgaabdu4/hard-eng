@@ -801,6 +801,59 @@ def declared_config(root: Path, target: Path, changes: dict[str, str]) -> None:
         changes[name] = updated
 
 
+def _inherited_ts_excludes(
+    path: Path, seen: frozenset[Path] = frozenset()
+) -> list[str] | None:
+    if path in seen or not path.is_file():
+        return None
+    config = jsonc_config(str(path), path.read_text())
+    raw_exc = config.get("exclude")
+    if isinstance(raw_exc, list):
+        return [item for item in raw_exc if isinstance(item, str)]
+    if "extends" not in config:
+        return None
+    bases = extended(path.parent, config["extends"])
+    if not bases:
+        return None
+    for base in reversed(bases):
+        inherited = _inherited_ts_excludes(base, seen | {path})
+        if inherited is not None:
+            return [
+                Path(os.path.relpath(base.parent / item, path.parent)).as_posix()
+                for item in inherited
+            ]
+    return None
+
+
+def _inherited_ts_outdir(path: Path, seen: frozenset[Path] = frozenset()) -> str | None:
+    if path in seen or not path.is_file():
+        return None
+    config = jsonc_config(str(path), path.read_text())
+    opts = config.get("compilerOptions")
+    if isinstance(opts, dict) and isinstance(out_dir := opts.get("outDir"), str):
+        return out_dir
+    if "extends" not in config:
+        return None
+    bases = extended(path.parent, config["extends"])
+    if not bases:
+        return None
+    for base in reversed(bases):
+        out = _inherited_ts_outdir(base, seen | {path})
+        if out is not None:
+            return Path(os.path.relpath(base.parent / out, path.parent)).as_posix()
+    return None
+
+
+def _default_ts_excludes(config: Path) -> list[str]:
+    inherited = _inherited_ts_excludes(config)
+    if inherited is not None:
+        return inherited
+    defaults = ["node_modules", "bower_components", "jspm_packages"]
+    if (out_dir := _inherited_ts_outdir(config)) and out_dir not in defaults:
+        defaults.append(out_dir)
+    return defaults
+
+
 def typescript_config(
     root: Path,
     directory: Path,
@@ -824,13 +877,18 @@ def typescript_config(
             changes[name] = text.replace(f'"{declarations}"', "", 1)
         for config in configs:
             declared_config(root, config, changes)
+            if not exclude:
+                continue
+            default_exc = _default_ts_excludes(config)
             for child in exclude:
                 config_name = str(config.relative_to(root))
                 rel_child = Path(
                     os.path.relpath(directory / child, config.parent)
                 ).as_posix()
                 current = changes.get(config_name) or config.read_text()
-                updated = json_listed(config_name, current, "exclude", rel_child, [])
+                updated = json_listed(
+                    config_name, current, "exclude", rel_child, default_exc
+                )
                 if updated is not None:
                     changes[config_name] = updated
     else:

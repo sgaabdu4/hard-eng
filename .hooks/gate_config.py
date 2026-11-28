@@ -196,11 +196,6 @@ def nonproduction_source(relative: Path) -> bool:
         or relative.name.startswith("test_")
         or relative.name.endswith("Tests.swift")
         or relative.stem.endswith(("_test", ".test", ".spec"))
-        or (
-            relative.stem == "test"
-            and relative.suffix
-            in {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
-        )
         or relative.name.endswith((".d.ts", ".d.mts", ".d.cts"))
     )
 
@@ -278,7 +273,9 @@ def validate_shards(gate: Gate) -> None:
         raise ValueError(f"{gate['name']}: shards must be 2 to 16 on a tests gate")
 
 
-def validate_gate(gate: Gate, directory: Path, report_paths: set[Path]) -> None:
+def validate_gate(
+    gate: Gate, directory: Path, report_paths: set[Path], language: str | None = None
+) -> None:
     if (
         not isinstance(gate, dict)
         or not isinstance(gate.get("name"), str)
@@ -334,7 +331,7 @@ def validate_gate(gate: Gate, directory: Path, report_paths: set[Path]) -> None:
     validate_rust_command(parts)
     from deno_setup import validate_deno_command
 
-    validate_deno_command(command, gate.get("role"))
+    validate_deno_command(command, gate.get("role"), directory, language)
     validate_named_output(gate, command, directory, report)
 
 
@@ -697,7 +694,7 @@ def validate_group(root: Path, group: Group, report_paths: set[Path]) -> int:
     for index, gate in enumerate(group["checks"]):
         command = scripts[index] if scripts else gate["command"]
         require_role_tool(group.get("language", ""), gate, command)
-        validate_gate(gate, directory, report_paths)
+        validate_gate(gate, directory, report_paths, group.get("language"))
     validate_performance(group)
     return len(group["checks"])
 
@@ -800,6 +797,33 @@ def validate_required_checks(
         )
 
 
+def _inherited_workspace_roles(
+    directory: Path,
+    language: str,
+    by_directory: dict[tuple[Path, str], Group],
+    shared_roles: set[str],
+) -> set[str]:
+    from project_setup import workspace_matches, workspace_members
+    from swift_setup import parent_roles
+
+    inherited = set(shared_roles)
+    if language == "deno":
+        from deno_setup import deno_workspace_matches
+
+        matcher = deno_workspace_matches
+    else:
+        matcher = workspace_matches
+    for owner in directory.parents:
+        parent = by_directory.get((owner, language))
+        if parent is not None and matcher(
+            str(directory.relative_to(owner)), workspace_members(owner, language)
+        ):
+            inherited.update(gate.get("role", "") for gate in parent["checks"])
+    if language == "swift":
+        inherited |= parent_roles(directory, by_directory)
+    return inherited
+
+
 def validate_package_services(
     root: Path,
     group: Group,
@@ -808,25 +832,14 @@ def validate_package_services(
     shared_roles: set[str],
     package_groups: list[Group] | None = None,
 ) -> None:
-    from project_setup import (
-        dependency_command,
-        workspace_matches,
-        workspace_members,
-    )
-    from swift_setup import parent_roles
+    from project_setup import dependency_command
 
     directory = (root / group["path"]).resolve()
     language = group.get("language") or manifests.get(str(Path(group["path"])), "")
     roles = {gate.get("role", "") for gate in group["checks"]}
-    inherited = set(shared_roles)
-    for owner in directory.parents:
-        parent = by_directory.get((owner, language))
-        if parent is not None and workspace_matches(
-            str(directory.relative_to(owner)), workspace_members(owner, language)
-        ):
-            inherited.update(gate.get("role", "") for gate in parent["checks"])
-    if language == "swift":
-        inherited |= parent_roles(directory, by_directory)
+    inherited = _inherited_workspace_roles(
+        directory, language, by_directory, shared_roles
+    )
     required = {"lockfiles", "vulnerabilities"}
     if language in LANGUAGES.values():
         required.add("freshness")

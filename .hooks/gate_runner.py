@@ -34,12 +34,7 @@ from dart_boundaries import (
 )
 from debt import OUTPUTS, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
-from gate_config import (
-    Gate,
-    Group,
-    Report,
-    nonproduction_source,
-)
+from gate_config import Gate, Group, Report, nonproduction_source
 from generated_marks import generated_sources
 from project_files import keeping, stop_keeping
 from project_setup import package_script_arguments as test_arguments
@@ -169,7 +164,9 @@ def production_files(
                 files.add(resolved)
     from deno_setup import without_child_packages
 
-    files = without_child_packages(ROOT, directory, group, every_group(groups), files)
+    files = without_child_packages(
+        ROOT, directory, group, every_group(groups), files, include_tests=include_tests
+    )
     excluded = generated_sources(
         directory,
         [] if include_tests else [str(file.relative_to(directory)) for file in files],
@@ -199,7 +196,9 @@ def prepare_command(
     command = osv_lockfiles(managed_command(gate["command"], directory), directory)
     if not command:
         return []
-    command = prepare_deno_command(directory, command, gate.get("role"))
+    command = prepare_deno_command(
+        directory, command, gate.get("role"), group, every_group(groups)
+    )
     command = ignoring_settings(
         without_fixes(semgrep_options(ROOT, group, gate, command))
     )

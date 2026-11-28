@@ -44,7 +44,7 @@ CREATE POLICY "members_read_donations"
 
 - **Publishable key (`sb_publishable_...`)**: safe for browser/mobile clients; enforces RLS.
 - **Secret key (`sb_secret_...`)**: server-only (Edge Functions, backend workers, CI). Bypasses RLS completely; never ship in client bundles or tracked files. Prefer `sb_publishable_` / `sb_secret_` over legacy `anon` / `service_role` JWT keys on new projects.
-- **Server-side verification**: in SSR (`@supabase/ssr`) and authenticated Edge Functions, verify callers with `supabase.auth.getClaims()` (local JWKS verification with zero Auth round trip once cached on projects using asymmetric JWT signing keys; legacy HS256 projects fall back to an Auth server check) or `supabase.auth.getUser()` (live Auth check when immediate revocation matters). Never trust `supabase.auth.getSession()` on a server — cookies and headers can be forged.
+- **Server-side verification**: in SSR (`@supabase/ssr`), verify callers with `supabase.auth.getClaims()` (local JWKS verification with zero Auth round trip once cached on projects using asymmetric JWT signing keys; legacy HS256 projects fall back to an Auth server check) or `supabase.auth.getUser()` (live Auth check when immediate revocation matters). In stateless Edge Functions, extract the bearer token from `Authorization` and pass it explicitly (`getClaims(token)` / `getUser(token)`), rejecting whenever `error || !data`. Never trust `supabase.auth.getSession()` on a server — cookies and headers can be forged.
 
 ## Storage bucket policies
 

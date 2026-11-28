@@ -52,6 +52,10 @@ def test_non_supabase_repo_installs_no_supabase_files_or_mcp(
         ("supabase/config.toml", 'project_id = "demo"\n'),
         ("supabase/config.jsonc", '// supabase\n{ "project_id": "demo" }\n'),
         ("src/db.ts", 'import { createClient } from "@supabase/supabase-js";\n'),
+        (
+            "src/cdn.ts",
+            'import { createClient } from "https://esm.sh/@supabase/supabase-js@2";\n',
+        ),
         ("src/lazy.ts", 'export const load = () => import("@supabase/supabase-js");\n'),
         ("src/tpl.ts", "export const load = () => import(`@supabase/supabase-js`);\n"),
         ("src/ssr.ts", 'import { createServerClient } from "@supabase/ssr";\n'),
@@ -247,6 +251,21 @@ def test_supabase_mcp_url_allowlist_and_existing_entry_validation(
         supabase_server(tmp_path)
 
     (tmp_path / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "supabase": {
+                        "type": "http",
+                        "serverUrl": "https://mcp.supabase.com/mcp?project_ref=demo-proj-1&read_only=true",
+                    }
+                }
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="use 'url' instead of 'serverUrl'"):
+        supabase_server(tmp_path)
+
+    (tmp_path / ".mcp.json").write_text(
         json.dumps({"mcpServers": {"supabase": "https://mcp.supabase.com/mcp"}})
     )
     with pytest.raises(TypeError, match="expected an object"):
@@ -338,6 +357,10 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
         'CREATE POLICY "correlated_where" ON items FOR SELECT TO authenticated USING (\n'
         "  user_id = (SELECT auth.uid() WHERE items.active)\n"
         ");\n"
+        'CREATE POLICY "correlated_bare_col" ON items FOR SELECT TO authenticated USING (\n'
+        "  (SELECT auth.uid() = user_id)\n"
+        ");\n"
+        'ALTER POLICY "altered" ON items USING (user_id = auth.uid());\n'
         'CREATE POLICY "in_exists" ON items FOR SELECT TO authenticated USING (\n'
         "  EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = auth.uid())\n"
         ");\n"
@@ -356,14 +379,16 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
         (4, "auth.role()"),
         (7, "auth.uid()"),
         (10, "auth.uid()"),
-        (14, "auth.role()"),
-        (616, "auth.jwt()"),
+        (12, "auth.uid()"),
+        (14, "auth.uid()"),
+        (18, "auth.role()"),
+        (620, "auth.jwt()"),
     ]
 
     non_git = tmp_path / "plain-dir"
     non_git.mkdir()
     (non_git / "a.sql").write_text(bad_sql)
-    assert len(hot_paths.sql_rls_results(non_git, ["."])) == 7
+    assert len(hot_paths.sql_rls_results(non_git, ["."])) == 9
 
     repo = tmp_path / "sql-repo"
     init(repo)
@@ -372,7 +397,17 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
     commit(repo, "sql")
     with pytest.raises(ValueError, match="HE-HOT-PATH"):
         whole_project.validate_whole_project(repo)
-    assert len(hot_paths.sql_rls_results(repo, None)) == 7
+    assert len(hot_paths.sql_rls_results(repo, None)) == 9
+
+    alias_repo = tmp_path / "alias-sb"
+    init(alias_repo)
+    (alias_repo / "deno.json").write_text(
+        json.dumps({"imports": {"sb": "npm:@supabase/supabase-js@2.49.0"}}) + "\n"
+    )
+    (alias_repo / "src").mkdir()
+    (alias_repo / "src/mod.ts").write_text('import { createClient } from "sb";\n')
+    commit(alias_repo, "alias")
+    assert "Supabase" in agent_hooks.integrated_services(alias_repo)
 
     (repo / "supabase/migrations/001.sql").write_text(good_sql)
     assert hot_paths.sql_rls_results(repo, None) == []

@@ -37,6 +37,8 @@ SELECT net.http_post(url := 'https://x.test', headers := '{"Content-Type": "appl
 CREATE POLICY "own_rows" ON items FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
 CREATE POLICY "org_claim" ON items FOR SELECT TO authenticated USING (org_id = ((SELECT auth.jwt()) -> 'app_metadata' ->> 'org_id')::uuid);
 CREATE POLICY "jwt_path" ON items FOR SELECT TO authenticated USING (((SELECT auth.jwt()) #>> '{app_metadata,role}') = 'admin');
+CREATE POLICY "jwt_nested_path" ON items FOR SELECT TO authenticated USING (((SELECT auth.jwt()) #> '{app_metadata}' #>> '{team}') = 'ops');
+CREATE POLICY "jwt_spaced" ON items FOR SELECT TO authenticated USING (((SELECT auth . jwt()) ->> 'team') = 'ops');
 CREATE POLICY "jwt_array_index" ON items FOR SELECT TO authenticated USING ((((SELECT auth.jwt()) -> 'roles') ->> 0) = 'admin');
 CREATE POLICY "role_cached" ON items FOR SELECT TO authenticated USING ((SELECT auth.role()) = 'authenticated');
 ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
