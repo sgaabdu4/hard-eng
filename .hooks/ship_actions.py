@@ -919,6 +919,15 @@ def require_stage_options(
         )
 
 
+def review_note(shipment: Shipment) -> str | None:
+    """The review line for a ready or merge stage; a refusal also removes the ship record that `verify` wrote."""
+    try:
+        return shipping_note(shipment.root, shipment.head_sha)
+    except ValueError:
+        forget_ship(shipment.root, int(shipment.pr_url.rsplit("/", 1)[1]))
+        raise
+
+
 def run(
     coordinator: Path,
     plan: str | None,
@@ -939,14 +948,8 @@ def run(
         require_current(target)
     with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
         shipment = verify(target, plan_path, pr_url, proof_stage)
-    if stage in {"ready", "merge"}:
-        try:
-            note = shipping_note(shipment.root, shipment.head_sha)
-        except ValueError:
-            forget_ship(shipment.root, int(shipment.pr_url.rsplit("/", 1)[1]))
-            raise
-        if note:
-            print(note)
+    if stage in {"ready", "merge"} and (note := review_note(shipment)):
+        print(note)
     if shipment.rule_note:
         print(shipment.rule_note)
     bypassed = shipment.review_bypass
