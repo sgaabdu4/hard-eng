@@ -22,6 +22,7 @@ LIMITS = {
     "large_contrast": 3,
     "large_px": 24,
     "large_bold_px": 18.66,
+    "pill_words": 4,
     "cls": 0.1,
     "fetch_waves": 3,
     "request_hold_ms": 150,
@@ -341,15 +342,28 @@ for (const input of searches) {
 }
 const bodyPx = parseFloat(getComputedStyle(document.body).fontSize);
 const SKIP = "a,button,label,legend,th,td,dt,summary,input,select,textarea,option,time,data,output,meter,nav,pre,code,[role=alert],[aria-live],h1,h2,h3,h4,h5,h6";
+const labelLines = (el) => {
+  const boxes = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!n.nodeValue.trim() || !visible(n.parentElement)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    for (const b of range.getClientRects()) if (b.width > 1 && b.height > 1) boxes.push({ mid: (b.top + b.bottom) / 2, h: b.height });
+  }
+  boxes.sort((a, b) => a.mid - b.mid);
+  return boxes.filter((b, i) => i === 0 || b.mid - boxes[i - 1].mid > Math.min(b.h, boxes[i - 1].h) / 2).length;
+};
 const chip = (el) => {
   const s = getComputedStyle(el);
   const filled = opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor;
   return filled || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none");
 };
+const pill = (el) => chip(el) && labelLines(el) <= 1 && textOf(el).split(/\\s+/).filter(Boolean).length <= LIMITS.pill_words;
 const lineOf = (el) => {
   const text = textOf(el);
   const words = text.split(/\\s+/).filter(Boolean);
-  if (!text || !/\\p{L}/u.test(text) || el.closest(SKIP + ",li,footer,[role=contentinfo]") || chip(el) || /error|invalid|alert/i.test(el.className + " " + el.id)) return null;
+  if (!text || !/\\p{L}/u.test(text) || el.closest(SKIP + ",li,footer,[role=contentinfo]") || pill(el) || /error|invalid|alert/i.test(el.className + " " + el.id)) return null;
   const valueLike = (t) => t.split(/\\s+/).filter(Boolean).length <= 3 && /[0-9]/.test(t);
   if (valueLike(text) || [...el.parentElement.children].some((c) => c !== el && !c.matches(HEADINGS) && ownText(c) && valueLike(textOf(c)))) return null;
   const s = getComputedStyle(el);
@@ -401,18 +415,6 @@ const measureCtx = document.createElement("canvas").getContext("2d");
 const stackedBlocks = (el) => {
   const rows = [...el.querySelectorAll("*")].filter((c) => ownText(c) && visible(c) && !getComputedStyle(c).display.startsWith("inline")).map((c) => c.getBoundingClientRect());
   return rows.some((a, i) => rows.slice(i + 1).some((b) => a.bottom <= b.top + 1 || b.bottom <= a.top + 1));
-};
-const labelLines = (el) => {
-  const boxes = [];
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (!n.nodeValue.trim() || !visible(n.parentElement)) continue;
-    const range = document.createRange();
-    range.selectNodeContents(n);
-    for (const b of range.getClientRects()) if (b.width > 1 && b.height > 1) boxes.push({ mid: (b.top + b.bottom) / 2, h: b.height });
-  }
-  boxes.sort((a, b) => a.mid - b.mid);
-  return boxes.filter((b, i) => i === 0 || b.mid - boxes[i - 1].mid > Math.min(b.h, boxes[i - 1].h) / 2).length;
 };
 for (const el of controls) {
   const s = getComputedStyle(el);

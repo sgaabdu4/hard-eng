@@ -74,3 +74,39 @@ def test_text_under_the_contrast_floor_gives_one_finding(
     assert count_at_each_width(tmp_path, site, browser, body, "contrast") == [
         count
     ] * len(WIDTHS)
+
+
+NOTICE = "background:#fef3c7;color:#111;padding:12px;font-size:14px;margin:0"
+META = "font-size:14px;color:#55565c;margin:0"
+PILL = "display:inline-block;background:#e6f4ea;color:#0b5d1e;border-radius:12px;padding:2px 10px;font-size:14px"
+BORDERED_PILL = "display:inline-block;border:1px solid #767676;border-radius:12px;padding:2px 10px;font-size:14px;color:#55565c"
+HEADING = "<h1 style='font-size:24px'>Rentals</h1>"
+NOTICES = {
+    "long-line": (
+        f"<main>{HEADING}<div style='{NOTICE}'>{' '.join(['word'] * 24)}</div></main>",
+        1,
+    ),
+    "two-short-lines": (
+        f"<main>{HEADING}"
+        f"<div style='{NOTICE}'>Rent is due on the first day of each month</div>"
+        f"<div style='{NOTICE}'>Late fees start on the fifth day of the month</div></main>",
+        1,
+    ),
+    "status-pill": (
+        f"<main>{HEADING}<p style='{META}'>Unit 4B</p><span style='{PILL}'>Paid</span></main>",
+        0,
+    ),
+    "bordered-pill": (
+        f"<main>{HEADING}<p style='{META}'>Unit 4B</p><span style='{BORDERED_PILL}'>Step two</span></main>",
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "count"), NOTICES.values(), ids=NOTICES)
+def test_text_in_a_filled_box_counts_as_a_line_but_a_pill_does_not(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
+) -> None:
+    assert count_at_each_width(tmp_path, site, browser, body, "extra-text") == [
+        count
+    ] * len(WIDTHS)
