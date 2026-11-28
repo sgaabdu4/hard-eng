@@ -81,15 +81,11 @@ def test_a_centred_claim_is_checked_in_its_own_direction(tmp_path: Path) -> None
     assert "text-align start, not centred in its parent" in disproved
     stands = "Alignment: Fail — image-1.png: Section title [align] centred Fix: left-align it."
     assert decided(stands) == stands
-    old_claim = decided(
+    for left in (
         "Alignment: Fail — image-1.png: Header line [align] not centred Fix: centre it.",
-    )
-    assert old_claim.startswith("Alignment: Fail — image-1.png: Header line [align]")
-    assert " — code: text-align start, not centred in its parent" in old_claim
-    plain = decided(
-        "Alignment: Fail — image-1.png: Header line [align] Fix: centre it."
-    )
-    assert " — code: text-align start, not centred in its parent" in plain
+        "Alignment: Fail — image-1.png: Header line [align] Fix: centre it.",
+    ):
+        assert decided(left) == left
     held = decided(
         "Alignment: Fail — image-1.png: Section title [align] not centred Fix: centre it.",
     )
@@ -104,11 +100,10 @@ def test_a_centred_claim_is_checked_in_its_own_direction(tmp_path: Path) -> None
         "is not centred",
         "but not centred",
     ):
-        sentence = decided(
-            f"Alignment: Fail — image-1.png: Header line [align] {note} Fix: centre it.",
+        sentence = (
+            f"Alignment: Fail — image-1.png: Header line [align] {note} Fix: centre it."
         )
-        assert " — code: text-align start, not centred in its parent" in sentence, note
-        assert "Pass" not in sentence, note
+        assert decided(sentence) == sentence, note
 
 
 GAPS = values(
@@ -246,7 +241,7 @@ def test_a_curly_apostrophe_or_off_centred_never_flips_a_claim(tmp_path: Path) -
     ):
         found = decided(f"{rule}: Fail — image-1.png: {item} Fix: change it.", measured)
         assert "Pass" not in found, item
-        assert (" — code:" in found) == (rule == "Alignment"), item
+        assert " — code:" not in found, item
 
 
 TAPS = values(

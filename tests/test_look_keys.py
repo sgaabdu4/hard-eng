@@ -32,21 +32,17 @@ def test_code_decides_text_alignment(tmp_path: Path) -> None:
             text_fact("Old line", 14),
         ]
     )
-    left = look_facts.verdict("align", "Intro line", measured)
-    assert left is not None
-    assert left[0] is False
-    assert left[1] == "text-align start, not centred in its parent"
+    assert look_facts.verdict("align", "Intro line", measured) is None
     middle = look_facts.verdict("align", "Section title", measured)
-    assert middle is not None
-    assert middle[0] is True
+    assert middle == (True, "text-align center, centred in its parent")
     assert look_facts.verdict("align", "Old line", measured) is None
     listed = look_facts.measured_text(measured)
     assert "- Intro line: 14 px, weight 400, align start" in listed
     assert "- Section title: 20 px, weight 400, align center (centred)" in listed
     assert (
-        "align: checked for all 2 text elements: 1 not centred in their parent"
-        in listed
-    )
+        "align: code checks only a claim about centring, for 2 text elements "
+        "(1 not centred in their parent)"
+    ) in listed
 
 
 def test_the_tap_fact_of_a_link_at_its_floor_says_so_and_code_decides_it(
@@ -322,11 +318,10 @@ def test_the_counter_and_the_centred_items_are_decided_by_code(tmp_path: Path) -
         "image-1.png: Section title [align] not centred. Fix: centre the intro."
     )
     decided = look_records.decide_line(centred_line, PROOF_FRAMES)
-    assert (
-        "Guides intro [align] — code: text-align start, not centred in its parent"
-        in decided
+    assert decided == (
+        "Alignment: Fail — image-1.png: Guides intro [align] sits on the left edge "
+        "Fix: centre the intro."
     )
-    assert "Section title" not in decided
 
 
 def test_the_old_shape_of_the_release_proof_items_is_refused_by_form(

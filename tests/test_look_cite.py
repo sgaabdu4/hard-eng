@@ -176,10 +176,10 @@ def test_an_item_tagged_with_a_measured_kind_needs_a_source_unless_code_decides_
         assert "cites no source" in judged(item, measured=chips)[0], note
     centred = "image-1.png: Header line [align] centred Fix: left-align it"
     assert "cites no source" in judged(centred, measured=chips)[0]
-    assert (
-        judged("image-1.png: Header line [align] Fix: centre it", measured=chips)[0]
-        == "findings"
-    )
+    uncited_align = judged(
+        "image-1.png: Header line [align] Fix: centre it", measured=chips
+    )[0]
+    assert "cites no source" in uncited_align
     assert (
         judged(
             'image-1.png: Chip A [radius] too rounded for "Primary button" Fix: change it',
