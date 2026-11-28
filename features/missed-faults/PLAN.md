@@ -1,0 +1,67 @@
+# Report five faults that the measure and ship let pass
+
+Status: Complete
+
+## Outcome + scope
+
+`browser measure` and `browser capture` report a `contrast` finding for text under the WCAG 1.4.3 floor (4.5, or 3 for large text) even when axe cannot decide, with one finding for each element. Text in a filled box that is not a short label counts as a line for the `extra-text` rule. A pale tonal button beside a filled one counts as a second filled button. `ship --stage ready` and `--stage merge` refuse when the review of the head found problems that no `Review declined:` line in the plans answers, and when the base branch is readable and does not require every shipping check; that refusal prints the `gh api` command that sets them. Non-goals: other measured rules, a change to what axe reports, and a decline syntax other than the existing `Review declined:` line.
+
+## Sources + coverage
+
+Sources: the maintainer's brief of 2026-11-28 with five faults, read in full. Each fault was proved red first in a real browser or with the real ship code before any fix.
+Reviewer: N/A — five small faults, each with a stated fix and a stated near miss.
+Deliverables: None
+
+- A contrast ratio under the floor gives a finding: In scope — Text under 4.5, or under 3 for large text, gives one `contrast` finding, also when axe cannot decide; a text that axe also flags gives one finding
+- Text in a filled box is measured: In scope — A filled box that is not a short label counts as a line; a status pill still does not
+- A pale tonal button is filled: In scope — A pale tonal button beside a filled one competes; an outline, plain, grey and barely tinted button does not
+- A review with open findings stops ship: In scope — Ship refuses until each finding is fixed or declined in the plan
+- A base branch without required checks stops ship: In scope — Ship refuses and prints the command
+
+## Repository context
+
+Owners: `.hooks/ui_measure.py` owns the page script and its `LIMITS`; `.hooks/browser.py` joins the page findings with axe in `measure_page`; `.hooks/challenge.py` owns the review record and `shipping_note`; `.hooks/review_bypass.py` owns `branch_rule_note`.
+Same cause: A rule that exists in the table of limits was not backed by a check that fails: the ratio was a fact with no finding, a chip test dropped every filled box, and a ship note that could not refuse. Each is now backed by one check at its owner, and the contrast limits sit in `LIMITS` beside the other limits.
+Single source: The contrast floors and large-text sizes live once in `LIMITS`. One `pathOf` in the page script names an element for the axe comparison.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the coordinator merges through ship; the user's standing rule is to merge each task PR once its checks pass.
+
+## Acceptance + steps
+
+- [x] Text under the contrast floor gives one finding, also when axe cannot decide → `tests/test_ui_missed_faults.py::test_text_under_the_contrast_floor_gives_one_finding`
+- [x] Text in a filled box that is not a short label counts as a line; a pill does not → `tests/test_ui_missed_faults.py::test_text_in_a_filled_box_counts_as_a_line_but_a_pill_does_not`
+- [x] A pale tonal button beside a filled one competes; a plain one does not → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not`
+- [x] Ship refuses a review with findings that nothing answers → `tests/test_ship_review_findings.py::test_ship_refuses_a_review_with_findings_that_nothing_answers`
+- [x] A declined finding answers only that finding → `tests/test_ship_review_findings.py::test_a_declined_finding_answers_only_that_finding`, `tests/test_ship_review_findings.py::test_ship_passes_when_every_finding_is_declined_in_the_plan`
+- [x] Ship refuses when the base branch does not require a shipping check, and prints the command → `tests/test_review_bypass.py::test_ship_ready_refuses_when_the_base_branch_does_not_require_a_shipping_check`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: Before any edit, the new tests ran on `origin/develop` code: the overlay contrast case, both filled-box line cases and both pale tonal button cases failed (the faults), and every near miss passed. A plain page with low contrast already gave a finding through axe, so the fault shows only where axe cannot decide, such as text under a transparent overlay. Text size and contrast in a filled box were already measured; only the line count skipped it. The review and base branch tests failed before their fixes (6 and 5 failed).
+Execution: One builder, test first, one commit for each fault.
+
+## Risks + recovery
+
+The contrast finding also appears for a text that axe cannot read, so a page with faint text under an overlay now fails; its fix is a darker colour. A filled box with a long or second line under a heading now counts toward `extra-text`; the fix is fewer lines or a body inside a heading section. A pale tonal button next to a filled one now competes; the fix is one filled button in a group. The old test helper `button('transparent')` drew white text on a white page and now fails the contrast rule, so it draws dark text. A review with open findings and a base branch without required checks now stop ship; the fix for the first is a fix commit or a `Review declined:` line, and for the second is the printed `gh api` command. A tonal fill is told from grey by one limit, `fill_step` 1.15 (the luminance ratio to its container), so a very faint tint is not a second fill. A finding in the reviewer text is a line that starts with a `file:line`; text with none needs any `Review declined:` line.
+Not checked: pages with a background image behind text (no ratio is measured); a base branch whose rules the ship user cannot read (still a note); the printed command on a real repository.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Passed
+Evidence: Red first for every fault (see Baseline). Focused after the last change: 22 passed in `tests/test_ui_missed_faults.py`; 657 passed across the browser and UI test files; 1015 passed across the challenge, shipping, ship, update and review tests; static gates (format, lint, complexity, annotations, types, dead code, semgrep) and hot-paths clean.
+Reviews: the independent review runs on the final head; its result is in the PR text.
+E2E: N/A — the proof is the real-browser tests and the real ship code with a fake GitHub, no app journey changes.
+Real service: N/A — no outside service is called.
+Retro: (1) Fault on the base branch, a ratio was measured and never failed → `tests/test_ui_missed_faults.py::test_text_under_the_contrast_floor_gives_one_finding`. (2) Fault on the base branch, a filled box skipped the line count → `tests/test_ui_missed_faults.py::test_text_in_a_filled_box_counts_as_a_line_but_a_pill_does_not`. (3) Fault on the base branch, a pale tonal button was not filled → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not`. (4) Fault on the base branch, ship passed a review with findings → `tests/test_ship_review_findings.py::test_ship_refuses_a_review_with_findings_that_nothing_answers`. (5) Fault on the base branch, ship only warned when no check was required → `tests/test_review_bypass.py::test_ship_ready_refuses_when_the_base_branch_does_not_require_a_shipping_check`. (6) A test helper drew white text on a white page → `tests/test_ui_quality.py::test_each_measured_limit_finds_one_fault`.
+
+Delivery target: Merge
+Delivery: Pending — CI, then the guarded merge into `develop` by the coordinator.

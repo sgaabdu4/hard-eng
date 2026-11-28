@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -684,3 +685,44 @@ def delivered_worktree(
         merged_sha=merged,
         delivery_target="Merge",
     )
+
+
+FAKE = """#!{python}
+import json, os, sys
+log = {{"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin_is_null": os.path.samestat(os.fstat(0), os.stat(os.devnull)), "markers": sorted(k for k in os.environ if k in {{"CLAUDECODE", "GEMINI_HOME"}} or k.startswith(("CODEX_", "ANTIGRAVITY_", "AGY_")))}}
+open({log!r}, "w").write(json.dumps(log))
+sys.stderr.write({error!r})
+print({output!r})
+sys.exit({code})
+"""
+
+
+def fake_cli(
+    directory: Path, name: str, output: str = "ok", code: int = 0, error: str = ""
+) -> Path:
+    directory.mkdir(exist_ok=True)
+    log = directory / f"{name}.json"
+    script = directory / name
+    script.write_text(
+        FAKE.format(
+            python=sys.executable, log=str(log), error=error, output=output, code=code
+        )
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return log
+
+
+@pytest.fixture
+def branch(repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    git(repository, "branch", "-M", "main")
+    (repository / "app.py").write_text("value = 1\n")
+    commit(repository, "base")
+    git(repository, "checkout", "-qb", "feature")
+    for name in ("codex", "agy", "claude"):
+        fake_cli(tmp_path / "bin", name, "", 1, f"{name} not faked by this test")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    return repository
