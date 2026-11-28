@@ -222,7 +222,13 @@ const hue = ([r, g, b], pale = false) => {
 };
 const CONTROLS = "button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=link]";
 const controls = [...document.querySelectorAll(CONTROLS)].filter(visible);
-const name = (el) => (el.innerText || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30);
+const bare = (n) => { const copy = n.cloneNode(true); copy.querySelectorAll("select").forEach((s) => s.remove()); return copy.textContent; };
+const selectName = (el) => {
+  const named = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map((id) => document.getElementById(id)).filter(Boolean);
+  return (named.map(bare).join(" ") || el.getAttribute("aria-label") || [...(el.labels || [])].map(bare).join(" ")).replace(/\\s+/g, " ").trim();
+};
+const shownText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
+const name = (el) => (shownText(el) || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30);
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^["']./.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
@@ -243,7 +249,7 @@ const inSentence = (el) => {
   }
   return false;
 };
-const factName = (el) => (el.innerText || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 30);
+const factName = (el) => (shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 30);
 const controlFacts = new Map();
 for (const el of controls) {
   const b = el.getBoundingClientRect();
@@ -269,6 +275,11 @@ const textOf = (el) => {
 const groups = new Map();
 const fields = [...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible).map((f) => f.getBoundingClientRect());
 const inField = (el) => { const b = el.getBoundingClientRect(); return fields.some((f) => b.left < f.right && f.left < b.right && b.top < f.bottom && f.top < b.bottom); };
+const seatOf = (button) => {
+  let seat = button.parentElement;
+  while (seat !== document.body && seat.children.length === 1 && textOf(seat) === textOf(button)) seat = seat.parentElement;
+  return seat;
+};
 for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribute("role") === "button") && !inField(c))) {
   const seat = seatOf(el);
   groups.set(seat, [...(groups.get(seat) || []), el]);
@@ -276,23 +287,18 @@ for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribut
 const colourOf = (el, s) => [ownText(el) ? s.color : "", s.backgroundColor, s.borderTopWidth !== "0px" ? s.borderTopColor : ""];
 const rgbKey = (c) => rgb(c).slice(0, 3).join(",");
 const pageInk = new Set([document.body, document.querySelector("main")].filter(Boolean).map((el) => rgbKey(getComputedStyle(el).color)));
-const seatOf = (button) => {
-  let seat = button.parentElement;
-  while (seat !== document.body && seat.children.length === 1 && textOf(seat) === textOf(button)) seat = seat.parentElement;
-  return seat;
-};
 const pageHeading = document.querySelector("h1");
 const pageLevel = (el) => ["BODY", "MAIN"].includes(el.tagName) || Boolean(pageHeading && el.contains(pageHeading));
 for (const [parent, members] of groups) {
   if (members.length > 1) {
     const stepped = (m) => {
+      const under = solid(m.parentElement);
       const c = getComputedStyle(m).backgroundColor;
       if (!under || hue(rgb(c), true) === null) return false;
       const [r, g, b, a] = rgb(c);
       const o = parseFloat(getComputedStyle(m).opacity);
       const painted = [r, g, b].map((v, i) => o * (v * a + under[i] * (1 - a)) + (1 - o) * under[i]);
       return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
-      const under = solid(m.parentElement);
     };
     const filled = members.filter((m) => { if (m.disabled || m.getAttribute("aria-disabled") === "true") return false; const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== getComputedStyle(m.parentElement).backgroundColor && (hue(rgb(c)) !== null || stepped(m)); });
     if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
