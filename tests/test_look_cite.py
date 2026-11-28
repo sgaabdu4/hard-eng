@@ -158,17 +158,24 @@ def test_an_item_tagged_with_a_measured_kind_needs_a_source_unless_code_decides_
 ):
     chips = values(
         radii=[{"at": "Chip A", "px": 6, "corners": [6, 6, 6, 6], "clamped": False}],
-        texts=[text_fact("Header line", 14, align="start", centred=False)],
+        texts=[
+            text_fact("Header line", 14, align="start", centred=False),
+            text_fact("Total due", 14, weight=700),
+        ],
     )
     uncited = judged(
         "image-1.png: Chip A [radius] too rounded Fix: change it", measured=chips
     )
     assert uncited[0].startswith("not done: ")
     assert "cites no source" in uncited[0]
-    claimed = judged(
-        "image-1.png: Chip A [radius] square corners Fix: round it", measured=chips
-    )
-    assert claimed[0] == "findings"
+    for element, kind, note in (
+        ("Chip A", "radius", "square corners"),
+        ("Total due", "weight", "bolder than Header line"),
+    ):
+        item = f"image-1.png: {element} [{kind}] {note} Fix: change it"
+        assert "cites no source" in judged(item, measured=chips)[0], note
+    centred = "image-1.png: Header line [align] centred Fix: left-align it"
+    assert "cites no source" in judged(centred, measured=chips)[0]
     assert (
         judged("image-1.png: Header line [align] Fix: centre it", measured=chips)[0]
         == "findings"
