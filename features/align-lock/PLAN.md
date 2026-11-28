@@ -69,6 +69,8 @@ Execution: One builder, test first. The code and the tests go in one commit, and
 ## Risks + recovery
 
 A reviewer who writes a no-claim `[align]` item on a left text now needs a DESIGN.md quote for a Design system Fail, as for any other judgement item; before, code stamped it with no quote. A true `not centred` claim now reaches the reviewer's Fail line unchanged, so a wrong one is no longer caught by code, which the maintainer accepted: whether a text must be centred is a reading of DESIGN.md. A stored record with `[align] — code:` keeps its text until a new run; the new run drops that part, and a dispute of it is allowed. A stamped size, tap or far Fail is unchanged. Undo is a revert of the change; no stored record changes form.
+Review declined: .hooks/look_answer.py:210 a Design system `[align]` item with no quote is refused before code can disprove it on a centred text :: the brief fixes this order, so an align Fail needs its DESIGN.md quote like a radius or gap claim; the refusal names the quote to add or the item to drop, and nothing is locked.
+Review declined: .hooks/look_records.py:439 an old align Fail whose line opens with a separate sentence keeps that sentence as a recheck :: the sentence is the reviewer's own text, not a code stamp, and the next reviewer judges it from the image; it cannot lock a dispute or add a code Fail.
 Not checked: a real reviewer run on a real project; a real dispute reviewer run on an old record.
 
 ## ux_reference
