@@ -624,7 +624,7 @@ for (const parent of document.body.querySelectorAll("*")) {
 }
 const lines = [];
 for (const host of texts) {
-  if (host.closest(CONTROLS)) continue;
+  if (host.closest(CONTROLS) && !host.closest("a[href],[role=link]")) continue;
   for (const n of host.childNodes) {
     if (n.nodeType !== 3 || !n.nodeValue.trim()) continue;
     const range = document.createRange();
@@ -635,7 +635,7 @@ for (const host of texts) {
 }
 const reach = [];
 const seenReach = new Set();
-const blockOf = (el) => { let b = el; while (b && getComputedStyle(b).display === "inline") b = b.parentElement; return b; };
+const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;

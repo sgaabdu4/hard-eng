@@ -29,8 +29,11 @@ Authority: Autonomous. The coordinator merges through ship. Hard Eng design call
 - [x] A quote that the design text lacks, a short quote, and words with no double quotes are no source → `tests/test_look_cite.py::test_a_quote_the_design_text_lacks_is_no_source`.
 - [x] A verified quote may hold a size or a claim word beside a key; the same words outside a quote are still refused → `tests/test_look_cite.py::test_a_verified_quote_may_hold_a_size_and_a_claim_word_beside_a_key`.
 - [x] Only a Design system item of a judgement kind needs a source → `tests/test_look_cite.py::test_only_a_design_system_item_of_a_judgement_kind_needs_a_source`.
+- [x] A quote is removed on the Design system line only, so a quoted phrase never hides a claim about a keyed element on another rule → `tests/test_look_cite.py::test_a_quote_on_another_rule_never_hides_a_claim_about_a_keyed_element`.
+- [x] An item with a measured tag needs a source unless code decides its note (`[radius] too rounded` needs one, `[radius] square corners` and `[align]` do not) → `tests/test_look_cite.py::test_an_item_tagged_with_a_measured_kind_needs_a_source_unless_code_decides_it`.
+- [x] The file heading that `look` adds to the design text is no source → `tests/test_look_cite.py::test_the_file_heading_that_look_adds_is_no_cite`.
 - [x] An old record with an uncited Design system Fail still reads → `tests/test_look_cite.py::test_an_old_record_with_an_uncited_design_fail_still_reads`.
-- [x] The page measure records the gap and the row of a control and its text, in a 340 px strip, a 1200 px flex row, a table row and a sentence; a first control has none → `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`.
+- [x] The page measure records the gap and the row of a control and its text, in a 340 px strip, a 1200 px flex row, a table row whose text is a link, a grid row in a `display: contents` wrapper and a sentence; a first control has none → `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`.
 - [x] Far means a row over 768 px and a gap over half of it, at the edge too → `tests/test_look_reach.py::test_a_control_is_far_from_its_text_only_in_a_wide_row_and_past_half_of_it`.
 - [x] The wide-row limit is the middle capture width, and `ux.md` states both numbers → `tests/test_look_reach.py::test_the_wide_row_limit_is_the_middle_capture_width` and `tests/test_ui_text_rows.py::test_ux_text_states_the_measured_limits`.
 - [x] A far claim is disproved in a narrow strip and stands in a wide row → `tests/test_look_reach.py::test_a_far_claim_is_disproved_in_a_narrow_strip_and_stands_in_a_wide_row`.
@@ -41,7 +44,7 @@ Authority: Autonomous. The coordinator merges through ship. Hard Eng design call
 ## Baseline + execution
 
 Result: Passed
-Evidence: 2026-11-28, develop 7d3c8830 (PR 753 merged) carries these look tests green. Before each fix its new test failed: the sample item stood with no quote; the quote holding `8px` was refused by the number rule; `reach_facts` and the `reach` record did not exist.
+Evidence: 2026-11-28, the branch rebased on develop 7d3c8830 (PR 753 merged); `tests/test_ui_corner_facts.py` passed there before any edit. Before each fix its new test failed: the sample item stood with no quote; the quote holding `8px` was refused by the number rule; `reach_facts` and the `reach` record did not exist; after review, three cite tests failed on the old code (checked by reversing the patch) and the browser test raised a `KeyError` for a row whose text is a link.
 Execution: One builder, this session.
 
 ## Risks + recovery
