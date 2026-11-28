@@ -1,6 +1,6 @@
 # Let code disprove an align claim and never fail a text for its alignment
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -79,8 +79,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red first for the new cases (see Baseline). After the last change: 427 tests in the look, record store and UI audit files passed, with six older expectations of the old align Fail updated; static gates (format, lint, complexity, annotations, types, dead code, semgrep) and the change rules were clean.
 E2E: N/A — the proof is the real look code with a fake reviewer and fake measured records, no app journey changes.
 Real service: N/A — no outside service is called.
 Retro: Escaped bug, found on the base branch: code locked a true fact as a Fail. Named gate: the look tests. Red case: `tests/test_look_align_lock.py::test_the_next_look_run_does_not_carry_a_stored_align_code_fail` and `tests/test_look_align_lock.py::test_a_no_claim_align_design_fail_needs_a_quote_and_then_stands`.
