@@ -209,12 +209,23 @@ def _dirty_ui_mtime_ns(
 
 
 def _local_browser_proof(
-    evidence: Path, head: str, routes: list[str], dirty_tree: bool, min_mtime_ns: int
+    root: Path,
+    evidence: Path,
+    head: str,
+    routes: list[str],
+    dirty_tree: bool,
+    min_mtime_ns: int,
 ) -> tuple[set[str], str | None]:
+    from capture_fresh import capture_current
+
     items = browser_record_files(evidence)
     by_image = {str(rec["image"]): (path, rec) for path, rec in items}
     stems = list(
-        dict.fromkeys(_stem(rec) for _, rec in items if rec.get("commit") == head)
+        dict.fromkeys(
+            _stem(rec)
+            for _, rec in items
+            if capture_current(root, rec, head, allow_dirty=True)
+        )
     )
     if not stems:
         return (
@@ -229,6 +240,7 @@ def _local_browser_proof(
     first_problem: str | None = None
     for stem in stems:
         problem, hashes = capture_set_problem(
+            root,
             by_image,
             stem,
             head,
@@ -244,6 +256,7 @@ def _local_browser_proof(
 
 
 def _opened_sets_problem(
+    root: Path,
     evidence: Path,
     head: str,
     routes: list[str],
@@ -252,12 +265,13 @@ def _opened_sets_problem(
     opened: set[str],
 ) -> str | None:
     return measured_digest_problem(
-        evidence,
+        root,
         head,
         sorted(opened),
         routes,
         allow_dirty=dirty_tree,
         min_mtime_ns=min_mtime_ns,
+        evidence=evidence,
     )
 
 
@@ -445,13 +459,14 @@ def _unchanged_plans_problem(
     base_sha = merge_base(root, base_branch, head=head)
     for ref, routes in items:
         if problem := unchanged_problem(
-            evidence,
+            root,
             ref,
             head,
             base_sha,
             routes=routes,
             allow_dirty_after=dirty_ui,
             min_mtime_ns=min_mtime_ns,
+            evidence=evidence,
         ):
             return problem
     return None
@@ -500,7 +515,7 @@ def local_ui_proof_problem(
     if not native:
         for group in groups or [[]]:
             hashes, problem = _local_browser_proof(
-                evidence, head, group, dirty_ui, min_mtime_ns
+                root, evidence, head, group, dirty_ui, min_mtime_ns
             )
             if problem:
                 return problem
@@ -515,7 +530,7 @@ def local_ui_proof_problem(
         native,
         min_mtime_ns,
         lambda opened: _opened_sets_problem(
-            evidence, head, listed, dirty_ui, min_mtime_ns, opened
+            root, evidence, head, listed, dirty_ui, min_mtime_ns, opened
         ),
     )
 

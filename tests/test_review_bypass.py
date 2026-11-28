@@ -1,5 +1,7 @@
 """Admin review bypass refuses any merge requirement besides the review."""
 
+import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -417,7 +419,6 @@ def test_the_review_text_stays_when_each_head_check_passed(
     )
 
 
-_RULES_URL = "https://github.com/acme/widget/settings/rules"
 _NO_RULE: JsonValue = {"branchProtectionRule": None, "rules": EMPTY}
 _UNREADABLE = (
     "Not checked: whether main requires build (the base branch rules are "
@@ -445,18 +446,52 @@ def _rule_note(
     return shipment.rule_note, fake
 
 
+def _rule_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: JsonValue
+) -> str:
+    fixture, fake = _ready_fixture(tmp_path, monkeypatch)
+    fake.rules = answer
+    with pytest.raises(shipping.ShippingError) as refused:
+        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+    return str(refused.value)
+
+
+def _ruleset_of(refusal: str) -> JsonValue:
+    command = refusal.partition("then runs this stage again: ")[2]
+    first = command.split(" | ")[0]
+    return json.loads(shlex.split(first)[2])
+
+
 @pytest.mark.parametrize(
     "base",
     [_NO_RULE, protection(requiredStatusCheckContexts=[]), required_rule("lint")],
 )
-def test_ship_ready_warns_when_the_base_branch_does_not_require_a_shipping_check(
+def test_ship_ready_refuses_when_the_base_branch_does_not_require_a_shipping_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: JsonValue
 ) -> None:
-    note, _ = _rule_note(tmp_path, monkeypatch, rules_answer(base))
-    assert note == (
-        "Warning: main does not require build, so a PR can merge while that check "
-        f"is missing or failed. A repository admin adds it at {_RULES_URL} "
-        "(branch ruleset for main, Require status checks to pass, add build)."
+    refusal = _rule_refusal(tmp_path, monkeypatch, rules_answer(base))
+    assert refusal.startswith(
+        "main does not require build, so a PR can merge while that check is "
+        "missing or failed. This refusal is intended and has no waiver; fix the "
+        "project's rules for main, never skip it. A repository admin runs this command"
+    )
+    assert _ruleset_of(refusal) == {
+        "name": "Require checks on main",
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+        "rules": [
+            {
+                "type": "required_status_checks",
+                "parameters": {
+                    "strict_required_status_checks_policy": False,
+                    "required_status_checks": [{"context": "build"}],
+                },
+            }
+        ],
+    }
+    assert refusal.endswith(
+        " | gh api --method POST repos/acme/widget/rulesets --input -"
     )
 
 
@@ -523,26 +558,24 @@ def test_ship_ready_adds_exactly_one_branch_rule_query(
     assert sum("viewerCanAdminister" in query for query in queries) == 1
 
 
-def _refused_run(
+def _queued_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: JsonValue
-) -> tuple[str, FakeGitHub]:
+) -> tuple[pytest.ExceptionInfo[shipping.ShippingError], FakeGitHub]:
     fixture = _fixture(tmp_path)
     queued = _check(fixture.head, status="queued", conclusion=None, completed_at=None)
     fake = FakeGitHub(_pull(fixture), [queued])
     fake.rules = rules_answer(base)
     _patch_gh(monkeypatch, fake)
-    with pytest.raises(shipping.PendingCheck) as refused:
+    with pytest.raises(shipping.ShippingError) as refused:
         shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
-    return str(refused.value), fake
+    return refused, fake
 
 
-def test_a_refused_ready_run_shows_the_branch_rule_warning(
+def test_a_ready_run_with_a_failed_check_and_no_required_check_gets_the_rule_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    message, fake = _refused_run(tmp_path, monkeypatch, _NO_RULE)
-    refusal, _, warning = message.partition("\n")
-    assert refusal == "required check has not completed: build"
-    assert warning.startswith("Warning: main does not require build, so")
+    refused, fake = _queued_run(tmp_path, monkeypatch, _NO_RULE)
+    assert str(refused.value).startswith("main does not require build")
     queries = [call[-1] for call in fake.calls if call[1] == "graphql"]
     assert sum("viewerCanAdminister" in query for query in queries) == 1
 
@@ -550,23 +583,17 @@ def test_a_refused_ready_run_shows_the_branch_rule_warning(
 def test_a_refused_ready_run_shows_only_the_refusal_when_the_base_requires_the_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    message, _ = _refused_run(tmp_path, monkeypatch, required_rule("build"))
-    assert message == "required check has not completed: build"
-
-
-_ASK = (
-    "Warning: main does not require build, so a PR can merge while that check is "
-    f"missing or failed. Ask a repository admin to add it at {_RULES_URL} "
-    "(branch ruleset for main, Require status checks to pass, add build)."
-)
+    refused, _ = _queued_run(tmp_path, monkeypatch, required_rule("build"))
+    assert isinstance(refused.value, shipping.PendingCheck)
+    assert str(refused.value) == "required check has not completed: build"
 
 
 @pytest.mark.parametrize(
     ("base", "expected"),
     [
         (update_rule("build"), None),
-        (update_rule("lint"), _ASK),
-        (update_rule(), _ASK),
+        (update_rule("lint"), "Ask a repository admin to run this command"),
+        (update_rule(), "Ask a repository admin to run this command"),
         (_NO_RULE, _UNREADABLE),
         (update_rule(rules={"totalCount": 2, "nodes": []}), _UNREADABLE),
         (None, _UNREADABLE),
@@ -578,8 +605,12 @@ def test_ship_ready_decides_for_a_non_admin_from_the_rules_it_can_read(
     base: JsonValue,
     expected: str | None,
 ) -> None:
-    note, _ = _rule_note(tmp_path, monkeypatch, rules_answer(base, admin=False))
-    assert note == expected
+    answer = rules_answer(base, admin=False)
+    if expected is None or expected == _UNREADABLE:
+        note, _ = _rule_note(tmp_path, monkeypatch, answer)
+        assert note == expected
+    else:
+        assert expected in _rule_refusal(tmp_path, monkeypatch, answer)
 
 
 @pytest.mark.parametrize(
@@ -609,3 +640,21 @@ def test_ship_ready_does_not_warn_when_a_required_workflow_rule_may_enforce_the_
 ) -> None:
     note, _ = _rule_note(tmp_path, monkeypatch, rules_answer(base))
     assert note == expected
+
+
+def test_the_refusal_names_the_base_branch_of_the_pull_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, fake = _ready_fixture(tmp_path, monkeypatch)
+    fake.rules = rules_answer(_NO_RULE)
+    policy = shipping.load_policy(fixture.root, required=True)
+    assert policy is not None
+    with pytest.raises(shipping.ShippingError) as refused:
+        review_bypass.branch_rule_note(
+            fixture.root, policy, ("acme", "widget", 1), "release"
+        )
+    text = str(refused.value)
+    assert text.startswith("release does not require build")
+    assert json.loads(shlex.split(text.split("again: ")[1].split(" | ")[0])[2])[
+        "conditions"
+    ]["ref_name"]["include"] == ["refs/heads/release"]

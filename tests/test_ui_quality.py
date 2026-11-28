@@ -38,9 +38,10 @@ def pair(first: str, second: str, labels: tuple[str, str] = ("Save", "Next")) ->
 
 
 def button(fill: str, label: str = "Go") -> str:
+    ink = "#111" if fill == "transparent" else "#fff"
     return (
         "<button style='min-height:44px;min-width:44px;font-size:16px;"
-        f"color:#fff;background:{fill};border:0'>{label}</button>"
+        f"color:{ink};background:{fill};border:0'>{label}</button>"
     )
 
 
@@ -569,7 +570,12 @@ def write_pair(
 def unchanged_ship(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, note: bool = True
 ) -> tuple[Fixture, str]:
-    fixture, fake = ship_setup(tmp_path, monkeypatch, ux=UNCHANGED_UX)
+    fixture, fake = ship_setup(
+        tmp_path,
+        monkeypatch,
+        ux=UNCHANGED_UX,
+        committed={"src/App.tsx": "export const App = () => <p>Hello</p>;\n"},
+    )
     base = _native(fixture.root, "rev-parse", "origin/main")
     if note:
         fake.pulls[0]["body"] = f"{UNCHANGED_NOTE}\n{_UNDO}"

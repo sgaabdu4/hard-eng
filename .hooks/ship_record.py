@@ -154,11 +154,13 @@ def record_ship(root: Path, number: int, head: str, method: str) -> None:
     )
 
 
-def ship_method(
-    root: Path, repository: str, pull: Pull, base: str, stage: str, number: int
-) -> str:
-    """The merge method for this pull request; the `ready` stage also records it for the merge hook."""
-    method = merge_method(root, repository, pull, base)
-    if stage == "ready":
-        record_ship(root, number, pull.head_sha, method)
-    return method
+def forget_ship(root: Path, number: int) -> None:
+    """Remove the record of an earlier `ship ready` before the review check can refuse this head."""
+    path = subprocess.run(
+        ["git", "rev-parse", "--git-path", "hard-eng/ship"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    (root / path / f"{number}.json").unlink(missing_ok=True)

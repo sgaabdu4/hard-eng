@@ -1,0 +1,209 @@
+"""Faults of the measure that real pages hit: low contrast, text in a filled box and a pale tonal button."""
+
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from ui_capture import WIDTHS, capture
+
+BUTTON = "min-height:44px;min-width:44px;font-size:16px;border:0"
+OVERLAY = "<div style='position:absolute;inset:0;pointer-events:none'></div>"
+
+
+def count_at_each_width(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, rule: str
+) -> list[int]:
+    (tmp_path / "pages/page.html").write_text(
+        "<!doctype html><html lang=en><title>Page</title>"
+        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{body}</body>"
+    )
+    found = capture(browser, tmp_path, site, "page")
+    return [found[width][rule] for width in WIDTHS]
+
+
+def overlaid(text: str) -> str:
+    return f"<div style='position:relative'>{text}{OVERLAY}</div>"
+
+
+CONTRAST = {
+    "small-red": (
+        "<p style='font-size:14px;color:#ef4444;margin:0'>Overdue rent</p>",
+        1,
+    ),
+    "button-text": (
+        f"<button style='{BUTTON};color:#ef4444;background:#fff'>Remove unit</button>",
+        1,
+    ),
+    "large-at-24": ("<p style='font-size:24px;color:#ef4444;margin:0'>Overdue</p>", 0),
+    "large-bold-at-18.66": (
+        "<p style='font-size:18.66px;font-weight:700;color:#ef4444;margin:0'>Overdue</p>",
+        0,
+    ),
+    "bold-just-under-large": (
+        "<p style='font-size:18.5px;font-weight:700;color:#ef4444;margin:0'>Overdue</p>",
+        1,
+    ),
+    "regular-at-18.66": (
+        "<p style='font-size:18.66px;font-weight:400;color:#ef4444;margin:0'>Overdue</p>",
+        1,
+    ),
+    "enough": ("<p style='font-size:14px;color:#6b6b6b;margin:0'>Paid in full</p>", 0),
+    "overlaid-small-red": (
+        overlaid("<p style='font-size:14px;color:#ef4444;margin:0'>Overdue rent</p>"),
+        1,
+    ),
+    "overlaid-large": (
+        overlaid("<p style='font-size:24px;color:#ef4444;margin:0'>Overdue</p>"),
+        0,
+    ),
+    "overlaid-enough": (
+        overlaid("<p style='font-size:14px;color:#6b6b6b;margin:0'>Paid in full</p>"),
+        0,
+    ),
+    "dark-backdrop-sibling": (
+        (
+            "<div style='position:relative;height:60px'>"
+            "<div style='position:absolute;inset:0;background:#000'></div>"
+            "<p style='position:relative;margin:0;font-size:14px;color:#fff'>Overdue rent</p></div>"
+        ),
+        0,
+    ),
+    "dark-backdrop-without-pointer-events": (
+        (
+            "<div style='position:relative;height:60px'>"
+            "<div style='position:absolute;inset:0;background:#000;pointer-events:none'></div>"
+            "<p style='position:relative;margin:0;font-size:14px;color:#fff'>Overdue rent</p></div>"
+        ),
+        0,
+    ),
+    "aria-hidden-dark-backdrop": (
+        (
+            "<div style='position:relative;height:60px'>"
+            "<div aria-hidden='true' style='position:absolute;inset:0;background:#000'></div>"
+            "<p style='position:relative;margin:0;font-size:14px;color:#fff'>Overdue rent</p></div>"
+        ),
+        0,
+    ),
+    "disabled-button": (
+        f"<button disabled style='{BUTTON};color:#ef4444;background:#fff'>Remove unit</button>",
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "count"), CONTRAST.values(), ids=CONTRAST)
+def test_text_under_the_contrast_floor_gives_one_finding(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
+) -> None:
+    assert count_at_each_width(tmp_path, site, browser, body, "contrast") == [
+        count
+    ] * len(WIDTHS)
+
+
+NOTICE = "background:#fef3c7;color:#111;padding:12px;font-size:14px;margin:0"
+META = "font-size:14px;color:#55565c;margin:0"
+PILL = "display:inline-block;background:#e6f4ea;color:#0b5d1e;border-radius:12px;padding:2px 10px;font-size:14px"
+BORDERED_PILL = "display:inline-block;border:1px solid #767676;border-radius:12px;padding:2px 10px;font-size:14px;color:#55565c"
+HEADING = "<h1 style='font-size:24px'>Rentals</h1>"
+NOTICES = {
+    "long-line": (
+        f"<main>{HEADING}<div style='{NOTICE}'>{' '.join(['word'] * 24)}</div></main>",
+        1,
+    ),
+    "two-short-lines": (
+        (
+            f"<main>{HEADING}"
+            f"<div style='{NOTICE}'>Rent is due on the first day of each month</div>"
+            f"<div style='{NOTICE}'>Late fees start on the fifth day of the month</div></main>"
+        ),
+        1,
+    ),
+    "status-pill": (
+        f"<main>{HEADING}<p style='{META}'>Lease signed last spring</p><span style='{PILL}'>Paid</span></main>",
+        0,
+    ),
+    "pill-with-an-inner-span": (
+        f"<main>{HEADING}<p style='{META}'>Lease signed last spring</p><span style='{PILL}'><span>Paid</span></span></main>",
+        0,
+    ),
+    "bordered-pill": (
+        f"<main>{HEADING}<p style='{META}'>Lease signed last spring</p><span style='{BORDERED_PILL}'>Step two</span></main>",
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "count"), NOTICES.values(), ids=NOTICES)
+def test_text_in_a_filled_box_counts_as_a_line_but_a_pill_does_not(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
+) -> None:
+    assert count_at_each_width(tmp_path, site, browser, body, "extra-text") == [
+        count
+    ] * len(WIDTHS)
+
+
+def pair(second: str) -> str:
+    return (
+        f"<div><button style='{BUTTON};color:#fff;background:#2563eb'>Save</button>"
+        f"<button style='{BUTTON};{second}'>Preview</button></div>"
+    )
+
+
+TONAL = {
+    "pale-blue": (pair("color:#1e3a8a;background:#dbeafe"), 1),
+    "pale-indigo": (pair("color:#312e81;background:#e0e7ff"), 1),
+    "outline": (
+        pair("color:#1e3a8a;background:transparent;border:1px solid #1e3a8a"),
+        0,
+    ),
+    "plain": (pair("color:#1e3a8a;background:transparent"), 0),
+    "grey": (pair("color:#111;background:#f3f4f6"), 0),
+    "faint-alpha-fill": (pair("color:#1e3a8a;background:rgb(219 234 254 / 20%)"), 0),
+    "over-a-gradient": (
+        f"<div style='background-image:linear-gradient(#fff,#f3f4f6)'>{pair('color:#111;background:#fff')}</div>",
+        0,
+    ),
+    "in-a-card-over-a-gradient": (
+        (
+            "<div style='background-image:linear-gradient(#fff,#f3f4f6)'>"
+            f"<div style='background:#fff'>{pair('color:#1e3a8a;background:#dbeafe')}</div></div>"
+        ),
+        1,
+    ),
+    "dimmed-card-over-a-gradient": (
+        (
+            "<div style='background-image:linear-gradient(#fff,#f3f4f6)'>"
+            f"<div style='background:#fff;opacity:.5'>{pair('color:#1e3a8a;background:#dbeafe')}</div></div>"
+        ),
+        0,
+    ),
+    "card-inside-a-dimmed-wrapper": (
+        (
+            "<div style='background-image:linear-gradient(#fff,#f3f4f6)'>"
+            "<div style='opacity:.5'>"
+            f"<div style='background:#fff'>{pair('color:#1e3a8a;background:#dbeafe')}</div></div></div>"
+        ),
+        0,
+    ),
+    "card-in-a-slightly-dimmed-wrapper": (
+        (
+            "<div style='background:#fff'><div style='opacity:.9'>"
+            f"<div style='background:#fff'>{pair('color:#1e3a8a;background:#dbeafe')}</div></div></div>"
+        ),
+        1,
+    ),
+    "pale-fill-with-its-own-opacity": (
+        pair("color:#1e3a8a;background:#dbeafe;opacity:.5"),
+        0,
+    ),
+    "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
+}
+
+
+@pytest.mark.parametrize(("body", "count"), TONAL.values(), ids=TONAL)
+def test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
+) -> None:
+    assert count_at_each_width(tmp_path, site, browser, body, "competing-buttons") == [
+        count
+    ] * len(WIDTHS)

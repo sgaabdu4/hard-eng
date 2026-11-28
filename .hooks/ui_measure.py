@@ -18,6 +18,12 @@ LIMITS = {
     "accent_colours": 2,
     "secondary_words": 20,
     "frame_ratio": 1.1,
+    "text_contrast": 4.5,
+    "large_contrast": 3,
+    "large_px": 24,
+    "large_bold_px": 18.66,
+    "pill_words": 4,
+    "fill_step": 1.15,
     "cls": 0.1,
     "fetch_waves": 3,
     "request_hold_ms": 150,
@@ -190,11 +196,27 @@ const decorated = DECORATED_JSFN;
 const visible = (el) => !decorated(el) && shown(el);
 COLOUR_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
-const hue = ([r, g, b]) => {
+const solid = (el) => {
+  const chain = [];
+  for (let n = el; n; n = n.parentElement) chain.unshift(n);
+  const paint = (i, back) => {
+    const s = getComputedStyle(chain[i]);
+    const o = parseFloat(s.opacity);
+    const c = rgb(s.backgroundColor);
+    const own = s.backgroundImage !== "none"
+      ? { c: back.c, known: false }
+      : { c: back.c.map((v, k) => c[k] * c[3] + v * (1 - c[3])), known: c[3] >= 1 || back.known };
+    const inner = i === chain.length - 1 ? own : paint(i + 1, own);
+    return { c: inner.c.map((v, k) => o * v + (1 - o) * back.c[k]), known: inner.known && (o >= 1 || back.known) };
+  };
+  const result = paint(0, { c: [255, 255, 255], known: true });
+  return result.known ? result.c : null;
+};
+const hue = ([r, g, b], pale = false) => {
   r /= 255; g /= 255; b /= 255;
   const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   const l = (max + min) / 2, s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  if (s < 0.25 || l < 0.12 || l > 0.92) return null;
+  if (s < 0.25 || l < 0.12 || (!pale && l > 0.92)) return null;
   const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return Math.round(((h * 60) + 360) % 360 / 30);
 };
@@ -258,7 +280,16 @@ const pageLevel = (el) => ["BODY", "MAIN"].includes(el.tagName) || Boolean(pageH
 for (const [parent, members] of groups) {
   if (members.length > 1) {
     const behind = getComputedStyle(parent).backgroundColor;
-    const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && hue(rgb(c)) !== null; });
+    const under = solid(parent);
+    const stepped = (m) => {
+      const c = getComputedStyle(m).backgroundColor;
+      if (!under || hue(rgb(c), true) === null) return false;
+      const [r, g, b, a] = rgb(c);
+      const o = parseFloat(getComputedStyle(m).opacity);
+      const painted = [r, g, b].map((v, i) => o * (v * a + under[i] * (1 - a)) + (1 - o) * under[i]);
+      return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
+    };
+    const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && (hue(rgb(c)) !== null || stepped(m)); });
     if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
     const seenLabels = new Map();
     for (const m of members) {
@@ -337,15 +368,29 @@ for (const input of searches) {
 }
 const bodyPx = parseFloat(getComputedStyle(document.body).fontSize);
 const SKIP = "a,button,label,legend,th,td,dt,summary,input,select,textarea,option,time,data,output,meter,nav,pre,code,[role=alert],[aria-live],h1,h2,h3,h4,h5,h6";
+const labelLines = (el) => {
+  const boxes = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!n.nodeValue.trim() || !visible(n.parentElement)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    for (const b of range.getClientRects()) if (b.width > 1 && b.height > 1) boxes.push({ mid: (b.top + b.bottom) / 2, h: b.height });
+  }
+  boxes.sort((a, b) => a.mid - b.mid);
+  return boxes.filter((b, i) => i === 0 || b.mid - boxes[i - 1].mid > Math.min(b.h, boxes[i - 1].h) / 2).length;
+};
 const chip = (el) => {
   const s = getComputedStyle(el);
   const filled = opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor;
   return filled || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none");
 };
+const pill = (el) => chip(el) && labelLines(el) <= 1 && textOf(el).split(/\\s+/).filter(Boolean).length <= LIMITS.pill_words;
+const inPill = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) if (pill(n)) return true; return false; };
 const lineOf = (el) => {
   const text = textOf(el);
   const words = text.split(/\\s+/).filter(Boolean);
-  if (!text || !/\\p{L}/u.test(text) || el.closest(SKIP + ",li,footer,[role=contentinfo]") || chip(el) || /error|invalid|alert/i.test(el.className + " " + el.id)) return null;
+  if (!text || !/\\p{L}/u.test(text) || el.closest(SKIP + ",li,footer,[role=contentinfo]") || inPill(el) || /error|invalid|alert/i.test(el.className + " " + el.id)) return null;
   const valueLike = (t) => t.split(/\\s+/).filter(Boolean).length <= 3 && /[0-9]/.test(t);
   if (valueLike(text) || [...el.parentElement.children].some((c) => c !== el && !c.matches(HEADINGS) && ownText(c) && valueLike(textOf(c)))) return null;
   const s = getComputedStyle(el);
@@ -397,18 +442,6 @@ const measureCtx = document.createElement("canvas").getContext("2d");
 const stackedBlocks = (el) => {
   const rows = [...el.querySelectorAll("*")].filter((c) => ownText(c) && visible(c) && !getComputedStyle(c).display.startsWith("inline")).map((c) => c.getBoundingClientRect());
   return rows.some((a, i) => rows.slice(i + 1).some((b) => a.bottom <= b.top + 1 || b.bottom <= a.top + 1));
-};
-const labelLines = (el) => {
-  const boxes = [];
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (!n.nodeValue.trim() || !visible(n.parentElement)) continue;
-    const range = document.createRange();
-    range.selectNodeContents(n);
-    for (const b of range.getClientRects()) if (b.width > 1 && b.height > 1) boxes.push({ mid: (b.top + b.bottom) / 2, h: b.height });
-  }
-  boxes.sort((a, b) => a.mid - b.mid);
-  return boxes.filter((b, i) => i === 0 || b.mid - boxes[i - 1].mid > Math.min(b.h, boxes[i - 1].h) / 2).length;
 };
 for (const el of controls) {
   const s = getComputedStyle(el);
@@ -530,18 +563,6 @@ if (cls > LIMITS.cls) {
   found.push({ rule: "layout-shift", at: "page", cls: +cls.toFixed(3) });
 }
 const hex = (c) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
-const solid = (el) => {
-  let bg = [255, 255, 255];
-  const chain = [];
-  for (let n = el; n; n = n.parentElement) chain.unshift(n);
-  for (const n of chain) {
-    const s = getComputedStyle(n);
-    if (s.backgroundImage !== "none") return null;
-    const c = rgb(s.backgroundColor);
-    bg = bg.map((v, i) => c[i] * c[3] + v * (1 - c[3]));
-  }
-  return bg;
-};
 const raw8 = (c) => c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("") + Math.round(c[3] * 255).toString(16).padStart(2, "0");
 const fillOf = (el) => {
   for (let n = el; n; n = n.parentElement) {
@@ -568,6 +589,24 @@ const centredIn = (el, s) => {
   if (s.textAlign !== "center" && !lines.every((r) => Math.abs((r.left + r.right) / 2 - middle) <= 2)) return false;
   return Math.abs((t.left + t.right) / 2 - middle) <= 2 && (s.textAlign === "center" || t.width < right - left - 4);
 };
+const backed = (el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const b = range.getBoundingClientRect();
+  const x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+  return [...document.body.querySelectorAll("*")].some((o) => {
+    if (o === el || o.contains(el) || el.contains(o) || !shown(o)) return false;
+    const r = o.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
+    const s = getComputedStyle(o);
+    return /^(IMG|VIDEO|CANVAS|SVG|PICTURE)$/i.test(o.tagName) || opaque(s.backgroundColor) || s.backgroundImage !== "none";
+  });
+};
+const pathOf = (el) => {
+  const parts = [];
+  for (let n = el; n.parentElement; n = n.parentElement) parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${[...n.parentElement.children].indexOf(n) + 1})`);
+  return "html > " + parts.join(" > ");
+};
 const textFacts = new Map();
 const textNames = new Map();
 for (const el of texts) textNames.set(factName(el), (textNames.get(factName(el)) || 0) + 1);
@@ -579,9 +618,14 @@ for (const el of texts) {
   const bg = solid(el);
   if (bg) {
     const fg = c.slice(0, 3).map((v, i) => v * c[3] + bg[i] * (1 - c[3]));
-    fact.ratio = Math.round(((Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05)) * 100) / 100;
+    const ratio = (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05);
+    fact.ratio = Math.round(ratio * 100) / 100;
     fact.fg = hex(fg);
     fact.bg = hex(bg);
+    const large = size >= LIMITS.large_px || (size >= LIMITS.large_bold_px && fact.weight >= 700);
+    if (ratio < (large ? LIMITS.large_contrast : LIMITS.text_contrast) && !el.closest(":disabled,[aria-disabled=true]") && !backed(el)) {
+      found.push({ rule: "contrast", at: fact.at, ratio: fact.ratio, path: pathOf(el) });
+    }
   }
   textFacts.set(JSON.stringify(fact), fact);
 }
@@ -751,6 +795,15 @@ def behind_script(selectors: list[str]) -> str:
         f"(() => {{ {SHOWN_JS}return JSON.stringify({json.dumps(selectors)}.map((s) => {{ try {{ "
         "const el = document.querySelector(s); return Boolean(el && (el.closest('[inert]') || (modal && !modal.contains(el)))); "
         "} catch { return false; } })); })()"
+    )
+
+
+def same_element_script(axe_selectors: list[str], paths: list[str]) -> str:
+    """For each path, whether one of the axe selectors reaches the same element."""
+    return (
+        f"(() => {{ const pick = (s) => {{ try {{ return document.querySelector(s); }} catch {{ return null; }} }}; "
+        f"const hit = new Set({json.dumps(axe_selectors)}.map(pick).filter(Boolean)); "
+        f"return JSON.stringify({json.dumps(paths)}.map((p) => hit.has(pick(p)))); }})()"
     )
 
 

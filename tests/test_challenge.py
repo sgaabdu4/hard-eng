@@ -11,34 +11,10 @@ from unittest.mock import Mock
 import challenge
 import pytest
 import ship_actions
-from conftest import commit, git, gone, spawner
+from conftest import commit, fake_cli, git, gone, spawner
 from plans import validate_plans
 from shipping import Shipment
 from test_plans import edit, sized_branch
-
-FAKE = """#!{python}
-import json, os, sys
-log = {{"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin_is_null": os.path.samestat(os.fstat(0), os.stat(os.devnull)), "markers": sorted(k for k in os.environ if k in {{"CLAUDECODE", "GEMINI_HOME"}} or k.startswith(("CODEX_", "ANTIGRAVITY_", "AGY_")))}}
-open({log!r}, "w").write(json.dumps(log))
-sys.stderr.write({error!r})
-print({output!r})
-sys.exit({code})
-"""
-
-
-def fake_cli(
-    directory: Path, name: str, output: str = "ok", code: int = 0, error: str = ""
-) -> Path:
-    directory.mkdir(exist_ok=True)
-    log = directory / f"{name}.json"
-    script = directory / name
-    script.write_text(
-        FAKE.format(
-            python=sys.executable, log=str(log), error=error, output=output, code=code
-        )
-    )
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return log
 
 
 def git_only_path(tmp_path: Path) -> Path:
@@ -52,22 +28,6 @@ def git_only_path(tmp_path: Path) -> Path:
         )
     )
     return directory
-
-
-@pytest.fixture
-def branch(repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.delenv("CLAUDECODE", raising=False)
-    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
-    monkeypatch.delenv("ANTIGRAVITY_AGENT", raising=False)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    git(repository, "branch", "-M", "main")
-    (repository / "app.py").write_text("value = 1\n")
-    commit(repository, "base")
-    git(repository, "checkout", "-qb", "feature")
-    for name in ("codex", "agy", "claude"):
-        fake_cli(tmp_path / "bin", name, "", 1, f"{name} not faked by this test")
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    return repository
 
 
 def big(root: Path) -> None:
@@ -701,9 +661,8 @@ def test_a_rejected_narrow_rerun_keeps_the_full_review_of_the_same_revision(
     assert challenge.challenge(branch, None, None) == 0
     assert challenge.challenge(branch, "HEAD~1", None) == 0
     assert "src/a.py:3" in Path(record_of(branch)["output"]).read_text()
-    assert (
-        challenge.shipping_note(branch, head) == "Independent review by codex: findings"
-    )
+    with pytest.raises(ValueError, match=r"src/a\.py:3"):
+        challenge.shipping_note(branch, head)
 
 
 def test_a_rerun_from_a_review_of_an_older_branch_point_keeps_the_current_review(
@@ -724,9 +683,8 @@ def test_a_rerun_from_a_review_of_an_older_branch_point_keeps_the_current_review
     assert challenge.challenge(branch, None, None) == 0
     fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     assert challenge.challenge(branch, old, None) == 0
-    assert (
-        challenge.shipping_note(branch, head) == "Independent review by codex: findings"
-    )
+    with pytest.raises(ValueError, match=r"src/a\.py:3"):
+        challenge.shipping_note(branch, head)
 
 
 def test_the_reviewer_diffs_from_the_base_commit_checked_for_coverage(

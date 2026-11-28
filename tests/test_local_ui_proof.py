@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -366,6 +368,15 @@ def test_local_complete_check_supports_dirty_build_and_rejects_stale_and_deleted
     _assert_reverted_and_untracked_dirty_ui(tmp_path)
 
 
+@contextmanager
+def pre_push_snapshot(owner: Path, head: str, folder: Path) -> Generator[Path]:
+    git(owner, "worktree", "add", "--detach", str(folder), head)
+    try:
+        yield folder
+    finally:
+        git(owner, "worktree", "remove", "--force", str(folder))
+
+
 def test_local_complete_check_reads_owner_evidence_inside_pre_push_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -375,9 +386,7 @@ def test_local_complete_check_reads_owner_evidence_inside_pre_push_snapshot(
     after = write_clean_browser(owner, route="/account")
     write_look(owner, head, after)
 
-    snapshot = tmp_path / "snap"
-    git(owner, "worktree", "add", "--detach", str(snapshot), head)
-    try:
+    with pre_push_snapshot(owner, head, tmp_path / "snap") as snapshot:
         assert (
             local_ui_proof.local_ui_proof_problem(snapshot, "origin/main") is not None
         )
@@ -385,8 +394,6 @@ def test_local_complete_check_reads_owner_evidence_inside_pre_push_snapshot(
             TOOL_OWNER, os.pathsep.join([str(snapshot.resolve()), str(owner.resolve())])
         )
         assert local_ui_proof.local_ui_proof_problem(snapshot, "origin/main") is None
-    finally:
-        git(owner, "worktree", "remove", "--force", str(snapshot))
 
 
 def test_local_complete_check_validates_unchanged_pair_when_dirty_and_skips_in_ci(

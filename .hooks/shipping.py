@@ -899,7 +899,7 @@ def _delivery(root: Path, policy: ShippingPolicy, revision: str, pr_url: str) ->
 
 
 def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
-    from ship_record import base_matches, ship_method
+    from ship_record import base_matches, merge_method
     from ship_scope import delivered_files, plan_scope, target_problem
 
     if stage not in {"ready", "delivered"}:
@@ -928,7 +928,9 @@ def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
 
     review_bypass, identity = False, (owner, name, number)
     rule_note = (
-        branch_rule_note(resolved_root, policy, identity) if stage == "ready" else None
+        branch_rule_note(resolved_root, policy, identity, pull.base_ref)
+        if stage == "ready"
+        else None
     )
     with Noted(rule_note):
         if stage == "ready":
@@ -950,7 +952,7 @@ def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
         current = _pull(resolved_root, owner, name, number)
         if current != pull:
             raise ShippingError("PR changed during shipping verification")
-    method = ship_method(resolved_root, repository, pull, policy["base"], stage, number)
+    method = merge_method(resolved_root, repository, pull, policy["base"])
     return Shipment(
         root=resolved_root,
         plan=resolved_plan,

@@ -26,7 +26,7 @@ from process_group import (
     policy_at,
     report_gate_edits,
 )
-from ship_record import SETTING_NAMES
+from ship_record import SETTING_NAMES, forget_ship, record_ship
 from shipping import (
     PendingCheck,
     Shipment,
@@ -919,6 +919,15 @@ def require_stage_options(
         )
 
 
+def pass_review(shipment: Shipment) -> None:
+    """Print the review line, then leave the record that `ship ready` passed for the merge hook."""
+    number = int(shipment.pr_url.rsplit("/", 1)[1])
+    forget_ship(shipment.root, number)
+    if note := shipping_note(shipment.root, shipment.head_sha):
+        print(note)
+    record_ship(shipment.root, number, shipment.head_sha, shipment.method)
+
+
 def run(
     coordinator: Path,
     plan: str | None,
@@ -939,10 +948,8 @@ def run(
         require_current(target)
     with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
         shipment = verify(target, plan_path, pr_url, proof_stage)
-    if stage in {"ready", "merge"} and (
-        note := shipping_note(shipment.root, shipment.head_sha)
-    ):
-        print(note)
+    if stage in {"ready", "merge"}:
+        pass_review(shipment)
     if shipment.rule_note:
         print(shipment.rule_note)
     bypassed = shipment.review_bypass

@@ -731,14 +731,17 @@ def plan_stage(root: Path, path: Path, changed: set[str]) -> str:
     return status
 
 
-def _is_test(path: PurePosixPath) -> bool:
+def is_test_name(path: PurePosixPath) -> bool:
     name = path.name
     return (
-        bool(TEST_FOLDERS.intersection(path.parts[:-1]))
-        or name.startswith("test_")
+        name.startswith("test_")
         or name.endswith(("_test.py", "_test.dart", "Tests.swift"))
         or bool(TEST_FILE_SUFFIX.search(name))
     )
+
+
+def _is_test(path: PurePosixPath) -> bool:
+    return bool(TEST_FOLDERS.intersection(path.parts[:-1])) or is_test_name(path)
 
 
 def _git_output(root: Path, *args: str) -> str:

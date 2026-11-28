@@ -123,12 +123,14 @@ def test_unchanged_pair_uses_pr_base_sha_after_merge(
 
     fixture, fake = ship_setup(tmp_path, monkeypatch, ux=UNCHANGED_UX)
     base = _native(fixture.root, "rev-parse", "origin/main")
+    (fixture.root / "src").mkdir(exist_ok=True)
+    (fixture.root / "src/App.tsx").write_text("export const App = () => <p>Hi</p>;\n")
     (fixture.root / "PLAN.md").write_text(
         (fixture.root / "PLAN.md")
         .read_text()
         .replace("Delivery target: PR", "Delivery target: Merge")
     )
-    _native(fixture.root, "add", "PLAN.md")
+    _native(fixture.root, "add", "PLAN.md", "src/App.tsx")
     _native(fixture.root, "commit", "-q", "-m", "merge target")
     head = _native(fixture.root, "rev-parse", "HEAD")
     fixture = replace(fixture, head=head)

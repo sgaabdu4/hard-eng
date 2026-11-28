@@ -267,13 +267,16 @@ def _finding_rules(record: Mapping[str, object]) -> str:
 
 
 def _capture_stems(
+    root: Path,
     records: list[dict[str, object]],
     digest: str,
     head: str,
     *,
     allow_dirty: bool = False,
 ) -> list[str]:
-    """The capture sets of the image with this digest: those taken at the head from a clean tree (from any tree when allow_dirty), or every set when none was."""
+    """The capture sets of the image with this digest that count at the head (see capture_fresh.capture_current), or every set when none does."""
+    from capture_fresh import capture_current
+
     stems = list(
         dict.fromkeys(_stem(item) for item in records if item["sha256"] == digest)
     )
@@ -281,7 +284,7 @@ def _capture_stems(
         stem
         for stem in stems
         if any(
-            item.get("commit") == head and (allow_dirty or not item.get("dirty"))
+            capture_current(root, item, head, allow_dirty=allow_dirty)
             for item in records
             if _stem(item) == stem
         )
@@ -295,7 +298,7 @@ def measure_found(
     """The browser records of the head for the images with these digests."""
     items = browser_record_files(root)
     records = [record for _, record in items]
-    sets = {digest: _capture_stems(records, digest, head) for digest in digests}
+    sets = {digest: _capture_stems(root, records, digest, head) for digest in digests}
     return [
         (path, record)
         for path, record in items
@@ -321,6 +324,7 @@ def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str
 
 
 def _unchanged_width_problem(
+    root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
     stems: list[str],
     width: int,
@@ -331,6 +335,8 @@ def _unchanged_width_problem(
     allow_dirty_after: bool,
     min_mtime_ns: int,
 ) -> str | None:
+    from capture_fresh import capture_current
+
     before_entry = by_image.get(f"{stems[0]}-{width}.png")
     after_entry = by_image.get(f"{stems[1]}-{width}.png")
     if before_entry is None or after_entry is None:
@@ -345,8 +351,14 @@ def _unchanged_width_problem(
             )
     if before["sha256"] != after["sha256"]:
         return f"the unchanged pair differs at {width} px; the screen changed, so write a real ux_reference"
-    if before["commit"] != base or after["commit"] != head:
-        return f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px"
+    if not (
+        capture_current(root, before, base, allow_dirty=True)
+        and capture_current(root, after, head, allow_dirty=True)
+    ):
+        return (
+            f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px, "
+            "or taken at an earlier clean commit from which only test files, plans and Hard Eng files changed since"
+        )
     if before.get("dirty") or (not allow_dirty_after and after.get("dirty")):
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
@@ -366,27 +378,30 @@ def unchanged_problem(
     routes: Sequence[str] = (),
     allow_dirty_after: bool = False,
     min_mtime_ns: int = 0,
+    evidence: Path | None = None,
 ) -> str | None:
-    """The plan's `N/A — unchanged:` pair: equal captures at every width, the Before at the base, the After at the head, each from a clean checkout."""
+    """The plan's `N/A — unchanged:` pair: equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
     from browser import WIDTHS
 
     found = UNCHANGED_LINE.match(reference)
     if found is None:
         return None
-    folder = (root / ".hard-eng/browser").resolve()
+    source = evidence or root
+    folder = (source / ".hard-eng/browser").resolve()
     stems = []
     for link in (found[1], found[2]):
-        path = (root / link).resolve()
+        path = (source / link).resolve()
         name = CAPTURE_NAME.fullmatch(path.name)
         if path.parent != folder or name is None:
             return f"the unchanged pair must name captures in .hard-eng/browser, not {link}"
         stems.append(name[1])
     by_image = {
         str(record["image"]): (path, record)
-        for path, record in browser_record_files(root)
+        for path, record in browser_record_files(source)
     }
     for width in WIDTHS:
         if problem := _unchanged_width_problem(
+            root,
             by_image,
             stems,
             width,
@@ -427,6 +442,7 @@ def _stem(record: dict[str, object]) -> str:
 
 
 def capture_set_problem(
+    root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
     stem: str,
     head: str,
@@ -437,6 +453,7 @@ def capture_set_problem(
 ) -> tuple[str | None, set[str]]:
     """Why one capture set is not a clean measured set of the head, plus its image hashes when clean."""
     from browser import WIDTHS
+    from capture_fresh import capture_current, not_current_reason
 
     hashes: set[str] = set()
     for width in WIDTHS:
@@ -452,9 +469,10 @@ def capture_set_problem(
                 f"the After capture {peer['image']} is of the page {peer.get('route') or 'unknown'}, but the plan's Surface names {', '.join(routes)}; capture the changed screen",
                 set(),
             )
-        if peer.get("commit") != head or (not allow_dirty and peer.get("dirty")):
+        if not capture_current(root, peer, head, allow_dirty=allow_dirty):
             return (
-                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again",
+                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again"
+                + not_current_reason(root, peer, head),
                 set(),
             )
         if allow_dirty and min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns:
@@ -479,13 +497,14 @@ def measured_digest_problem(
     *,
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
+    evidence: Path | None = None,
 ) -> str | None:
-    """Each After image, by its digest, is a measured capture of the head from a clean tree with no finding, and its name has a record at every width; of several sets with the same image, those taken at the head all count. Every image that matches no capture is named in one message. `ship` and the local check both judge through this."""
-    items = browser_record_files(root)
+    """Each After image, by its digest, is a measured capture that counts at the head (see capture_fresh.capture_current) with no finding, and its name has a record at every width; of several sets with the same image, all that count are judged. Every image that matches no capture is named in one message. `ship` and the local check both judge through this. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
+    items = browser_record_files(evidence or root)
     records = [record for _, record in items]
     by_image = {str(record["image"]): (path, record) for path, record in items}
     found = {
-        digest: _capture_stems(records, digest, head, allow_dirty=allow_dirty)
+        digest: _capture_stems(root, records, digest, head, allow_dirty=allow_dirty)
         for digest in sorted(set(digests))
     }
     if unmatched := [digest[:12] for digest, stems in found.items() if not stems]:
@@ -501,6 +520,7 @@ def measured_digest_problem(
     for stems in found.values():
         for stem in stems:
             problem, _ = capture_set_problem(
+                root,
                 by_image,
                 stem,
                 head,
