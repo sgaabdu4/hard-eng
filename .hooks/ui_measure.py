@@ -641,9 +641,7 @@ for (const el of controls) {
   const at = factName(el);
   if (!at) continue;
   if (el.closest(GROUPED)) {
-    const mark = { at, grouped: true };
-    const markKey = JSON.stringify(mark);
-    if (!seenReach.has(markKey)) { seenReach.add(markKey); reach.push(mark); }
+    reach.push({ at, grouped: true });
     continue;
   }
   const b = el.getBoundingClientRect();

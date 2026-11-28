@@ -86,6 +86,8 @@ GROUPS = (
     "<main><h1>Units</h1>"
     "<article style='width:1200px'><header class=bar style='width:1200px'><span>Unit 9</span>"
     f"<button style='{BUTTON}'>Edit card</button></header></article>"
+    "<article style='width:1200px'><header class=bar style='width:1200px'><span>Unit 10</span>"
+    f"<button style='{BUTTON}'>Edit card</button></header></article>"
     "<nav class=bar style='width:1200px'><span>Section</span>"
     f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
     "<div role=toolbar class=bar style='width:1200px'><span>Bulk</span>"
@@ -114,6 +116,7 @@ def test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact(
         "Archive",
         "Ask",
         "Contact us",
+        "Edit card",
         "Edit card",
         "Go on",
         "Logout",
