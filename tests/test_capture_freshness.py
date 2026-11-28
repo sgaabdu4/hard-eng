@@ -15,8 +15,8 @@ import pytest
 import ui_measure
 import ui_proof
 from conftest import SOURCE, commit, git, init
-from test_local_ui_proof import clear_ci, web_change_repo
 from test_browser import session
+from test_local_ui_proof import clear_ci, web_change_repo
 from test_look import good_answer, install_agent, look_project, run_look
 from test_ui_quality import REAL_UX, UNCHANGED_UX, write_look
 from tool_setup import TOOL_OWNER
