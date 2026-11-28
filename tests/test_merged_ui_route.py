@@ -140,3 +140,21 @@ def test_a_merged_pr_with_no_attachments_is_told_the_merge_commit_route(
     assert f"merge commit ({_native(root, 'rev-parse', 'HEAD')[:12]})" in str(
         refusal.value
     )
+
+
+def test_a_merged_pr_with_a_deleted_screenshot_is_told_the_merge_commit_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch)
+
+    def gone(_root: Path, url: str) -> str:
+        raise shipping.ShippingError(f"UI evidence attachment is unavailable: {url}")
+
+    import ui_proof
+
+    monkeypatch.setattr(ui_proof, "check_attachment", gone)
+    with pytest.raises(shipping.ShippingError, match="is unavailable") as refusal:
+        delivered(root)
+    assert f"merge commit ({_native(root, 'rev-parse', 'HEAD')[:12]})" in str(
+        refusal.value
+    )
