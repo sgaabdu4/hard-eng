@@ -68,6 +68,14 @@ CONTRAST = {
         ),
         0,
     ),
+    "dark-backdrop-without-pointer-events": (
+        (
+            "<div style='position:relative;height:60px'>"
+            "<div style='position:absolute;inset:0;background:#000;pointer-events:none'></div>"
+            "<p style='position:relative;margin:0;font-size:14px;color:#fff'>Overdue rent</p></div>"
+        ),
+        0,
+    ),
     "disabled-button": (
         f"<button disabled style='{BUTTON};color:#ef4444;background:#fff'>Remove unit</button>",
         0,
@@ -143,6 +151,10 @@ TONAL = {
     "plain": (pair("color:#1e3a8a;background:transparent"), 0),
     "grey": (pair("color:#111;background:#f3f4f6"), 0),
     "faint-alpha-fill": (pair("color:#1e3a8a;background:rgb(219 234 254 / 20%)"), 0),
+    "over-a-gradient": (
+        f"<div style='background-image:linear-gradient(#fff,#f3f4f6)'>{pair('color:#111;background:#fff')}</div>",
+        0,
+    ),
     "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
 }
 

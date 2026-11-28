@@ -923,7 +923,7 @@ def review_note(shipment: Shipment) -> str | None:
     """The review line for a ready or merge stage; a refusal also removes the ship record that `verify` wrote."""
     try:
         return shipping_note(shipment.root, shipment.head_sha)
-    except ValueError:
+    except BaseException:
         forget_ship(shipment.root, int(shipment.pr_url.rsplit("/", 1)[1]))
         raise
 
