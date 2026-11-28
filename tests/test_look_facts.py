@@ -14,6 +14,7 @@ DESIGN = (
     "spacing:\n  sm: 8px\n  md: 14px\nrounded:\n  sm: 4px\n  md: 6px\n---\n"
     "# Design\n\n## Overview\nPlain.\n"
 )
+CITE = '"## Overview"'
 
 
 def text_fact(name: str, px: float = 14, **extra: object) -> dict[str, object]:
@@ -354,7 +355,7 @@ def test_the_other_items_of_a_line_stay_and_all_passed_items_make_a_pass(
     )
     mixed = (
         "image-1.png: Save [size]; image-1.png: Hint [size]; "
-        "image-1.png: the card sits left of its title [judgement] Fix: centre it"
+        f"image-1.png: the card sits left of its title [judgement] {CITE} Fix: centre it"
     )
     record, _ = look_with(tmp_path, project, measured, answer_with(mixed))
     line = stored_rule(record, "Design system")
@@ -447,7 +448,7 @@ def test_an_earlier_item_that_code_cannot_find_is_listed_again(
     tmp_path: Path, project: Path
 ) -> None:
     fail = (
-        "image-1.png: Hint [size]; image-1.png: the card sits left [judgement] "
+        f"image-1.png: Hint [size]; image-1.png: the card sits left [judgement] {CITE} "
         "Fix: use ink"
     )
     answer = good_answer(1).replace(
@@ -466,7 +467,7 @@ def test_a_judgement_item_stays_on_the_list_when_a_measured_item_leaves_it(
     tmp_path: Path, project: Path
 ) -> None:
     fail = (
-        "image-1.png: Hint [size]; image-1.png: the card sits left [judgement] "
+        f"image-1.png: Hint [size]; image-1.png: the card sits left [judgement] {CITE} "
         "Fix: use ink"
     )
     held = values(texts=[text_fact("Hint")])
@@ -494,7 +495,7 @@ def test_a_findings_run_ends_with_the_line_about_the_rules(
     ui_measure.write_record(project, images[0], 1280, [], "/kpi", measured=values())
     answers = {
         "findings": answer_with(
-            "image-1.png: the card sits left [judgement] Fix: centre it"
+            f"image-1.png: the card sits left [judgement] {CITE} Fix: centre it"
         ),
         "clean": good_answer(1),
         "not done": "no verdict line",
@@ -586,7 +587,7 @@ def test_the_second_item_of_a_list_survives_when_the_first_passes_in_code(
 ) -> None:
     measured = values(texts=[text_fact("Save", 14)])
     joined = (
-        "image-1.png: Save [size]; image-1.png: the card sits left [judgement] "
+        f"image-1.png: Save [size]; image-1.png: the card sits left [judgement] {CITE} "
         "Fix: fix both."
     )
     record, _ = look_with(tmp_path, project, measured, answer_with(joined))
@@ -732,8 +733,8 @@ def test_an_earlier_item_of_an_image_that_a_later_clean_record_covers_is_not_lis
     for image in images:
         ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
     both = (
-        "image-1.png: the card sits left [judgement]; "
-        "image-2.png: the card sits right [judgement] Fix: centre it"
+        f"image-1.png: the card sits left [judgement] {CITE}; "
+        f"image-2.png: the card sits right [judgement] {CITE} Fix: centre it"
     )
     answer = answer_with(both).replace(
         "VERDICT: findings", "Image image-2.png: a card\nVERDICT: findings"
@@ -819,7 +820,7 @@ def test_a_carried_clean_record_ends_the_list_of_an_older_findings_record(
     next_head(project)
     image.write_bytes(original + b"x")
     ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
-    fail = "image-1.png: the card sits left [judgement] Fix: centre it"
+    fail = f"image-1.png: the card sits left [judgement] {CITE} Fix: centre it"
     install_agent(tmp_path, "claude", 1, answer_with(fail))
     assert run_look(project, "codex", [image])["outcome"] == "findings"
     next_head(project)

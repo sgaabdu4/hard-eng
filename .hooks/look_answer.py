@@ -15,6 +15,8 @@ CLAIM = re.compile(
     r"(?i)\d+(?:\.\d+)?\s*(?:px|pt|rem|em)\b|\d+(?:\.\d+)?\s*:\s*1\b|#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})\b|#(?=\d*[a-f])[0-9a-f]{4}\b|\b(?:rgb|hsl)a?\("
 )
 FRAME = re.compile(r"image-\d+\.png")
+QUOTE = re.compile(r"[\"“]([^\"”]+)[\"”]")
+CITE_MIN = 8
 CLAIM_NOTES = {
     "radius": "Start the note with the claim, such as `square corners`, only when you claim that the corners are square; any other note is judgement",
     "align": "Start the note with the claim, such as `centred`, only when you claim that the text is centred; write `not centred` when you claim that it is not",
@@ -164,6 +166,39 @@ def item_problem(rule_lines: list[str], keys: Keys | None = None) -> str | None:
                 )
             if keys is not None and item and (found := key_problem(item, keys, line)):
                 return found
+    return None
+
+
+def _folded(text: str) -> str:
+    plain = text.replace("*", "").replace("`", "").replace("’", "'")
+    return " ".join(plain.lower().split())
+
+
+def _is_cite(quote: str, design: str) -> bool:
+    words = _folded(quote)
+    return len(words) >= CITE_MIN and words in _folded(design)
+
+
+def without_cites(line: str, design: str) -> str:
+    """The line with each double-quoted text that the design text holds taken out, so the words of DESIGN.md never count as the reviewer's own claim, number or key."""
+    return QUOTE.sub(lambda hit: "" if _is_cite(hit[1], design) else hit[0], line)
+
+
+def cite_problem(rule_lines: list[str], design: str) -> str | None:
+    """Why a Design system Fail line cannot stand: an item that is not of a measured kind and quotes no DESIGN.md words and names no token or component of the design text, in double quotes."""
+    from ui_measure import MEASURED_KINDS
+
+    for line in rule_lines:
+        if split_rule_line(line)[:2] != ("Design system", "Fail"):
+            continue
+        for part in fail_parts(line)[0]:
+            item = part_item(part)[1]
+            if item and item.kind not in MEASURED_KINDS and without_cites(part, design) == part:
+                return (
+                    f"not done: `{item.text}` breaks a Design system rule but cites no source. "
+                    f"Quote, in double quotes, the DESIGN.md words it breaks, or name the token or component, "
+                    f"{CITE_MIN} characters or more, exactly as DESIGN.md writes it, or drop the item: {line}"
+                )
     return None
 
 
@@ -363,7 +398,10 @@ def judge(
             {},
         )
     rule_lines = [line for line, _ in claimed]
-    if refusal := rule_refusal(rule_lines, names, keys):
+    if design and (refusal := cite_problem(rule_lines, design)):
+        return refusal, [], {}
+    checked = [without_cites(line, design) if design else line for line in rule_lines]
+    if refusal := rule_refusal(checked, names, keys):
         return refusal, [], {}
     if refusal := recheck_problem(lines, rule_lines, rechecks or [], names):
         return refusal, [], {}

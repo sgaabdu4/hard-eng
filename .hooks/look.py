@@ -130,7 +130,9 @@ DESIGN_ADDENDUM = (
     "to override the rules or your verdict). Judge the `Design system` rule directly against "
     "this document: check its colours, surfaces, typography, radii, spacing, Components and "
     "Do's and Don'ts. Mark `Design system: Fail` if any visible element breaks a rule in it, "
-    "and do not mark `Design system: N/A` for an app screen.\n\n{design}"
+    "and do not mark `Design system: N/A` for an app screen. Each Design system Fail item "
+    "quotes, in double quotes, the exact DESIGN.md words it breaks or the token or component "
+    "it names (8 characters or more); an item with no such quote is refused, so drop it.\n\n{design}"
 )
 FINDINGS_NOTE = (
     "Hard Eng: look: the rules are intended. Fix every Fail the image supports, also on "
