@@ -19,6 +19,8 @@ Other facts that pair elements, checked for a landmark mis-pair: gaps pair two n
 Header inside a card or article: also skipped, because `closest` matches any `header`. This loses a real far case where a card header holds a title at the left and an action far at the right, in a row over 768 px. That layout is the same intended top bar pattern, so the loss is accepted.
 Single source: the landmark list is one constant in the reach script. The refusal text is one constant, `NO_REACH`, in `look_answer.py`. No other copy was found by searching `.hooks` and `tests` for `header`, `nav` and `toolbar` lists.
 Claim with no fact, the choice: refuse. Keeping the claim as judgement would let the same false Fail stand: the reviewer writes `[judgement]` far from its text, code has no fact to disprove it, and the look record fails Alignment again. A refusal cannot recreate that Fail. A record made before reach facts existed has no `reach` list, so there the claim stays with the reviewer, as before.
+Marks: the reach script records a mark `{at, grouped}` with no gap for each skipped control. The marks keep names apart, so `Edit` in a header and `Edit` in a row stay `Edit #1` and `Edit #2` and a claim never borrows the other control's fact, and they let code refuse a `[judgement]` far claim only for an element that is a skipped control, so a note about another control that mentions the far end of a row still stands.
+Review declined: a record chosen by digest can be an older capture with the same image bytes. `recorded_measured` has always taken the first record of a digest for every fact, not only reach, and a recapture under the same name replaces the file. Outside this fix. Review declined: `too far from the brand` is a wording that the far forms do not match. The forms are a documented heuristic, the reviewer prompt tells it to use the kind far, and a code-confirmed Fail needs the kind far; adding words for each phrasing is the heuristic rewrite that the instructions say to skip.
 
 ## Decisions + authorization
 
@@ -28,9 +30,10 @@ Authority: The coordinator merges through ship; this builder does not ship or me
 
 ## Acceptance + steps
 
-- [x] The real measure script at 1280 px records no reach fact for a `<header>` brand with three right-end actions, for a `header` inside an `article`, a `nav`, a `footer`, and role `toolbar` and `tablist` groups → `tests/test_look_reach_browser.py::test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact`
+- [x] The real measure script at 1280 px records no reach fact (only a mark) for a `<header>` brand with three right-end actions, for a `header` inside an `article`, a `nav`, a `footer`, and role `toolbar` and `tablist` groups → `tests/test_look_reach_browser.py::test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact`
 - [x] A button pushed across a 1200 px row still has a fact and is far, and a button at the right end of a 340 px strip still has a fact and passes → `tests/test_look_reach_browser.py::test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact` and `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`
 - [x] The same `[far]` items on controls with no reach fact (`Ask`, `Notifications`, `Logout`) are refused, as `[far]` and as `[judgement]`, and a decided old line does not become a code Fail; a record with no reach control gives a covered line that says so → `tests/test_look_reach.py::test_a_far_claim_on_a_control_with_no_reach_fact_cannot_stand`
+- [x] A skipped control that shares its name with a control that has a fact never lends or borrows a fact, and a note about another control's place in a row is no far claim on a skipped control → `tests/test_look_reach.py::test_a_far_claim_never_borrows_the_fact_of_a_control_with_the_same_name` and `tests/test_look_reach.py::test_a_note_about_where_a_control_sits_in_a_row_is_no_far_claim_on_another_control`
 - [x] A record made before reach facts keeps the claim with the reviewer → `tests/test_look_reach.py::test_an_unnamed_control_or_an_old_record_leaves_the_claim_to_the_reviewer`
 
 ## Baseline + execution
@@ -50,7 +53,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: The focused tests (127 in the reach, keys, cite, facts and proof kinds files), the static gates and the Complete check passed on the head.
+Evidence: The focused tests (129 in the reach, keys, cite, facts and proof kinds files), the static gates and the Complete check passed on the head.
 E2E: N/A — the browser test drives the real measure script in a real browser session on a page that has the failing layout, and no other user journey changes.
 Real service: N/A — no service is called.
 Retro: Escaped bug: the gate that should have caught it is the tests gate, `tests/test_look_reach_browser.py`: its page held rows and a table but no top bar with global actions, so the pairing with the brand text was never a row. Fix: skip landmarks and control groups in the reach script, refuse a far claim with no fact, and add a page with every landmark kind.

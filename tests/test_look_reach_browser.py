@@ -106,7 +106,19 @@ def test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     record = measured_page(tmp_path, site, browser, "groups", GROUPS)
-    rows = {item["at"]: item for item in record["measured"]["reach"]}
-    assert sorted(rows) == ["Call landlord", "Call tenant"], sorted(rows)
+    reach = record["measured"]["reach"]
+    facts = sorted(item["at"] for item in reach if "gap" in item)
+    assert facts == ["Call landlord", "Call tenant"], facts
+    marked = sorted(item["at"] for item in reach if item.get("grouped") is True)
+    assert marked == [
+        "Archive",
+        "Ask",
+        "Contact us",
+        "Edit card",
+        "Go on",
+        "Logout",
+        "Notifications",
+        "Tab end",
+    ], marked
     far = {fact.key: fact.ok for fact in reach_facts(record["measured"])}
     assert far == {"Call landlord": False, "Call tenant": True}

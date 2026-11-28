@@ -10,6 +10,7 @@ from ui_measure import LIMITS
 FACT_BYTES = 1500
 UNSAFE_IN_KEY = re.compile(r"[;:\[\]`*\"\s]+")
 NO_NAME = "no name"
+GROUPED_KIND = "far-grouped"
 TRIGGER = {
     "radius": re.compile(r"(?i)\b(?:square|squared|sharp)\b"),
     "align": re.compile(
@@ -176,11 +177,20 @@ def tap_facts(measured: dict[str, object]) -> list[Fact]:
     return found
 
 
+def _reach_rows(measured: dict[str, object]) -> list[dict[str, object]]:
+    return [
+        row
+        for row in _rows(measured, "reach")
+        if row.get("grouped") is True or ("gap" in row and "row" in row)
+    ]
+
+
 def reach_facts(measured: dict[str, object]) -> list[Fact]:
     wide, share = LIMITS["wide_row_px"], LIMITS["far_gap_share"]
     found: list[Fact] = []
-    rows = [row for row in _rows(measured, "reach") if "gap" in row and "row" in row]
-    for key, row in _named(rows, _at):
+    for key, row in _named(_reach_rows(measured), _at):
+        if row.get("grouped") is True:
+            continue
         gap, width = int(_num(row.get("gap"))), int(_num(row.get("row")))
         far = width > wide and gap > share * width
         state = "far" if far else "not far"
@@ -194,6 +204,16 @@ def reach_facts(measured: dict[str, object]) -> list[Fact]:
             )
         )
     return found
+
+
+def grouped_names(measured: dict[str, object]) -> frozenset[str]:
+    """The names of the controls that sit in a header, nav, footer, toolbar or tab list, which have no reach fact: each bare name, and its ` #n` key when another control shares the name."""
+    named = [
+        (key, row)
+        for key, row in _named(_reach_rows(measured), _at)
+        if row.get("grouped") is True
+    ]
+    return frozenset(key for key, _ in named) | frozenset(_at(row) for _, row in named)
 
 
 def _weights(measured: dict[str, object]) -> dict[str, tuple[str, float]]:
@@ -381,11 +401,14 @@ def measured_text(measured: dict[str, object]) -> str:
 
 def item_keys(measured: dict[str, object]) -> dict[str, frozenset[str]]:
     """The keys of one image for each measured kind: the exact texts that an item of that kind may name. A fact that code cannot decide has no key, so an item on it is a judgement item. A record made before the reach facts has no far kind, so a far claim there stays with the reviewer; a record with reach facts has one, even with no key, so a far claim on a control without a fact is refused."""
-    return {
+    keys = {
         kind: _keyed(build(measured))
         for kind, build in FACTS.items()
         if kind != "far" or _has_reach(measured)
     }
+    if _has_reach(measured):
+        keys[GROUPED_KIND] = grouped_names(measured)
+    return keys
 
 
 def claim_word(kind: str, text: str) -> str:

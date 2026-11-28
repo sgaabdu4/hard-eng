@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from look_facts import claim_in, claim_word, decided_by_code
+from look_facts import GROUPED_KIND, claim_in, claim_word, decided_by_code
 from plans import split_rule_line, usability_lines, usability_rules
 
 WORD = re.compile(r"\w")
@@ -241,7 +241,9 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
             f"Write it as `{item.frame}: {key} [{kind}] <note>`, with the key copied exactly, "
             f"so that code checks the claim against the measured value. {CLAIM_NOTES[kind]}: {line}"
         )
-    if "far" in held and claim_word("far", f"{item.element} {item.note}"):
+    if item.element in held.get(GROUPED_KIND, ()) and claim_word(
+        "far", f"{item.element} {item.note}"
+    ):
         return f"not done: `{item.text}` states a far claim, and the control it names has {NO_REACH}: {line}"
     return None
 
