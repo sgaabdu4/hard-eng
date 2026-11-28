@@ -26,6 +26,8 @@ Review declined: .hooks/ui_measure.py:219 a `#1e1e1e` button on a `#0a0a0a` pane
 Review round 2 fixed one finding with a red test first: a button inside an `aria-disabled="true"` wrapper counted as filled; the check now reads the nearest `aria-disabled` ancestor, which ARIA applies to every descendant.
 Review declined: .hooks/ui_measure.py:225 a select named through `aria-labelledby` loses its name when the referenced element is hidden and its text sits in an `aria-hidden` child :: a hidden reference with all its text hidden is a far-fetched page, and the full accessible name algorithm is a rewrite; a select with no name gets no reach fact and its fault is the axe `select-name` finding.
 Review declined: .hooks/ui_measure.py:225 a responsive label with one span hidden by CSS gives the name of both spans :: the helper reads label text and not the cascade; the full name algorithm is a rewrite, and the reviewer text asks for the name as the record shows it; the control keeps its own fact with the joined name.
+Review declined: .hooks/ui_measure.py:304 an enabled button marked `aria-disabled="false"` inside a group marked `aria-disabled="true"` is dropped from the filled count :: a page that disables a group and re-enables one control inside it with the attribute is far-fetched, and the nearest-state rule is a rewrite of a one-line check.
+Review declined: .hooks/ui_measure.py:304 a wrapper with `aria-disabled="True"` (capital T) is not read as disabled :: the attribute values are lowercase in every markup the page tools write and in the ARIA examples; a capitalised value is far-fetched and the result is only the earlier finding.
 Single source: one `selectName`; one `seatOf`; the fill step stays the one limit.
 
 ## Decisions + authorization
