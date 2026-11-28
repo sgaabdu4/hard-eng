@@ -24,7 +24,7 @@ TRIGGER = {
 }
 TAP_LIMIT = re.compile(
     r"(?i)\b(?:(?:tap|touch)[- ](?:target|size)s?\s+(?:[\w'’-]+\s+){0,3}?"
-    r"(?:below|under|less\s+than|smaller\s+than)\s+(?:the\s+|a\s+)?"
+    r"(?:below|under|less\s+than|smaller\s+than)\s+(?:the\s+|a\s+)?(?:[\w-]+\s+){0,2}?"
     r"(?:\d|minimum|min|floor|limit|threshold|recommended|required|guideline|standard)\b|"
     r"(?:below|under|less\s+than|smaller\s+than)\s+(?:the\s+)?(?:tap|touch)[- ](?:minimum|floor|size)\b)"
 )
@@ -344,9 +344,12 @@ def item_keys(measured: dict[str, object]) -> dict[str, frozenset[str]]:
 
 
 def claim_word(kind: str, text: str) -> str:
-    """The word of a claim form that the text holds for this kind, or an empty text: `square`, `squared` or `sharp` for a radius; `centred`, `not centred`, `uncentred` or `off-centre` for an alignment; `touch`, `touches`, `touching` or `no gap` for a gap; `too small to tap`, `tap target too small`, `hard to tap`, `tap target below the minimum` or `under the tap minimum` for a tap size; the last two forms are no claim when the text talks of a gap, spacing or an overlap."""
+    """The word of a claim form that the text holds for this kind, or an empty text: `square`, `squared` or `sharp` for a radius; `centred`, `not centred`, `uncentred` or `off-centre` for an alignment; `touch`, `touches`, `touching` or `no gap` for a gap; `too small to tap`, `tap target too small`, `hard to tap`, `tap target below the minimum` or `under the tap minimum` for a tap size; the last three forms are no claim when the text talks of a gap, spacing or an overlap."""
     found = TRIGGER[kind].search(text) if kind in TRIGGER else None
-    if found is None and kind == "tap" and not NOT_A_SIZE_CLAIM.search(text):
+    other_cause = kind == "tap" and NOT_A_SIZE_CLAIM.search(text)
+    if found and other_cause and found[0].lower().startswith("hard"):
+        found = None
+    if found is None and kind == "tap" and not other_cause:
         found = TAP_LIMIT.search(text)
     return found[0].lower() if found else ""
 
