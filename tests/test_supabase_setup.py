@@ -906,3 +906,73 @@ def test_supabase_round11_schema_qualified_rls_format_args_comments_and_relative
     (rel_py / "pkg/app.py").write_text("from .supabase import create_client\n")
     commit(rel_py, "rel-py")
     assert "Supabase" not in agent_hooks.integrated_services(rel_py)
+
+
+def test_supabase_round12_chronological_ddl_whole_project_parity_file_scope_and_width_format(
+    tmp_path: Path,
+) -> None:
+    """Replay DDL chronologically in both hot_paths and whole_project (including RENAME COLUMN), handle file:// scopes, and format('%*s', ...)."""
+    import hot_paths
+    import supabase_setup
+    import whole_project
+    from conftest import commit, init
+
+    ok_repo = tmp_path / "r12-parity-ok"
+    init(ok_repo)
+    (ok_repo / "supabase/migrations").mkdir(parents=True)
+    (ok_repo / "supabase/migrations/001_init.sql").write_text(
+        "CREATE TABLE public.docs (owner uuid);\n"
+        "CREATE TABLE public.lookup (owner uuid);\n"
+    )
+    (ok_repo / "supabase/migrations/002_policy.sql").write_text(
+        'CREATE POLICY "p" ON public.docs FOR SELECT USING (\n'
+        "  (SELECT auth.uid() FROM public.lookup WHERE owner IS NOT NULL LIMIT 1) = owner\n"
+        ");\n"
+    )
+    commit(ok_repo, "ok")
+    assert hot_paths.sql_rls_results(ok_repo, None) == []
+    whole_project.validate_whole_project(ok_repo)
+
+    renamed_repo = tmp_path / "r12-rename-bad"
+    init(renamed_repo)
+    (renamed_repo / "supabase/migrations").mkdir(parents=True)
+    (renamed_repo / "supabase/migrations/001_init.sql").write_text(
+        "CREATE TABLE public.docs (owner uuid);\n"
+        "CREATE TABLE public.lookup (owner uuid);\n"
+    )
+    (renamed_repo / "supabase/migrations/002_rename.sql").write_text(
+        "ALTER TABLE public.lookup RENAME COLUMN owner TO account_id;\n"
+    )
+    (renamed_repo / "supabase/migrations/003_policy.sql").write_text(
+        'CREATE POLICY "p" ON public.docs FOR SELECT USING (\n'
+        "  (SELECT auth.uid() FROM public.lookup WHERE owner IS NOT NULL LIMIT 1) IS NOT NULL\n"
+        ");\n"
+    )
+    commit(renamed_repo, "renamed")
+    assert len(hot_paths.sql_rls_results(renamed_repo, None)) == 1
+    with pytest.raises(ValueError, match="HE-HOT-PATH"):
+        whole_project.validate_whole_project(renamed_repo)
+
+    width_fmt = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  EXECUTE pg_catalog.format('%*s', 1, 'CREATE POLICY p ON docs USING (owner = auth.uid())');\n"
+        "END $$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(width_fmt) == [(3, "auth.uid()")]
+
+    file_scope = tmp_path / "r12-file-scope"
+    init(file_scope)
+    (file_scope / "src").mkdir()
+    scope_uri = (file_scope / "src").resolve().as_uri().rstrip("/") + "/"
+    (file_scope / "deno.json").write_text(
+        json.dumps(
+            {"scopes": {scope_uri: {"client": "npm:@supabase/supabase-js@2.49.1"}}}
+        )
+        + "\n"
+    )
+    (file_scope / "src/app.ts").write_text(
+        'import { createClient } from "client";\nexport { createClient };\n'
+    )
+    commit(file_scope, "scope")
+    assert "Supabase" in agent_hooks.integrated_services(file_scope)

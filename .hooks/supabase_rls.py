@@ -1,9 +1,13 @@
 """SQL lexer and uncorrelated-InitPlan analyzer for RLS auth.uid()/jwt()/role() policies."""
 
 import re
-from collections.abc import Iterable
 
-TableKey = tuple[str, str]
+from supabase_sql_ddl import (
+    TableKey,
+    apply_ddl_statement,
+    executed_sql_bodies,
+    paren_pairs,
+)
 
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -53,9 +57,6 @@ CLAUSE_KEYWORDS = frozenset(
 )
 ALIAS_STOP_WORDS = CLAUSE_KEYWORDS | frozenset({"set", "for", "window", "lateral"})
 PLPGSQL_STMT_STARTS = frozenset({"begin", "then", "else", "loop", "declare"})
-PG_FORMAT_SPEC = re.compile(
-    r"%(?:%|(?:(?P<pos>[1-9]\d*)\$)?-?(?:(?P<wstar>\*(?:(?P<wpos>[1-9]\d*)\$)?)|\d+)?(?P<conv>[sIL]))"
-)
 PG_E_SIMPLE_ESCAPES = {
     "n": "\n",
     "r": "\r",
@@ -63,9 +64,6 @@ PG_E_SIMPLE_ESCAPES = {
     "b": "\b",
     "f": "\f",
 }
-TABLE_CONSTRAINT_STARTS = frozenset(
-    {"constraint", "primary", "unique", "foreign", "check", "exclude", "like"}
-)
 TYPE_KEYWORDS = frozenset(
     {
         "text",
@@ -290,17 +288,6 @@ def _sql_statements(text: str) -> list[list[tuple[str, str, int]]]:
     if current:
         statements.append(current)
     return statements
-
-
-def _paren_pairs(tokens: list[tuple[str, str, int]]) -> dict[int, int]:
-    stack: list[int] = []
-    pairs: dict[int, int] = {}
-    for index, (kind, value, _) in enumerate(tokens):
-        if kind == "PUNCT" and value == "(":
-            stack.append(index)
-        elif kind == "PUNCT" and value == ")" and stack:
-            pairs[stack.pop()] = index
-    return pairs
 
 
 def _is_cast_type_position(
@@ -670,7 +657,7 @@ def _policy_uncached_calls(
     if start is None:
         return []
     policy_table = _policy_table_name(tokens, start)
-    pairs = _paren_pairs(tokens)
+    pairs = paren_pairs(tokens)
     outer_cols = set(table_columns.get(policy_table, set())) if policy_table else set()
     outer_cols |= _policy_outer_columns(tokens, start, pairs, policy_table)
     hits: list[tuple[int, str]] = []
@@ -692,259 +679,38 @@ def _policy_uncached_calls(
     return hits
 
 
-def _step_depth(tok: tuple[str, str, int], depth: int) -> int:
-    if tok[:2] == ("PUNCT", "("):
-        return depth + 1
-    if tok[:2] == ("PUNCT", ")"):
-        return max(0, depth - 1)
-    return depth
+def _scan_sql_in_place(
+    text: str,
+    line_offset: int,
+    known: dict[TableKey, set[str]],
+) -> list[tuple[int, str]]:
+    lowered = text.lower()
+    if "table" not in lowered and ("policy" not in lowered or "auth" not in lowered):
+        return []
+    hits: list[tuple[int, str]] = []
+    for stmt in _sql_statements(text):
+        apply_ddl_statement(stmt, known)
+        if "policy" in lowered and "auth" in lowered:
+            hits.extend(
+                (line + line_offset, call)
+                for line, call in _policy_uncached_calls(stmt, known)
+            )
+        for body, body_line in executed_sql_bodies(stmt):
+            hits.extend(_scan_sql_in_place(body, line_offset + body_line - 1, known))
+    return hits
 
 
-def _split_top_level(
-    tokens: list[tuple[str, str, int]],
-    delim: tuple[tuple[str, str], ...],
-    *,
-    drop_empty: bool = False,
-) -> list[list[tuple[str, str, int]]]:
-    parts: list[list[tuple[str, str, int]]] = []
-    current: list[tuple[str, str, int]] = []
-    depth, idx, step = 0, 0, len(delim)
-    while idx < len(tokens):
-        if depth == 0 and tuple(t[:2] for t in tokens[idx : idx + step]) == delim:
-            if current or not drop_empty:
-                parts.append(current)
-            current = []
-            idx += step
-            continue
-        depth = _step_depth(tokens[idx], depth)
-        current.append(tokens[idx])
-        idx += 1
-    if current or not drop_empty:
-        parts.append(current)
-    return parts
-
-
-def _parse_qualified_table(
-    stmt: list[tuple[str, str, int]], idx: int
-) -> tuple[TableKey, int] | None:
-    if idx >= len(stmt) or stmt[idx][0] not in {"WORD", "IDENT"}:
-        return None
-    schema, table = "public", stmt[idx][1]
-    idx += 1
-    if (
-        idx + 1 < len(stmt)
-        and stmt[idx][:2] == ("PUNCT", ".")
-        and stmt[idx + 1][0] in {"WORD", "IDENT"}
-    ):
-        schema, table = table, stmt[idx + 1][1]
-        idx += 2
-    return (schema, table), idx
-
-
-def _parse_create_table_cols(
-    stmt: list[tuple[str, str, int]], out: dict[TableKey, set[str]]
-) -> None:
-    idx = 1
-    while idx < len(stmt) and stmt[idx][:2] in {
-        ("WORD", "temp"),
-        ("WORD", "temporary"),
-        ("WORD", "unlogged"),
-        ("WORD", "global"),
-        ("WORD", "local"),
-    }:
-        idx += 1
-    if idx >= len(stmt) or stmt[idx][:2] != ("WORD", "table"):
-        return
-    idx += 1
-    if [t[:2] for t in stmt[idx : idx + 3]] == [
-        ("WORD", "if"),
-        ("WORD", "not"),
-        ("WORD", "exists"),
-    ]:
-        idx += 3
-    parsed = _parse_qualified_table(stmt, idx)
-    if parsed is None:
-        return
-    key, idx = parsed
-    if idx >= len(stmt) or stmt[idx][:2] != ("PUNCT", "("):
-        return
-    close = _paren_pairs(stmt).get(idx)
-    if close is None:
-        return
-    cols = out.setdefault(key, set())
-    for item in _split_top_level(
-        stmt[idx + 1 : close], (("PUNCT", ","),), drop_empty=True
-    ):
-        if item[0][0] in {"WORD", "IDENT"} and not (
-            item[0][0] == "WORD" and item[0][1] in TABLE_CONSTRAINT_STARTS
-        ):
-            cols.add(item[0][1])
-
-
-def _parse_alter_table_cols(
-    stmt: list[tuple[str, str, int]], out: dict[TableKey, set[str]]
-) -> None:
-    if len(stmt) < 5 or stmt[1][:2] != ("WORD", "table"):
-        return
-    idx = 2
-    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
-        idx += 2
-    if idx < len(stmt) and stmt[idx][:2] == ("WORD", "only"):
-        idx += 1
-    parsed = _parse_qualified_table(stmt, idx)
-    if parsed is None:
-        return
-    key, idx = parsed
-    cols = out.setdefault(key, set())
-    for part in _split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
-        if part[0][:2] != ("WORD", "add"):
-            continue
-        pos = 1 + (1 if part[1:2] and part[1][:2] == ("WORD", "column") else 0)
-        if [t[:2] for t in part[pos : pos + 3]] == [
-            ("WORD", "if"),
-            ("WORD", "not"),
-            ("WORD", "exists"),
-        ]:
-            pos += 3
-        if (
-            pos < len(part)
-            and part[pos][0] in {"WORD", "IDENT"}
-            and not (part[pos][0] == "WORD" and part[pos][1] in TABLE_CONSTRAINT_STARTS)
-        ):
-            cols.add(part[pos][1])
-
-
-def _collect_table_columns(
-    statements: list[list[tuple[str, str, int]]],
-) -> dict[TableKey, set[str]]:
-    out: dict[TableKey, set[str]] = {}
-    for stmt in statements:
-        if stmt and stmt[0][:2] == ("WORD", "create"):
-            _parse_create_table_cols(stmt, out)
-        elif stmt and stmt[0][:2] == ("WORD", "alter"):
-            _parse_alter_table_cols(stmt, out)
-    return out
-
-
-def collect_sql_table_columns(texts: Iterable[str]) -> dict[TableKey, set[str]]:
-    """Collect schema-qualified table columns across a sequence of SQL migration files."""
+def rls_hits_for_files(
+    files: list[tuple[str, str]], wanted: set[str] | None = None
+) -> list[tuple[str, int, str]]:
+    """Replay SQL files in chronological order, tracking DDL mutations and reporting uncached RLS auth calls."""
     known: dict[TableKey, set[str]] = {}
-    for text in texts:
-        lowered = text.lower()
-        if "table" not in lowered:
-            continue
-        for key, cols in _collect_table_columns(_sql_statements(text)).items():
-            known.setdefault(key, set()).update(cols)
-    return known
-
-
-def _eval_pg_format(fmt: str, args: list[str | None]) -> str:
-    next_idx = 0
-
-    def repl(match: re.Match[str]) -> str:
-        nonlocal next_idx
-        if match.group(0) == "%%":
-            return "%"
-        if pos := match.group("pos"):
-            arg_idx = int(pos) - 1
-            next_idx = arg_idx + 1
-        else:
-            arg_idx = next_idx
-            next_idx += 1
-        if match.group("wstar") and not match.group("wpos"):
-            next_idx += 1
-        val = args[arg_idx] if 0 <= arg_idx < len(args) else None
-        conv = match.group("conv")
-        if conv == "I":
-            return '"' + (val or "dyn_ident").replace('"', '""') + '"'
-        if conv == "L":
-            return "'" + (val or "dyn_lit").replace("'", "''") + "'"
-        return val if val is not None else "dyn_expr"
-
-    return PG_FORMAT_SPEC.sub(repl, fmt)
-
-
-def _format_call_open_paren(tokens: list[tuple[str, str, int]]) -> int | None:
-    if (
-        len(tokens) >= 3
-        and tokens[0][0] in {"WORD", "IDENT"}
-        and tokens[0][1] == "format"
-        and tokens[1][:2] == ("PUNCT", "(")
-    ):
-        return 1
-    if (
-        len(tokens) >= 5
-        and tokens[0][0] in {"WORD", "IDENT"}
-        and tokens[0][1] == "pg_catalog"
-        and tokens[1][:2] == ("PUNCT", ".")
-        and tokens[2][0] in {"WORD", "IDENT"}
-        and tokens[2][1] == "format"
-        and tokens[3][:2] == ("PUNCT", "(")
-    ):
-        return 3
-    return None
-
-
-def _eval_sql_atom(tokens: list[tuple[str, str, int]]) -> str | None:
-    if not tokens:
-        return None
-    if (
-        tokens[0][:2] == ("PUNCT", "(")
-        and _paren_pairs(tokens).get(0) == len(tokens) - 1
-    ):
-        return _eval_sql_expr(tokens[1:-1])[0]
-    if len(tokens) == 1 and tokens[0][0] in {"LIT", "DOLLAR"}:
-        return tokens[0][1]
-    open_idx = _format_call_open_paren(tokens)
-    if open_idx is not None and _paren_pairs(tokens).get(open_idx) == len(tokens) - 1:
-        arg_lists = _split_top_level(
-            tokens[open_idx + 1 : -1], (("PUNCT", ","),), drop_empty=True
-        )
-        evaluated = [_eval_sql_expr(arg)[0] for arg in arg_lists]
-        if evaluated and isinstance(evaluated[0], str):
-            return _eval_pg_format(evaluated[0], evaluated[1:])
-    return None
-
-
-def _eval_sql_expr(tokens: list[tuple[str, str, int]]) -> tuple[str | None, int]:
-    if not tokens:
-        return None, 1
-    line = tokens[0][2]
-    parts = _split_top_level(tokens, (("PUNCT", "|"), ("PUNCT", "|")))
-    evaluated = [_eval_sql_atom(part) for part in parts]
-    if not any(isinstance(val, str) for val in evaluated):
-        return None, line
-    return "".join(val if val is not None else "dyn_expr" for val in evaluated), line
-
-
-def _execute_clause_bodies(
-    tokens: list[tuple[str, str, int]],
-) -> list[tuple[str, int]]:
-    expr: list[tuple[str, str, int]] = []
-    depth = 0
-    for tok in tokens:
-        if depth == 0 and tok[0] == "WORD" and tok[1] in {"into", "using"}:
-            break
-        depth = _step_depth(tok, depth)
-        expr.append(tok)
-    body, line = _eval_sql_expr(expr)
-    return [(body, line)] if body else []
-
-
-def _executed_sql_bodies(
-    stmt: list[tuple[str, str, int]],
-) -> list[tuple[str, int]]:
-    if stmt and stmt[0][:2] == ("WORD", "do"):
-        return [
-            (body, body_line)
-            for kind, body, body_line in stmt[1:]
-            if kind in {"DOLLAR", "LIT"} and body
-        ]
-    bodies: list[tuple[str, int]] = []
-    for idx, token in enumerate(stmt):
-        if token[:2] == ("WORD", "execute"):
-            bodies.extend(_execute_clause_bodies(stmt[idx + 1 :]))
-    return bodies
+    found: list[tuple[str, int, str]] = []
+    for name, text in files:
+        hits = _scan_sql_in_place(text, 0, known)
+        if wanted is None or name in wanted:
+            found.extend((name, line, call) for line, call in hits)
+    return found
 
 
 def uncached_rls_auth_lines(
@@ -953,26 +719,10 @@ def uncached_rls_auth_lines(
     table_columns: dict[TableKey, set[str]] | None = None,
 ) -> list[tuple[int, str]]:
     """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE/ALTER POLICY (including DO/EXECUTE)."""
-    lowered = text.lower()
-    if "policy" not in lowered or "auth" not in lowered:
-        return []
-    statements = _sql_statements(text)
     known: dict[TableKey, set[str]] = (
         {key: set(cols) for key, cols in table_columns.items()} if table_columns else {}
     )
-    for tbl, cols in _collect_table_columns(statements).items():
-        known.setdefault(tbl, set()).update(cols)
-    hits: list[tuple[int, str]] = []
-    for stmt in statements:
-        hits.extend(
-            (line + line_offset, call)
-            for line, call in _policy_uncached_calls(stmt, known)
-        )
-        for body, body_line in _executed_sql_bodies(stmt):
-            hits.extend(
-                uncached_rls_auth_lines(body, line_offset + body_line - 1, known)
-            )
-    return hits
+    return _scan_sql_in_place(text, line_offset, known)
 
 
 def uncached_rls_auth_hits(name: str, text: str) -> list[str]:

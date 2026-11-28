@@ -40,6 +40,10 @@ EXTERNAL_PREFIXES = ("npm:", "jsr:", "http://", "https://")
 DENO_OUTDATED_ROW = re.compile(
     r"^│\s*(?P<pkg>(?:jsr|npm):[^│\s]+)\s*│\s*(?P<current>[^│\s]+)\s*│\s*(?P<update>[^│\s]+)\s*│\s*(?P<latest>[^│\s]+)\s*│$"
 )
+DENO_COMMENT_EXTERNAL_SPEC = re.compile(
+    r"""(?:///+\s*<reference\s+(?:types|path)\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*/?>"""
+    r"""|(?://|/\*)\s*@ts-types\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*)"""
+)
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 SPEC_VERSION = re.compile(
     r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)(?:@(?P<ver>[^/]+))?"
@@ -246,27 +250,25 @@ def _manifest_declares_deps(manifest: Path, config: dict[str, object]) -> bool:
     return False
 
 
-def _inline_external_matches(
-    source: str, suffix: str, pattern: re.Pattern[str]
-) -> list[re.Match[str]]:
+def _inline_external_specifiers(source: str, suffix: str) -> list[str]:
     spans = scanned_spans(source, suffix)
+    specs: list[str] = []
+    for is_comment, start, end, _ in spans:
+        if not is_comment:
+            continue
+        for match in DENO_COMMENT_EXTERNAL_SPEC.finditer(source[start:end]):
+            spec = next((group for group in match.groups() if group), "")
+            if spec.startswith(EXTERNAL_PREFIXES):
+                specs.append(spec)
     cleaned = blank_spans(
         source, ((start, end) for is_comment, start, end, _ in spans if is_comment)
     )
     blocked = [(start, end) for _, start, end, _ in spans]
     starts = [start for start, _ in blocked]
-    matches: list[re.Match[str]] = []
-    for match in pattern.finditer(cleaned):
+    for match in JS_MODULE_SPEC.finditer(cleaned):
         idx = bisect_right(starts, match.start()) - 1
         if idx >= 0 and match.start() < blocked[idx][1]:
             continue
-        matches.append(match)
-    return matches
-
-
-def _inline_external_specifiers(source: str, suffix: str) -> list[str]:
-    specs: list[str] = []
-    for match in _inline_external_matches(source, suffix, JS_MODULE_SPEC):
         raw = next((group for group in match.groups() if group is not None), "")
         spec = unescape_js_string(raw)
         if spec.startswith(EXTERNAL_PREFIXES):
@@ -813,12 +815,18 @@ def deno_freshness_step(
     return f"{joined_steps[0].upper()}{joined_steps[1:]} in a separate PR first (baseline repair)."
 
 
+def _resolve_file_url(base: Path, spec: str) -> Path | None:
+    base_uri = base.resolve().as_uri().rstrip("/") + "/"
+    joined = urllib.parse.urljoin(base_uri, spec)
+    parsed = urllib.parse.urlparse(joined)
+    if parsed.scheme != "file":
+        return None
+    return Path(urllib.parse.unquote(parsed.path)).resolve()
+
+
 def _resolve_map_path(base: Path, spec: str) -> Path | None:
-    if spec.startswith("file://"):
-        parsed = urllib.parse.urlparse(spec)
-        return Path(urllib.parse.unquote(parsed.path)).resolve()
-    if spec.startswith(("./", "../", "/")):
-        return (base / spec).resolve()
+    if spec.startswith(("file:", "./", "../", "/")):
+        return _resolve_file_url(base, spec)
     return None
 
 
@@ -848,13 +856,8 @@ def _mapping_remaps_target(base: Path, mapping: object, target: Path) -> str | N
 
 
 def resolve_deno_import_map(directory: Path, imp_map: str) -> Path | None:
-    """Resolve a local or file:// importMap value to a filesystem path; None for remote/data URLs."""
-    if imp_map.startswith(("http://", "https://", "data:")):
-        return None
-    if imp_map.startswith("file://"):
-        parsed = urllib.parse.urlparse(imp_map)
-        return Path(urllib.parse.unquote(parsed.path)).resolve()
-    return (directory / imp_map).resolve()
+    """Resolve a relative, absolute, percent-encoded, or file: importMap URL to a local Path."""
+    return _resolve_file_url(directory, imp_map)
 
 
 def _config_import_maps(

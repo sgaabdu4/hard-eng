@@ -793,6 +793,13 @@ def validate_required_checks(
         ): group
         for group in config["packages"]
     }
+    deno_shared_roles = {
+        gate.get("role", "")
+        for gate in config["shared"]
+        if isinstance(gate, dict)
+        and isinstance(gate.get("command"), list)
+        and gate["command"][:1] == ["deno"]
+    }
     for group in config["packages"]:
         validate_package_services(
             root,
@@ -801,6 +808,7 @@ def validate_required_checks(
             workspace_languages,
             shared_roles,
             config["packages"],
+            deno_shared_roles,
         )
 
 
@@ -838,14 +846,23 @@ def validate_package_services(
     manifests: dict[str, str],
     shared_roles: set[str],
     package_groups: list[Group] | None = None,
+    deno_shared_roles: set[str] | None = None,
 ) -> None:
     from project_setup import dependency_command
 
     directory = (root / group["path"]).resolve()
     language = group.get("language") or manifests.get(str(Path(group["path"])), "")
     roles = {gate.get("role", "") for gate in group["checks"]}
+    if language == "deno":
+        effective_shared = (
+            deno_shared_roles
+            if deno_shared_roles is not None and Path(group["path"]) == Path(".")
+            else set()
+        )
+    else:
+        effective_shared = shared_roles
     inherited = _inherited_workspace_roles(
-        directory, language, by_directory, shared_roles
+        directory, language, by_directory, effective_shared
     )
     required = {"lockfiles", "vulnerabilities"}
     if language in LANGUAGES.values():

@@ -129,15 +129,23 @@ def jscpd_ignore_matches(pattern: str, rel: str) -> bool:
     return False
 
 
-def _split_ignore_patterns(raw: str) -> list[str]:
-    parts: list[str] = []
-    start, depth = 0, 0
+def _balanced_brace_spans(raw: str) -> list[tuple[int, int]]:
+    stack: list[int] = []
+    spans: list[tuple[int, int]] = []
     for idx, ch in enumerate(raw):
         if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth = max(0, depth - 1)
-        elif ch == "," and depth == 0:
+            stack.append(idx)
+        elif ch == "}" and stack:
+            spans.append((stack.pop(), idx))
+    return spans
+
+
+def _split_ignore_patterns(raw: str) -> list[str]:
+    spans = _balanced_brace_spans(raw)
+    parts: list[str] = []
+    start = 0
+    for idx, ch in enumerate(raw):
+        if ch == "," and not any(open_i < idx < close_i for open_i, close_i in spans):
             if piece := raw[start:idx].strip():
                 parts.append(piece)
             start = idx + 1
@@ -360,7 +368,7 @@ def validate_deno_jscpd(
     directory: Path, group: Group, command: list[str], prod_files: set[Path]
 ) -> None:
     """Ensure a Deno jscpd gate has no .jscpd.json/.ignore override, uses allowed flags, and checks every prod file."""
-    if not command or Path(command[0]).name != "jscpd":
+    if not command or command[0] != "jscpd":
         return
     reject_jscpd_project_config(directory)
     reject_jscpd_ignored_files(directory, prod_files)

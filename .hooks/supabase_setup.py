@@ -9,7 +9,7 @@ import sys
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
-from urllib.parse import parse_qsl, unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urljoin, urlparse
 
 from gate_config import JsonObject, nonproduction_source
 from project_files import read_project_file
@@ -110,6 +110,14 @@ def _alias_targets(mapping: object) -> dict[str, str]:
     }
 
 
+def _resolve_local_url(base: Path, spec: str) -> Path | None:
+    base_uri = base.resolve().as_uri().rstrip("/") + "/"
+    parsed = urlparse(urljoin(base_uri, spec))
+    if parsed.scheme != "file":
+        return None
+    return Path(unquote(parsed.path)).resolve()
+
+
 def _collect_alias_scopes(
     imports_root: Path,
     scopes_base: Path,
@@ -123,14 +131,12 @@ def _collect_alias_scopes(
     if not isinstance(scopes, dict):
         return
     for prefix, mapping in scopes.items():
-        if not isinstance(prefix, str) or prefix.startswith(
-            ("http://", "https://", "data:")
-        ):
+        if not isinstance(prefix, str):
             continue
         if not (scoped := _alias_targets(mapping)):
             continue
-        target = (scopes_base / prefix).resolve()
-        if target.is_relative_to(root_resolved):
+        target = _resolve_local_url(scopes_base, prefix)
+        if target is not None and target.is_relative_to(root_resolved):
             out.append((target, True, prefix.endswith("/"), scoped))
 
 
@@ -162,24 +168,21 @@ def supabase_deno_alias_scopes(
             and not isinstance(config.get("scopes"), dict)
             else None
         )
-        if isinstance(imp_map, str) and not imp_map.startswith(
-            ("http://", "https://", "data:")
+        if (
+            isinstance(imp_map, str)
+            and (map_path := _resolve_local_url(path.parent, imp_map))
+            and map_path.is_relative_to(root_resolved)
+            and map_path.is_file()
         ):
-            map_path = (
-                Path(unquote(urlparse(imp_map).path)).resolve()
-                if imp_map.startswith("file://")
-                else (path.parent / imp_map).resolve()
-            )
-            if map_path.is_relative_to(root_resolved) and map_path.is_file():
-                try:
-                    map_cfg = jsonc_config(
-                        map_path.name, map_path.read_text(errors="replace")
-                    )
-                except (OSError, ValueError, TypeError):
-                    continue
-                _collect_alias_scopes(
-                    base, map_path.parent.resolve(), map_cfg, root_resolved, found
+            try:
+                map_cfg = jsonc_config(
+                    map_path.name, map_path.read_text(errors="replace")
                 )
+            except (OSError, ValueError, TypeError):
+                continue
+            _collect_alias_scopes(
+                base, map_path.parent.resolve(), map_cfg, root_resolved, found
+            )
     return found
 
 

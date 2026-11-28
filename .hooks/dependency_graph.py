@@ -190,6 +190,7 @@ def biome_children(
             root / child["path"]
             for child in (groups if all_groups is None else all_groups)
             if child["path"] != group["path"]
+            and child.get("language") in {"deno", "javascript"}
             and (root / child["path"]).resolve().is_relative_to(base)
         )
     if (
