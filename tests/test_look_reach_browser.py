@@ -116,11 +116,12 @@ STICKY_BAR = (
 )
 WIDE_BAR = (
     "<!doctype html><html lang=en><title>Wide bars</title>"
-    f"{STYLE}<body>"
+    f"{STYLE}<style>html,body{{height:100%}}</style><body>"
     f"<header class=bar><span>Acme</span><span>Admin Portal</span>{ACTIONS}</header>"
     f"<main><div style='height:200px'></div>{PERIODS}"
     "<nav class=bar style='width:1200px'><span>Section</span>"
     f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
+    "<div style='height:1000px'></div>"
     "<footer class=bar style='width:1200px'><span>Card</span>"
     f"<button style='{BUTTON}'>Card footer</button></footer>"
     "<div style='height:200px'></div></main></body>"
