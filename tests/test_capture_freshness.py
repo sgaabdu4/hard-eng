@@ -162,6 +162,33 @@ def test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures(
     assert ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base) is None
 
 
+def test_a_replayed_commit_keeps_its_capture_when_the_base_changed_only_a_plan(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    base = git(root, "rev-parse", "HEAD")
+    topic = change(root, {"tests/test_app.py": "def test_k() -> None: ...\n"})
+    write_capture(root)
+    git(root, "switch", "-q", "-c", "rebased", base)
+    change(root, {"PLAN.md": "# moved base\n"})
+    git(root, "cherry-pick", topic)
+    assert git(root, "rev-parse", "HEAD") != topic
+    assert after_problem(root) is None
+
+
+def test_a_symlinked_plan_does_not_make_a_changed_image_neutral(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    (root / "features/c").mkdir(parents=True)
+    (root / "features/c/PLAN.md").symlink_to("../a/PLAN.md")
+    commit(root, "a linked plan")
+    write_capture(root)
+    change(root, {"features/c/shot.png": "changed"})
+    problem = after_problem(root)
+    assert problem is not None and "features/c/shot.png" in problem
+
+
 def test_a_capture_of_a_commit_whose_ui_change_the_head_lacks_refuses(
     tmp_path: Path,
 ) -> None:
