@@ -59,3 +59,7 @@ SELECT /* note */ payload ->> 'theme' FROM users;
 /* multi
 -- ruleid: json-column
 */ SELECT payload ->> 'theme' FROM users;
+CREATE FUNCTION public.custom_access_token_hook(event jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$ BEGIN RETURN event; END; $$;
+SELECT NEW.raw_user_meta_data ->> 'name', NEW.raw_app_meta_data -> 'roles' ->> 0;
+-- ruleid: json-column
+SELECT NEW.raw_user_meta_data ->> 'name', settings ->> 'theme' FROM users;

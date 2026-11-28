@@ -65,7 +65,7 @@ MCP_FILES = (
     (".agents/mcp_config.json", "mcpServers"),
 )
 CLOUD_MCP_KEYS: dict[str, frozenset[str]] = {
-    ".mcp.json": frozenset({"type", "url"}),
+    ".mcp.json": frozenset({"type", "url", "headers"}),
     ".codex/config.toml": frozenset(
         {
             "url",
@@ -74,6 +74,9 @@ CLOUD_MCP_KEYS: dict[str, frozenset[str]] = {
             "disabled_tools",
             "tool_timeout_sec",
             "startup_timeout_sec",
+            "bearer_token_env_var",
+            "env_http_headers",
+            "http_headers",
         }
     ),
     ".agents/mcp_config.json": frozenset(
@@ -84,9 +87,15 @@ CLOUD_MCP_KEYS: dict[str, frozenset[str]] = {
             "enabledTools",
             "disabledTools",
             "timeoutSeconds",
+            "headers",
         }
     ),
 }
+ENV_REF_VALUE = re.compile(
+    r"^(?:Bearer\s+)?(?:\$\{[A-Z_][A-Z0-9_]*\}|\$[A-Z_][A-Z0-9_]*)$"
+)
+ENV_VAR_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+LOOPBACK_SUPABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 LOCAL_SUPABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 LOCAL_SUPABASE_SUFFIXES = (".local", ".localhost", ".internal", ".test", ".home.arpa")
 
@@ -385,6 +394,16 @@ def _supabase_url_project_ref(url_value: str) -> str | None:
     return prefix
 
 
+def _is_loopback_supabase_url(url_value: str) -> bool:
+    host = (urlparse(url_value).hostname or "").lower().rstrip(".")
+    if host in LOOPBACK_SUPABASE_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _is_local_or_internal_supabase_url(url_value: str) -> bool:
     endpoint = urlparse(url_value)
     host = (endpoint.hostname or "").lower().rstrip(".")
@@ -400,6 +419,65 @@ def _is_local_or_internal_supabase_url(url_value: str) -> bool:
     )
 
 
+def _is_local_supabase_mcp_url(value: object) -> bool:
+    if not isinstance(value, str) or "#" in value:
+        return False
+    parsed = urlparse(value)
+    if (
+        parsed.scheme != "http"
+        or not _is_loopback_supabase_url(value)
+        or parsed.path.rstrip("/") != "/mcp"
+        or parsed.username
+        or parsed.password
+        or parsed.fragment
+    ):
+        return False
+    if not parsed.query:
+        return True
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    return all(_valid_cloud_param(key, val) for key, val in pairs)
+
+
+def _is_cloud_mcp_hostname(val: object) -> bool:
+    return (
+        isinstance(val, str)
+        and (urlparse(val).hostname or "").lower() == "mcp.supabase.com"
+    )
+
+
+def _secret_free_headers(host_file: str, server: JsonObject) -> None:
+    if "bearer_token_env_var" in server:
+        var = server["bearer_token_env_var"]
+        if not isinstance(var, str) or ENV_VAR_NAME.fullmatch(var) is None:
+            raise ValueError(
+                f"Unsupported existing Supabase MCP entry in {host_file}; bearer_token_env_var must be an environment variable name"
+            )
+    if "env_http_headers" in server:
+        env_hdrs = server["env_http_headers"]
+        if not isinstance(env_hdrs, dict) or not all(
+            isinstance(k, str)
+            and isinstance(v, str)
+            and ENV_VAR_NAME.fullmatch(v) is not None
+            for k, v in env_hdrs.items()
+        ):
+            raise ValueError(
+                f"Unsupported existing Supabase MCP entry in {host_file}; env_http_headers values must be environment variable names"
+            )
+    for key in ("headers", "http_headers"):
+        if key not in server:
+            continue
+        hdrs = server[key]
+        if not isinstance(hdrs, dict) or not all(
+            isinstance(k, str)
+            and isinstance(v, str)
+            and ENV_REF_VALUE.fullmatch(v.strip()) is not None
+            for k, v in hdrs.items()
+        ):
+            raise ValueError(
+                f"Unsupported existing Supabase MCP entry in {host_file}; {key} may only reference environment variables (no hardcoded tokens)"
+            )
+
+
 def _legacy_stdio(server: JsonObject) -> bool:
     command = server.get("command")
     args = server.get("args")
@@ -410,30 +488,49 @@ def _legacy_stdio(server: JsonObject) -> bool:
     )
 
 
-def reject_unsafe_supabase_mcp(servers: object, source: str) -> None:
-    """Refuse legacy stdio Supabase MCP entries or unsafe mcp.supabase.com URLs under any server name."""
+def _legacy_stdio_has_literal_secret(server: JsonObject) -> bool:
+    args = server.get("args")
+    if not isinstance(args, list):
+        return False
+    for idx, arg in enumerate(args):
+        if not isinstance(arg, str):
+            continue
+        if arg.startswith("--access-token="):
+            val = arg.split("=", 1)[1].strip()
+            if val and ENV_REF_VALUE.fullmatch(val) is None:
+                return True
+        elif arg == "--access-token" and idx + 1 < len(args):
+            nxt = str(args[idx + 1]).strip()
+            if nxt and ENV_REF_VALUE.fullmatch(nxt) is None:
+                return True
+    return False
+
+
+def reject_unsafe_supabase_mcp(
+    servers: object, source: str, *, require_migration: bool = True
+) -> None:
+    """Refuse legacy stdio Supabase MCP entries (or hardcoded secrets) and unsafe mcp.supabase.com URLs."""
     if not isinstance(servers, dict):
         return
     for name, entry in servers.items():
         if not isinstance(entry, dict):
             continue
-        if _legacy_stdio(entry):
+        if _legacy_stdio(entry) and (
+            require_migration or _legacy_stdio_has_literal_secret(entry)
+        ):
             raise ValueError(
                 f"Legacy Supabase stdio entry {name!r} in {source} is not supported; "
                 "remove @supabase/mcp-server-supabase and migrate to Cloud OAuth or ./scripts/supabase-mcp"
             )
         for key in ("url", "serverUrl"):
-            val = entry.get(key)
-            if (
-                isinstance(val, str)
-                and (urlparse(val).hostname or "").lower() == "mcp.supabase.com"
-            ):
+            if _is_cloud_mcp_hostname(entry.get(key)):
                 _validate_url_entry(source, entry)
                 break
 
 
 def _url_project_ref(url: str) -> str | None:
-    for key, value in parse_qsl(urlparse(url).query, keep_blank_values=True):
+    query = urlparse(url).query
+    for key, value in parse_qsl(query, keep_blank_values=True):
         if key == "project_ref" and value:
             return value
     return None
@@ -473,13 +570,16 @@ def _validate_url_entry(host_file: str, server: JsonObject) -> None:
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; remove unsupported fields ({', '.join(unexpected)}) so no credentials are stored in tracked MCP config"
         )
+    _secret_free_headers(host_file, server)
     if url is not None and server_url is not None and url != server_url:
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
         )
     chosen = url if url is not None else server_url
     transport = server.get("type")
-    if transport not in (None, "http") or not supabase_cloud_url(chosen):
+    if transport not in (None, "http") or not (
+        supabase_cloud_url(chosen) or _is_local_supabase_mcp_url(chosen)
+    ):
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
         )
@@ -614,6 +714,9 @@ def supabase_server(root: Path) -> JsonObject | None:
         if url_value is not None
         else False
     )
+    loopback_host = (
+        _is_loopback_supabase_url(url_value) if url_value is not None else False
+    )
     host_ref = (
         _supabase_url_project_ref(url_value)
         if url_value is not None and host_cloud
@@ -622,7 +725,7 @@ def supabase_server(root: Path) -> JsonObject | None:
     repo_script = repository_launcher(root, "./scripts/supabase-mcp")
     cloud_url = _resolve_cloud_url(existing, host_ref)
     if cloud_url is not None:
-        if local_host:
+        if local_host and not loopback_host:
             raise ValueError(
                 "Existing Supabase Cloud MCP conflicts with self-hosting; resolve the migration before setup"
             )
@@ -631,6 +734,19 @@ def supabase_server(root: Path) -> JsonObject | None:
                 "Existing Supabase local MCP conflicts with Cloud OAuth; preserve it and resolve the migration before setup"
             )
         return {"url": cloud_url}
+    from mcp_setup import server_url as _mcp_server_url
+
+    local_mcp_urls = {
+        str(url)
+        for server in existing
+        if _is_local_supabase_mcp_url(url := _mcp_server_url(server))
+    }
+    if len(local_mcp_urls) > 1:
+        raise ValueError(
+            "Conflicting Supabase MCP targets; resolve the intended service before setup"
+        )
+    if local_mcp_urls:
+        return {"url": next(iter(local_mcp_urls))}
     if configured_launcher is not None:
         if host_cloud is True:
             raise ValueError(

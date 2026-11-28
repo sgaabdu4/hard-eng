@@ -18,6 +18,10 @@ ROOT_FMT_EXCLUDES = (
     "GEMINI.md",
     "AGENTS.override.md",
     "hard-eng.gates.json",
+    "PRODUCT.md",
+    "DESIGN.md",
+    "PLAN.md",
+    "features",
 )
 ALLOWED_EXCLUDES = frozenset(
     {
@@ -186,7 +190,14 @@ def _is_allowed_exclude(pattern: str, field: str, at_root: bool) -> bool:
     }
     if clean in scaffold:
         return True
-    return field == "fmt.exclude" and clean in ROOT_FMT_EXCLUDES
+    if field != "fmt.exclude":
+        return False
+    fmt_allowed = {
+        form
+        for item in ROOT_FMT_EXCLUDES
+        for form in ((item, f"{item}/", f"{item}/**") if "." not in item else (item,))
+    }
+    return clean in fmt_allowed
 
 
 def _normalize_pattern(pattern: str, directory: Path | None = None) -> str:
@@ -851,9 +862,12 @@ def _validate_non_deno_command(
             f"HE-NO-SWITCH-OFF: invoke `deno` directly instead of {command[0]!r}"
         )
     from command_words import direct
+    from deno_test_guards import wrapped_deno_command
 
     unwrapped = direct(command, directory or Path())
-    if unwrapped and Path(unwrapped[0]).name == "deno":
+    if (unwrapped and Path(unwrapped[0]).name == "deno") or wrapped_deno_command(
+        command, directory
+    ):
         raise ValueError(
             f"HE-NO-SWITCH-OFF: invoke `deno` directly instead of wrapping it with {command[0]!r}"
         )

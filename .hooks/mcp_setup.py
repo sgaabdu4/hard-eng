@@ -858,10 +858,11 @@ def _mirror_agy_servers(
     claude_servers: JsonObject,
     codex_servers: JsonObject,
 ) -> None:
-    from supabase_setup import reject_unsafe_supabase_mcp
+    from supabase_setup import reject_unsafe_supabase_mcp as check_sb
 
-    reject_unsafe_supabase_mcp(claude_servers, ".mcp.json")
-    reject_unsafe_supabase_mcp(codex_servers, ".codex/config.toml")
+    sb = "supabase" in covered
+    check_sb(claude_servers, ".mcp.json", require_migration=sb)
+    check_sb(codex_servers, ".codex/config.toml", require_migration=sb)
     for server in sorted(claude_servers.keys() - existing.keys() - covered):
         settings = claude_servers[server]
         if retired_server(server, settings):

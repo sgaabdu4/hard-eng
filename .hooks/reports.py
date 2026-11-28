@@ -653,18 +653,10 @@ def jscpd_supported_formats(formats: object) -> bool:
 
 def jscpd_scanned(path: Path) -> bool:
     try:
-        report = json.loads(path.read_text())
-        if report.get("duplicates") != []:
-            return False
-        stats = report["statistics"]
-        formats = stats["formats"]
-        return (
-            stats["total"].get("clones") == 0
-            and jscpd_supported_formats(formats)
-            and all(
-                type(summary["sources"]) is int and summary["sources"] > 0
-                for summary in formats.values()
-            )
+        formats = json.loads(path.read_text())["statistics"]["formats"]
+        return jscpd_supported_formats(formats) and all(
+            type(summary["sources"]) is int and summary["sources"] > 0
+            for summary in formats.values()
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
@@ -743,7 +735,7 @@ def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> 
         and (index == 0 or command[index - 1] not in options)
     ]
     with tempfile.TemporaryDirectory(prefix="hard-eng-jscpd-") as output:
-        done = subprocess.run(
+        subprocess.run(
             [*rescan, "--min-tokens", "1", "--min-lines", "1", "--output", output],
             cwd=directory,
             stdout=subprocess.DEVNULL,
@@ -751,9 +743,7 @@ def jscpd_below_minimum(command: list[str], directory: Path, timeout: float) -> 
             timeout=timeout,
             check=False,
         )
-        return done.returncode == 0 and jscpd_scanned(
-            Path(output) / "jscpd-report.json"
-        )
+        return jscpd_scanned(Path(output) / "jscpd-report.json")
 
 
 def validate_scanner_report(

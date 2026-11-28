@@ -92,8 +92,11 @@ def _split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
     return flag, "", index + 1
 
 
+JSCPD_SIZE_VALUE = re.compile(r"(\d+(?:\.\d+)?)([a-zA-Z]*)")
+
+
 def _parse_jscpd_bytes(raw: str) -> int | None:
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)([a-zA-Z]*)", raw)
+    match = JSCPD_SIZE_VALUE.fullmatch(raw)
     if not match:
         return None
     factor = JSCPD_SIZE_UNITS.get(match[2].lower())

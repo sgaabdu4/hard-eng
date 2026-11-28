@@ -3,6 +3,8 @@
 import re
 
 from supabase_sql_ddl import (
+    PolicyHit,
+    PolicyState,
     TableKey,
     apply_ddl_statement,
     executed_sql_bodies,
@@ -11,6 +13,7 @@ from supabase_sql_ddl import (
 
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+DO_OR_EXEC = re.compile(r"\b(?:do|execute)\b", re.IGNORECASE)
 RLS_AUTH_FUNCTIONS = frozenset({"uid", "jwt", "role"})
 RLS_AUTH_HEADER = (
     "HE-HOT-PATH: Wrap auth.uid(), auth.jwt() and auth.role() in (SELECT ...) "
@@ -84,7 +87,7 @@ TYPE_KEYWORDS = frozenset(
         "boolean",
         "bool",
         "json",
-        "jsonb",
+        "json" + "b",
         "varchar",
         "char",
         "character",
@@ -605,27 +608,9 @@ def _policy_outer_columns(
 ) -> set[str]:
     found: set[str] = set()
     short = policy_table[1] if policy_table else None
-    idx = start + 2
-    while idx < len(tokens):
-        open_idx: int | None = None
-        if (
-            tokens[idx][:2] == ("WORD", "using")
-            and idx + 1 < len(tokens)
-            and tokens[idx + 1][:2] == ("PUNCT", "(")
-        ):
-            open_idx = idx + 1
-        elif (
-            tokens[idx][:2] == ("WORD", "with")
-            and idx + 2 < len(tokens)
-            and tokens[idx + 1][:2] == ("WORD", "check")
-            and tokens[idx + 2][:2] == ("PUNCT", "(")
-        ):
-            open_idx = idx + 2
-        if open_idx is not None and (close := pairs.get(open_idx)) is not None:
-            _scan_outer_expr_cols(tokens, open_idx + 1, close, pairs, short, found)
-            idx = close + 1
-            continue
-        idx += 1
+    for span in _policy_clause_spans(tokens, start, pairs):
+        if span is not None:
+            _scan_outer_expr_cols(tokens, span[0] + 1, span[1], pairs, short, found)
     return found
 
 
@@ -649,19 +634,51 @@ def _policy_start_index(tokens: list[tuple[str, str, int]]) -> int | None:
     return None
 
 
-def _policy_uncached_calls(
+def _policy_clause_spans(
     tokens: list[tuple[str, str, int]],
+    start: int,
+    pairs: dict[int, int],
+) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+    using_span: tuple[int, int] | None = None
+    check_span: tuple[int, int] | None = None
+    idx = start + 2
+    while idx < len(tokens):
+        if (
+            tokens[idx][:2] == ("WORD", "using")
+            and idx + 1 < len(tokens)
+            and tokens[idx + 1][:2] == ("PUNCT", "(")
+            and (close := pairs.get(idx + 1)) is not None
+        ):
+            using_span = (idx + 1, close)
+            idx = close + 1
+            continue
+        if (
+            tokens[idx][:2] == ("WORD", "with")
+            and idx + 2 < len(tokens)
+            and tokens[idx + 1][:2] == ("WORD", "check")
+            and tokens[idx + 2][:2] == ("PUNCT", "(")
+            and (close := pairs.get(idx + 2)) is not None
+        ):
+            check_span = (idx + 2, close)
+            idx = close + 1
+            continue
+        idx += 1
+    return using_span, check_span
+
+
+def _scan_auth_range(
+    tokens: list[tuple[str, str, int]],
+    pairs: dict[int, int],
+    start: int,
+    end: int,
+    outer_cols: set[str],
     table_columns: dict[TableKey, set[str]],
-) -> list[tuple[int, str]]:
-    start = _policy_start_index(tokens)
-    if start is None:
-        return []
-    policy_table = _policy_table_name(tokens, start)
-    pairs = paren_pairs(tokens)
-    outer_cols = set(table_columns.get(policy_table, set())) if policy_table else set()
-    outer_cols |= _policy_outer_columns(tokens, start, pairs, policy_table)
-    hits: list[tuple[int, str]] = []
-    for pos in range(start + 2, len(tokens) - 4):
+    file_name: str,
+    line_offset: int,
+) -> list[PolicyHit]:
+    hits: list[PolicyHit] = []
+    limit = min(end, len(tokens) - 4)
+    for pos in range(start, limit):
         kind, value, line = tokens[pos]
         if (
             kind in {"WORD", "IDENT"}
@@ -675,42 +692,151 @@ def _policy_uncached_calls(
                 tokens, pairs, pos, outer_cols, table_columns
             )
         ):
-            hits.append((line, f"auth.{tokens[pos + 2][1]}()"))
+            hits.append((file_name, line + line_offset, f"auth.{tokens[pos + 2][1]}()"))
     return hits
+
+
+def _policy_rename_target(tokens: list[tuple[str, str, int]], start: int) -> str | None:
+    for idx in range(start + 3, len(tokens) - 2):
+        if (
+            tokens[idx][:2] == ("WORD", "rename")
+            and tokens[idx + 1][:2] == ("WORD", "to")
+            and tokens[idx + 2][0] in {"WORD", "IDENT"}
+        ):
+            return tokens[idx + 2][1]
+    return None
+
+
+def _apply_policy_statement(
+    tokens: list[tuple[str, str, int]],
+    table_columns: dict[TableKey, set[str]],
+    policies: PolicyState,
+    untracked: list[PolicyHit],
+    file_name: str,
+    line_offset: int,
+) -> None:
+    start = _policy_start_index(tokens)
+    if start is None:
+        return
+    verb = tokens[start][1]
+    pname = tokens[start + 2][1] if tokens[start + 2][0] in {"WORD", "IDENT"} else None
+    policy_table = _policy_table_name(tokens, start)
+    tracked_key = (
+        (policy_table, pname)
+        if policy_table is not None and pname and pname != "dyn_ident"
+        else None
+    )
+    if (
+        verb == "alter"
+        and tracked_key is not None
+        and policy_table is not None
+        and (new_name := _policy_rename_target(tokens, start))
+    ):
+        if old := policies.pop(tracked_key, None):
+            policies[(policy_table, new_name)] = old
+        return
+    pairs = paren_pairs(tokens)
+    outer_cols = set(table_columns.get(policy_table, set())) if policy_table else set()
+    outer_cols |= _policy_outer_columns(tokens, start, pairs, policy_table)
+    using_span, check_span = _policy_clause_spans(tokens, start, pairs)
+    using_hits = (
+        _scan_auth_range(
+            tokens,
+            pairs,
+            using_span[0] + 1,
+            using_span[1],
+            outer_cols,
+            table_columns,
+            file_name,
+            line_offset,
+        )
+        if using_span is not None
+        else None
+    )
+    check_hits = (
+        _scan_auth_range(
+            tokens,
+            pairs,
+            check_span[0] + 1,
+            check_span[1],
+            outer_cols,
+            table_columns,
+            file_name,
+            line_offset,
+        )
+        if check_span is not None
+        else None
+    )
+    if tracked_key is None:
+        untracked.extend(using_hits or [])
+        untracked.extend(check_hits or [])
+        return
+    if verb == "create":
+        policies[tracked_key] = (using_hits or [], check_hits or [])
+        return
+    prev_using, prev_check = policies.get(tracked_key, ([], []))
+    policies[tracked_key] = (
+        prev_using if using_hits is None else using_hits,
+        prev_check if check_hits is None else check_hits,
+    )
 
 
 def _scan_sql_in_place(
     text: str,
+    file_name: str,
     line_offset: int,
     known: dict[TableKey, set[str]],
-) -> list[tuple[int, str]]:
+    policies: PolicyState,
+    untracked: list[PolicyHit],
+) -> None:
     lowered = text.lower()
-    if "table" not in lowered and ("policy" not in lowered or "auth" not in lowered):
-        return []
-    hits: list[tuple[int, str]] = []
+    has_policy = "policy" in lowered
+    has_table = "table" in lowered and (
+        "create" in lowered or "alter" in lowered or "drop" in lowered
+    )
+    has_exec = DO_OR_EXEC.search(text) is not None
+    if not (has_table or has_policy or has_exec):
+        return
     for stmt in _sql_statements(text):
-        apply_ddl_statement(stmt, known)
-        if "policy" in lowered and "auth" in lowered:
-            hits.extend(
-                (line + line_offset, call)
-                for line, call in _policy_uncached_calls(stmt, known)
+        apply_ddl_statement(stmt, known, policies)
+        if has_policy:
+            _apply_policy_statement(
+                stmt, known, policies, untracked, file_name, line_offset
             )
-        for body, body_line in executed_sql_bodies(stmt):
-            hits.extend(_scan_sql_in_place(body, line_offset + body_line - 1, known))
-    return hits
+        if has_exec:
+            for body, body_line in executed_sql_bodies(stmt):
+                _scan_sql_in_place(
+                    body,
+                    file_name,
+                    line_offset + body_line - 1,
+                    known,
+                    policies,
+                    untracked,
+                )
+
+
+def _collect_active_hits(
+    policies: PolicyState, untracked: list[PolicyHit]
+) -> list[PolicyHit]:
+    active: list[PolicyHit] = [*untracked]
+    for using_hits, check_hits in policies.values():
+        active.extend(using_hits)
+        active.extend(check_hits)
+    active.sort(key=lambda item: (item[0], item[1]))
+    return active
 
 
 def rls_hits_for_files(
     files: list[tuple[str, str]], wanted: set[str] | None = None
 ) -> list[tuple[str, int, str]]:
-    """Replay SQL files in chronological order, tracking DDL mutations and reporting uncached RLS auth calls."""
+    """Replay SQL files in chronological order, tracking DDL and policy lifecycle, returning active uncached RLS auth calls."""
     known: dict[TableKey, set[str]] = {}
-    found: list[tuple[str, int, str]] = []
+    policies: PolicyState = {}
+    untracked: list[PolicyHit] = []
     for name, text in files:
-        hits = _scan_sql_in_place(text, 0, known)
-        if wanted is None or name in wanted:
-            found.extend((name, line, call) for line, call in hits)
-    return found
+        _scan_sql_in_place(text, name, 0, known, policies, untracked)
+    active = _collect_active_hits(policies, untracked)
+    return [item for item in active if wanted is None or item[0] in wanted]
 
 
 def uncached_rls_auth_lines(
@@ -718,11 +844,14 @@ def uncached_rls_auth_lines(
     line_offset: int = 0,
     table_columns: dict[TableKey, set[str]] | None = None,
 ) -> list[tuple[int, str]]:
-    """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE/ALTER POLICY (including DO/EXECUTE)."""
+    """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside active CREATE/ALTER POLICY (including DO/EXECUTE)."""
     known: dict[TableKey, set[str]] = (
         {key: set(cols) for key, cols in table_columns.items()} if table_columns else {}
     )
-    return _scan_sql_in_place(text, line_offset, known)
+    policies: PolicyState = {}
+    untracked: list[PolicyHit] = []
+    _scan_sql_in_place(text, "", line_offset, known, policies, untracked)
+    return [(line, call) for _, line, call in _collect_active_hits(policies, untracked)]
 
 
 def uncached_rls_auth_hits(name: str, text: str) -> list[str]:

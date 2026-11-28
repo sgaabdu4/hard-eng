@@ -180,6 +180,9 @@ def filter_deno_manifests(
     manifests: list[Path], root: Path | None = None
 ) -> list[Path]:
     """Keep owning Deno roots; skip folders with package.json or owned by a parent Deno workspace."""
+    from deno_test_guards import reject_unowned_supabase_shared
+
+    reject_unowned_supabase_shared(manifests, root)
     js_dirs = {path.parent for path in manifests if path.name == "package.json"}
     deno_by_dir: dict[Path, Path] = {}
     for path in manifests:
