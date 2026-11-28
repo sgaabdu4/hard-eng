@@ -98,8 +98,8 @@ def test_a_gap_and_a_radius_outside_the_token_lists_stay_with_the_reviewer(
     tmp_path: Path, project: Path
 ) -> None:
     answer = answer_with(
-        "image-1.png: Row to Next [gap] 12 px is not a spacing token; "
-        "image-1.png: Chip [radius] 7 px is not a rounded token Fix: use a token."
+        f"image-1.png: Row to Next [gap] 12 px is not a spacing token {CITE}; "
+        f"image-1.png: Chip [radius] 7 px is not a rounded token {CITE} Fix: use a token."
     )
     record, _ = look_with(tmp_path, project, OUTSIDE_THE_LISTS, answer)
     line = stored_rule(record, "Design system")

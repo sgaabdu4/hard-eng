@@ -183,7 +183,9 @@ def _is_cite(quote: str, design: str) -> bool:
 
 def without_cites(line: str, design: str) -> str:
     """The Design system line with each double-quoted text that the design text holds taken out, so the words of DESIGN.md never count as the reviewer's own claim, number or key; any other line stays whole. The file heading that `look` adds is no part of the design text."""
-    return _uncited(line, design) if split_rule_line(line)[0] == "Design system" else line
+    return (
+        _uncited(line, design) if split_rule_line(line)[0] == "Design system" else line
+    )
 
 
 def _uncited(text: str, design: str) -> str:
@@ -239,11 +241,19 @@ def rule_refusal(
     keys: Keys | None = None,
     design: str = "",
 ) -> str | None:
-    """Why a Fail line cannot stand: its own count says 0 removed, it names no fix or no frame of the run, it states a measured fact outside a measured item, a measured item has no key, or, with the design text, a Design system item cites no source."""
-    if design:
-        if cited := cite_problem(rule_lines, design):
-            return cited
-        rule_lines = [without_cites(line, design) for line in rule_lines]
+    """Why a Fail line cannot stand: its form (see `form_refusal`, checked with each verified DESIGN.md quote taken out), or, with the design text and when the form is right, a Design system item that cites no source."""
+    checked = (
+        [without_cites(line, design) for line in rule_lines] if design else rule_lines
+    )
+    return form_refusal(checked, names, keys) or (
+        cite_problem(rule_lines, design) if design else None
+    )
+
+
+def form_refusal(
+    rule_lines: list[str], names: list[str], keys: Keys | None = None
+) -> str | None:
+    """Why a Fail line cannot stand: its own count says 0 removed, it names no fix or no frame of the run, it states a measured fact outside a measured item, or a measured item has no key."""
     if empty := [
         line
         for line in rule_lines
