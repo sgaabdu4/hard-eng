@@ -280,28 +280,37 @@ const seatOf = (button) => {
   while (seat !== document.body && seat.children.length === 1 && textOf(seat) === textOf(button)) seat = seat.parentElement;
   return seat;
 };
+const seats = new Map();
 for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribute("role") === "button") && !inField(c))) {
+  groups.set(el.parentElement, [...(groups.get(el.parentElement) || []), el]);
   const seat = seatOf(el);
-  groups.set(seat, [...(groups.get(seat) || []), el]);
+  seats.set(seat, [...(seats.get(seat) || []), el]);
 }
 const colourOf = (el, s) => [ownText(el) ? s.color : "", s.backgroundColor, s.borderTopWidth !== "0px" ? s.borderTopColor : ""];
 const rgbKey = (c) => rgb(c).slice(0, 3).join(",");
 const pageInk = new Set([document.body, document.querySelector("main")].filter(Boolean).map((el) => rgbKey(getComputedStyle(el).color)));
 const pageHeading = document.querySelector("h1");
 const pageLevel = (el) => ["BODY", "MAIN"].includes(el.tagName) || Boolean(pageHeading && el.contains(pageHeading));
+const stepped = (m) => {
+  const under = solid(m.parentElement);
+  const c = getComputedStyle(m).backgroundColor;
+  if (!under || hue(rgb(c), true) === null) return false;
+  const [r, g, b, a] = rgb(c);
+  const o = parseFloat(getComputedStyle(m).opacity);
+  const painted = [r, g, b].map((v, i) => o * (v * a + under[i] * (1 - a)) + (1 - o) * under[i]);
+  return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
+};
+const isFilled = (m) => {
+  if (m.disabled || m.getAttribute("aria-disabled") === "true") return false;
+  const c = getComputedStyle(m).backgroundColor;
+  return opaque(c) && c !== getComputedStyle(m.parentElement).backgroundColor && (hue(rgb(c)) !== null || stepped(m));
+};
+for (const members of seats.values()) {
+  const filled = members.length > 1 ? members.filter(isFilled) : [];
+  if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
+}
 for (const [parent, members] of groups) {
   if (members.length > 1) {
-    const stepped = (m) => {
-      const under = solid(m.parentElement);
-      const c = getComputedStyle(m).backgroundColor;
-      if (!under || hue(rgb(c), true) === null) return false;
-      const [r, g, b, a] = rgb(c);
-      const o = parseFloat(getComputedStyle(m).opacity);
-      const painted = [r, g, b].map((v, i) => o * (v * a + under[i] * (1 - a)) + (1 - o) * under[i]);
-      return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
-    };
-    const filled = members.filter((m) => { if (m.disabled || m.getAttribute("aria-disabled") === "true") return false; const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== getComputedStyle(m.parentElement).backgroundColor && (hue(rgb(c)) !== null || stepped(m)); });
-    if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
     const seenLabels = new Map();
     for (const m of members) {
       const label = textOf(m).replace(/\\s+/g, " ").trim().toLowerCase();
@@ -323,7 +332,7 @@ for (const [parent, members] of groups) {
   }
   if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size });
   }
-  if ([...parent.children].some((c) => !members.some((m) => c.contains(m)) && visible(c) && textOf(c))) continue;
+  if ([...parent.children].some((c) => !members.includes(c) && visible(c) && textOf(c))) continue;
   if (parent.querySelector("input:not([type=hidden]),select,textarea")) continue;
   const block = parent.parentElement;
   const box = block.getBoundingClientRect();
