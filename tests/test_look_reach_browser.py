@@ -184,3 +184,9 @@ def test_a_control_is_never_paired_with_text_from_another_page_region(
         item["at"]: item["to"] for item in record["measured"]["reach"] if "gap" in item
     }
     assert pairs == {"Landlords": "Listings", "Call tenant": "412 3rd Ave"}, pairs
+    marked = [
+        item["at"]
+        for item in record["measured"]["reach"]
+        if item.get("grouped") is True
+    ]
+    assert marked == ["Any House Flat"], marked
