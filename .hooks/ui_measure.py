@@ -670,10 +670,12 @@ for (const el of controls) {
   for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
   let best = null;
   const region = regionOf(el.parentElement);
+  let apart = false;
   for (const run of lines) {
-    if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING) || regionOf(run.host) !== region) continue;
+    if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
     const near = run.rects.filter((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1 && r.right <= b.left + 1);
     if (!near.length) continue;
+    if (regionOf(run.host) !== region) { apart = true; continue; }
     let common = run.host;
     while (common && !chain.has(common)) common = common.parentElement;
     if (!common) continue;
@@ -681,7 +683,10 @@ for (const el of controls) {
     if (!best || level < best.level || (level === best.level && right > best.right)) best = { level, right, common, text: run.n.nodeValue };
   }
   const block = best && blockOf(best.common);
-  if (!block) continue;
+  if (!block) {
+    if (!best && apart) reach.push({ at, grouped: true });
+    continue;
+  }
   const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
   const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
   const fact = { at, to: best.text.replace(/\\s+/g, " ").trim().slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
