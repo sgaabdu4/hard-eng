@@ -16,7 +16,7 @@ from test_look import (
     make_images,
     run_look,
 )
-from test_shipping import _PR_URL, _UI_BODY, _UNDO
+from test_shipping import _PR_URL, _UI_BODY, _UNDO, _check
 from test_ui_quality import (
     measured_after,
     serve_attachments,
@@ -58,7 +58,7 @@ def look_problem_at(project: Path, images: list[Path], head: str) -> str | None:
         if wanted <= {item["sha256"] for item in listed(record, "images")}
     ]
     block = look.block_text(records[0])
-    return ui_proof.look_problem(project, head, block, after, "", "", True)
+    return ui_proof.look_problem(project, head, block, after, "", "", "")
 
 
 def test_ready_refuses_a_branch_whose_look_runs_all_reused_an_image(
@@ -120,14 +120,23 @@ def test_a_single_run_that_read_every_image_needs_no_second_read(
 
 def reused_pr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, str, bytes, str]:
-    """A ready PR whose only look record reuses its After image from an earlier head of the branch."""
+) -> tuple[Path, str, str, bytes]:
+    """A ready PR with two commits on its branch whose only look record reuses its After image; returns the root, the base commit, the first branch commit and the After bytes."""
     import look
 
     fixture, fake = ship_setup(tmp_path, monkeypatch)
     root = fixture.root
+    base = git(root, "rev-parse", "HEAD~1").strip()
+    first = fixture.head
+    git(root, "commit", "--allow-empty", "-qm", "second branch commit")
+    head = git(root, "rev-parse", "HEAD").strip()
+    fake.pulls[0]["head"] = {
+        "ref": "feature/shipping",
+        "sha": head,
+        "repo": {"full_name": "acme/widget"},
+    }
+    fake.check_payload = [{"total_count": 1, "check_runs": [_check(head)]}]
     after = measured_after(root)
-    earlier = git(root, "rev-parse", "HEAD~1").strip()
     reuse = {
         "images": [
             {
@@ -135,14 +144,14 @@ def reused_pr(
                 "sha256": sha_of(after),
                 "read": True,
                 "read_at": "2026-11-17T10:00:01Z",
-                "carried_from": earlier,
+                "carried_from": first,
             }
         ]
     }
-    record = write_look(root, fixture.head, after, **reuse)
+    record = write_look(root, head, after, **reuse)
     fake.pulls[0]["body"] = f"{_UI_BODY}\n{look.block_text(record)}\n{_UNDO}"
     serve_attachments(monkeypatch, after)
-    return root, earlier, after, fixture.head
+    return root, base, first, after
 
 
 def test_ship_ready_refuses_a_reused_look_record_without_a_full_read(
@@ -156,6 +165,27 @@ def test_ship_ready_refuses_a_reused_look_record_without_a_full_read(
 def test_ship_ready_passes_when_an_earlier_head_of_the_branch_read_every_image(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root, earlier, after, _ = reused_pr(tmp_path, monkeypatch)
-    write_look(root, earlier, after)
+    root, _, first, after = reused_pr(tmp_path, monkeypatch)
+    write_look(root, first, after)
     shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
+
+
+def test_a_full_read_from_the_base_branch_is_not_a_read_on_this_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, base, _, after = reused_pr(tmp_path, monkeypatch)
+    write_look(root, base, after)
+    with pytest.raises(shipping.ShippingError, match="look --all"):
+        shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
+
+
+def test_the_refusal_keeps_the_plan_of_the_rejected_review(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    items = [{"sha256": "1" * 64, "carried_from": "2" * 40, "inputs": "k"}]
+    backing: dict[str, object] = {"images": items, "plan": "features/x/PLAN.md"}
+    problem = look_records.full_read_problem(project, "HEAD", backing, ["1" * 64], "")
+    assert problem is not None
+    assert "look --plan features/x/PLAN.md --all" in problem

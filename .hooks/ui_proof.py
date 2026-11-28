@@ -51,7 +51,8 @@ CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
 NATIVE = (".dart", ".swift", ".arb")
 MERGE_ROUTE = (
     "A PR that was merged outside ship has one more route: in a clean checkout of the base branch at its merge commit ({commit}), "
-    "or at a later commit that changed only test files, plans and Hard Eng files, run `browser capture`, then "
+    "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
+    "(`browser capture` for a web screen, native screenshots for a native one), then run "
     "`look <After images>`; put those After images and the `Look review:` block in the PR body, then run delivered again"
 )
 
@@ -644,9 +645,9 @@ def look_problem(
     after: list[bytes],
     plan_rel: str = "",
     plan_digest: str = "",
-    full_read: bool = False,
+    full_read: str | None = None,
 ) -> str | None:
-    """A clean look record for this head that covers each After image, and a PR block that matches it; with `full_read`, also one look run on this branch that read all of them with no reuse."""
+    """A clean look record for this head that covers each After image, and a PR block that matches it; with `full_read` (the commit where the branch left the base, or empty when unknown), also one look run on this branch that read all of them with no reuse."""
     from look_records import full_read_problem, records_for
 
     records = records_for(root, head)
@@ -658,10 +659,12 @@ def look_problem(
     ]
     if None not in problems:
         return problems[0]
-    if not full_read:
+    if full_read is None:
         return None
     backing = records[problems.index(None)]
-    return full_read_problem(root, head, backing, [sha256(data) for data in after])
+    return full_read_problem(
+        root, head, backing, [sha256(data) for data in after], full_read
+    )
 
 
 def is_native(visible: list[str]) -> bool:
@@ -683,7 +686,7 @@ def evidence_problem(
     routes: Sequence[str] = (),
     plan_rel: str = "",
     plan_digest: str = "",
-    full_read: bool = False,
+    full_read: str | None = None,
 ) -> str | None:
     if not is_native(visible) and (
         problem := measured_problem(root, head, after, routes)
@@ -707,7 +710,7 @@ def ship_problem(
     plan_digest: str = "",
     full_read: bool = False,
 ) -> str | None:
-    """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `full_read` also needs one look run on this branch that read every After image with no reuse."""
+    """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `full_read` also needs one look run on this branch, after it left the base, that read every After image with no reuse."""
     from gate_config import generated_sources
     from ship_evidence import UI_APPEARANCE_UNCHANGED
 
@@ -755,7 +758,7 @@ def ship_problem(
         surface_routes(plan_text),
         plan_rel,
         verified_digest,
-        full_read,
+        merge_base(root, base_ref, head=head, base_sha=base_sha) if full_read else None,
     )
 
 
@@ -873,7 +876,14 @@ def ui_evidence(
     """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
     from ship_evidence import attachment_urls
 
-    urls = attachment_urls(pull.body, file_names(files, patterns), patterns)
+    try:
+        urls = attachment_urls(pull.body, file_names(files, patterns), patterns)
+    except ValueError as error:
+        if not merged:
+            raise
+        raise ValueError(
+            f"{error}. {MERGE_ROUTE.format(commit=merged[:12])}"
+        ) from error
     kinds = {url: check_attachment(root, url) for url in urls}
     final = urls[len(urls) // 2 :]
     after = [url for url in final if kinds[url].startswith("image/")]
