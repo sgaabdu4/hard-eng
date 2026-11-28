@@ -886,6 +886,7 @@ def test_rls_natural_order_db_isolation_and_js_tooling_beside_deno(
             "supabase/functions/package.json": '{"name": "fn-tools"}\n',
             "supabase/functions/deno.json": '{"workspace": ["./fn1"]}\n',
             "supabase/functions/vitest.config.ts": "export default {};\n",
+            "supabase/functions/vitest.setup.ts": "export const ready = true;\n",
             "supabase/functions/node_modules/pkg/index.ts": "export const x = 1;\n",
             "supabase/functions/fn1/deno.json": "{}\n",
             "supabase/functions/fn1/index.ts": "export const ok = 1;\n",
@@ -906,7 +907,7 @@ def test_rls_natural_order_db_isolation_and_js_tooling_beside_deno(
     (js_side / "supabase/functions/webhook/index.ts").write_text(
         "export const w = 1;\n"
     )
-    with pytest.raises(ValueError, match="supabase/functions/deno.json"):
+    with pytest.raises(ValueError, match="shadowing supabase/functions/package.json"):
         deno_setup.filter_deno_manifests(
             [
                 js_side / "supabase/functions/package.json",

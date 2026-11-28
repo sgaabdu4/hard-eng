@@ -333,14 +333,24 @@ def deno_freshness_step_text(
 IGNORED_FN_DIRS = frozenset(
     ("node_modules", ".git", ".deno", "vendor", "dist", "build", "coverage")
 )
-JS_TOOL_CONFIG_SUFFIXES = (
-    ".config.ts",
-    ".config.js",
-    ".config.mts",
-    ".config.cts",
-    ".config.mjs",
-    ".config.cjs",
-)
+
+
+def _unowned_shared_message(
+    rel_fn: str, rel: str, fn_dirs: list[Path], has_pkg_json: bool
+) -> str:
+    members = ", ".join(f'"./{folder.name}"' for folder in fn_dirs)
+    if has_pkg_json:
+        return (
+            f"{rel_fn} contains unowned Deno source {rel} alongside per-function "
+            f"deno.json manifests and a shadowing {rel_fn}/package.json; add a "
+            f"deno.json inside its subfolder or remove {rel_fn}/package.json and "
+            f'add {rel_fn}/deno.json with "workspace": [{members}]'
+        )
+    return (
+        f"{rel_fn} contains unowned shared Deno source {rel} alongside per-function "
+        f'deno.json manifests; add {rel_fn}/deno.json with "workspace": [{members}] '
+        "so Hard Eng checks shared code under Deno"
+    )
 
 
 def _reject_unowned_in_dir(
@@ -364,25 +374,14 @@ def _reject_unowned_in_dir(
         if not item.is_file() or item.suffix not in DENO_SUFFIXES:
             continue
         rel_parts = item.relative_to(fn_root).parts
-        if IGNORED_FN_DIRS & set(rel_parts):
-            continue
-        if (
-            has_pkg_json
-            and len(rel_parts) == 1
-            and item.name.endswith(JS_TOOL_CONFIG_SUFFIXES)
-        ):
+        if IGNORED_FN_DIRS & set(rel_parts) or (has_pkg_json and len(rel_parts) == 1):
             continue
         res = item.resolve()
         if any(res.is_relative_to(folder) for folder in local_dirs):
             continue
         rel = item.relative_to(root).as_posix()
         rel_fn = fn_root.relative_to(root.resolve()).as_posix()
-        members = ", ".join(f'"./{folder.name}"' for folder in fn_dirs)
-        raise ValueError(
-            f"{rel_fn} contains unowned shared Deno source {rel} alongside per-function "
-            f'deno.json manifests; add {rel_fn}/deno.json with "workspace": [{members}] '
-            "so Hard Eng checks shared code under Deno"
-        )
+        raise ValueError(_unowned_shared_message(rel_fn, rel, fn_dirs, has_pkg_json))
 
 
 def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> None:
