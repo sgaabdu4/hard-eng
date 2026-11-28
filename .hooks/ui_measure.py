@@ -198,12 +198,15 @@ COLOUR_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
 const solid = (el) => {
   const layers = [];
+  let covered = false;
   for (let n = el; n; n = n.parentElement) {
     const s = getComputedStyle(n);
-    if (s.backgroundImage !== "none" || parseFloat(s.opacity) < 1) return null;
+    if (parseFloat(s.opacity) < 1) return null;
+    if (covered) continue;
+    if (s.backgroundImage !== "none") return null;
     const c = rgb(s.backgroundColor);
     layers.push(c);
-    if (c[3] >= 1) break;
+    covered = c[3] >= 1;
   }
   return layers.reduceRight((bg, c) => bg.map((v, i) => c[i] * c[3] + v * (1 - c[3])), [255, 255, 255]);
 };
