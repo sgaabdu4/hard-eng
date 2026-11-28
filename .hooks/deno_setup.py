@@ -833,7 +833,10 @@ def deno_stale(
     pairs = [(spec, current) for spec, current, _ in rows]
     seen_pairs = set(pairs)
     if directory is not None:
-        for spec, current in deno_inline_specs(directory):
+        from deno_test_guards import deno_manifest_specs
+
+        specs = deno_inline_specs(directory) + deno_manifest_specs(directory)
+        for spec, current in specs:
             if (spec, current) not in seen_pairs:
                 seen_pairs.add((spec, current))
                 ceilings.setdefault(spec, None)

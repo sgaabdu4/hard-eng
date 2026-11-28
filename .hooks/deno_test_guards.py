@@ -230,11 +230,42 @@ def deno_test_switch_offs(
     return found
 
 
-def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> None:
-    """Refuse supabase/functions/<fn>/deno.json + sibling unowned _shared TS/JS files without a workspace manifest."""
-    if root is None:
-        return
-    fn_root = root / "supabase/functions"
+def deno_manifest_specs(directory: Path) -> list[tuple[str, str]]:
+    """Return distinct (canonical npm/jsr package, current version) pairs declared in deno.json imports/scopes."""
+    from deno_setup import (
+        _add_inline_spec,
+        _lock_specifiers,
+        _workspace_member_manifests,
+        deno_manifest,
+        read_deno_config,
+    )
+
+    locked = _lock_specifiers(directory)
+    seen: list[tuple[str, str]] = []
+    seen_set: set[tuple[str, str]] = set()
+    manifest = deno_manifest(directory)
+    if manifest is None:
+        return seen
+    for current in (manifest, *_workspace_member_manifests(directory)):
+        try:
+            cfg = read_deno_config(current)
+        except (OSError, ValueError, TypeError):
+            continue
+        mappings: list[object] = [cfg.get("imports")]
+        scopes = cfg.get("scopes")
+        if isinstance(scopes, dict):
+            mappings.extend(scopes.values())
+        for mapping in mappings:
+            if isinstance(mapping, dict):
+                for val in mapping.values():
+                    if isinstance(val, str) and val.startswith(("npm:", "jsr:")):
+                        _add_inline_spec(val, locked, seen, seen_set)
+    return seen
+
+
+def _reject_unowned_in_dir(
+    fn_root: Path, manifests: list[Path], manifest_dirs: set[Path], root: Path
+) -> None:
     if (
         not fn_root.is_dir()
         or (fn_root / "deno.json").is_file()
@@ -251,7 +282,6 @@ def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> 
     )
     if not fn_dirs:
         return
-    manifest_dirs = {m.parent.resolve() for m in manifests}
     for item in sorted(fn_root.rglob("*")):
         if not item.is_file() or item.suffix not in DENO_SUFFIXES:
             continue
@@ -259,12 +289,31 @@ def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> 
         if any(res.is_relative_to(folder) for folder in manifest_dirs):
             continue
         rel = item.relative_to(root).as_posix()
+        rel_fn = fn_root.relative_to(root.resolve()).as_posix()
         members = ", ".join(f'"./{folder.name}"' for folder in fn_dirs)
         raise ValueError(
-            f"supabase/functions contains unowned shared Deno source {rel} alongside per-function "
-            f'deno.json manifests; add supabase/functions/deno.json with "workspace": [{members}] '
+            f"{rel_fn} contains unowned shared Deno source {rel} alongside per-function "
+            f'deno.json manifests; add {rel_fn}/deno.json with "workspace": [{members}] '
             "so Hard Eng checks shared code under Deno"
         )
+
+
+def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> None:
+    """Refuse supabase/functions/<fn>/deno.json + sibling unowned _shared TS/JS files at any depth without a workspace manifest."""
+    if root is None:
+        return
+    manifest_dirs = {m.parent.resolve() for m in manifests}
+    fn_roots = sorted(
+        {
+            m.parent.resolve().parent
+            for m in manifests
+            if m.name in {"deno.json", "deno.jsonc"}
+            and m.parent.resolve().parent.name == "functions"
+            and m.parent.resolve().parent.parent.name == "supabase"
+        }
+    )
+    for fn_root in fn_roots:
+        _reject_unowned_in_dir(fn_root, manifests, manifest_dirs, root)
 
 
 DENO_SHELL_CMD = re.compile(

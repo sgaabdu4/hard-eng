@@ -194,8 +194,7 @@ def biome_children(
             and (root / child["path"]).resolve().is_relative_to(base)
         )
     if (
-        group["path"] != "."
-        or language != "javascript"
+        language != "javascript"
         or gate.get("role") not in {"format-lint", "focused-tests", "typing-style"}
         or gate.get("report")
         or command[:2] not in (["biome", "ci"], ["biome", "lint"])
@@ -206,17 +205,24 @@ def biome_children(
         )
     ):
         return ()
-    js_children = [
-        root / child["path"]
-        for child in child_groups(group, gate.get("role"), groups)
-        if any(
-            check.get("role") == gate.get("role") and check["command"] == command
-            for check in child["checks"]
-        )
-    ]
+    base = (root / group["path"]).resolve()
+    js_children = (
+        [
+            root / child["path"]
+            for child in child_groups(group, gate.get("role"), groups)
+            if any(
+                check.get("role") == gate.get("role") and check["command"] == command
+                for check in child["checks"]
+            )
+        ]
+        if group["path"] == "."
+        else []
+    )
     deno_children = [
         root / child["path"]
         for child in (groups if all_groups is None else all_groups)
-        if child["path"] != group["path"] and child.get("language") == "deno"
+        if child["path"] != group["path"]
+        and child.get("language") == "deno"
+        and (root / child["path"]).resolve().is_relative_to(base)
     ]
     return tuple(dict.fromkeys((*js_children, *deno_children)))

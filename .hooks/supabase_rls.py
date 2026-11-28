@@ -1,6 +1,7 @@
 """SQL lexer and uncorrelated-InitPlan analyzer for RLS auth.uid()/jwt()/role() policies."""
 
 import re
+from pathlib import PurePosixPath
 
 from supabase_sql_ddl import (
     PolicyHit,
@@ -826,16 +827,31 @@ def _collect_active_hits(
     return active
 
 
+def _supabase_project_scope(name: str) -> str:
+    """Group SQL migrations by Supabase project directory so sibling projects never erase each other's policy state."""
+    parts = PurePosixPath(name).parts
+    for index, part in enumerate(parts):
+        if part == "supabase":
+            return "/".join(parts[: index + 1])
+    return str(PurePosixPath(name).parent)
+
+
 def rls_hits_for_files(
     files: list[tuple[str, str]], wanted: set[str] | None = None
 ) -> list[tuple[str, int, str]]:
-    """Replay SQL files in chronological order, tracking DDL and policy lifecycle, returning active uncached RLS auth calls."""
-    known: dict[TableKey, set[str]] = {}
-    policies: PolicyState = {}
-    untracked: list[PolicyHit] = []
+    """Replay SQL files chronologically per database scope, returning active uncached RLS auth calls."""
+    grouped: dict[str, list[tuple[str, str]]] = {}
     for name, text in files:
-        _scan_sql_in_place(text, name, 0, known, policies, untracked)
-    active = _collect_active_hits(policies, untracked)
+        grouped.setdefault(_supabase_project_scope(name), []).append((name, text))
+    active: list[PolicyHit] = []
+    for scope_files in grouped.values():
+        known: dict[TableKey, set[str]] = {}
+        policies: PolicyState = {}
+        untracked: list[PolicyHit] = []
+        for name, text in scope_files:
+            _scan_sql_in_place(text, name, 0, known, policies, untracked)
+        active.extend(_collect_active_hits(policies, untracked))
+    active.sort(key=lambda item: (item[0], item[1]))
     return [item for item in active if wanted is None or item[0] in wanted]
 
 

@@ -305,6 +305,13 @@ def gate_scanner(group: Group, gate: Gate, scanner: str | None) -> str | None:
         "react": "react-doctor",
         "deployment": "trivy",
     }.get(gate.get("role", ""), scanner)
+    if (
+        gate.get("role") == "vulnerabilities"
+        and gate.get("command")
+        and Path(gate["command"][0]).name == "deno"
+        and "audit" in gate["command"][1:]
+    ):
+        return "deno-audit"
     return {
         ("python", "imports"): "import-linter",
         ("python", "dependencies"): "deptry",
