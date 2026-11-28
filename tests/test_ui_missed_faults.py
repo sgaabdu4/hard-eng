@@ -152,6 +152,7 @@ def pair(second: str) -> str:
 TONAL = {
     "pale-blue": (pair("color:#1e3a8a;background:#dbeafe"), 1),
     "pale-indigo": (pair("color:#312e81;background:#e0e7ff"), 1),
+    "pale-sage": (pair("color:#14532d;background:#e6efe9"), 1),
     "outline": (
         pair("color:#1e3a8a;background:transparent;border:1px solid #1e3a8a"),
         0,
@@ -202,6 +203,72 @@ TONAL = {
 
 @pytest.mark.parametrize(("body", "count"), TONAL.values(), ids=TONAL)
 def test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
+) -> None:
+    assert count_at_each_width(tmp_path, site, browser, body, "competing-buttons") == [
+        count
+    ] * len(WIDTHS)
+
+
+SAGE = "color:#14532d;background:#e6efe9"
+FILLED = f"<button style='{BUTTON};color:#fff;background:#2d6a4f'>Save</button>"
+SAGE_BUTTON = f"<button style='{BUTTON};{SAGE}'>Preview</button>"
+
+
+def deeper(second: str, wrapper: str = "", attrs: str = "") -> str:
+    return (
+        f"<div>{FILLED}<div{wrapper}>"
+        f"<button{attrs} style='{BUTTON};{second}'>Preview</button></div></div>"
+    )
+
+
+def card(title: str, button: str) -> str:
+    return f"<div style='padding:8px'><p style='margin:0'>{title}</p>{button}</div>"
+
+
+WRAPPED = {
+    "sage-one-wrapper-deeper": (deeper(SAGE), 1),
+    "sage-two-wrappers-deeper": (
+        f"<div>{FILLED}<div><div><button style='{BUTTON};{SAGE}'>Preview</button></div></div></div>",
+        1,
+    ),
+    "sage-in-a-pill-wrapper-of-its-own": (
+        deeper(SAGE, " style='background:#fff;border-radius:8px'"),
+        1,
+    ),
+    "both-wrapped": (
+        (
+            f"<div><div>{FILLED}</div><div>"
+            f"<button style='{BUTTON};{SAGE}'>Preview</button></div></div>"
+        ),
+        1,
+    ),
+    "outline": (
+        deeper("color:#14532d;background:transparent;border:1px solid #14532d"),
+        0,
+    ),
+    "plain": (deeper("color:#14532d;background:transparent"), 0),
+    "grey": (deeper("color:#111;background:#f3f4f6"), 0),
+    "faded": (deeper(f"{SAGE};opacity:.5"), 0),
+    "disabled": (deeper(SAGE, attrs=" disabled"), 0),
+    "faint-alpha-fill": (deeper("color:#14532d;background:rgb(230 239 233 / 20%)"), 0),
+    "different-cards": (
+        f"<div>{card('Basic', FILLED)}{card('Plus', f'<div>{SAGE_BUTTON}</div>')}</div>",
+        0,
+    ),
+    "different-rows": (
+        (
+            f"<div><div style='display:flex'><span>Unit 4</span>{FILLED}</div>"
+            f"<div style='display:flex'><span>Unit 5</span><div>"
+            f"<button style='{BUTTON};{SAGE}'>Preview</button></div></div></div>"
+        ),
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "count"), WRAPPED.values(), ids=WRAPPED)
+def test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not(
     tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
 ) -> None:
     assert count_at_each_width(tmp_path, site, browser, body, "competing-buttons") == [
