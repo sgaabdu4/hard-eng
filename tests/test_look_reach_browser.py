@@ -64,3 +64,54 @@ def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
     assert far["Pay rent"] is False
     assert far["Reopen"] is False
     assert far["read the terms"] is True
+
+
+ICON = "<svg width=16 height=16 aria-hidden=true><circle cx=8 cy=8 r=6 /></svg>"
+GROUPS = (
+    "<!doctype html><html lang=en><title>Groups</title>"
+    "<style>body{margin:0;font:16px sans-serif}"
+    ".bar{display:flex;justify-content:space-between;align-items:center;width:1280px}"
+    ".end{display:flex;gap:8px;align-items:center}</style>"
+    "<body>"
+    f"<header class=bar><span>Acme</span><span>Admin Portal</span><div class=end>"
+    f"<button aria-label='Ask' style='{BUTTON}'>{ICON}</button>"
+    f"<button aria-label='Notifications' style='{BUTTON}'>{ICON}</button>"
+    f"<button style='{BUTTON}'>Logout</button></div></header>"
+    "<main><h1>Units</h1>"
+    "<article style='width:1200px'><header class=bar style='width:1200px'><span>Unit 9</span>"
+    f"<button style='{BUTTON}'>Edit card</button></header></article>"
+    "<nav class=bar style='width:1200px'><span>Section</span>"
+    f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
+    "<div role=toolbar class=bar style='width:1200px'><span>Bulk</span>"
+    f"<button style='{BUTTON}'>Archive</button></div>"
+    "<div role=tablist class=bar style='width:1200px'><span>Views</span>"
+    f"<button role=tab style='{BUTTON}'>Tab end</button></div>"
+    "<div class=bar style='width:1200px'><span>Unit 4</span>"
+    f"<button style='{BUTTON}'>Call landlord</button></div>"
+    "<div class=bar style='width:340px'><span>412 3rd Ave</span>"
+    f"<button style='{BUTTON}'>Call tenant</button></div>"
+    "</main>"
+    f"<footer class=bar><span>Terms</span><button style='{BUTTON}'>Contact us</button></footer>"
+    "</body>"
+)
+
+
+def test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages/groups.html").write_text(GROUPS)
+    name = session()
+    plain_step(tmp_path, name, "set", "viewport", "1280", "900")
+    plain_step(tmp_path, name, "open", f"{site}/groups.html")
+    try:
+        code = browser.browser_command(
+            tmp_path, ["measure", "--session", name, "--name", "state"]
+        )
+        assert code == 0
+    finally:
+        plain_step(tmp_path, name, "close")
+    record = json.loads((tmp_path / ".hard-eng/browser/state-1280.json").read_text())
+    rows = {item["at"]: item for item in record["measured"]["reach"]}
+    assert sorted(rows) == ["Call landlord", "Call tenant"], sorted(rows)
+    far = {fact.key: fact.ok for fact in reach_facts(record["measured"])}
+    assert far == {"Call landlord": False, "Call tenant": True}
