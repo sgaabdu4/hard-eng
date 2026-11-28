@@ -130,7 +130,7 @@ CARD_BUTTONS = ["Custom", "Last Month", "This Month", "This Week"]
 
 def reach_of(
     tmp_path: Path, site: str, browser: ModuleType, page: str, html: str
-) -> tuple[list[str], list[str], dict[str, bool]]:
+) -> tuple[list[str], list[str], dict[str, bool | None]]:
     record = json.loads(measured_page(tmp_path, site, browser, page, html))
     reach = record["measured"]["reach"]
     facts = sorted(item["at"] for item in reach if "gap" in item)
