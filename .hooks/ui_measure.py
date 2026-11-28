@@ -52,7 +52,7 @@ ITEM_KINDS = {
     "gap": "a claim that two neighbours touch, which opens its note after the tag with that claim, such as chips touch; any other gap item is judgement",
     "radius": "a claim that the corners are square, which opens its note after the tag with that claim, such as square corners; any other radius item is judgement",
     "tap": "the control size against its tap floor",
-    "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text; a control in a page bar or control group has no key, so write no far item for it",
+    "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text; a control in a page bar or control group, or with text only in another page region before it, has no key, so write no far item for it",
     "weight": "a claim that the element is bolder or lighter than named elements, which opens its note after the tag with bolder than or lighter than; a weight that is only unlike a neighbour is judgement",
     "align": "whether the text is centred in its parent: a claim that it is not (the default), or, when the note after the tag opens with the claim centred, a claim that it is; any other alignment claim is judgement",
     "judgement": "anything else: placement, any other alignment or weight claim, line count, wording",
