@@ -278,9 +278,10 @@ for (const [parent, members] of groups) {
     const behind = getComputedStyle(parent).backgroundColor;
     const under = solid(parent);
     const stepped = (c) => {
+      if (!under || hue(rgb(c), true) === null) return false;
       const [r, g, b, a] = rgb(c);
       const painted = [r, g, b].map((v, i) => v * a + under[i] * (1 - a));
-      return under && hue(rgb(c), true) !== null && (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
+      return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
     };
     const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && (hue(rgb(c)) !== null || stepped(c)); });
     if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
@@ -586,8 +587,11 @@ const backed = (el) => {
   const range = document.createRange();
   range.selectNodeContents(el);
   const b = range.getBoundingClientRect();
-  return document.elementsFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2).some((o) => {
-    if (o === el || o.contains(el) || el.contains(o)) return false;
+  const x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+  return [...document.body.querySelectorAll("*")].some((o) => {
+    if (o === el || o.contains(el) || el.contains(o) || !visible(o)) return false;
+    const r = o.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
     const s = getComputedStyle(o);
     return /^(IMG|VIDEO|CANVAS|SVG|PICTURE)$/i.test(o.tagName) || opaque(s.backgroundColor) || s.backgroundImage !== "none";
   });

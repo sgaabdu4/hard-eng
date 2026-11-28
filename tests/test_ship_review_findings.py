@@ -166,3 +166,54 @@ def test_a_refused_review_leaves_no_ship_record(
             "rebase",
         )
     assert not (branch / ".git/hard-eng/ship/1.json").exists()
+
+
+def test_a_reason_that_names_another_finding_does_not_answer_it(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "src/b.py:9 leak :: tracked separately at src/a.py:3")
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_finding_on_a_file_without_an_extension_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "src/b.py:9 leak :: closed by the caller")
+    head = review_with(
+        branch,
+        tmp_path,
+        monkeypatch,
+        "- [Dockerfile:12](Dockerfile#L12) runs as root\n- src/b.py:9 leak\nVERDICT: findings",
+    )
+    with pytest.raises(ValueError, match=r"answers: Dockerfile:12\. Reviewer output"):
+        challenge.shipping_note(branch, head)
+
+
+def test_an_interrupted_review_check_leaves_no_ship_record(
+    branch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    head = git(branch, "rev-parse", "HEAD")
+
+    def verified(*arguments: object) -> Shipment:
+        record_ship(branch, 1, head, "rebase")
+        return shipment(branch)
+
+    monkeypatch.setattr(ship_actions, "verify", Mock(side_effect=verified))
+    monkeypatch.setattr(
+        ship_actions, "shipping_note", Mock(side_effect=KeyboardInterrupt)
+    )
+    with pytest.raises(KeyboardInterrupt):
+        ship_actions.run(
+            branch,
+            "PLAN.md",
+            "https://github.com/fixture/project/pull/1",
+            "ready",
+            None,
+            "rebase",
+        )
+    assert not (branch / ".git/hard-eng/ship/1.json").exists()
