@@ -503,3 +503,74 @@ def test_supabase_round4_custom_domain_scoped_aliases_and_legacy_alias_mcp(
         assert pattern.search(secret_key), secret_key
     for plain_key in ("SUPABASE_URL", "SUPABASE_PROJECT_REF"):
         assert not pattern.search(plain_key), plain_key
+
+
+def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Reject literal headers on aliased Cloud MCP, preserve quoted SQL case, honor scope overrides, and block IP hosts."""
+    import mcp_setup
+    import supabase_setup
+    from conftest import commit, init
+
+    hdr_repo = tmp_path / "cloud-headers"
+    init(hdr_repo)
+    (hdr_repo / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "db": {
+                        "type": "http",
+                        "url": "https://mcp.supabase.com/mcp?project_ref=abcdefghijklmnopqrst&read_only=true",
+                        "headers": {"Authorization": "Bearer secret-value"},
+                    }
+                }
+            }
+        )
+        + "\n"
+    )
+    commit(hdr_repo, "headers")
+    changes: dict[str, str] = {}
+    with pytest.raises(ValueError, match="headers"):
+        mcp_setup.configure_mcp(hdr_repo, changes)
+    assert ".agents/mcp_config.json" not in changes
+
+    quoted_case_bad = (
+        'CREATE POLICY "bad_case" ON documents FOR SELECT TO authenticated USING (\n'
+        '  owner = (SELECT auth.uid() FROM memberships AS "DOCUMENTS" WHERE documents.id > 0 LIMIT 1)\n'
+        ");\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(quoted_case_bad) == [
+        (2, "auth.uid()")
+    ]
+    quoted_case_ok = (
+        'CREATE POLICY "ok_case" ON documents FOR SELECT TO authenticated USING (\n'
+        '  owner = (SELECT auth.uid() FROM memberships AS "DOCUMENTS" WHERE "DOCUMENTS".user_id = auth.uid() LIMIT 1)\n'
+        ");\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(quoted_case_ok) == []
+
+    override = tmp_path / "override-alias"
+    init(override)
+    (override / "deno.json").write_text(
+        json.dumps(
+            {
+                "imports": {"client": "npm:@supabase/supabase-js@2.49.0"},
+                "scopes": {"./app/": {"client": "./local.ts"}},
+            }
+        )
+        + "\n"
+    )
+    (override / "app").mkdir()
+    (override / "app/main.ts").write_text(
+        'import { x } from "client";\nexport const y = x;\n'
+    )
+    commit(override, "override")
+    assert "Supabase" not in agent_hooks.integrated_services(override)
+
+    _clear_supabase_env(monkeypatch)
+    monkeypatch.setenv("SUPABASE_PROJECT_REF", "abcdefghijklmnopqrst")
+    for ip_url in ("https://192.168.1.23:8443", "https://[fd00::1]:8443"):
+        monkeypatch.setenv("SUPABASE_URL", ip_url)
+        with pytest.raises(ValueError, match="conflicts with self-hosting"):
+            supabase_setup.supabase_server(tmp_path)

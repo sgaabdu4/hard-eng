@@ -2,11 +2,12 @@
 
 import os
 import posixpath
+import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
 from gate_config import Group
-from scope_check import glob_regex, left_out, tracked
+from scope_check import left_out, tracked
 from untrusted_input import DECLARATIONS, STRICT, jsonc_config
 
 DENO_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
@@ -225,7 +226,9 @@ def _normalize_pattern(pattern: str) -> str:
     return f"{norm}/" if trailing else norm
 
 
-def _pattern_matches(pattern: str, candidate: str) -> bool:
+def _pattern_matches(
+    pattern: str, candidate: str, *, match_ancestors: bool = True
+) -> bool:
     from deno_setup import _segment_glob_regex
 
     clean = _normalize_pattern(pattern)
@@ -236,6 +239,9 @@ def _pattern_matches(pattern: str, candidate: str) -> bool:
     regex = _segment_glob_regex(clean)
     if regex.fullmatch(candidate) is not None:
         return True
+    has_glob = any(ch in clean for ch in "*?[{")
+    if not match_ancestors and has_glob:
+        return False
     ancestors = [
         parent.as_posix()
         for parent in PurePosixPath(candidate).parents
@@ -249,7 +255,11 @@ def _owned_deno_files(
 ) -> list[str]:
     if not tracked(directory, DENO_SUFFIXES):
         return []
-    owned = left_out(directory, DENO_SUFFIXES, set(), children)
+    owned = [
+        item
+        for item in left_out(directory, DENO_SUFFIXES, set(), children)
+        if PurePosixPath(item).parts[0] not in ROOT_SCAFFOLD_EXCLUDES
+    ]
     if tests_only:
         return [item for item in owned if is_deno_test_file(PurePosixPath(item))]
     return owned
@@ -283,8 +293,8 @@ def _gitignored_tracked_sources(
     root_resolved = root.resolve()
     ignored: list[str] = []
     for idx in range(0, len(fields) - 3, 4):
-        source, _, _, pathname = fields[idx : idx + 4]
-        if not pathname or not source:
+        source, _, pattern, pathname = fields[idx : idx + 4]
+        if not pathname or not source or pattern.startswith("!"):
             continue
         src_path = Path(source)
         resolved = (
@@ -345,8 +355,10 @@ def _include_hits(
     included = {
         item
         for item in owned
-        if any(_pattern_matches(raw, item) for raw in positive)
-        and not any(_pattern_matches(raw, item) for raw in negated)
+        if any(_pattern_matches(raw, item, match_ancestors=False) for raw in positive)
+        and not any(
+            _pattern_matches(raw, item, match_ancestors=True) for raw in negated
+        )
     }
     omitted = sorted(set(owned) - included)
     if not omitted:
@@ -786,6 +798,96 @@ def _split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
     return flag, "", index + 1
 
 
+JSCPD_SIZE_UNITS: dict[str, int] = {
+    "": 1,
+    "b": 1,
+    "k": 1000,
+    "kb": 1000,
+    "kib": 1024,
+    "m": 1_000_000,
+    "mb": 1_000_000,
+    "mib": 1_048_576,
+    "g": 1_000_000_000,
+    "gb": 1_000_000_000,
+    "gib": 1_073_741_824,
+}
+
+
+def _parse_jscpd_bytes(raw: str) -> int | None:
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*", raw)
+    if not match:
+        return None
+    factor = JSCPD_SIZE_UNITS.get(match[2].lower())
+    return None if factor is None else int(float(match[1]) * factor)
+
+
+def _expand_braces(pattern: str) -> list[str]:
+    start = pattern.find("{")
+    if start < 0:
+        return [pattern]
+    end = pattern.find("}", start)
+    if end < 0:
+        return [pattern]
+    prefix, suffix = pattern[:start], pattern[end + 1 :]
+    out: list[str] = []
+    for option in pattern[start + 1 : end].split(","):
+        out.extend(_expand_braces(f"{prefix}{option}{suffix}"))
+    return out
+
+
+def _jscpd_ignore_matches(pattern: str, rel: str) -> bool:
+    from deno_setup import _segment_glob_regex
+
+    for expanded in _expand_braces(pattern):
+        target = expanded + "**" if expanded.endswith("/") else expanded
+        if "/" not in target:
+            target = f"**/{target}"
+        if _segment_glob_regex(target).fullmatch(rel) is not None:
+            return True
+    return False
+
+
+def _split_ignore_patterns(raw: str) -> list[str]:
+    parts: list[str] = []
+    start, depth = 0, 0
+    for idx, ch in enumerate(raw):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            if piece := raw[start:idx].strip():
+                parts.append(piece)
+            start = idx + 1
+    if tail := raw[start:].strip():
+        parts.append(tail)
+    return parts
+
+
+def _validate_jscpd_flag_value(
+    flag: str, value: str, ignores: list[str], formats: set[str]
+) -> None:
+    if flag in {"--ignore", "-i"}:
+        ignores.extend(_split_ignore_patterns(value))
+    elif flag == "--threshold" and value != "0":
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
+        )
+    elif flag == "--max-size":
+        size = _parse_jscpd_bytes(value)
+        if size is None or size < 100_000_000:
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno jscpd --max-size must be at least 100mb, not {value!r}"
+            )
+    elif flag == "--max-lines":
+        if not value.isdigit() or int(value) < 1_000_000:
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno jscpd --max-lines must be at least 1000000, not {value!r}"
+            )
+    elif flag == "--format":
+        formats.update(p.strip().lower() for p in value.split(",") if p.strip())
+
+
 def _parse_deno_jscpd(
     command: list[str],
 ) -> tuple[list[str], list[str], set[str]]:
@@ -804,14 +906,7 @@ def _parse_deno_jscpd(
         flag, value, index = _split_jscpd_flag(command, index)
         if flag not in JSCPD_ALLOWED_FLAGS:
             raise ValueError(f"HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass {flag}")
-        if flag in {"--ignore", "-i"}:
-            ignores.extend(p.strip() for p in value.split(",") if p.strip())
-        elif flag == "--threshold" and value != "0":
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
-            )
-        elif flag == "--format":
-            formats.update(p.strip().lower() for p in value.split(",") if p.strip())
+        _validate_jscpd_flag_value(flag, value, ignores, formats)
     return roots, ignores, formats
 
 
@@ -839,7 +934,7 @@ def validate_deno_jscpd(
                 f"HE-NO-SWITCH-OFF: jscpd gate omits production source {rel}; include its source root"
             )
         for pattern in ignores:
-            if glob_regex(pattern).fullmatch(rel):
+            if _jscpd_ignore_matches(pattern, rel):
                 raise ValueError(
                     f"HE-NO-SWITCH-OFF: jscpd --ignore {pattern!r} excludes production source {rel}; remove it so jscpd checks every production file"
                 )

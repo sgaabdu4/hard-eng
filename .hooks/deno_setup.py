@@ -35,13 +35,16 @@ DENO_OUTDATED_ROW = re.compile(
 )
 INLINE_EXTERNAL_SPECIFIER = re.compile(
     r"(?:(?:from|import)\s+['\"](?:npm|jsr|https?):[^'\"]+['\"]"
-    r"|\bimport\s*\(\s*(?:['\"](?:npm|jsr|https?):[^'\"]+['\"]|`(?:npm|jsr|https?):[^`$]+`)\s*\)"
+    r"|\bimport\s*\(\s*(?:['\"](?:npm|jsr|https?):[^'\"]+['\"]|`(?:npm|jsr|https?):[^`$]+`)\s*(?:,|\))"
     r"|\brequire\s*\(\s*['\"](?:npm|jsr):[^'\"]+['\"]\s*\))"
 )
 INLINE_REGISTRY_SPEC = re.compile(
     r"(?:(?:from|import)\s+['\"]((?:npm|jsr):[^'\"]+)['\"]"
-    r"|\bimport\s*\(\s*(?:['\"]((?:npm|jsr):[^'\"]+)['\"]|`((?:npm|jsr):[^`$]+)`)\s*\)"
+    r"|\bimport\s*\(\s*(?:['\"]((?:npm|jsr):[^'\"]+)['\"]|`((?:npm|jsr):[^`$]+)`)\s*(?:,|\))"
     r"|\brequire\s*\(\s*['\"]((?:npm|jsr):[^'\"]+)['\"]\s*\))"
+)
+DENO_TEST_OPT_OFF = re.compile(
+    r"""(?:\b(?:skip|ignore)|['"](?:skip|ignore)['"])\s*:\s*(?:true\b|['"`])|(?:\bonly|['"]only['"])\s*:\s*true\b"""
 )
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 SPEC_VERSION = re.compile(
@@ -112,6 +115,10 @@ def _segment_glob_regex(pattern: str) -> re.Pattern[str]:
         elif clean[index] == "?":
             out += "[^/]"
             index += 1
+        elif clean[index] == "[" and (close := clean.find("]", index + 1)) > index:
+            body = clean[index + 1 : close]
+            out += f"[{'^' + body[1:] if body.startswith('!') else body}]"
+            index = close + 1
         else:
             out += re.escape(clean[index])
             index += 1
@@ -271,7 +278,7 @@ def deno_dependency(directory: Path) -> tuple[str, list[str], str]:
         inline = inline_external_files(directory)
         entry_hint = " --entrypoint " + " ".join(inline[:3]) if inline else ""
         raise missing_lock_error(
-            directory,
+            lock_dir,
             lockfile,
             f"{directory}: deno.lock is required; run `deno install --lockfile-only{entry_hint}` and commit deno.lock",
         )
@@ -579,9 +586,10 @@ def _resolve_inline_version(
 
 
 def deno_inline_specs(directory: Path) -> list[tuple[str, str]]:
-    """Return (canonical npm/jsr package, current version) pairs for inline source imports."""
+    """Return all distinct (canonical npm/jsr package, current version) pairs for inline source imports."""
     locked = _lock_specifiers(directory)
-    seen: dict[str, str] = {}
+    seen: list[tuple[str, str]] = []
+    seen_set: set[tuple[str, str]] = set()
     for rel in inline_external_files(directory):
         path = directory / rel
         cleaned = code_without_comments(path.read_text(errors="replace"), path.suffix)
@@ -591,14 +599,13 @@ def deno_inline_specs(directory: Path) -> list[tuple[str, str]]:
             if not parsed:
                 continue
             canonical = f"{parsed['scheme']}:{parsed['pkg']}"
-            if canonical in seen:
-                continue
             version = _resolve_inline_version(
                 raw_spec, canonical, parsed.group("ver"), locked
             )
-            if version:
-                seen[canonical] = version
-    return list(seen.items())
+            if version and (canonical, version) not in seen_set:
+                seen_set.add((canonical, version))
+                seen.append((canonical, version))
+    return seen
 
 
 def deno_eligible(
@@ -655,12 +662,76 @@ def deno_stale(
     rows = deno_rows(text)
     ceilings: dict[str, str | None] = {spec: latest for spec, _, latest in rows}
     pairs = [(spec, current) for spec, current, _ in rows]
+    seen_pairs = set(pairs)
     if directory is not None:
         for spec, current in deno_inline_specs(directory):
-            if spec not in ceilings:
-                ceilings[spec] = None
+            if (spec, current) not in seen_pairs:
+                seen_pairs.add((spec, current))
+                ceilings.setdefault(spec, None)
                 pairs.append((spec, current))
-    return behind(
-        pairs,
-        lambda spec: deno_eligible(spec, fetch, cutoff, ceilings[spec]),
-    )
+    cache: dict[str, str | None] = {}
+
+    def lookup(spec: str) -> str | None:
+        if spec not in cache:
+            cache[spec] = deno_eligible(spec, fetch, cutoff, ceilings[spec])
+        return cache[spec]
+
+    return behind(pairs, lookup)
+
+
+def _in_deno_tree(path: Path, root: Path) -> bool:
+    bound = root.resolve()
+    current = path.parent.resolve()
+    while current.is_relative_to(bound):
+        if deno_manifest(current) is not None:
+            return True
+        if current == bound:
+            break
+        current = current.parent
+    return False
+
+
+def _mask_non_key_literals(text: str, suffix: str) -> str:
+    from source_scan import scanned_spans
+
+    out = list(text)
+    length = len(text)
+    for is_comment, start, end, _ in scanned_spans(text, suffix):
+        if not is_comment:
+            cursor = end
+            while cursor < length and text[cursor] in " \t":
+                cursor += 1
+            if cursor < length and text[cursor] == ":":
+                continue
+        for pos in range(start, end):
+            if out[pos] != "\n":
+                out[pos] = " "
+    return "".join(out)
+
+
+def deno_test_switch_offs(
+    root: Path, name: str, added: list[tuple[int, str]], verb: str
+) -> list[str]:
+    """Catch skip/ignore/only options in Deno test files (including bare test.ts and quoted keys)."""
+    from plans import _is_test as is_test_path
+
+    suffix = Path(name).suffix
+    if suffix not in DENO_SUFFIXES:
+        return []
+    rel = PurePosixPath(name)
+    if not (is_deno_test_file(rel) or is_test_path(rel)):
+        return []
+    target = root / name
+    if not target.is_file():
+        return []
+    raw = target.read_text(errors="replace")
+    if not (_in_deno_tree(target, root) or "Deno.test" in raw):
+        return []
+    masked_lines = _mask_non_key_literals(raw, suffix).splitlines()
+    found: list[str] = []
+    for number, _ in added:
+        if 1 <= number <= len(masked_lines) and (
+            hit := DENO_TEST_OPT_OFF.search(masked_lines[number - 1])
+        ):
+            found.append(f"{name}:{number} {verb} {hit[0].strip()!r}")
+    return found

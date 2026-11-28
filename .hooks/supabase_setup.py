@@ -1,6 +1,7 @@
 """Conditional Supabase detection, MCP configuration, and SQL RLS auth checking."""
 
 import ast
+import ipaddress
 import json
 import os
 import re
@@ -25,13 +26,13 @@ SUPABASE_JS_PKG = (
 SUPABASE_SPEC = re.compile(rf"^{SUPABASE_JS_PKG}(?:/.*)?$")
 SUPABASE_JS_IMPORT = re.compile(
     rf"(?:(?:from|import)\s+['\"]{SUPABASE_JS_PKG}['\"]"
-    rf"|\bimport\s*\(\s*(?:['\"]{SUPABASE_JS_PKG}['\"]|`{SUPABASE_JS_PKG}`)\s*\)"
+    rf"|\bimport\s*\(\s*(?:['\"]{SUPABASE_JS_PKG}['\"]|`{SUPABASE_JS_PKG}`)\s*(?:,|\))"
     rf"|\brequire\s*\(\s*['\"]@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)['\"]\s*\)"
     r"|\b(?:import|export)\s+['\"]package:supabase(?:_flutter)?/)"
 )
 JS_MODULE_SPEC = re.compile(
     r"(?:(?:from|import)\s+['\"]([^'\"\n]+)['\"]"
-    r"|\bimport\s*\(\s*(?:['\"]([^'\"\n]+)['\"]|`([^`$\n]+)`)\s*\)"
+    r"|\bimport\s*\(\s*(?:['\"]([^'\"\n]+)['\"]|`([^`$\n]+)`)\s*(?:,|\))"
     r"|\brequire\s*\(\s*['\"]([^'\"\n]+)['\"]\s*\))"
 )
 SUPABASE_PY_FALLBACK = re.compile(
@@ -50,6 +51,19 @@ MCP_FILES = (
     (".codex/config.toml", "mcp_servers"),
     (".agents/mcp_config.json", "mcpServers"),
 )
+CLOUD_MCP_KEYS: dict[str, frozenset[str]] = {
+    ".mcp.json": frozenset({"type", "url"}),
+    ".codex/config.toml": frozenset(
+        {
+            "url",
+            "enabled_tools",
+            "disabled_tools",
+            "tool_timeout_sec",
+            "startup_timeout_sec",
+        }
+    ),
+    ".agents/mcp_config.json": frozenset({"serverUrl", "url", "disabledTools"}),
+}
 LOCAL_SUPABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 LOCAL_SUPABASE_SUFFIXES = (".local", ".localhost", ".internal", ".test", ".home.arpa")
 ALLOWED_SCHEMAS = frozenset({"auth", "pg_catalog"})
@@ -165,16 +179,14 @@ def is_supabase_config(relative: Path | PurePosixPath) -> bool:
     )
 
 
-def _aliases_in_mapping(mapping: object, found: set[str]) -> None:
+def _alias_flags(mapping: object) -> dict[str, bool]:
     if not isinstance(mapping, dict):
-        return
-    for key, value in mapping.items():
-        if (
-            isinstance(key, str)
-            and isinstance(value, str)
-            and SUPABASE_SPEC.match(value)
-        ):
-            found.add(key.rstrip("/"))
+        return {}
+    return {
+        key.rstrip("/"): SUPABASE_SPEC.match(value) is not None
+        for key, value in mapping.items()
+        if isinstance(key, str) and isinstance(value, str)
+    }
 
 
 def _collect_alias_scopes(
@@ -182,12 +194,10 @@ def _collect_alias_scopes(
     scopes_base: Path,
     config: dict[str, object],
     root_resolved: Path,
-    out: list[tuple[Path, frozenset[str]]],
+    out: list[tuple[Path, bool, dict[str, bool]]],
 ) -> None:
-    top: set[str] = set()
-    _aliases_in_mapping(config.get("imports"), top)
-    if top:
-        out.append((imports_root, frozenset(top)))
+    if top := _alias_flags(config.get("imports")):
+        out.append((imports_root, False, top))
     scopes = config.get("scopes")
     if not isinstance(scopes, dict):
         return
@@ -196,23 +206,21 @@ def _collect_alias_scopes(
             ("http://", "https://", "data:")
         ):
             continue
-        scoped: set[str] = set()
-        _aliases_in_mapping(mapping, scoped)
-        if not scoped:
+        if not (scoped := _alias_flags(mapping)):
             continue
         target = (scopes_base / prefix).resolve()
         if target.is_relative_to(root_resolved):
-            out.append((target, frozenset(scoped)))
+            out.append((target, True, scoped))
 
 
 def supabase_deno_alias_scopes(
     root: Path, files: Iterable[Path]
-) -> list[tuple[Path, frozenset[str]]]:
-    """Collect scoped Deno import-map aliases (including external importMap files) pointing to Supabase SDKs."""
+) -> list[tuple[Path, bool, dict[str, bool]]]:
+    """Collect scoped Deno import-map aliases (including external importMap files and overrides)."""
     from untrusted_input import jsonc_config
 
     root_resolved = root.resolve()
-    found: list[tuple[Path, frozenset[str]]] = []
+    found: list[tuple[Path, bool, dict[str, bool]]] = []
     for path in files:
         if path.name not in {"deno.json", "deno.jsonc"}:
             continue
@@ -244,17 +252,22 @@ def supabase_deno_alias_scopes(
 
 
 def deno_aliases_for(
-    path: Path, scopes: list[tuple[Path, frozenset[str]]]
+    path: Path, scopes: list[tuple[Path, bool, dict[str, bool]]]
 ) -> frozenset[str]:
-    """Return all Supabase Deno import-map aliases active for a specific source file."""
+    """Return Supabase Deno import-map aliases active for a file after applying more specific overrides."""
     if not scopes:
         return frozenset()
     resolved = path.resolve()
-    active: set[str] = set()
-    for scope_root, aliases in scopes:
-        if resolved == scope_root or resolved.is_relative_to(scope_root):
-            active.update(aliases)
-    return frozenset(active)
+    matching = [
+        item
+        for item in scopes
+        if resolved == item[0] or resolved.is_relative_to(item[0])
+    ]
+    matching.sort(key=lambda item: (len(item[0].parts), item[1]))
+    effective: dict[str, bool] = {}
+    for _, _, mapping in matching:
+        effective.update(mapping)
+    return frozenset(key for key, is_sb in effective.items() if is_sb)
 
 
 def _python_imports_supabase(source: str) -> bool:
@@ -373,6 +386,11 @@ def _supabase_url_project_ref(url_value: str) -> str | None:
 def _is_local_or_internal_supabase_url(url_value: str) -> bool:
     endpoint = urlparse(url_value)
     host = (endpoint.hostname or "").lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
     return (
         endpoint.scheme == "http"
         or host in LOCAL_SUPABASE_HOSTS
@@ -448,9 +466,10 @@ def _validate_url_entry(host_file: str, server: JsonObject) -> None:
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; use 'url' instead of 'serverUrl'"
         )
-    if host_file.endswith(".toml") and "type" in server:
+    allowed_keys = CLOUD_MCP_KEYS.get(host_file, frozenset({"type", "url"}))
+    if unexpected := sorted(set(server) - allowed_keys):
         raise ValueError(
-            f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
+            f"Unsupported existing Supabase MCP entry in {host_file}; remove unsupported fields ({', '.join(unexpected)}) so no credentials are stored in tracked MCP config"
         )
     if url is not None and server_url is not None and url != server_url:
         raise ValueError(
@@ -458,13 +477,7 @@ def _validate_url_entry(host_file: str, server: JsonObject) -> None:
         )
     chosen = url if url is not None else server_url
     transport = server.get("type")
-    if (
-        transport not in (None, "http")
-        or server.get("command") is not None
-        or server.get("args") is not None
-        or server.get("env") is not None
-        or not supabase_cloud_url(chosen)
-    ):
+    if transport not in (None, "http") or not supabase_cloud_url(chosen):
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
         )
@@ -697,7 +710,7 @@ def _next_sql_token(
         return end, line + added, ("LIT", "", line)
     if char == '"':
         end, added = _skip_quoted(text, index, '"')
-        ident = text[index + 1 : end - 1].replace('""', '"').lower()
+        ident = text[index + 1 : end - 1].replace('""', '"')
         return end, line + added, ("IDENT", ident, line)
     if char == "$" and (dollar := DOLLAR_TAG.match(text, index)):
         end, added = _skip_dollar_quote(text, index, dollar[0])

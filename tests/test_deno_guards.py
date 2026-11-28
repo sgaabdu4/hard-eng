@@ -432,3 +432,152 @@ def test_deno_round4_bun_root_workspace_local_exclude_and_inline_freshness(
         "", fake_fetch, datetime(2026, 1, 1, tzinfo=UTC), member
     )
     assert stale == [("npm:is-number", "6.0.0", "7.0.0")]
+
+
+def test_deno_round5_globs_shallow_include_skips_and_gitignore_negation(
+    tmp_path: Path,
+) -> None:
+    """Bracket globs, small jscpd max-size/max-lines, shallow include, bare test.ts / quoted ignore, and !gitignore."""
+    import comments
+
+    repo = _seed(
+        tmp_path / "r5-guards",
+        {
+            "deno.json": json.dumps(
+                {"compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "src/a.ts": "export const a = 1;\n",
+            "src/b.ts": "export const b = 1;\n",
+            "src/ok_test.ts": 'Deno.test("ok", () => {});\n',
+            "src/deep/fail_test.ts": 'Deno.test("deep", () => {});\n',
+            "test.ts": 'Deno.test("clean", () => {});\n',
+            "sample_test.ts": 'Deno.test("clean", () => {});\n',
+        },
+    )
+    grp: gate_config.Group = {
+        "name": "d",
+        "path": ".",
+        "language": "deno",
+        "sources": ["src"],
+        "checks": [],
+    }
+    prod = {(repo / "src/a.ts").resolve(), (repo / "src/b.ts").resolve()}
+    for bad_jscpd in (
+        ["jscpd", "src", "--ignore", "**/[ab].ts"],
+        ["jscpd", "src", "--ignore", "**/{a,b}.ts"],
+        ["jscpd", "src", "--max-size", "3000"],
+        ["jscpd", "src", "--max-lines", "5"],
+    ):
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            deno_setup.validate_deno_jscpd(repo, grp, bad_jscpd, prod)
+
+    assert deno_setup.deno_settings_switch_offs(
+        repo, "deno.json", json.dumps({"test": {"include": ["src/*"]}})
+    )
+    assert not deno_setup.deno_settings_switch_offs(
+        repo,
+        "deno.json",
+        json.dumps({"test": {"include": ["src", "test.ts", "sample_test.ts"]}}),
+    )
+
+    for target, body in (
+        ("test.ts", 'Deno.test({ name: "skip", ignore: true, fn() {} });\n'),
+        ("sample_test.ts", 'Deno.test({ name: "skip", "ignore": true, fn() {} });\n'),
+    ):
+        old = (repo / target).read_text()
+        (repo / target).write_text(body)
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            comments.validate_suppressions(repo, "HEAD", screens=False, full=True)
+        (repo / target).write_text(old)
+
+    (repo / ".gitignore").write_text(
+        "*.ts\n!src/\n!src/**\n!test.ts\n!sample_test.ts\n"
+    )
+    deno_setup.validate_deno_config(repo, repo)
+
+
+def test_deno_round5_dynamic_import_opts_multi_version_and_ignored_ws_lock(
+    tmp_path: Path,
+) -> None:
+    """Dynamic import with options, multiple inline versions, and gitignored root workspace deno.lock."""
+    import project_files
+    import project_setup
+
+    multi = _seed(
+        tmp_path / "r5-multi",
+        {
+            "deno.json": "{}\n",
+            "deno.lock": json.dumps(
+                {
+                    "version": "5",
+                    "specifiers": {
+                        "npm:picocolors@1.1.1": "1.1.1",
+                        "npm:picocolors@1.0.0": "1.0.0",
+                    },
+                }
+            )
+            + "\n",
+            "a.ts": 'export const load = () => import("npm:picocolors@1.1.1", {});\n',
+            "b.ts": 'import pc from "npm:picocolors@1.0.0";\nexport const y = pc;\n',
+        },
+    )
+    assert deno_setup.inline_external_files(multi) == ["a.ts", "b.ts"]
+    assert deno_setup.prepare_deno_command(
+        multi, ["deno", "install", "--frozen"], "lockfiles"
+    ) == ["deno", "install", "--frozen", "--entrypoint", "a.ts", "--entrypoint", "b.ts"]
+
+    def fetch_pc(url: str) -> object:
+        assert "picocolors" in url
+        return {
+            "versions": {
+                "1.0.0": {"name": "picocolors"},
+                "1.1.1": {"name": "picocolors"},
+            },
+            "time": {
+                "1.0.0": "2022-01-01T00:00:00Z",
+                "1.1.1": "2024-01-01T00:00:00Z",
+            },
+        }
+
+    stale = deno_setup.deno_stale("", fetch_pc, datetime(2026, 1, 1, tzinfo=UTC), multi)
+    assert stale == [("npm:picocolors", "1.0.0", "1.1.1")]
+
+    ignored_ws = _seed(
+        tmp_path / "r5-ignored-ws",
+        {
+            ".gitignore": "/deno.lock\n",
+            "package.json": '{"name": "app"}\n',
+            "deno.json": json.dumps({"workspace": ["./functions"]}) + "\n",
+            "functions/deno.json": json.dumps(
+                {"imports": {"pc": "npm:picocolors@1.1.1"}}
+            )
+            + "\n",
+            "functions/mod.ts": 'import pc from "pc";\nexport const x = pc;\n',
+        },
+    )
+    (ignored_ws / "deno.lock").write_text('{"version": "5"}\n')
+    grp: gate_config.Group = {
+        "name": "functions",
+        "path": "functions",
+        "language": "deno",
+        "sources": ["."],
+        "checks": [
+            {
+                "name": "lockfile",
+                "role": "lockfiles",
+                "command": ["deno", "install", "--frozen"],
+            }
+        ],
+    }
+    assert list(project_files.group_locks(ignored_ws, [grp])) == [
+        ignored_ws.resolve() / "deno.lock"
+    ]
+    with pytest.raises(ValueError, match="ignored by Git"):
+        project_setup.refuse_ignored_locks(
+            ignored_ws,
+            list(project_files.group_locks(ignored_ws, [grp])),
+            set(),
+            ask_git=True,
+        )
