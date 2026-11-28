@@ -24,31 +24,18 @@ from deno_guards import (
     validate_deno_config,
 )
 from deno_jscpd import validate_deno_jscpd
+from deno_test_guards import deno_test_switch_offs, has_deno_test_call
 from gate_config import Group, json_file, nonproduction_source
 from project_files import missing_lock_error
 from scope_check import tracked
-from source_scan import blank_spans, scanned_spans
+from source_scan import blank_spans, scanned_spans, unescape_js_string
+from supabase_setup import JS_MODULE_SPEC
 from untrusted_input import DECLARATIONS, jsonc_config
 
 DENO_MANIFESTS = ("deno.json", "deno.jsonc")
 EXTERNAL_PREFIXES = ("npm:", "jsr:", "http://", "https://")
 DENO_OUTDATED_ROW = re.compile(
     r"^│\s*(?P<pkg>(?:jsr|npm):[^│\s]+)\s*│\s*(?P<current>[^│\s]+)\s*│\s*(?P<update>[^│\s]+)\s*│\s*(?P<latest>[^│\s]+)\s*│$"
-)
-INLINE_EXTERNAL_SPECIFIER = re.compile(
-    r"(?:(?:from|import)\s+['\"](?:npm|jsr|https?):[^'\"]+['\"]"
-    r"|\bimport\s*\(\s*(?:['\"](?:npm|jsr|https?):[^'\"]+['\"]|`(?:npm|jsr|https?):[^`$]+`)\s*(?:,|\))"
-    r"|\brequire\s*\(\s*['\"](?:npm|jsr):[^'\"]+['\"]\s*\))"
-)
-INLINE_REGISTRY_SPEC = re.compile(
-    r"(?:(?:from|import)\s+['\"]((?:npm|jsr):[^'\"]+)['\"]"
-    r"|\bimport\s*\(\s*(?:['\"]((?:npm|jsr):[^'\"]+)['\"]|`((?:npm|jsr):[^`$]+)`)\s*(?:,|\))"
-    r"|\brequire\s*\(\s*['\"]((?:npm|jsr):[^'\"]+)['\"]\s*\))"
-)
-DENO_TEST_CALL = re.compile(r"\bDeno\s*\.\s*test\s*\(")
-DENO_TEST_OPT_OFF = re.compile(
-    r"""(?:\b(?:skip|ignore)|(?:\[\s*)?['"`](?:skip|ignore)['"`](?:\s*\])?)\s*:\s*(?:true\b|['"`])"""
-    r"""|(?:\bonly|(?:\[\s*)?['"`]only['"`](?:\s*\])?)\s*:\s*true\b"""
 )
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 SPEC_VERSION = re.compile(
@@ -67,12 +54,15 @@ __all__ = [
     "deno_rows",
     "deno_settings_switch_offs",
     "deno_stale",
+    "deno_test_switch_offs",
     "deno_update_filters",
     "deno_workspace_matches",
     "deno_workspace_members",
     "deno_workspace_root",
     "filter_deno_manifests",
     "has_deno_dependencies",
+    "has_deno_test_call",
+    "import_map_remaps_target",
     "inline_external_files",
     "is_deno_test_file",
     "nested_deno_children",
@@ -269,6 +259,16 @@ def _inline_external_matches(
     return matches
 
 
+def _inline_external_specifiers(source: str, suffix: str) -> list[str]:
+    specs: list[str] = []
+    for match in _inline_external_matches(source, suffix, JS_MODULE_SPEC):
+        raw = next((group for group in match.groups() if group is not None), "")
+        spec = unescape_js_string(raw)
+        if spec.startswith(EXTERNAL_PREFIXES):
+            specs.append(spec)
+    return specs
+
+
 def _entrypoint_args_hint(files: list[str]) -> str:
     return "".join(f" --entrypoint {shlex.quote(rel)}" for rel in files)
 
@@ -277,9 +277,7 @@ def inline_external_files(directory: Path) -> list[str]:
     found: list[str] = []
     for rel in sorted(tracked(directory, DENO_SUFFIXES)):
         path = directory / rel
-        if _inline_external_matches(
-            path.read_text(errors="replace"), path.suffix, INLINE_EXTERNAL_SPECIFIER
-        ):
+        if _inline_external_specifiers(path.read_text(errors="replace"), path.suffix):
             found.append(rel)
     return found
 
@@ -691,10 +689,9 @@ def deno_inline_specs(directory: Path) -> list[tuple[str, str]]:
     seen_set: set[tuple[str, str]] = set()
     for rel in inline_external_files(directory):
         path = directory / rel
-        for match in _inline_external_matches(
-            path.read_text(errors="replace"), path.suffix, INLINE_REGISTRY_SPEC
+        for raw_spec in _inline_external_specifiers(
+            path.read_text(errors="replace"), path.suffix
         ):
-            raw_spec = next((group for group in match.groups() if group), "")
             parsed = SPEC_VERSION.match(raw_spec)
             if not parsed:
                 continue
@@ -811,90 +808,76 @@ def deno_freshness_step(
     return f"{joined_steps[0].upper()}{joined_steps[1:]} in a separate PR first (baseline repair)."
 
 
-def _blank_span(buf: list[str], start: int, end: int) -> None:
-    for pos in range(start, end):
-        if buf[pos] != "\n":
-            buf[pos] = " "
+def _resolve_map_path(base: Path, spec: str) -> Path | None:
+    if spec.startswith("file://"):
+        parsed = urllib.parse.urlparse(spec)
+        return Path(urllib.parse.unquote(parsed.path)).resolve()
+    if spec.startswith(("./", "../", "/")):
+        return (base / spec).resolve()
+    return None
 
 
-def _mask_non_key_literals(text: str, suffix: str) -> str:
-    spans = scanned_spans(text, suffix)
-    no_comments = list(text)
-    for is_comment, start, end, _ in spans:
-        if is_comment:
-            _blank_span(no_comments, start, end)
-    out = list(no_comments)
-    length = len(out)
-    for is_comment, start, end, _ in spans:
-        if is_comment:
+def _mapping_remaps_target(base: Path, mapping: object, target: Path) -> str | None:
+    if not isinstance(mapping, dict):
+        return None
+    for key, val in mapping.items():
+        if not isinstance(key, str) or not isinstance(val, str):
             continue
-        cursor = end
-        while cursor < length and no_comments[cursor] in " \t\r\n":
-            cursor += 1
-        if cursor < length and no_comments[cursor] == "]":
-            cursor += 1
-            while cursor < length and no_comments[cursor] in " \t\r\n":
-                cursor += 1
-        if cursor >= length or no_comments[cursor] != ":":
-            _blank_span(out, start, end)
-    return "".join(out)
+        key_path = _resolve_map_path(base, key)
+        if key_path is None:
+            continue
+        if key.endswith("/"):
+            if not target.is_relative_to(key_path):
+                continue
+            val_path = _resolve_map_path(base, val) if val.endswith("/") else None
+            dest = (
+                (val_path / target.relative_to(key_path)).resolve()
+                if val_path is not None
+                else None
+            )
+            if dest != target:
+                return key
+        elif key_path == target and _resolve_map_path(base, val) != target:
+            return key
+    return None
 
 
-def _scan_deno_test_call(masked: str, start: int) -> list[tuple[int, str]]:
-    blocks: list[tuple[int, str]] = []
-    idx, paren, brace, last = start, 1, 0, "("
-    opt_start: int | None = None
-    buf: list[str] = []
-    while idx < len(masked) and paren > 0:
-        ch = masked[idx]
-        if ch == "{":
-            if paren == 1 and brace == 0 and last in "(,":
-                opt_start, buf = idx, ["{"]
-            elif opt_start is not None:
-                buf.append(" ")
-            brace += 1
-        elif ch == "}":
-            brace = max(0, brace - 1)
-            if opt_start is not None:
-                closing = paren == 1 and brace == 0
-                buf.append("}" if closing else " ")
-                if closing:
-                    blocks.append((opt_start, "".join(buf)))
-                    opt_start = None
-        else:
-            paren += (ch == "(") - (ch == ")")
-            if opt_start is not None:
-                buf.append(ch if (paren == 1 and brace == 1) or ch == "\n" else " ")
-        if ch not in " \t\r\n":
-            last = ch
-        idx += 1
-    return blocks
+def _config_import_maps(
+    directory: Path, config: dict[str, object]
+) -> list[tuple[Path, dict[str, object]]]:
+    base = directory.resolve()
+    if isinstance(config.get("imports"), dict) or isinstance(
+        config.get("scopes"), dict
+    ):
+        return [(base, config)]
+    imp_map = config.get("importMap")
+    if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
+        map_path = (directory / imp_map).resolve()
+        if map_path.is_file():
+            try:
+                return [(map_path.parent.resolve(), read_deno_config(map_path))]
+            except (OSError, ValueError, TypeError):
+                return []
+    return []
 
 
-def deno_test_switch_offs(
-    root: Path, name: str, added: list[tuple[int, str]], verb: str
-) -> list[str]:
-    """Catch skip/ignore/only options on Deno.test(...) calls across any JS/TS file, key form, or line split."""
-    suffix = Path(name).suffix
-    if suffix not in DENO_SUFFIXES:
-        return []
-    target = root / name
-    if not target.is_file():
-        return []
-    raw = target.read_text(errors="replace")
-    if "Deno" not in raw:
-        return []
-    masked = _mask_non_key_literals(raw, suffix)
-    added_lines = {number for number, _ in added}
-    found: list[str] = []
-    for call in DENO_TEST_CALL.finditer(masked):
-        for base_offset, block in _scan_deno_test_call(masked, call.end()):
-            base_line = masked.count("\n", 0, base_offset) + 1
-            for match in DENO_TEST_OPT_OFF.finditer(block):
-                start_line = base_line + block.count("\n", 0, match.start())
-                end_line = start_line + match.group(0).count("\n")
-                if any(line in added_lines for line in range(start_line, end_line + 1)):
-                    found.append(
-                        f"{name}:{start_line} {verb} {' '.join(match.group(0).split())!r}"
-                    )
-    return found
+def import_map_remaps_target(
+    directory: Path, config: dict[str, object], root: Path, target: Path
+) -> str | None:
+    """Return the offending import-map key if manifest or workspace import maps remap target elsewhere."""
+    sources = _config_import_maps(directory, config)
+    ws_root = deno_workspace_root(directory, root).resolve()
+    if ws_root != directory.resolve() and (ws_manifest := deno_manifest(ws_root)):
+        try:
+            sources.extend(_config_import_maps(ws_root, read_deno_config(ws_manifest)))
+        except (OSError, ValueError, TypeError):
+            pass
+    for base, cfg in sources:
+        if hit := _mapping_remaps_target(base, cfg.get("imports"), target):
+            return hit
+        scopes = cfg.get("scopes")
+        if isinstance(scopes, dict):
+            for scoped in scopes.values():
+                if hit := _mapping_remaps_target(base, scoped, target):
+                    return hit
+    return None

@@ -169,3 +169,131 @@ def test_deno_all_inline_entrypoints_in_repair_and_audit_jsr_scope_note(
     audit_report.write_text("No known vulnerabilities found\n", encoding="utf-8")
     reports.validate_deno_audit(audit_report, jsr_repo)
     assert "JSR packages" in capsys.readouterr().out
+
+
+def test_deno_round10_import_map_types_hijack_and_test_scope_and_bracket_skip(
+    tmp_path: Path,
+) -> None:
+    """Block import-map remapping of untrusted-input.d.ts, test.exclude on included smoke tests, and Deno['test'] skips."""
+    repo = _seed(
+        tmp_path / "r10-types-and-test",
+        {
+            "deno.json": json.dumps(
+                {
+                    "compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]},
+                    "imports": {"./.hooks/untrusted-input.d.ts": "./empty.d.ts"},
+                }
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "empty.d.ts": "export {};\n",
+            "src/app.ts": "export const x = 1;\n",
+            "tests/app_test.ts": 'Deno.test("ok", () => {});\n',
+            "tests/smoke.ts": 'Deno["test"]({ name: "regression", ignore: true, fn() {} });\n',
+            "tests/helper.ts": "export const helper = 1;\n",
+        },
+    )
+    with pytest.raises(ValueError, match="remaps .hooks/untrusted-input.d.ts"):
+        deno_setup.validate_deno_config(repo, repo)
+    assert deno_setup.deno_settings_switch_offs(
+        repo, "deno.json", (repo / "deno.json").read_text(encoding="utf-8")
+    )
+
+    smoke_cfg = json.dumps(
+        {
+            "compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]},
+            "test": {
+                "include": ["tests/*_test.ts", "tests/smoke.ts"],
+                "exclude": ["tests/smoke.ts"],
+            },
+        }
+    )
+    assert deno_setup.deno_settings_switch_offs(repo, "deno.json", smoke_cfg)
+    helper_cfg = json.dumps(
+        {
+            "compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]},
+            "test": {"include": ["tests"], "exclude": ["tests/helper.ts"]},
+        }
+    )
+    assert not deno_setup.deno_settings_switch_offs(repo, "deno.json", helper_cfg)
+
+    hits = comments.marks_in_file(
+        repo,
+        "tests/smoke.ts",
+        [(1, 'Deno["test"]({ name: "regression", ignore: true, fn() {} });')],
+        "adds",
+    )
+    assert any("tests/smoke.ts:1" in hit for hit in hits)
+
+    (repo / "tests/prop_skip.ts").write_text(
+        'Deno["test"]["ignore"]("prop", () => {});\n', encoding="utf-8"
+    )
+    prop_hits = comments.marks_in_file(
+        repo,
+        "tests/prop_skip.ts",
+        [(1, 'Deno["test"]["ignore"]("prop", () => {});')],
+        "adds",
+    )
+    assert any("tests/prop_skip.ts:1" in hit for hit in prop_hits)
+
+
+def test_deno_round10_escaped_inline_imports_negated_glob_and_jscpd_file_root_and_nested_ignore(
+    tmp_path: Path,
+) -> None:
+    """Decode escaped inline imports, allow negated glob restoring exact file exclude, and catch file-root --ignore & nested .ignore."""
+    repo = _seed(
+        tmp_path / "r10-escaped-jscpd",
+        {
+            "deno.json": json.dumps(
+                {
+                    "compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]},
+                    "exclude": ["b.ts", "!b*.ts"],
+                }
+            )
+            + "\n",
+            "deno.lock": json.dumps(
+                {
+                    "version": "5",
+                    "specifiers": {"npm:picocolors@1.0.0": "1.0.0"},
+                }
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "b.ts": 'import pc from "\\u006epm:picocolors@1.0.0";\nexport const ok = pc;\n',
+            "src/internal/core.ts": "export const core = 1;\n",
+            "src/copy.ts": "export const copy = 1;\n",
+        },
+    )
+    assert not deno_setup.deno_settings_switch_offs(
+        repo, "deno.json", (repo / "deno.json").read_text(encoding="utf-8")
+    )
+    assert deno_setup.inline_external_files(repo) == ["b.ts"]
+    assert deno_setup.deno_inline_specs(repo) == [("npm:picocolors", "1.0.0")]
+    prepared = deno_setup.prepare_deno_command(
+        repo, ["deno", "install", "--frozen"], "lockfiles"
+    )
+    assert prepared == ["deno", "install", "--frozen", "--entrypoint", "b.ts"]
+
+    prod = {repo / "src/internal/core.ts", repo / "src/copy.ts"}
+    group = {"name": "app", "path": ".", "language": "deno", "checks": []}
+    with pytest.raises(ValueError, match="excludes production source"):
+        deno_setup.validate_deno_jscpd(
+            repo,
+            group,
+            [
+                "jscpd",
+                "--ignore",
+                "internal/core.ts",
+                "src/internal/core.ts",
+                "src/copy.ts",
+            ],
+            prod,
+        )
+
+    (repo / ".ignore").write_text("src/internal/*\n", encoding="utf-8")
+    (repo / "src/internal/.ignore").write_text("!core.ts\n", encoding="utf-8")
+    deno_setup.validate_deno_jscpd(repo, group, ["jscpd", "src"], prod)
+
+    (repo / ".ignore").write_text("src/internal/\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"ignored by .*\.ignore"):
+        deno_setup.validate_deno_jscpd(repo, group, ["jscpd", "src"], prod)

@@ -50,29 +50,21 @@ CLAUSE_KEYWORDS = frozenset(
 )
 ALIAS_STOP_WORDS = CLAUSE_KEYWORDS | frozenset({"set", "for", "window", "lateral"})
 PLPGSQL_STMT_STARTS = frozenset({"begin", "then", "else", "loop", "declare"})
-INITPLAN_SAFE_WORDS = frozenset(
+PG_FORMAT_SPEC = re.compile(
+    r"%(?:%|(?:(?P<pos>[1-9]\d*)\$)?-?(?:\*|\d+)?(?P<conv>[sIL]))"
+)
+PG_E_SIMPLE_ESCAPES = {
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "b": "\b",
+    "f": "\f",
+}
+TABLE_CONSTRAINT_STARTS = frozenset(
+    {"constraint", "primary", "unique", "foreign", "check", "exclude", "like"}
+)
+TYPE_KEYWORDS = frozenset(
     {
-        "select",
-        "null",
-        "true",
-        "false",
-        "and",
-        "or",
-        "not",
-        "is",
-        "in",
-        "like",
-        "ilike",
-        "between",
-        "case",
-        "when",
-        "then",
-        "else",
-        "end",
-        "as",
-        "cast",
-        "distinct",
-        "array",
         "text",
         "uuid",
         "int",
@@ -107,9 +99,40 @@ INITPLAN_SAFE_WORDS = frozenset(
         "with",
         "without",
         "zone",
+    }
+)
+INITPLAN_SAFE_WORDS = frozenset(
+    {
+        "select",
+        "null",
+        "true",
+        "false",
+        "and",
+        "or",
+        "not",
+        "is",
+        "in",
+        "like",
+        "ilike",
+        "between",
+        "case",
+        "when",
+        "then",
+        "else",
+        "end",
+        "as",
+        "cast",
+        "distinct",
+        "array",
         "current_user",
         "session_user",
         "current_role",
+        "current_date",
+        "current_time",
+        "current_timestamp",
+        "localtime",
+        "localtimestamp",
+        "user",
     }
 )
 
@@ -155,6 +178,58 @@ def _skip_dollar_quote(text: str, index: int, tag: str) -> tuple[int, int]:
     return end, text.count("\n", index, end)
 
 
+def _decode_pg_hex(raw: str, idx: int, max_digits: int) -> tuple[str, int] | None:
+    end = idx
+    while (
+        end < len(raw)
+        and end - idx < max_digits
+        and raw[end] in "0123456789abcdefABCDEF"
+    ):
+        end += 1
+    if end == idx:
+        return None
+    code = int(raw[idx:end], 16)
+    return (chr(code), end) if 0 <= code <= 0x10FFFF else None
+
+
+def _decode_pg_escape(raw: str, idx: int) -> tuple[str, int]:
+    ch = raw[idx]
+    if ch in PG_E_SIMPLE_ESCAPES:
+        return PG_E_SIMPLE_ESCAPES[ch], idx + 1
+    if ch == "x" and (res := _decode_pg_hex(raw, idx + 1, 2)) is not None:
+        return res
+    if ch in "uU":
+        need = 4 if ch == "u" else 8
+        if (
+            idx + 1 + need <= len(raw)
+            and (res := _decode_pg_hex(raw, idx + 1, need))
+            and res[1] == idx + 1 + need
+        ):
+            return res
+    if ch in "01234567":
+        end = idx + 1
+        while end < len(raw) and end - idx < 3 and raw[end] in "01234567":
+            end += 1
+        return chr(int(raw[idx:end], 8)), end
+    return ch, idx + 1
+
+
+def _unescape_pg_e_string(raw: str) -> str:
+    text = raw.replace("''", "'")
+    if "\\" not in text:
+        return text
+    out: list[str] = []
+    idx, length = 0, len(text)
+    while idx < length:
+        if text[idx] == "\\" and idx + 1 < length:
+            decoded, idx = _decode_pg_escape(text, idx + 1)
+            out.append(decoded)
+        else:
+            out.append(text[idx])
+            idx += 1
+    return "".join(out)
+
+
 def _next_sql_token(
     text: str, index: int, line: int
 ) -> tuple[int, int, tuple[str, str, int] | None]:
@@ -170,9 +245,7 @@ def _next_sql_token(
     if char in "eE" and text[index + 1 : index + 2] == "'":
         end, added = _skip_quoted(text, index + 1, "'", backslash=True)
         body = (
-            text[index + 2 : end - 1].replace("''", "'").replace("\\'", "'")
-            if end >= index + 3
-            else ""
+            _unescape_pg_e_string(text[index + 2 : end - 1]) if end >= index + 3 else ""
         )
         return end, line + added, ("LIT", body, line)
     if char == "'":
@@ -230,20 +303,44 @@ def _paren_pairs(tokens: list[tuple[str, str, int]]) -> dict[int, int]:
 def _is_cast_type_position(
     tokens: list[tuple[str, str, int]], idx: int, start: int
 ) -> bool:
+    cursor = idx
+    while (
+        cursor > start
+        and tokens[cursor][0] == "WORD"
+        and tokens[cursor][1] in TYPE_KEYWORDS
+        and tokens[cursor - 1][0] == "WORD"
+        and tokens[cursor - 1][1] in TYPE_KEYWORDS
+    ):
+        cursor -= 1
     if (
-        idx >= start + 2
-        and tokens[idx - 1][:2] == ("PUNCT", ":")
-        and tokens[idx - 2][:2] == ("PUNCT", ":")
+        cursor >= start + 2
+        and tokens[cursor - 1][:2] == ("PUNCT", ":")
+        and tokens[cursor - 2][:2] == ("PUNCT", ":")
     ):
         return True
-    if idx >= start + 1 and tokens[idx - 1][:2] == ("WORD", "as"):
+    if cursor >= start + 1 and tokens[cursor - 1][:2] == ("WORD", "as"):
         return True
     return (
-        idx >= start + 4
-        and tokens[idx - 1][:2] == ("PUNCT", ".")
-        and tokens[idx - 3][:2] == ("PUNCT", ":")
-        and tokens[idx - 4][:2] == ("PUNCT", ":")
+        cursor >= start + 4
+        and tokens[cursor - 1][:2] == ("PUNCT", ".")
+        and tokens[cursor - 3][:2] == ("PUNCT", ":")
+        and tokens[cursor - 4][:2] == ("PUNCT", ":")
     )
+
+
+def _is_typed_literal_type(
+    tokens: list[tuple[str, str, int]], idx: int, end: int
+) -> bool:
+    if tokens[idx][0] != "WORD" or tokens[idx][1] not in TYPE_KEYWORDS:
+        return False
+    cursor = idx + 1
+    while (
+        cursor < end
+        and tokens[cursor][0] == "WORD"
+        and tokens[cursor][1] in TYPE_KEYWORDS
+    ):
+        cursor += 1
+    return cursor < end and tokens[cursor][0] == "LIT"
 
 
 def _parse_from_item(
@@ -251,6 +348,7 @@ def _parse_from_item(
     idx: int,
     end: int,
     aliases: set[str],
+    tables: set[str],
     refs: set[int],
 ) -> tuple[int, bool]:
     if idx < end and tokens[idx][:2] == ("WORD", "only"):
@@ -275,6 +373,7 @@ def _parse_from_item(
         table = tokens[idx + 1][1]
         refs.update({idx, idx + 1})
         idx += 2
+    tables.add(table)
     if idx < end and tokens[idx][:2] == ("WORD", "as"):
         refs.add(idx)
         idx += 1
@@ -293,8 +392,9 @@ def _parse_from_item(
 
 def _collect_subquery_aliases(
     tokens: list[tuple[str, str, int]], start: int, end: int
-) -> tuple[set[str], set[int]] | None:
+) -> tuple[set[str], set[str], set[int]] | None:
     aliases: set[str] = set()
+    tables: set[str] = set()
     refs: set[int] = set()
     depth, idx = 0, start + 2
     while idx < end:
@@ -308,16 +408,16 @@ def _collect_subquery_aliases(
             idx += 1
             continue
         if depth == 0 and kind == "WORD" and value in {"from", "join"}:
-            idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, refs)
+            idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, tables, refs)
             if not ok:
                 return None
             while depth == 0 and idx < end and tokens[idx][:2] == ("PUNCT", ","):
-                idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, refs)
+                idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, tables, refs)
                 if not ok:
                     return None
             continue
         idx += 1
-    return aliases, refs
+    return aliases, tables, refs
 
 
 def _is_allowed_initplan_ident(
@@ -335,7 +435,29 @@ def _is_allowed_initplan_ident(
         return True
     if idx + 1 < end and tokens[idx + 1][:2] == ("PUNCT", "("):
         return True
-    return _is_cast_type_position(tokens, idx, start)
+    return _is_cast_type_position(tokens, idx, start) or _is_typed_literal_type(
+        tokens, idx, end
+    )
+
+
+def _unqualified_from_col_allowed(
+    col: str,
+    local_tables: set[str],
+    policy_table: str | None,
+    table_columns: dict[str, set[str]],
+) -> bool:
+    if not local_tables:
+        return False
+    if not table_columns:
+        return True
+    if all(tbl in table_columns for tbl in local_tables):
+        return any(col in table_columns[tbl] for tbl in local_tables)
+    return not (
+        policy_table
+        and policy_table in table_columns
+        and col in table_columns[policy_table]
+        and not any(col in table_columns.get(tbl, set()) for tbl in local_tables)
+    )
 
 
 def _check_initplan_ident(
@@ -344,6 +466,9 @@ def _check_initplan_ident(
     start: int,
     end: int,
     local_aliases: set[str],
+    local_tables: set[str],
+    policy_table: str | None,
+    table_columns: dict[str, set[str]],
     skip: set[int],
 ) -> bool:
     kind, value, _ = tokens[idx]
@@ -366,29 +491,51 @@ def _check_initplan_ident(
             skip.add(idx + 2)
             return True
         return False
-    return _is_allowed_initplan_ident(
+    if _is_allowed_initplan_ident(
         tokens, idx, start, end, has_from=bool(local_aliases)
+    ):
+        return True
+    return _unqualified_from_col_allowed(
+        value, local_tables, policy_table, table_columns
     )
 
 
 def _subquery_is_uncorrelated_initplan(
-    tokens: list[tuple[str, str, int]], start: int, end: int
+    tokens: list[tuple[str, str, int]],
+    start: int,
+    end: int,
+    policy_table: str | None,
+    table_columns: dict[str, set[str]],
 ) -> bool:
     collected = _collect_subquery_aliases(tokens, start, end)
     if collected is None:
         return False
-    local_aliases, ref_positions = collected
+    local_aliases, local_tables, ref_positions = collected
     skip = set(ref_positions)
     for idx in range(start + 2, end):
         if idx in skip or tokens[idx][0] not in {"WORD", "IDENT"}:
             continue
-        if not _check_initplan_ident(tokens, idx, start, end, local_aliases, skip):
+        if not _check_initplan_ident(
+            tokens,
+            idx,
+            start,
+            end,
+            local_aliases,
+            local_tables,
+            policy_table,
+            table_columns,
+            skip,
+        ):
             return False
     return True
 
 
 def _is_cached_scalar_select(
-    tokens: list[tuple[str, str, int]], pairs: dict[int, int], pos: int
+    tokens: list[tuple[str, str, int]],
+    pairs: dict[int, int],
+    pos: int,
+    policy_table: str | None,
+    table_columns: dict[str, set[str]],
 ) -> bool:
     enclosing = [
         (open_idx, close_idx)
@@ -400,7 +547,27 @@ def _is_cached_scalar_select(
     if not enclosing:
         return False
     open_idx, close_idx = max(enclosing, key=lambda span: span[0])
-    return _subquery_is_uncorrelated_initplan(tokens, open_idx, close_idx)
+    return _subquery_is_uncorrelated_initplan(
+        tokens, open_idx, close_idx, policy_table, table_columns
+    )
+
+
+def _policy_table_name(tokens: list[tuple[str, str, int]], start: int) -> str | None:
+    idx = start + 2
+    while idx + 1 < len(tokens):
+        if tokens[idx][:2] == ("WORD", "on") and tokens[idx + 1][0] in {
+            "WORD",
+            "IDENT",
+        }:
+            if (
+                idx + 3 < len(tokens)
+                and tokens[idx + 2][:2] == ("PUNCT", ".")
+                and tokens[idx + 3][0] in {"WORD", "IDENT"}
+            ):
+                return tokens[idx + 3][1]
+            return tokens[idx + 1][1]
+        idx += 1
+    return None
 
 
 def _policy_start_index(tokens: list[tuple[str, str, int]]) -> int | None:
@@ -425,10 +592,12 @@ def _policy_start_index(tokens: list[tuple[str, str, int]]) -> int | None:
 
 def _policy_uncached_calls(
     tokens: list[tuple[str, str, int]],
+    table_columns: dict[str, set[str]],
 ) -> list[tuple[int, str]]:
     start = _policy_start_index(tokens)
     if start is None:
         return []
+    policy_table = _policy_table_name(tokens, start)
     pairs = _paren_pairs(tokens)
     hits: list[tuple[int, str]] = []
     for pos in range(start + 2, len(tokens) - 4):
@@ -441,27 +610,168 @@ def _policy_uncached_calls(
             and tokens[pos + 2][1] in RLS_AUTH_FUNCTIONS
             and tokens[pos + 3][:2] == ("PUNCT", "(")
             and tokens[pos + 4][:2] == ("PUNCT", ")")
-            and not _is_cached_scalar_select(tokens, pairs, pos)
+            and not _is_cached_scalar_select(
+                tokens, pairs, pos, policy_table, table_columns
+            )
         ):
             hits.append((line, f"auth.{tokens[pos + 2][1]}()"))
     return hits
 
 
+def _step_depth(tok: tuple[str, str, int], depth: int) -> int:
+    if tok[:2] == ("PUNCT", "("):
+        return depth + 1
+    if tok[:2] == ("PUNCT", ")"):
+        return max(0, depth - 1)
+    return depth
+
+
+def _split_top_level(
+    tokens: list[tuple[str, str, int]],
+    delim: tuple[tuple[str, str], ...],
+    *,
+    drop_empty: bool = False,
+) -> list[list[tuple[str, str, int]]]:
+    parts: list[list[tuple[str, str, int]]] = []
+    current: list[tuple[str, str, int]] = []
+    depth, idx, step = 0, 0, len(delim)
+    while idx < len(tokens):
+        if depth == 0 and tuple(t[:2] for t in tokens[idx : idx + step]) == delim:
+            if current or not drop_empty:
+                parts.append(current)
+            current = []
+            idx += step
+            continue
+        depth = _step_depth(tokens[idx], depth)
+        current.append(tokens[idx])
+        idx += 1
+    if current or not drop_empty:
+        parts.append(current)
+    return parts
+
+
+def _parse_create_table_cols(
+    stmt: list[tuple[str, str, int]], out: dict[str, set[str]]
+) -> None:
+    idx = 1
+    while idx < len(stmt) and stmt[idx][:2] in {
+        ("WORD", "temp"),
+        ("WORD", "temporary"),
+        ("WORD", "unlogged"),
+        ("WORD", "global"),
+        ("WORD", "local"),
+    }:
+        idx += 1
+    if idx >= len(stmt) or stmt[idx][:2] != ("WORD", "table"):
+        return
+    idx += 1
+    if [t[:2] for t in stmt[idx : idx + 3]] == [
+        ("WORD", "if"),
+        ("WORD", "not"),
+        ("WORD", "exists"),
+    ]:
+        idx += 3
+    if idx >= len(stmt) or stmt[idx][0] not in {"WORD", "IDENT"}:
+        return
+    table = stmt[idx][1]
+    idx += 1
+    if idx + 1 < len(stmt) and stmt[idx][:2] == ("PUNCT", "."):
+        table = stmt[idx + 1][1]
+        idx += 2
+    if idx >= len(stmt) or stmt[idx][:2] != ("PUNCT", "("):
+        return
+    close = _paren_pairs(stmt).get(idx)
+    if close is None:
+        return
+    cols = out.setdefault(table, set())
+    for item in _split_top_level(
+        stmt[idx + 1 : close], (("PUNCT", ","),), drop_empty=True
+    ):
+        if item[0][0] in {"WORD", "IDENT"} and not (
+            item[0][0] == "WORD" and item[0][1] in TABLE_CONSTRAINT_STARTS
+        ):
+            cols.add(item[0][1])
+
+
+def _collect_table_columns(
+    statements: list[list[tuple[str, str, int]]],
+) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for stmt in statements:
+        if stmt and stmt[0][:2] == ("WORD", "create"):
+            _parse_create_table_cols(stmt, out)
+    return out
+
+
+def _eval_pg_format(fmt: str, args: list[str | None]) -> str:
+    next_idx = 0
+
+    def repl(match: re.Match[str]) -> str:
+        nonlocal next_idx
+        if match.group(0) == "%%":
+            return "%"
+        if pos := match.group("pos"):
+            arg_idx = int(pos) - 1
+        else:
+            arg_idx = next_idx
+            next_idx += 1
+        val = args[arg_idx] if 0 <= arg_idx < len(args) else None
+        conv = match.group("conv")
+        if conv == "I":
+            return '"' + (val or "dyn_ident").replace('"', '""') + '"'
+        if conv == "L":
+            return "'" + (val or "dyn_lit").replace("'", "''") + "'"
+        return val if val is not None else "dyn_expr"
+
+    return PG_FORMAT_SPEC.sub(repl, fmt)
+
+
+def _eval_sql_atom(tokens: list[tuple[str, str, int]]) -> str | None:
+    if not tokens:
+        return None
+    if (
+        tokens[0][:2] == ("PUNCT", "(")
+        and _paren_pairs(tokens).get(0) == len(tokens) - 1
+    ):
+        return _eval_sql_expr(tokens[1:-1])[0]
+    if len(tokens) == 1 and tokens[0][0] in {"LIT", "DOLLAR"}:
+        return tokens[0][1]
+    if (
+        len(tokens) >= 3
+        and tokens[0][:2] == ("WORD", "format")
+        and tokens[1][:2] == ("PUNCT", "(")
+        and _paren_pairs(tokens).get(1) == len(tokens) - 1
+    ):
+        arg_lists = _split_top_level(tokens[2:-1], (("PUNCT", ","),), drop_empty=True)
+        evaluated = [_eval_sql_expr(arg)[0] for arg in arg_lists]
+        if evaluated and isinstance(evaluated[0], str):
+            return _eval_pg_format(evaluated[0], evaluated[1:])
+    return None
+
+
+def _eval_sql_expr(tokens: list[tuple[str, str, int]]) -> tuple[str | None, int]:
+    if not tokens:
+        return None, 1
+    line = tokens[0][2]
+    parts = _split_top_level(tokens, (("PUNCT", "|"), ("PUNCT", "|")))
+    evaluated = [_eval_sql_atom(part) for part in parts]
+    if not any(isinstance(val, str) for val in evaluated):
+        return None, line
+    return "".join(val if val is not None else "dyn_expr" for val in evaluated), line
+
+
 def _execute_clause_bodies(
     tokens: list[tuple[str, str, int]],
 ) -> list[tuple[str, int]]:
-    bodies: list[tuple[str, int]] = []
+    expr: list[tuple[str, str, int]] = []
     depth = 0
-    for kind, val, tok_line in tokens:
-        if (kind, val) == ("PUNCT", "("):
-            depth += 1
-        elif (kind, val) == ("PUNCT", ")"):
-            depth = max(0, depth - 1)
-        elif depth == 0 and kind == "WORD" and val in {"into", "using"}:
+    for tok in tokens:
+        if depth == 0 and tok[0] == "WORD" and tok[1] in {"into", "using"}:
             break
-        elif kind in {"DOLLAR", "LIT"} and val:
-            bodies.append((val, tok_line))
-    return bodies
+        depth = _step_depth(tok, depth)
+        expr.append(tok)
+    body, line = _eval_sql_expr(expr)
+    return [(body, line)] if body else []
 
 
 def _executed_sql_bodies(
@@ -480,18 +790,29 @@ def _executed_sql_bodies(
     return bodies
 
 
-def uncached_rls_auth_lines(text: str, line_offset: int = 0) -> list[tuple[int, str]]:
+def uncached_rls_auth_lines(
+    text: str,
+    line_offset: int = 0,
+    table_columns: dict[str, set[str]] | None = None,
+) -> list[tuple[int, str]]:
     """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE/ALTER POLICY (including DO/EXECUTE)."""
     lowered = text.lower()
     if "policy" not in lowered or "auth" not in lowered:
         return []
+    statements = _sql_statements(text)
+    known = dict(table_columns) if table_columns else {}
+    for tbl, cols in _collect_table_columns(statements).items():
+        known.setdefault(tbl, set()).update(cols)
     hits: list[tuple[int, str]] = []
-    for stmt in _sql_statements(text):
+    for stmt in statements:
         hits.extend(
-            (line + line_offset, call) for line, call in _policy_uncached_calls(stmt)
+            (line + line_offset, call)
+            for line, call in _policy_uncached_calls(stmt, known)
         )
         for body, body_line in _executed_sql_bodies(stmt):
-            hits.extend(uncached_rls_auth_lines(body, line_offset + body_line - 1))
+            hits.extend(
+                uncached_rls_auth_lines(body, line_offset + body_line - 1, known)
+            )
     return hits
 
 

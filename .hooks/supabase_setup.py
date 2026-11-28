@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, urlparse
 
 from gate_config import JsonObject, nonproduction_source
 from project_files import read_project_file
-from source_scan import SLASH, scanned_spans
+from source_scan import SLASH, scanned_spans, unescape_js_string
 from supabase_rls import (
     RLS_AUTH_HEADER,
     uncached_rls_auth_hits,
@@ -51,9 +51,9 @@ SUPABASE_JS_IMPORT = re.compile(
     r"|\b(?:import|export)\s+['\"]package:supabase(?:_flutter)?/)"
 )
 JS_MODULE_SPEC = re.compile(
-    r"(?:(?:from|import)\s+['\"]([^'\"\n]+)['\"]"
-    r"|\bimport\s*\(\s*(?:['\"]([^'\"\n]+)['\"]|`([^`$\n]+)`)\s*(?:,|\))"
-    r"|\brequire\s*\(\s*['\"]([^'\"\n]+)['\"]\s*\))"
+    r"""(?:(?:from|import)\s+(?:'((?:\\[\s\S]|[^'\\\n])*)'|"((?:\\[\s\S]|[^"\\\n])*)")"""
+    r"""|\bimport\s*\(\s*(?:'((?:\\[\s\S]|[^'\\\n])*)'|"((?:\\[\s\S]|[^"\\\n])*)"|`((?:\\[\s\S]|[^`$\\])*)`)\s*(?:,|\))"""
+    r"""|\brequire\s*\(\s*(?:'((?:\\[\s\S]|[^'\\\n])*)'|"((?:\\[\s\S]|[^"\\\n])*)")\s*\))"""
 )
 SUPABASE_PY_FALLBACK = re.compile(
     r"^\s*(?:from\s+supabase(?:\.\w+)*\s+import\b|import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*supabase\b)",
@@ -69,13 +69,23 @@ CLOUD_MCP_KEYS: dict[str, frozenset[str]] = {
     ".codex/config.toml": frozenset(
         {
             "url",
+            "enabled",
             "enabled_tools",
             "disabled_tools",
             "tool_timeout_sec",
             "startup_timeout_sec",
         }
     ),
-    ".agents/mcp_config.json": frozenset({"serverUrl", "url", "disabledTools"}),
+    ".agents/mcp_config.json": frozenset(
+        {
+            "serverUrl",
+            "url",
+            "disabled",
+            "enabledTools",
+            "disabledTools",
+            "timeoutSeconds",
+        }
+    ),
 }
 LOCAL_SUPABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 LOCAL_SUPABASE_SUFFIXES = (".local", ".localhost", ".internal", ".test", ".home.arpa")
@@ -188,19 +198,19 @@ def deno_aliases_for(
 def _resolve_in_mapping(spec: str, mapping: dict[str, str]) -> str | None:
     if spec in mapping:
         return mapping[spec]
-    prefixes = [key for key in mapping if key.endswith("/") and spec.startswith(key)]
-    if prefixes:
-        return mapping[max(prefixes, key=len)]
-    pkg_prefixes = [
-        key
-        for key, target in mapping.items()
-        if not key.endswith("/")
-        and spec.startswith(f"{key}/")
-        and target.startswith(("npm:", "jsr:"))
-    ]
-    if pkg_prefixes:
-        return mapping[max(pkg_prefixes, key=len)]
-    return None
+    candidates: list[tuple[int, bool, str]] = []
+    for key, target in mapping.items():
+        if key.endswith("/") and spec.startswith(key):
+            candidates.append((len(key), True, target))
+        elif (
+            not key.endswith("/")
+            and spec.startswith(f"{key}/")
+            and target.startswith(("npm:", "jsr:"))
+        ):
+            candidates.append((len(key) + 1, False, target))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: (item[0], item[1]))[2]
 
 
 def _spec_resolves_to_supabase(spec: str, maps: list[dict[str, str]]) -> bool:
@@ -256,16 +266,20 @@ def _slash_imports_supabase(
         if not any(start <= pos < end for start, end in spans):
             return True
     maps = _normalize_alias_maps(aliases)
-    if not any(
+    has_sb_alias = any(
         SUPABASE_SPEC.match(target) for mapping in maps for target in mapping.values()
-    ):
+    )
+    if not has_sb_alias and "\\" not in source:
         return False
     for match in JS_MODULE_SPEC.finditer(source):
         pos = match.start()
         if any(start <= pos < end for start, end in spans):
             continue
-        spec = next((group for group in match.groups() if group), "")
-        if _spec_resolves_to_supabase(spec, maps):
+        raw = next((group for group in match.groups() if group is not None), "")
+        spec = unescape_js_string(raw)
+        if SUPABASE_SPEC.match(spec) or (
+            has_sb_alias and _spec_resolves_to_supabase(spec, maps)
+        ):
             return True
     return False
 
@@ -282,7 +296,11 @@ def uses_supabase(
         for key, target in mapping.items()
         if SUPABASE_SPEC.match(target)
     ]
-    if "supabase" not in source and not any(alias in source for alias in sb_keys):
+    if (
+        "supabase" not in source
+        and "\\" not in source
+        and not any(alias in source for alias in sb_keys)
+    ):
         return False
     if suffix == ".py":
         return _python_imports_supabase(source)

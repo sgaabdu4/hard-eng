@@ -211,31 +211,75 @@ def _dot_ignore_pattern_matches(
     return not dir_only and regex.fullmatch(rel) is not None
 
 
-def _dot_ignore_eval(rules: list[str], target: str, *, is_dir: bool) -> bool:
-    ignored = False
+def _dot_ignore_eval_step(
+    rules: list[str],
+    target: str,
+    *,
+    is_dir: bool,
+    ignored: bool,
+    source: Path,
+    blocker: Path | None,
+) -> tuple[bool, Path | None]:
     for line in rules:
         if line.startswith("!"):
             if _dot_ignore_pattern_matches(line[1:], target, is_dir=is_dir):
-                ignored = False
+                ignored, blocker = False, None
         elif _dot_ignore_pattern_matches(line, target, is_dir=is_dir):
-            ignored = True
-    return ignored
+            ignored, blocker = True, source
+    return ignored, blocker
 
 
-def _dot_ignore_matches_file(ignore_file: Path, rel: str) -> bool:
-    rules = [
-        line
-        for raw in ignore_file.read_text(errors="replace").splitlines()
-        if (line := raw.strip()) and not line.startswith("#")
-    ]
+def _load_ignore_files(directory: Path) -> list[tuple[Path, Path, list[str]]]:
+    loaded: list[tuple[Path, Path, list[str]]] = []
+    for ignore_file in _ancestor_ignore_files(directory):
+        rules = [
+            line
+            for raw in ignore_file.read_text(errors="replace").splitlines()
+            if (line := raw.strip()) and not line.startswith("#")
+        ]
+        if rules:
+            loaded.append((ignore_file.parent.resolve(), ignore_file, rules))
+    loaded.sort(key=lambda item: len(item[0].parts))
+    return loaded
+
+
+def _dot_ignore_blocker(
+    prod: Path, ignore_files: list[tuple[Path, Path, list[str]]]
+) -> Path | None:
+    applicable = [item for item in ignore_files if prod.is_relative_to(item[0])]
+    if not applicable:
+        return None
+    top_anchor = applicable[0][0]
     ancestors = [
-        parent.as_posix()
-        for parent in reversed(PurePosixPath(rel).parents)
-        if parent.as_posix() != "."
+        parent
+        for parent in reversed(prod.parents)
+        if parent != top_anchor and parent.is_relative_to(top_anchor)
     ]
-    if any(_dot_ignore_eval(rules, ancestor, is_dir=True) for ancestor in ancestors):
-        return True
-    return _dot_ignore_eval(rules, rel, is_dir=False)
+    for ancestor in ancestors:
+        ignored, blocker = False, None
+        for anchor, ignore_file, rules in applicable:
+            if ancestor != anchor and ancestor.is_relative_to(anchor):
+                ignored, blocker = _dot_ignore_eval_step(
+                    rules,
+                    ancestor.relative_to(anchor).as_posix(),
+                    is_dir=True,
+                    ignored=ignored,
+                    source=ignore_file,
+                    blocker=blocker,
+                )
+        if ignored:
+            return blocker
+    ignored, blocker = False, None
+    for anchor, ignore_file, rules in applicable:
+        ignored, blocker = _dot_ignore_eval_step(
+            rules,
+            prod.relative_to(anchor).as_posix(),
+            is_dir=False,
+            ignored=ignored,
+            source=ignore_file,
+            blocker=blocker,
+        )
+    return blocker if ignored else None
 
 
 def _ancestor_ignore_files(directory: Path) -> list[Path]:
@@ -275,15 +319,12 @@ def reject_jscpd_ignored_files(directory: Path, prod_files: set[Path]) -> None:
                 raise ValueError(
                     f"HE-NO-SWITCH-OFF: tracked Deno production source {pathname} is ignored by {source} ({pattern!r}), so jscpd skips it"
                 )
-    for ignore_file in _ancestor_ignore_files(directory):
-        anchor = ignore_file.parent.resolve()
-        for prod in sorted(prod_files):
-            if prod.is_relative_to(anchor) and _dot_ignore_matches_file(
-                ignore_file, prod.relative_to(anchor).as_posix()
-            ):
-                raise ValueError(
-                    f"HE-NO-SWITCH-OFF: tracked Deno production source {prod.relative_to(base).as_posix()} is ignored by {ignore_file}, so jscpd skips it"
-                )
+    ignore_files = _load_ignore_files(directory)
+    for prod in sorted(prod_files):
+        if blocker := _dot_ignore_blocker(prod.resolve(), ignore_files):
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: tracked Deno production source {prod.relative_to(base).as_posix()} is ignored by {blocker}, so jscpd skips it"
+            )
 
 
 def validate_deno_jscpd(
@@ -313,7 +354,8 @@ def validate_deno_jscpd(
             raise ValueError(
                 f"HE-NO-SWITCH-OFF: jscpd gate omits production source {rel}; include its source root"
             )
-        candidates = {rel} | {
+        parts = PurePosixPath(rel).parts
+        candidates = {"/".join(parts[idx:]) for idx in range(len(parts))} | {
             prod.relative_to(scan_root).as_posix()
             for scan_root in resolved_roots
             if prod != scan_root and prod.is_relative_to(scan_root)

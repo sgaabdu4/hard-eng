@@ -726,3 +726,104 @@ def test_supabase_round9_subpath_scope_priority_and_dynamic_execute_rls(
     assert supabase_setup.uncached_rls_auth_lines(exec_single) == [(3, "auth.uid()")]
     exec_ok = exec_dollar.replace("auth.uid()", "(SELECT auth.uid())")
     assert supabase_setup.uncached_rls_auth_lines(exec_ok) == []
+
+
+def test_supabase_round10_rls_type_col_from_col_dynamic_format_prefix_and_mcp_idempotency(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Catch date-column SubPlans and E/format EXECUTE policies, allow local FROM InitPlans, honor longer pkg aliases, and rerun Codex MCP setup cleanly."""
+    import mcp_setup
+    import supabase_setup
+    from conftest import commit, init
+
+    date_col_bad = (
+        'CREATE POLICY "p" ON docs FOR SELECT USING (\n'
+        "  owner = (SELECT CASE WHEN date >= DATE '2026-01-01' THEN auth.uid() END)\n"
+        ");\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(date_col_bad) == [(2, "auth.uid()")]
+
+    local_from_ok = (
+        'CREATE POLICY "p" ON docs FOR SELECT USING (\n'
+        "  owner = (SELECT auth.uid() FROM memberships m WHERE NOT disabled LIMIT 1)\n"
+        ");\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(local_from_ok) == []
+
+    schema_outer_bad = (
+        "CREATE TABLE docs (id uuid, owner uuid, archived boolean);\n"
+        "CREATE TABLE memberships (id uuid, disabled boolean);\n"
+        'CREATE POLICY "p" ON docs FOR SELECT USING (\n'
+        "  owner = (SELECT auth.uid() FROM memberships m WHERE NOT archived LIMIT 1)\n"
+        ");\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(schema_outer_bad) == [
+        (4, "auth.uid()")
+    ]
+
+    exec_e_bad = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  EXECUTE E'CREATE\\nPOLICY p ON docs USING (auth.uid() = owner)';\n"
+        "END $$;\n"
+    )
+    assert len(supabase_setup.uncached_rls_auth_lines(exec_e_bad)) == 1
+
+    exec_fmt_bad = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  EXECUTE format('CREATE POLICY %I ON %I USING (%s)', 'p', 'docs', 'auth.uid() = owner');\n"
+        "END $$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(exec_fmt_bad) == [(3, "auth.uid()")]
+
+    exec_fmt_lit_ok = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  EXECUTE format('SELECT %L', 'CREATE POLICY p ON docs USING (auth.uid() = owner)');\n"
+        "END $$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(exec_fmt_lit_ok) == []
+
+    longer_pkg = tmp_path / "longer-pkg"
+    init(longer_pkg)
+    (longer_pkg / "deno.json").write_text(
+        json.dumps(
+            {
+                "imports": {
+                    "sdk/": "./stubs/",
+                    "sdk/api": "npm:@supabase/supabase-js@2.119.2",
+                }
+            }
+        )
+        + "\n"
+    )
+    (longer_pkg / "src").mkdir()
+    (longer_pkg / "src/cors.ts").write_text(
+        'import { corsHeaders } from "sdk/api/cors";\nexport { corsHeaders };\n'
+    )
+    commit(longer_pkg, "longer")
+    assert "Supabase" in agent_hooks.integrated_services(longer_pkg)
+
+    _clear_supabase_env(monkeypatch)
+    idempotent = tmp_path / "codex-mcp-rerun"
+    init(idempotent)
+    (idempotent / "supabase").mkdir()
+    (idempotent / "supabase/config.toml").write_text('project_id = "demo"\n')
+    (idempotent / ".codex").mkdir()
+    (idempotent / ".codex/config.toml").write_text(
+        "[mcp_servers.supabase]\n"
+        'url = "https://mcp.supabase.com/mcp?project_ref=abcdefghijklmnopqrst&read_only=true"\n'
+        'enabled_tools = ["list_tables"]\n'
+        "tool_timeout_sec = 90\n"
+    )
+    commit(idempotent, "seed")
+    changes1: dict[str, str] = {}
+    mcp_setup.configure_mcp(idempotent, changes1)
+    for rel, content in changes1.items():
+        dest = idempotent / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding="utf-8")
+    changes2: dict[str, str] = {}
+    mcp_setup.configure_mcp(idempotent, changes2)
+    assert changes2 == {}
