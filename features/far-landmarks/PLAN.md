@@ -1,10 +1,10 @@
-# The reach fact skips a top bar's actions, and a far claim with no fact cannot stand
+# The reach fact skips a page bar's actions, and a far claim with no fact cannot stand
 
 Status: Complete
 
 ## Outcome + scope
 
-A control inside a page landmark or a control group gets no reach fact, so a top bar with its actions at the right end no longer fails Alignment as far from the brand text. A far claim on a control with no reach fact is refused as one that code cannot prove. Non-goals: changing the far limits; the gap, align, size and radius facts.
+A control inside a page bar or a control group gets no reach fact, so a top bar with its actions at the right end no longer fails Alignment as far from the brand text. A far claim on a control with no reach fact is refused as one that code cannot prove. Non-goals: changing the far limits; the gap, align, size and radius facts.
 
 ## Sources + coverage
 
@@ -13,11 +13,11 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/ui_measure.py` (the reach script, `GROUPED` list) owns which controls get a reach fact. `.hooks/look_facts.py` (`item_keys`, `_covered`) owns which far keys exist. `.hooks/look_answer.py` (`key_problem`) owns the refusal of an item.
-Same cause: PR 754 added the reach fact. It paired each control with the nearest text before it on the same line, in their common ancestor, with no check for the kind of ancestor. A page landmark (`header`, `nav`, `footer`, `banner`, `navigation`, `contentinfo`) or a control group (`toolbar`, `menubar`, `tablist`) puts actions at its far end on purpose, so the pair says nothing about the control. The reach script is the only place that pairs a control with the nearest text before it.
+Owners: `.hooks/ui_measure.py` (the reach script, `pageBar` and `grouped`) owns which controls get a reach fact. `.hooks/look_facts.py` (`item_keys`, `_covered`) owns which far keys exist. `.hooks/look_answer.py` (`key_problem`) owns the refusal of an item.
+Same cause: PR 754 added the reach fact. It paired each control with the nearest text before it on the same line, in their common ancestor, with no check for the kind of ancestor. A page bar or a control group puts actions at its far end on purpose, so the pair says nothing about the control. A page bar is a `header`, `nav` or `footer` element, or a `banner`, `navigation` or `contentinfo` role, that is `position: sticky` or `fixed`, or that is at least 90% as wide as the page and starts within 64 px of the page top (header, nav) or ends within 64 px of the end of the body (footer). A control group is a `toolbar`, `menubar` or `tablist` role. The reach script is the only place that pairs a control with the nearest text before it.
 Other facts that pair elements, checked for a landmark mis-pair: gaps pair two neighbouring children of one parent and only when the measured space equals the declared margin or gap, so a space-between top bar gives no gap fact and a header with a real `gap: 8px` gives a true fact about two neighbours; align reads one text against its own parent; size, tap and radii read one element; duplicate and competing buttons group the buttons of one parent and are not a distance claim. None of them pairs across a landmark by "nearest text before", so none changes.
-Header inside a card or article: also skipped, because `closest` matches any `header`. This loses a real far case where a card header holds a title at the left and an action far at the right, in a row over 768 px. That layout is the same intended top bar pattern, so the loss is accepted.
-Single source: the landmark list is one constant in the reach script. The refusal text is one constant, `NO_REACH`, in `look_answer.py`. No other copy was found by searching `.hooks` and `tests` for `header`, `nav` and `toolbar` lists.
+Header inside a card or article: not skipped, because it is neither sticky nor at the page top. A first version skipped every `header`, and a check on real pages found that it dropped four true facts of period buttons that sit in a card `<header>` beside a "Showing" text. The coordinator narrowed the rule to page bars. A card header that is sticky or sits at the page top and spans the page is skipped, which loses a real far case only in that layout.
+Single source: the page bar rule is one pair of limits in `LIMITS` and one script function, and its words are one constant, `NO_REACH_CONTROLS`, that the key list, the covered line and the refusal use. The refusal text is one constant, `NO_REACH`, in `look_answer.py`. No other copy was found by searching `.hooks` and `tests` for `header`, `nav` and `toolbar` lists.
 Claim with no fact, the choice: refuse. Keeping the claim as judgement would let the same false Fail stand: the reviewer writes `[judgement]` far from its text, code has no fact to disprove it, and the look record fails Alignment again. A refusal cannot recreate that Fail. A record made before reach facts existed has no `reach` list, so there the claim stays with the reviewer, as before.
 Marks: the reach script records a mark `{at, grouped}` with no gap for each skipped control. The marks keep names apart, so `Edit` in a header and `Edit` in a row stay `Edit #1` and `Edit #2` and a claim never borrows the other control's fact, and they let code refuse a `[judgement]` far claim only for an element that is a skipped control, so a note about another control that mentions the far end of a row still stands.
 Each skipped control keeps its own mark even when the marks are equal, so the count of controls with a name stays true.
@@ -35,8 +35,9 @@ Authority: The coordinator merges through ship; this builder does not ship or me
 
 ## Acceptance + steps
 
-- [x] The real measure script at 1280 px records no reach fact (only a mark) for a `<header>` brand with three right-end actions, for a `header` inside an `article`, a `nav`, a `footer`, and role `toolbar` and `tablist` groups → `tests/test_look_reach_browser.py::test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact`
-- [x] A button pushed across a 1200 px row still has a fact and is far, and a button at the right end of a 340 px strip still has a fact and passes → `tests/test_look_reach_browser.py::test_a_control_in_a_page_landmark_or_a_control_group_has_no_reach_fact` and `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`
+- [x] The real measure script at 1280 px records no reach fact (only a mark) for a sticky full-width `<header>` inside `<main>` with a brand and three right-end actions, for sticky `nav` bars, a footer at the end of the body, and role `toolbar` and `tablist` groups, and keeps all four facts of period buttons in a card `<header>` → `tests/test_look_reach_browser.py::test_a_control_in_a_sticky_or_wide_page_bar_or_a_control_group_has_no_reach_fact`
+- [x] A plain `<header>` at the page top that spans the page is a page bar, while a card header 1200 px wide below the top, a full-width `nav` below the top and a footer with content after it keep their facts → `tests/test_look_reach_browser.py::test_a_header_at_the_page_top_is_a_page_bar_and_a_card_header_or_footer_is_not`
+- [x] A button pushed across a 1200 px row still has a fact and is far, and a button at the right end of a 340 px strip still has a fact and passes → `tests/test_look_reach_browser.py::test_a_control_in_a_sticky_or_wide_page_bar_or_a_control_group_has_no_reach_fact` and `tests/test_look_reach_browser.py::test_the_measure_records_the_gap_and_row_of_a_control_and_its_text`
 - [x] The same `[far]` items on controls with no reach fact (`Ask`, `Notifications`, `Logout`) are refused, as `[far]` and as `[judgement]`, and a decided old line does not become a code Fail; a record with no reach control gives a covered line that says so → `tests/test_look_reach.py::test_a_far_claim_on_a_control_with_no_reach_fact_cannot_stand`
 - [x] A skipped control that shares its name with a control that has a fact never lends or borrows a fact, and a note about another control's place in a row is no far claim on a skipped control → `tests/test_look_reach.py::test_a_far_claim_never_borrows_the_fact_of_a_control_with_the_same_name` and `tests/test_look_reach.py::test_a_note_about_where_a_control_sits_in_a_row_is_no_far_claim_on_another_control`
 - [x] A record made before reach facts keeps the claim with the reviewer → `tests/test_look_reach.py::test_an_unnamed_control_or_an_old_record_leaves_the_claim_to_the_reviewer`
@@ -44,12 +45,12 @@ Authority: The coordinator merges through ship; this builder does not ship or me
 ## Baseline + execution
 
 Result: Passed
-Evidence: On `origin/develop` the new browser test fails (`['Archive', 'Ask', 'Call landlord', 'Call tenant', 'Contact us', 'Edit card', ...]` has a fact for every landmark control) and the new look test fails (the `[far]` item for `Ask` is refused with the old "names no key" text, and a record with no reach control still lists the far kind). The existing reach tests pass before the edit.
-Execution: One builder in an isolated worktree: the landmark list in the reach script, the far kind kept only for a record that holds reach facts, one refusal text, two new tests.
+Evidence: On `origin/develop` the new browser test fails (`['Archive', 'Ask', 'Call landlord', 'Call tenant', 'Contact us', 'Edit card', ...]` has a fact for every control in a bar or group) and the new look test fails (the `[far]` item for `Ask` is refused with the old "names no key" text, and a record with no reach control still lists the far kind). The existing reach tests pass before the edit. On the first head of this branch, which skipped every `header`, the card-header half of the new browser test failed with the four period buttons missing.
+Execution: One builder in an isolated worktree: the page bar and control group rule in the reach script, the far kind kept only for a record that holds reach facts, one refusal text, two new tests.
 
 ## Risks + recovery
 
-A reviewer who now writes a far claim for a top bar action gets the refusal and must drop the item. A real far control inside a card header is no longer measured. Recovery: revert the commit.
+A reviewer who now writes a far claim for a top bar action gets the refusal and must drop the item. A real far control inside a sticky or page-wide bar is no longer measured. Recovery: revert the commit.
 
 ## ux_reference
 
@@ -58,10 +59,10 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: The focused tests (129 in the reach, keys, cite, facts and proof kinds files), the static gates and the Complete check passed on the head.
+Evidence: The focused tests (130 in the reach, keys, cite, facts and proof kinds files), the static gates and the Complete check passed on the head.
 E2E: N/A — the browser test drives the real measure script in a real browser session on a page that has the failing layout, and no other user journey changes.
 Real service: N/A — no service is called.
-Retro: Escaped bug: the gate that should have caught it is the tests gate, `tests/test_look_reach_browser.py`: its page held rows and a table but no top bar with global actions, so the pairing with the brand text was never a row. Fix: skip landmarks and control groups in the reach script, refuse a far claim with no fact, and add a page with every landmark kind.
+Retro: Escaped bug: the gate that should have caught it is the tests gate, `tests/test_look_reach_browser.py`: its page held rows and a table but no top bar with global actions, so the pairing with the brand text was never a row. Fix: skip page bars and control groups in the reach script, refuse a far claim with no fact, and add pages with a sticky bar, a card header of period buttons and each control group.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
