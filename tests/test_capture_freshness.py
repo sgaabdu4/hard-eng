@@ -482,7 +482,10 @@ def test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit(
     head = commit(root, "a test")
     write_look(root, head, image)
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    assert ui_proof.measured_problem(root, head, [image], ["/account"]) is None
     (root / "src/App.tsx").write_text("export const App = () => <p>Newer</p>;\n")
-    commit(root, "a ui change")
+    head = commit(root, "a ui change")
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None and "browser capture" in problem
+    shipped = ui_proof.measured_problem(root, head, [image], ["/account"])
+    assert shipped is not None and "src/App.tsx" in shipped
