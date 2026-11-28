@@ -241,7 +241,7 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
     write_capture(root)
     change(
         root,
-        {".hooks/tool_setup.py": re.sub(rf"(?m)^({pin}\b.*)$", r"\1  ", text, 1)},
+        {".hooks/tool_setup.py": re.sub(rf"(?m)^({pin}\b.*)$", r"\1  ", text, count=1)},
     )
     problem = after_problem(root)
     assert problem is not None and ".hooks/tool_setup.py" in problem

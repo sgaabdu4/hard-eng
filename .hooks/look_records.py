@@ -409,20 +409,22 @@ def lacks_record(root: Path | None, digests: list[str]) -> bool:
 def stale_problem(
     root: Path, images: list[Path], digests: list[str], head: str
 ) -> str | None:
-    """Each input image that is a stale copy: its digest has `.hard-eng/browser` capture records and none at the head. An image with no record is a mockup or a native screen and stays allowed."""
-    from ui_proof import browser_record_files
+    """Each input image that is a stale copy: its digest has `.hard-eng/browser` capture records and none that counts at the head (see `ui_proof.capture_current`). An image with no record is a mockup or a native screen and stays allowed."""
+    from ui_proof import browser_record_files, capture_current
 
     records = [record for _, record in browser_record_files(root)]
     stale = []
     for image, digest in zip(images, digests, strict=True):
         own = [record for record in records if record["sha256"] == digest]
-        if not own or any(record.get("commit") == head for record in own):
+        if not own or any(
+            capture_current(root, record, head, allow_dirty=True) for record in own
+        ):
             continue
         old = own[0]
         newer = sorted(
             str(record["image"])
             for record in records
-            if record.get("commit") == head
+            if capture_current(root, record, head, allow_dirty=True)
             and record.get("width") == old.get("width")
             and record.get("route") == old.get("route")
         )
