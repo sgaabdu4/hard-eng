@@ -301,7 +301,7 @@ const stepped = (m) => {
   return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
 };
 const isFilled = (m) => {
-  if (m.matches(":disabled") || m.getAttribute("aria-disabled") === "true") return false;
+  if (m.matches(":disabled") || m.closest("[aria-disabled=true]")) return false;
   const c = getComputedStyle(m).backgroundColor;
   return opaque(c) && c !== getComputedStyle(m.parentElement).backgroundColor && (hue(rgb(c)) !== null || stepped(m));
 };
