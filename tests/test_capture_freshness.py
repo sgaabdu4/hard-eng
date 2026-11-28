@@ -155,10 +155,15 @@ def test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures(
     tmp_path: Path,
 ) -> None:
     root = ui_repo(tmp_path)
+    old_base = git(root, "rev-parse", "HEAD")
     write_capture(root, "before", image=lambda width: f"same-{width}".encode())
-    base = change(root, {"PLAN.md": "# moved base\n"})
+    topic = change(root, {"tests/test_app.py": "def test_c() -> None: ...\n"})
     write_capture(root, "after", image=lambda width: f"same-{width}".encode())
-    head = change(root, {"tests/test_app.py": "def test_c() -> None: ...\n"})
+    git(root, "switch", "-q", "-c", "rebased", old_base)
+    base = change(root, {"PLAN.md": "# moved base\n"})
+    git(root, "cherry-pick", topic)
+    head = git(root, "rev-parse", "HEAD")
+    assert head != topic
     assert ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base) is None
 
 
