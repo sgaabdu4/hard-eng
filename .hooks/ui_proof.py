@@ -12,6 +12,7 @@ from typing import Protocol, cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
+from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name, plan_folders
 from plans import _is_test as is_test_path
 from ui_rules import COMMENT_LINE, is_theme_path
 
@@ -49,6 +50,21 @@ UNCHANGED_LINE = re.compile(
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
 NATIVE = (".dart", ".swift", ".arb")
+TAKING_FILES = frozenset(
+    (".hooks/browser.py", ".hooks/ui_measure.py", ".hooks/tool_setup.py")
+)
+TOOL_FILES = frozenset(
+    (
+        "hard-eng.gates.json",
+        ".gitignore",
+        ".mcp.json",
+        ".codex/config.toml",
+        "biome.json",
+        "biome.jsonc",
+    )
+)
+TOOL_FILE_NAMES = frozenset((".semgrepignore", "analysis_options.yaml"))
+CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
 
 
 @dataclass(frozen=True)
@@ -266,14 +282,110 @@ def _finding_rules(record: Mapping[str, object]) -> str:
     )
 
 
+def ui_patterns(root: Path) -> list[str]:
+    try:
+        shipping = json.loads((root / "hard-eng.gates.json").read_text())["shipping"]
+        patterns = shipping["ui_paths"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [item for item in patterns if isinstance(item, str)]
+
+
+def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
+    """Whether a changed file cannot change what a capture shows: a test-named file, a plan file or capture, a file that a Hard Eng update writes and the tools' own settings; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
+    from update import maybe_installed
+
+    if is_test_name(PurePosixPath(name)):
+        return True
+    if name in TAKING_FILES or any(
+        fnmatch.fnmatchcase(name, item) for item in patterns
+    ):
+        return False
+    return (
+        is_plan_path(Path(name))
+        or is_plan_capture(name, folders)
+        or maybe_installed(name)
+        or name in TOOL_FILES
+        or PurePosixPath(name).name in TOOL_FILE_NAMES
+        or name.startswith(".github/workflows/")
+    )
+
+
+def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
+    """The files that differ between two commits, or None when git does not know one of them; the pair is asked once."""
+    key = (str(root), commit, head)
+    if key not in CHANGES:
+        done = subprocess.run(
+            ["git", "diff", "--name-only", "--no-renames", "-z", commit, head, "--"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode:
+            return None
+        CHANGES[key] = tuple(sorted(name for name in done.stdout.split("\0") if name))
+    return CHANGES[key]
+
+
+def carry_changes(
+    root: Path, record: Mapping[str, object], head: str
+) -> list[str] | None:
+    """The files that can change the screen and changed between the record's commit and the head; None when the record cannot carry: a dirty tree, a commit that is not a full id or that git does not know."""
+    from update import COMMIT_ID
+
+    taken = record.get("commit")
+    if (
+        record.get("dirty")
+        or not isinstance(taken, str)
+        or not COMMIT_ID.fullmatch(taken)
+        or not COMMIT_ID.fullmatch(head)
+    ):
+        return None
+    names = tree_changes(root, taken, head)
+    if names is None:
+        return None
+    folders = (
+        plan_folders(root)
+        if any(Path(name).suffix.lower() in CAPTURES for name in names)
+        else set()
+    )
+    patterns = ui_patterns(root)
+    return [name for name in names if not screen_neutral(name, patterns, folders)]
+
+
+def capture_current(
+    root: Path, record: Mapping[str, object], head: str, *, allow_dirty: bool = False
+) -> bool:
+    """Whether a capture record counts at the head: it was taken at the head (from a clean tree, or from any tree when allow_dirty), or at an earlier clean commit from which only files that cannot change the screen changed since. Every reader of a capture's commit asks this."""
+    if record.get("commit") == head:
+        return allow_dirty or not record.get("dirty")
+    return carry_changes(root, record, head) == []
+
+
+def not_current_reason(root: Path, record: Mapping[str, object], head: str) -> str:
+    """The files behind a refusal of a capture of an earlier commit, or an empty text when the capture was not of a commit that could carry."""
+    changed = carry_changes(root, record, head)
+    if not changed:
+        return ""
+    named = ", ".join(changed[:3]) + (
+        f" and {len(changed) - 3} more" if len(changed) > 3 else ""
+    )
+    return (
+        f"; it was taken at an earlier commit ({str(record['commit'])[:12]}), and files that can change the screen changed since ({named}). "
+        "A capture carries across commits that change only test files, plans and Hard Eng files"
+    )
+
+
 def _capture_stems(
+    root: Path,
     records: list[dict[str, object]],
     digest: str,
     head: str,
     *,
     allow_dirty: bool = False,
 ) -> list[str]:
-    """The capture sets of the image with this digest: those taken at the head from a clean tree (from any tree when allow_dirty), or every set when none was."""
+    """The capture sets of the image with this digest that count at the head (see capture_current), or every set when none does."""
     stems = list(
         dict.fromkeys(_stem(item) for item in records if item["sha256"] == digest)
     )
@@ -281,7 +393,7 @@ def _capture_stems(
         stem
         for stem in stems
         if any(
-            item.get("commit") == head and (allow_dirty or not item.get("dirty"))
+            capture_current(root, item, head, allow_dirty=allow_dirty)
             for item in records
             if _stem(item) == stem
         )
@@ -295,7 +407,7 @@ def measure_found(
     """The browser records of the head for the images with these digests."""
     items = browser_record_files(root)
     records = [record for _, record in items]
-    sets = {digest: _capture_stems(records, digest, head) for digest in digests}
+    sets = {digest: _capture_stems(root, records, digest, head) for digest in digests}
     return [
         (path, record)
         for path, record in items
@@ -321,6 +433,7 @@ def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str
 
 
 def _unchanged_width_problem(
+    root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
     stems: list[str],
     width: int,
@@ -345,8 +458,14 @@ def _unchanged_width_problem(
             )
     if before["sha256"] != after["sha256"]:
         return f"the unchanged pair differs at {width} px; the screen changed, so write a real ux_reference"
-    if before["commit"] != base or after["commit"] != head:
-        return f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px"
+    if not (
+        capture_current(root, before, base, allow_dirty=True)
+        and capture_current(root, after, head, allow_dirty=True)
+    ):
+        return (
+            f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px, "
+            "or taken at an earlier clean commit from which only test files, plans and Hard Eng files changed since"
+        )
     if before.get("dirty") or (not allow_dirty_after and after.get("dirty")):
         return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
     if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
@@ -366,27 +485,30 @@ def unchanged_problem(
     routes: Sequence[str] = (),
     allow_dirty_after: bool = False,
     min_mtime_ns: int = 0,
+    evidence: Path | None = None,
 ) -> str | None:
-    """The plan's `N/A — unchanged:` pair: equal captures at every width, the Before at the base, the After at the head, each from a clean checkout."""
+    """The plan's `N/A — unchanged:` pair: equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
     from browser import WIDTHS
 
     found = UNCHANGED_LINE.match(reference)
     if found is None:
         return None
-    folder = (root / ".hard-eng/browser").resolve()
+    source = evidence or root
+    folder = (source / ".hard-eng/browser").resolve()
     stems = []
     for link in (found[1], found[2]):
-        path = (root / link).resolve()
+        path = (source / link).resolve()
         name = CAPTURE_NAME.fullmatch(path.name)
         if path.parent != folder or name is None:
             return f"the unchanged pair must name captures in .hard-eng/browser, not {link}"
         stems.append(name[1])
     by_image = {
         str(record["image"]): (path, record)
-        for path, record in browser_record_files(root)
+        for path, record in browser_record_files(source)
     }
     for width in WIDTHS:
         if problem := _unchanged_width_problem(
+            root,
             by_image,
             stems,
             width,
@@ -427,6 +549,7 @@ def _stem(record: dict[str, object]) -> str:
 
 
 def capture_set_problem(
+    root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
     stem: str,
     head: str,
@@ -452,9 +575,10 @@ def capture_set_problem(
                 f"the After capture {peer['image']} is of the page {peer.get('route') or 'unknown'}, but the plan's Surface names {', '.join(routes)}; capture the changed screen",
                 set(),
             )
-        if peer.get("commit") != head or (not allow_dirty and peer.get("dirty")):
+        if not capture_current(root, peer, head, allow_dirty=allow_dirty):
             return (
-                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again",
+                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again"
+                + not_current_reason(root, peer, head),
                 set(),
             )
         if allow_dirty and min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns:
@@ -479,13 +603,14 @@ def measured_digest_problem(
     *,
     allow_dirty: bool = False,
     min_mtime_ns: int = 0,
+    evidence: Path | None = None,
 ) -> str | None:
-    """Each After image, by its digest, is a measured capture of the head from a clean tree with no finding, and its name has a record at every width; of several sets with the same image, those taken at the head all count. Every image that matches no capture is named in one message. `ship` and the local check both judge through this."""
-    items = browser_record_files(root)
+    """Each After image, by its digest, is a measured capture that counts at the head (see capture_current) with no finding, and its name has a record at every width; of several sets with the same image, all that count are judged. Every image that matches no capture is named in one message. `ship` and the local check both judge through this. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
+    items = browser_record_files(evidence or root)
     records = [record for _, record in items]
     by_image = {str(record["image"]): (path, record) for path, record in items}
     found = {
-        digest: _capture_stems(records, digest, head, allow_dirty=allow_dirty)
+        digest: _capture_stems(root, records, digest, head, allow_dirty=allow_dirty)
         for digest in sorted(set(digests))
     }
     if unmatched := [digest[:12] for digest, stems in found.items() if not stems]:
@@ -501,6 +626,7 @@ def measured_digest_problem(
     for stems in found.values():
         for stem in stems:
             problem, _ = capture_set_problem(
+                root,
                 by_image,
                 stem,
                 head,

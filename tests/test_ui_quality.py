@@ -569,7 +569,12 @@ def write_pair(
 def unchanged_ship(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, note: bool = True
 ) -> tuple[Fixture, str]:
-    fixture, fake = ship_setup(tmp_path, monkeypatch, ux=UNCHANGED_UX)
+    fixture, fake = ship_setup(
+        tmp_path,
+        monkeypatch,
+        ux=UNCHANGED_UX,
+        committed={"src/App.tsx": "export const App = () => <p>Hello</p>;\n"},
+    )
     base = _native(fixture.root, "rev-parse", "origin/main")
     if note:
         fake.pulls[0]["body"] = f"{UNCHANGED_NOTE}\n{_UNDO}"
