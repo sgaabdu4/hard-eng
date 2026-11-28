@@ -19,12 +19,15 @@ from deno_guards import (
     has_untrusted_types_entry,
     is_deno_test_file,
     prepare_deno_command,
-    reject_deno_test_targets,
     validate_deno_command,
     validate_deno_config,
 )
 from deno_jscpd import validate_deno_jscpd
-from deno_test_guards import deno_test_switch_offs, has_deno_test_call
+from deno_test_guards import (
+    deno_test_switch_offs,
+    has_deno_test_call,
+    reject_deno_test_targets,
+)
 from gate_config import Group, json_file, nonproduction_source
 from project_files import missing_lock_error
 from scope_check import tracked
@@ -231,13 +234,15 @@ def _manifest_declares_deps(manifest: Path, config: dict[str, object]) -> bool:
     ):
         return _mapping_declares_deps(config)
     imp_map = config.get("importMap")
-    if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
-        map_path = (manifest.parent / imp_map).resolve()
-        if map_path.is_file():
-            try:
-                return _mapping_declares_deps(read_deno_config(map_path))
-            except (OSError, ValueError, TypeError):
-                return False
+    if (
+        isinstance(imp_map, str)
+        and (map_path := resolve_deno_import_map(manifest.parent, imp_map))
+        and map_path.is_file()
+    ):
+        try:
+            return _mapping_declares_deps(read_deno_config(map_path))
+        except (OSError, ValueError, TypeError):
+            return False
     return False
 
 
@@ -842,34 +847,54 @@ def _mapping_remaps_target(base: Path, mapping: object, target: Path) -> str | N
     return None
 
 
+def resolve_deno_import_map(directory: Path, imp_map: str) -> Path | None:
+    """Resolve a local or file:// importMap value to a filesystem path; None for remote/data URLs."""
+    if imp_map.startswith(("http://", "https://", "data:")):
+        return None
+    if imp_map.startswith("file://"):
+        parsed = urllib.parse.urlparse(imp_map)
+        return Path(urllib.parse.unquote(parsed.path)).resolve()
+    return (directory / imp_map).resolve()
+
+
 def _config_import_maps(
     directory: Path, config: dict[str, object]
-) -> list[tuple[Path, dict[str, object]]]:
+) -> tuple[list[tuple[Path, dict[str, object]]], str | None]:
     base = directory.resolve()
     if isinstance(config.get("imports"), dict) or isinstance(
         config.get("scopes"), dict
     ):
-        return [(base, config)]
+        return [(base, config)], None
     imp_map = config.get("importMap")
-    if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
-        map_path = (directory / imp_map).resolve()
-        if map_path.is_file():
-            try:
-                return [(map_path.parent.resolve(), read_deno_config(map_path))]
-            except (OSError, ValueError, TypeError):
-                return []
-    return []
+    if not isinstance(imp_map, str):
+        return [], None
+    map_path = resolve_deno_import_map(directory, imp_map)
+    if map_path is None:
+        return [], f"importMap ({imp_map[:40]})"
+    if map_path.is_file():
+        try:
+            return [(map_path.parent.resolve(), read_deno_config(map_path))], None
+        except (OSError, ValueError, TypeError):
+            return [], f"unreadable importMap ({imp_map[:40]})"
+    return [], None
 
 
 def import_map_remaps_target(
     directory: Path, config: dict[str, object], root: Path, target: Path
 ) -> str | None:
     """Return the offending import-map key if manifest or workspace import maps remap target elsewhere."""
-    sources = _config_import_maps(directory, config)
+    sources, err = _config_import_maps(directory, config)
+    if err is not None:
+        return err
     ws_root = deno_workspace_root(directory, root).resolve()
     if ws_root != directory.resolve() and (ws_manifest := deno_manifest(ws_root)):
         try:
-            sources.extend(_config_import_maps(ws_root, read_deno_config(ws_manifest)))
+            ws_sources, ws_err = _config_import_maps(
+                ws_root, read_deno_config(ws_manifest)
+            )
+            if ws_err is not None:
+                return ws_err
+            sources.extend(ws_sources)
         except (OSError, ValueError, TypeError):
             pass
     for base, cfg in sources:

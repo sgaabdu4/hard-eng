@@ -160,7 +160,21 @@ def test_deno_workspace_reinclusion_and_jscpd_scope(tmp_path: Path) -> None:
     prod = {(clone_dir / "src/a.ts").resolve(), (clone_dir / "src/clone1.ts").resolve()}
     with pytest.raises(ValueError, match="jscpd --ignore"):
         deno_setup.validate_deno_jscpd(
-            clone_dir, grp, ["jscpd", "src", "--ignore", "**/clone*.ts"], prod
+            clone_dir,
+            grp,
+            [
+                "jscpd",
+                "src",
+                "--threshold",
+                "0",
+                "--max-size",
+                "100mb",
+                "--max-lines",
+                "1000000",
+                "--ignore",
+                "**/clone*.ts",
+            ],
+            prod,
         )
 
 
@@ -619,7 +633,18 @@ def test_deno_round6_jscpd_config_formats_multiline_skip_and_mixed_children(
     deno_setup.validate_deno_jscpd(
         repo,
         grp,
-        ["jscpd", "src", "--format", "typescript,tsx", "--max-size", "100mb"],
+        [
+            "jscpd",
+            "src",
+            "--threshold",
+            "0",
+            "--format",
+            "typescript,tsx",
+            "--max-size",
+            "100mb",
+            "--max-lines",
+            "1000000",
+        ],
         prod,
     )
     (repo / ".jscpd.json").write_text('{"pattern": "**/ok.ts"}\n')

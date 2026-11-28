@@ -9,11 +9,11 @@ import sys
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 from gate_config import JsonObject, nonproduction_source
 from project_files import read_project_file
-from source_scan import SLASH, scanned_spans, unescape_js_string
+from source_scan import SLASH, blank_spans, scanned_spans, unescape_js_string
 from supabase_rls import (
     RLS_AUTH_HEADER,
     uncached_rls_auth_hits,
@@ -162,8 +162,14 @@ def supabase_deno_alias_scopes(
             and not isinstance(config.get("scopes"), dict)
             else None
         )
-        if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
-            map_path = (path.parent / imp_map).resolve()
+        if isinstance(imp_map, str) and not imp_map.startswith(
+            ("http://", "https://", "data:")
+        ):
+            map_path = (
+                Path(unquote(urlparse(imp_map).path)).resolve()
+                if imp_map.startswith("file://")
+                else (path.parent / imp_map).resolve()
+            )
             if map_path.is_relative_to(root_resolved) and map_path.is_file():
                 try:
                     map_cfg = jsonc_config(
@@ -248,6 +254,7 @@ def _python_imports_supabase(source: str) -> bool:
             return True
         if (
             isinstance(node, ast.ImportFrom)
+            and node.level == 0
             and node.module is not None
             and (node.module == "supabase" or node.module.startswith("supabase."))
         ):
@@ -260,8 +267,13 @@ def _slash_imports_supabase(
     suffix: str,
     aliases: list[dict[str, str]] | dict[str, bool] | frozenset[str] = frozenset(),
 ) -> bool:
-    spans = [(start, end) for _, start, end, _ in scanned_spans(source, suffix)]
-    for match in SUPABASE_JS_IMPORT.finditer(source):
+    raw_spans = scanned_spans(source, suffix)
+    cleaned = blank_spans(
+        source,
+        ((start, end) for is_comment, start, end, _ in raw_spans if is_comment),
+    )
+    spans = [(start, end) for _, start, end, _ in raw_spans]
+    for match in SUPABASE_JS_IMPORT.finditer(cleaned):
         pos = match.start()
         if not any(start <= pos < end for start, end in spans):
             return True
@@ -271,7 +283,7 @@ def _slash_imports_supabase(
     )
     if not has_sb_alias and "\\" not in source:
         return False
-    for match in JS_MODULE_SPEC.finditer(source):
+    for match in JS_MODULE_SPEC.finditer(cleaned):
         pos = match.start()
         if any(start <= pos < end for start, end in spans):
             continue

@@ -10,6 +10,16 @@ import pytest
 import reports
 from conftest import commit, init
 
+JSCPD_BASE = [
+    "jscpd",
+    "--threshold",
+    "0",
+    "--max-size",
+    "100mb",
+    "--max-lines",
+    "1000000",
+]
+
 
 def _seed(directory: Path, files: dict[str, str]) -> Path:
     init(directory)
@@ -57,7 +67,7 @@ def test_deno_negated_glob_exclude_and_jscpd_ancestor_and_root_relative_ignores(
         deno_setup.validate_deno_jscpd(
             repo,
             group,
-            ["jscpd", "--ignore", "copies/copy.ts", "src"],
+            [*JSCPD_BASE, "--ignore", "copies/copy.ts", "src"],
             prod,
         )
 
@@ -65,7 +75,7 @@ def test_deno_negated_glob_exclude_and_jscpd_ancestor_and_root_relative_ignores(
         "src/copies/\n!src/copies/copy.ts\n", encoding="utf-8"
     )
     with pytest.raises(ValueError, match=r"ignored by .*\.ignore"):
-        deno_setup.validate_deno_jscpd(repo, group, ["jscpd", "src"], prod)
+        deno_setup.validate_deno_jscpd(repo, group, [*JSCPD_BASE, "src"], prod)
 
 
 def test_deno_custom_test_path_template_key_switch_off_and_unversioned_inline_spec(
@@ -281,7 +291,7 @@ def test_deno_round10_escaped_inline_imports_negated_glob_and_jscpd_file_root_an
             repo,
             group,
             [
-                "jscpd",
+                *JSCPD_BASE,
                 "--ignore",
                 "internal/core.ts",
                 "src/internal/core.ts",
@@ -292,8 +302,145 @@ def test_deno_round10_escaped_inline_imports_negated_glob_and_jscpd_file_root_an
 
     (repo / ".ignore").write_text("src/internal/*\n", encoding="utf-8")
     (repo / "src/internal/.ignore").write_text("!core.ts\n", encoding="utf-8")
-    deno_setup.validate_deno_jscpd(repo, group, ["jscpd", "src"], prod)
+    deno_setup.validate_deno_jscpd(repo, group, [*JSCPD_BASE, "src"], prod)
 
     (repo / ".ignore").write_text("src/internal/\n", encoding="utf-8")
     with pytest.raises(ValueError, match=r"ignored by .*\.ignore"):
-        deno_setup.validate_deno_jscpd(repo, group, ["jscpd", "src"], prod)
+        deno_setup.validate_deno_jscpd(repo, group, [*JSCPD_BASE, "src"], prod)
+
+
+def test_deno_round11_file_importmap_absolute_excludes_line_sep_and_escaped_tests(
+    tmp_path: Path,
+) -> None:
+    """Catch file:// importMap hijacks, abs/rooted excludes, U+2028/U+2029 continuations, and escaped Deno test keys."""
+    repo = _seed(
+        tmp_path / "r11-guards",
+        {
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "pkg/empty.d.ts": "export {};\n",
+            "pkg/map.json": json.dumps(
+                {"imports": {"../.hooks/untrusted-input.d.ts": "./empty.d.ts"}}
+            )
+            + "\n",
+            "pkg/deno.json": json.dumps(
+                {
+                    "compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]},
+                    "importMap": (tmp_path / "r11-guards/pkg/map.json")
+                    .resolve()
+                    .as_uri(),
+                }
+            )
+            + "\n",
+            "pkg/src/bad.ts": "export const bad = 1;\n",
+            "pkg/src/cont.ts": 'import pc from "n\\\u2028pm:picocolors@1.0.0";\nimport p2 from "n\\\u2029pm:is-number@6.0.0";\nexport const ok = [pc, p2];\n',
+            "pkg/checks/esc.ts": (
+                'Deno["te\\u0073t"]({ name: "a", ignore: true, fn() {} });\n'
+                'Deno["test"]({ name: "b", ["ign\\u006fre"]: true, fn() {} });\n'
+                'Deno.te\\u0073t({ name: "c", ign\\u006fre: true, fn() {} });\n'
+            ),
+        },
+    )
+    pkg = repo / "pkg"
+    with pytest.raises(ValueError, match="remaps .hooks/untrusted-input.d.ts"):
+        deno_setup.validate_deno_config(pkg, repo)
+
+    for pat in (str((pkg / "src/bad.ts").resolve()), "/src/**"):
+        cfg = json.dumps(
+            {
+                "compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]},
+                "exclude": [pat],
+            }
+        )
+        assert deno_setup.deno_settings_switch_offs(repo, "pkg/deno.json", cfg), pat
+
+    assert deno_setup.inline_external_files(pkg) == ["src/cont.ts"]
+    assert deno_setup.deno_inline_specs(pkg) == [
+        ("npm:picocolors", "1.0.0"),
+        ("npm:is-number", "6.0.0"),
+    ]
+    assert deno_setup.has_deno_test_call(pkg / "checks/esc.ts")
+    esc_lines = (pkg / "checks/esc.ts").read_text(encoding="utf-8").splitlines()
+    hits = comments.marks_in_file(
+        repo,
+        "pkg/checks/esc.ts",
+        [(idx + 1, line) for idx, line in enumerate(esc_lines)],
+        "adds",
+    )
+    assert len(hits) == 3
+
+
+def test_deno_round11_jscpd_wrappers_leading_slash_limits_and_biome_typing_style(
+    tmp_path: Path,
+) -> None:
+    """Reject env jscpd, /src/team/** ignore, missing jscpd limits, --ignore-unfixable, and isolate Deno Biome cast checks."""
+    import shutil
+    import subprocess
+
+    repo = _seed(
+        tmp_path / "r11-jscpd-biome",
+        {
+            "biome.json": json.dumps({"files": {"includes": ["**", "!fn/**"]}}) + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "fn/deno.json": json.dumps(
+                {"compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            "fn/src/team/copy.ts": 'export const x = (JSON.parse("{}") as { owner: string }).owner;\n',
+            "fn/src/ok.ts": "export const ok = { a: 1 } as const;\n",
+        },
+    )
+    fn = repo / "fn"
+    prod = {(fn / "src/team/copy.ts").resolve(), (fn / "src/ok.ts").resolve()}
+    group = {"name": "fn", "path": "fn", "language": "deno", "checks": []}
+
+    for bad_cmd, role in (
+        (["env", "jscpd", "src", "--ignore", "**/team/**"], "duplicates"),
+        (["jscpd", "src", "--threshold", "0", "--max-lines", "1000000"], "duplicates"),
+        (["jscpd", "src", "--threshold", "0", "--max-size", "100mb"], "duplicates"),
+        (
+            ["jscpd", "src", "--max-size", "100mb", "--max-lines", "1000000"],
+            "duplicates",
+        ),
+        (
+            [
+                "env",
+                "biome",
+                "lint",
+                "--only=nursery/noUnsafeTypeAssertion",
+                "--error-on-warnings",
+                ".",
+            ],
+            "typing-style",
+        ),
+        (["biome", "lint", "--error-on-warnings", "."], "typing-style"),
+        (["deno", "audit", "--ignore-unfixable"], "vulnerabilities"),
+    ):
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            deno_setup.validate_deno_command(bad_cmd, role, fn, "deno")
+
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        deno_setup.prepare_deno_command(
+            fn, ["env", "jscpd", "src"], "duplicates", group
+        )
+    with pytest.raises(ValueError, match="excludes production source"):
+        deno_setup.validate_deno_jscpd(
+            fn, group, [*JSCPD_BASE, "--ignore", "/src/team/**", "src"], prod
+        )
+
+    typing_cmd = [
+        "biome",
+        "lint",
+        "--only=nursery/noUnsafeTypeAssertion",
+        "--error-on-warnings",
+        ".",
+    ]
+    deno_setup.validate_deno_command(typing_cmd, "typing-style", fn, "deno")
+    prepared = deno_setup.prepare_deno_command(fn, typing_cmd, "typing-style", group)
+    assert any(arg.startswith("--config-path=") for arg in prepared)
+    if biome := shutil.which("biome"):
+        run_cmd = [biome, *prepared[1:-1], "src/team/copy.ts", "src/ok.ts"]
+        done = subprocess.run(
+            run_cmd, cwd=fn, capture_output=True, text=True, check=False
+        )
+        assert done.returncode != 0
+        assert "noUnsafeTypeAssertion" in (done.stdout + done.stderr)

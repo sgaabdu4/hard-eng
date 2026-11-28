@@ -303,15 +303,23 @@ def sql_rls_results(root: Path, paths: list[str] | None) -> list[dict[str, objec
     sql_files = _walk_sql_files(root, paths)
     if not sql_files:
         return []
+    from supabase_rls import collect_sql_table_columns
     from supabase_setup import RLS_AUTH_HEADER, uncached_rls_auth_lines
 
-    skipped = generated_sources(root, sql_files) if (root / ".git").exists() else set()
+    all_sql = _walk_sql_files(root, None)
+    skipped = generated_sources(root, all_sql) if (root / ".git").exists() else set()
+    schema_texts = [
+        (root / name).read_text(errors="replace")
+        for name in all_sql
+        if name not in skipped
+    ]
+    known_tables = collect_sql_table_columns(schema_texts)
     found: list[dict[str, object]] = []
     for name in sql_files:
         if name in skipped:
             continue
         text = (root / name).read_text(errors="replace")
-        for line, call in uncached_rls_auth_lines(text):
+        for line, call in uncached_rls_auth_lines(text, table_columns=known_tables):
             found.append(
                 {
                     "check_id": "uncached-rls-auth-sql",

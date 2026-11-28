@@ -118,7 +118,10 @@ def jscpd_ignore_matches(pattern: str, rel: str) -> bool:
     from deno_setup import _segment_glob_regex
 
     for expanded in _expand_braces(pattern):
-        target = expanded + "**" if expanded.endswith("/") else expanded
+        clean = expanded.lstrip("/")
+        target = clean + "**" if clean.endswith("/") else clean
+        if not target:
+            continue
         if "/" not in target:
             target = f"**/{target}"
         if _segment_glob_regex(target).fullmatch(rel) is not None:
@@ -144,33 +147,44 @@ def _split_ignore_patterns(raw: str) -> list[str]:
 
 
 def _validate_jscpd_flag_value(
-    flag: str, value: str, ignores: list[str], formats: set[str]
+    flag: str,
+    value: str,
+    ignores: list[str],
+    formats: set[str],
+    limits: dict[str, int],
 ) -> None:
     if flag in {"--ignore", "-i"}:
         ignores.extend(_split_ignore_patterns(value))
-    elif flag == "--threshold" and value != "0":
-        raise ValueError(
-            f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
-        )
+    elif flag == "--threshold":
+        if value != "0":
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
+            )
+        limits["threshold"] = 0
     elif flag == "--max-size":
         size = _parse_jscpd_bytes(value)
         if size is None or size < 100 * 1024 * 1024:
             raise ValueError(
                 f"HE-NO-SWITCH-OFF: Deno jscpd --max-size must be at least 100mb (b/kb/mb/gb/tb), not {value!r}"
             )
+        limits["max_size"] = size
     elif flag == "--max-lines":
         if not value.isdigit() or int(value) < 1_000_000:
             raise ValueError(
                 f"HE-NO-SWITCH-OFF: Deno jscpd --max-lines must be at least 1000000, not {value!r}"
             )
+        limits["max_lines"] = int(value)
     elif flag == "--format":
         formats.update(p.strip().lower() for p in value.split(",") if p.strip())
 
 
-def parse_deno_jscpd(command: list[str]) -> tuple[list[str], list[str], set[str]]:
+def _parse_deno_jscpd_full(
+    command: list[str],
+) -> tuple[list[str], list[str], set[str], dict[str, int]]:
     roots: list[str] = []
     ignores: list[str] = []
     formats: set[str] = set()
+    limits: dict[str, int] = {}
     index = 1
     while index < len(command):
         arg = command[index]
@@ -183,7 +197,22 @@ def parse_deno_jscpd(command: list[str]) -> tuple[list[str], list[str], set[str]
         flag, value, index = _split_jscpd_flag(command, index)
         if flag not in JSCPD_ALLOWED_FLAGS:
             raise ValueError(f"HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass {flag}")
-        _validate_jscpd_flag_value(flag, value, ignores, formats)
+        _validate_jscpd_flag_value(flag, value, ignores, formats, limits)
+    if "threshold" not in limits:
+        raise ValueError("HE-NO-SWITCH-OFF: Deno jscpd gate must pass --threshold 0")
+    if "max_size" not in limits:
+        raise ValueError(
+            "HE-NO-SWITCH-OFF: Deno jscpd gate must pass --max-size (at least 100mb)"
+        )
+    if "max_lines" not in limits:
+        raise ValueError(
+            "HE-NO-SWITCH-OFF: Deno jscpd gate must pass --max-lines (at least 1000000)"
+        )
+    return roots, ignores, formats, limits
+
+
+def parse_deno_jscpd(command: list[str]) -> tuple[list[str], list[str], set[str]]:
+    roots, ignores, formats, _ = _parse_deno_jscpd_full(command)
     return roots, ignores, formats
 
 
@@ -335,11 +364,15 @@ def validate_deno_jscpd(
         return
     reject_jscpd_project_config(directory)
     reject_jscpd_ignored_files(directory, prod_files)
-    roots, ignores, formats = parse_deno_jscpd(command)
+    roots, ignores, formats, limits = _parse_deno_jscpd_full(command)
     base = directory.resolve()
     resolved_roots = [(base / item).resolve() for item in roots]
     for prod in sorted(prod_files):
         rel = prod.relative_to(base).as_posix()
+        if prod.is_file() and prod.stat().st_size > limits["max_size"]:
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: jscpd --max-size is smaller than production source {rel}; raise --max-size"
+            )
         if (
             formats
             and (need := JSCPD_FORMAT_BY_SUFFIX.get(prod.suffix))

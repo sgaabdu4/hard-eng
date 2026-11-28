@@ -603,7 +603,7 @@ def test_real_deno_end_to_end_and_tool_parity(
         fn_dir / "coverage/deno/lcov.info", "lcov-tests", fn_dir, expected
     )
     audit = subprocess.run(
-        [deno, "audit", "--ignore-unfixable"],
+        [deno, "audit"],
         check=False,
         cwd=fn_dir,
         capture_output=True,

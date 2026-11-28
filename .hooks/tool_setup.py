@@ -87,6 +87,7 @@ ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
         "format": ("deno", "fmt"),
         "lint": ("deno", "lint"),
         "types": ("deno", "check"),
+        "typing-style": ("biome", "lint"),
         "vulnerabilities": ("deno", "audit"),
     },
     "shared": {

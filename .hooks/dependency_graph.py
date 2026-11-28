@@ -183,9 +183,18 @@ def biome_children(
     all_groups: list[Group] | None = None,
 ) -> tuple[Path, ...]:
     command = gate["command"]
+    language = group.get("language")
+    if language == "deno" and gate.get("role") == "typing-style":
+        base = (root / group["path"]).resolve()
+        return tuple(
+            root / child["path"]
+            for child in (groups if all_groups is None else all_groups)
+            if child["path"] != group["path"]
+            and (root / child["path"]).resolve().is_relative_to(base)
+        )
     if (
         group["path"] != "."
-        or group.get("language") != "javascript"
+        or language != "javascript"
         or gate.get("role") not in {"format-lint", "focused-tests", "typing-style"}
         or gate.get("report")
         or command[:2] not in (["biome", "ci"], ["biome", "lint"])

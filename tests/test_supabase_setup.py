@@ -827,3 +827,82 @@ def test_supabase_round10_rls_type_col_from_col_dynamic_format_prefix_and_mcp_id
     changes2: dict[str, str] = {}
     mcp_setup.configure_mcp(idempotent, changes2)
     assert changes2 == {}
+
+
+def test_supabase_round11_schema_qualified_rls_format_args_comments_and_relative_py(
+    tmp_path: Path,
+) -> None:
+    """Separate schema tables and infer outer policy cols in RLS, handle %2$s/%s and pg_catalog.format, and fix comment/relative imports."""
+    import hot_paths
+    import supabase_setup
+    from conftest import commit, init
+
+    schema_split_bad = (
+        "CREATE TABLE private.lookup (owner uuid);\n"
+        "CREATE TABLE public.lookup (id int);\n"
+        "CREATE TABLE public.docs (owner uuid);\n"
+        'CREATE POLICY "p" ON public.docs FOR SELECT USING (\n'
+        "  (SELECT auth.uid() FROM public.lookup WHERE owner IS NOT NULL) = owner\n"
+        ");\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(schema_split_bad) == [
+        (5, "auth.uid()")
+    ]
+
+    standalone_outer_bad = (
+        'CREATE POLICY "p" ON public.docs FOR SELECT USING (\n'
+        "  (SELECT auth.uid() FROM public.lookup WHERE owner IS NOT NULL) = owner\n"
+        ");\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(standalone_outer_bad) == [
+        (2, "auth.uid()")
+    ]
+
+    split_repo = tmp_path / "split-sql"
+    init(split_repo)
+    (split_repo / "supabase/migrations").mkdir(parents=True)
+    (split_repo / "supabase/migrations/001_tables.sql").write_text(
+        "CREATE TABLE private.lookup (secret boolean);\n"
+        "CREATE TABLE public.lookup (id int);\n"
+        "CREATE TABLE public.docs (owner uuid, secret boolean);\n"
+    )
+    (split_repo / "supabase/migrations/002_rls.sql").write_text(
+        'CREATE POLICY "p" ON public.docs FOR SELECT USING (\n'
+        "  (SELECT auth.uid() FROM public.lookup WHERE secret) = owner\n"
+        ");\n"
+    )
+    commit(split_repo, "migrations")
+    assert len(hot_paths.sql_rls_results(split_repo, None)) == 1
+
+    fmt_pos = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  EXECUTE format('create policy p on public.docs using (%2$s = %s)', 'unused', 'owner', 'auth.uid()');\n"
+        "END $$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(fmt_pos) == [(3, "auth.uid()")]
+
+    fmt_pg_cat = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  EXECUTE pg_catalog.format('create policy p on public.docs using (%s = %s)', 'owner', 'auth.uid()');\n"
+        "END $$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(fmt_pg_cat) == [(3, "auth.uid()")]
+
+    comment_imp = tmp_path / "comment-imp"
+    init(comment_imp)
+    (comment_imp / "src").mkdir()
+    (comment_imp / "src/db.ts").write_text(
+        'import { createClient } from /* SDK */ "npm:@supabase/supabase-js@2.100.0";\nexport { createClient };\n'
+    )
+    commit(comment_imp, "comment")
+    assert "Supabase" in agent_hooks.integrated_services(comment_imp)
+
+    rel_py = tmp_path / "rel-py"
+    init(rel_py)
+    (rel_py / "pkg").mkdir()
+    (rel_py / "pkg/supabase.py").write_text("def create_client():\n    return None\n")
+    (rel_py / "pkg/app.py").write_text("from .supabase import create_client\n")
+    commit(rel_py, "rel-py")
+    assert "Supabase" not in agent_hooks.integrated_services(rel_py)
