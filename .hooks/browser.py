@@ -78,6 +78,7 @@ FIND_LOCATORS = frozenset(
 )
 MAX_ACTIONS = 500
 MAX_NOTED_STEPS = 8
+PLAIN_FLAGS = frozenset({"--json", "--headed", "--debug", "--annotate"})
 
 PAGE_SCRIPT = """(async () => {
 const phone = /(?<!\\d)(?:\\+\\d{1,3}[\\s.-]?)?(?:\\(\\d{2,5}\\)|\\d{2,5})[\\s.-]?\\d{3,5}(?:[\\s.-]?\\d{3,5})?(?!\\d)/g;
@@ -349,7 +350,9 @@ def session_step(argv: list[str]) -> tuple[str, list[str]] | None:
 
 def pointer_mark(argv: list[str]) -> tuple[str, bool] | None:
     """The session and whether the pointer stays on the page after a step: a hover or a mouse move keeps it, a click, a tap, a drag, a mouse button or a new page moves it away; any other step leaves it as it was."""
-    if (found := session_step(argv)) is None:
+    if (
+        found := session_step([item for item in argv if item not in PLAIN_FLAGS])
+    ) is None:
         return None
     session, steps = found
     verb = steps
