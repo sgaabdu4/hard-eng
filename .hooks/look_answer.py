@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from look_facts import claim_in
+from look_facts import claim_in, decided_by_code
 from plans import split_rule_line, usability_lines, usability_rules
 
 WORD = re.compile(r"\w")
@@ -15,6 +15,7 @@ CLAIM = re.compile(
     r"(?i)\d+(?:\.\d+)?\s*(?:px|pt|rem|em)\b|\d+(?:\.\d+)?\s*:\s*1\b|#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})\b|#(?=\d*[a-f])[0-9a-f]{4}\b|\b(?:rgb|hsl)a?\("
 )
 FRAME = re.compile(r"image-\d+\.png")
+DOC_HEADING = re.compile(r"(?m)^### (?:DESIGN|UI-LIBRARY)\.md$")
 QUOTE = re.compile(r"[\"“]([^\"”]+)[\"”]")
 CITE_MIN = 8
 CLAIM_NOTES = {
@@ -177,18 +178,20 @@ def _folded(text: str) -> str:
 
 def _is_cite(quote: str, design: str) -> bool:
     words = _folded(quote)
-    return len(words) >= CITE_MIN and words in _folded(design)
+    return len(words) >= CITE_MIN and words in _folded(DOC_HEADING.sub("", design))
 
 
 def without_cites(line: str, design: str) -> str:
-    """The line with each double-quoted text that the design text holds taken out, so the words of DESIGN.md never count as the reviewer's own claim, number or key."""
-    return QUOTE.sub(lambda hit: "" if _is_cite(hit[1], design) else hit[0], line)
+    """The Design system line with each double-quoted text that the design text holds taken out, so the words of DESIGN.md never count as the reviewer's own claim, number or key; any other line stays whole. The file heading that `look` adds is no part of the design text."""
+    return _uncited(line, design) if split_rule_line(line)[0] == "Design system" else line
+
+
+def _uncited(text: str, design: str) -> str:
+    return QUOTE.sub(lambda hit: "" if _is_cite(hit[1], design) else hit[0], text)
 
 
 def cite_problem(rule_lines: list[str], design: str) -> str | None:
-    """Why a Design system Fail line cannot stand: an item that is not of a measured kind and quotes no DESIGN.md words and names no token or component of the design text, in double quotes."""
-    from ui_measure import MEASURED_KINDS
-
+    """Why a Design system Fail line cannot stand: an item that code does not decide and quotes no DESIGN.md words and names no token or component of the design text, in double quotes."""
     for line in rule_lines:
         if split_rule_line(line)[:2] != ("Design system", "Fail"):
             continue
@@ -196,8 +199,8 @@ def cite_problem(rule_lines: list[str], design: str) -> str | None:
             item = part_item(part)[1]
             if (
                 item
-                and item.kind not in MEASURED_KINDS
-                and without_cites(part, design) == part
+                and not decided_by_code(item.kind, item.note)
+                and _uncited(part, design) == part
             ):
                 return (
                     f"not done: `{item.text}` breaks a Design system rule but cites no source. "

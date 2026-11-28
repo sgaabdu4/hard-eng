@@ -511,6 +511,17 @@ def _weight_claim(
     return None
 
 
+def decided_by_code(kind: str, note: str) -> bool:
+    """True when code decides an item of this kind with this note: a kind with a fact for every note (`size`, `tap`, `far`, `align`), or a claim-only kind whose note opens with its claim; any other note on a claim-only kind is judgement."""
+    if kind not in FACTS:
+        return False
+    if kind not in CLAIM_ONLY:
+        return True
+    return bool(claimed_state(kind, note)) or (
+        kind == "weight" and WEIGHT_CLAIM.match(note.replace("’", "'")) is not None
+    )
+
+
 def verdict(
     kind: str,
     element: str,

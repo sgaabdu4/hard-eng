@@ -143,3 +143,50 @@ def test_an_old_record_with_an_uncited_design_fail_still_reads() -> None:
         {"outcome": "clean", "rules": [line]}, ["Design system"]
     )
     assert problem is not None and "holds a Fail" in problem
+
+
+def test_a_quote_on_another_rule_never_hides_a_claim_about_a_keyed_element() -> None:
+    design = DESIGN + "- Search field: the button is far from its text on purpose.\n"
+    item = 'image-1.png: Call tenant [judgement] is "far from its text" Fix: move it'
+    reach = values(reach=[{"at": "Call tenant", "to": "412", "gap": 190, "row": 340}])
+    outcome, _ = judged(item, design, measured=reach, rule="Alignment")
+    assert "states a claim about a measured element" in outcome
+
+
+def test_an_item_tagged_with_a_measured_kind_needs_a_source_unless_code_decides_it() -> (
+    None
+):
+    chips = values(
+        radii=[{"at": "Chip A", "px": 6, "corners": [6, 6, 6, 6], "clamped": False}],
+        texts=[text_fact("Header line", 14, align="start", centred=False)],
+    )
+    uncited = judged(
+        "image-1.png: Chip A [radius] too rounded Fix: change it", measured=chips
+    )
+    assert uncited[0].startswith("not done: ")
+    assert "cites no source" in uncited[0]
+    claimed = judged(
+        "image-1.png: Chip A [radius] square corners Fix: round it", measured=chips
+    )
+    assert claimed[0] == "findings"
+    assert (
+        judged("image-1.png: Header line [align] Fix: centre it", measured=chips)[0]
+        == "findings"
+    )
+    assert (
+        judged(
+            'image-1.png: Chip A [radius] too rounded for "Primary button" Fix: change it',
+            measured=chips,
+        )[0]
+        == "findings"
+    )
+
+
+def test_the_file_heading_that_look_adds_is_no_cite() -> None:
+    wrapped = f"### DESIGN.md\n{DESIGN}"
+    heading = 'image-1.png: Add a landlord [judgement] breaks "DESIGN.md" Fix: move it'
+    assert judged(heading, wrapped)[0].startswith("not done: ")
+    inside = (
+        'image-1.png: Add a landlord [judgement] breaks "Search field" Fix: move it'
+    )
+    assert judged(inside, wrapped)[0] == "findings"
