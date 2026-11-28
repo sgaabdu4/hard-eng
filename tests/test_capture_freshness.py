@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import FrameType, ModuleType
 
+import capture_fresh
 import local_ui_proof
 import pytest
 import ui_measure
@@ -300,7 +301,7 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
     setup = SOURCE / ".hooks/tool_setup.py"
     text = setup.read_text()
     assert re.search(rf"(?m)^{pin}\b", text)
-    assert ".hooks/tool_setup.py" in ui_proof.TAKING_FILES
+    assert ".hooks/tool_setup.py" in capture_fresh.TAKING_FILES
     root = ui_repo(tmp_path)
     (root / ".hooks/tool_setup.py").write_text(text)
     commit(root, "real tool setup")
@@ -374,7 +375,7 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     threads = threading.active_count()
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert threading.active_count() == threads
-    assert reached == set(ui_proof.TAKING_FILES)
+    assert reached == set(capture_fresh.TAKING_FILES)
     assert tool_setup_reached_names() == set()
 
 
