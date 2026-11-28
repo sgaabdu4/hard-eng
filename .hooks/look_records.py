@@ -165,6 +165,53 @@ def records_for(root: Path, head: str) -> list[dict[str, object]]:
     return [record for _, record in record_files(root, head, design_rev=head)]
 
 
+def _read_in_full(record: dict[str, object], wanted: dict[str, object]) -> bool:
+    """Whether a clean record holds each wanted image under its key, read by its own run and not reused from an earlier one."""
+    if record.get("outcome") != "clean":
+        return False
+    entries = {
+        str(item.get("sha256")): item
+        for item in cast(list[dict[str, object]], record.get("images", []))
+    }
+    return all(
+        digest in entries
+        and entries[digest].get("read") is True
+        and "carried_from" not in entries[digest]
+        and entries[digest].get("inputs") == key
+        for digest, key in wanted.items()
+    )
+
+
+def full_read_problem(
+    root: Path, head: str, backing: dict[str, object], digests: list[str]
+) -> str | None:
+    """None when one clean look run on this branch read every one of these images with no reuse, under the keys of the record that backs the head. A later head with the same keys keeps that read; a run that reused any image does not count."""
+    items = cast(list[dict[str, object]], backing.get("images", []))
+    wanted = {
+        str(item["sha256"]): item.get("inputs")
+        for item in items
+        if str(item.get("sha256")) in digests
+    }
+    for path in _record_paths(root):
+        record = _read_record(path)
+        owner = record.get("head") if record else None
+        if (
+            record is not None
+            and isinstance(owner, str)
+            and _read_in_full(record, wanted)
+            and _on_branch(root, owner, head)
+        ):
+            return None
+    reused = sum(
+        "carried_from" in item for item in items if str(item.get("sha256")) in wanted
+    )
+    return (
+        f"Look review: no look run on this branch read all {len(wanted)} After images with no reuse "
+        f"({reused} reuse an earlier verdict); run `python3 .hooks/hard-eng.py look --all <After images>` once, "
+        "paste its block into the PR body, then run ready again"
+    )
+
+
 def failing_images(record: dict[str, object]) -> set[str] | None:
     """The digests of the images that own a Fail item of the record: the image that each item names first, found through the entries of this record's own review. An owner-check line is left out, since code writes it again at each head. A piece with no image name (an opening sentence, or words after an item) belongs to the item before it. None when a Fail line names no image of that review at all, or an image that is not in it, or an entry has no name, or the record holds no Fail line at all (a findings verdict with only Pass lines), so no image can be told apart."""
     entries = cast(list[dict[str, object]], record.get("images", []))
