@@ -18,6 +18,10 @@ LIMITS = {
     "accent_colours": 2,
     "secondary_words": 20,
     "frame_ratio": 1.1,
+    "text_contrast": 4.5,
+    "large_contrast": 3,
+    "large_px": 24,
+    "large_bold_px": 18.66,
     "cls": 0.1,
     "fetch_waves": 3,
     "request_hold_ms": 150,
@@ -568,6 +572,11 @@ const centredIn = (el, s) => {
   if (s.textAlign !== "center" && !lines.every((r) => Math.abs((r.left + r.right) / 2 - middle) <= 2)) return false;
   return Math.abs((t.left + t.right) / 2 - middle) <= 2 && (s.textAlign === "center" || t.width < right - left - 4);
 };
+const pathOf = (el) => {
+  const parts = [];
+  for (let n = el; n.parentElement; n = n.parentElement) parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${[...n.parentElement.children].indexOf(n) + 1})`);
+  return "html > " + parts.join(" > ");
+};
 const textFacts = new Map();
 const textNames = new Map();
 for (const el of texts) textNames.set(factName(el), (textNames.get(factName(el)) || 0) + 1);
@@ -579,9 +588,14 @@ for (const el of texts) {
   const bg = solid(el);
   if (bg) {
     const fg = c.slice(0, 3).map((v, i) => v * c[3] + bg[i] * (1 - c[3]));
-    fact.ratio = Math.round(((Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05)) * 100) / 100;
+    const ratio = (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05);
+    fact.ratio = Math.round(ratio * 100) / 100;
     fact.fg = hex(fg);
     fact.bg = hex(bg);
+    const large = size >= LIMITS.large_px || (size >= LIMITS.large_bold_px && fact.weight >= 700);
+    if (ratio < (large ? LIMITS.large_contrast : LIMITS.text_contrast) && !el.closest(":disabled,[aria-disabled=true]")) {
+      found.push({ rule: "contrast", at: fact.at, ratio: fact.ratio, path: pathOf(el) });
+    }
   }
   textFacts.set(JSON.stringify(fact), fact);
 }
@@ -751,6 +765,15 @@ def behind_script(selectors: list[str]) -> str:
         f"(() => {{ {SHOWN_JS}return JSON.stringify({json.dumps(selectors)}.map((s) => {{ try {{ "
         "const el = document.querySelector(s); return Boolean(el && (el.closest('[inert]') || (modal && !modal.contains(el)))); "
         "} catch { return false; } })); })()"
+    )
+
+
+def same_element_script(axe_selectors: list[str], paths: list[str]) -> str:
+    """For each path, whether one of the axe selectors reaches the same element."""
+    return (
+        f"(() => {{ const pick = (s) => {{ try {{ return document.querySelector(s); }} catch {{ return null; }} }}; "
+        f"const hit = new Set({json.dumps(axe_selectors)}.map(pick).filter(Boolean)); "
+        f"return JSON.stringify({json.dumps(paths)}.map((p) => hit.has(pick(p)))); }})()"
     )
 
 

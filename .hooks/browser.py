@@ -644,17 +644,43 @@ def require_readable_document(
         )
 
 
+def eval_flags(tool: str, folder: Path, session: str, script: str) -> list[bool]:
+    """The list of true and false values that a script run in the open page returns."""
+    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
+    return cast(list[bool], json.loads(json.loads(reply)))
+
+
+def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
+    """The axe violations on elements the page shows: none behind a modal and no contrast finding on decoration."""
+    from ui_measure import AXE_TAGS, axe_findings, behind_script, decoration_script
+
+    audit = require(
+        run_tool(tool, folder, session, "a11y", "--tags", AXE_TAGS, "--json")
+    )
+    axe = axe_findings(audit)
+    if axe:
+        gone = eval_flags(
+            tool, folder, session, behind_script([str(item["at"]) for item in axe])
+        )
+        axe = [item for item, flag in zip(axe, gone, strict=True) if not flag]
+    contrast = [item for item in axe if item["rule"] == "contrast"]
+    if contrast:
+        flags = eval_flags(
+            tool,
+            folder,
+            session,
+            decoration_script([str(item["at"]) for item in contrast]),
+        )
+        skipped = [item for item, flag in zip(contrast, flags, strict=True) if flag]
+        axe = [item for item in axe if not any(item is gone for gone in skipped)]
+    return axe
+
+
 def measure_page(
     tool: str, folder: Path, session: str
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
-    from ui_measure import (
-        AXE_TAGS,
-        axe_findings,
-        behind_script,
-        decoration_script,
-        measure_script,
-    )
+    from ui_measure import measure_script, same_element_script
 
     reply = require(
         run_tool(
@@ -673,37 +699,23 @@ def measure_page(
             "the open page has no fixed request delay, because its session was opened outside this command; "
             f"close session {session} and open the page again with `browser --session {session} open <url>`"
         )
-    audit = require(
-        run_tool(tool, folder, session, "a11y", "--tags", AXE_TAGS, "--json")
-    )
-    axe = axe_findings(audit)
-    if axe:
-        reply = require(
-            run_tool(
-                tool,
-                folder,
-                session,
-                "eval",
-                "--stdin",
-                text=behind_script([str(item["at"]) for item in axe]),
-            )
+    axe = axe_on_screen(tool, folder, session)
+    own = [item for item in page["found"] if item["rule"] == "contrast"]
+    axe_contrast = [str(item["at"]) for item in axe if item["rule"] == "contrast"]
+    if own and axe_contrast:
+        same = eval_flags(
+            tool,
+            folder,
+            session,
+            same_element_script(axe_contrast, [str(item["path"]) for item in own]),
         )
-        gone = json.loads(json.loads(reply))
-        axe = [item for item, flag in zip(axe, gone, strict=True) if not flag]
-    found = [*page["found"], *axe]
-    contrast = [item for item in found if item["rule"] == "contrast"]
-    if not contrast:
-        return found, measured
-    selectors = [str(item["at"]) for item in contrast]
-    reply = require(
-        run_tool(
-            tool, folder, session, "eval", "--stdin", text=decoration_script(selectors)
-        )
-    )
-    flags = json.loads(json.loads(reply))
-    skipped = [item for item, flag in zip(contrast, flags, strict=True) if flag]
-    kept = [item for item in found if not any(item is gone for gone in skipped)]
-    return kept, measured
+        own = [item for item, flag in zip(own, same, strict=True) if not flag]
+    others = [item for item in page["found"] if item["rule"] != "contrast"]
+    return [
+        *others,
+        *axe,
+        *({key: value for key, value in item.items() if key != "path"} for item in own),
+    ], measured
 
 
 def shoot_page(
