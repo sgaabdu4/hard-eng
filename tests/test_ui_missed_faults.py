@@ -232,8 +232,11 @@ WRAPPED = {
         f"<div>{FILLED}<div><div><button style='{BUTTON};{SAGE}'>Preview</button></div></div></div>",
         1,
     ),
-    "sage-in-a-pill-wrapper-of-its-own": (
-        deeper(SAGE, " style='background:#fff;border-radius:8px'"),
+    "sage-in-a-white-pill-on-a-grey-toolbar": (
+        (
+            f"<div style='background:#f3f4f6'>{FILLED}"
+            f"<div style='background:#fff;border-radius:8px'>{SAGE_BUTTON}</div></div>"
+        ),
         1,
     ),
     "both-wrapped": (
