@@ -900,3 +900,27 @@ def test_rls_natural_order_db_isolation_and_js_tooling_beside_deno(
         js_side,
     )
     assert js_side / "supabase/functions/fn1/deno.json" in kept
+
+    # Sibling function code or _shared/tests/* beside package.json is still refused.
+    (js_side / "supabase/functions/webhook").mkdir()
+    (js_side / "supabase/functions/webhook/index.ts").write_text(
+        "export const w = 1;\n"
+    )
+    with pytest.raises(ValueError, match="supabase/functions/deno.json"):
+        deno_setup.filter_deno_manifests(
+            [
+                js_side / "supabase/functions/package.json",
+                js_side / "supabase/functions/deno.json",
+                js_side / "supabase/functions/fn1/deno.json",
+            ],
+            js_side,
+        )
+    (js_side / "supabase/functions/webhook/index.ts").unlink()
+    (js_side / "supabase/functions/_shared/tests").mkdir(parents=True)
+    (js_side / "supabase/functions/_shared/tests/auth_test.ts").write_text(
+        "export const t = 1;\n"
+    )
+    with pytest.raises(ValueError, match="supabase/functions/deno.json"):
+        deno_setup.filter_deno_manifests(
+            [js_side / "supabase/functions/fn1/deno.json"], js_side
+        )

@@ -330,11 +330,22 @@ def deno_freshness_step_text(
     return f"{joined_steps[0].upper()}{joined_steps[1:]} in a separate PR first (baseline repair)."
 
 
+IGNORED_FN_DIRS = frozenset(
+    ("node_modules", ".git", ".deno", "vendor", "dist", "build", "coverage")
+)
+JS_TOOL_CONFIG_SUFFIXES = (
+    ".config.ts",
+    ".config.js",
+    ".config.mts",
+    ".config.cts",
+    ".config.mjs",
+    ".config.cjs",
+)
+
+
 def _reject_unowned_in_dir(
     fn_root: Path, manifests: list[Path], manifest_dirs: set[Path], root: Path
 ) -> None:
-    from gate_config import SKIPPED_FOLDERS
-
     if not fn_root.is_dir() or fn_root.resolve() in manifest_dirs:
         return
     fn_dirs = sorted(
@@ -348,13 +359,18 @@ def _reject_unowned_in_dir(
     if not fn_dirs:
         return
     local_dirs = {d for d in manifest_dirs if d.is_relative_to(fn_root.resolve())}
-    scan_root = fn_root / "_shared" if (fn_root / "package.json").is_file() else fn_root
-    if not scan_root.is_dir():
-        return
-    for item in sorted(scan_root.rglob("*")):
+    has_pkg_json = (fn_root / "package.json").is_file()
+    for item in sorted(fn_root.rglob("*")):
         if not item.is_file() or item.suffix not in DENO_SUFFIXES:
             continue
-        if SKIPPED_FOLDERS & set(item.relative_to(fn_root).parts):
+        rel_parts = item.relative_to(fn_root).parts
+        if IGNORED_FN_DIRS & set(rel_parts):
+            continue
+        if (
+            has_pkg_json
+            and len(rel_parts) == 1
+            and item.name.endswith(JS_TOOL_CONFIG_SUFFIXES)
+        ):
             continue
         res = item.resolve()
         if any(res.is_relative_to(folder) for folder in local_dirs):

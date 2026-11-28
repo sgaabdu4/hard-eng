@@ -837,10 +837,13 @@ def _supabase_project_scope(name: str) -> str:
     return str(path.parent)
 
 
+DIGITS = re.compile(r"(\d+)")
+
+
 def _natural_sql_key(item: tuple[str, str]) -> list[tuple[int, int, str]]:
     return [
         (0, int(part), "") if part.isdigit() else (1, 0, part.lower())
-        for part in re.split(r"(\d+)", item[0])
+        for part in DIGITS.split(item[0])
     ]
 
 
