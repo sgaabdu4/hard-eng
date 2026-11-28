@@ -356,21 +356,18 @@ def validate_freshness(
         stale = [item for item in stale if item not in early]
     if stale:
         if tool == "deno":
-            from deno_setup import deno_update_filters
+            from deno_setup import deno_freshness_step
 
-            filters = deno_update_filters(
-                directory, list(dict.fromkeys(name for name, _, _ in stale))
-            )
-            names = " ".join(filters)
+            step = deno_freshness_step(directory, gate["command"], stale)
         else:
             names = " ".join(dict.fromkeys(name for name, _, _ in stale))
-        recursive = "-r " if "-r" in gate["command"] else ""
-        step = (
-            UPGRADES.get(tool, "")
-            .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
-            .rstrip()
-        )
-        step = f"Run `{step}` in a separate PR first (baseline repair)."
+            recursive = "-r " if "-r" in gate["command"] else ""
+            step = (
+                UPGRADES.get(tool, "")
+                .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
+                .rstrip()
+            )
+            step = f"Run `{step}` in a separate PR first (baseline repair)."
         if tool == "uv":
             from uv_freshness import uv_steps
 

@@ -826,3 +826,108 @@ def test_deno_round7_dir_readd_commented_skip_readers_above_ignore_and_ws_exclud
         deno_setup.validate_deno_config(member, ws_exc)
     (ws_exc / "deno.json").write_text(json.dumps({"workspace": ["./member"]}) + "\n")
     deno_setup.validate_deno_config(member, ws_exc)
+
+
+def test_deno_round8_dot_ignore_root_include_computed_skip_null_imports_and_inline_step(
+    tmp_path: Path,
+) -> None:
+    """Leading-slash/dir .ignore, root test.include on member, ["ignore"]: true, imports:null, and inline freshness advice."""
+    import comments
+    import freshness
+
+    repo = _seed(
+        tmp_path / "r8-ignore",
+        {
+            "deno.json": json.dumps(
+                {"compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "src/copies/copy.ts": "export const c = 1;\n",
+            "test.ts": 'Deno.test("ok", () => {});\n',
+        },
+    )
+    grp: gate_config.Group = {
+        "name": "d",
+        "path": ".",
+        "language": "deno",
+        "sources": ["src"],
+        "checks": [],
+    }
+    prod = {(repo / "src/copies/copy.ts").resolve()}
+    for rule in ("/src/copies/copy.ts\n", "src/copies\n"):
+        (repo / ".ignore").write_text(rule)
+        with pytest.raises(ValueError, match=".ignore"):
+            deno_setup.validate_deno_jscpd(repo, grp, ["jscpd", "src"], prod)
+    (repo / ".ignore").unlink()
+
+    (repo / "test.ts").write_text(
+        'Deno.test({ name: "skip", ["ignore"]: true, fn() {} });\n'
+    )
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        comments.validate_suppressions(repo, "HEAD", screens=False, full=True)
+
+    ws = _seed(
+        tmp_path / "r8-ws-inc",
+        {
+            "package.json": '{"name": "app"}\n',
+            "deno.json": json.dumps(
+                {"workspace": ["./member"], "test": {"include": ["root_test.ts"]}}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "member/deno.json": json.dumps(
+                {"compilerOptions": {"types": ["../.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            "member/mod_test.ts": 'Deno.test("m", () => {});\n',
+        },
+    )
+    deno_setup.validate_deno_config(ws / "member", ws)
+
+    null_imp = _seed(
+        tmp_path / "r8-null-imp",
+        {
+            "deno.json": json.dumps({"imports": None, "importMap": "./map.json"})
+            + "\n",
+            "map.json": json.dumps({"imports": {"tslib": "npm:tslib@2.8.0"}}) + "\n",
+            "src/mod.ts": 'import "npm:tslib@2.8.0";\n',
+        },
+    )
+    assert deno_setup.has_deno_dependencies(null_imp)
+    with pytest.raises(ValueError, match="deno.lock"):
+        deno_setup.deno_dependency(null_imp)
+
+    inline_only = _seed(
+        tmp_path / "r8-inline-advice",
+        {
+            "deno.json": "{}\n",
+            "deno.lock": json.dumps(
+                {"version": "5", "specifiers": {"npm:tslib@2.8.0": "2.8.0"}}
+            )
+            + "\n",
+            "src/mod.ts": 'import "npm:tslib@2.8.0";\n',
+        },
+    )
+    report = inline_only / "outdated.txt"
+    report.write_text("")
+    gate: gate_config.Gate = {
+        "name": "freshness",
+        "role": "freshness",
+        "command": ["deno", "outdated", "--latest"],
+    }
+    with pytest.raises(ValueError, match="inline specifier") as exc:
+        freshness.validate_freshness(
+            report,
+            gate,
+            fetch=lambda _url: {
+                "versions": {"2.8.0": {"name": "tslib"}, "2.8.1": {"name": "tslib"}},
+                "time": {
+                    "2.8.0": "2024-01-01T00:00:00Z",
+                    "2.8.1": "2024-11-01T00:00:00Z",
+                },
+            },
+            now=datetime(2026, 1, 1, tzinfo=UTC),
+            directory=inline_only,
+        )
+    assert "deno update" not in str(exc.value)

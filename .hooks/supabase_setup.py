@@ -14,6 +14,26 @@ from urllib.parse import parse_qsl, urlparse
 from gate_config import JsonObject, nonproduction_source
 from project_files import read_project_file
 from source_scan import SLASH, scanned_spans
+from supabase_rls import (
+    RLS_AUTH_HEADER,
+    uncached_rls_auth_hits,
+    uncached_rls_auth_lines,
+)
+
+__all__ = [
+    "RLS_AUTH_HEADER",
+    "SUPABASE_CLOUD_MCP_URL",
+    "deno_aliases_for",
+    "is_supabase_config",
+    "reject_unsafe_supabase_mcp",
+    "supabase_cloud_host",
+    "supabase_cloud_url",
+    "supabase_deno_alias_scopes",
+    "supabase_server",
+    "uncached_rls_auth_hits",
+    "uncached_rls_auth_lines",
+    "uses_supabase",
+]
 
 SUPABASE_CLOUD_MCP_URL = "https://mcp.supabase.com/mcp"
 SUPABASE_CONFIG_NAMES = frozenset({"config.toml", "config.jsonc"})
@@ -39,13 +59,6 @@ SUPABASE_PY_FALLBACK = re.compile(
     r"^\s*(?:from\s+supabase(?:\.\w+)*\s+import\b|import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*supabase\b)",
     re.MULTILINE,
 )
-DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
-SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-RLS_AUTH_FUNCTIONS = frozenset({"uid", "jwt", "role"})
-RLS_AUTH_HEADER = (
-    "HE-HOT-PATH: Wrap auth.uid(), auth.jwt() and auth.role() in (SELECT ...) "
-    "inside CREATE/ALTER POLICY so Postgres caches the result once per query instead of per row."
-)
 MCP_FILES = (
     (".mcp.json", "mcpServers"),
     (".codex/config.toml", "mcp_servers"),
@@ -66,108 +79,6 @@ CLOUD_MCP_KEYS: dict[str, frozenset[str]] = {
 }
 LOCAL_SUPABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 LOCAL_SUPABASE_SUFFIXES = (".local", ".localhost", ".internal", ".test", ".home.arpa")
-ALLOWED_SCHEMAS = frozenset({"auth", "pg_catalog"})
-CLAUSE_KEYWORDS = frozenset(
-    {
-        "from",
-        "where",
-        "join",
-        "inner",
-        "left",
-        "right",
-        "full",
-        "outer",
-        "cross",
-        "natural",
-        "on",
-        "using",
-        "group",
-        "order",
-        "by",
-        "asc",
-        "desc",
-        "nulls",
-        "first",
-        "last",
-        "having",
-        "limit",
-        "offset",
-        "fetch",
-        "next",
-        "rows",
-        "only",
-        "union",
-        "intersect",
-        "except",
-        "all",
-        "any",
-        "some",
-        "exists",
-    }
-)
-ALIAS_STOP_WORDS = CLAUSE_KEYWORDS | frozenset({"set", "for", "window", "lateral"})
-INITPLAN_SAFE_WORDS = frozenset(
-    {
-        "select",
-        "null",
-        "true",
-        "false",
-        "and",
-        "or",
-        "not",
-        "is",
-        "in",
-        "like",
-        "ilike",
-        "between",
-        "case",
-        "when",
-        "then",
-        "else",
-        "end",
-        "as",
-        "cast",
-        "distinct",
-        "array",
-        "text",
-        "uuid",
-        "int",
-        "int2",
-        "int4",
-        "int8",
-        "integer",
-        "bigint",
-        "smallint",
-        "numeric",
-        "decimal",
-        "real",
-        "float",
-        "float4",
-        "float8",
-        "boolean",
-        "bool",
-        "json",
-        "jsonb",
-        "varchar",
-        "char",
-        "character",
-        "varying",
-        "timestamptz",
-        "timestamp",
-        "date",
-        "time",
-        "interval",
-        "regrole",
-        "double",
-        "precision",
-        "with",
-        "without",
-        "zone",
-        "current_user",
-        "session_user",
-        "current_role",
-    }
-)
 
 
 def is_supabase_config(relative: Path | PurePosixPath) -> bool:
@@ -183,7 +94,7 @@ def _alias_flags(mapping: object) -> dict[str, bool]:
     if not isinstance(mapping, dict):
         return {}
     return {
-        key.rstrip("/"): SUPABASE_SPEC.match(value) is not None
+        key: SUPABASE_SPEC.match(value) is not None
         for key, value in mapping.items()
         if isinstance(key, str) and isinstance(value, str)
     }
@@ -237,7 +148,8 @@ def supabase_deno_alias_scopes(
         _collect_alias_scopes(base, base, config, root_resolved, found)
         imp_map = (
             config.get("importMap")
-            if "imports" not in config and "scopes" not in config
+            if not isinstance(config.get("imports"), dict)
+            and not isinstance(config.get("scopes"), dict)
             else None
         )
         if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
@@ -257,10 +169,10 @@ def supabase_deno_alias_scopes(
 
 def deno_aliases_for(
     path: Path, scopes: list[tuple[Path, bool, bool, dict[str, bool]]]
-) -> frozenset[str]:
-    """Return Supabase Deno import-map aliases active for a file after applying more specific overrides."""
+) -> dict[str, bool]:
+    """Return the effective Deno import-map alias map for a file after applying scope overrides."""
     if not scopes:
-        return frozenset()
+        return {}
     resolved = path.resolve()
     matching = [
         item
@@ -271,7 +183,16 @@ def deno_aliases_for(
     effective: dict[str, bool] = {}
     for _, _, _, mapping in matching:
         effective.update(mapping)
-    return frozenset(key for key, is_sb in effective.items() if is_sb)
+    return effective
+
+
+def _spec_resolves_to_supabase(spec: str, alias_map: dict[str, bool]) -> bool:
+    if spec in alias_map:
+        return alias_map[spec]
+    prefixes = [key for key in alias_map if key.endswith("/") and spec.startswith(key)]
+    if not prefixes:
+        return False
+    return alias_map[max(prefixes, key=len)]
 
 
 def _python_imports_supabase(source: str) -> bool:
@@ -295,29 +216,39 @@ def _python_imports_supabase(source: str) -> bool:
 
 
 def _slash_imports_supabase(
-    source: str, suffix: str, aliases: frozenset[str] = frozenset()
+    source: str,
+    suffix: str,
+    aliases: dict[str, bool] | frozenset[str] = frozenset(),
 ) -> bool:
     spans = [(start, end) for _, start, end, _ in scanned_spans(source, suffix)]
     for match in SUPABASE_JS_IMPORT.finditer(source):
         pos = match.start()
         if not any(start <= pos < end for start, end in spans):
             return True
-    if not aliases:
+    alias_map = aliases if isinstance(aliases, dict) else dict.fromkeys(aliases, True)
+    if not any(alias_map.values()):
         return False
     for match in JS_MODULE_SPEC.finditer(source):
         pos = match.start()
         if any(start <= pos < end for start, end in spans):
             continue
         spec = next((group for group in match.groups() if group), "")
-        if spec in aliases or any(spec.startswith(f"{alias}/") for alias in aliases):
+        if _spec_resolves_to_supabase(spec, alias_map):
             return True
     return False
 
 
 def uses_supabase(
-    source: str, suffix: str = "", aliases: frozenset[str] = frozenset()
+    source: str,
+    suffix: str = "",
+    aliases: dict[str, bool] | frozenset[str] = frozenset(),
 ) -> bool:
-    if "supabase" not in source and not any(alias in source for alias in aliases):
+    sb_keys = (
+        [key.rstrip("/") for key, is_sb in aliases.items() if is_sb]
+        if isinstance(aliases, dict)
+        else list(aliases)
+    )
+    if "supabase" not in source and not any(alias in source for alias in sb_keys):
         return False
     if suffix == ".py":
         return _python_imports_supabase(source)
@@ -651,326 +582,3 @@ def supabase_server(root: Path) -> JsonObject | None:
         return {"command": repo_script}
     _pending_supabase(local_host)
     return None
-
-
-def _skip_block_comment(text: str, index: int) -> tuple[int, int]:
-    depth, newlines, position = 1, 0, index + 2
-    while position < len(text) and depth:
-        if text.startswith("/*", position):
-            depth += 1
-            position += 2
-        elif text.startswith("*/", position):
-            depth -= 1
-            position += 2
-        else:
-            newlines += text[position] == "\n"
-            position += 1
-    return position, newlines
-
-
-def _skip_quoted(
-    text: str, index: int, quote: str, backslash: bool = False
-) -> tuple[int, int]:
-    newlines, position = 0, index + 1
-    while position < len(text):
-        char = text[position]
-        if backslash and char == "\\" and position + 1 < len(text):
-            newlines += text[position + 1] == "\n"
-            position += 2
-        elif char == quote:
-            if position + 1 < len(text) and text[position + 1] == quote:
-                position += 2
-            else:
-                return position + 1, newlines
-        else:
-            newlines += char == "\n"
-            position += 1
-    return position, newlines
-
-
-def _skip_dollar_quote(text: str, index: int, tag: str) -> tuple[int, int]:
-    close = text.find(tag, index + len(tag))
-    end = len(text) if close < 0 else close + len(tag)
-    return end, text.count("\n", index, end)
-
-
-def _next_sql_token(
-    text: str, index: int, line: int
-) -> tuple[int, int, tuple[str, str, int] | None]:
-    char = text[index]
-    if char.isspace():
-        return index + 1, line + (char == "\n"), None
-    if text.startswith("--", index):
-        end = text.find("\n", index + 2)
-        return (len(text), line, None) if end < 0 else (end + 1, line + 1, None)
-    if text.startswith("/*", index):
-        end, added = _skip_block_comment(text, index)
-        return end, line + added, None
-    if char in "eE" and text[index + 1 : index + 2] == "'":
-        end, added = _skip_quoted(text, index + 1, "'", backslash=True)
-        return end, line + added, ("LIT", "", line)
-    if char == "'":
-        end, added = _skip_quoted(text, index, "'")
-        return end, line + added, ("LIT", "", line)
-    if char == '"':
-        end, added = _skip_quoted(text, index, '"')
-        ident = text[index + 1 : end - 1].replace('""', '"')
-        return end, line + added, ("IDENT", ident, line)
-    if char == "$" and (dollar := DOLLAR_TAG.match(text, index)):
-        end, added = _skip_dollar_quote(text, index, dollar[0])
-        return end, line + added, ("LIT", "", line)
-    if word := SQL_WORD.match(text, index):
-        return word.end(), line, ("WORD", word[0].lower(), line)
-    return index + 1, line, ("PUNCT", char, line)
-
-
-def _sql_statements(text: str) -> list[list[tuple[str, str, int]]]:
-    statements: list[list[tuple[str, str, int]]] = []
-    current: list[tuple[str, str, int]] = []
-    index, line = 0, 1
-    while index < len(text):
-        index, line, token = _next_sql_token(text, index, line)
-        if token is None:
-            continue
-        if token[0] == "PUNCT" and token[1] == ";":
-            if current:
-                statements.append(current)
-                current = []
-        else:
-            current.append(token)
-    if current:
-        statements.append(current)
-    return statements
-
-
-def _paren_pairs(tokens: list[tuple[str, str, int]]) -> dict[int, int]:
-    stack: list[int] = []
-    pairs: dict[int, int] = {}
-    for index, (kind, value, _) in enumerate(tokens):
-        if kind == "PUNCT" and value == "(":
-            stack.append(index)
-        elif kind == "PUNCT" and value == ")" and stack:
-            pairs[stack.pop()] = index
-    return pairs
-
-
-def _is_cast_type_position(
-    tokens: list[tuple[str, str, int]], idx: int, start: int
-) -> bool:
-    if (
-        idx >= start + 2
-        and tokens[idx - 1][:2] == ("PUNCT", ":")
-        and tokens[idx - 2][:2] == ("PUNCT", ":")
-    ):
-        return True
-    if idx >= start + 1 and tokens[idx - 1][:2] == ("WORD", "as"):
-        return True
-    return (
-        idx >= start + 4
-        and tokens[idx - 1][:2] == ("PUNCT", ".")
-        and tokens[idx - 3][:2] == ("PUNCT", ":")
-        and tokens[idx - 4][:2] == ("PUNCT", ":")
-    )
-
-
-def _parse_from_item(
-    tokens: list[tuple[str, str, int]],
-    idx: int,
-    end: int,
-    aliases: set[str],
-    refs: set[int],
-) -> tuple[int, bool]:
-    if idx < end and tokens[idx][:2] == ("WORD", "only"):
-        refs.add(idx)
-        idx += 1
-    if (
-        idx >= end
-        or tokens[idx][:2] == ("WORD", "lateral")
-        or tokens[idx][:2] == ("PUNCT", "(")
-    ):
-        return idx, False
-    if tokens[idx][0] not in {"WORD", "IDENT"}:
-        return idx, False
-    table = tokens[idx][1]
-    refs.add(idx)
-    idx += 1
-    if (
-        idx + 1 < end
-        and tokens[idx][:2] == ("PUNCT", ".")
-        and tokens[idx + 1][0] in {"WORD", "IDENT"}
-    ):
-        table = tokens[idx + 1][1]
-        refs.update({idx, idx + 1})
-        idx += 2
-    if idx < end and tokens[idx][:2] == ("WORD", "as"):
-        refs.add(idx)
-        idx += 1
-    if (
-        idx < end
-        and tokens[idx][0] in {"WORD", "IDENT"}
-        and not (tokens[idx][0] == "WORD" and tokens[idx][1] in ALIAS_STOP_WORDS)
-    ):
-        aliases.add(tokens[idx][1])
-        refs.add(idx)
-        idx += 1
-    else:
-        aliases.add(table)
-    return idx, True
-
-
-def _collect_subquery_aliases(
-    tokens: list[tuple[str, str, int]], start: int, end: int
-) -> tuple[set[str], set[int]] | None:
-    aliases: set[str] = set()
-    refs: set[int] = set()
-    depth, idx = 0, start + 2
-    while idx < end:
-        kind, value, _ = tokens[idx]
-        if kind == "PUNCT" and value == "(":
-            depth += 1
-            idx += 1
-            continue
-        if kind == "PUNCT" and value == ")":
-            depth = max(0, depth - 1)
-            idx += 1
-            continue
-        if depth == 0 and kind == "WORD" and value in {"from", "join"}:
-            idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, refs)
-            if not ok:
-                return None
-            while depth == 0 and idx < end and tokens[idx][:2] == ("PUNCT", ","):
-                idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, refs)
-                if not ok:
-                    return None
-            continue
-        idx += 1
-    return aliases, refs
-
-
-def _is_allowed_initplan_ident(
-    tokens: list[tuple[str, str, int]],
-    idx: int,
-    start: int,
-    end: int,
-    *,
-    has_from: bool = False,
-) -> bool:
-    kind, value, _ = tokens[idx]
-    if kind == "WORD" and (
-        value in INITPLAN_SAFE_WORDS or (has_from and value in CLAUSE_KEYWORDS)
-    ):
-        return True
-    if idx + 1 < end and tokens[idx + 1][:2] == ("PUNCT", "("):
-        return True
-    return _is_cast_type_position(tokens, idx, start)
-
-
-def _check_initplan_ident(
-    tokens: list[tuple[str, str, int]],
-    idx: int,
-    start: int,
-    end: int,
-    local_aliases: set[str],
-    skip: set[int],
-) -> bool:
-    kind, value, _ = tokens[idx]
-    if kind == "WORD" and value == "lateral":
-        return False
-    has_dot_rhs = (
-        idx + 2 < end
-        and tokens[idx + 1][:2] == ("PUNCT", ".")
-        and tokens[idx + 2][0] in {"WORD", "IDENT"}
-    )
-    if _is_cast_type_position(tokens, idx, start):
-        if has_dot_rhs:
-            skip.add(idx + 2)
-        return True
-    if has_dot_rhs:
-        is_func = idx + 3 < end and tokens[idx + 3][:2] == ("PUNCT", "(")
-        if (is_func and value in ALLOWED_SCHEMAS) or (
-            not is_func and value in local_aliases
-        ):
-            skip.add(idx + 2)
-            return True
-        return False
-    return _is_allowed_initplan_ident(
-        tokens, idx, start, end, has_from=bool(local_aliases)
-    )
-
-
-def _subquery_is_uncorrelated_initplan(
-    tokens: list[tuple[str, str, int]], start: int, end: int
-) -> bool:
-    collected = _collect_subquery_aliases(tokens, start, end)
-    if collected is None:
-        return False
-    local_aliases, ref_positions = collected
-    skip = set(ref_positions)
-    for idx in range(start + 2, end):
-        if idx in skip or tokens[idx][0] not in {"WORD", "IDENT"}:
-            continue
-        if not _check_initplan_ident(tokens, idx, start, end, local_aliases, skip):
-            return False
-    return True
-
-
-def _is_cached_scalar_select(
-    tokens: list[tuple[str, str, int]], pairs: dict[int, int], pos: int
-) -> bool:
-    enclosing = [
-        (open_idx, close_idx)
-        for open_idx, close_idx in pairs.items()
-        if open_idx < pos < close_idx
-        and open_idx + 1 < close_idx
-        and tokens[open_idx + 1][:2] == ("WORD", "select")
-    ]
-    if not enclosing:
-        return False
-    open_idx, close_idx = max(enclosing, key=lambda span: span[0])
-    return _subquery_is_uncorrelated_initplan(tokens, open_idx, close_idx)
-
-
-def _policy_uncached_calls(
-    tokens: list[tuple[str, str, int]],
-) -> list[tuple[int, str]]:
-    if (
-        len(tokens) < 7
-        or tokens[0][0] != "WORD"
-        or tokens[0][1] not in {"create", "alter"}
-        or tokens[1][0] != "WORD"
-        or tokens[1][1] != "policy"
-    ):
-        return []
-    pairs = _paren_pairs(tokens)
-    hits: list[tuple[int, str]] = []
-    for pos in range(2, len(tokens) - 4):
-        kind, value, line = tokens[pos]
-        if (
-            kind in {"WORD", "IDENT"}
-            and value == "auth"
-            and tokens[pos + 1][:2] == ("PUNCT", ".")
-            and tokens[pos + 2][0] in {"WORD", "IDENT"}
-            and tokens[pos + 2][1] in RLS_AUTH_FUNCTIONS
-            and tokens[pos + 3][:2] == ("PUNCT", "(")
-            and tokens[pos + 4][:2] == ("PUNCT", ")")
-            and not _is_cached_scalar_select(tokens, pairs, pos)
-        ):
-            hits.append((line, f"auth.{tokens[pos + 2][1]}()"))
-    return hits
-
-
-def uncached_rls_auth_lines(text: str) -> list[tuple[int, str]]:
-    """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE/ALTER POLICY."""
-    lowered = text.lower()
-    if "policy" not in lowered or "auth" not in lowered:
-        return []
-    return [
-        hit for stmt in _sql_statements(text) for hit in _policy_uncached_calls(stmt)
-    ]
-
-
-def uncached_rls_auth_hits(name: str, text: str) -> list[str]:
-    return [
-        f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
-        for line, call in uncached_rls_auth_lines(text)
-    ]

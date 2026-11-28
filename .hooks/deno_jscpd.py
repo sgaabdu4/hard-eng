@@ -3,7 +3,7 @@
 import json
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from gate_config import Group
 
@@ -187,6 +187,26 @@ def parse_deno_jscpd(command: list[str]) -> tuple[list[str], list[str], set[str]
     return roots, ignores, formats
 
 
+def _dot_ignore_pattern_matches(pattern: str, rel: str) -> bool:
+    from deno_setup import _segment_glob_regex
+
+    anchored = pattern.startswith("/")
+    dir_only = pattern.endswith("/")
+    clean = pattern.lstrip("/").rstrip("/")
+    if not clean:
+        return False
+    target = clean if anchored or "/" in clean else f"**/{clean}"
+    regex = _segment_glob_regex(target)
+    ancestors = [
+        parent.as_posix()
+        for parent in PurePosixPath(rel).parents
+        if parent.as_posix() != "."
+    ]
+    if any(regex.fullmatch(ancestor) is not None for ancestor in ancestors):
+        return True
+    return not dir_only and regex.fullmatch(rel) is not None
+
+
 def _dot_ignore_matches_file(ignore_file: Path, rel: str) -> bool:
     ignored = False
     for raw in ignore_file.read_text(errors="replace").splitlines():
@@ -194,9 +214,9 @@ def _dot_ignore_matches_file(ignore_file: Path, rel: str) -> bool:
         if not line or line.startswith("#"):
             continue
         if line.startswith("!"):
-            if jscpd_ignore_matches(line[1:], rel):
+            if _dot_ignore_pattern_matches(line[1:], rel):
                 ignored = False
-        elif jscpd_ignore_matches(line, rel):
+        elif _dot_ignore_pattern_matches(line, rel):
             ignored = True
     return ignored
 
