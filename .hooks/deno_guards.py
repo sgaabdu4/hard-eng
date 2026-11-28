@@ -294,6 +294,42 @@ def _effective_owned(
     return scoped_owned
 
 
+def _is_dir_or_catchall_exclude(pattern: str, item: str) -> bool:
+    clean = _normalize_pattern(pattern)
+    if clean == "*" or clean.endswith(("/*", "/**")):
+        return True
+    return any(
+        _pattern_matches(pattern, parent.as_posix(), match_ancestors=False)
+        for parent in PurePosixPath(item).parents
+        if parent.as_posix() != "."
+    )
+
+
+def _apply_exclude_patterns(custom: list[str], owned: list[str]) -> set[str]:
+    dir_dropped: set[str] = set()
+    file_dropped: set[str] = set()
+    for raw in custom:
+        if raw.startswith("!"):
+            target = raw[1:]
+            clean = _normalize_pattern(target)
+            if not any(ch in clean for ch in "*?[{"):
+                dir_dropped.discard(clean)
+                file_dropped.discard(clean)
+            else:
+                file_dropped -= {
+                    item for item in file_dropped if _pattern_matches(target, item)
+                }
+        else:
+            for item in owned:
+                if _pattern_matches(raw, item):
+                    (
+                        dir_dropped
+                        if _is_dir_or_catchall_exclude(raw, item)
+                        else file_dropped
+                    ).add(item)
+    return dir_dropped | file_dropped
+
+
 def _exclude_hits(
     root: Path,
     directory: Path,
@@ -312,14 +348,7 @@ def _exclude_hits(
     owned = _effective_owned(directory, children, scoped_owned, tests_only=tests_only)
     if not owned:
         return []
-    dropped: set[str] = set()
-    for raw in custom:
-        if raw.startswith("!"):
-            clean = _normalize_pattern(raw[1:])
-            if not any(ch in clean for ch in "*?[{") and clean in dropped:
-                dropped.discard(clean)
-        else:
-            dropped |= {item for item in owned if _pattern_matches(raw, item)}
+    dropped = _apply_exclude_patterns(custom, owned)
     if not dropped:
         return []
     return [
@@ -418,6 +447,39 @@ def _lock_hits(name: str, config: dict[str, object]) -> list[str]:
     return []
 
 
+def _test_owned_files(
+    directory: Path,
+    children: frozenset[str],
+    scoped_owned: list[str] | None,
+    table: dict[str, object],
+) -> list[str]:
+    from deno_setup import has_deno_test_call
+
+    all_owned = _effective_owned(directory, children, scoped_owned, tests_only=False)
+    selected = {item for item in all_owned if is_deno_test_file(PurePosixPath(item))}
+    positive = [
+        raw
+        for raw in _normalized_patterns(table.get("include"))
+        if not raw.startswith("!")
+    ]
+    if not positive:
+        return sorted(selected)
+    exact = {
+        _normalize_pattern(raw)
+        for raw in positive
+        if not any(ch in raw for ch in "*?[{")
+    }
+    for item in all_owned:
+        if item in selected:
+            continue
+        if item in exact or (
+            any(_pattern_matches(raw, item, match_ancestors=True) for raw in positive)
+            and has_deno_test_call(directory / item)
+        ):
+            selected.add(item)
+    return sorted(selected)
+
+
 def _section_scope_hits(
     root: Path,
     directory: Path,
@@ -430,6 +492,11 @@ def _section_scope_hits(
     check_includes: bool = True,
 ) -> list[str]:
     tests_only = section == "test"
+    effective_owned = (
+        _test_owned_files(directory, children, scoped_owned, table)
+        if tests_only
+        else scoped_owned
+    )
     found = _exclude_hits(
         root,
         directory,
@@ -437,12 +504,14 @@ def _section_scope_hits(
         f"{section}.exclude",
         _normalized_patterns(table.get("exclude")),
         children,
-        tests_only=tests_only,
-        scoped_owned=scoped_owned,
+        tests_only=False,
+        scoped_owned=effective_owned,
     )
     if check_includes and "include" in table:
-        owned = _effective_owned(
-            directory, children, scoped_owned, tests_only=tests_only
+        owned = (
+            effective_owned
+            if effective_owned is not None
+            else _effective_owned(directory, children, scoped_owned, tests_only=False)
         )
         patterns = _normalized_patterns(table.get("include"))
         if patterns:
@@ -509,6 +578,8 @@ def deno_settings_switch_offs(
         config = jsonc_config(name, text)
     except (ValueError, TypeError):
         return []
+    from deno_setup import import_map_remaps_target
+
     directory = (root / name).parent
     found = (
         _compiler_hits(name, config)
@@ -523,6 +594,12 @@ def deno_settings_switch_offs(
         )
         + _lock_hits(name, config)
     )
+    if remapped := import_map_remaps_target(
+        directory, config, root, (root / DECLARATIONS).resolve()
+    ):
+        found.append(
+            f"{name}:1 remaps {DECLARATIONS} via import map key {remapped!r}; remove that mapping so Deno loads the real declarations"
+        )
     found += _exclude_hits(
         root,
         directory,
@@ -573,6 +650,8 @@ def has_untrusted_types_entry(
 def _require_untrusted_types(
     manifest: Path, root: Path, children: frozenset[str] = frozenset()
 ) -> None:
+    from deno_setup import import_map_remaps_target
+
     directory = manifest.parent
     name = manifest.relative_to(root).as_posix()
     config = jsonc_config(name, manifest.read_text())
@@ -586,6 +665,11 @@ def _require_untrusted_types(
         raise ValueError(
             f"HE-UNTRUSTED-JSON: {name} omits {DECLARATIONS}; "
             f'add "{entry}" to compilerOptions.types'
+        )
+    if remapped := import_map_remaps_target(directory, config, root, target):
+        raise ValueError(
+            f"HE-UNTRUSTED-JSON: {name} remaps {DECLARATIONS} via import map key {remapped!r}; "
+            "remove that mapping so Deno loads the real declarations"
         )
     if (
         has_deno_js_sources(directory, children)
