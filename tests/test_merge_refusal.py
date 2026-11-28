@@ -5,8 +5,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+import ship_actions
 import shipping
 from conftest import SOURCE, git, init
 from test_ship_routes import develop_policy
@@ -333,6 +335,8 @@ def test_release_and_squash_only_merges_stay_possible(
     _patch_gh(monkeypatch, fake)
     shipment = shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
     assert shipment.method == method
+    monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
+    ship_actions.pass_review(shipment)
     written = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
     assert written["head"] == fixture.head
     assert written["method"] == method
@@ -344,9 +348,10 @@ def test_ship_ready_records_a_rebase_by_default(
 ) -> None:
     fixture = _fixture(tmp_path)
     _patch_gh(monkeypatch, FakeGitHub(_pull(fixture), [_check(fixture.head)]))
-    assert (
-        shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready").method == "rebase"
-    )
+    shipment = shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
+    assert shipment.method == "rebase"
+    monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
+    ship_actions.pass_review(shipment)
     record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
     assert (record["head"], record["method"]) == (fixture.head, "rebase")
 
@@ -376,8 +381,6 @@ def test_setup_installs_the_codex_merge_rule(tmp_path: Path) -> None:
 def test_ship_merge_uses_the_recorded_method(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import ship_actions
-
     for method in ("merge", "squash", "rebase"):
         (tmp_path / method).mkdir()
         fixture = _fixture(tmp_path / method)
@@ -433,5 +436,7 @@ def test_a_release_pull_request_records_a_merge_commit(
     _patch_gh(monkeypatch, fake)
     shipment = shipping.verify(fixture.root, fixture.plan, _PR_URL, "ready")
     assert shipment.method == "merge"
+    monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
+    ship_actions.pass_review(shipment)
     record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
     assert (record["head"], record["method"]) == (head, "merge")
