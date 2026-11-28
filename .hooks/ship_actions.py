@@ -26,7 +26,7 @@ from process_group import (
     policy_at,
     report_gate_edits,
 )
-from ship_record import SETTING_NAMES, record_ship
+from ship_record import SETTING_NAMES, forget_ship, record_ship
 from shipping import (
     PendingCheck,
     Shipment,
@@ -921,9 +921,10 @@ def require_stage_options(
 
 def pass_review(shipment: Shipment) -> None:
     """Print the review line, then leave the record that `ship ready` passed for the merge hook."""
+    number = int(shipment.pr_url.rsplit("/", 1)[1])
+    forget_ship(shipment.root, number)
     if note := shipping_note(shipment.root, shipment.head_sha):
         print(note)
-    number = int(shipment.pr_url.rsplit("/", 1)[1])
     record_ship(shipment.root, number, shipment.head_sha, shipment.method)
 
 

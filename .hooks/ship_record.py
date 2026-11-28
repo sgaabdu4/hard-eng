@@ -152,3 +152,15 @@ def record_ship(root: Path, number: int, head: str, method: str) -> None:
             }
         )
     )
+
+
+def forget_ship(root: Path, number: int) -> None:
+    """Remove the record of an earlier `ship ready` before the review check can refuse this head."""
+    path = subprocess.run(
+        ["git", "rev-parse", "--git-path", "hard-eng/ship"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    (root / path / f"{number}.json").unlink(missing_ok=True)

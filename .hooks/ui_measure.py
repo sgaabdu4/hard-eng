@@ -200,7 +200,7 @@ const solid = (el) => {
   const layers = [];
   for (let n = el; n; n = n.parentElement) {
     const s = getComputedStyle(n);
-    if (s.backgroundImage !== "none") return null;
+    if (s.backgroundImage !== "none" || parseFloat(s.opacity) < 1) return null;
     const c = rgb(s.backgroundColor);
     layers.push(c);
     if (c[3] >= 1) break;
