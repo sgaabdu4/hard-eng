@@ -722,18 +722,6 @@ def supabase_server(root: Path) -> JsonObject | None:
         if url_value is not None and host_cloud
         else None
     )
-    repo_script = repository_launcher(root, "./scripts/supabase-mcp")
-    cloud_url = _resolve_cloud_url(existing, host_ref)
-    if cloud_url is not None:
-        if local_host and not loopback_host:
-            raise ValueError(
-                "Existing Supabase Cloud MCP conflicts with self-hosting; resolve the migration before setup"
-            )
-        if configured_launcher is not None or repo_script is not None:
-            raise ValueError(
-                "Existing Supabase local MCP conflicts with Cloud OAuth; preserve it and resolve the migration before setup"
-            )
-        return {"url": cloud_url}
     from mcp_setup import server_url as _mcp_server_url
 
     local_mcp_urls = {
@@ -741,6 +729,18 @@ def supabase_server(root: Path) -> JsonObject | None:
         for server in existing
         if _is_local_supabase_mcp_url(url := _mcp_server_url(server))
     }
+    repo_script = repository_launcher(root, "./scripts/supabase-mcp")
+    cloud_url = _resolve_cloud_url(existing, host_ref)
+    if cloud_url is not None:
+        if local_host and not loopback_host:
+            raise ValueError(
+                "Existing Supabase Cloud MCP conflicts with self-hosting; resolve the migration before setup"
+            )
+        if configured_launcher is not None or repo_script is not None or local_mcp_urls:
+            raise ValueError(
+                "Existing Supabase local MCP conflicts with Cloud OAuth; preserve it and resolve the migration before setup"
+            )
+        return {"url": cloud_url}
     if len(local_mcp_urls) > 1:
         raise ValueError(
             "Conflicting Supabase MCP targets; resolve the intended service before setup"

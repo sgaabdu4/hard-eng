@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-Add strictly conditional Supabase and Deno 2 Edge Function support to Hard Eng — matching the Appwrite quality bar with zero files, skills, MCP entries, or Deno tools installed in repositories that do not use Supabase or Deno — and fix the `integrations.md` secrets contradiction and `json-column` false positives on `auth.jwt()`, Auth Hook function signatures, and `raw_user_meta_data`/`raw_app_meta_data`. Non-goals: no new `--new` starter stack, no GitLab implementation in this PR (research only), and no modifications to external projects.
+Add strictly conditional Supabase and Deno 2 Edge Function support to Hard Eng — matching the Appwrite quality bar with zero Supabase skills, Supabase MCP entries, Deno gate groups, or Deno CI tools installed in repositories that do not use Supabase or Deno (core `.hooks/*.py` modules and `.agents/skills/he/templates/` ship uniformly like Dart and Swift scaffold modules) — and fix the `integrations.md` secrets contradiction and `json-column` false positives on `auth.jwt()`, Auth Hook function signatures, and `raw_user_meta_data`/`raw_app_meta_data`. Non-goals: no new `--new` starter stack, no GitLab implementation in this PR (research only), and no modifications to external projects.
 
 ## Sources + coverage
 
