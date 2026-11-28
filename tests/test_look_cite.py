@@ -105,9 +105,7 @@ def test_a_quote_the_design_text_lacks_is_no_source() -> None:
 def test_a_verified_quote_may_hold_a_size_and_a_claim_word_beside_a_key() -> None:
     sized = f'image-1.png: Add a landlord [judgement] breaks "one filled button with 8px corners" {MOVE}'
     assert stands(sized)
-    assert refused(
-        f"image-1.png: Add a landlord [judgement] has 8px corners {MOVE}"
-    )
+    assert refused(f"image-1.png: Add a landlord [judgement] has 8px corners {MOVE}")
     assert refused(
         f'image-1.png: Add a landlord [judgement] breaks "a button with 9px corners" {MOVE}'
     )
@@ -125,9 +123,10 @@ def test_a_verified_quote_may_hold_a_size_and_a_claim_word_beside_a_key() -> Non
 
 def test_only_a_design_system_item_of_a_judgement_kind_needs_a_source() -> None:
     assert judged(f"{ITEM} {MOVE}", rule="Spacing")[0] == "findings"
-    assert judged(
-        "image-1.png: Header line [size] Fix: bigger", measured=MEASURED
-    )[0] == "findings"
+    assert (
+        judged("image-1.png: Header line [size] Fix: bigger", measured=MEASURED)[0]
+        == "findings"
+    )
     assert stands(
         f'The page repeats a card. image-1.png: Add a landlord [judgement] breaks "Search field" {MOVE}'
     )

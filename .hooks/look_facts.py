@@ -21,6 +21,11 @@ TRIGGER = {
         r"(?:tap|touch)[- ](?:target|size)s?\s+(?:is\s+|are\s+)?(?:too\s+)?(?:small|tiny|narrow|short)|"
         r"hard\s+to\s+(?:tap|hit|press))\b"
     ),
+    "far": re.compile(
+        r"(?i)\b(?:far\s+(?:away\s+)?from\s+(?:its|the|their)\s+(?:text|label|number|value|title|heading|name|copy)|"
+        r"(?:across|over)\s+(?:a\s+)?(?:wide|large|big|long)\s+(?:(?:blank|empty)\s+)?(?:span|gap|space|stretch|distance)\s+from|"
+        r"far\s+(?:side|end|edge)\s+of\s+(?:a|the)\s+(?:\w+\s+)?row)\b"
+    ),
 }
 TAP_LIMIT = re.compile(
     r"(?i)\b(?:(?:tap|touch)[- ](?:target|size)s?\s+(?:[\w'’-]+\s+){0,3}?"
@@ -167,6 +172,26 @@ def tap_facts(measured: dict[str, object]) -> list[Fact]:
     return found
 
 
+def reach_facts(measured: dict[str, object]) -> list[Fact]:
+    wide, share = LIMITS["wide_row_px"], LIMITS["far_gap_share"]
+    found: list[Fact] = []
+    rows = [row for row in _rows(measured, "reach") if "gap" in row and "row" in row]
+    for key, row in _named(rows, _at):
+        gap, width = int(_num(row.get("gap"))), int(_num(row.get("row")))
+        far = width > wide and gap > share * width
+        state = "far" if far else "not far"
+        found.append(
+            Fact(
+                key,
+                not far,
+                share * width - gap if width > wide else wide - width,
+                f"{key}: {gap} px from {fact_key(row.get('to'))}, row {width} px, {state}",
+                f"control is {gap} px from its text in a {width} px row, {state}: far means a row over {wide} px and a gap over {share:.0%} of it",
+            )
+        )
+    return found
+
+
 def _weights(measured: dict[str, object]) -> dict[str, tuple[str, float]]:
     rows = [
         (own, row)
@@ -237,6 +262,7 @@ FACTS: dict[str, Callable[[dict[str, object]], list[Fact]]] = {
     "size": size_facts,
     "colour": colour_facts,
     "tap": tap_facts,
+    "far": reach_facts,
     "weight": weight_facts,
     "align": align_facts,
     "gap": gap_facts,
@@ -305,6 +331,13 @@ def _covered(kind: str, facts: list[Fact]) -> str:
             f"tap size: checked for all {count} controls: {outside} under their floor "
             f"({LIMITS['control_px']} px; {LIMITS['link_px']} px for a link at {LIMITS['desktop_px']} px and wider)"
         )
+    if kind == "far":
+        if not count:
+            return "far: no reach facts in this record, so code does not decide far"
+        return (
+            f"far: checked for all {count} controls with text before them: {outside} far from it "
+            f"(a row over {LIMITS['wide_row_px']} px wide and a gap over {LIMITS['far_gap_share']:.0%} of it)"
+        )
     if kind == "align":
         counted = sum(fact.ok is not None for fact in facts)
         if not counted:
@@ -316,6 +349,7 @@ def _covered(kind: str, facts: list[Fact]) -> str:
 NOTES = {
     "size": f"each at or over the {LIMITS['text_px']} px floor",
     "tap": "each at or over its floor",
+    "far": "each not far from its text",
 }
 CLAIM_ONLY = {
     "colour": "colour: code does not decide colours, so a colour item is judgement",
