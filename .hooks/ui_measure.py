@@ -222,7 +222,7 @@ const hue = ([r, g, b], pale = false) => {
 };
 const CONTROLS = "button,a[href],input:not([type=hidden]),select,textarea,[role=button],[role=link]";
 const controls = [...document.querySelectorAll(CONTROLS)].filter(visible);
-const bare = (n) => { const copy = n.cloneNode(true); copy.querySelectorAll("select").forEach((s) => s.remove()); return copy.textContent; };
+const bare = (n) => { const copy = n.cloneNode(true); copy.querySelectorAll("select,[aria-hidden=true]").forEach((s) => s.remove()); return copy.textContent; };
 const selectName = (el) => {
   const named = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map((id) => document.getElementById(id)).filter(Boolean);
   return (named.map(bare).join(" ") || el.getAttribute("aria-label") || [...(el.labels || [])].map(bare).join(" ")).replace(/\\s+/g, " ").trim();
@@ -301,7 +301,7 @@ const stepped = (m) => {
   return (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
 };
 const isFilled = (m) => {
-  if (m.disabled || m.getAttribute("aria-disabled") === "true") return false;
+  if (m.matches(":disabled") || m.getAttribute("aria-disabled") === "true") return false;
   const c = getComputedStyle(m).backgroundColor;
   return opaque(c) && c !== getComputedStyle(m.parentElement).backgroundColor && (hue(rgb(c)) !== null || stepped(m));
 };

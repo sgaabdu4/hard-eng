@@ -251,6 +251,10 @@ WRAPPED = {
     "grey": (deeper("color:#111;background:#f3f4f6"), 0),
     "faded": (deeper(f"{SAGE};opacity:.5"), 0),
     "disabled": (deeper(SAGE, attrs=" disabled"), 0),
+    "inside-a-disabled-fieldset": (
+        f"<fieldset disabled style='border:0;margin:0;padding:0'>{deeper(SAGE)}</fieldset>",
+        0,
+    ),
     "faint-alpha-fill": (deeper("color:#14532d;background:rgb(230 239 233 / 20%)"), 0),
     "different-cards": (
         f"<div>{card('Basic', FILLED)}{card('Plus', f'<div>{SAGE_BUTTON}</div>')}</div>",
