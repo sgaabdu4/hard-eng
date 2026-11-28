@@ -640,3 +640,21 @@ def test_ship_ready_does_not_warn_when_a_required_workflow_rule_may_enforce_the_
 ) -> None:
     note, _ = _rule_note(tmp_path, monkeypatch, rules_answer(base))
     assert note == expected
+
+
+def test_the_refusal_names_the_base_branch_of_the_pull_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, fake = _ready_fixture(tmp_path, monkeypatch)
+    fake.rules = rules_answer(_NO_RULE)
+    policy = shipping.load_policy(fixture.root, required=True)
+    assert policy is not None
+    with pytest.raises(shipping.ShippingError) as refused:
+        review_bypass.branch_rule_note(
+            fixture.root, policy, ("acme", "widget", 1), "release"
+        )
+    text = str(refused.value)
+    assert text.startswith("release does not require build")
+    assert json.loads(shlex.split(text.split("again: ")[1].split(" | ")[0])[2])[
+        "conditions"
+    ]["ref_name"]["include"] == ["refs/heads/release"]

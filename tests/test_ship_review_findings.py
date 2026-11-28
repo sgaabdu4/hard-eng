@@ -7,6 +7,8 @@ import challenge
 import pytest
 import ship_actions
 from conftest import commit, fake_cli, git
+from ship_record import record_ship
+from shipping import Shipment
 from test_challenge import big, record_of, shipment
 
 TWO_FINDINGS = (
@@ -113,3 +115,54 @@ def test_a_review_fix_after_findings_needs_a_new_review_of_the_head(
         challenge.shipping_note(branch, head)
     head = review_with(branch, tmp_path, monkeypatch, "VERDICT: clean")
     assert challenge.shipping_note(branch, head) == "Independent review by codex: clean"
+
+
+def test_a_decline_for_line_30_does_not_answer_a_finding_at_line_3(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "src/a.py:30 other :: fine")
+    head = review_with(
+        branch, tmp_path, monkeypatch, "src/a.py:3 breaks\nVERDICT: findings"
+    )
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_finding_written_as_a_markdown_link_still_counts(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "src/b.py:9 leak :: closed by the caller")
+    head = review_with(
+        branch,
+        tmp_path,
+        monkeypatch,
+        "- [src/a.py:3](src/a.py#L3) breaks\n- src/b.py:9 leak\nVERDICT: findings",
+    )
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_refused_review_leaves_no_ship_record(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    head = git(branch, "rev-parse", "HEAD")
+
+    def verified(*arguments: object) -> Shipment:
+        record_ship(branch, 1, head, "rebase")
+        return shipment(branch)
+
+    monkeypatch.setattr(ship_actions, "verify", Mock(side_effect=verified))
+    with pytest.raises(ValueError, match="Review declined:"):
+        ship_actions.run(
+            branch,
+            "PLAN.md",
+            "https://github.com/fixture/project/pull/1",
+            "ready",
+            None,
+            "rebase",
+        )
+    assert not (branch / ".git/hard-eng/ship/1.json").exists()
