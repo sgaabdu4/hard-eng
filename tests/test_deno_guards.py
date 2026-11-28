@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -307,3 +308,127 @@ def test_real_deno_parity_for_gitignore_checkjs_and_v8_flags(tmp_path: Path) -> 
         deno_setup.validate_deno_command(
             ["deno", "check", "--v8-flags=--help"], "types", js_deno, "deno"
         )
+
+
+def test_deno_round4_task_double_dash_entrypoints_and_jscpd_allowlist(
+    tmp_path: Path,
+) -> None:
+    """Reject deno task masquerading, -- flag bypasses, partial --entrypoint, lint negation, and unsafe jscpd flags."""
+    inline = _seed(
+        tmp_path / "two-inline",
+        {
+            "deno.json": json.dumps(
+                {"compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "one.ts": 'import a from "npm:is-number@6.0.0";\nexport const x = a(1);\n',
+            "two.ts": 'import b from "npm:picocolors@1.0.0";\nexport const y = b;\n',
+            "src/good.ts": "export const g = 1;\n",
+            "src/bad.ts": "export const b: any = 1;\n",
+        },
+    )
+    for cmd, role in (
+        (["deno", "task", "smoke", "deno", "check"], "types"),
+        (["deno", "fmt", "--", "--check"], "format"),
+        (["deno", "install", "--entrypoint", "one.ts", "--", "--frozen"], "lockfiles"),
+        (["deno", "install", "--frozen", "--entrypoint", "one.ts"], "lockfiles"),
+    ):
+        with pytest.raises(ValueError):
+            deno_setup.validate_deno_command(cmd, role, inline, "deno")
+    prepared = deno_setup.prepare_deno_command(
+        inline, ["deno", "install", "--frozen", "--entrypoint", "one.ts"], "lockfiles"
+    )
+    assert prepared == [
+        "deno",
+        "install",
+        "--frozen",
+        "--entrypoint",
+        "one.ts",
+        "--entrypoint",
+        "two.ts",
+    ]
+    assert deno_setup.deno_settings_switch_offs(
+        inline,
+        "deno.json",
+        json.dumps({"lint": {"include": ["src/**", "!src/bad.ts", "src/bad.ts"]}}),
+    )
+    grp: gate_config.Group = {
+        "name": "d",
+        "path": ".",
+        "language": "deno",
+        "sources": ["src"],
+        "checks": [],
+    }
+    prod = {(inline / "src/good.ts").resolve(), (inline / "src/bad.ts").resolve()}
+    for bad_jscpd in (
+        ["jscpd", "src", "--pattern", "src/other/**"],
+        ["jscpd", "src", "-i=src/bad.ts"],
+        ["jscpd", "src", "--skip-local"],
+    ):
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            deno_setup.validate_deno_jscpd(inline, grp, bad_jscpd, prod)
+    template = json.loads(
+        (SOURCE / ".agents/skills/he/templates/hard-eng.deno.json").read_text()
+    )
+    dup_cmd = next(
+        g["command"]
+        for g in template["packages"][0]["checks"]
+        if g["role"] == "duplicates"
+    )
+    assert "**/test.*" in dup_cmd[dup_cmd.index("--ignore") + 1]
+
+
+def test_deno_round4_bun_root_workspace_local_exclude_and_inline_freshness(
+    tmp_path: Path,
+) -> None:
+    """Bun+Deno root shares deno.lock, .git/info/exclude is not rejected, and inline npm deps check freshness."""
+    combo = _seed(
+        tmp_path / "bun-deno-ws",
+        {
+            "package.json": '{"name": "app"}\n',
+            "deno.json": json.dumps({"workspace": ["./supabase/functions"]}) + "\n",
+            "deno.lock": json.dumps(
+                {"version": "5", "specifiers": {"npm:is-number@6.0.0": "6.0.0"}}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "supabase/functions/deno.json": json.dumps(
+                {"compilerOptions": {"types": ["../../.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            "supabase/functions/mod.ts": 'import n from "npm:is-number@6.0.0";\nexport const ok = n(1);\n',
+        },
+    )
+    member = combo / "supabase/functions"
+    assert deno_setup.deno_workspace_root(member) == combo.resolve()
+    assert deno_setup.deno_dependency(member) == (
+        "deno",
+        ["deno", "install", "--frozen"],
+        "deno.lock",
+    )
+    assert deno_setup.prepare_deno_command(member, ["deno", "check"], "types") == [
+        "deno",
+        "check",
+        "--frozen",
+    ]
+    (combo / ".git/info/exclude").write_text("supabase/functions/mod.ts\n")
+    deno_setup.validate_deno_config(member, combo)
+
+    def fake_fetch(url: str) -> object:
+        assert "is-number" in url
+        return {
+            "versions": {
+                "6.0.0": {"name": "is-number"},
+                "7.0.0": {"name": "is-number"},
+            },
+            "time": {
+                "6.0.0": "2018-01-01T00:00:00Z",
+                "7.0.0": "2018-05-01T00:00:00Z",
+            },
+        }
+
+    stale = deno_setup.deno_stale(
+        "", fake_fetch, datetime(2026, 1, 1, tzinfo=UTC), member
+    )
+    assert stale == [("npm:is-number", "6.0.0", "7.0.0")]

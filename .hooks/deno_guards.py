@@ -44,6 +44,44 @@ MANDATORY_DENO_ROLES = frozenset(
         "freshness",
     }
 )
+DENO_ROLE_SUBCOMMANDS: dict[str, str] = {
+    "lockfiles": "install",
+    "format": "fmt",
+    "lint": "lint",
+    "types": "check",
+    "tests": "test",
+    "performance": "test",
+    "vulnerabilities": "audit",
+    "freshness": "outdated",
+}
+JSCPD_ALLOWED_FLAGS = frozenset(
+    {
+        "--format",
+        "--threshold",
+        "--max-size",
+        "--max-lines",
+        "--ignore",
+        "-i",
+        "--reporters",
+        "--output",
+        "-o",
+        "--silent",
+        "-s",
+    }
+)
+JSCPD_VALUE_FLAGS = frozenset(
+    {
+        "--format",
+        "--threshold",
+        "--max-size",
+        "--max-lines",
+        "--ignore",
+        "-i",
+        "--reporters",
+        "--output",
+        "-o",
+    }
+)
 DENO_ALLOWED_FLAGS: dict[str, frozenset[str]] = {
     "install": frozenset(
         {
@@ -226,11 +264,13 @@ def has_deno_js_sources(
     )
 
 
-def _gitignored_tracked_sources(directory: Path, owned: list[str]) -> list[str]:
+def _gitignored_tracked_sources(
+    directory: Path, root: Path, owned: list[str]
+) -> list[str]:
     if not owned:
         return []
     done = subprocess.run(
-        ["git", "check-ignore", "--no-index", "--stdin", "-z"],
+        ["git", "check-ignore", "--no-index", "-v", "--stdin", "-z"],
         cwd=directory,
         input="\0".join(owned) + "\0",
         capture_output=True,
@@ -239,7 +279,20 @@ def _gitignored_tracked_sources(directory: Path, owned: list[str]) -> list[str]:
     )
     if done.returncode != 0:
         return []
-    return [name for name in done.stdout.split("\0") if name]
+    fields = done.stdout.split("\0")
+    root_resolved = root.resolve()
+    ignored: list[str] = []
+    for idx in range(0, len(fields) - 3, 4):
+        source, _, _, pathname = fields[idx : idx + 4]
+        if not pathname or not source:
+            continue
+        src_path = Path(source)
+        resolved = (
+            src_path if src_path.is_absolute() else directory / src_path
+        ).resolve()
+        if resolved.name == ".gitignore" and resolved.is_relative_to(root_resolved):
+            ignored.append(pathname)
+    return ignored
 
 
 def _exclude_hits(
@@ -287,13 +340,14 @@ def _include_hits(
     owned = _owned_deno_files(directory, children, tests_only=tests_only)
     if not owned:
         return []
-    included: set[str] = set()
-    for raw in patterns:
-        if raw.startswith("!"):
-            target = raw[1:]
-            included -= {item for item in included if _pattern_matches(target, item)}
-        else:
-            included |= {item for item in owned if _pattern_matches(raw, item)}
+    positive = [raw for raw in patterns if not raw.startswith("!")]
+    negated = [raw[1:] for raw in patterns if raw.startswith("!")]
+    included = {
+        item
+        for item in owned
+        if any(_pattern_matches(raw, item) for raw in positive)
+        and not any(_pattern_matches(raw, item) for raw in negated)
+    }
     omitted = sorted(set(owned) - included)
     if not omitted:
         return []
@@ -485,17 +539,27 @@ def validate_deno_config(
     directory: Path, root: Path, children: frozenset[str] = frozenset()
 ) -> None:
     """Enforce strict compiler options, untrusted-input declarations, gitignore coverage, and no Deno switch-offs."""
-    from deno_setup import _workspace_member_manifests, deno_manifest
+    from deno_setup import (
+        _workspace_member_manifests,
+        deno_manifest,
+        deno_workspace_root,
+    )
 
     manifest = deno_manifest(directory)
     if manifest is None:
         raise ValueError(f"{directory}: Deno package requires deno.json or deno.jsonc")
     owned = _owned_deno_files(directory, children)
-    if ignored := _gitignored_tracked_sources(directory, owned):
+    if ignored := _gitignored_tracked_sources(directory, root, owned):
         raise ValueError(
             f"HE-NO-SWITCH-OFF: tracked Deno source {ignored[0]} is matched by .gitignore, "
             "so deno fmt and deno lint skip it; remove the ignore rule or untrack the file"
         )
+    ws_root = deno_workspace_root(directory, root)
+    if ws_root != directory and (ws_manifest := deno_manifest(ws_root)) is not None:
+        ws_name = ws_manifest.relative_to(root).as_posix()
+        ws_cfg = jsonc_config(ws_name, ws_manifest.read_text())
+        if lock_hits := _lock_hits(ws_name, ws_cfg):
+            raise ValueError("HE-NO-SWITCH-OFF: " + "; ".join(lock_hits))
     manifests = [manifest, *_workspace_member_manifests(directory)]
     for current in manifests:
         name = current.relative_to(root).as_posix()
@@ -534,6 +598,10 @@ def _validate_flag_list(subcommand: str, flags: list[str]) -> None:
     while index < len(flags):
         argument = flags[index]
         if argument == "--":
+            if subcommand != "test":
+                raise ValueError(
+                    f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass `--`"
+                )
             break
         if not argument.startswith("-"):
             index += 1
@@ -565,6 +633,28 @@ def _validate_flag_list(subcommand: str, flags: list[str]) -> None:
         index += 2 if not has_eq and flag in value_flags else 1
 
 
+def _deno_entrypoints(flags: list[str]) -> list[str]:
+    entries: list[str] = []
+    index = 0
+    while index < len(flags):
+        arg = flags[index]
+        if arg == "--":
+            break
+        if arg == "--entrypoint" and index + 1 < len(flags):
+            entries.append(flags[index + 1])
+            index += 2
+        elif arg.startswith("--entrypoint="):
+            entries.append(arg.removeprefix("--entrypoint="))
+            index += 1
+        else:
+            index += 1
+    return entries
+
+
+def _active_deno_flags(flags: list[str]) -> list[str]:
+    return flags[: flags.index("--")] if "--" in flags else flags
+
+
 def reject_deno_test_targets(command: list[str], arguments: list[str]) -> None:
     from gate_config import performance_suites
 
@@ -583,28 +673,51 @@ def reject_deno_test_targets(command: list[str], arguments: list[str]) -> None:
         )
 
 
+def _validate_deno_install_role(flags: list[str], directory: Path | None) -> None:
+    from deno_setup import inline_external_files
+
+    frozen = {
+        arg.split("=", 1)[0]
+        for arg in flags
+        if arg.split("=", 1)[0] in {"--frozen", "--frozen-lockfile"}
+    }
+    if not frozen:
+        raise ValueError("deno lockfiles gate must pass --frozen")
+    if directory is None:
+        return
+    explicit = _deno_entrypoints(flags)
+    if not explicit:
+        return
+    covered = {(directory / item).resolve() for item in explicit}
+    missing = [
+        rel
+        for rel in inline_external_files(directory)
+        if (directory / rel).resolve() not in covered
+    ]
+    if missing:
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: `deno install --entrypoint` omits inline dependency file {missing[0]!r}; "
+            "omit --entrypoint or include every inline entrypoint"
+        )
+
+
 def _validate_deno_role_requirements(
     subcommand: str, flags: list[str], role: str | None, directory: Path | None
 ) -> None:
     from deno_setup import deno_workspace_members
 
-    if role == "format" and subcommand == "fmt" and "--check" not in flags:
+    active = _active_deno_flags(flags)
+    if role == "format" and subcommand == "fmt" and "--check" not in active:
         raise ValueError("deno format gate must pass --check")
     if role == "lockfiles" and subcommand == "install":
-        frozen = {
-            arg.split("=", 1)[0]
-            for arg in flags
-            if arg.split("=", 1)[0] in {"--frozen", "--frozen-lockfile"}
-        }
-        if not frozen:
-            raise ValueError("deno lockfiles gate must pass --frozen")
+        _validate_deno_install_role(active, directory)
     if role == "freshness" and subcommand == "outdated":
-        if "--latest" not in flags:
+        if "--latest" not in active:
             raise ValueError("deno freshness gate must pass --latest")
         if (
             directory is not None
             and deno_workspace_members(directory)
-            and not any(flag in {"-r", "--recursive"} for flag in flags)
+            and not any(flag in {"-r", "--recursive"} for flag in active)
         ):
             raise ValueError(
                 "HE-NO-SWITCH-OFF: Deno workspace freshness gate must pass -r or --recursive"
@@ -621,6 +734,9 @@ def validate_deno_command(
     if not command:
         return
     executable = Path(command[0]).name
+    if language == "deno" and role == "duplicates" and executable == "jscpd":
+        _parse_deno_jscpd(command)
+        return
     if executable != "deno":
         if language == "deno" and role in MANDATORY_DENO_ROLES:
             raise ValueError(
@@ -634,6 +750,12 @@ def validate_deno_command(
                 f"HE-NO-SWITCH-OFF: invoke `deno` directly instead of wrapping it with {command[0]!r}"
             )
         return
+    expected_sub = DENO_ROLE_SUBCOMMANDS.get(role or "")
+    if expected_sub is not None and (len(command) < 2 or command[1] != expected_sub):
+        actual = command[1] if len(command) >= 2 else ""
+        raise ValueError(
+            f"HE-NO-SWITCH-OFF: Deno {role} gate must run `deno {expected_sub}` directly instead of `deno {actual}`"
+        )
     if len(command) < 2:
         return
     subcommand, flags = command[1], command[2:]
@@ -648,46 +770,68 @@ def validate_deno_command(
     _validate_deno_role_requirements(subcommand, flags, role, directory)
 
 
-def _jscpd_roots_and_ignores(command: list[str]) -> tuple[list[str], list[str]]:
+def _split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
+    arg = command[index]
+    if arg.startswith(("-i=", "-o=")):
+        return arg[:2], arg[3:], index + 1
+    if arg.startswith(("-i", "-o")) and len(arg) > 2:
+        return arg[:2], arg[2:], index + 1
+    flag, has_eq, value = arg.partition("=")
+    if has_eq:
+        return flag, value, index + 1
+    if flag in JSCPD_VALUE_FLAGS:
+        if index + 1 >= len(command):
+            raise ValueError(f"HE-NO-SWITCH-OFF: jscpd {flag} requires a value")
+        return flag, command[index + 1], index + 2
+    return flag, "", index + 1
+
+
+def _parse_deno_jscpd(
+    command: list[str],
+) -> tuple[list[str], list[str], set[str]]:
     roots: list[str] = []
     ignores: list[str] = []
-    in_flags = False
+    formats: set[str] = set()
     index = 1
     while index < len(command):
         arg = command[index]
-        if arg in {"--ignore", "-i"} and index + 1 < len(command):
-            ignores.extend(
-                p.strip() for p in command[index + 1].split(",") if p.strip()
+        if arg == "--":
+            raise ValueError("HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass `--`")
+        if not arg.startswith("-"):
+            roots.append(arg)
+            index += 1
+            continue
+        flag, value, index = _split_jscpd_flag(command, index)
+        if flag not in JSCPD_ALLOWED_FLAGS:
+            raise ValueError(f"HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass {flag}")
+        if flag in {"--ignore", "-i"}:
+            ignores.extend(p.strip() for p in value.split(",") if p.strip())
+        elif flag == "--threshold" and value != "0":
+            raise ValueError(
+                f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
             )
-            in_flags = True
-            index += 2
-        elif arg.startswith("--ignore="):
-            ignores.extend(
-                p.strip() for p in arg.removeprefix("--ignore=").split(",") if p.strip()
-            )
-            in_flags = True
-            index += 1
-        elif arg.startswith("-"):
-            in_flags = True
-            index += 1
-        else:
-            if not in_flags:
-                roots.append(arg)
-            index += 1
-    return roots, ignores
+        elif flag == "--format":
+            formats.update(p.strip().lower() for p in value.split(",") if p.strip())
+    return roots, ignores, formats
 
 
 def validate_deno_jscpd(
     directory: Path, group: Group, command: list[str], prod_files: set[Path]
 ) -> None:
-    """Ensure a Deno jscpd gate scans every owned production file and excludes none via --ignore."""
+    """Ensure a Deno jscpd gate uses only allowed flags, scans every owned production file, and excludes none."""
     if not command or Path(command[0]).name != "jscpd":
         return
-    roots, ignores = _jscpd_roots_and_ignores(command)
+    roots, ignores, formats = _parse_deno_jscpd(command)
     base = directory.resolve()
     resolved_roots = [(base / item).resolve() for item in roots]
     for prod in sorted(prod_files):
         rel = prod.relative_to(base).as_posix()
+        if formats:
+            need = "javascript" if prod.suffix in DENO_JS_SUFFIXES else "typescript"
+            if need not in formats:
+                raise ValueError(
+                    f"HE-NO-SWITCH-OFF: jscpd --format omits {need} required for {rel}"
+                )
         if not any(
             prod == root or prod.is_relative_to(root) for root in resolved_roots
         ):
@@ -709,7 +853,7 @@ def prepare_deno_command(
     groups: list[Group] | None = None,
 ) -> list[str]:
     """Bind Deno install/check/test gates to inline entrypoints and frozen lockfile, and validate Deno jscpd scope."""
-    from deno_setup import inline_external_files
+    from deno_setup import deno_workspace_root, inline_external_files
 
     if not command:
         return command
@@ -730,15 +874,25 @@ def prepare_deno_command(
         return command
     subcommand = command[1]
     if role == "lockfiles" and subcommand == "install":
-        inline = inline_external_files(directory)
-        if inline and "--entrypoint" not in command:
-            return [*command, *(arg for rel in inline for arg in ("--entrypoint", rel))]
+        explicit = {
+            (directory / item).resolve() for item in _deno_entrypoints(command[2:])
+        }
+        missing = [
+            rel
+            for rel in inline_external_files(directory)
+            if (directory / rel).resolve() not in explicit
+        ]
+        if missing:
+            return [
+                *command,
+                *(arg for rel in missing for arg in ("--entrypoint", rel)),
+            ]
     if (
         subcommand in {"check", "test"}
-        and (directory / "deno.lock").is_file()
+        and (deno_workspace_root(directory) / "deno.lock").is_file()
         and not any(
             arg.split("=", 1)[0] in {"--frozen", "--frozen-lockfile"}
-            for arg in command[2:]
+            for arg in _active_deno_flags(command[2:])
         )
     ):
         return [command[0], subcommand, "--frozen", *command[2:]]

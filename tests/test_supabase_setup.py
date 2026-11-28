@@ -341,6 +341,7 @@ $body$;
 SELECT 'CREATE POLICY "in_str" ON items USING (user_id = auth.uid());';
 CREATE POLICY "ok_uid" ON items FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
 CREATE POLICY "ok_coalesce" ON items FOR SELECT TO authenticated USING (user_id = (SELECT COALESCE(auth.uid(), '00000000-0000-0000-0000-000000000000'::uuid)));
+CREATE POLICY "ok_initplan_from" ON items FOR SELECT TO authenticated USING (owner = (SELECT auth.uid() FROM memberships m WHERE m.active AND m.user_id = auth.uid()));
 CREATE POLICY "ok_jwt" ON items FOR SELECT TO authenticated USING ((((SELECT auth.jwt()) -> 'roles') ->> 0) = 'admin');
 CREATE POLICY "ok_role" ON items FOR SELECT TO authenticated USING ((SELECT auth.role()) = 'authenticated');
 ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
@@ -362,7 +363,7 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
         ");\n"
         'ALTER POLICY "altered" ON items USING (user_id = auth.uid());\n'
         'CREATE POLICY "in_exists" ON items FOR SELECT TO authenticated USING (\n'
-        "  EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = auth.uid())\n"
+        "  EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = items.org_id AND m.user_id = auth.uid())\n"
         ");\n"
         'CREATE POLICY "mixed" ON items FOR UPDATE TO authenticated\n'
         "  USING (user_id = (SELECT auth.uid()))\n"
@@ -412,3 +413,93 @@ ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
     (repo / "supabase/migrations/001.sql").write_text(good_sql)
     assert hot_paths.sql_rls_results(repo, None) == []
     whole_project.validate_whole_project(repo)
+
+
+def test_supabase_round4_custom_domain_scoped_aliases_and_legacy_alias_mcp(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Custom Cloud domains work with project ref, scoped/external importMaps stay scoped, and aliased legacy MCP is refused."""
+    import re
+
+    import mcp_setup
+    import supabase_setup
+    from conftest import SOURCE, commit, init
+
+    _clear_supabase_env(monkeypatch)
+    custom = tmp_path / "custom-domain"
+    custom.mkdir()
+    monkeypatch.setenv("SUPABASE_URL", "https://api.example.com")
+    monkeypatch.setenv("SUPABASE_PROJECT_REF", "abcdefghijklmnopqrst")
+    assert supabase_setup.supabase_server(custom) == {
+        "url": "https://mcp.supabase.com/mcp?project_ref=abcdefghijklmnopqrst&read_only=true"
+    }
+
+    legacy_alias = tmp_path / "legacy-alias"
+    init(legacy_alias)
+    (legacy_alias / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "supabase-prod": {
+                        "command": "npx",
+                        "args": [
+                            "-y",
+                            "@supabase/mcp-server-supabase",
+                            "--access-token",
+                            "fake-token",
+                        ],
+                    }
+                }
+            }
+        )
+        + "\n"
+    )
+    commit(legacy_alias, "legacy")
+    changes: dict[str, str] = {}
+    with pytest.raises(ValueError, match="Legacy Supabase stdio"):
+        mcp_setup.configure_mcp(legacy_alias, changes)
+    assert ".agents/mcp_config.json" not in changes
+
+    scoped = tmp_path / "scoped-alias"
+    init(scoped)
+    (scoped / "deno.json").write_text(
+        json.dumps(
+            {"scopes": {"./island/": {"db": "npm:@supabase/supabase-js@2.49.0"}}}
+        )
+        + "\n"
+    )
+    (scoped / "app").mkdir()
+    (scoped / "app/main.ts").write_text(
+        'import { x } from "db";\nexport const y = x;\n'
+    )
+    commit(scoped, "scoped")
+    assert "Supabase" not in agent_hooks.integrated_services(scoped)
+
+    ext_map = tmp_path / "ext-import-map"
+    init(ext_map)
+    (ext_map / "deno.json").write_text(
+        json.dumps({"importMap": "./imports.json"}) + "\n"
+    )
+    (ext_map / "imports.json").write_text(
+        json.dumps({"imports": {"sb": "npm:@supabase/supabase-js@2.49.0"}}) + "\n"
+    )
+    (ext_map / "src").mkdir()
+    (ext_map / "src/mod.ts").write_text('import { createClient } from "sb";\n')
+    commit(ext_map, "ext")
+    assert "Supabase" in agent_hooks.integrated_services(ext_map)
+
+    doc = (
+        SOURCE / ".agents/skills/supabase-backend/references/deploy-and-mcp.md"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"encrypted_regex: '([^']+)'", doc)
+    assert match is not None
+    pattern = re.compile(match[1])
+    for secret_key in (
+        "SUPABASE_SECRET_KEY",
+        "POSTGRES_URL",
+        "POSTGRES_URL_NON_POOLING",
+        "DATABASE_URL",
+    ):
+        assert pattern.search(secret_key), secret_key
+    for plain_key in ("SUPABASE_URL", "SUPABASE_PROJECT_REF"):
+        assert not pattern.search(plain_key), plain_key

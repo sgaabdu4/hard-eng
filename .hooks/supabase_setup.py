@@ -38,7 +38,6 @@ SUPABASE_PY_FALLBACK = re.compile(
     r"^\s*(?:from\s+supabase(?:\.\w+)*\s+import\b|import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*supabase\b)",
     re.MULTILINE,
 )
-LEGACY_RUNNERS = frozenset({"npx", "bunx", "bun", "pnpm", "npm", "deno"})
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 RLS_AUTH_FUNCTIONS = frozenset({"uid", "jwt", "role"})
@@ -51,8 +50,48 @@ MCP_FILES = (
     (".codex/config.toml", "mcp_servers"),
     (".agents/mcp_config.json", "mcpServers"),
 )
-CORRELATED_KEYWORDS = frozenset({"from", "where", "join"})
+LOCAL_SUPABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+LOCAL_SUPABASE_SUFFIXES = (".local", ".localhost", ".internal", ".test", ".home.arpa")
 ALLOWED_SCHEMAS = frozenset({"auth", "pg_catalog"})
+CLAUSE_KEYWORDS = frozenset(
+    {
+        "from",
+        "where",
+        "join",
+        "inner",
+        "left",
+        "right",
+        "full",
+        "outer",
+        "cross",
+        "natural",
+        "on",
+        "using",
+        "group",
+        "order",
+        "by",
+        "asc",
+        "desc",
+        "nulls",
+        "first",
+        "last",
+        "having",
+        "limit",
+        "offset",
+        "fetch",
+        "next",
+        "rows",
+        "only",
+        "union",
+        "intersect",
+        "except",
+        "all",
+        "any",
+        "some",
+        "exists",
+    }
+)
+ALIAS_STOP_WORDS = CLAUSE_KEYWORDS | frozenset({"set", "for", "window", "lateral"})
 INITPLAN_SAFE_WORDS = frozenset(
     {
         "select",
@@ -138,11 +177,42 @@ def _aliases_in_mapping(mapping: object, found: set[str]) -> None:
             found.add(key.rstrip("/"))
 
 
-def supabase_deno_aliases(root: Path, files: Iterable[Path]) -> frozenset[str]:
-    """Collect Deno import-map aliases pointing to Supabase SDK packages."""
+def _collect_alias_scopes(
+    imports_root: Path,
+    scopes_base: Path,
+    config: dict[str, object],
+    root_resolved: Path,
+    out: list[tuple[Path, frozenset[str]]],
+) -> None:
+    top: set[str] = set()
+    _aliases_in_mapping(config.get("imports"), top)
+    if top:
+        out.append((imports_root, frozenset(top)))
+    scopes = config.get("scopes")
+    if not isinstance(scopes, dict):
+        return
+    for prefix, mapping in scopes.items():
+        if not isinstance(prefix, str) or prefix.startswith(
+            ("http://", "https://", "data:")
+        ):
+            continue
+        scoped: set[str] = set()
+        _aliases_in_mapping(mapping, scoped)
+        if not scoped:
+            continue
+        target = (scopes_base / prefix).resolve()
+        if target.is_relative_to(root_resolved):
+            out.append((target, frozenset(scoped)))
+
+
+def supabase_deno_alias_scopes(
+    root: Path, files: Iterable[Path]
+) -> list[tuple[Path, frozenset[str]]]:
+    """Collect scoped Deno import-map aliases (including external importMap files) pointing to Supabase SDKs."""
     from untrusted_input import jsonc_config
 
-    found: set[str] = set()
+    root_resolved = root.resolve()
+    found: list[tuple[Path, frozenset[str]]] = []
     for path in files:
         if path.name not in {"deno.json", "deno.jsonc"}:
             continue
@@ -155,12 +225,36 @@ def supabase_deno_aliases(root: Path, files: Iterable[Path]) -> frozenset[str]:
             config = jsonc_config(path.name, path.read_text(errors="replace"))
         except (OSError, ValueError, TypeError):
             continue
-        _aliases_in_mapping(config.get("imports"), found)
-        scopes = config.get("scopes")
-        if isinstance(scopes, dict):
-            for scope in scopes.values():
-                _aliases_in_mapping(scope, found)
-    return frozenset(found)
+        base = path.parent.resolve()
+        _collect_alias_scopes(base, base, config, root_resolved, found)
+        imp_map = config.get("importMap")
+        if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
+            map_path = (path.parent / imp_map).resolve()
+            if map_path.is_relative_to(root_resolved) and map_path.is_file():
+                try:
+                    map_cfg = jsonc_config(
+                        map_path.name, map_path.read_text(errors="replace")
+                    )
+                except (OSError, ValueError, TypeError):
+                    continue
+                _collect_alias_scopes(
+                    base, map_path.parent.resolve(), map_cfg, root_resolved, found
+                )
+    return found
+
+
+def deno_aliases_for(
+    path: Path, scopes: list[tuple[Path, frozenset[str]]]
+) -> frozenset[str]:
+    """Return all Supabase Deno import-map aliases active for a specific source file."""
+    if not scopes:
+        return frozenset()
+    resolved = path.resolve()
+    active: set[str] = set()
+    for scope_root, aliases in scopes:
+        if resolved == scope_root or resolved.is_relative_to(scope_root):
+            active.update(aliases)
+    return frozenset(active)
 
 
 def _python_imports_supabase(source: str) -> bool:
@@ -276,14 +370,46 @@ def _supabase_url_project_ref(url_value: str) -> str | None:
     return prefix
 
 
+def _is_local_or_internal_supabase_url(url_value: str) -> bool:
+    endpoint = urlparse(url_value)
+    host = (endpoint.hostname or "").lower().rstrip(".")
+    return (
+        endpoint.scheme == "http"
+        or host in LOCAL_SUPABASE_HOSTS
+        or host.endswith(LOCAL_SUPABASE_SUFFIXES)
+    )
+
+
 def _legacy_stdio(server: JsonObject) -> bool:
     command = server.get("command")
     args = server.get("args")
-    if not isinstance(command, str) or Path(command).name not in LEGACY_RUNNERS:
-        return False
+    if isinstance(command, str) and "@supabase/mcp-server-supabase" in command:
+        return True
     return isinstance(args, list) and any(
         isinstance(arg, str) and "@supabase/mcp-server-supabase" in arg for arg in args
     )
+
+
+def reject_unsafe_supabase_mcp(servers: object, source: str) -> None:
+    """Refuse legacy stdio Supabase MCP entries or unsafe mcp.supabase.com URLs under any server name."""
+    if not isinstance(servers, dict):
+        return
+    for name, entry in servers.items():
+        if not isinstance(entry, dict):
+            continue
+        if _legacy_stdio(entry):
+            raise ValueError(
+                f"Legacy Supabase stdio entry {name!r} in {source} is not supported; "
+                "remove @supabase/mcp-server-supabase and migrate to Cloud OAuth or ./scripts/supabase-mcp"
+            )
+        for key in ("url", "serverUrl"):
+            val = entry.get(key)
+            if (
+                isinstance(val, str)
+                and (urlparse(val).hostname or "").lower() == "mcp.supabase.com"
+            ):
+                _validate_url_entry(source, entry)
+                break
 
 
 def _url_project_ref(url: str) -> str | None:
@@ -303,6 +429,7 @@ def _raw_supabase_entries(root: Path) -> list[tuple[str, JsonObject]]:
             path, root, tomllib.loads if name.endswith(".toml") else json.loads
         )
         servers = parsed.get(section, {})
+        reject_unsafe_supabase_mcp(servers, name)
         if not isinstance(servers, dict) or "supabase" not in servers:
             continue
         entry = servers["supabase"]
@@ -467,18 +594,24 @@ def supabase_server(root: Path) -> JsonObject | None:
     configured_launcher = _existing_launcher(root, existing)
     url_value = service_value(existing, "SUPABASE_URL")
     host_cloud = supabase_cloud_host(url_value) if url_value is not None else None
+    local_host = (
+        _is_local_or_internal_supabase_url(url_value)
+        if url_value is not None
+        else False
+    )
     host_ref = (
         _supabase_url_project_ref(url_value)
         if url_value is not None and host_cloud
         else None
     )
+    repo_script = repository_launcher(root, "./scripts/supabase-mcp")
     cloud_url = _resolve_cloud_url(existing, host_ref)
     if cloud_url is not None:
-        if host_cloud is False:
+        if local_host:
             raise ValueError(
                 "Existing Supabase Cloud MCP conflicts with self-hosting; resolve the migration before setup"
             )
-        if configured_launcher is not None:
+        if configured_launcher is not None or repo_script is not None:
             raise ValueError(
                 "Existing Supabase local MCP conflicts with Cloud OAuth; preserve it and resolve the migration before setup"
             )
@@ -497,11 +630,9 @@ def supabase_server(root: Path) -> JsonObject | None:
                 "Reuse the Supabase launcher with its existing secret owner; migrate arguments/env before sharing it across hosts"
             )
         return {"command": configured_launcher}
-    if host_cloud is not True and (
-        launcher := repository_launcher(root, "./scripts/supabase-mcp")
-    ):
-        return {"command": launcher}
-    _pending_supabase(host_cloud is False)
+    if host_cloud is not True and repo_script is not None:
+        return {"command": repo_script}
+    _pending_supabase(local_host)
     return None
 
 
@@ -625,35 +756,143 @@ def _is_cast_type_position(
     )
 
 
+def _parse_from_item(
+    tokens: list[tuple[str, str, int]],
+    idx: int,
+    end: int,
+    aliases: set[str],
+    refs: set[int],
+) -> tuple[int, bool]:
+    if idx < end and tokens[idx][:2] == ("WORD", "only"):
+        refs.add(idx)
+        idx += 1
+    if (
+        idx >= end
+        or tokens[idx][:2] == ("WORD", "lateral")
+        or tokens[idx][:2] == ("PUNCT", "(")
+    ):
+        return idx, False
+    if tokens[idx][0] not in {"WORD", "IDENT"}:
+        return idx, False
+    table = tokens[idx][1]
+    refs.add(idx)
+    idx += 1
+    if (
+        idx + 1 < end
+        and tokens[idx][:2] == ("PUNCT", ".")
+        and tokens[idx + 1][0] in {"WORD", "IDENT"}
+    ):
+        table = tokens[idx + 1][1]
+        refs.update({idx, idx + 1})
+        idx += 2
+    if idx < end and tokens[idx][:2] == ("WORD", "as"):
+        refs.add(idx)
+        idx += 1
+    if (
+        idx < end
+        and tokens[idx][0] in {"WORD", "IDENT"}
+        and not (tokens[idx][0] == "WORD" and tokens[idx][1] in ALIAS_STOP_WORDS)
+    ):
+        aliases.add(tokens[idx][1])
+        refs.add(idx)
+        idx += 1
+    else:
+        aliases.add(table)
+    return idx, True
+
+
+def _collect_subquery_aliases(
+    tokens: list[tuple[str, str, int]], start: int, end: int
+) -> tuple[set[str], set[int]] | None:
+    aliases: set[str] = set()
+    refs: set[int] = set()
+    depth, idx = 0, start + 2
+    while idx < end:
+        kind, value, _ = tokens[idx]
+        if kind == "PUNCT" and value == "(":
+            depth += 1
+            idx += 1
+            continue
+        if kind == "PUNCT" and value == ")":
+            depth = max(0, depth - 1)
+            idx += 1
+            continue
+        if depth == 0 and kind == "WORD" and value in {"from", "join"}:
+            idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, refs)
+            if not ok:
+                return None
+            while depth == 0 and idx < end and tokens[idx][:2] == ("PUNCT", ","):
+                idx, ok = _parse_from_item(tokens, idx + 1, end, aliases, refs)
+                if not ok:
+                    return None
+            continue
+        idx += 1
+    return aliases, refs
+
+
 def _is_allowed_initplan_ident(
-    tokens: list[tuple[str, str, int]], idx: int, start: int, end: int
+    tokens: list[tuple[str, str, int]],
+    idx: int,
+    start: int,
+    end: int,
+    *,
+    has_from: bool = False,
 ) -> bool:
     kind, value, _ = tokens[idx]
-    if kind == "WORD" and value in INITPLAN_SAFE_WORDS:
+    if kind == "WORD" and (
+        value in INITPLAN_SAFE_WORDS or (has_from and value in CLAUSE_KEYWORDS)
+    ):
         return True
     if idx + 1 < end and tokens[idx + 1][:2] == ("PUNCT", "("):
         return True
-    if _is_cast_type_position(tokens, idx, start):
-        return True
-    return (
-        value in ALLOWED_SCHEMAS
-        and idx + 3 < end
+    return _is_cast_type_position(tokens, idx, start)
+
+
+def _check_initplan_ident(
+    tokens: list[tuple[str, str, int]],
+    idx: int,
+    start: int,
+    end: int,
+    local_aliases: set[str],
+    skip: set[int],
+) -> bool:
+    kind, value, _ = tokens[idx]
+    if kind == "WORD" and value == "lateral":
+        return False
+    has_dot_rhs = (
+        idx + 2 < end
         and tokens[idx + 1][:2] == ("PUNCT", ".")
         and tokens[idx + 2][0] in {"WORD", "IDENT"}
-        and tokens[idx + 3][:2] == ("PUNCT", "(")
+    )
+    if _is_cast_type_position(tokens, idx, start):
+        if has_dot_rhs:
+            skip.add(idx + 2)
+        return True
+    if has_dot_rhs:
+        is_func = idx + 3 < end and tokens[idx + 3][:2] == ("PUNCT", "(")
+        if (is_func and value in ALLOWED_SCHEMAS) or (
+            not is_func and value in local_aliases
+        ):
+            skip.add(idx + 2)
+            return True
+        return False
+    return _is_allowed_initplan_ident(
+        tokens, idx, start, end, has_from=bool(local_aliases)
     )
 
 
 def _subquery_is_uncorrelated_initplan(
     tokens: list[tuple[str, str, int]], start: int, end: int
 ) -> bool:
+    collected = _collect_subquery_aliases(tokens, start, end)
+    if collected is None:
+        return False
+    local_aliases, ref_positions = collected
+    skip = set(ref_positions)
     for idx in range(start + 2, end):
-        kind, value, _ = tokens[idx]
-        if kind == "WORD" and value in CORRELATED_KEYWORDS:
-            return False
-        if kind in {"WORD", "IDENT"} and not _is_allowed_initplan_ident(
-            tokens, idx, start, end
-        ):
+        if idx in skip or tokens[idx][0] not in {"WORD", "IDENT"}:
+            continue
+        if not _check_initplan_ident(tokens, idx, start, end, local_aliases, skip):
             return False
     return True
 
