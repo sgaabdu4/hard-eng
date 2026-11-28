@@ -31,6 +31,7 @@ from react_report import incomplete_reason
 from scan_findings import (
     dart_performance_findings,
     decimate_findings,
+    deno_audit_findings,
     import_linter_findings,
     jscpd_findings,
     semgrep_findings,
@@ -640,10 +641,20 @@ def validate_dart_decimate(path: Path) -> None:
         raise ValueError("Dart Decimate report is incomplete or malformed") from error
 
 
+JSCPD_SCRIPT_FORMATS = frozenset({"typescript", "javascript", "tsx", "jsx"})
+
+
+def jscpd_supported_formats(formats: object) -> bool:
+    if not isinstance(formats, dict) or not formats:
+        return False
+    keys = set(formats)
+    return keys in ({"python"}, {"swift"}) or keys <= JSCPD_SCRIPT_FORMATS
+
+
 def jscpd_scanned(path: Path) -> bool:
     try:
         formats = json.loads(path.read_text())["statistics"]["formats"]
-        return set(formats) in ({"python"}, {"swift"}) and all(
+        return jscpd_supported_formats(formats) and all(
             type(summary["sources"]) is int and summary["sources"] > 0
             for summary in formats.values()
         )
@@ -668,10 +679,12 @@ def validate_jscpd(path: Path, below_minimum: Callable[[], bool] | None = None) 
                 "jscpd: every file is below jscpd's --min-tokens, so no clone can exist"
             )
             return
-        if not isinstance(formats, dict) or set(formats) not in ({"python"}, {"swift"}):
-            raise ValueError("jscpd report requires Python or Swift analysis")
-        analysed = next(iter(formats.values()))
-        for summary in (analysed, total):
+        if not jscpd_supported_formats(formats):
+            raise ValueError(
+                "jscpd report requires Python or Swift or JavaScript/TypeScript analysis"
+            )
+        summaries = list(formats.values())
+        for summary in (*summaries, total):
             for key in (
                 "clones",
                 "duplicatedLines",
@@ -684,10 +697,17 @@ def validate_jscpd(path: Path, below_minimum: Callable[[], bool] | None = None) 
                 value = summary[key]
                 if type(value) not in (int, float) or value != 0:
                     raise ValueError("jscpd reports duplication or invalid counts")
-            for key in ("sources", "lines", "tokens"):
-                value = summary[key]
-                if type(value) is not int or value <= 0 or value != analysed[key]:
-                    raise ValueError("jscpd analysis scope is empty or inconsistent")
+        for key in ("sources", "lines", "tokens"):
+            value = total[key]
+            if (
+                type(value) is not int
+                or value <= 0
+                or any(
+                    type(item[key]) is not int or item[key] <= 0 for item in summaries
+                )
+                or value != sum(item[key] for item in summaries)
+            ):
+                raise ValueError("jscpd analysis scope is empty or inconsistent")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("jscpd report is incomplete or malformed") from error
 
@@ -898,6 +918,12 @@ def validate_lighthouse(path: Path) -> None:
         )
 
 
+def validate_deno_audit(path: Path) -> None:
+    from deno_setup import validate_deno_audit as validate
+
+    validate(path)
+
+
 SCANNERS = {
     "lighthouse-ci": validate_lighthouse,
     "performance-junit": validate_performance_junit,
@@ -910,6 +936,7 @@ SCANNERS = {
     "fallow": validate_fallow,
     "osv": validate_osv,
     "osv-image": validate_osv_image,
+    "deno-audit": validate_deno_audit,
     "semgrep": validate_semgrep,
     "gitleaks": validate_gitleaks,
     "jscpd": validate_jscpd,
@@ -925,5 +952,6 @@ FINDING_READERS = {
     "jscpd": jscpd_findings,
     "import-linter": import_linter_findings,
     "performance-dart": dart_performance_findings,
+    "deno-audit": deno_audit_findings,
 }
 SCANNER_LOGS = {"deptry": validate_deptry_log, "trivy": validate_trivy_log}

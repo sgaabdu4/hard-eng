@@ -191,6 +191,7 @@ UPGRADES = {
     "bun": "bun update {recursive}--latest --minimum-release-age={age} {names}",
     "dart": f"dart {' '.join(PUB_UPGRADE)} {{names}}",
     "flutter": f"flutter {' '.join(PUB_UPGRADE)} {{names}}",
+    "deno": "deno update {recursive}--latest {names}",
 }
 
 
@@ -200,6 +201,10 @@ def stale_dependencies(
     cutoff = now - WAIT
     if tool == "bun":
         return bun_rows(text)
+    if tool == "deno":
+        from deno_setup import deno_stale
+
+        return deno_stale(text, fetch, cutoff)
     if tool == "poetry":
         return poetry_rows(text)
     if tool in {"dart", "flutter"}:

@@ -131,6 +131,8 @@ def impact_tools(root: Path, groups: list[Group]) -> list[str]:
             tools.append("poetry@latest")
         if language == "javascript":
             tools.append(bun_specification(root, group, groups))
+        if language == "deno" or "deno" in executables:
+            tools.append("deno@latest")
     if "flutter@latest" in tools:
         tools = [tool for tool in tools if tool != "dart@latest"]
     return list(dict.fromkeys(tools))
@@ -329,7 +331,7 @@ def workflow_tools(root: Path, config: GateConfig) -> list[str]:
     for package in config["packages"]:
         directory = root / package["path"]
         language = package.get("language")
-        if language not in {"python", "javascript", "dart"}:
+        if language not in {"python", "javascript", "dart", "deno"}:
             continue
         try:
             manager = dependency_command(directory, language)[0]
@@ -337,7 +339,7 @@ def workflow_tools(root: Path, config: GateConfig) -> list[str]:
             if language != "javascript":
                 raise
             manager = "bun"
-        if manager in {"dart", "flutter", "bun", "poetry"}:
+        if manager in {"dart", "flutter", "bun", "poetry", "deno"}:
             specification = (
                 bun_specification(root, package, groups)
                 if language == "javascript"

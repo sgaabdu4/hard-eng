@@ -74,6 +74,8 @@ SUITE_FILTERS = {
     "--changed --onlyChanged --findRelatedTests --related --onlyFailures "
     "--shard --project --selectProjects",
     "dart": "--name --plain-name --tags --exclude-tags --total-shards --shard-index",
+    "deno": "--filter --ignore --changed --related --shard --retry "
+    "--permit-no-files --no-check --no-lock --no-config --no-run --fail-fast",
 }
 
 
@@ -88,6 +90,10 @@ def validate_typing(
         validate_pyrefly(directory, ROOT)
     elif language == "dart":
         validate_dart_typing(directory, sources, None, children, copies)
+    elif language == "deno":
+        from deno_setup import validate_deno_config
+
+        validate_deno_config(directory, ROOT, children)
 
 
 def reject_test_filters(
@@ -108,6 +114,8 @@ def reject_test_filters(
                 break
     elif language == "javascript":
         short_flags = ("-t", "-g", "-f")
+    elif language == "deno":
+        short_flags = ()
     long_flags = SUITE_FILTERS.get(language or "", SUITE_FILTERS["dart"]).split()
     for argument in arguments:
         if (
@@ -187,7 +195,8 @@ def prepare_command(
         from project_setup import javascript_files
 
         files = javascript_files(
-            ROOT / group["path"], biome_children(ROOT, group, gate, groups or [])
+            ROOT / group["path"],
+            biome_children(ROOT, group, gate, groups or [], every_group(groups)),
         )
         if not files:
             return []

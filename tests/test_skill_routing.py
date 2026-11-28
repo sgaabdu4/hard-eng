@@ -115,6 +115,14 @@ ROUTES = [
         "appwrite-backend",
     ),
     (
+        "Optimize Supabase Postgres RLS policies and indexes with pgTAP tests",
+        "supabase-backend",
+    ),
+    (
+        "Write a Deno Edge Function webhook and wire Supabase MCP with SOPS deploy",
+        "supabase-backend",
+    ),
+    (
         "Add a Riverpod provider to the Flutter app architecture",
         "building-flutter-apps",
     ),

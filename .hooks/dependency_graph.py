@@ -14,6 +14,7 @@ SOURCE_SUFFIXES = {
     "javascript": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"},
     "dart": {".dart"},
     "swift": {".swift"},
+    "deno": {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"},
 }
 
 
@@ -158,10 +159,13 @@ def shared_only(shared: Group, names: set[str]) -> Group:
 def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str]:
     """A file of another language than its group is also read by the nearest group above it of its own."""
     suffix = Path(name).suffix
+    nearest_language = by_path[nearest].get("language")
+    if nearest_language and suffix in SOURCE_SUFFIXES.get(nearest_language, ()):
+        return set()
     language = next(
         (key for key, kinds in SOURCE_SUFFIXES.items() if suffix in kinds), None
     )
-    if language is None or by_path[nearest].get("language") == language:
+    if language is None or nearest_language == language:
         return set()
     above = [
         path
@@ -174,7 +178,11 @@ def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str
 
 
 def biome_children(
-    root: Path, group: Group, gate: Gate, groups: list[Group]
+    root: Path,
+    group: Group,
+    gate: Gate,
+    groups: list[Group],
+    all_groups: list[Group] | None = None,
 ) -> tuple[Path, ...]:
     command = gate["command"]
     if (
@@ -190,11 +198,17 @@ def biome_children(
         )
     ):
         return ()
-    return tuple(
+    js_children = [
         root / child["path"]
         for child in child_groups(group, gate.get("role"), groups)
         if any(
             check.get("role") == gate.get("role") and check["command"] == command
             for check in child["checks"]
         )
-    )
+    ]
+    deno_children = [
+        root / child["path"]
+        for child in (groups if all_groups is None else all_groups)
+        if child["path"] != group["path"] and child.get("language") == "deno"
+    ]
+    return tuple(dict.fromkeys((*js_children, *deno_children)))

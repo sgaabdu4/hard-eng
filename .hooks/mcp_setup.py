@@ -362,6 +362,10 @@ def detected_servers(
         optional["Appwrite"] = appwrite_server(root)
     if "Sentry" in active:
         optional["Sentry"] = sentry_server(root)
+    if "Supabase" in active:
+        from supabase_setup import supabase_server
+
+        optional["Supabase"] = supabase_server(root)
     return {
         service.lower(): settings
         for service in active
@@ -596,7 +600,8 @@ def configure_mcp(root: Path, changes: dict[str, str]) -> list[str]:
     pending: set[str] = {
         service.lower()
         for service in services
-        if service in {"Appwrite", "Sentry"} and service.lower() not in detected
+        if service in {"Appwrite", "Sentry", "Supabase"}
+        and service.lower() not in detected
     }
     target = root / ".mcp.json"
     current: JsonObject = read_project_file(target, root) if target.exists() else {}

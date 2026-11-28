@@ -57,16 +57,16 @@ curl -fsSL https://raw.githubusercontent.com/sgaabdu4/hard-eng/main/setup.sh | s
 | Repository state | What setup does |
 | --- | --- |
 | Empty | Stops and asks for `--new STACK`. |
-| Python, JS/TS, or Dart/Flutter | Installs rules, skills, hooks, and checks. Preserves your own files and reports real conflicts. |
+| Python, JS/TS, Deno, or Dart/Flutter | Installs rules, skills, hooks, and checks. Preserves your own files and reports real conflicts. |
 | Other languages (Go, Rust, Java/Kotlin, Ruby, PHP, .NET, Swift outside a Flutter app, C/C++, shell) | Basic mode: rules, skills, hooks, CI, secret scans, Semgrep, and OSV (when a lockfile exists). Prints `Gap:` lines so the agent files missing checks with `gap-issue`. |
 | Hard Eng already installed | Prepares a one-commit update branch when a newer CI-verified release exists. |
 
 In every installed repository, setup also:
 
 - Adds shared rules to the top of `AGENTS.md` (read natively by Codex, Antigravity, and Claude Code v2.1.277+).
-- Connects Appwrite, Sentry, Dart, and Marionette when the project uses them. Every Flutter app gets Marionette, pinned to the `marionette_flutter` version in `pubspec.lock`.
+- Connects Appwrite, Supabase, Sentry, Dart, and Marionette when the project uses them. Every Flutter app gets Marionette, pinned to the `marionette_flutter` version in `pubspec.lock`.
 - Copies compatible custom MCP servers from `.mcp.json` and `.codex/config.toml` into `.agents/mcp_config.json` for Antigravity, while keeping existing non-retired entries in `.agents/mcp_config.json` untouched.
-- Installs the Appwrite skill when the project uses Appwrite, and the Flutter skill when it uses Dart. Installs the [Trello coordinator](.agents/skills/trello-coordinator/SKILL.md) skill only when `trello.json` sits at the repository root.
+- Installs the Appwrite skill when the project uses Appwrite, the Supabase skill when it uses Supabase, and the Flutter skill when it uses Dart. Installs the [Trello coordinator](.agents/skills/trello-coordinator/SKILL.md) skill only when `trello.json` sits at the repository root.
 - Never pushes to a remote.
 
 After setup:
@@ -265,6 +265,7 @@ Each repository configures its checks, reports, package graph, and time budgets 
 | --- | --- | --- | --- |
 | **Python** | Format, lint, complexity, strict types, annotations, tests + coverage, dead code, duplicates, dependencies, performance. | Ruff, Pyrefly, Pytest, Vulture, jscpd, Deptry. | Import Linter (when import roots exist). |
 | **JS / TS** | Format & lint, focused-test check, types, typing style, tests + coverage, dead code + `.fallowrc.json` boundaries, duplicates, performance. | Biome, TypeScript, project test runner, Fallow. Zod is the suggested validator. | React Doctor for React; existing `build`, UI, integration, generated, boundary, and `check:fallow` scripts. |
+| **Deno (e.g. Supabase Edge Functions)** | Locked install, format, lint, strict types (`HE-UNTRUSTED-JSON`), tests + coverage, duplicates, audit, freshness, Semgrep, performance. | Deno (`install`, `fmt`, `lint`, `check`, `test`, `audit`, `outdated`), jscpd, Semgrep. | Installed and provisioned only when `deno.json`/`deno.jsonc` is present; parent JS Biome and Fallow skip child Deno groups. |
 | **Dart / Flutter** | Format, analyzer, tests + coverage, dead code, duplicates, architecture boundaries, performance. | Dart format/analyzer/test, Dart Decimate. | A boundary rule needs real project prefixes; app builds and device proof stay project tasks. |
 | **Swift in Flutter (`ios/`, `macos/`)** | Format & lint, Xcode build + tests + coverage, duplicates, Semgrep, reviewed `performance_exception`. | `swift format`, `xcodebuild`, `xcresulttool`/`xccov`, jscpd, Semgrep. | CocoaPods (`pod install --deployment`). Applies only to Swift beyond the starter files `flutter create` writes; plain SwiftPM/Xcode stays in basic mode. |
 

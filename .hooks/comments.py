@@ -75,7 +75,7 @@ HASH = {".py", ".pyi", ".sh", ".bash", ".zsh"}
 DIRECTIVE = re.compile(
     r"^(#!|#\s*-\*-|//\s*ignore(_for_file)?:|///\s*<reference|//go:|//\s*\+build"
     r"|//\s*#(region|endregion))|(eslint|prettier|biome|jscpd|istanbul|c8|coverage)[-:]"
-    r"|@ts-|noqa|type:\s*ignore|pyright:|pylint:|mypy:|pragma|fmt:\s*(off|on|skip)"
+    r"|@ts-|deno-(?:lint|fmt)-ignore|noqa|type:\s*ignore|pyright:|pylint:|mypy:|pragma|fmt:\s*(off|on|skip)"
     r"|isort:|shellcheck|nolint|NOSONAR|nosemgrep|nosec"
 )
 # Delimiters, blank comment lines, JSDoc type tags and rustdoc section headings carry no narration.
@@ -256,10 +256,10 @@ PYTHON_OFF = re.compile(
     r"|^\s*from\s+pytest\s+import\s[^#]*?\b(skip|xfail|importorskip)\b"
 )
 SCRIPT_OFF = re.compile(
-    r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore"
+    r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore|deno-(?:lint|fmt)-ignore(?:-file)?"
     r"|(?:^\s*(?:\*(?=\s))?\s*|(?://|/\*+(?:\s+\*(?=\s))?)\s*)fallow-override-threshold-next-line\b[\s,]+max(?:Cyclomatic|Cognitive|Crap|UnitSize)\s*="
     r"|\b(it|test|describe|suite)(?:\.(?:concurrent|sequential|shuffle))*\.(skip|only|fixme|todo|fail|failing|fails|if|runIf)(If)?(?:[.(]|\b)"
-    r"|\b(xit|xtest|xdescribe|fit|fdescribe)\("
+    r"|\bDeno\.test\.(?:ignore|only)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\("
 )
 DART_OFF = re.compile(r"//\s*ignore(_for_file)?:|@Skip\(")
 SWIFT_OFF = re.compile(
@@ -276,7 +276,9 @@ RUST_CFG_ATTR = re.compile(
 )
 TEST_OFF = {
     ".dart": r"\b(skip|solo):(?=\s*(?!false\b)\S)",
-    **dict.fromkeys(JAVASCRIPT, r"\bskip:\s*(true\b|['\"`])|\bonly:\s*true\b"),
+    **dict.fromkeys(
+        JAVASCRIPT, r"\b(?:skip|ignore):\s*(true\b|['\"`])|\bonly:\s*true\b"
+    ),
 }
 SECURITY_OFF = re.compile(
     r"\bno(semgrep|sem)\b|gitleaks:allow|jscpd:ignore|fallow-ignore"
@@ -395,8 +397,7 @@ def pattern_switch_offs(
     root: Path, name: str, lines: list[tuple[int, str]], verb: str
 ) -> list[str]:
     """Suppressions, skips and focus marks in the lines of one source file."""
-    pattern = switch_off_pattern(name)
-    if pattern is None:
+    if (pattern := switch_off_pattern(name)) is None:
         return []
     in_test = is_test_path(PurePosixPath(name))
     tested = in_test and TEST_OFF.get(Path(name).suffix)
@@ -463,8 +464,7 @@ def diff_base(root: Path, base: str) -> tuple[str, bool]:
         capture_output=True,
         check=False,
     )
-    unborn = base == "HEAD" and head.returncode == 1
-    if unborn or ALL_ZERO_OBJECT_ID.fullmatch(base):
+    if (base == "HEAD" and head.returncode == 1) or ALL_ZERO_OBJECT_ID.fullmatch(base):
         return initial_point(root)
     return base, False
 
@@ -590,7 +590,7 @@ def assertion_lines(name: str, lines: list[tuple[int, str]]) -> list[tuple[int, 
 WORD = re.compile(r"[A-Za-z_]\w*")
 LITERAL = re.compile(r"\"(\\.|[^\"\\\n])*\"|'(\\.|[^'\\\n])*'|`(\\.|[^`\\\n])*`")
 TEST_START = re.compile(
-    r"^\s*((async\s+)?def\s|class\s|(it|test|testWidgets|describe|group)(\.\w+)?\()"
+    r"^\s*((async\s+)?def\s|class\s|(Deno\.test|it|test|testWidgets|describe|group)(\.\w+)?\()"
 )
 PYTHON_FUNCTION = re.compile(r"^\s*(?:async\s+)?def\s")
 PYTHON_BLOCK = re.compile(r"^\s*(?:(?:async\s+)?def|class)\s")

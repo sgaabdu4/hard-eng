@@ -42,13 +42,19 @@ PROTECTED_NAMES = {
     "schema.prisma",
     "appwrite.json",
     "appwrite.config.json",
+    "deno.json",
+    "deno.jsonc",
+    "deno.lock",
 }
 PROTECTED_DIRECTORIES = {".github", ".hooks", ".agents", ".claude", "migrations"}
 
 
 def _is_protected(path: PurePosixPath) -> bool:
+    from supabase_setup import is_supabase_config
+
     return (
         path.name in PROTECTED_NAMES
+        or is_supabase_config(path)
         or (path.name.startswith("requirements") and path.suffix == ".txt")
         or path.name.startswith("bun.lock")
         or path.suffix == ".sql"

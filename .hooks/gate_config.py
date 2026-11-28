@@ -102,25 +102,32 @@ LANGUAGES = {
     "pyproject.toml": "python",
     "package.json": "javascript",
     "pubspec.yaml": "dart",
+    "deno.json": "deno",
+    "deno.jsonc": "deno",
 }
 LOCKFILES = {
     "python": ("uv.lock", "poetry.lock"),
     "javascript": ("bun.lock",),
     "dart": ("pubspec.lock",),
+    "deno": ("deno.lock",),
 }
 
 
 def package_manifests(root: Path, files: list[Path]) -> set[tuple[str, str]]:
+    from deno_setup import filter_deno_manifests
+
     candidates = [path for path in files if path.name in LANGUAGES]
     generated = generated_sources(
         root, [str(path.relative_to(root)) for path in candidates]
     )
-    manifests = [
-        path
-        for path in candidates
-        if ".agents" not in path.relative_to(root).parts
-        and str(path.relative_to(root)) not in generated
-    ]
+    manifests = filter_deno_manifests(
+        [
+            path
+            for path in candidates
+            if ".agents" not in path.relative_to(root).parts
+            and str(path.relative_to(root)) not in generated
+        ]
+    )
     return {
         (str(path.parent.relative_to(root)), LANGUAGES[path.name])
         for path in manifests
@@ -314,6 +321,9 @@ def validate_gate(gate: Gate, directory: Path, report_paths: set[Path]) -> None:
     from rust_settings import validate_rust_command
 
     validate_rust_command(parts)
+    from deno_setup import validate_deno_command
+
+    validate_deno_command(command, gate.get("role"))
     validate_named_output(gate, command, directory, report)
 
 
@@ -655,6 +665,7 @@ def validate_group(root: Path, group: Group, report_paths: set[Path]) -> int:
         },
         "dart": {"format", "types", "tests", "dead-code-duplicates", "boundaries"},
         "swift": {"format-lint", "tests", "duplicates"},
+        "deno": {"format", "lint", "types", "tests", "duplicates"},
     }.get(group.get("language", ""), set())
     roles = {gate.get("role", "") for gate in group["checks"] if isinstance(gate, dict)}
     if group.get("language") == "dart" and any(
