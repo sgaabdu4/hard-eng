@@ -145,11 +145,14 @@ def branch_rule_note(
 
 def _ruleset_command(owner: str, name: str, base: str, checks: list[str]) -> str:
     """The `gh api` command that adds a branch ruleset requiring the given checks."""
+    skipped: list[str] = []
     ruleset = {
         "name": f"Require checks on {base}",
         "target": "branch",
         "enforcement": "active",
-        "conditions": {"ref_name": {"include": [f"refs/heads/{base}"], "exclude": []}},
+        "conditions": {
+            "ref_name": {"include": [f"refs/heads/{base}"], "exclude": skipped}
+        },
         "rules": [
             {
                 "type": "required_status_checks",

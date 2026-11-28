@@ -12,11 +12,12 @@ Sources: the maintainer's brief of 2026-11-28 with five faults, read in full. Ea
 Reviewer: N/A — five small faults, each with a stated fix and a stated near miss.
 Deliverables: None
 
-- A contrast ratio under the floor gives a finding: In scope — Text under 4.5, or under 3 for large text, gives one `contrast` finding, also when axe cannot decide; a text that axe also flags gives one finding
-- Text in a filled box is measured: In scope — A filled box that is not a short label counts as a line; a status pill still does not
-- A pale tonal button is filled: In scope — A pale tonal button beside a filled one competes; an outline, plain, grey and barely tinted button does not
-- A review with open findings stops ship: In scope — Ship refuses until each finding is fixed or declined in the plan
-- A base branch without required checks stops ship: In scope — Ship refuses and prints the command
+- A contrast ratio under the floor gives a finding: In scope — Text under the contrast floor gives one finding, also when axe cannot decide
+- Text in a filled box is measured: In scope — Text in a filled box that is not a short label counts as a line; a pill does not
+- A pale tonal button is filled: In scope — A pale tonal button beside a filled one competes; a plain one does not
+- A review with open findings stops ship: In scope — Ship refuses a review with findings that nothing answers
+- A declined finding answers only that finding: In scope — A declined finding answers only that finding
+- A base branch without required checks stops ship: In scope — Ship refuses when the base branch does not require a shipping check, and prints the command
 
 ## Repository context
 
