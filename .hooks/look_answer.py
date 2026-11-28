@@ -310,7 +310,7 @@ def judge(
     names: list[str],
     read: dict[str, bool],
     *,
-    require_design: bool = False,
+    design: str = "",
     unmeasured: bool = False,
     rechecks: list[str] | None = None,
     keys: Keys | None = None,
@@ -342,7 +342,7 @@ def judge(
             [],
             {},
         )
-    if require_design and split_rule_line(found["Design system"])[1] == "N/A":
+    if design and split_rule_line(found["Design system"])[1] == "N/A":
         return (
             "not done: Design system cannot be N/A when DESIGN.md is present",
             [],
