@@ -1,6 +1,6 @@
 # A capture stays current across commits that do not change the screen
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -66,34 +66,34 @@ Uncertainty: None. The update evidence above answers how often updates write fil
 
 ## Acceptance + steps
 
-- [ ] A capture of an earlier clean commit counts when only plan files, plan captures and test-named files changed since → `tests/test_capture_freshness.py::test_a_capture_carries_across_a_commit_that_changes_only_plan_and_test_files` passes.
-- [ ] A capture counts after a Hard Eng update that changes no taking file, with `hard-eng.gates.json`, `.gitignore` and `biome.json` also changed → `tests/test_capture_freshness.py::test_a_capture_carries_across_a_hard_eng_update_that_changes_no_taking_file` passes.
-- [ ] A capture counts after a change to a test-named file beside a component under `ui_paths` (`src/components/Button.test.tsx`) → `tests/test_capture_freshness.py::test_a_capture_carries_across_a_test_file_beside_a_component` passes.
-- [ ] After a rebase onto a base that moved only by neutral files, the After and the unchanged-pair Before both count → `tests/test_capture_freshness.py::test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures` passes.
-- [ ] A changed file under `ui_paths`, including a rename out of it, refuses → `tests/test_capture_freshness.py::test_a_ui_file_change_refuses_the_carried_capture` refuses with "not taken at the head" and names the file.
-- [ ] A changed DESIGN.md or UI-LIBRARY.md refuses → `tests/test_capture_freshness.py::test_a_design_file_change_refuses_the_carried_capture` refuses for each file.
-- [ ] A changed build input or app source file outside `ui_paths` refuses (`package.json`, `tsconfig.json`, `bun.lock`, `vite.config.ts`, `src/api.ts`, `README.md`) → `tests/test_capture_freshness.py::test_a_build_input_change_refuses_the_carried_capture` refuses for each path.
-- [ ] A capture from a dirty tree never carries → `tests/test_capture_freshness.py::test_a_dirty_capture_never_carries` refuses.
-- [ ] A changed `browser.py`, `ui_measure.py` or `tool_setup.py` refuses → `tests/test_capture_freshness.py::test_a_taking_hook_change_refuses_the_carried_capture` refuses for each file.
-- [ ] A change to the browser tool pin refuses: `PACKAGES["agent-browser"]` or `RELEASE_AGE_SECONDS` in `tool_setup.py` → `tests/test_capture_freshness.py::test_a_browser_tool_pin_change_refuses_the_carried_capture` refuses for each value.
-- [ ] `TAKING_FILES` is exactly the set of hook files whose functions run in a real `browser capture` → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` passes, and fails when a hook function from an unlisted file is called during the capture. The same test reads `tool_setup.py` by its source, so a call that only an install makes cannot differ between a cold and a warm tool folder.
-- [ ] A fixture without a test name in a test folder refuses → `tests/test_capture_freshness.py::test_a_fixture_in_a_test_folder_refuses_the_carried_capture` refuses.
-- [ ] A plan or Hard Eng path that matches `ui_paths` refuses → `tests/test_capture_freshness.py::test_a_neutral_path_under_ui_paths_refuses_the_carried_capture` refuses.
-- [ ] A commit that git does not know, or a record commit that is not a full commit id, refuses with no `git diff` → `tests/test_capture_freshness.py::test_an_unknown_capture_commit_refuses` and `tests/test_capture_freshness.py::test_a_capture_commit_that_is_not_a_full_id_makes_no_git_diff` refuse; `tests/test_ui_capture_match.py::test_a_capture_of_an_older_commit_alone_is_still_refused` still refuses, unchanged.
-- [ ] A carried set with a finding still refuses beside a clean head set with the same image → `tests/test_capture_freshness.py::test_a_carried_set_with_a_finding_refuses_beside_a_clean_head_set` refuses with the finding.
-- [ ] `look` accepts a carried capture and its clean record carries with no reviewer run → `tests/test_capture_freshness.py::test_look_keeps_a_carried_capture_and_starts_no_reviewer` passes; `tests/test_look_stale.py::test_a_stale_copy_is_refused_and_the_newer_capture_is_named` still refuses, because its new head commits a file at the root.
-- [ ] `ship ready` and the local Complete check pass with a carried capture and refuse after a UI commit → `tests/test_capture_freshness.py::test_ship_and_the_local_check_give_the_same_answer_for_a_carried_capture` passes for both readers.
-- [ ] The pre-push check inside the snapshot carries a capture of an earlier commit, as `check` does → `tests/test_capture_freshness.py::test_the_pre_push_snapshot_carries_a_capture_of_an_earlier_commit` passes, beside `tests/test_local_ui_proof.py::test_local_complete_check_reads_owner_evidence_inside_pre_push_snapshot`.
-- [ ] A record at the head makes no git call → `tests/test_capture_freshness.py::test_a_capture_of_the_head_makes_no_git_call` passes. The check with no visible change keeps its fast path, which `tests/test_local_ui_proof.py::test_local_complete_check_fast_path_and_quick_import_isolation` already proves.
-- [ ] The rule text says the same as the code → `.agents/skills/he-ship/references/checks.md` (the After bullet and the `look` bullet) and the refusal message names the earlier-commit rule → `tests/test_capture_freshness.py::test_the_rule_text_and_the_refusal_message_name_the_earlier_commit_rule` passes, and `tests/test_skill_links.py` passes.
-- [ ] Real journey: a real `browser capture` of a served page, then a test-only commit, then the local check passes; then a UI file commit, and the local check refuses → `tests/test_capture_freshness.py::test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit` passes.
+- [x] A capture of an earlier clean commit counts when only plan files, plan captures and test-named files changed since → `tests/test_capture_freshness.py::test_a_capture_carries_across_a_commit_that_changes_only_plan_and_test_files` passes.
+- [x] A capture counts after a Hard Eng update that changes no taking file, with `hard-eng.gates.json`, `.gitignore` and `biome.json` also changed → `tests/test_capture_freshness.py::test_a_capture_carries_across_a_hard_eng_update_that_changes_no_taking_file` passes.
+- [x] A capture counts after a change to a test-named file beside a component under `ui_paths` (`src/components/Button.test.tsx`) → `tests/test_capture_freshness.py::test_a_capture_carries_across_a_test_file_beside_a_component` passes.
+- [x] After a rebase onto a base that moved only by neutral files, the After and the unchanged-pair Before both count → `tests/test_capture_freshness.py::test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures` passes.
+- [x] A changed file under `ui_paths`, including a rename out of it, refuses → `tests/test_capture_freshness.py::test_a_ui_file_change_refuses_the_carried_capture` refuses with "not taken at the head" and names the file.
+- [x] A changed DESIGN.md or UI-LIBRARY.md refuses → `tests/test_capture_freshness.py::test_a_design_file_change_refuses_the_carried_capture` refuses for each file.
+- [x] A changed build input or app source file outside `ui_paths` refuses (`package.json`, `tsconfig.json`, `bun.lock`, `vite.config.ts`, `src/api.ts`, `README.md`) → `tests/test_capture_freshness.py::test_a_build_input_change_refuses_the_carried_capture` refuses for each path.
+- [x] A capture from a dirty tree never carries → `tests/test_capture_freshness.py::test_a_dirty_capture_never_carries` refuses.
+- [x] A changed `browser.py`, `ui_measure.py` or `tool_setup.py` refuses → `tests/test_capture_freshness.py::test_a_taking_hook_change_refuses_the_carried_capture` refuses for each file.
+- [x] A change to the browser tool pin refuses: `PACKAGES["agent-browser"]` or `RELEASE_AGE_SECONDS` in `tool_setup.py` → `tests/test_capture_freshness.py::test_a_browser_tool_pin_change_refuses_the_carried_capture` refuses for each value.
+- [x] `TAKING_FILES` is exactly the set of hook files whose functions run in a real `browser capture` → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` passes, and fails when a hook function from an unlisted file is called during the capture. The same test reads `tool_setup.py` by its source, so a call that only an install makes cannot differ between a cold and a warm tool folder.
+- [x] A fixture without a test name in a test folder refuses → `tests/test_capture_freshness.py::test_a_fixture_in_a_test_folder_refuses_the_carried_capture` refuses.
+- [x] A plan or Hard Eng path that matches `ui_paths` refuses → `tests/test_capture_freshness.py::test_a_neutral_path_under_ui_paths_refuses_the_carried_capture` refuses.
+- [x] A commit that git does not know, or a record commit that is not a full commit id, refuses with no `git diff` → `tests/test_capture_freshness.py::test_an_unknown_capture_commit_refuses` and `tests/test_capture_freshness.py::test_a_capture_commit_that_is_not_a_full_id_makes_no_git_diff` refuse; `tests/test_ui_capture_match.py::test_a_capture_of_an_older_commit_alone_is_still_refused` still refuses, unchanged.
+- [x] A carried set with a finding still refuses beside a clean head set with the same image → `tests/test_capture_freshness.py::test_a_carried_set_with_a_finding_refuses_beside_a_clean_head_set` refuses with the finding.
+- [x] `look` accepts a carried capture and its clean record carries with no reviewer run → `tests/test_capture_freshness.py::test_look_keeps_a_carried_capture_and_starts_no_reviewer` passes; `tests/test_look_stale.py::test_a_stale_copy_is_refused_and_the_newer_capture_is_named` still refuses, because its new head commits a file at the root.
+- [x] `ship ready` and the local Complete check pass with a carried capture and refuse after a UI commit → `tests/test_capture_freshness.py::test_ship_and_the_local_check_give_the_same_answer_for_a_carried_capture` passes for both readers.
+- [x] The pre-push check inside the snapshot carries a capture of an earlier commit, as `check` does → `tests/test_capture_freshness.py::test_the_pre_push_snapshot_carries_a_capture_of_an_earlier_commit` passes, beside `tests/test_local_ui_proof.py::test_local_complete_check_reads_owner_evidence_inside_pre_push_snapshot`.
+- [x] A record at the head makes no git call → `tests/test_capture_freshness.py::test_a_capture_of_the_head_makes_no_git_call` passes. The check with no visible change keeps its fast path, which `tests/test_local_ui_proof.py::test_local_complete_check_fast_path_and_quick_import_isolation` already proves.
+- [x] The rule text says the same as the code → `.agents/skills/he-ship/references/checks.md` (the After bullet and the `look` bullet) and the refusal message names the earlier-commit rule → `tests/test_capture_freshness.py::test_the_rule_text_and_the_refusal_message_name_the_earlier_commit_rule` passes, and `tests/test_skill_links.py` passes.
+- [x] Real journey: a real `browser capture` of a served page, then a test-only commit, then the local check passes; then a UI file commit, and the local check refuses → `tests/test_capture_freshness.py::test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit` passes.
 Steps (one commit each): (1) the failing tests, with the trace test for `TAKING_FILES`; (2) `plans.is_test_name` split out of `_is_test`; (3) `TAKING_FILES`, `screen_neutral` and `capture_current` in `ui_proof.py`; (4) the five readers call the owner; (5) the rule text and the messages.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: `python3 .hooks/hard-eng.py check --plan-stage Draft --base origin/develop` on develop 9d3d31c3 with this plan committed exited 0. The change is Markdown only, so no package ran and the secret scan alone ran (both its scans passed).
-Execution: one implementation builder for steps 1 to 5 in one task branch. Then a fresh review subagent and `challenge` on the candidate commit, before the Complete gate. The first slice is step 1 with step 3: the owner and the refuse tests. This tests the main uncertainty, the neutral class, before any reader changes.
+Execution: one builder, steps 1 to 5 in one task branch, one commit each, with a plan commit before and two repair commits after. Then a fresh review subagent and `challenge` on the candidate commit, before the Complete gate. The first slice is step 1 with step 3: the owner and the refuse tests. This tests the main uncertainty, the neutral class, before any reader changes.
 
 ## Risks + recovery
 
@@ -111,8 +111,8 @@ N/A — nonvisual: the change alters when an existing capture record counts, not
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — focused tests per fix, then the Complete gate once against origin/develop.
-E2E: Required — `tests/test_capture_freshness.py::test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit`: a real browser capture in a real git repository, carried across a test commit and refused after a UI commit.
+Result: Passed
+Evidence: Before the owner existed, the new refuse and carry tests failed (28 of 35 unit tests; the trace test failed on a missing `TAKING_FILES`). After it, `tests/test_capture_freshness.py` passes with 37 tests, including the real browser capture journey and the trace of a real capture. The trace test also failed when `tool_setup.py` was left out of the list. The existing `tests/test_ui_capture_match.py`, `tests/test_local_ui_proof.py`, `tests/test_look_stale.py`, `tests/test_look_carry.py`, `tests/test_ui_quality.py` and `tests/test_skill_links.py` pass. The Ready check on this branch ran the full suite (8454 passed) and every gate except one duplicate-code finding, which is fixed. Static gates pass: format, lint, complexity, annotations, types, dead-code; `hot-paths` reports 0 findings. The Complete gate ran once on the final head against `origin/develop`; its result is in the PR text.
+E2E: Passed — `tests/test_capture_freshness.py::test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit`: a real browser capture in a real git repository counted after a test commit and was refused after a UI commit, by `ship`'s reader and by the local check.
 Real service: N/A — the change calls no outside service. The GitHub attachment download in `ship` does not change.
-Retro: Pending
+Retro: (1) the first plan counted a capture at the base as stale in two existing tests only because their fixtures changed no file in git; the fixtures now hold a real UI change, so the refuse check proves the new rule → `tests/test_ui_quality.py::test_unchanged_pair_needs_equal_captures` and `tests/test_ui_capture_match.py::test_unchanged_pair_uses_pr_base_sha_after_merge`.
