@@ -641,6 +641,15 @@ def kept_verdict(
     return record if same and len(entries) == len(digests) else None
 
 
+def full_read_wanted(kept: dict[str, object], everything: bool) -> bool:
+    """`--all` may read again a clean verdict of this head that reuses an earlier read, so ship can get its one full read; a findings verdict and a full read stay final."""
+    return (
+        everything
+        and kept.get("outcome") == "clean"
+        and any("carried_from" in item for item in listed_images(kept))
+    )
+
+
 def image_files(names: list[str]) -> list[Path]:
     images = [Path(name) for name in names]
     if missing := [str(image) for image in images if not image.is_file()]:
@@ -686,7 +695,8 @@ def look_command(root: Path, argv: list[str]) -> int:
         raise ValueError(f"look: {stale}")
     lacking = lacks_record(root, digests)
     keys = image_keys(root, scope, design, design_digest, digests, lacking)
-    if kept := kept_verdict(root, head, digests, keys):
+    kept = kept_verdict(root, head, digests, keys)
+    if kept and not full_read_wanted(kept, args.all):
         record_path(root, head, digests).touch()
         print(
             f"Hard Eng: look: this head already has a {kept['outcome']} verdict for "

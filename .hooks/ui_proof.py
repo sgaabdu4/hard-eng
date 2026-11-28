@@ -49,6 +49,11 @@ UNCHANGED_LINE = re.compile(
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
 NATIVE = (".dart", ".swift", ".arb")
+MERGE_ROUTE = (
+    "A PR that was merged outside ship has one more route: in a clean checkout of the base branch at its merge commit ({commit}), "
+    "or at a later commit that changed only test files, plans and Hard Eng files, run `browser capture`, then "
+    "`look <After images>`; put those After images and the `Look review:` block in the PR body, then run delivered again"
+)
 
 
 @dataclass(frozen=True)
@@ -639,9 +644,10 @@ def look_problem(
     after: list[bytes],
     plan_rel: str = "",
     plan_digest: str = "",
+    full_read: bool = False,
 ) -> str | None:
-    """A clean look record for this head that covers each After image, and a PR block that matches it."""
-    from look_records import records_for
+    """A clean look record for this head that covers each After image, and a PR block that matches it; with `full_read`, also one look run on this branch that read all of them with no reuse."""
+    from look_records import full_read_problem, records_for
 
     records = records_for(root, head)
     if not records:
@@ -650,7 +656,12 @@ def look_problem(
         look_record_problem(r, head, body, after, root, plan_rel, plan_digest)
         for r in records
     ]
-    return None if None in problems else problems[0]
+    if None not in problems:
+        return problems[0]
+    if not full_read:
+        return None
+    backing = records[problems.index(None)]
+    return full_read_problem(root, head, backing, [sha256(data) for data in after])
 
 
 def is_native(visible: list[str]) -> bool:
@@ -672,12 +683,13 @@ def evidence_problem(
     routes: Sequence[str] = (),
     plan_rel: str = "",
     plan_digest: str = "",
+    full_read: bool = False,
 ) -> str | None:
     if not is_native(visible) and (
         problem := measured_problem(root, head, after, routes)
     ):
         return problem
-    return look_problem(root, head, body, after, plan_rel, plan_digest)
+    return look_problem(root, head, body, after, plan_rel, plan_digest, full_read)
 
 
 def ship_problem(
@@ -693,8 +705,9 @@ def ship_problem(
     base_sha: str | None = None,
     plan_rel: str = "",
     plan_digest: str = "",
+    full_read: bool = False,
 ) -> str | None:
-    """What the PR lacks of screen evidence for its visible changes; None when the checks pass."""
+    """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `full_read` also needs one look run on this branch that read every After image with no reuse."""
     from gate_config import generated_sources
     from ship_evidence import UI_APPEARANCE_UNCHANGED
 
@@ -742,6 +755,7 @@ def ship_problem(
         surface_routes(plan_text),
         plan_rel,
         verified_digest,
+        full_read,
     )
 
 
@@ -854,8 +868,9 @@ def ui_evidence(
     patterns: list[str],
     plan: Path | None,
     check_attachment: Callable[[Path, str], str],
+    merged: str | None = None,
 ) -> None:
-    """Raise ValueError when a PR that changes a UI file lacks its screen evidence."""
+    """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
     from ship_evidence import attachment_urls
 
     urls = attachment_urls(pull.body, file_names(files, patterns), patterns)
@@ -864,20 +879,37 @@ def ui_evidence(
     after = [url for url in final if kinds[url].startswith("image/")]
     videos = sum(kinds[url].startswith("video/") for url in final)
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
-    plan_rel, plan_digest = _committed_plan_digest(root, pull.head_sha, plan)
-    problem = ship_problem(
-        root,
-        pull.head_sha,
-        pull.body,
-        cast(list[dict[str, object]], files),
-        patterns,
-        plan_text,
-        after,
-        pull.base_ref,
-        videos,
-        base_sha=getattr(pull, "base_sha", None),
-        plan_rel=plan_rel,
-        plan_digest=plan_digest,
-    )
+
+    def judged_at(commit: str) -> str | None:
+        plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
+        try:
+            return ship_problem(
+                root,
+                commit,
+                pull.body,
+                cast(list[dict[str, object]], files),
+                patterns,
+                plan_text,
+                after,
+                pull.base_ref,
+                videos,
+                base_sha=getattr(pull, "base_sha", None),
+                plan_rel=plan_rel,
+                plan_digest=plan_digest,
+                full_read=merged is None,
+            )
+        except ValueError as error:
+            if merged is None:
+                raise
+            return str(error)
+
+    problem = judged_at(pull.head_sha)
+    if problem and merged and merged != pull.head_sha:
+        at_merge = judged_at(merged)
+        if at_merge is None:
+            return
+        problem = f"{problem}. {MERGE_ROUTE.format(commit=merged[:12])}" + (
+            f" At the merge commit: {at_merge}" if at_merge != problem else ""
+        )
     if problem:
         raise ValueError(f"UI evidence: {problem}")
