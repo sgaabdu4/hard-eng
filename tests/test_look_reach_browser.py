@@ -126,6 +126,15 @@ WIDE_BAR = (
     f"<button style='{BUTTON}'>Card footer</button></footer>"
     "<div style='height:200px'></div></main></body>"
 )
+SIDEBAR = (
+    "<!doctype html><html lang=en><title>Sidebar</title>"
+    f"{STYLE}<style>body{{display:flex}}</style><body>"
+    "<nav style='width:200px'><a href='#'>Listings</a> <a href='#'>Landlords</a></nav>"
+    "<main style='width:1000px'><div style='display:flex;justify-content:flex-end'>"
+    "<select style='min-height:44px'><option>Any House Flat</option></select></div>"
+    "<div class=bar style='width:340px'><span>412 3rd Ave</span>"
+    f"<button style='{BUTTON}'>Call tenant</button></div></main></body>"
+)
 CARD_BUTTONS = ["Custom", "Last Month", "This Month", "This Week"]
 
 
@@ -165,3 +174,13 @@ def test_a_header_at_the_page_top_is_a_page_bar_and_a_card_header_or_footer_is_n
     facts, marked, _ = reach_of(tmp_path, site, browser, "wide", WIDE_BAR)
     assert marked == ["Ask", "Logout", "Notifications"], marked
     assert facts == sorted([*CARD_BUTTONS, "Card footer", "Go on"]), facts
+
+
+def test_a_control_is_never_paired_with_text_from_another_page_region(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = json.loads(measured_page(tmp_path, site, browser, "sidebar", SIDEBAR))
+    pairs = {
+        item["at"]: item["to"] for item in record["measured"]["reach"] if "gap" in item
+    }
+    assert pairs == {"Landlords": "Listings", "Call tenant": "412 3rd Ave"}, pairs

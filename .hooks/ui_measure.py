@@ -642,6 +642,8 @@ for (const host of texts) {
 const reach = [];
 const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
+const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
+const regionOf = (el) => (el ? el.closest(REGIONS) : null);
 const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
 const pageBar = (bar) => {
   if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
@@ -667,8 +669,9 @@ for (const el of controls) {
   let depth = 0;
   for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
   let best = null;
+  const region = regionOf(el.parentElement);
   for (const run of lines) {
-    if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
+    if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING) || regionOf(run.host) !== region) continue;
     const near = run.rects.filter((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1 && r.right <= b.left + 1);
     if (!near.length) continue;
     let common = run.host;
