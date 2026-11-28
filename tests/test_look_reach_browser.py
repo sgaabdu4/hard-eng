@@ -200,6 +200,8 @@ NAMED_SELECTS = (
     "<select aria-label='Sort order' style='min-height:44px'><option>Newest</option><option>Oldest</option></select>"
     "<span id=beds>Bedrooms</span>"
     "<select aria-labelledby=beds style='min-height:44px'><option>One</option><option>Two</option></select>"
+    "<label><span aria-hidden=true>home</span> Colour "
+    "<select style='min-height:44px'><option>Red</option><option>Blue</option></select></label>"
     "</main></body>"
 )
 
@@ -212,7 +214,7 @@ def test_a_native_select_is_named_by_its_label_and_not_by_its_options(
     )
     measured = record["measured"]
     names = sorted(item["at"] for item in measured["sizes"]["controls"])
-    assert names == ["Bedrooms", "Property type", "Sort order"], names
+    assert names == ["Bedrooms", "Colour", "Property type", "Sort order"], names
     reached = sorted(item["at"] for item in measured["reach"])
-    assert reached == ["Bedrooms", "Property type", "Sort order"], reached
+    assert reached == ["Bedrooms", "Colour", "Property type", "Sort order"], reached
     assert {fact.key for fact in reach_facts(measured)} >= {"Property type"}
