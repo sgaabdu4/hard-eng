@@ -38,7 +38,7 @@ Authority: The coordinator merges through ship; this builder does not ship or me
 
 ## Acceptance + steps
 
-- [x] A sage `#e6efe9` button beside a filled `#2d6a4f` button gives `competing-buttons` at 390, 768 and 1280 px when it sits one wrapper deeper, two wrappers deeper, in a wrapper that paints a white pill, and when both buttons are wrapped → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
+- [x] A sage `#e6efe9` button beside a filled `#2d6a4f` button gives `competing-buttons` at 390, 768 and 1280 px when it sits one wrapper deeper, two wrappers deeper, in a white pill wrapper on a grey toolbar (the step is taken against the pill, 1.174, not the toolbar, 1.067), and when both buttons are wrapped → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
 - [x] The same sage button directly beside a filled button competes → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not`
 - [x] An outline, a plain, a light grey `#f3f4f6`, a faded, a disabled (also through a disabled fieldset) and a faint alpha button one wrapper deeper stay clean, and so do two buttons in different cards or different rows → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
 - [x] A select with a `<label for>` "Property type" and options "Any", "House", "Flat" has the size and reach fact name "Property type", and so do selects named by `aria-label`, `aria-labelledby` and a wrapping label with an `aria-hidden` icon → `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
