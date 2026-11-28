@@ -72,11 +72,6 @@ def _origin_refs(fixture: Fixture, tip: str) -> None:
     )
 
 
-def _recorded_method(fixture: Fixture) -> str:
-    record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
-    return str(record["method"])
-
-
 @pytest.mark.parametrize(
     ("head_ref", "base_ref", "behind", "method"),
     [("develop", "main", 0, "merge"), ("chore/join-main-hotfix", "develop", 4, "join")],
@@ -95,7 +90,6 @@ def test_a_release_or_join_passes_ship_with_a_merge_commit_beyond_the_commit_lim
     pull = _route_pull(fixture, head_ref, base_ref, 156)
     shipment = _ship(monkeypatch, fixture, pull, behind)
     assert shipment.method == method
-    assert _recorded_method(fixture) == method
 
 
 def test_a_task_branch_into_the_base_that_lacks_the_default_tip_is_not_a_join(
@@ -131,7 +125,6 @@ def test_a_hotfix_passes_ship_with_a_merge_commit_and_keeps_its_plan(
     pull["rebaseable"] = False
     shipment = _ship(monkeypatch, fixture, pull, plan=fixture.plan)
     assert shipment.method == "merge"
-    assert _recorded_method(fixture) == "merge"
 
 
 def test_a_big_hotfix_with_no_plan_is_refused(

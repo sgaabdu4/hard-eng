@@ -480,7 +480,9 @@ def unanswered_findings(root: Path, record: dict[str, str], revision: str) -> li
         item
         for item in found
         if not any(
-            re.search(re.escape(item) + r"(?!\d)", line.split(" :: ")[0])
+            re.search(
+                r"(?<![\w./-])" + re.escape(item) + r"(?!\d)", line.split(" :: ")[0]
+            )
             for line in declined
         )
     ]

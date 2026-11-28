@@ -1,5 +1,7 @@
 """Ship refuses a review whose findings nothing answers."""
 
+import json
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -7,8 +9,6 @@ import challenge
 import pytest
 import ship_actions
 from conftest import commit, fake_cli, git
-from ship_record import record_ship
-from shipping import Shipment
 from test_challenge import big, record_of, shipment
 
 TWO_FINDINGS = (
@@ -144,30 +144,6 @@ def test_a_finding_written_as_a_markdown_link_still_counts(
         challenge.shipping_note(branch, head)
 
 
-def test_a_refused_review_leaves_no_ship_record(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    big(branch)
-    review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
-    head = git(branch, "rev-parse", "HEAD")
-
-    def verified(*arguments: object) -> Shipment:
-        record_ship(branch, 1, head, "rebase")
-        return shipment(branch)
-
-    monkeypatch.setattr(ship_actions, "verify", Mock(side_effect=verified))
-    with pytest.raises(ValueError, match="Review declined:"):
-        ship_actions.run(
-            branch,
-            "PLAN.md",
-            "https://github.com/fixture/project/pull/1",
-            "ready",
-            None,
-            "rebase",
-        )
-    assert not (branch / ".git/hard-eng/ship/1.json").exists()
-
-
 def test_a_reason_that_names_another_finding_does_not_answer_it(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -193,27 +169,55 @@ def test_a_finding_on_a_file_without_an_extension_counts(
         challenge.shipping_note(branch, head)
 
 
-def test_an_interrupted_review_check_leaves_no_ship_record(
-    branch: Path, monkeypatch: pytest.MonkeyPatch
+def run_ready(branch: Path) -> None:
+    ship_actions.run(
+        branch,
+        "PLAN.md",
+        "https://github.com/fixture/project/pull/1",
+        "ready",
+        None,
+        "rebase",
+    )
+
+
+def test_ship_ready_writes_its_record_only_after_the_review_check_passes(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     big(branch)
-    head = git(branch, "rev-parse", "HEAD")
-
-    def verified(*arguments: object) -> Shipment:
-        record_ship(branch, 1, head, "rebase")
-        return shipment(branch)
-
-    monkeypatch.setattr(ship_actions, "verify", Mock(side_effect=verified))
+    review_with(branch, tmp_path, monkeypatch, "VERDICT: clean")
     monkeypatch.setattr(
-        ship_actions, "shipping_note", Mock(side_effect=KeyboardInterrupt)
+        ship_actions,
+        "verify",
+        Mock(return_value=replace(shipment(branch), method="rebase")),
     )
-    with pytest.raises(KeyboardInterrupt):
-        ship_actions.run(
-            branch,
-            "PLAN.md",
-            "https://github.com/fixture/project/pull/1",
-            "ready",
-            None,
-            "rebase",
-        )
+    record = branch / ".git/hard-eng/ship/1.json"
+    run_ready(branch)
+    assert json.loads(record.read_text())["head"] == git(branch, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("failure", [ValueError("no review"), KeyboardInterrupt()])
+def test_a_refused_or_interrupted_review_check_leaves_no_ship_record(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    big(branch)
+    monkeypatch.setattr(
+        ship_actions,
+        "verify",
+        Mock(return_value=replace(shipment(branch), method="rebase")),
+    )
+    monkeypatch.setattr(ship_actions, "shipping_note", Mock(side_effect=failure))
+    with pytest.raises(type(failure)):
+        run_ready(branch)
     assert not (branch / ".git/hard-eng/ship/1.json").exists()
+
+
+def test_a_decline_for_a_longer_path_does_not_answer_the_shorter_one(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "service/src/a.py:3 other :: fine")
+    head = review_with(
+        branch, tmp_path, monkeypatch, "src/a.py:3 breaks\nVERDICT: findings"
+    )
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3\. Reviewer output"):
+        challenge.shipping_note(branch, head)
