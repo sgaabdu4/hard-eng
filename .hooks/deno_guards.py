@@ -315,8 +315,9 @@ def _exclude_hits(
     dropped: set[str] = set()
     for raw in custom:
         if raw.startswith("!"):
-            target = raw[1:]
-            dropped -= {item for item in dropped if _pattern_matches(target, item)}
+            clean = _normalize_pattern(raw[1:])
+            if not any(ch in clean for ch in "*?[{") and clean in dropped:
+                dropped.discard(clean)
         else:
             dropped |= {item for item in owned if _pattern_matches(raw, item)}
     if not dropped:

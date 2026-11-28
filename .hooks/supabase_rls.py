@@ -169,10 +169,16 @@ def _next_sql_token(
         return end, line + added, None
     if char in "eE" and text[index + 1 : index + 2] == "'":
         end, added = _skip_quoted(text, index + 1, "'", backslash=True)
-        return end, line + added, ("LIT", "", line)
+        body = (
+            text[index + 2 : end - 1].replace("''", "'").replace("\\'", "'")
+            if end >= index + 3
+            else ""
+        )
+        return end, line + added, ("LIT", body, line)
     if char == "'":
         end, added = _skip_quoted(text, index, "'")
-        return end, line + added, ("LIT", "", line)
+        body = text[index + 1 : end - 1].replace("''", "'") if end >= index + 2 else ""
+        return end, line + added, ("LIT", body, line)
     if char == '"':
         end, added = _skip_quoted(text, index, '"')
         ident = text[index + 1 : end - 1].replace('""', '"')
@@ -441,8 +447,41 @@ def _policy_uncached_calls(
     return hits
 
 
+def _execute_clause_bodies(
+    tokens: list[tuple[str, str, int]],
+) -> list[tuple[str, int]]:
+    bodies: list[tuple[str, int]] = []
+    depth = 0
+    for kind, val, tok_line in tokens:
+        if (kind, val) == ("PUNCT", "("):
+            depth += 1
+        elif (kind, val) == ("PUNCT", ")"):
+            depth = max(0, depth - 1)
+        elif depth == 0 and kind == "WORD" and val in {"into", "using"}:
+            break
+        elif kind in {"DOLLAR", "LIT"} and val:
+            bodies.append((val, tok_line))
+    return bodies
+
+
+def _executed_sql_bodies(
+    stmt: list[tuple[str, str, int]],
+) -> list[tuple[str, int]]:
+    if stmt and stmt[0][:2] == ("WORD", "do"):
+        return [
+            (body, body_line)
+            for kind, body, body_line in stmt[1:]
+            if kind in {"DOLLAR", "LIT"} and body
+        ]
+    bodies: list[tuple[str, int]] = []
+    for idx, token in enumerate(stmt):
+        if token[:2] == ("WORD", "execute"):
+            bodies.extend(_execute_clause_bodies(stmt[idx + 1 :]))
+    return bodies
+
+
 def uncached_rls_auth_lines(text: str, line_offset: int = 0) -> list[tuple[int, str]]:
-    """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE/ALTER POLICY (including DO blocks)."""
+    """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE/ALTER POLICY (including DO/EXECUTE)."""
     lowered = text.lower()
     if "policy" not in lowered or "auth" not in lowered:
         return []
@@ -451,12 +490,8 @@ def uncached_rls_auth_lines(text: str, line_offset: int = 0) -> list[tuple[int, 
         hits.extend(
             (line + line_offset, call) for line, call in _policy_uncached_calls(stmt)
         )
-        if stmt and stmt[0][:2] == ("WORD", "do"):
-            for kind, body, body_line in stmt[1:]:
-                if kind == "DOLLAR" and body:
-                    hits.extend(
-                        uncached_rls_auth_lines(body, line_offset + body_line - 1)
-                    )
+        for body, body_line in _executed_sql_bodies(stmt):
+            hits.extend(uncached_rls_auth_lines(body, line_offset + body_line - 1))
     return hits
 
 

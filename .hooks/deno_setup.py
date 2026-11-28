@@ -2,7 +2,9 @@
 
 import json
 import re
+import shlex
 import urllib.parse
+from bisect import bisect_right
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -25,7 +27,7 @@ from deno_jscpd import validate_deno_jscpd
 from gate_config import Group, json_file, nonproduction_source
 from project_files import missing_lock_error
 from scope_check import tracked
-from source_scan import code_without_comments
+from source_scan import blank_spans, scanned_spans
 from untrusted_input import DECLARATIONS, jsonc_config
 
 DENO_MANIFESTS = ("deno.json", "deno.jsonc")
@@ -45,8 +47,8 @@ INLINE_REGISTRY_SPEC = re.compile(
 )
 DENO_TEST_CALL = re.compile(r"\bDeno\s*\.\s*test\s*\(")
 DENO_TEST_OPT_OFF = re.compile(
-    r"""(?:\b(?:skip|ignore)|(?:\[\s*)?['"](?:skip|ignore)['"](?:\s*\])?)\s*:\s*(?:true\b|['"`])"""
-    r"""|(?:\bonly|(?:\[\s*)?['"]only['"](?:\s*\])?)\s*:\s*true\b"""
+    r"""(?:\b(?:skip|ignore)|(?:\[\s*)?['"`](?:skip|ignore)['"`](?:\s*\])?)\s*:\s*(?:true\b|['"`])"""
+    r"""|(?:\bonly|(?:\[\s*)?['"`]only['"`](?:\s*\])?)\s*:\s*true\b"""
 )
 SPEC_PACKAGE = re.compile(r"^(?P<scheme>npm|jsr):(?P<pkg>(?:@[^/@]+/)?[^/@]+)")
 SPEC_VERSION = re.compile(
@@ -249,12 +251,35 @@ def _manifest_declares_deps(manifest: Path, config: dict[str, object]) -> bool:
     return False
 
 
+def _inline_external_matches(
+    source: str, suffix: str, pattern: re.Pattern[str]
+) -> list[re.Match[str]]:
+    spans = scanned_spans(source, suffix)
+    cleaned = blank_spans(
+        source, ((start, end) for is_comment, start, end, _ in spans if is_comment)
+    )
+    blocked = [(start, end) for _, start, end, _ in spans]
+    starts = [start for start, _ in blocked]
+    matches: list[re.Match[str]] = []
+    for match in pattern.finditer(cleaned):
+        idx = bisect_right(starts, match.start()) - 1
+        if idx >= 0 and match.start() < blocked[idx][1]:
+            continue
+        matches.append(match)
+    return matches
+
+
+def _entrypoint_args_hint(files: list[str]) -> str:
+    return "".join(f" --entrypoint {shlex.quote(rel)}" for rel in files)
+
+
 def inline_external_files(directory: Path) -> list[str]:
     found: list[str] = []
     for rel in sorted(tracked(directory, DENO_SUFFIXES)):
         path = directory / rel
-        cleaned = code_without_comments(path.read_text(errors="replace"), path.suffix)
-        if INLINE_EXTERNAL_SPECIFIER.search(cleaned):
+        if _inline_external_matches(
+            path.read_text(errors="replace"), path.suffix, INLINE_EXTERNAL_SPECIFIER
+        ):
             found.append(rel)
     return found
 
@@ -293,8 +318,7 @@ def deno_dependency(directory: Path) -> tuple[str, list[str], str]:
     lockfile = "deno.lock"
     lock_dir = deno_workspace_root(directory)
     if has_deno_dependencies(directory) and not (lock_dir / lockfile).exists():
-        inline = inline_external_files(directory)
-        entry_hint = " --entrypoint " + " ".join(inline[:3]) if inline else ""
+        entry_hint = _entrypoint_args_hint(inline_external_files(directory))
         raise missing_lock_error(
             lock_dir,
             lockfile,
@@ -576,7 +600,26 @@ def deno_update_filters(directory: Path, specs: list[str]) -> list[str]:
     return chosen
 
 
-def validate_deno_audit(path: Path) -> None:
+def _deno_lock_has_jsr(directory: Path) -> bool:
+    lock_path = deno_workspace_root(directory) / "deno.lock"
+    if not lock_path.is_file():
+        return False
+    try:
+        parsed = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(parsed, dict):
+        return False
+    jsr = parsed.get("jsr")
+    if isinstance(jsr, dict) and jsr:
+        return True
+    specs = parsed.get("specifiers")
+    return isinstance(specs, dict) and any(
+        isinstance(key, str) and key.startswith("jsr:") for key in specs
+    )
+
+
+def validate_deno_audit(path: Path, directory: Path | None = None) -> None:
     text = path.read_text()
     if (
         "No known vulnerabilities found" not in text
@@ -585,6 +628,11 @@ def validate_deno_audit(path: Path) -> None:
     ):
         raise ValueError(
             "Deno audit reported vulnerabilities or an incomplete scan; inspect the audit output"
+        )
+    if directory is not None and _deno_lock_has_jsr(directory):
+        print(
+            "note: deno audit checks npm dependencies in deno.lock; "
+            "JSR packages have no native Deno advisory feed yet."
         )
 
 
@@ -624,7 +672,11 @@ def _resolve_inline_version(
     raw_spec: str, canonical: str, declared: str | None, locked: dict[str, str]
 ) -> str | None:
     base_spec = f"{canonical}@{declared}" if declared else canonical
-    raw_locked = locked.get(raw_spec) or locked.get(base_spec)
+    raw_locked = (
+        locked.get(raw_spec)
+        or locked.get(base_spec)
+        or (locked.get(f"{canonical}@*") if not declared else None)
+    )
     if raw_locked:
         return raw_locked.split("_", 1)[0].strip()
     if declared:
@@ -639,8 +691,9 @@ def deno_inline_specs(directory: Path) -> list[tuple[str, str]]:
     seen_set: set[tuple[str, str]] = set()
     for rel in inline_external_files(directory):
         path = directory / rel
-        cleaned = code_without_comments(path.read_text(errors="replace"), path.suffix)
-        for match in INLINE_REGISTRY_SPEC.finditer(cleaned):
+        for match in _inline_external_matches(
+            path.read_text(errors="replace"), path.suffix, INLINE_REGISTRY_SPEC
+        ):
             raw_spec = next((group for group in match.groups() if group), "")
             parsed = SPEC_VERSION.match(raw_spec)
             if not parsed:
@@ -747,8 +800,7 @@ def deno_freshness_step(
             f"Run `deno update {recursive}--latest --min-dep-age=P2D {joined}`"
         )
     if stale_inline:
-        files = inline_external_files(directory)
-        entry_hint = " --entrypoint " + " ".join(files[:3]) if files else ""
+        entry_hint = _entrypoint_args_hint(inline_external_files(directory))
         parts.append(
             "update inline specifier(s) in source files for "
             f"{', '.join(stale_inline)} and run `deno install --lockfile-only{entry_hint}`"
@@ -766,8 +818,6 @@ def _blank_span(buf: list[str], start: int, end: int) -> None:
 
 
 def _mask_non_key_literals(text: str, suffix: str) -> str:
-    from source_scan import scanned_spans
-
     spans = scanned_spans(text, suffix)
     no_comments = list(text)
     for is_comment, start, end, _ in spans:
@@ -824,20 +874,15 @@ def _scan_deno_test_call(masked: str, start: int) -> list[tuple[int, str]]:
 def deno_test_switch_offs(
     root: Path, name: str, added: list[tuple[int, str]], verb: str
 ) -> list[str]:
-    """Catch skip/ignore/only options on Deno.test(...) calls (bare test.ts, quoted keys, multiline/commented)."""
-    from plans import _is_test as is_test_path
-
+    """Catch skip/ignore/only options on Deno.test(...) calls across any JS/TS file, key form, or line split."""
     suffix = Path(name).suffix
     if suffix not in DENO_SUFFIXES:
-        return []
-    rel = PurePosixPath(name)
-    if not (is_deno_test_file(rel) or is_test_path(rel)):
         return []
     target = root / name
     if not target.is_file():
         return []
     raw = target.read_text(errors="replace")
-    if "Deno.test" not in raw:
+    if "Deno" not in raw:
         return []
     masked = _mask_non_key_literals(raw, suffix)
     added_lines = {number for number, _ in added}

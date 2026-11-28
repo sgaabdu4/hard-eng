@@ -187,7 +187,9 @@ def parse_deno_jscpd(command: list[str]) -> tuple[list[str], list[str], set[str]
     return roots, ignores, formats
 
 
-def _dot_ignore_pattern_matches(pattern: str, rel: str) -> bool:
+def _dot_ignore_pattern_matches(
+    pattern: str, rel: str, *, is_dir: bool = False
+) -> bool:
     from deno_setup import _segment_glob_regex
 
     anchored = pattern.startswith("/")
@@ -197,6 +199,8 @@ def _dot_ignore_pattern_matches(pattern: str, rel: str) -> bool:
         return False
     target = clean if anchored or "/" in clean else f"**/{clean}"
     regex = _segment_glob_regex(target)
+    if is_dir:
+        return regex.fullmatch(rel) is not None
     ancestors = [
         parent.as_posix()
         for parent in PurePosixPath(rel).parents
@@ -207,18 +211,31 @@ def _dot_ignore_pattern_matches(pattern: str, rel: str) -> bool:
     return not dir_only and regex.fullmatch(rel) is not None
 
 
-def _dot_ignore_matches_file(ignore_file: Path, rel: str) -> bool:
+def _dot_ignore_eval(rules: list[str], target: str, *, is_dir: bool) -> bool:
     ignored = False
-    for raw in ignore_file.read_text(errors="replace").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
+    for line in rules:
         if line.startswith("!"):
-            if _dot_ignore_pattern_matches(line[1:], rel):
+            if _dot_ignore_pattern_matches(line[1:], target, is_dir=is_dir):
                 ignored = False
-        elif _dot_ignore_pattern_matches(line, rel):
+        elif _dot_ignore_pattern_matches(line, target, is_dir=is_dir):
             ignored = True
     return ignored
+
+
+def _dot_ignore_matches_file(ignore_file: Path, rel: str) -> bool:
+    rules = [
+        line
+        for raw in ignore_file.read_text(errors="replace").splitlines()
+        if (line := raw.strip()) and not line.startswith("#")
+    ]
+    ancestors = [
+        parent.as_posix()
+        for parent in reversed(PurePosixPath(rel).parents)
+        if parent.as_posix() != "."
+    ]
+    if any(_dot_ignore_eval(rules, ancestor, is_dir=True) for ancestor in ancestors):
+        return True
+    return _dot_ignore_eval(rules, rel, is_dir=False)
 
 
 def _ancestor_ignore_files(directory: Path) -> list[Path]:
@@ -296,8 +313,13 @@ def validate_deno_jscpd(
             raise ValueError(
                 f"HE-NO-SWITCH-OFF: jscpd gate omits production source {rel}; include its source root"
             )
+        candidates = {rel} | {
+            prod.relative_to(scan_root).as_posix()
+            for scan_root in resolved_roots
+            if prod != scan_root and prod.is_relative_to(scan_root)
+        }
         for pattern in ignores:
-            if jscpd_ignore_matches(pattern, rel):
+            if any(jscpd_ignore_matches(pattern, cand) for cand in candidates):
                 raise ValueError(
                     f"HE-NO-SWITCH-OFF: jscpd --ignore {pattern!r} excludes production source {rel}; remove it so jscpd checks every production file"
                 )

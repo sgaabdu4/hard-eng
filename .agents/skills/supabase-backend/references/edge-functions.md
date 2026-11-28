@@ -30,12 +30,12 @@ supabase/functions/
 - **Public webhooks (Stripe, Resend, GitHub, etc.)**: set `verify_jwt = false` for that specific function in `supabase/config.toml` / `config.jsonc`, and verify the cryptographic signature on the **raw request body** (`await req.text()`):
   - Stripe in Deno: always use async `await stripe.webhooks.constructEventAsync(body, sig, secret)` (Node's sync `constructEvent` fails on SubtleCrypto in Deno).
   - Generic HMAC webhooks: verify with Web Crypto `crypto.subtle.verify` (constant-time) and reject missing/stale timestamps.
-  - Record processed `external_id` in an indexed unique table (`ON CONFLICT DO NOTHING`) for strict idempotency before mutating state or sending messages (`HE-SEND-LIMIT`).
+  - Make webhook processing idempotent without dropping failed retries: perform the unique `external_id` insert (`ON CONFLICT DO NOTHING`) and state mutation inside one atomic Postgres transaction (via an RPC) so a failed run rolls back and lets the provider retry cleanly; for external side effects (emails, payouts, downstream APIs — `HE-SEND-LIMIT`), claim the event in a durable outbox/status row (`pending` -> `sent`/`failed` with a unique key) and dispatch via a retryable worker or mark completed only after the idempotency-keyed call succeeds.
 
 ## Performance, limits, and Hard Eng gates
 
 - Hoist constant regexes (`HE-HOT-PATH` `regex-built-in-function-javascript` fails regex construction inside functions), compiled validators, and stateless helpers to module scope.
 - Avoid barrel re-exports and heavy Node polyfills; large bundles slow cold starts and burn startup memory.
 - Respect Edge Function runtime caps (wall-clock, CPU time, and memory per plan): offload long-running or multi-step batch work to durable queues/cron rather than holding open HTTP requests.
-- Hard Eng's Deno template ([gates.md](../../he/references/gates.md)) enforces `lockfiles`, `format`, `lint`, `types`, `tests` (`HE-COVERAGE-MIN` >= 70% lines), `duplicates`, `vulnerabilities`, `freshness` (adding `-r` only for Deno workspaces), `security`, and `performance` (`HE-PERFORMANCE-SUITE`, or a reviewed `performance_exception`).
+- Hard Eng's Deno template ([gates.md](../../he/references/gates.md)) enforces `lockfiles`, `format`, `lint`, `types`, `tests` (`HE-COVERAGE-MIN` >= 70% lines), `duplicates`, `vulnerabilities` (note: `deno audit` audits npm dependencies in `deno.lock`; Deno 2 does not yet publish a separate advisory feed for JSR-only packages), `freshness` (adding `-r` only for Deno workspaces), `security`, and `performance` (`HE-PERFORMANCE-SUITE`, or a reviewed `performance_exception`).
 - Keep `.semgrepignore` comment-only (any non-comment entry fails `HE-NO-SWITCH-OFF`). Never suppress Deno checks (`deno-lint-ignore`, `deno-fmt-ignore`, `Deno.test.ignore`, `Deno.test.only`, `ignore: true` in test files, `lint.rules.exclude`, `compilerOptions.strict: false`, or `compilerOptions.noCheck: true` all fail `HE-NO-SWITCH-OFF`).
