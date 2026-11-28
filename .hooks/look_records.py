@@ -183,9 +183,13 @@ def _read_in_full(record: dict[str, object], wanted: dict[str, object]) -> bool:
 
 
 def full_read_problem(
-    root: Path, head: str, backing: dict[str, object], digests: list[str]
+    root: Path,
+    head: str,
+    backing: dict[str, object],
+    digests: list[str],
+    point: str,
 ) -> str | None:
-    """None when one clean look run on this branch read every one of these images with no reuse, under the keys of the record that backs the head. A later head with the same keys keeps that read; a run that reused any image does not count."""
+    """None when one clean look run on this branch read every one of these images with no reuse, under the keys of the record that backs the head. A later head with the same keys keeps that read; a run that reused any image does not count, and neither does a run at `point`, the commit where the branch left the base, or before it."""
     items = cast(list[dict[str, object]], backing.get("images", []))
     wanted = {
         str(item["sha256"]): item.get("inputs")
@@ -200,14 +204,17 @@ def full_read_problem(
             and isinstance(owner, str)
             and _read_in_full(record, wanted)
             and _on_branch(root, owner, head)
+            and not (point and _on_branch(root, owner, point))
         ):
             return None
     reused = sum(
         "carried_from" in item for item in items if str(item.get("sha256")) in wanted
     )
+    plan = backing.get("plan")
+    scope = f" --plan {plan}" if isinstance(plan, str) and plan else ""
     return (
         f"Look review: no look run on this branch read all {len(wanted)} After images with no reuse "
-        f"({reused} reuse an earlier verdict); run `python3 .hooks/hard-eng.py look --all <After images>` once, "
+        f"({reused} reuse an earlier verdict); run `python3 .hooks/hard-eng.py look{scope} --all <After images>` once, "
         "paste its block into the PR body, then run ready again"
     )
 

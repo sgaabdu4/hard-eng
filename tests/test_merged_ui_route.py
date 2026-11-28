@@ -23,6 +23,7 @@ def merged(
     *,
     findings: list[dict[str, object]] | None = None,
     taken_at: str | None = None,
+    attached: bool = True,
 ) -> Path:
     """A merged PR whose head is an older commit than its merge commit; the captures and the look record are taken in a checkout at the merge commit, or at `taken_at`."""
     fixture, fake = ship_setup(tmp_path, monkeypatch)
@@ -44,7 +45,7 @@ def merged(
         merged=True,
         merged_at="2026-09-10T11:00:00Z",
         merge_commit_sha=merge,
-        body=f"{_UI_BODY}\n{block}\n{_UNDO}",
+        body=f"{_UI_BODY}\n{block}\n{_UNDO}" if attached else _UNDO,
     )
     fake.check_payload = [
         {
@@ -128,3 +129,14 @@ def test_ready_does_not_take_the_merge_commit_route(
             root, pull, files, ["src/**"], root / "PLAN.md", ui_proof.check_attachment
         )
     assert asked == [pull.head_sha]
+
+
+def test_a_merged_pr_with_no_attachments_is_told_the_merge_commit_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, attached=False)
+    with pytest.raises(shipping.ShippingError, match="Before and After") as refusal:
+        delivered(root)
+    assert f"merge commit ({_native(root, 'rev-parse', 'HEAD')[:12]})" in str(
+        refusal.value
+    )

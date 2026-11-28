@@ -18,6 +18,8 @@ Deliverables: None
 - Ready is unchanged by the route: In scope — The merge commit is judged only at the delivered stage
 - Ready needs one full read: In scope — Ready refuses a branch with no look run that read every image with no reuse
 - The full read can be made: In scope — `look --all` makes the full read, ready then passes, and a full read is not read again
+- A read on the base branch does not count: In scope — A full read from the base branch is not a read on this branch, and the refusal keeps the plan of the rejected review
+- A merged PR with no attachments gets the route: In scope — A merged PR with no attachments is told the merge commit route
 - The full read is kept: In scope — A later head that changes only a test keeps the full read; one run that read every image needs no second read
 
 ## Repository context
@@ -40,6 +42,8 @@ Authority: Autonomous — the coordinator merges through ship; the builder does 
 - [x] The merge commit is judged only at the delivered stage → `tests/test_merged_ui_route.py::test_ready_does_not_take_the_merge_commit_route`
 - [x] Ready refuses a branch with no look run that read every image with no reuse → `tests/test_look_full_read.py::test_ready_refuses_a_branch_whose_look_runs_all_reused_an_image`, `tests/test_look_full_read.py::test_ship_ready_refuses_a_reused_look_record_without_a_full_read`
 - [x] `look --all` makes the full read, ready then passes, and a full read is not read again → `tests/test_look_full_read.py::test_look_all_reads_every_image_again_and_ready_then_passes`, `tests/test_look_full_read.py::test_look_all_does_not_reread_a_full_read`, `tests/test_look_full_read.py::test_ship_ready_passes_when_an_earlier_head_of_the_branch_read_every_image`
+- [x] A full read from the base branch is not a read on this branch, and the refusal keeps the plan of the rejected review → `tests/test_look_full_read.py::test_a_full_read_from_the_base_branch_is_not_a_read_on_this_branch`, `tests/test_look_full_read.py::test_the_refusal_keeps_the_plan_of_the_rejected_review`
+- [x] A merged PR with no attachments is told the merge commit route → `tests/test_merged_ui_route.py::test_a_merged_pr_with_no_attachments_is_told_the_merge_commit_route`
 - [x] A later head that changes only a test keeps the full read; one run that read every image needs no second read → `tests/test_look_full_read.py::test_a_later_head_that_changes_only_a_test_keeps_the_full_read`, `tests/test_look_full_read.py::test_a_single_run_that_read_every_image_needs_no_second_read`
 
 ## Baseline + execution
@@ -50,7 +54,8 @@ Execution: One builder, test first. Both faults change `ui_evidence`, so the cod
 
 ## Risks + recovery
 
-A PR merged outside ship now needs the steps in the refusal: a clean checkout of the base branch at the merge commit, `browser capture`, `look <After images>`, and a PR body that holds those After images and block. When the screen is byte for byte the same, the old body already matches. A branch that reused a read now needs one `look --all` run before ready. The cost is one reviewer call that reads all images of the set; a branch that read its images in one run pays nothing. For a typical set of 9 images, `look --all` is one call with 9 images, where a normal reuse run is one call with only the changed images. A branch that already has a full read at any earlier head with the same image keys pays nothing, also after a commit that changes only a test. A record that predates the `inputs` key still counts when its entries carry no `carried_from`, so no old record is refused for lacking a key. A first read that missed an image on a branch with one run is not read a second time; that case is the existing single read. Undo is a revert of the change; no stored record changes form.
+A PR merged outside ship now needs the steps in the refusal: a clean checkout of the base branch at the merge commit, `browser capture`, `look <After images>`, and a PR body that holds those After images and block. When the screen is byte for byte the same, the old body already matches. A branch that reused a read now needs one `look --all` run before ready. The cost is one reviewer call that reads all images of the set; a branch that read its images in one run pays nothing. For a typical set of 9 images, `look --all` is one call with 9 images, where a normal reuse run is one call with only the changed images. A read at the commit where the branch left the base, or before it, does not count as a read on the branch. A branch that already has a full read at any earlier head with the same image keys pays nothing, also after a commit that changes only a test. A record that predates the `inputs` key still counts when its entries carry no `carried_from`, so no old record is refused for lacking a key. A first read that missed an image on a branch with one run is not read a second time; that case is the existing single read. Undo is a revert of the change; no stored record changes form.
+Review declined: .hooks/ui_proof.py:908 the unchanged pair at the merge commit uses the merged tree as its Before :: the retry passes the PR's own base commit (`base_sha`), and `merge_base` tries it first, so the Before stays the commit before the merge; the base commit is an ancestor of the merge commit.
 Not checked: a real reviewer run of `look --all`; a real merged PR through the delivered stage on GitHub; the unchanged-pair route (`N/A — unchanged`) at a merge commit.
 
 ## ux_reference
@@ -60,7 +65,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: Red first for both faults (see Baseline). After the last change: the two new test files (11 tests) and 898 tests across the look, ship, shipping, delivered, UI quality, local UI proof, capture freshness and push check files passed; static gates (format, lint, complexity, annotations, types, dead code, semgrep) and hot-paths clean.
+Evidence: Red first for both faults (see Baseline). After the last change: the two new test files (14 tests) and 901 tests across the look, ship, shipping, delivered, UI quality, local UI proof, capture freshness and push check files passed; static gates (format, lint, complexity, annotations, types, dead code, semgrep) and hot-paths clean.
 E2E: N/A — the proof is the real ship and look code with a fake GitHub and a fake reviewer, no app journey changes.
 Real service: N/A — no outside service is called.
 Retro: (1) Fault on the base branch, a merged PR could not reach delivered → `tests/test_merged_ui_route.py::test_delivered_passes_with_a_clean_capture_and_look_at_the_merge_commit`. (2) Fault on the base branch, a reused first read was never read again → `tests/test_look_full_read.py::test_ready_refuses_a_branch_whose_look_runs_all_reused_an_image`.
