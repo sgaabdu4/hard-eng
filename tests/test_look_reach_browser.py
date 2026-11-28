@@ -16,9 +16,11 @@ PAGE = (
     f"<div class=row style='width:340px'><span>412 3rd Ave</span><button style='{BUTTON}'>Call tenant</button></div>"
     f"<div class=row style='width:1200px'><span>Unit 4</span><button style='{BUTTON}'>Call landlord</button></div>"
     f"<div style='width:1200px'><span>Unit 5</span> <button style='{BUTTON}'>Open unit</button></div>"
-    "<table style='width:1200px'><tr><td>Unit 6</td><td style='width:900px'></td>"
+    "<table style='width:1200px'><tr><td><a href='#'>Unit 6</a></td><td style='width:900px'></td>"
     f"<td><button style='{BUTTON}'>Pay rent</button></td></tr></table>"
     f"<div class=row style='width:1200px'><button style='{BUTTON}'>Edit first</button><span>Unit 7</span></div>"
+    "<div style='display:grid;grid-template-columns:1fr 120px;width:1200px'>"
+    f"<div style='display:contents'><span>Unit 8</span><button style='{BUTTON}'>Reopen</button></div></div>"
     "<p style='width:1200px'>Terms apply, "
     "<a href='#' style='display:inline-block;min-height:44px;min-width:44px'>read the terms</a></p>"
     "</main></body>"
@@ -50,6 +52,9 @@ def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
     assert rows["Pay rent"]["to"] == "Unit 6"
     assert 1180 < rows["Pay rent"]["row"] <= 1200
     assert rows["Pay rent"]["gap"] > 900
+    assert rows["Reopen"]["to"] == "Unit 8"
+    assert rows["Reopen"]["row"] == 1200
+    assert rows["Reopen"]["gap"] > 900
     assert rows["read the terms"]["gap"] < 20
     assert "Edit first" not in rows
     far = {fact.key: fact.ok for fact in reach_facts(record["measured"])}
@@ -57,4 +62,5 @@ def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
     assert far["Call landlord"] is False
     assert far["Open unit"] is True
     assert far["Pay rent"] is False
+    assert far["Reopen"] is False
     assert far["read the terms"] is True
