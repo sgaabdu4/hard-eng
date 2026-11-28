@@ -777,6 +777,8 @@ def validate_scanner_report(
         validate_fallow(path, sdk_binaries(directory), directory)
     elif scanner == "semgrep":
         validate_semgrep(path, directory)
+    elif scanner == "deno-audit":
+        validate_deno_audit(path, directory)
     else:
         SCANNERS[scanner](path)
 
@@ -928,10 +930,10 @@ def validate_lighthouse(path: Path) -> None:
         )
 
 
-def validate_deno_audit(path: Path) -> None:
+def validate_deno_audit(path: Path, directory: Path | None = None) -> None:
     from deno_setup import validate_deno_audit as validate
 
-    validate(path)
+    validate(path, directory)
 
 
 SCANNERS = {

@@ -41,9 +41,9 @@ SUPABASE_PROJECT_REF = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 SUPABASE_FEATURES = re.compile(r"^[a-z][a-z0-9_-]*(?:,[a-z][a-z0-9_-]*)*$")
 SUPABASE_JS_PKG = (
     r"(?:(?:npm|jsr):|https://(?:esm\.sh|cdn\.jsdelivr\.net/npm|unpkg\.com)/)?"
-    r"@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)(?:@[^'\"`$]+)?"
+    r"@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)(?:@[^'\"`$/]+)?(?:/[^'\"`$]+)?"
 )
-SUPABASE_SPEC = re.compile(rf"^{SUPABASE_JS_PKG}(?:/.*)?$")
+SUPABASE_SPEC = re.compile(rf"^{SUPABASE_JS_PKG}$")
 SUPABASE_JS_IMPORT = re.compile(
     rf"(?:(?:from|import)\s+['\"]{SUPABASE_JS_PKG}['\"]"
     rf"|\bimport\s*\(\s*(?:['\"]{SUPABASE_JS_PKG}['\"]|`{SUPABASE_JS_PKG}`)\s*(?:,|\))"
@@ -90,11 +90,11 @@ def is_supabase_config(relative: Path | PurePosixPath) -> bool:
     )
 
 
-def _alias_flags(mapping: object) -> dict[str, bool]:
+def _alias_targets(mapping: object) -> dict[str, str]:
     if not isinstance(mapping, dict):
         return {}
     return {
-        key: SUPABASE_SPEC.match(value) is not None
+        key: value
         for key, value in mapping.items()
         if isinstance(key, str) and isinstance(value, str)
     }
@@ -105,9 +105,9 @@ def _collect_alias_scopes(
     scopes_base: Path,
     config: dict[str, object],
     root_resolved: Path,
-    out: list[tuple[Path, bool, bool, dict[str, bool]]],
+    out: list[tuple[Path, bool, bool, dict[str, str]]],
 ) -> None:
-    if top := _alias_flags(config.get("imports")):
+    if top := _alias_targets(config.get("imports")):
         out.append((imports_root, False, True, top))
     scopes = config.get("scopes")
     if not isinstance(scopes, dict):
@@ -117,7 +117,7 @@ def _collect_alias_scopes(
             ("http://", "https://", "data:")
         ):
             continue
-        if not (scoped := _alias_flags(mapping)):
+        if not (scoped := _alias_targets(mapping)):
             continue
         target = (scopes_base / prefix).resolve()
         if target.is_relative_to(root_resolved):
@@ -126,12 +126,12 @@ def _collect_alias_scopes(
 
 def supabase_deno_alias_scopes(
     root: Path, files: Iterable[Path]
-) -> list[tuple[Path, bool, bool, dict[str, bool]]]:
-    """Collect scoped Deno import-map aliases (including external importMap files and exact vs prefix scopes)."""
+) -> list[tuple[Path, bool, bool, dict[str, str]]]:
+    """Collect scoped Deno import-map alias targets (including external importMap files and exact vs prefix scopes)."""
     from untrusted_input import jsonc_config
 
     root_resolved = root.resolve()
-    found: list[tuple[Path, bool, bool, dict[str, bool]]] = []
+    found: list[tuple[Path, bool, bool, dict[str, str]]] = []
     for path in files:
         if path.name not in {"deno.json", "deno.jsonc"}:
             continue
@@ -168,31 +168,61 @@ def supabase_deno_alias_scopes(
 
 
 def deno_aliases_for(
-    path: Path, scopes: list[tuple[Path, bool, bool, dict[str, bool]]]
-) -> dict[str, bool]:
-    """Return the effective Deno import-map alias map for a file after applying scope overrides."""
+    path: Path, scopes: list[tuple[Path, bool, bool, dict[str, str]]]
+) -> list[dict[str, str]]:
+    """Return matching Deno import-map scopes ordered from most specific to least specific."""
     if not scopes:
-        return {}
+        return []
     resolved = path.resolve()
     matching = [
         item
         for item in scopes
         if resolved == item[0] or (item[2] and resolved.is_relative_to(item[0]))
     ]
-    matching.sort(key=lambda item: (len(item[0].parts), item[1], not item[2]))
-    effective: dict[str, bool] = {}
-    for _, _, _, mapping in matching:
-        effective.update(mapping)
-    return effective
+    matching.sort(
+        key=lambda item: (len(item[0].parts), item[1], not item[2]), reverse=True
+    )
+    return [mapping for _, _, _, mapping in matching]
 
 
-def _spec_resolves_to_supabase(spec: str, alias_map: dict[str, bool]) -> bool:
-    if spec in alias_map:
-        return alias_map[spec]
-    prefixes = [key for key in alias_map if key.endswith("/") and spec.startswith(key)]
-    if not prefixes:
-        return False
-    return alias_map[max(prefixes, key=len)]
+def _resolve_in_mapping(spec: str, mapping: dict[str, str]) -> str | None:
+    if spec in mapping:
+        return mapping[spec]
+    prefixes = [key for key in mapping if key.endswith("/") and spec.startswith(key)]
+    if prefixes:
+        return mapping[max(prefixes, key=len)]
+    pkg_prefixes = [
+        key
+        for key, target in mapping.items()
+        if not key.endswith("/")
+        and spec.startswith(f"{key}/")
+        and target.startswith(("npm:", "jsr:"))
+    ]
+    if pkg_prefixes:
+        return mapping[max(pkg_prefixes, key=len)]
+    return None
+
+
+def _spec_resolves_to_supabase(spec: str, maps: list[dict[str, str]]) -> bool:
+    for mapping in maps:
+        if (target := _resolve_in_mapping(spec, mapping)) is not None:
+            return SUPABASE_SPEC.match(target) is not None
+    return False
+
+
+def _normalize_alias_maps(
+    aliases: list[dict[str, str]] | dict[str, bool] | frozenset[str],
+) -> list[dict[str, str]]:
+    if isinstance(aliases, list):
+        return aliases
+    if isinstance(aliases, dict):
+        return [
+            {
+                key: "@supabase/supabase-js" if is_sb else "./local.ts"
+                for key, is_sb in aliases.items()
+            }
+        ]
+    return [{key: "@supabase/supabase-js" for key in aliases}] if aliases else []
 
 
 def _python_imports_supabase(source: str) -> bool:
@@ -218,22 +248,24 @@ def _python_imports_supabase(source: str) -> bool:
 def _slash_imports_supabase(
     source: str,
     suffix: str,
-    aliases: dict[str, bool] | frozenset[str] = frozenset(),
+    aliases: list[dict[str, str]] | dict[str, bool] | frozenset[str] = frozenset(),
 ) -> bool:
     spans = [(start, end) for _, start, end, _ in scanned_spans(source, suffix)]
     for match in SUPABASE_JS_IMPORT.finditer(source):
         pos = match.start()
         if not any(start <= pos < end for start, end in spans):
             return True
-    alias_map = aliases if isinstance(aliases, dict) else dict.fromkeys(aliases, True)
-    if not any(alias_map.values()):
+    maps = _normalize_alias_maps(aliases)
+    if not any(
+        SUPABASE_SPEC.match(target) for mapping in maps for target in mapping.values()
+    ):
         return False
     for match in JS_MODULE_SPEC.finditer(source):
         pos = match.start()
         if any(start <= pos < end for start, end in spans):
             continue
         spec = next((group for group in match.groups() if group), "")
-        if _spec_resolves_to_supabase(spec, alias_map):
+        if _spec_resolves_to_supabase(spec, maps):
             return True
     return False
 
@@ -241,19 +273,21 @@ def _slash_imports_supabase(
 def uses_supabase(
     source: str,
     suffix: str = "",
-    aliases: dict[str, bool] | frozenset[str] = frozenset(),
+    aliases: list[dict[str, str]] | dict[str, bool] | frozenset[str] = frozenset(),
 ) -> bool:
-    sb_keys = (
-        [key.rstrip("/") for key, is_sb in aliases.items() if is_sb]
-        if isinstance(aliases, dict)
-        else list(aliases)
-    )
+    maps = _normalize_alias_maps(aliases)
+    sb_keys = [
+        key.rstrip("/")
+        for mapping in maps
+        for key, target in mapping.items()
+        if SUPABASE_SPEC.match(target)
+    ]
     if "supabase" not in source and not any(alias in source for alias in sb_keys):
         return False
     if suffix == ".py":
         return _python_imports_supabase(source)
     if suffix in SLASH:
-        return _slash_imports_supabase(source, suffix, aliases)
+        return _slash_imports_supabase(source, suffix, maps)
     return SUPABASE_JS_IMPORT.search(source) is not None or _python_imports_supabase(
         source
     )

@@ -659,3 +659,70 @@ def test_supabase_round8_null_imports_subpath_and_do_block_rls(tmp_path: Path) -
     assert supabase_setup.uncached_rls_auth_lines(do_bad) == [(4, "auth.uid()")]
     do_ok = do_bad.replace("auth.uid()", "(SELECT auth.uid())")
     assert supabase_setup.uncached_rls_auth_lines(do_ok) == []
+
+
+def test_supabase_round9_subpath_scope_priority_and_dynamic_execute_rls(
+    tmp_path: Path,
+) -> None:
+    """Detect unversioned/aliased Supabase subpaths, honor scoped prefix overrides, and scan EXECUTE dynamic policy SQL."""
+    import supabase_setup
+    from conftest import commit, init
+
+    unversioned = tmp_path / "unversioned-subpath"
+    init(unversioned)
+    (unversioned / "deno.json").write_text("{}\n")
+    (unversioned / "src").mkdir()
+    (unversioned / "src/cors.ts").write_text(
+        'import { corsHeaders } from "npm:@supabase/supabase-js/cors";\nexport { corsHeaders };\n'
+    )
+    commit(unversioned, "unversioned")
+    assert "Supabase" in agent_hooks.integrated_services(unversioned)
+
+    aliased = tmp_path / "aliased-subpath"
+    init(aliased)
+    (aliased / "deno.json").write_text(
+        json.dumps({"imports": {"db": "npm:@supabase/supabase-js@2.49.0"}}) + "\n"
+    )
+    (aliased / "src").mkdir()
+    (aliased / "src/cors.ts").write_text(
+        'import { corsHeaders } from "db/cors";\nexport { corsHeaders };\n'
+    )
+    commit(aliased, "aliased")
+    assert "Supabase" in agent_hooks.integrated_services(aliased)
+
+    scoped_prefix = tmp_path / "scoped-prefix-override"
+    init(scoped_prefix)
+    (scoped_prefix / "deno.json").write_text(
+        json.dumps(
+            {
+                "imports": {"db/types": "npm:@supabase/supabase-js@2.49.0"},
+                "scopes": {"./functions/": {"db/": "./lib/"}},
+            }
+        )
+        + "\n"
+    )
+    (scoped_prefix / "functions").mkdir()
+    (scoped_prefix / "functions/index.ts").write_text(
+        'import type { Row } from "db/types";\nexport type { Row };\n'
+    )
+    commit(scoped_prefix, "scoped-prefix")
+    assert "Supabase" not in agent_hooks.integrated_services(scoped_prefix)
+
+    exec_dollar = (
+        "DO $migration$\n"
+        "BEGIN\n"
+        "  EXECUTE $policy$\n"
+        '    CREATE POLICY "p" ON items FOR SELECT USING (owner_id = auth.uid());\n'
+        "  $policy$;\n"
+        "END $migration$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(exec_dollar) == [(4, "auth.uid()")]
+    exec_single = (
+        "DO $$\n"
+        "BEGIN\n"
+        "  EXECUTE 'CREATE POLICY p ON items FOR SELECT USING (auth.uid() = owner_id)';\n"
+        "END $$;\n"
+    )
+    assert supabase_setup.uncached_rls_auth_lines(exec_single) == [(3, "auth.uid()")]
+    exec_ok = exec_dollar.replace("auth.uid()", "(SELECT auth.uid())")
+    assert supabase_setup.uncached_rls_auth_lines(exec_ok) == []
