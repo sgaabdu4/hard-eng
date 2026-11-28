@@ -110,3 +110,32 @@ def test_text_in_a_filled_box_counts_as_a_line_but_a_pill_does_not(
     assert count_at_each_width(tmp_path, site, browser, body, "extra-text") == [
         count
     ] * len(WIDTHS)
+
+
+def pair(second: str) -> str:
+    return (
+        f"<div><button style='{BUTTON};color:#fff;background:#2563eb'>Save</button>"
+        f"<button style='{BUTTON};{second}'>Preview</button></div>"
+    )
+
+
+TONAL = {
+    "pale-blue": (pair("color:#1e3a8a;background:#dbeafe"), 1),
+    "pale-indigo": (pair("color:#312e81;background:#e0e7ff"), 1),
+    "outline": (
+        pair("color:#1e3a8a;background:transparent;border:1px solid #1e3a8a"),
+        0,
+    ),
+    "plain": (pair("color:#1e3a8a;background:transparent"), 0),
+    "grey": (pair("color:#111;background:#f3f4f6"), 0),
+    "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
+}
+
+
+@pytest.mark.parametrize(("body", "count"), TONAL.values(), ids=TONAL)
+def test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
+) -> None:
+    assert count_at_each_width(tmp_path, site, browser, body, "competing-buttons") == [
+        count
+    ] * len(WIDTHS)
