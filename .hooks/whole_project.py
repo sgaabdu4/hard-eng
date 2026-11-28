@@ -41,6 +41,7 @@ TEXT_SUFFIXES = {
     *HASH,
     *SLASH,
     ".md",
+    ".sql",
     ".json",
     ".jsonc",
     ".toml",
@@ -422,7 +423,30 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
+def rls_auth_hits(root: Path, texts: dict[str, str]) -> list[str]:
+    sql_files = [
+        name
+        for name in texts
+        if name.endswith(".sql")
+        and not name.startswith(UNOWNED)
+        and not is_test_path(PurePosixPath(name))
+    ]
+    if not sql_files:
+        return []
+    from supabase_setup import uncached_rls_auth_hits
+
+    skipped = generated_sources(root, sql_files)
+    return [
+        hit
+        for name in sorted(sql_files)
+        if name not in skipped
+        for hit in uncached_rls_auth_hits(name, texts[name])
+    ]
+
+
 def validate_whole_project(root: Path) -> None:
+    from supabase_setup import RLS_AUTH_HEADER
+
     names = listed_names(root)
     texts = text_files(root, names)
     sources = source_names(root, texts)
@@ -446,6 +470,7 @@ def validate_whole_project(root: Path) -> None:
             ],
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
+        (RLS_AUTH_HEADER, rls_auth_hits(root, texts)),
     ]
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])

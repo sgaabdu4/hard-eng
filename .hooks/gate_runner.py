@@ -75,7 +75,8 @@ SUITE_FILTERS = {
     "--shard --project --selectProjects",
     "dart": "--name --plain-name --tags --exclude-tags --total-shards --shard-index",
     "deno": "--filter --ignore --changed --related --shard --retry "
-    "--permit-no-files --no-check --no-lock --no-config --no-run --fail-fast",
+    "--permit-no-files --no-check --no-lock --no-config --no-run --fail-fast "
+    "-c --config --lock --lock-write --import-map --doc-only",
 }
 
 
@@ -126,10 +127,18 @@ def reject_test_filters(
             raise ValueError(
                 f"Focused test selection is not allowed in the full-suite gate: {argument}"
             )
+    if language == "deno":
+        from deno_setup import reject_deno_test_targets
+
+        reject_deno_test_targets(command, arguments)
 
 
 def production_files(
-    directory: Path, group: Group, *, include_tests: bool = False
+    directory: Path,
+    group: Group,
+    *,
+    include_tests: bool = False,
+    groups: list[Group] | None = None,
 ) -> set[Path]:
     language, sources = group.get("language"), group.get("sources")
     if language not in SOURCE_SUFFIXES or not isinstance(sources, list) or not sources:
@@ -158,6 +167,9 @@ def production_files(
                         f"Production source points outside its package: {file}"
                     )
                 files.add(resolved)
+    from deno_setup import without_child_packages
+
+    files = without_child_packages(ROOT, directory, group, every_group(groups), files)
     excluded = generated_sources(
         directory,
         [] if include_tests else [str(file.relative_to(directory)) for file in files],
@@ -245,7 +257,7 @@ def prepare_command(
             ]
         elif language == "javascript":
             next_route_types(directory, timeout)
-            expected = production_files(directory, group)
+            expected = production_files(directory, group, groups=groups)
             validate_typescript(ROOT, command, directory, expected, timeout)
     validate_dart_boundaries(command, ROOT / group["path"], timeout)
     require_import_contract(ROOT / group["path"], group, gate)
@@ -259,6 +271,7 @@ def prepare_reports(
     tests: bool,
     scanner: str | None,
     command: list[str],
+    groups: list[Group] | None = None,
 ) -> tuple[Path, Path | None, Path, set[Path]]:
     coverage_path = None
     expected_sources = set()
@@ -277,7 +290,7 @@ def prepare_reports(
     report_path = paths[0]
     if tests:
         coverage_path = paths[1]
-        expected_sources = production_files(directory, group)
+        expected_sources = production_files(directory, group, groups=groups)
         reject_test_filters(command, directory, group["language"])
     elif scanner == "import-linter" and any(
         argument.split("=", 1)[0] == "--contract" for argument in command
@@ -511,7 +524,7 @@ def run_limited_gate(
         scanner = gate_scanner(group, gate, kind if kind in SCANNERS else None)
         if tests or scanner:
             report_path, coverage_path, directory, expected_sources = prepare_reports(
-                group, report, kind, tests, scanner, command
+                group, report, kind, tests, scanner, command, groups
             )
         command = leave_out_copies(
             ROOT,

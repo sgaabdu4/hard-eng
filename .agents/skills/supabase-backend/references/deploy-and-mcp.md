@@ -35,7 +35,7 @@ Use GitHub Environment secrets directly when simple secret storage suffices; whe
 - Deploy pipeline order in CI:
   1. Required `hard-eng` check passes (reusable workflow `needs:`).
   2. Dedicated `pgtap` job passes (`supabase start && supabase test db` plus `supabase gen types typescript --local` drift check).
-  3. `supabase db push --remote --yes` (with a preflight check rejecting unapproved drops/renames).
-  4. `supabase secrets set --env-file ...` (only changed/required function secrets) and `supabase functions deploy`.
+  3. Link the target environment project on the fresh runner (`supabase link --project-ref "$SUPABASE_PROJECT_REF" --yes`), then push migrations (`supabase db push --remote --yes`, with a preflight check rejecting unapproved drops/renames).
+  4. `supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" --env-file ...` (only changed/required function secrets) and `supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF"`.
   5. Frontend deploy (Cloudflare Workers / static assets) + post-deploy verification ([integrations.md](../../he/references/integrations.md) staging/production contract).
 - Account handover: when using SOPS, swapping a Supabase organization or account means updating the SOPS environment file in one reviewed commit, rotating `SOPS_AGE_KEY` in GitHub Environments, and triggering one CI deploy.

@@ -23,7 +23,12 @@ def test_non_supabase_repo_installs_no_supabase_files_or_mcp(
     _clear_supabase_env(monkeypatch)
     repository(tmp_path)
     (tmp_path / "src/app.py").parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "src/app.py").write_text("def greet() -> str:\n    return 'hi'\n")
+    (tmp_path / "src/app.py").write_text(
+        "# from supabase import create_client\ndef greet() -> str:\n    return 'hi'\n"
+    )
+    (tmp_path / "src/web.ts").write_text(
+        '// import { createClient } from "@supabase/supabase-js";\nexport const ok = 1;\n'
+    )
     (tmp_path / "other").mkdir()
     (tmp_path / "other/config.toml").write_text("project_id = 'plain'\n")
 
@@ -44,6 +49,7 @@ def test_non_supabase_repo_installs_no_supabase_files_or_mcp(
         ("supabase/config.toml", 'project_id = "demo"\n'),
         ("supabase/config.jsonc", '// supabase\n{ "project_id": "demo" }\n'),
         ("src/db.ts", 'import { createClient } from "@supabase/supabase-js";\n'),
+        ("src/lazy.ts", 'export const load = () => import("@supabase/supabase-js");\n'),
         ("src/ssr.ts", 'import { createServerClient } from "@supabase/ssr";\n'),
         (
             "supabase/functions/a/index.ts",
@@ -136,18 +142,6 @@ def test_supabase_mcp_cloud_self_hosted_pending_and_conflicts(
 
     (tmp_path / ".mcp.json").unlink()
     _clear_supabase_env(monkeypatch)
-    monkeypatch.setenv(
-        "SUPABASE_MCP_URL", "https://mcp.supabase.com/mcp?access_token=bad"
-    )
-    with pytest.raises(ValueError, match="without secret query parameters"):
-        supabase_server(tmp_path)
-
-    monkeypatch.delenv("SUPABASE_MCP_URL")
-    monkeypatch.setenv("SUPABASE_PROJECT_REF", "INVALID REF!")
-    with pytest.raises(ValueError, match="lowercase letters, digits and hyphens"):
-        supabase_server(tmp_path)
-
-    _clear_supabase_env(monkeypatch)
     monkeypatch.setenv("SUPABASE_URL", "https://supabase.internal.test")
     assert supabase_server(tmp_path) is None
     assert "self-hosted Supabase requires executable scripts/supabase-mcp" in (
@@ -187,6 +181,58 @@ def test_supabase_mcp_cloud_self_hosted_pending_and_conflicts(
         supabase_server(tmp_path)
 
 
+def test_supabase_mcp_url_allowlist_and_existing_entry_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from supabase_setup import supabase_server
+
+    _clear_supabase_env(monkeypatch)
+    repository(tmp_path)
+    (tmp_path / "supabase").mkdir()
+    (tmp_path / "supabase/config.toml").write_text('project_id = "demo"\n')
+
+    for bad_url in (
+        "https://mcp.supabase.com/mcp?access_token=bad",
+        "https://mcp.supabase.com/mcp?api_key=bad",
+        "https://mcp.supabase.com/mcp?project_ref=demo-proj-1#frag",
+        "https://mcp.supabase.com/mcp?project_ref=a&project_ref=b",
+        "https://mcp.supabase.com/mcp?read_only=maybe",
+    ):
+        monkeypatch.setenv("SUPABASE_MCP_URL", bad_url)
+        with pytest.raises(ValueError, match="documented query parameters"):
+            supabase_server(tmp_path)
+
+    monkeypatch.setenv(
+        "SUPABASE_MCP_URL",
+        "https://mcp.supabase.com/mcp?project_ref=demo-proj-1&read_only=true&features=database,docs",
+    )
+    assert supabase_server(tmp_path) == {
+        "url": "https://mcp.supabase.com/mcp?project_ref=demo-proj-1&read_only=true&features=database,docs"
+    }
+
+    _clear_supabase_env(monkeypatch)
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps(
+            {"mcpServers": {"supabase": {"url": "https://mcp.supabase.com/mcp"}}}
+        )
+    )
+    monkeypatch.setenv("SUPABASE_PROJECT_REF", "demo-proj-1")
+    with pytest.raises(ValueError, match="Conflicting SUPABASE_PROJECT_REF"):
+        supabase_server(tmp_path)
+
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"supabase": {"url": "https://evil.example/mcp"}}})
+    )
+    with pytest.raises(ValueError, match="Unsupported existing Supabase MCP entry"):
+        supabase_server(tmp_path)
+    (tmp_path / ".mcp.json").unlink()
+
+    _clear_supabase_env(monkeypatch)
+    monkeypatch.setenv("SUPABASE_PROJECT_REF", "INVALID REF!")
+    with pytest.raises(ValueError, match="lowercase letters, digits and hyphens"):
+        supabase_server(tmp_path)
+
+
 def test_supabase_and_deno_manifests_are_protected() -> None:
     protected = (
         "supabase/config.toml",
@@ -202,3 +248,66 @@ def test_supabase_and_deno_manifests_are_protected() -> None:
         assert change_size._is_protected(PurePosixPath(name)), name
     for name in ("other/config.toml", "config.jsonc", "src/app.ts"):
         assert not change_size._is_protected(PurePosixPath(name)), name
+
+
+def test_sql_rls_auth_tokenizer_handles_comments_quotes_and_long_policies(
+    tmp_path: Path,
+) -> None:
+    import hot_paths
+    import supabase_setup
+    import whole_project
+    from conftest import commit, init
+
+    good_sql = """
+/* CREATE POLICY "in_block" ON items USING (user_id = auth.uid());
+   /* nested CREATE POLICY "nested" ON items USING (user_id = auth.role()); */ */
+-- CREATE POLICY "in_line" ON items USING (user_id = auth.uid());
+CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$
+  CREATE POLICY "in_dollar" ON items USING (user_id = auth.uid());
+$$;
+CREATE FUNCTION g() RETURNS text LANGUAGE sql AS $body$
+  CREATE POLICY "in_tagged" ON items USING (user_id = auth.jwt() ->> 'role');
+$body$;
+SELECT 'CREATE POLICY "in_str" ON items USING (user_id = auth.uid());';
+CREATE POLICY "ok_uid" ON items FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
+CREATE POLICY "ok_jwt" ON items FOR SELECT TO authenticated USING (((SELECT auth.jwt()) -> 'roles' ->> 0) = 'admin');
+CREATE POLICY "ok_role" ON items FOR SELECT TO authenticated USING ((SELECT auth.role()) = 'authenticated');
+ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
+"""
+    assert supabase_setup.uncached_rls_auth_lines(good_sql) == []
+
+    long_clauses = "  col = 'x' OR\n" * 600
+    bad_sql = (
+        'CREATE POLICY "with_comment" ON items FOR SELECT TO authenticated\n'
+        "/* allow owner */ USING (user_id = auth.uid());\n"
+        'CREATE POLICY "in_exists" ON items FOR SELECT TO authenticated USING (\n'
+        "  EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = auth.uid())\n"
+        ");\n"
+        'CREATE POLICY "mixed" ON items FOR UPDATE TO authenticated\n'
+        "  USING (user_id = (SELECT auth.uid()))\n"
+        "  WITH CHECK (owner_id = auth.role());\n"
+        'CREATE POLICY "long_policy" ON items FOR SELECT TO authenticated USING (\n'
+        f"{long_clauses}"
+        "  owner_id = auth.jwt() ->> 'sub'\n"
+        ");\n"
+    )
+    hits = supabase_setup.uncached_rls_auth_lines(bad_sql)
+    assert hits == [
+        (2, "auth.uid()"),
+        (4, "auth.uid()"),
+        (8, "auth.role()"),
+        (610, "auth.jwt()"),
+    ]
+
+    repo = tmp_path / "sql-repo"
+    init(repo)
+    (repo / "supabase/migrations").mkdir(parents=True)
+    (repo / "supabase/migrations/001.sql").write_text(bad_sql)
+    commit(repo, "sql")
+    with pytest.raises(ValueError, match="HE-HOT-PATH"):
+        whole_project.validate_whole_project(repo)
+    assert len(hot_paths.sql_rls_results(repo, None)) == 4
+
+    (repo / "supabase/migrations/001.sql").write_text(good_sql)
+    assert hot_paths.sql_rls_results(repo, None) == []
+    whole_project.validate_whole_project(repo)

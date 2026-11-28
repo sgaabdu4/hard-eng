@@ -186,10 +186,93 @@ def test_deno_ci_tools_only_when_deno_present(
     assert len(only) == 1 and skipped == []
 
     needs_lock = tmp_path / "needs-lock"
-    needs_lock.mkdir()
+    init(needs_lock)
     _write(needs_lock, {"deno.json": '{"imports": {"x": "jsr:@std/assert@1.0.19"}}\n'})
+    commit(needs_lock, "base")
     with pytest.raises(ValueError, match="deno.lock is required"):
         deno_setup.deno_dependency(needs_lock)
+
+    inline_dep = tmp_path / "inline-dep"
+    init(inline_dep)
+    _write(
+        inline_dep,
+        {
+            "deno.json": "{}\n",
+            "src/mod.ts": 'import { z } from "npm:zod@3.24.2";\nexport const s = z.string();\n',
+        },
+    )
+    commit(inline_dep, "inline")
+    assert deno_setup.has_deno_dependencies(inline_dep)
+    with pytest.raises(ValueError, match="deno.lock is required"):
+        deno_setup.deno_dependency(inline_dep)
+
+
+def test_deno_segment_workspaces_fixtures_and_nested_js_source(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    """Segment-aware Deno workspace discovery, malformed fixture isolation, and Deno nested under JS src."""
+    bun_repo = tmp_path / "bun-with-fixture"
+    init(bun_repo)
+    _write(
+        bun_repo,
+        {
+            "package.json": json.dumps({"name": "web"}) + "\n",
+            "bun.lock": "{}\n",
+            "src/index.ts": "export const ok = 1;\n",
+            "tests/fixtures/deno.json": "{not valid json",
+        },
+    )
+    commit(bun_repo, "base")
+    manifests = gate_config.package_manifests(
+        bun_repo, gate_config.repository_files(bun_repo)
+    )
+    assert manifests == {(".", "javascript")}
+
+    seg_repo = tmp_path / "segment-ws"
+    init(seg_repo)
+    _write(
+        seg_repo,
+        {
+            "deno.json": json.dumps({"workspace": ["./packages/*"]}) + "\n",
+            "packages/top/deno.json": "{}\n",
+            "packages/top/mod.ts": "export const top = 1;\n",
+            "packages/top/nested/deno.json": "{}\n",
+            "packages/top/nested/mod.ts": "export const nested = 2;\n",
+        },
+    )
+    commit(seg_repo, "ws")
+    seg_manifests = gate_config.package_manifests(
+        seg_repo, gate_config.repository_files(seg_repo)
+    )
+    assert seg_manifests == {(".", "deno"), ("packages/top/nested", "deno")}
+
+    nested_js = tmp_path / "nested-under-src"
+    init(nested_js)
+    _write(
+        nested_js,
+        {
+            "package.json": json.dumps({"name": "web"}) + "\n",
+            "bun.lock": "{}\n",
+            "src/web.ts": "export const web = 1;\n",
+            "src/functions/deno.json": "{}\n",
+            "src/functions/fn.ts": "export const fn = 2;\n",
+        },
+    )
+    commit(nested_js, "nested")
+    installer.install(nested_js)
+    tsconfig = json.loads((nested_js / "tsconfig.json").read_text())
+    assert "src/functions" in tsconfig.get("exclude", [])
+    gates = json.loads((nested_js / "hard-eng.gates.json").read_text())
+    js_group = next(g for g in gates["packages"] if g["language"] == "javascript")
+    old_root = gate_runner.ROOT
+    try:
+        gate_runner.ROOT = nested_js
+        prod = gate_runner.production_files(
+            nested_js, js_group, groups=gates["packages"]
+        )
+    finally:
+        gate_runner.ROOT = old_root
+    assert prod == {(nested_js / "src/web.ts").resolve()}
 
 
 def test_deno_switch_offs_and_untrusted_json(tmp_path: Path) -> None:
@@ -253,8 +336,31 @@ def test_deno_switch_offs_and_untrusted_json(tmp_path: Path) -> None:
         },
         {
             "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
-            "imports": {"a": "jsr:@std/assert@1.0.19"},
+            "exclude": ["src/mod.ts"],
+        },
+        {
+            "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
+            "lint": {"include": ["src/mod_test.ts"]},
+        },
+        {
+            "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
+            "fmt": {"include": ["src/mod_test.ts"]},
+        },
+        {
+            "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
+            "test": {"include": ["other_test.ts"]},
+        },
+        {
+            "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
             "lock": False,
+        },
+        {
+            "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
+            "lock": "empty.lock",
+        },
+        {
+            "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
+            "lock": {"path": "empty.lock", "frozen": False},
         },
     ]
     for cfg in bad_configs:
@@ -271,15 +377,34 @@ def test_deno_switch_offs_and_untrusted_json(tmp_path: Path) -> None:
 
     for cmd, role in (
         (["deno", "lint", "--rules-exclude=no-var"], "lint"),
+        (["deno", "lint", "src/mod.ts"], "lint"),
         (["deno", "fmt"], "format"),
+        (["deno", "fmt", "--check", "src/mod.ts"], "format"),
         (["deno", "check", "--no-check"], "types"),
+        (["deno", "check", "-c", "profiles/custom.json"], "types"),
+        (["deno", "check", "src/mod.ts"], "types"),
         (["deno", "audit", "--ignore=GHSA-1"], "vulnerabilities"),
         (["deno", "audit", "--level=high"], "vulnerabilities"),
+        (["deno", "audit", "--lock=empty.lock"], "vulnerabilities"),
         (["deno", "install"], "lockfiles"),
+        (["deno", "install", "--frozen", "--lock=empty.lock"], "lockfiles"),
+        (["deno", "test", "src/mod_test.ts"], "tests"),
     ):
         with pytest.raises(ValueError):
             deno_setup.validate_deno_command(cmd, role)
-    for flag in ("--filter=ok", "--ignore=src", "--changed", "--retry=2"):
+    deno_setup.validate_deno_command(
+        ["deno", "test", "--junit-path=coverage/performance.xml", "tests/performance"],
+        "performance",
+    )
+    for flag in (
+        "--filter=ok",
+        "--ignore=src",
+        "--changed",
+        "--retry=2",
+        "-c",
+        "--lock=empty.lock",
+        "src/mod_test.ts",
+    ):
         with pytest.raises(ValueError, match="Focused test selection"):
             gate_runner.reject_test_filters(["deno", "test", flag], root, "deno")
 
@@ -331,7 +456,8 @@ def test_deno_switch_offs_and_untrusted_json(tmp_path: Path) -> None:
         "command": ["deno", "outdated", "--latest", "-r"],
     }
     with pytest.raises(
-        ValueError, match=r"jsr:@std/assert 1\.0\.0 → 1\.0\.19.*deno update -r --latest"
+        ValueError,
+        match=r"jsr:@std/assert 1\.0\.0 → 1\.0\.19.*deno update -r --latest --min-dep-age=P2D @std/assert zod",
     ):
         freshness.validate_freshness(outdated, gate, fetch=fake_fetch, now=now)
     outdated.write_text("")
@@ -413,7 +539,9 @@ def test_real_deno_end_to_end_and_tool_parity(
                 "  return a + b;\n"
                 "}\n"
             ),
-            "supabase/functions/fn-a/deno.json": json.dumps({"imports": {}}, indent=2)
+            "supabase/functions/fn-a/deno.json": json.dumps(
+                {"imports": {}, "compilerOptions": {"strict": True}}, indent=2
+            )
             + "\n",
             "supabase/functions/fn-a/index.ts": (
                 'import { add } from "../_shared/math.ts";\n\n'
@@ -482,8 +610,11 @@ def test_real_deno_end_to_end_and_tool_parity(
     assert audit.returncode == 0
     (fn_dir / "coverage/deno-audit.txt").write_text(audit.stdout)
     reports.validate_deno_audit(fn_dir / "coverage/deno-audit.txt")
+    _assert_deno_parity(deno, root, fn_dir)
 
-    # Parity 1: untrusted-input.d.ts causes real `deno check` to reject unvalidated JSON.parse.
+
+def _assert_deno_parity(deno: str, root: Path, fn_dir: Path) -> None:
+    # Parity 1: real `deno check` rejects unvalidated JSON.parse in root and member.
     probe = fn_dir / "_shared/probe.ts"
     probe.write_text(
         "export function bad(raw: string): number { return JSON.parse(raw).x; }\n"
@@ -496,6 +627,28 @@ def test_real_deno_end_to_end_and_tool_parity(
         text=True,
     )
     assert unchecked.returncode != 0 and "is of type 'unknown'" in unchecked.stderr
+    member_probe = fn_dir / "fn-a/probe.ts"
+    member_probe.write_text(
+        "export function badMember(raw: string): number { return JSON.parse(raw).x; }\n"
+    )
+    member_unchecked = subprocess.run(
+        [deno, "check", str(member_probe)],
+        check=False,
+        cwd=fn_dir,
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        member_unchecked.returncode != 0
+        and "is of type 'unknown'" in member_unchecked.stderr
+    )
+    member_probe.unlink()
+    member_cfg_path = fn_dir / "fn-a/deno.json"
+    saved_member_cfg = member_cfg_path.read_text()
+    member_cfg_path.write_text('{"compilerOptions": {"strict": true}}\n')
+    with pytest.raises(ValueError, match="HE-UNTRUSTED-JSON"):
+        deno_setup.validate_deno_config(fn_dir, root)
+    member_cfg_path.write_text(saved_member_cfg)
 
     # Parity 2: `// deno-lint-ignore` silences real `deno lint`, and Hard Eng catches it.
     probe.write_text("// deno-lint-ignore no-explicit-any\nexport const x: any = 1;\n")
@@ -568,3 +721,53 @@ def test_real_deno_end_to_end_and_tool_parity(
     assert deno_setup.deno_settings_switch_offs(
         root, "supabase/functions/deno.json", (fn_dir / "deno.json").read_text()
     )
+
+
+def test_root_deno_install_passes_fmt_and_small_jscpd(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    """Clean root Deno install passes `deno fmt --check` without editing AGENTS.md and small jscpd."""
+    deno = _ensure_deno()
+    root_deno = tmp_path / "root-deno"
+    init(root_deno)
+    _write(
+        root_deno,
+        {
+            "deno.json": "{}\n",
+            "src/tiny.ts": (
+                "export function add(a: number, b: number): number {\n"
+                "  return a + b;\n"
+                "}\n"
+            ),
+        },
+    )
+    commit(root_deno, "root")
+    installer.install(root_deno)
+    root_fmt = subprocess.run(
+        [deno, "fmt", "--check"],
+        check=False,
+        cwd=root_deno,
+        capture_output=True,
+        text=True,
+    )
+    assert root_fmt.returncode == 0, root_fmt.stdout + root_fmt.stderr
+    if jscpd := shutil.which("jscpd"):
+        jscpd_cmd = [
+            jscpd,
+            "src",
+            "--format",
+            "typescript,javascript,tsx,jsx",
+            "--threshold",
+            "0",
+            "--reporters",
+            "json",
+            "--output",
+            "coverage/jscpd",
+        ]
+        subprocess.run(
+            jscpd_cmd, check=True, cwd=root_deno, capture_output=True, text=True
+        )
+        reports.validate_jscpd(
+            root_deno / "coverage/jscpd/jscpd-report.json",
+            lambda: reports.jscpd_below_minimum(jscpd_cmd, root_deno, 30),
+        )
