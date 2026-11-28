@@ -14,6 +14,7 @@ TABLE = {"at": "Pay rent", "to": "Unit 4", "gap": 1050, "row": 1200}
 NEXT_TO = {"at": "Open unit", "to": "Unit 4", "gap": 8, "row": 1200}
 HALF = {"at": "Edge case", "to": "Unit 4", "gap": 600, "row": 1200}
 PAGE = values(reach=[STRIP, TABLE, NEXT_TO, HALF])
+MARKS = [{"at": name, "grouped": True} for name in ("Ask", "Notifications", "Logout")]
 SAMPLE = "image-1.png: Call tenant [judgement] sits across a wide blank span from the number Fix: put the button at the left"
 FAR = "far from its text"
 
@@ -117,7 +118,7 @@ def test_a_note_that_is_no_distance_claim_stays_a_judgement() -> None:
 
 
 def test_a_far_claim_on_a_control_with_no_reach_fact_cannot_stand() -> None:
-    top_bar = values(reach=[STRIP, TABLE])
+    top_bar = values(reach=[*MARKS, STRIP, TABLE])
     for key in ("Ask", "Notifications", "Logout"):
         assert key not in look_facts.item_keys(top_bar)["far"]
         for item in (
@@ -133,10 +134,7 @@ def test_a_far_claim_on_a_control_with_no_reach_fact_cannot_stand() -> None:
         assert " — code: " not in look_records.decide_line(
             line, {"image-1.png": top_bar}
         )
-    none_wide = values(reach=[])
-    assert judged(f"image-1.png: Ask [judgement] is {FAR} Fix: move it", none_wide)[
-        0
-    ].startswith("not done: ")
+    none_wide = values(reach=MARKS)
     covered = next(
         line
         for line in look_facts.measured_text(none_wide).split("\n")
@@ -147,6 +145,35 @@ def test_a_far_claim_on_a_control_with_no_reach_fact_cannot_stand() -> None:
         judged("image-1.png: Ask [judgement] is too dim Fix: darker", top_bar)[0]
         == "findings"
     )
+
+
+def test_a_far_claim_never_borrows_the_fact_of_a_control_with_the_same_name() -> None:
+    both = values(
+        reach=[
+            {"at": "Edit", "grouped": True},
+            {"at": "Edit", "to": "Unit 4", "gap": 1050, "row": 1200},
+        ]
+    )
+    assert look_facts.item_keys(both)["far"] == {"Edit #2"}
+    assert look_facts.grouped_names(both) == {"Edit", "Edit #1"}
+    for item in (
+        f"image-1.png: Edit [far] {FAR} Fix: move it",
+        f"image-1.png: Edit [judgement] is {FAR} Fix: move it",
+    ):
+        outcome, _ = judged(item, both)
+        assert outcome.startswith("not done: "), item
+    named = judged(f"image-1.png: Edit #2 [far] {FAR} Fix: move it", both)
+    assert named[0] == "findings"
+
+
+def test_a_note_about_where_a_control_sits_in_a_row_is_no_far_claim_on_another_control() -> (
+    None
+):
+    top_bar = values(reach=[*MARKS, STRIP])
+    note = "Delete draft at the far end of the row permanently deletes the draft"
+    outcome, rules = judged(f"image-1.png: {note} [judgement] Fix: confirm it", top_bar)
+    assert outcome == "findings"
+    assert any(line.startswith("Alignment: Fail") for line in rules)
 
 
 def test_an_unnamed_control_or_an_old_record_leaves_the_claim_to_the_reviewer() -> None:
