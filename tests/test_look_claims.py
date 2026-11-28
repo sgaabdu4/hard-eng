@@ -297,6 +297,8 @@ def test_a_tap_size_claim_in_other_words_is_refused_and_a_spacing_note_is_not(
         "Save tap target is below the minimum",
         "Save touch size is less than the floor",
         "Save is too small to tap near the bottom of the screen",
+        "Save tap target is below the WCAG minimum",
+        "Save is hard to tap",
     ):
         refused = judged_with_keys(
             f"image-1.png: {note} [judgement] Fix: enlarge it", TAPS
@@ -310,6 +312,7 @@ def test_a_tap_size_claim_in_other_words_is_refused_and_a_spacing_note_is_not(
         "Save is below the fold",
         "The tap target extends below the bottom of the dialog",
         "Save tap target sits under the sticky footer",
+        "Save is hard to tap because the sticky footer overlaps it",
     ):
         stays = judged_with_keys(
             f"image-1.png: {note} [judgement] Fix: change it", TAPS
