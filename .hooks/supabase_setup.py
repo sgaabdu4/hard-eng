@@ -1,29 +1,34 @@
 """Conditional Supabase detection, MCP configuration, and SQL RLS auth checking."""
 
-import io
+import ast
+import json
 import os
 import re
 import sys
-import tokenize
+import tomllib
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, urlparse
 
 from gate_config import JsonObject
-from source_scan import SLASH, code_without_comments
+from project_files import read_project_file
+from source_scan import SLASH, scanned_spans
 
 SUPABASE_CLOUD_MCP_URL = "https://mcp.supabase.com/mcp"
 SUPABASE_CONFIG_NAMES = frozenset({"config.toml", "config.jsonc"})
 SUPABASE_PROJECT_REF = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 SUPABASE_FEATURES = re.compile(r"^[a-z][a-z0-9_-]*(?:,[a-z][a-z0-9_-]*)*$")
 SUPABASE_JS_PKG = (
-    r"(?:(?:npm|jsr):)?@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)(?:@[^'\"]+)?"
+    r"(?:(?:npm|jsr):)?@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)(?:@[^'\"`$]+)?"
 )
-SUPABASE_IMPORT = re.compile(
+SUPABASE_JS_IMPORT = re.compile(
     rf"(?:(?:from|import)\s+['\"]{SUPABASE_JS_PKG}['\"]"
-    rf"|\bimport\s*\(\s*['\"]{SUPABASE_JS_PKG}['\"]\s*\)"
+    rf"|\bimport\s*\(\s*(?:['\"]{SUPABASE_JS_PKG}['\"]|`{SUPABASE_JS_PKG}`)\s*\)"
     rf"|\brequire\s*\(\s*['\"]@supabase/(?:supabase-js|ssr|auth-helpers-[\w-]+)['\"]\s*\)"
-    r"|\b(?:from\s+supabase(?:\.\w+)*\s+import|import\s+supabase\b)"
     r"|\b(?:import|export)\s+['\"]package:supabase(?:_flutter)?/)"
+)
+SUPABASE_PY_FALLBACK = re.compile(
+    r"^\s*(?:from\s+supabase(?:\.\w+)*\s+import\b|import\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*supabase\b)",
+    re.MULTILINE,
 )
 LEGACY_RUNNERS = frozenset({"npx", "bunx", "bun", "pnpm", "npm", "deno"})
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
@@ -33,6 +38,13 @@ RLS_AUTH_HEADER = (
     "HE-HOT-PATH: Wrap auth.uid(), auth.jwt() and auth.role() in (SELECT ...) "
     "inside CREATE POLICY so Postgres caches the result once per query instead of per row."
 )
+MCP_FILES = (
+    (".mcp.json", "mcpServers"),
+    (".codex/config.toml", "mcp_servers"),
+    (".agents/mcp_config.json", "mcpServers"),
+)
+CORRELATED_KEYWORDS = frozenset({"from", "where", "join"})
+ALLOWED_SCHEMAS = frozenset({"auth", "pg_catalog"})
 
 
 def is_supabase_config(relative: Path | PurePosixPath) -> bool:
@@ -44,30 +56,45 @@ def is_supabase_config(relative: Path | PurePosixPath) -> bool:
     )
 
 
-def _strip_python_comments(source: str) -> str:
+def _python_imports_supabase(source: str) -> bool:
     try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-    except (tokenize.TokenError, IndentationError, SyntaxError):
-        return "\n".join(
-            "" if line.lstrip().startswith("#") else line
-            for line in source.splitlines()
-        )
-    parts: list[str] = []
-    for token in tokens:
-        if token.type != tokenize.COMMENT:
-            parts.append(token.string)
-            if token.type in {tokenize.NAME, tokenize.NUMBER}:
-                parts.append(" ")
-    return "".join(parts)
+        tree = ast.parse(source)
+    except SyntaxError:
+        return SUPABASE_PY_FALLBACK.search(source) is not None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+            alias.name == "supabase" or alias.name.startswith("supabase.")
+            for alias in node.names
+        ):
+            return True
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module is not None
+            and (node.module == "supabase" or node.module.startswith("supabase."))
+        ):
+            return True
+    return False
+
+
+def _slash_imports_supabase(source: str, suffix: str) -> bool:
+    spans = [(start, end) for _, start, end, _ in scanned_spans(source, suffix)]
+    for match in SUPABASE_JS_IMPORT.finditer(source):
+        pos = match.start()
+        if not any(start <= pos < end for start, end in spans):
+            return True
+    return False
 
 
 def uses_supabase(source: str, suffix: str = "") -> bool:
-    cleaned = source
+    if "supabase" not in source:
+        return False
+    if suffix == ".py":
+        return _python_imports_supabase(source)
     if suffix in SLASH:
-        cleaned = code_without_comments(source, suffix)
-    elif suffix == ".py":
-        cleaned = _strip_python_comments(source)
-    return SUPABASE_IMPORT.search(cleaned) is not None
+        return _slash_imports_supabase(source, suffix)
+    return SUPABASE_JS_IMPORT.search(source) is not None or _python_imports_supabase(
+        source
+    )
 
 
 def _valid_cloud_param(key: str, value: str) -> bool:
@@ -105,12 +132,28 @@ def supabase_cloud_url(value: object) -> bool:
     return True
 
 
+def _canonical_cloud_url(url: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+    parsed = urlparse(url)
+    params = tuple(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
+    return parsed.path.rstrip("/"), params
+
+
 def supabase_cloud_host(url_value: str) -> bool:
     endpoint = urlparse(url_value)
     if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
         raise ValueError("SUPABASE_URL must be the deployed HTTP(S) endpoint")
     host = endpoint.hostname
     return host == "supabase.co" or host.endswith(".supabase.co")
+
+
+def _supabase_url_project_ref(url_value: str) -> str | None:
+    host = urlparse(url_value).hostname or ""
+    if not host.endswith(".supabase.co"):
+        return None
+    prefix = host.removesuffix(".supabase.co")
+    if "." in prefix or SUPABASE_PROJECT_REF.fullmatch(prefix) is None:
+        return None
+    return prefix
 
 
 def _legacy_stdio(server: JsonObject) -> bool:
@@ -130,61 +173,131 @@ def _url_project_ref(url: str) -> str | None:
     return None
 
 
-def _validate_existing_entries(root: Path, existing: list[JsonObject]) -> None:
-    from mcp_setup import repository_launcher, server_url
+def _raw_supabase_entries(root: Path) -> list[tuple[str, JsonObject]]:
+    found: list[tuple[str, JsonObject]] = []
+    for name, section in MCP_FILES:
+        path = root / name
+        if not path.is_file():
+            continue
+        parsed = read_project_file(
+            path, root, tomllib.loads if name.endswith(".toml") else json.loads
+        )
+        servers = parsed.get(section, {})
+        if not isinstance(servers, dict) or "supabase" not in servers:
+            continue
+        entry = servers["supabase"]
+        if not isinstance(entry, dict):
+            raise TypeError(
+                f"Unsupported existing Supabase MCP entry in {name}; expected an object"
+            )
+        found.append((name, entry))
+    return found
 
-    for server in existing:
+
+def _validate_url_entry(host_file: str, server: JsonObject) -> None:
+    url = server.get("url")
+    server_url = server.get("serverUrl")
+    if host_file.endswith(".toml") and ("serverUrl" in server or "type" in server):
+        raise ValueError(
+            f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
+        )
+    if url is not None and server_url is not None and url != server_url:
+        raise ValueError(
+            f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
+        )
+    chosen = url if url is not None else server_url
+    transport = server.get("type")
+    if (
+        transport not in (None, "http")
+        or server.get("command") is not None
+        or server.get("args") is not None
+        or server.get("env") is not None
+        or not supabase_cloud_url(chosen)
+    ):
+        raise ValueError(
+            f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
+        )
+
+
+def _validate_existing_entries(
+    root: Path, entries: list[tuple[str, JsonObject]]
+) -> None:
+    from mcp_setup import repository_launcher
+
+    for host_file, server in entries:
         if _legacy_stdio(server):
             raise ValueError(
                 "Legacy Supabase stdio entry needs Cloud OAuth or the repository secret-loading "
                 "launcher ./scripts/supabase-mcp; preserve settings and migrate before setup"
             )
-        url = server_url(server)
-        command = server.get("command")
-        if url is not None:
-            if command is not None or not supabase_cloud_url(url):
-                raise ValueError(
-                    "Unsupported existing Supabase MCP entry; resolve or migrate it before setup"
-                )
+        if server.get("url") is not None or server.get("serverUrl") is not None:
+            _validate_url_entry(host_file, server)
             continue
-        if repository_launcher(root, command) is None:
+        transport = server.get("type")
+        if (
+            (host_file.endswith(".toml") and "type" in server)
+            or transport not in (None, "stdio")
+            or repository_launcher(root, server.get("command")) is None
+        ):
             raise ValueError(
-                "Unsupported existing Supabase MCP entry; resolve or migrate it before setup"
+                f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
             )
 
 
-def _resolve_cloud_url(existing: list[JsonObject]) -> str | None:
+def _apply_project_ref(
+    by_key: dict[tuple[str, tuple[tuple[str, str], ...]], str],
+    project_ref: str,
+    host_ref: str | None,
+) -> None:
+    if SUPABASE_PROJECT_REF.fullmatch(project_ref) is None:
+        raise ValueError(
+            "SUPABASE_PROJECT_REF must contain only lowercase letters, digits and hyphens"
+        )
+    if host_ref is not None and host_ref != project_ref:
+        raise ValueError(
+            "Conflicting SUPABASE_URL and SUPABASE_PROJECT_REF; resolve the intended project before setup"
+        )
+    if not by_key:
+        default = f"{SUPABASE_CLOUD_MCP_URL}?project_ref={project_ref}&read_only=true"
+        by_key[_canonical_cloud_url(default)] = default
+    elif any(_url_project_ref(url) != project_ref for url in by_key.values()):
+        raise ValueError(
+            "Conflicting SUPABASE_PROJECT_REF and Supabase MCP URL; resolve the intended project before setup"
+        )
+
+
+def _resolve_cloud_url(
+    existing: list[JsonObject], host_ref: str | None = None
+) -> str | None:
     from mcp_setup import server_url
 
-    urls = {
-        str(url) for server in existing if supabase_cloud_url(url := server_url(server))
-    }
+    by_key: dict[tuple[str, tuple[tuple[str, str], ...]], str] = {}
+    for server in existing:
+        if supabase_cloud_url(url := server_url(server)):
+            by_key.setdefault(_canonical_cloud_url(str(url)), str(url))
     env_url = os.environ.get("SUPABASE_MCP_URL", "").strip() or None
     if env_url is not None:
         if not supabase_cloud_url(env_url):
             raise ValueError(
                 "SUPABASE_MCP_URL must use https://mcp.supabase.com/mcp with only documented query parameters and no fragments"
             )
-        urls.add(env_url)
-    project_ref = os.environ.get("SUPABASE_PROJECT_REF", "").strip() or None
-    if project_ref is not None:
-        if SUPABASE_PROJECT_REF.fullmatch(project_ref) is None:
-            raise ValueError(
-                "SUPABASE_PROJECT_REF must contain only lowercase letters, digits and hyphens"
-            )
-        if not urls:
-            urls.add(
-                f"{SUPABASE_CLOUD_MCP_URL}?project_ref={project_ref}&read_only=true"
-            )
-        elif any(_url_project_ref(url) != project_ref for url in urls):
-            raise ValueError(
-                "Conflicting SUPABASE_PROJECT_REF and Supabase MCP URL; resolve the intended project before setup"
-            )
-    if len(urls) > 1:
+        by_key.setdefault(_canonical_cloud_url(env_url), env_url)
+    if project_ref := os.environ.get("SUPABASE_PROJECT_REF", "").strip():
+        _apply_project_ref(by_key, project_ref, host_ref)
+    if len(by_key) > 1:
         raise ValueError(
             "Conflicting Supabase MCP targets; resolve the intended service before setup"
         )
-    return next(iter(urls), None)
+    chosen = next(iter(by_key.values()), None)
+    if (
+        chosen is not None
+        and host_ref is not None
+        and _url_project_ref(chosen) != host_ref
+    ):
+        raise ValueError(
+            "Conflicting SUPABASE_URL project and Supabase MCP URL; resolve the intended project before setup"
+        )
+    return chosen
 
 
 def _existing_launcher(root: Path, existing: list[JsonObject]) -> str | None:
@@ -222,14 +335,20 @@ def _pending_supabase(self_hosted: bool) -> None:
 
 def supabase_server(root: Path) -> JsonObject | None:
     """Resolve Cloud OAuth or self-hosted Supabase MCP without storing secrets in tracked config."""
-    from mcp_setup import existing_servers, repository_launcher, service_value
+    from mcp_setup import repository_launcher, service_value
 
-    existing = existing_servers(root, "supabase")
-    _validate_existing_entries(root, existing)
+    entries = _raw_supabase_entries(root)
+    _validate_existing_entries(root, entries)
+    existing = [entry for _, entry in entries]
     configured_launcher = _existing_launcher(root, existing)
     url_value = service_value(existing, "SUPABASE_URL")
     host_cloud = supabase_cloud_host(url_value) if url_value is not None else None
-    cloud_url = _resolve_cloud_url(existing)
+    host_ref = (
+        _supabase_url_project_ref(url_value)
+        if url_value is not None and host_cloud
+        else None
+    )
+    cloud_url = _resolve_cloud_url(existing, host_ref)
     if cloud_url is not None:
         if host_cloud is False:
             raise ValueError(
@@ -352,13 +471,56 @@ def _sql_statements(text: str) -> list[list[tuple[str, str, int]]]:
     return statements
 
 
-def _is_cached_scalar_select(tokens: list[tuple[str, str, int]], pos: int) -> bool:
-    back = pos - 1
-    while back >= 0 and tokens[back][0] == "PUNCT" and tokens[back][1] == "(":
-        back -= 1
-    if back < 1 or tokens[back][0] != "WORD" or tokens[back][1] != "select":
+def _paren_pairs(tokens: list[tuple[str, str, int]]) -> dict[int, int]:
+    stack: list[int] = []
+    pairs: dict[int, int] = {}
+    for index, (kind, value, _) in enumerate(tokens):
+        if kind == "PUNCT" and value == "(":
+            stack.append(index)
+        elif kind == "PUNCT" and value == ")" and stack:
+            pairs[stack.pop()] = index
+    return pairs
+
+
+def _subquery_is_uncorrelated_initplan(
+    tokens: list[tuple[str, str, int]], start: int, end: int
+) -> bool:
+    depth = 0
+    for idx in range(start + 2, end):
+        kind, value, _ = tokens[idx]
+        if kind == "PUNCT" and value == "(":
+            depth += 1
+            continue
+        if kind == "PUNCT" and value == ")":
+            depth -= 1
+            continue
+        if depth == 0 and kind == "WORD" and value in CORRELATED_KEYWORDS:
+            return False
+        if (
+            kind in {"WORD", "IDENT"}
+            and value not in ALLOWED_SCHEMAS
+            and idx + 2 < end
+            and tokens[idx + 1][:2] == ("PUNCT", ".")
+            and tokens[idx + 2][0] in {"WORD", "IDENT"}
+        ):
+            return False
+    return True
+
+
+def _is_cached_scalar_select(
+    tokens: list[tuple[str, str, int]], pairs: dict[int, int], pos: int
+) -> bool:
+    enclosing = [
+        (open_idx, close_idx)
+        for open_idx, close_idx in pairs.items()
+        if open_idx < pos < close_idx
+        and open_idx + 1 < close_idx
+        and tokens[open_idx + 1][:2] == ("WORD", "select")
+    ]
+    if not enclosing:
         return False
-    return tokens[back - 1][0] == "PUNCT" and tokens[back - 1][1] == "("
+    open_idx, close_idx = max(enclosing, key=lambda span: span[0])
+    return _subquery_is_uncorrelated_initplan(tokens, open_idx, close_idx)
 
 
 def _policy_uncached_calls(
@@ -372,6 +534,7 @@ def _policy_uncached_calls(
         or tokens[1][1] != "policy"
     ):
         return []
+    pairs = _paren_pairs(tokens)
     hits: list[tuple[int, str]] = []
     for pos in range(2, len(tokens) - 4):
         kind, value, line = tokens[pos]
@@ -383,7 +546,7 @@ def _policy_uncached_calls(
             and tokens[pos + 2][1] in RLS_AUTH_FUNCTIONS
             and tokens[pos + 3][:2] == ("PUNCT", "(")
             and tokens[pos + 4][:2] == ("PUNCT", ")")
-            and not _is_cached_scalar_select(tokens, pos)
+            and not _is_cached_scalar_select(tokens, pairs, pos)
         ):
             hits.append((line, f"auth.{tokens[pos + 2][1]}()"))
     return hits
@@ -391,7 +554,8 @@ def _policy_uncached_calls(
 
 def uncached_rls_auth_lines(text: str) -> list[tuple[int, str]]:
     """Return (1-based line, call) for each unwrapped auth.uid/jwt/role() inside CREATE POLICY."""
-    if "policy" not in text.lower() or "auth." not in text.lower():
+    lowered = text.lower()
+    if "policy" not in lowered or "auth" not in lowered:
         return []
     return [
         hit for stmt in _sql_statements(text) for hit in _policy_uncached_calls(stmt)

@@ -457,9 +457,11 @@ def test_deno_switch_offs_and_untrusted_json(tmp_path: Path) -> None:
     }
     with pytest.raises(
         ValueError,
-        match=r"jsr:@std/assert 1\.0\.0 → 1\.0\.19.*deno update -r --latest --min-dep-age=P2D @std/assert zod",
+        match=r"jsr:@std/assert 1\.0\.0 → 1\.0\.19.*deno update -r --latest --min-dep-age=P2D`",
     ):
-        freshness.validate_freshness(outdated, gate, fetch=fake_fetch, now=now)
+        freshness.validate_freshness(
+            outdated, gate, fetch=fake_fetch, now=now, directory=tmp_path
+        )
     outdated.write_text("")
     freshness.validate_freshness(outdated, gate, fetch=fake_fetch, now=now)
 
@@ -771,3 +773,119 @@ def test_root_deno_install_passes_fmt_and_small_jscpd(
             root_deno / "coverage/jscpd/jscpd-report.json",
             lambda: reports.jscpd_below_minimum(jscpd_cmd, root_deno, 30),
         )
+        (root_deno / "src/copy.ts").write_text((root_deno / "src/tiny.ts").read_text())
+        subprocess.run(
+            jscpd_cmd, check=True, cwd=root_deno, capture_output=True, text=True
+        )
+        with pytest.raises(ValueError, match="jscpd"):
+            reports.validate_jscpd(
+                root_deno / "coverage/jscpd/jscpd-report.json",
+                lambda: reports.jscpd_below_minimum(jscpd_cmd, root_deno, 30),
+            )
+
+
+def test_deno_round2_guards_aliases_references_and_bare_test(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    """Inline frozen entrypoints, local aliases, directory globs, attached flags, TS refs, test.ts, and alias updates."""
+    local_alias = tmp_path / "local-alias"
+    init(local_alias)
+    _write(
+        local_alias,
+        {
+            "deno.json": json.dumps(
+                {
+                    "imports": {"@/": "./src/", "colors": "npm:picocolors@1.0.0"},
+                    "compilerOptions": {"types": [".hooks/untrusted-input.d.ts"]},
+                }
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "src/routes/bad.ts": "export const bad = 1;\n",
+            "src/test.ts": 'Deno.test("ok", () => {});\n',
+        },
+    )
+    commit(local_alias, "base")
+    assert deno_setup.deno_update_filters(local_alias, ["npm:picocolors"]) == ["colors"]
+    assert deno_setup.deno_update_filters(local_alias, ["npm:unknown"]) == []
+    assert gate_config.nonproduction_source(Path("src/test.ts"))
+    for bad_cfg in (
+        {"exclude": ["src/*"]},
+        {"exclude": ["src/../src/routes/bad.ts"]},
+        {"test": {"exclude": ["src/test.ts"]}},
+    ):
+        assert deno_setup.deno_settings_switch_offs(
+            local_alias, "deno.json", json.dumps(bad_cfg)
+        )
+
+    local_only = tmp_path / "local-only"
+    init(local_only)
+    _write(
+        local_only,
+        {
+            "deno.json": json.dumps({"imports": {"@/": "./src/"}}) + "\n",
+            "src/mod.ts": 'import { a } from "@/a.ts";\nexport const x = a;\n',
+        },
+    )
+    commit(local_only, "local")
+    assert not deno_setup.has_deno_dependencies(local_only)
+
+    inline = tmp_path / "inline-lock"
+    init(inline)
+    _write(
+        inline,
+        {
+            "deno.json": "{}\n",
+            "src/mod.ts": 'import pc from "npm:picocolors@1.0.0";\nexport const x = pc;\n',
+        },
+    )
+    commit(inline, "inline")
+    with pytest.raises(ValueError, match="--entrypoint src/mod.ts"):
+        deno_setup.deno_dependency(inline)
+    assert deno_setup.prepare_deno_command(
+        inline, ["deno", "install", "--frozen"], "lockfiles"
+    ) == ["deno", "install", "--frozen", "--entrypoint", "src/mod.ts"]
+    (inline / "deno.lock").write_text("{}\n")
+    assert deno_setup.prepare_deno_command(inline, ["deno", "check"], "types") == [
+        "deno",
+        "check",
+        "--frozen",
+    ]
+
+    for cmd, role in (
+        (["deno", "check", "-cprofiles/custom.json"], "types"),
+        (["deno", "lint", "--rules"], "lint"),
+        (["deno", "check", "--doc-only"], "types"),
+        (["deno", "test", "--env-file", "src/test.ts"], "tests"),
+    ):
+        with pytest.raises(ValueError):
+            deno_setup.validate_deno_command(cmd, role)
+    with pytest.raises(ValueError, match="Focused test selection"):
+        gate_runner.reject_test_filters(
+            ["deno", "test", "--env-file", "src/test.ts"], local_alias, "deno"
+        )
+
+    ts_refs = tmp_path / "ts-refs"
+    init(ts_refs)
+    _write(
+        ts_refs,
+        {
+            "package.json": json.dumps({"name": "app"}) + "\n",
+            "bun.lock": "{}\n",
+            "tsconfig.json": json.dumps(
+                {"files": [], "references": [{"path": "./tsconfig.app.json"}]}
+            )
+            + "\n",
+            "tsconfig.app.json": json.dumps(
+                {"compilerOptions": {"strict": True}, "include": ["src"]}
+            )
+            + "\n",
+            "src/app.ts": "export const app = 1;\n",
+            "src/functions/deno.json": "{}\n",
+            "src/functions/fn.ts": "export const fn = 2;\n",
+        },
+    )
+    commit(ts_refs, "refs")
+    installer.install(ts_refs)
+    app_ts = json.loads((ts_refs / "tsconfig.app.json").read_text())
+    assert "src/functions" in app_ts.get("exclude", [])

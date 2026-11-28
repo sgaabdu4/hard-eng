@@ -351,14 +351,20 @@ def validate_freshness(
             print(f"{name} {target} needs a dependency that is not 2 days old yet")
         stale = [item for item in stale if item not in early]
     if stale:
-        raw_names = (
-            name.removeprefix("jsr:").removeprefix("npm:") if tool == "deno" else name
-            for name, _, _ in stale
-        )
-        names = " ".join(dict.fromkeys(raw_names))
+        if tool == "deno":
+            from deno_setup import deno_update_filters
+
+            filters = deno_update_filters(
+                directory, list(dict.fromkeys(name for name, _, _ in stale))
+            )
+            names = " ".join(filters)
+        else:
+            names = " ".join(dict.fromkeys(name for name, _, _ in stale))
         recursive = "-r " if "-r" in gate["command"] else ""
-        step = UPGRADES.get(tool, "").format(
-            recursive=recursive, names=names, age=RELEASE_AGE_SECONDS
+        step = (
+            UPGRADES.get(tool, "")
+            .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
+            .rstrip()
         )
         step = f"Run `{step}` in a separate PR first (baseline repair)."
         if tool == "uv":

@@ -267,34 +267,47 @@ def describe(result: dict[str, object]) -> str:
     return f"{result['path']}:{start['line']} {extra['message']}"
 
 
-def sql_rls_results(root: Path, paths: list[str] | None) -> list[dict[str, object]]:
-    from supabase_setup import RLS_AUTH_HEADER, uncached_rls_auth_lines
+SQL_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".agents",
+        ".hooks",
+        ".venv",
+        "venv",
+        "node_modules",
+        "coverage",
+        ".hard-eng",
+    }
+)
 
-    prefixes = tuple(
-        PurePosixPath(p).as_posix().rstrip("/")
-        for p in (paths or ["."])
-        if p not in {".", "./"}
-    )
-    sql_files = [
-        path.relative_to(root).as_posix()
-        for path in repository_files(root)
-        if path.suffix == ".sql"
-        and not path.relative_to(root).as_posix().startswith((".agents/", ".hooks/"))
-        and not nonproduction_source(path.relative_to(root))
-        and (
-            not prefixes
-            or any(
-                path.relative_to(root).as_posix() == pref
-                or path.relative_to(root).as_posix().startswith(f"{pref}/")
-                for pref in prefixes
-            )
-        )
-    ]
+
+def _walk_sql_files(root: Path, paths: list[str] | None) -> list[str]:
+    base = root.resolve()
+    candidates: set[str] = set()
+    for raw in paths or ["."]:
+        target = (base / raw).resolve()
+        if not target.is_relative_to(base) or not target.exists():
+            continue
+        items = [target] if target.is_file() else target.rglob("*.sql")
+        for item in items:
+            if not item.is_file() or item.is_symlink() or item.suffix != ".sql":
+                continue
+            rel = item.relative_to(base)
+            if SQL_SKIP_DIRS & set(rel.parts) or nonproduction_source(rel):
+                continue
+            candidates.add(rel.as_posix())
+    return sorted(candidates)
+
+
+def sql_rls_results(root: Path, paths: list[str] | None) -> list[dict[str, object]]:
+    sql_files = _walk_sql_files(root, paths)
     if not sql_files:
         return []
-    skipped = generated_sources(root, sql_files)
+    from supabase_setup import RLS_AUTH_HEADER, uncached_rls_auth_lines
+
+    skipped = generated_sources(root, sql_files) if (root / ".git").exists() else set()
     found: list[dict[str, object]] = []
-    for name in sorted(sql_files):
+    for name in sql_files:
         if name in skipped:
             continue
         text = (root / name).read_text(errors="replace")
