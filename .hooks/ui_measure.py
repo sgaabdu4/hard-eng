@@ -647,7 +647,7 @@ const pageBar = (bar) => {
   if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
   const r = bar.getBoundingClientRect(), root = document.documentElement;
   if (r.width < LIMITS.page_bar_share * root.clientWidth) return false;
-  const edge = bar.matches("footer,[role=contentinfo]") ? document.body.getBoundingClientRect().bottom - r.bottom : r.top + scrollY;
+  const edge = bar.matches("footer,[role=contentinfo]") ? Math.abs(document.body.getBoundingClientRect().bottom - r.bottom) : r.top + scrollY;
   return edge <= LIMITS.page_bar_edge_px;
 };
 const grouped = (el) => {
