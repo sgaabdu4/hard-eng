@@ -131,7 +131,7 @@ SIDEBAR = (
     f"{STYLE}<style>body{{display:flex}}</style><body>"
     "<nav style='width:200px'><a href='#'>Listings</a> <a href='#'>Landlords</a></nav>"
     "<main style='width:1000px'><div style='display:flex;justify-content:flex-end'>"
-    "<select style='min-height:44px'><option>Any House Flat</option></select></div>"
+    "<select aria-label='Property type' style='min-height:44px'><option>Any</option><option>House</option><option>Flat</option></select></div>"
     "<div class=bar style='width:340px'><span>412 3rd Ave</span>"
     f"<button style='{BUTTON}'>Call tenant</button></div></main></body>"
 )
@@ -189,4 +189,30 @@ def test_a_control_is_never_paired_with_text_from_another_page_region(
         for item in record["measured"]["reach"]
         if item.get("grouped") is True
     ]
-    assert marked == ["Any House Flat"], marked
+    assert marked == ["Property type"], marked
+
+
+NAMED_SELECTS = (
+    "<!doctype html><html lang=en><title>Selects</title>"
+    "<style>body{margin:0;font:16px sans-serif}</style><body><main><h1>Search</h1>"
+    "<label for=kind>Property type</label>"
+    "<select id=kind style='min-height:44px'><option>Any</option><option>House</option><option>Flat</option></select>"
+    "<select aria-label='Sort order' style='min-height:44px'><option>Newest</option><option>Oldest</option></select>"
+    "<span id=beds>Bedrooms</span>"
+    "<select aria-labelledby=beds style='min-height:44px'><option>One</option><option>Two</option></select>"
+    "</main></body>"
+)
+
+
+def test_a_native_select_is_named_by_its_label_and_not_by_its_options(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = json.loads(
+        measured_page(tmp_path, site, browser, "selects", NAMED_SELECTS)
+    )
+    measured = record["measured"]
+    names = sorted(item["at"] for item in measured["sizes"]["controls"])
+    assert names == ["Bedrooms", "Property type", "Sort order"], names
+    reached = sorted(item["at"] for item in measured["reach"])
+    assert reached == ["Bedrooms", "Property type", "Sort order"], reached
+    assert {fact.key for fact in reach_facts(measured)} >= {"Property type"}
