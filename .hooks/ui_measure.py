@@ -46,7 +46,7 @@ ITEM_KINDS = {
     "gap": "a claim that two neighbours touch, which opens its note after the tag with that claim, such as chips touch; any other gap item is judgement",
     "radius": "a claim that the corners are square, which opens its note after the tag with that claim, such as square corners; any other radius item is judgement",
     "tap": "the control size against its tap floor",
-    "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text",
+    "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text; a control in a header, nav, footer, toolbar or tab list has no fact, so no far claim stands on it",
     "weight": "a claim that the element is bolder or lighter than named elements, which opens its note after the tag with bolder than or lighter than; a weight that is only unlike a neighbour is judgement",
     "align": "whether the text is centred in its parent: a claim that it is not (the default), or, when the note after the tag opens with the claim centred, a claim that it is; any other alignment claim is judgement",
     "judgement": "anything else: placement, any other alignment or weight claim, line count, wording",
@@ -636,9 +636,10 @@ for (const host of texts) {
 const reach = [];
 const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
+const GROUPED = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo],[role=toolbar],[role=menubar],[role=tablist]";
 for (const el of controls) {
   const at = factName(el);
-  if (!at) continue;
+  if (!at || el.closest(GROUPED)) continue;
   const b = el.getBoundingClientRect();
   const chain = new Map();
   let depth = 0;

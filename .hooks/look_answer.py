@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from look_facts import claim_in, decided_by_code
+from look_facts import claim_in, claim_word, decided_by_code
 from plans import split_rule_line, usability_lines, usability_rules
 
 WORD = re.compile(r"\w")
@@ -25,6 +25,11 @@ CLAIM_NOTES = {
     "tap": "Code decides the tap size of this control from its measured size, so write the note as `too small to tap`",
     "far": "Code decides the distance from this control to its text from the measured row, so write the note as `far from its text`",
 }
+NO_REACH = (
+    "no reach fact in that image, so code cannot prove it: a control in a "
+    "header, nav, footer, toolbar or tab list, or with no text before it in its row, has no reach fact. "
+    "Drop the item"
+)
 RECHECK_LINE = re.compile(r"(?i)^recheck\s+R(\d+)\s*:\s*(still shown|gone)\b(.*)")
 NUMBER = re.compile(r"\d+")
 COUNT_LIST = r"\d+(?:\s*/\s*\d+)*"
@@ -220,6 +225,10 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
     if item.kind in MEASURED_KINDS:
         if item.element in held.get(item.kind, ()):
             return None
+        if item.kind == "far" and "far" in held:
+            return (
+                f"not done: `{item.frame}: {item.element} [far]` has {NO_REACH}: {line}"
+            )
         return (
             f"not done: `{item.frame}: {item.element} [{item.kind}]` names no key of that image for the kind {item.kind}. "
             f"Copy one key exactly as the measured values list it, with no other word before the tag, "
@@ -232,6 +241,8 @@ def key_problem(item: Item, keys: Keys, line: str) -> str | None:
             f"Write it as `{item.frame}: {key} [{kind}] <note>`, with the key copied exactly, "
             f"so that code checks the claim against the measured value. {CLAIM_NOTES[kind]}: {line}"
         )
+    if "far" in held and claim_word("far", f"{item.element} {item.note}"):
+        return f"not done: `{item.text}` states a far claim, and the control it names has {NO_REACH}: {line}"
     return None
 
 

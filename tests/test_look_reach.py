@@ -116,11 +116,44 @@ def test_a_note_that_is_no_distance_claim_stays_a_judgement() -> None:
         assert not outcome.startswith("not done: "), note
 
 
+def test_a_far_claim_on_a_control_with_no_reach_fact_cannot_stand() -> None:
+    top_bar = values(reach=[STRIP, TABLE])
+    for key in ("Ask", "Notifications", "Logout"):
+        assert key not in look_facts.item_keys(top_bar)["far"]
+        for item in (
+            f"image-1.png: {key} [far] {FAR} Fix: move it",
+            f"image-1.png: {key} [judgement] is {FAR} Fix: move it",
+            f"image-1.png: {key} [judgement] sits across a wide blank span from the brand Fix: move it",
+        ):
+            outcome, rules = judged(item, top_bar)
+            assert outcome.startswith("not done: "), item
+            assert "no reach fact" in outcome, item
+            assert rules == [], item
+        line = f"Alignment: Fail — image-1.png: {key} [far] {FAR} Fix: move it."
+        assert " — code: " not in look_records.decide_line(
+            line, {"image-1.png": top_bar}
+        )
+    none_wide = values(reach=[])
+    assert judged(f"image-1.png: Ask [judgement] is {FAR} Fix: move it", none_wide)[
+        0
+    ].startswith("not done: ")
+    covered = next(
+        line
+        for line in look_facts.measured_text(none_wide).split("\n")
+        if line.startswith("far:")
+    )
+    assert "no control with text before it" in covered, covered
+    assert (
+        judged("image-1.png: Ask [judgement] is too dim Fix: darker", top_bar)[0]
+        == "findings"
+    )
+
+
 def test_an_unnamed_control_or_an_old_record_leaves_the_claim_to_the_reviewer() -> None:
     old = values()
     listed = look_facts.measured_text(old)
     assert "far: no reach facts in this record, so code does not decide far" in listed
-    assert look_facts.item_keys(old)["far"] == frozenset()
+    assert "far" not in look_facts.item_keys(old)
     assert look_facts.verdict("far", "Call tenant", old, FAR) is None
     outcome, rules = judged(SAMPLE, old)
     assert outcome == "findings"

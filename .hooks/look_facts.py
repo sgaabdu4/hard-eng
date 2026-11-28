@@ -78,6 +78,10 @@ def _controls(measured: dict[str, object]) -> list[dict[str, object]]:
     )
 
 
+def _has_reach(measured: dict[str, object]) -> bool:
+    return isinstance(measured.get("reach"), list)
+
+
 def _num(value: object) -> float:
     return float(value) if isinstance(value, int | float) else 0.0
 
@@ -321,7 +325,7 @@ def _listed(facts: list[Fact], floor_note: str) -> list[str]:
     return lines
 
 
-def _covered(kind: str, facts: list[Fact]) -> str:
+def _covered(kind: str, facts: list[Fact], measured: dict[str, object]) -> str:
     count, outside = len(facts), sum(fact.ok is False for fact in facts)
     floor = LIMITS["text_px"]
     if kind == "size":
@@ -332,11 +336,14 @@ def _covered(kind: str, facts: list[Fact]) -> str:
             f"({LIMITS['control_px']} px; {LIMITS['link_px']} px for a link at {LIMITS['desktop_px']} px and wider)"
         )
     if kind == "far":
-        if not count:
+        if not _has_reach(measured):
             return "far: no reach facts in this record, so code does not decide far"
+        if not count:
+            return "far: no control with text before it in this record outside a header, nav, footer, toolbar or tab list, so a far claim is refused"
         return (
             f"far: checked for all {count} controls with text before them: {outside} far from it "
-            f"(a row over {LIMITS['wide_row_px']} px wide and a gap over {LIMITS['far_gap_share']:.0%} of it)"
+            f"(a row over {LIMITS['wide_row_px']} px wide and a gap over {LIMITS['far_gap_share']:.0%} of it); "
+            "a control in a header, nav, footer, toolbar or tab list has no fact, so a far claim on it is refused"
         )
     if kind == "align":
         counted = sum(fact.ok is not None for fact in facts)
@@ -364,7 +371,7 @@ def measured_text(measured: dict[str, object]) -> str:
     lines: list[str] = []
     for kind, build in FACTS.items():
         facts = build(measured)
-        lines.append(_covered(kind, facts))
+        lines.append(_covered(kind, facts, measured))
         if kind in NOTES:
             lines += _listed(facts, NOTES[kind])
         elif keys := _key_line(kind, facts):
@@ -373,8 +380,12 @@ def measured_text(measured: dict[str, object]) -> str:
 
 
 def item_keys(measured: dict[str, object]) -> dict[str, frozenset[str]]:
-    """The keys of one image for each measured kind: the exact texts that an item of that kind may name. A fact that code cannot decide has no key, so an item on it is a judgement item."""
-    return {kind: _keyed(build(measured)) for kind, build in FACTS.items()}
+    """The keys of one image for each measured kind: the exact texts that an item of that kind may name. A fact that code cannot decide has no key, so an item on it is a judgement item. A record made before the reach facts has no far kind, so a far claim there stays with the reviewer; a record with reach facts has one, even with no key, so a far claim on a control without a fact is refused."""
+    return {
+        kind: _keyed(build(measured))
+        for kind, build in FACTS.items()
+        if kind != "far" or _has_reach(measured)
+    }
 
 
 def claim_word(kind: str, text: str) -> str:
