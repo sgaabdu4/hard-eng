@@ -17,7 +17,8 @@ Deliverables: None
 - A capture with findings still refuses: In scope — A capture with findings at the merge commit refuses
 - Ready is unchanged by the route: In scope — The merge commit is judged only at the delivered stage
 - Ready needs one full read: In scope — Ready refuses a branch with no look run that read every image with no reuse
-- The full read can be made and is kept: In scope — `look --all` makes it and a later head keeps it
+- The full read can be made: In scope — `look --all` makes the full read, ready then passes, and a full read is not read again
+- The full read is kept: In scope — A later head that changes only a test keeps the full read; one run that read every image needs no second read
 
 ## Repository context
 
