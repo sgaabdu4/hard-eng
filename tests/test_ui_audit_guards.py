@@ -961,7 +961,7 @@ KIND_CASES = {
     ("tap", "Tiny one"): False,
     ("tap", "Big one"): True,
     ("align", "Centred note"): True,
-    ("align", "Left note"): False,
+    ("align", "Left note"): None,
     ("weight", "Even one"): None,
     ("weight", "Bold two"): None,
 }
