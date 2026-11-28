@@ -60,6 +60,12 @@ CONTRAST = {
         overlaid("<p style='font-size:14px;color:#6b6b6b;margin:0'>Paid in full</p>"),
         0,
     ),
+    "dark-backdrop-sibling": (
+        "<div style='position:relative;height:60px'>"
+        "<div style='position:absolute;inset:0;background:#000'></div>"
+        "<p style='position:relative;margin:0;font-size:14px;color:#fff'>Overdue rent</p></div>",
+        0,
+    ),
     "disabled-button": (
         f"<button disabled style='{BUTTON};color:#ef4444;background:#fff'>Remove unit</button>",
         0,
@@ -95,11 +101,15 @@ NOTICES = {
         1,
     ),
     "status-pill": (
-        f"<main>{HEADING}<p style='{META}'>Unit 4B</p><span style='{PILL}'>Paid</span></main>",
+        f"<main>{HEADING}<p style='{META}'>Lease signed last spring</p><span style='{PILL}'>Paid</span></main>",
+        0,
+    ),
+    "pill-with-an-inner-span": (
+        f"<main>{HEADING}<p style='{META}'>Lease signed last spring</p><span style='{PILL}'><span>Paid</span></span></main>",
         0,
     ),
     "bordered-pill": (
-        f"<main>{HEADING}<p style='{META}'>Unit 4B</p><span style='{BORDERED_PILL}'>Step two</span></main>",
+        f"<main>{HEADING}<p style='{META}'>Lease signed last spring</p><span style='{BORDERED_PILL}'>Step two</span></main>",
         0,
     ),
 }
@@ -130,6 +140,7 @@ TONAL = {
     ),
     "plain": (pair("color:#1e3a8a;background:transparent"), 0),
     "grey": (pair("color:#111;background:#f3f4f6"), 0),
+    "faint-alpha-fill": (pair("color:#1e3a8a;background:rgb(219 234 254 / 20%)"), 0),
     "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
 }
 

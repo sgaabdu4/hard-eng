@@ -277,7 +277,11 @@ for (const [parent, members] of groups) {
   if (members.length > 1) {
     const behind = getComputedStyle(parent).backgroundColor;
     const under = solid(parent);
-    const stepped = (c) => under && hue(rgb(c), true) !== null && (Math.max(lum(rgb(c)), lum(under)) + 0.05) / (Math.min(lum(rgb(c)), lum(under)) + 0.05) >= LIMITS.fill_step;
+    const stepped = (c) => {
+      const [r, g, b, a] = rgb(c);
+      const painted = [r, g, b].map((v, i) => v * a + under[i] * (1 - a));
+      return under && hue(rgb(c), true) !== null && (Math.max(lum(painted), lum(under)) + 0.05) / (Math.min(lum(painted), lum(under)) + 0.05) >= LIMITS.fill_step;
+    };
     const filled = members.filter((m) => { const c = getComputedStyle(m).backgroundColor; return opaque(c) && c !== behind && (hue(rgb(c)) !== null || stepped(c)); });
     if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
     const seenLabels = new Map();
@@ -375,10 +379,11 @@ const chip = (el) => {
   return filled || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none");
 };
 const pill = (el) => chip(el) && labelLines(el) <= 1 && textOf(el).split(/\\s+/).filter(Boolean).length <= LIMITS.pill_words;
+const inPill = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) if (pill(n)) return true; return false; };
 const lineOf = (el) => {
   const text = textOf(el);
   const words = text.split(/\\s+/).filter(Boolean);
-  if (!text || !/\\p{L}/u.test(text) || el.closest(SKIP + ",li,footer,[role=contentinfo]") || pill(el) || /error|invalid|alert/i.test(el.className + " " + el.id)) return null;
+  if (!text || !/\\p{L}/u.test(text) || el.closest(SKIP + ",li,footer,[role=contentinfo]") || inPill(el) || /error|invalid|alert/i.test(el.className + " " + el.id)) return null;
   const valueLike = (t) => t.split(/\\s+/).filter(Boolean).length <= 3 && /[0-9]/.test(t);
   if (valueLike(text) || [...el.parentElement.children].some((c) => c !== el && !c.matches(HEADINGS) && ownText(c) && valueLike(textOf(c)))) return null;
   const s = getComputedStyle(el);
@@ -577,6 +582,16 @@ const centredIn = (el, s) => {
   if (s.textAlign !== "center" && !lines.every((r) => Math.abs((r.left + r.right) / 2 - middle) <= 2)) return false;
   return Math.abs((t.left + t.right) / 2 - middle) <= 2 && (s.textAlign === "center" || t.width < right - left - 4);
 };
+const backed = (el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const b = range.getBoundingClientRect();
+  return document.elementsFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2).some((o) => {
+    if (o === el || o.contains(el) || el.contains(o)) return false;
+    const s = getComputedStyle(o);
+    return /^(IMG|VIDEO|CANVAS|SVG|PICTURE)$/i.test(o.tagName) || opaque(s.backgroundColor) || s.backgroundImage !== "none";
+  });
+};
 const pathOf = (el) => {
   const parts = [];
   for (let n = el; n.parentElement; n = n.parentElement) parts.unshift(`${n.tagName.toLowerCase()}:nth-child(${[...n.parentElement.children].indexOf(n) + 1})`);
@@ -598,7 +613,7 @@ for (const el of texts) {
     fact.fg = hex(fg);
     fact.bg = hex(bg);
     const large = size >= LIMITS.large_px || (size >= LIMITS.large_bold_px && fact.weight >= 700);
-    if (ratio < (large ? LIMITS.large_contrast : LIMITS.text_contrast) && !el.closest(":disabled,[aria-disabled=true]")) {
+    if (ratio < (large ? LIMITS.large_contrast : LIMITS.text_contrast) && !el.closest(":disabled,[aria-disabled=true]") && !backed(el)) {
       found.push({ rule: "contrast", at: fact.at, ratio: fact.ratio, path: pathOf(el) });
     }
   }
