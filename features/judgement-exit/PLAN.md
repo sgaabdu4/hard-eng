@@ -56,5 +56,7 @@ N/A — check messages and reviewer rules only; no visible UI.
 
 Result: Pending
 Evidence: Pending.
+E2E: N/A — no user journey changes; the browser test drives a real browser through `browser measure`.
+Real service: N/A — the change calls no outside service.
 Delivery target: Merge
 Delivery: Pending — `hard-eng` and `canary` pass on the PR to develop.
