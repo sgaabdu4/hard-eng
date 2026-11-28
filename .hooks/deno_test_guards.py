@@ -250,7 +250,9 @@ def _collect_mapping_specs(
                 _add_inline_spec(val, locked, seen, seen_set)
 
 
-def deno_manifest_specs(directory: Path) -> list[tuple[str, str]]:
+def deno_manifest_specs(
+    directory: Path, *, external_only: bool = False
+) -> list[tuple[str, str]]:
     """Return distinct (canonical npm/jsr package, current version) pairs from deno.json or external import maps."""
     from deno_setup import (
         _config_import_maps,
@@ -271,10 +273,61 @@ def deno_manifest_specs(directory: Path) -> list[tuple[str, str]]:
             cfg = read_deno_config(current)
         except (OSError, ValueError, TypeError):
             continue
+        if external_only and (
+            isinstance(cfg.get("imports"), dict) or isinstance(cfg.get("scopes"), dict)
+        ):
+            continue
         sources, _ = _config_import_maps(current.parent, cfg)
         for _, map_cfg in sources:
             _collect_mapping_specs(map_cfg, locked, seen, seen_set)
     return seen
+
+
+def deno_freshness_step_text(
+    directory: Path, command: list[str], stale: list[tuple[str, str, str]]
+) -> str:
+    """Return an accurate repair instruction covering manifest, external import-map, and inline Deno dependencies."""
+    from deno_setup import (
+        _entrypoint_args_hint,
+        deno_inline_specs,
+        deno_update_filters,
+        inline_external_files,
+    )
+
+    names_list = list(dict.fromkeys(name for name, _, _ in stale))
+    inline_pkgs = {pkg for pkg, _ in deno_inline_specs(directory)}
+    map_pkgs = {pkg for pkg, _ in deno_manifest_specs(directory, external_only=True)}
+    manifest_filters = list(
+        dict.fromkeys(
+            alias
+            for name in names_list
+            for alias in deno_update_filters(directory, [name])
+        )
+    )
+    stale_maps = [name for name in names_list if name in map_pkgs]
+    stale_inline = [name for name in names_list if name in inline_pkgs]
+    recursive = "-r " if "-r" in command or "--recursive" in command else ""
+    parts: list[str] = []
+    if manifest_filters:
+        joined = " ".join(manifest_filters)
+        parts.append(
+            f"Run `deno update {recursive}--latest --min-dep-age=P2D {joined}`"
+        )
+    if stale_maps:
+        parts.append(
+            "update pinned specifier(s) in external import map for "
+            f"{', '.join(stale_maps)} and run `deno install --lockfile-only`"
+        )
+    if stale_inline:
+        entry_hint = _entrypoint_args_hint(inline_external_files(directory))
+        parts.append(
+            "update inline specifier(s) in source files for "
+            f"{', '.join(stale_inline)} and run `deno install --lockfile-only{entry_hint}`"
+        )
+    if not parts:
+        parts.append(f"Run `deno update {recursive}--latest --min-dep-age=P2D`")
+    joined_steps = "; and ".join(parts)
+    return f"{joined_steps[0].upper()}{joined_steps[1:]} in a separate PR first (baseline repair)."
 
 
 def _reject_unowned_in_dir(
@@ -296,11 +349,12 @@ def _reject_unowned_in_dir(
     )
     if not fn_dirs:
         return
+    local_dirs = {d for d in manifest_dirs if d.is_relative_to(fn_root.resolve())}
     for item in sorted(fn_root.rglob("*")):
         if not item.is_file() or item.suffix not in DENO_SUFFIXES:
             continue
         res = item.resolve()
-        if any(res.is_relative_to(folder) for folder in manifest_dirs):
+        if any(res.is_relative_to(folder) for folder in local_dirs):
             continue
         rel = item.relative_to(root).as_posix()
         rel_fn = fn_root.relative_to(root.resolve()).as_posix()
