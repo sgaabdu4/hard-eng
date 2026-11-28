@@ -1,6 +1,6 @@
 # The measure counts a pale tonal button one wrapper deeper as filled, and names a select by its label
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -38,11 +38,11 @@ Authority: The coordinator merges through ship; this builder does not ship or me
 
 ## Acceptance + steps
 
-- [ ] A sage `#e6efe9` button beside a filled `#2d6a4f` button gives `competing-buttons` at 390, 768 and 1280 px when it sits one wrapper deeper, two wrappers deeper, in a wrapper that paints a white pill, and when both buttons are wrapped → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
-- [ ] The same sage button directly beside a filled button competes → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not`
-- [ ] An outline, a plain, a light grey `#f3f4f6`, a faded, a disabled (also through a disabled fieldset) and a faint alpha button one wrapper deeper stay clean, and so do two buttons in different cards or different rows → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
-- [ ] A select with a `<label for>` "Property type" and options "Any", "House", "Flat" has the size and reach fact name "Property type", and so do selects named by `aria-label`, `aria-labelledby` and a wrapping label with an `aria-hidden` icon → `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
-- [ ] A select marked as apart from the text before it keeps its mark under its label → `tests/test_look_reach_browser.py::test_a_control_is_never_paired_with_text_from_another_page_region`
+- [x] A sage `#e6efe9` button beside a filled `#2d6a4f` button gives `competing-buttons` at 390, 768 and 1280 px when it sits one wrapper deeper, two wrappers deeper, in a wrapper that paints a white pill, and when both buttons are wrapped → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
+- [x] The same sage button directly beside a filled button competes → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not`
+- [x] An outline, a plain, a light grey `#f3f4f6`, a faded, a disabled (also through a disabled fieldset) and a faint alpha button one wrapper deeper stay clean, and so do two buttons in different cards or different rows → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
+- [x] A select with a `<label for>` "Property type" and options "Any", "House", "Flat" has the size and reach fact name "Property type", and so do selects named by `aria-label`, `aria-labelledby` and a wrapping label with an `aria-hidden` icon → `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
+- [x] A select marked as apart from the text before it keeps its mark under its label → `tests/test_look_reach_browser.py::test_a_control_is_never_paired_with_text_from_another_page_region`
 
 ## Baseline + execution
 
@@ -60,8 +60,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: Red first for every case (see Baseline). Focused after the last code change: `tests/test_ui_missed_faults.py` and `tests/test_look_reach_browser.py` (all cases, including the fieldset, `aria-disabled` and icon label cases); 200 passed across the missed faults, variants, quality, accent block, pages and reach browser files after the seat change; the static gates (format, lint, complexity, annotations, types, dead code, semgrep) clean. Reviews: four challenge rounds; round 1 and 2 fixed three findings (icon text in a label, fieldset disabled, `aria-disabled` ancestor), declined five; round 3 declined two; round 4 was clean on the head before this plan edit. The first full run found one regression of the seat change (the shared-edge case `centred-line-pushed-button`); the seat now serves only `competing-buttons`.
 E2E: N/A — the tests drive the real measure script in a real browser session on pages with the failing layouts, and no other user journey changes.
 Real service: N/A — no service is called.
 Retro: Escaped bug: the gate that should have caught it is the tests gate, `tests/test_ui_missed_faults.py`: its tonal pairs held both buttons in one parent and used a blue fill with high saturation, so neither a wrapper nor a muted tint was tried; and `tests/test_look_reach_browser.py` named its select by option text. Fix: group buttons across single-button wrappers, decide a pale fill by its step alone, name a select by its accessible name, and add pages for each.
