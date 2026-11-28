@@ -4,7 +4,7 @@ Supabase exposes Postgres directly through PostgREST and Realtime; RLS is the da
 
 ## Mandatory RLS baseline
 
-1. Run `ALTER TABLE <schema>.<table> ENABLE ROW LEVEL SECURITY;` in the same migration that creates every table in exposed schemas (including join, audit, and webhook tables). Tables with RLS enabled and no policies default-deny all `anon` and `authenticated` access while `sb_secret_` (or legacy `service_role`) connections bypass RLS.
+1. Run `ALTER TABLE <schema>.<table> ENABLE ROW LEVEL SECURITY;` in the same migration that creates every table in exposed schemas (including join, audit, and webhook tables). Tables with RLS enabled and no policies default-deny all `anon` and `authenticated` access while `sb_secret_` (or legacy `service_role`) connections bypass RLS. Pair RLS with explicit table grants (`REVOKE ALL ON public.<table> FROM anon;` when private; `GRANT SELECT, INSERT, ... ON public.<table> TO authenticated;` for permitted operations) so migrations do not fail with Postgres `42501` or leave unintended privileges open.
 2. Specify explicit roles on every policy (`TO authenticated`, `TO anon`); omitting `TO` evaluates for every role including `anon`.
 3. Separate `FOR SELECT`, `FOR INSERT`, `FOR UPDATE`, and `FOR DELETE` policies; `INSERT` needs `WITH CHECK`, `UPDATE` needs both `USING` and `WITH CHECK`.
 4. Never use `USING (true)` or `WITH CHECK (true)` on write policies unless the table is intentionally world-writable and rate-limited.

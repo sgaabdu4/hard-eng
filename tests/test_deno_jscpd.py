@@ -679,3 +679,50 @@ def test_deno_round13_compiler_types_dep_and_ignored_test_step(tmp_path: Path) -
         "adds",
     )
     assert len(hits) == 2
+
+
+def test_deno_workspace_member_inherits_root_compiler_options(tmp_path: Path) -> None:
+    """Keep compilerOptions on workspace root only, while blocking member overrides."""
+    import gate_config
+
+    repo = _seed(
+        tmp_path / "ws-member-opts",
+        {
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "supabase/functions/deno.json": json.dumps({"workspace": ["./echo-auth"]})
+            + "\n",
+            "supabase/functions/echo-auth/deno.json": json.dumps({"imports": {}})
+            + "\n",
+            "supabase/functions/echo-auth/index.ts": "export const ok = 1;\n",
+            "supabase/functions/echo-auth/helper.js": "export const h = 1;\n",
+        },
+    )
+    ws = repo / "supabase/functions"
+    pkg: gate_config.Group = {
+        "name": "supabase/functions",
+        "path": "supabase/functions",
+        "language": "deno",
+        "sources": ["echo-auth"],
+        "checks": [],
+    }
+    changes: dict[str, str] = {}
+    deno_setup.configure_deno(repo, ws, pkg, [pkg], changes)
+    assert "supabase/functions/deno.json" in changes
+    assert "supabase/functions/echo-auth/deno.json" not in changes
+    (ws / "deno.json").write_text(
+        changes["supabase/functions/deno.json"], encoding="utf-8"
+    )
+    deno_setup.validate_deno_config(ws, repo)
+
+    member_manifest = ws / "echo-auth/deno.json"
+    member_manifest.write_text(
+        json.dumps({"compilerOptions": {"types": []}}) + "\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="HE-UNTRUSTED-JSON"):
+        deno_setup.validate_deno_config(ws, repo)
+
+    member_manifest.write_text(
+        json.dumps({"compilerOptions": {"checkJs": False}}) + "\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="checkJs"):
+        deno_setup.validate_deno_config(ws, repo)
