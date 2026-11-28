@@ -162,15 +162,13 @@ def readers_above(by_path: dict[str, Group], name: str, nearest: str) -> set[str
     nearest_language = by_path[nearest].get("language")
     if nearest_language and suffix in SOURCE_SUFFIXES.get(nearest_language, ()):
         return set()
-    language = next(
-        (key for key, kinds in SOURCE_SUFFIXES.items() if suffix in kinds), None
-    )
-    if language is None or nearest_language == language:
+    languages = {key for key, kinds in SOURCE_SUFFIXES.items() if suffix in kinds}
+    if not languages or nearest_language in languages:
         return set()
     above = [
         path
         for path, group in by_path.items()
-        if group.get("language") == language
+        if group.get("language") in languages
         and path != nearest
         and Path(nearest).is_relative_to(path)
     ]

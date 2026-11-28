@@ -592,3 +592,21 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
     )
     commit(exact_scope, "exact")
     assert "Supabase" not in agent_hooks.integrated_services(exact_scope)
+
+    inactive_map = tmp_path / "inactive-map"
+    init(inactive_map)
+    (inactive_map / "deno.json").write_text(
+        json.dumps(
+            {"imports": {"client": "./local.ts"}, "importMap": "./import_map.json"}
+        )
+        + "\n"
+    )
+    (inactive_map / "import_map.json").write_text(
+        json.dumps({"imports": {"client": "npm:@supabase/supabase-js@2.49.0"}}) + "\n"
+    )
+    (inactive_map / "src").mkdir()
+    (inactive_map / "src/main.ts").write_text(
+        'import { x } from "client";\nexport const y = x;\n'
+    )
+    commit(inactive_map, "inactive")
+    assert "Supabase" not in agent_hooks.integrated_services(inactive_map)

@@ -54,34 +54,6 @@ DENO_ROLE_SUBCOMMANDS: dict[str, str] = {
     "vulnerabilities": "audit",
     "freshness": "outdated",
 }
-JSCPD_ALLOWED_FLAGS = frozenset(
-    {
-        "--format",
-        "--threshold",
-        "--max-size",
-        "--max-lines",
-        "--ignore",
-        "-i",
-        "--reporters",
-        "--output",
-        "-o",
-        "--silent",
-        "-s",
-    }
-)
-JSCPD_VALUE_FLAGS = frozenset(
-    {
-        "--format",
-        "--threshold",
-        "--max-size",
-        "--max-lines",
-        "--ignore",
-        "-i",
-        "--reporters",
-        "--output",
-        "-o",
-    }
-)
 DENO_ALLOWED_FLAGS: dict[str, frozenset[str]] = {
     "install": frozenset(
         {
@@ -308,6 +280,20 @@ def _gitignored_tracked_sources(
     return ignored
 
 
+def _effective_owned(
+    directory: Path,
+    children: frozenset[str],
+    scoped_owned: list[str] | None,
+    *,
+    tests_only: bool,
+) -> list[str]:
+    if scoped_owned is None:
+        return _owned_deno_files(directory, children, tests_only=tests_only)
+    if tests_only:
+        return [item for item in scoped_owned if is_deno_test_file(PurePosixPath(item))]
+    return scoped_owned
+
+
 def _exclude_hits(
     root: Path,
     directory: Path,
@@ -317,12 +303,13 @@ def _exclude_hits(
     children: frozenset[str],
     *,
     tests_only: bool = False,
+    scoped_owned: list[str] | None = None,
 ) -> list[str]:
     at_root = directory.resolve() == root.resolve()
     custom = [p for p in patterns if not _is_allowed_exclude(p, field, at_root)]
     if not custom:
         return []
-    owned = _owned_deno_files(directory, children, tests_only=tests_only)
+    owned = _effective_owned(directory, children, scoped_owned, tests_only=tests_only)
     if not owned:
         return []
     dropped: set[str] = set()
@@ -355,6 +342,7 @@ def _include_covered(
                 _pattern_matches(raw, item, match_ancestors=True) for raw in negated
             )
         }
+    owned_set = set(owned)
     included: set[str] = set()
     blocked: set[str] = set()
     for raw in patterns:
@@ -366,12 +354,8 @@ def _include_covered(
             }
             blocked |= dropped
             included -= dropped
-        elif not any(ch in raw for ch in "*?[{"):
-            included |= {
-                item
-                for item in owned
-                if _pattern_matches(raw, item, match_ancestors=False)
-            }
+        elif (clean := _normalize_pattern(raw)) in owned_set:
+            included.add(clean)
         else:
             included |= {
                 item
@@ -383,18 +367,14 @@ def _include_covered(
 
 
 def _include_hits(
-    directory: Path,
     name: str,
     field: str,
     patterns: list[str],
-    children: frozenset[str],
+    owned: list[str],
     *,
     tests_only: bool = False,
 ) -> list[str]:
-    if not patterns:
-        return []
-    owned = _owned_deno_files(directory, children, tests_only=tests_only)
-    if not owned:
+    if not patterns or not owned:
         return []
     included = _include_covered(owned, patterns, tests_only=tests_only)
     omitted = sorted(set(owned) - included)
@@ -444,6 +424,7 @@ def _section_scope_hits(
     section: str,
     table: dict[str, object],
     children: frozenset[str],
+    scoped_owned: list[str] | None = None,
 ) -> list[str]:
     tests_only = section == "test"
     found = _exclude_hits(
@@ -454,24 +435,21 @@ def _section_scope_hits(
         _normalized_patterns(table.get("exclude")),
         children,
         tests_only=tests_only,
+        scoped_owned=scoped_owned,
     )
     if "include" in table:
+        owned = _effective_owned(
+            directory, children, scoped_owned, tests_only=tests_only
+        )
         patterns = _normalized_patterns(table.get("include"))
         if patterns:
             found += _include_hits(
-                directory,
-                name,
-                f"{section}.include",
-                patterns,
-                children,
-                tests_only=tests_only,
+                name, f"{section}.include", patterns, owned, tests_only=tests_only
             )
-        elif isinstance(table.get("include"), list):
-            owned = _owned_deno_files(directory, children, tests_only=tests_only)
-            if owned:
-                found.append(
-                    f"{name}:1 sets {section}.include to an empty list, omitting {owned[0]}"
-                )
+        elif isinstance(table.get("include"), list) and owned:
+            found.append(
+                f"{name}:1 sets {section}.include to an empty list, omitting {owned[0]}"
+            )
     return found
 
 
@@ -481,6 +459,7 @@ def _lint_hits(
     name: str,
     config: dict[str, object],
     children: frozenset[str],
+    scoped_owned: list[str] | None = None,
 ) -> list[str]:
     lint = config.get("lint")
     if not isinstance(lint, dict):
@@ -498,12 +477,18 @@ def _lint_hits(
             found.append(
                 f"{name}:1 sets lint.rules.tags without 'recommended', which drops default lint rules"
             )
-    found += _section_scope_hits(root, directory, name, "lint", lint, children)
+    found += _section_scope_hits(
+        root, directory, name, "lint", lint, children, scoped_owned
+    )
     return found
 
 
 def deno_settings_switch_offs(
-    root: Path, name: str, text: str, children: frozenset[str] = frozenset()
+    root: Path,
+    name: str,
+    text: str,
+    children: frozenset[str] = frozenset(),
+    scoped_owned: list[str] | None = None,
 ) -> list[str]:
     """HE-NO-SWITCH-OFF checks on deno.json and deno.jsonc."""
     try:
@@ -513,7 +498,7 @@ def deno_settings_switch_offs(
     directory = (root / name).parent
     found = (
         _compiler_hits(name, config)
-        + _lint_hits(root, directory, name, config, children)
+        + _lint_hits(root, directory, name, config, children, scoped_owned)
         + _lock_hits(name, config)
     )
     found += _exclude_hits(
@@ -523,20 +508,18 @@ def deno_settings_switch_offs(
         "exclude",
         _normalized_patterns(config.get("exclude")),
         children,
+        scoped_owned=scoped_owned,
     )
     if isinstance(config.get("include"), list):
+        owned = _effective_owned(directory, children, scoped_owned, tests_only=False)
         found += _include_hits(
-            directory,
-            name,
-            "include",
-            _normalized_patterns(config.get("include")),
-            children,
+            name, "include", _normalized_patterns(config.get("include")), owned
         )
     for section in ("fmt", "test"):
         table = config.get(section)
         if isinstance(table, dict):
             found += _section_scope_hits(
-                root, directory, name, section, table, children
+                root, directory, name, section, table, children, scoped_owned
             )
     return found
 
@@ -588,8 +571,8 @@ def validate_deno_config(
     directory: Path, root: Path, children: frozenset[str] = frozenset()
 ) -> None:
     """Enforce strict compiler options, untrusted-input declarations, gitignore coverage, and no Deno switch-offs."""
+    from deno_jscpd import reject_jscpd_project_config
     from deno_setup import (
-        _reject_jscpd_project_config,
         _workspace_member_manifests,
         deno_manifest,
         deno_workspace_root,
@@ -598,7 +581,7 @@ def validate_deno_config(
     manifest = deno_manifest(directory)
     if manifest is None:
         raise ValueError(f"{directory}: Deno package requires deno.json or deno.jsonc")
-    _reject_jscpd_project_config(directory, root)
+    reject_jscpd_project_config(directory)
     owned = _owned_deno_files(directory, children)
     if ignored := _gitignored_tracked_sources(directory, root, owned):
         raise ValueError(
@@ -608,9 +591,12 @@ def validate_deno_config(
     ws_root = deno_workspace_root(directory, root)
     if ws_root != directory and (ws_manifest := deno_manifest(ws_root)) is not None:
         ws_name = ws_manifest.relative_to(root).as_posix()
-        ws_cfg = jsonc_config(ws_name, ws_manifest.read_text())
-        if lock_hits := _lock_hits(ws_name, ws_cfg):
-            raise ValueError("HE-NO-SWITCH-OFF: " + "; ".join(lock_hits))
+        rel_member = directory.resolve().relative_to(ws_root.resolve()).as_posix()
+        member_owned = [f"{rel_member}/{item}" for item in owned]
+        if ws_hits := deno_settings_switch_offs(
+            root, ws_name, ws_manifest.read_text(), scoped_owned=member_owned
+        ):
+            raise ValueError("HE-NO-SWITCH-OFF: " + "; ".join(ws_hits))
     manifests = [manifest, *_workspace_member_manifests(directory)]
     for current in manifests:
         name = current.relative_to(root).as_posix()
@@ -789,11 +775,11 @@ def validate_deno_command(
         return
     executable = Path(command[0]).name
     if language == "deno" and role == "duplicates" and executable == "jscpd":
-        from deno_setup import _parse_deno_jscpd, _reject_jscpd_project_config
+        from deno_jscpd import parse_deno_jscpd, reject_jscpd_project_config
 
         if directory is not None:
-            _reject_jscpd_project_config(directory)
-        _parse_deno_jscpd(command)
+            reject_jscpd_project_config(directory)
+        parse_deno_jscpd(command)
         return
     if executable != "deno":
         if language == "deno" and role in MANDATORY_DENO_ROLES:
@@ -836,11 +822,8 @@ def prepare_deno_command(
     groups: list[Group] | None = None,
 ) -> list[str]:
     """Bind Deno install/check/test gates to inline entrypoints and frozen lockfile, and validate Deno jscpd scope."""
-    from deno_setup import (
-        deno_workspace_root,
-        inline_external_files,
-        validate_deno_jscpd,
-    )
+    from deno_jscpd import validate_deno_jscpd
+    from deno_setup import deno_workspace_root, inline_external_files
 
     if not command:
         return command

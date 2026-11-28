@@ -235,7 +235,11 @@ def supabase_deno_alias_scopes(
             continue
         base = path.parent.resolve()
         _collect_alias_scopes(base, base, config, root_resolved, found)
-        imp_map = config.get("importMap")
+        imp_map = (
+            config.get("importMap")
+            if "imports" not in config and "scopes" not in config
+            else None
+        )
         if isinstance(imp_map, str) and not imp_map.startswith(("http://", "https://")):
             map_path = (path.parent / imp_map).resolve()
             if map_path.is_relative_to(root_resolved) and map_path.is_file():
