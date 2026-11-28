@@ -408,7 +408,13 @@ def adapt_packages(root: Path, config: GateConfig) -> None:
     for package in config["packages"]:
         directory = root / package["path"]
         adapt_sources(root, package, owned[directory])
-        locks[package["path"]] = directory / adapt_package(directory, package)
+        lock_name = adapt_package(directory, package)
+        if lock_name == "deno.lock":
+            from deno_setup import deno_workspace_root
+
+            locks[package["path"]] = deno_workspace_root(directory, root) / lock_name
+        else:
+            locks[package["path"]] = directory / lock_name
         adapt_boundaries(package)
         for gate in package["checks"]:
             if gate.get("role") == "security":

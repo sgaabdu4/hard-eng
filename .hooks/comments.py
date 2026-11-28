@@ -363,34 +363,33 @@ def off_hit(pattern: re.Pattern[str], text: str, in_test: bool) -> re.Match[str]
     return None
 
 
-def marks_in_file(root: Path, name: str, added: list[tuple[int, str]]) -> list[str]:
-    """Switch-offs that only the whole file shows: Swift traits and Python test classes."""
-    if name.endswith(".py"):
-        marked = any("__test__" in text for _, text in added)
+def marks_in_file(
+    root: Path, name: str, added: list[tuple[int, str]], verb: str = "adds"
+) -> list[str]:
+    """Switch-offs that only the whole file shows: Swift traits, Python classes, and Deno test skips."""
+    if name.endswith(".py") and (root / name).is_file():
         return (
             disabled_classes(root, name, added)
-            if marked and (root / name).is_file()
+            if any("__test__" in t for _, t in added)
             else []
         )
-    if not name.endswith(".swift") or not (root / name).is_file():
-        return []
-    traits = disabled_traits((root / name).read_text(errors="replace"))
-    return [
-        f"{name}:{number} adds '.disabled('" for number, _ in added if number in traits
-    ]
+    if name.endswith(".swift") and (root / name).is_file():
+        traits = disabled_traits((root / name).read_text(errors="replace"))
+        return [f"{name}:{n} {verb} '.disabled('" for n, _ in added if n in traits]
+    if Path(name).suffix in JAVASCRIPT:
+        from deno_setup import deno_test_switch_offs
+
+        return deno_test_switch_offs(root, name, added, verb)
+    return []
 
 
 def switch_off_pattern(name: str) -> re.Pattern[str] | None:
     suffix = Path(name).suffix
-    if suffix == ".py":
-        return PYTHON_OFF
-    if suffix == ".dart":
-        return DART_OFF
     if suffix in {".swift", ".xcscheme", ".xctestplan"}:
         return SWIFT_OFF
-    if suffix == ".rs":
-        return RUST_OFF
-    return SCRIPT_OFF if suffix in JAVASCRIPT else None
+    return {".py": PYTHON_OFF, ".dart": DART_OFF, ".rs": RUST_OFF}.get(
+        suffix, SCRIPT_OFF if suffix in JAVASCRIPT else None
+    )
 
 
 def pattern_switch_offs(
@@ -421,7 +420,7 @@ def pattern_switch_offs(
     for number, text in lines:
         if hit := (raw.search(text) if raw else None) or masked(number, text):
             found.append(f"{name}:{number} {verb} {hit[0].strip()!r}")
-    return found + wrapped + marks_in_file(root, name, lines)
+    return found + wrapped + marks_in_file(root, name, lines, verb)
 
 
 def rust_cfg_attr_hits(

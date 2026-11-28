@@ -40,6 +40,10 @@ CREATE POLICY "jwt_path" ON items FOR SELECT TO authenticated USING (((SELECT au
 CREATE POLICY "jwt_nested_path" ON items FOR SELECT TO authenticated USING (((SELECT auth.jwt()) #> '{app_metadata}' #>> '{team}') = 'ops');
 CREATE POLICY "jwt_spaced" ON items FOR SELECT TO authenticated USING (((SELECT auth . jwt()) ->> 'team') = 'ops');
 CREATE POLICY "jwt_quoted" ON items FOR SELECT TO authenticated USING (((SELECT "auth"."jwt"()) ->> 'tenant') = 'acme');
+CREATE POLICY "jwt_multiline" ON items FOR SELECT TO authenticated USING (
+  ((SELECT auth.jwt())
+    /* claim */ ->> 'sub') = 'u1'
+);
 CREATE POLICY "jwt_array_index" ON items FOR SELECT TO authenticated USING ((((SELECT auth.jwt()) -> 'roles') ->> 0) = 'admin');
 CREATE POLICY "role_cached" ON items FOR SELECT TO authenticated USING ((SELECT auth.role()) = 'authenticated');
 ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();

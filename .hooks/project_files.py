@@ -173,7 +173,12 @@ def group_locks(root: Path, groups: Iterable["Group"]) -> Generator[Path]:
         for check in group["checks"]:
             name = INSTALL_LOCKS.get(check["command"][0])
             if check.get("role") == "lockfiles" and name:
-                yield root / group["path"] / name
+                directory = root / group["path"]
+                if name == "deno.lock":
+                    from deno_setup import deno_workspace_root
+
+                    directory = deno_workspace_root(directory, root)
+                yield directory / name
 
 
 def ignored_text(relative: object, step: str) -> str:
