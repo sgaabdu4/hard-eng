@@ -185,6 +185,13 @@ TONAL = {
         ),
         0,
     ),
+    "card-in-a-slightly-dimmed-wrapper": (
+        (
+            "<div style='background:#fff'><div style='opacity:.9'>"
+            f"<div style='background:#fff'>{pair('color:#1e3a8a;background:#dbeafe')}</div></div></div>"
+        ),
+        1,
+    ),
     "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
 }
 
