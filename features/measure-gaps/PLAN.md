@@ -1,0 +1,62 @@
+# The measure counts a pale tonal button one wrapper deeper as filled, and names a select by its label
+
+Status: Ready
+
+## Outcome + scope
+
+A secondary button with a pale tint fill, such as a sage `#e6efe9`, beside a primary button with a full fill now gives `competing-buttons`, also when the secondary button sits in a wrapper that holds only it. A native `<select>` is named by its accessible name (`aria-labelledby`, `aria-label`, then its `<label>`), so a reviewer claim that names it by its label, such as "Property type", finds its fact. Non-goals: the fill step limit; the names of other controls; a select with no accessible name.
+
+## Sources + coverage
+
+Sources: N/A — the request is the only source: the coordinator's brief of 2026-11-28 with two faults found on real pages. On one page a pale sage button beside a full-fill button was missed at 390, 768 and 1280 px; on another the reach fact of a filter select was named by all its option texts.
+Deliverables: None
+
+## Repository context
+
+Owners: `.hooks/ui_measure.py` owns the page script: `hue` (which fills count), the `groups` map that `competing-buttons`, `duplicate-buttons` and `accent-colours` read, and `factName` and `name` (the names of facts and findings).
+Cause of the missed button, first part: a group was the buttons with the same parent element, so a button in a wrapper that held only it was alone in its own group. A group is now the nearest ancestor reached from a button by climbing past every wrapper that has one child and the same visible text as the button (`seatOf`). A wrapper with other text, another control or a second child is a card or row of its own, so two buttons in different cards or rows stay in different groups.
+Cause, second part: the pale test (`hue(rgb, true)`) still dropped a fill with saturation under 0.25. The fill `#e6efe9` has saturation 0.22 (chroma 9 of 255 at lightness 0.92, 0.035 / 0.161). The pale path now has no saturation floor and decides by the luminance step from the container (`fill_step`, 1.15) alone. The container is now the button's own parent, not the group seat, so a pill wrapper that paints a background is the right comparison.
+Behaviour that follows: a neutral grey fill that steps 1.15 or more from its container counts as filled. A grey that steps less, such as `#f3f4f6` on white, does not. A disabled button (`disabled` or `aria-disabled="true"`) never counts as filled, because it does not compete for the click; the old code counted it.
+Cause of the select name: `factName` and `name` used `innerText`, and the `innerText` of a `<select>` is the text of all its options. A select now takes its accessible name through one helper, `selectName`, used by both. A `<label>` that wraps the select gives its own text without the options. A select with no accessible name gets an empty fact name, so it has no reach fact; its fault is the axe `select-name` finding.
+Other facts that name a select, checked: the size, reach and radius facts and the `tap-size` and `clipped-control` findings all take `factName` or `name`, so all follow. The `field-control` rule reads a field's labels by itself and is unchanged. Records made before this change keep the old option-text names, and every reader takes the name from the record as written, so they stay readable.
+Same cause: the page script read the nearest element where it needed the one that the element stands for: a group read the direct parent, so a wrapper split it; a select name read all the descendant text, so the options became the name. Each is fixed once in the page script, at the function that owns it, and no other copy of the parent grouping or of the `innerText` name exists in `.hooks` or `tests`.
+Single source: one `selectName`; one `seatOf`; the fill step stays the one limit.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: The coordinator merges through ship; this builder does not ship or merge. The brief named the faults, the fixes and the tests.
+
+## Acceptance + steps
+
+- [ ] A sage `#e6efe9` button beside a filled `#2d6a4f` button gives `competing-buttons` at 390, 768 and 1280 px when it sits one wrapper deeper, two wrappers deeper, in a wrapper that paints a white pill, and when both buttons are wrapped → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
+- [ ] The same sage button directly beside a filled button competes → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_beside_a_filled_one_competes_but_a_plain_one_does_not`
+- [ ] An outline, a plain, a light grey `#f3f4f6`, a faded, a disabled and a faint alpha button one wrapper deeper stay clean, and so do two buttons in different cards or different rows → `tests/test_ui_missed_faults.py::test_a_pale_tonal_button_one_wrapper_deeper_competes_but_a_near_miss_does_not`
+- [ ] A select with a `<label for>` "Property type" and options "Any", "House", "Flat" has the size and reach fact name "Property type", and so do selects named by `aria-label` and `aria-labelledby` → `tests/test_look_reach_browser.py::test_a_native_select_is_named_by_its_label_and_not_by_its_options`
+- [ ] A select marked as apart from the text before it keeps its mark under its label → `tests/test_look_reach_browser.py::test_a_control_is_never_paired_with_text_from_another_page_region`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On `origin/develop` the four wrapped cases and the direct sage case failed (`[0, 0, 0] == [1, 1, 1]`), the select test failed (`['Any House Flat', 'Newest Oldest', 'One Two']` instead of the labels), and the region test failed once its select held an `aria-label` and options (`Any House Flat` was the mark). Every near miss passed. The existing tests passed before the edit.
+Execution: One builder in an isolated worktree, test first, one commit for each fault.
+
+## Risks + recovery
+
+A page with a disabled filled button beside a filled one no longer gives `competing-buttons`. A grey button that steps 1.15 or more from its container beside a filled one now does. A page with one lone button in a chain of single-child wrappers is grouped at the first ancestor with more content, so two text-free card wrappers that hold only a button each count as one group. Recovery: revert the commits.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending.
+E2E: N/A — the tests drive the real measure script in a real browser session on pages with the failing layouts, and no other user journey changes.
+Real service: N/A — no service is called.
+Retro: Escaped bug: the gate that should have caught it is the tests gate, `tests/test_ui_missed_faults.py`: its tonal pairs held both buttons in one parent and used a blue fill with high saturation, so neither a wrapper nor a muted tint was tried; and `tests/test_look_reach_browser.py` named its select by option text. Fix: group buttons across single-button wrappers, decide a pale fill by its step alone, name a select by its accessible name, and add pages for each.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
