@@ -42,6 +42,7 @@ TEXT_SUFFIXES = {
     *SLASH,
     ".md",
     ".json",
+    ".jsonc",
     ".toml",
     ".yaml",
     ".yml",
@@ -55,6 +56,8 @@ LINKED_NAMES = {
     *RUFF_FILES,
     "Cargo.toml",
     *CLIPPY_FILES,
+    "deno.json",
+    "deno.jsonc",
 }
 MARKER = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 ALLOWLIST_LINE = re.compile(r"\s*(\[\[?[\w.-]*allowlists?\]\]?|[\w.-]*allowlists?\s*=)")
@@ -232,6 +235,27 @@ def _line(lines: list[str], key: str) -> int:
     return next((n for n, line in enumerate(lines, 1) if pattern.match(line)), 1)
 
 
+def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]:
+    found = rust_file_hits(name, text)
+    if base in {".shellcheckrc", "shellcheckrc"}:
+        found += rc_hits(name, text)
+    if base == ".gitleaks.toml":
+        found += gitleaks_switch_offs(name, text)
+    if assigns_variables(name):
+        found += config_variable_hits(name, text)
+    if base == "Cargo.toml":
+        found += cargo_switch_offs(name, text)
+    if base in SETTINGS_FILES:
+        found += settings_switch_offs(root, name, text)
+    if base in RUFF_FILES:
+        found += ruff_switch_offs(root, name, text)
+    if base in {"deno.json", "deno.jsonc"}:
+        from deno_setup import deno_settings_switch_offs
+
+        found += deno_settings_switch_offs(root, name, text)
+    return found
+
+
 def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
@@ -251,19 +275,7 @@ def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
         ):
             found += security_hits(root, name, lines, "holds", entries)
         found += pattern_switch_offs(root, name, lines, "holds")
-        if base in {".shellcheckrc", "shellcheckrc"}:
-            found += rc_hits(name, text)
-        if base == ".gitleaks.toml":
-            found += gitleaks_switch_offs(name, texts[name])
-        if assigns_variables(name):
-            found += config_variable_hits(name, text)
-        if base == "Cargo.toml":
-            found += cargo_switch_offs(name, text)
-        if base in SETTINGS_FILES:
-            found += settings_switch_offs(root, name, text)
-        found += rust_file_hits(name, text)
-        if base in RUFF_FILES:
-            found += ruff_switch_offs(root, name, text)
+        found += config_switch_offs(root, name, base, text)
     return found
 
 

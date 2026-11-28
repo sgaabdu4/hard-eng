@@ -431,6 +431,10 @@ def configure_language(
         configure_python(root, directory, package, changes)
     elif language == "javascript":
         configure_javascript(root, directory, package, changes)
+    elif language == "deno":
+        from deno_setup import configure_deno
+
+        configure_deno(root, directory, package, packages, changes)
 
 
 def configure_javascript(
@@ -600,6 +604,7 @@ def configure_deployment(root: Path, config: GateConfig) -> None:
 STACK_SKILLS = {
     "appwrite-backend": "Appwrite",
     "building-flutter-apps": "Dart",
+    "supabase-backend": "Supabase",
     "trello-coordinator": "Trello",
 }
 

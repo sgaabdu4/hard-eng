@@ -7,7 +7,6 @@ import shlex
 import subprocess
 import tomllib
 from collections.abc import Iterator
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 from command_words import PACKAGE_COMMANDS, flagged_built_in
@@ -32,6 +31,7 @@ from project_files import (
     missing_lock_error,
     read_project_file,
     refuse_ignored_locks,
+    workspace_matches,
 )
 
 JSON_INDENT = re.compile(r"\n([ \t]+)\"")
@@ -354,6 +354,10 @@ def adapt_sources(root: Path, package: Group, files: list[Path]) -> None:
 
 
 def dependency_command(directory: Path, language: str) -> tuple[str, list[str], str]:
+    if language == "deno":
+        from deno_setup import deno_dependency
+
+        return deno_dependency(directory)
     if language == "javascript":
         return javascript_manager(directory)
     if language == "python":
@@ -388,14 +392,10 @@ def dependency_command(directory: Path, language: str) -> tuple[str, list[str], 
         **(manifest.get("dependencies") or {}),
         **(manifest.get("dev_dependencies") or {}),
     }
-    manager = (
-        "flutter"
-        if any(
-            isinstance(value, dict) and value.get("sdk") == "flutter"
-            for value in dependencies.values()
-        )
-        else "dart"
+    is_flutter = any(
+        isinstance(v, dict) and v.get("sdk") == "flutter" for v in dependencies.values()
     )
+    manager = "flutter" if is_flutter else "dart"
     install = [manager, "pub", "get", "--enforce-lockfile"]
     return manager, install, INSTALL_LOCKS[manager]
 
@@ -500,6 +500,10 @@ def adapt_boundaries(package: Group) -> None:
 
 
 def workspace_members(directory: Path, language: str) -> list[str]:
+    if language == "deno":
+        from deno_setup import deno_workspace_members
+
+        return deno_workspace_members(directory)
     if language == "python":
         project = read_project_file(directory / "pyproject.toml", parse=tomllib.loads)
         workspace = project.get("tool", {}).get("uv", {}).get("workspace", {})
@@ -518,19 +522,8 @@ def workspace_members(directory: Path, language: str) -> list[str]:
         )
     import yaml
 
-    manifest = read_project_file(directory / "pubspec.yaml", parse=yaml.safe_load)
-    return manifest.get("workspace", [])
-
-
-def workspace_matches(relative: str, members: list[str]) -> bool:
-    return any(
-        fnmatchcase(relative, pattern)
-        for pattern in members
-        if not pattern.startswith("!")
-    ) and not any(
-        fnmatchcase(relative, pattern[1:])
-        for pattern in members
-        if pattern.startswith("!")
+    return read_project_file(directory / "pubspec.yaml", parse=yaml.safe_load).get(
+        "workspace", []
     )
 
 
@@ -598,7 +591,7 @@ def recurse_into_workspaces(checks: list[Gate]) -> None:
         command = gate["command"]
         if (
             gate.get("role") == "freshness"
-            and command[0] == "bun"
+            and command[0] in {"bun", "deno"}
             and "-r" not in command
         ):
             command.append("-r")

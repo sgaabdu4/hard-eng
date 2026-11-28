@@ -61,6 +61,7 @@ PACKAGES = {
     "lhci": "npm:@lhci/cli",
     "k6": "aqua:grafana/k6",
     "agent-browser": "npm:agent-browser",
+    "deno": "deno",
 }
 MANAGED_PYTHON_SCANNERS = {"ruff", "pyrefly", "vulture", "semgrep", "zizmor", "poetry"}
 ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
@@ -81,6 +82,13 @@ ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "dart": {"format": ("dart", "format"), "types": ("dart", "analyze")},
     "swift": {"format-lint": ("swift", "format", "lint")},
+    "deno": {
+        "lockfiles": ("deno", "install"),
+        "format": ("deno", "fmt"),
+        "lint": ("deno", "lint"),
+        "types": ("deno", "check"),
+        "vulnerabilities": ("deno", "audit"),
+    },
     "shared": {
         "workflows": ("actionlint",),
         "ci-security": ("zizmor",),
@@ -301,6 +309,8 @@ def gate_scanner(group: Group, gate: Gate, scanner: str | None) -> str | None:
         ("python", "dependencies"): "deptry",
         ("python", "duplicates"): "jscpd",
         ("swift", "duplicates"): "jscpd",
+        ("deno", "duplicates"): "jscpd",
+        ("deno", "vulnerabilities"): "deno-audit",
         ("dart", "dead-code-duplicates"): "dart-decimate",
         ("javascript", "dead-code-duplicates"): "fallow",
     }.get((group.get("language", ""), gate.get("role", "")), scanner)

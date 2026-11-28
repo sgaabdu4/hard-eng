@@ -619,11 +619,16 @@ def completion_notice(agent: str | None, output: str) -> JsonObject:
 
 
 def integrated_services(root: Path) -> list[str]:
+    from supabase_setup import is_supabase_config, uses_supabase
+
     patterns = {
         "Sentry": r"(?:from\s+['\"]@sentry/|require\(['\"]@sentry/|import\s+sentry_sdk|from\s+sentry_sdk\b|package:sentry(?:_flutter)?/)",
         "Appwrite": r"(?:from\s+['\"](?:node-)?appwrite['\"]|require\(['\"](?:node-)?appwrite['\"]|from\s+appwrite\b|import\s+appwrite\b|package:(?:dart_)?appwrite/)",
         "Dart": r"\b(?:import|export)\s+['\"](?:dart:|package:)",
     }
+    from source_scan import JAVASCRIPT
+
+    suffixes = {".py", ".dart", *JAVASCRIPT}
     found = {"Trello"} if (root / "trello.json").is_file() else set()
     for path in repository_files(root):
         relative = path.relative_to(root)
@@ -635,20 +640,15 @@ def integrated_services(root: Path) -> list[str]:
             found.add("Dart")
         if path.name in {"appwrite.json", "appwrite.config.json"}:
             found.add("Appwrite")
-        if path.suffix in {
-            ".py",
-            ".js",
-            ".jsx",
-            ".ts",
-            ".tsx",
-            ".dart",
-            ".mjs",
-            ".cjs",
-        }:
+        if is_supabase_config(relative):
+            found.add("Supabase")
+        if path.suffix in suffixes:
             source = path.read_text(errors="replace")
             found.update(
                 name for name, pattern in patterns.items() if re.search(pattern, source)
             )
+            if uses_supabase(source):
+                found.add("Supabase")
     return sorted(found)
 
 

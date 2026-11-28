@@ -354,9 +354,21 @@ def nested_package_patterns(
 ) -> frozenset[str]:
     from dependency_graph import child_groups
 
+    children = list(child_groups(group, role, groups))
+    if group.get("language") == "javascript" and role == "dead-code-duplicates":
+        children.extend(
+            child
+            for child in groups
+            if child["path"] != group["path"]
+            and child.get("language") == "deno"
+            and (
+                group["path"] == "."
+                or Path(child["path"]).is_relative_to(group["path"])
+            )
+        )
     return frozenset(
         f"{PurePosixPath(child['path']).relative_to(group['path'])}/**"
-        for child in child_groups(group, role, groups)
+        for child in children
     )
 
 

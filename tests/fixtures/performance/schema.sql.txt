@@ -34,3 +34,18 @@ SELECT * FROM get_orders($1);
 SELECT * FROM unnest_orders(1);
 ALTER TABLE files ADD COLUMN content_type text NOT NULL DEFAULT 'application/json';
 SELECT net.http_post(url := 'https://x.test', headers := '{"Content-Type": "application/json"}'::jsonb);
+CREATE POLICY "own_rows" ON items FOR SELECT TO authenticated USING (user_id = (SELECT auth.uid()));
+CREATE POLICY "org_claim" ON items FOR SELECT TO authenticated USING (org_id = ((SELECT auth.jwt()) -> 'app_metadata' ->> 'org_id')::uuid);
+CREATE POLICY "jwt_path" ON items FOR SELECT TO authenticated USING (((SELECT auth.jwt()) #>> '{app_metadata,role}') = 'admin');
+CREATE POLICY "role_cached" ON items FOR SELECT TO authenticated USING ((SELECT auth.role()) = 'authenticated');
+ALTER TABLE items ADD COLUMN created_by uuid DEFAULT auth.uid();
+-- ruleid: json-column
+SELECT (SELECT auth.jwt()) ->> 'role', settings ->> 'theme' FROM users;
+-- ruleid: uncached-rls-auth-sql
+CREATE POLICY "slow_uid" ON items FOR SELECT TO authenticated USING (user_id = auth.uid());
+-- ruleid: uncached-rls-auth-sql
+CREATE POLICY "slow_jwt" ON items FOR SELECT TO authenticated USING (auth.jwt() ->> 'role' = 'admin');
+-- ruleid: uncached-rls-auth-sql
+CREATE POLICY "slow_mixed" ON items FOR UPDATE TO authenticated
+  USING (user_id = (SELECT auth.uid()))
+  WITH CHECK (owner_id = auth.uid());

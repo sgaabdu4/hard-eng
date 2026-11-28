@@ -50,7 +50,7 @@ Each item is agreed but not yet fully implemented or proven. Tick work happens i
 - [ ] Changed UI: a small runtime journey test plus applicable automated accessibility checks, reusing existing browser or device tests.
 - [ ] Retired integrations: remove Context Mode and Codebase Memory MCP registrations, launchers and generated state during authorized adoption.
 - [ ] MCP readiness: register applicable service tools; real calls against the intended project prove readiness; no unrelated startup probes.
-- [ ] Service MCP readiness: verify the intended Sentry or Appwrite project with a read-only call, only for integrations the project uses.
+- [ ] Service MCP readiness: verify the intended Sentry, Appwrite or Supabase project with a read-only call, only for integrations the project uses.
 - [ ] Container dependencies: scan produced container images with OSV-Scanner in addition to source dependency files.
 - [ ] Bulk and async flows: add only the missing batching, queue-bound, cancellation and request-count regression checks to existing suites.
 - [ ] Hot paths: review time and space complexity and add a representative scaling or operation-count check; add latency or memory budgets only for a real requirement.

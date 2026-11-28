@@ -147,44 +147,67 @@ def json_listed(
     return updated
 
 
-def fallow_ignores_hooks(root: Path, changes: dict[str, str]) -> None:
-    """Keep Fallow from reporting Hard Eng's hidden .hooks declarations as unanalyzed source."""
-    pattern = ".hooks/**"
+def fallow_ignores_pattern(
+    root: Path, directory: Path, pattern: str, changes: dict[str, str]
+) -> None:
+    """Ensure the package's Fallow config ignores `pattern`."""
     names = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
-    name = next((name for name in names if (root / name).exists()), None)
-    if name is None:
-        changes[".fallowrc.json"] = json_file(root, {"ignorePatterns": [pattern]})
+    found = next(
+        (
+            candidate
+            for name in names
+            if (directory / name).exists()
+            or str((directory / name).relative_to(root)) in changes
+            for candidate in [directory / name]
+        ),
+        None,
+    )
+    if found is None:
+        key = (directory / ".fallowrc.json").relative_to(root).as_posix()
+        changes[key] = json_file(root, {"ignorePatterns": [pattern]})
         return
-    text = changes.get(name) or (root / name).read_text()
-    advice = f"{name}: add {pattern!r} to ignorePatterns, then rerun setup"
-    if name.endswith(".toml"):
+    key = found.relative_to(root).as_posix()
+    text = changes.get(key) or found.read_text()
+    advice = f"{key}: add {pattern!r} to ignorePatterns, then rerun setup"
+    if found.suffix == ".toml":
         if pattern not in text:
             raise ValueError(advice)
         return
-    config = jsonc_config(name, text)
+    config = jsonc_config(key, text)
     if "extends" in config and "ignorePatterns" not in config:
         raise ValueError(f"{advice}; a local list replaces the inherited one")
-    updated = json_listed(name, text, "ignorePatterns", pattern, [])
+    updated = json_listed(key, text, "ignorePatterns", pattern, [])
     if updated is not None:
-        changes[name] = updated
+        changes[key] = updated
+
+
+def fallow_ignores_hooks(root: Path, changes: dict[str, str]) -> None:
+    """Keep Fallow from reporting Hard Eng's hidden .hooks declarations as unanalyzed source."""
+    fallow_ignores_pattern(root, root, ".hooks/**", changes)
 
 
 BIOME_IGNORES = ("!.hooks", "!.hard-eng", "!coverage")
 
 
 def biome_entries(root: Path, changes: dict[str, str]) -> tuple[str, ...]:
-    """The Hard Eng entries of files.includes: the hook folders and the report folder of each package."""
+    """The Hard Eng entries of files.includes: the hook folders, nested Deno packages and report folders."""
     try:
         gates = json.loads(
             changes.get("hard-eng.gates.json")
             or (root / "hard-eng.gates.json").read_text()
         )
-        paths = [group["path"] for group in gates["packages"]]
+        packages = gates["packages"]
     except (OSError, ValueError, TypeError, KeyError):
         return BIOME_IGNORES
-    folders = (PurePosixPath(path).as_posix() for path in paths)
-    reports = (f"!{folder}/coverage" for folder in folders if folder != ".")
-    return tuple(dict.fromkeys((*BIOME_IGNORES, *reports)))
+    folders = [PurePosixPath(group["path"]).as_posix() for group in packages]
+    reports = [f"!{folder}/coverage" for folder in folders if folder != "."]
+    deno = [
+        f"!{PurePosixPath(group['path']).as_posix()}"
+        for group in packages
+        if group.get("language") == "deno"
+        and PurePosixPath(group["path"]).as_posix() != "."
+    ]
+    return tuple(dict.fromkeys((*BIOME_IGNORES, *reports, *deno)))
 
 
 def closing(text: str, start: int) -> int:
