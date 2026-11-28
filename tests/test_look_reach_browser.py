@@ -27,13 +27,13 @@ PAGE = (
 )
 
 
-def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    (tmp_path / "pages/reach.html").write_text(PAGE)
+def measured_page(
+    tmp_path: Path, site: str, browser: ModuleType, page: str, html: str
+) -> str:
+    (tmp_path / f"pages/{page}.html").write_text(html)
     name = session()
     plain_step(tmp_path, name, "set", "viewport", "1280", "900")
-    plain_step(tmp_path, name, "open", f"{site}/reach.html")
+    plain_step(tmp_path, name, "open", f"{site}/{page}.html")
     try:
         code = browser.browser_command(
             tmp_path, ["measure", "--session", name, "--name", "state"]
@@ -41,7 +41,13 @@ def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
         assert code == 0
     finally:
         plain_step(tmp_path, name, "close")
-    record = json.loads((tmp_path / ".hard-eng/browser/state-1280.json").read_text())
+    return (tmp_path / ".hard-eng/browser/state-1280.json").read_text()
+
+
+def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = json.loads(measured_page(tmp_path, site, browser, "reach", PAGE))
     rows = {item["at"]: item for item in record["measured"]["reach"]}
     assert rows["Call tenant"]["row"] == 340
     assert rows["Call tenant"]["to"] == "412 3rd Ave"
@@ -64,3 +70,123 @@ def test_the_measure_records_the_gap_and_row_of_a_control_and_its_text(
     assert far["Pay rent"] is False
     assert far["Reopen"] is False
     assert far["read the terms"] is True
+
+
+ICON = "<svg width=16 height=16 aria-hidden=true><circle cx=8 cy=8 r=6 /></svg>"
+STYLE = (
+    "<style>body{margin:0;font:16px sans-serif}"
+    ".bar{display:flex;justify-content:space-between;align-items:center;width:1280px}"
+    ".end{display:flex;gap:8px;align-items:center}</style>"
+)
+ACTIONS = (
+    "<div class=end>"
+    f"<button aria-label='Ask' style='{BUTTON}'>{ICON}</button>"
+    f"<button aria-label='Notifications' style='{BUTTON}'>{ICON}</button>"
+    f"<button style='{BUTTON}'>Logout</button></div>"
+)
+PERIODS = (
+    "<article style='width:1200px'><header class=bar style='width:1200px'>"
+    "<span>Showing: 1 Nov to 7 Nov</span>"
+    + "".join(
+        f"<button style='{BUTTON}'>{name}</button>"
+        for name in ("This Week", "This Month", "Last Month", "Custom")
+    )
+    + "</header></article>"
+)
+STICKY_BAR = (
+    "<!doctype html><html lang=en><title>Bars</title>"
+    f"{STYLE}<body><main>"
+    f"<header class=bar style='position:sticky;top:0'><span>Acme</span><span>Admin Portal</span>{ACTIONS}</header>"
+    f"<h1>Units</h1>{PERIODS}"
+    "<nav class=bar style='position:sticky;top:0;width:800px'><span>Section</span>"
+    f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
+    "<nav class=bar style='position:sticky;top:0;width:800px'><span>Other</span>"
+    f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
+    "<div role=toolbar class=bar style='width:1200px'><span>Bulk</span>"
+    f"<button style='{BUTTON}'>Archive</button></div>"
+    "<div role=tablist class=bar style='width:1200px'><span>Views</span>"
+    f"<button role=tab style='{BUTTON}'>Tab end</button></div>"
+    "<div class=bar style='width:1200px'><span>Unit 4</span>"
+    f"<button style='{BUTTON}'>Call landlord</button></div>"
+    "<div class=bar style='width:340px'><span>412 3rd Ave</span>"
+    f"<button style='{BUTTON}'>Call tenant</button></div>"
+    "</main>"
+    f"<footer class=bar><span>Terms</span><button style='{BUTTON}'>Contact us</button></footer>"
+    "</body>"
+)
+WIDE_BAR = (
+    "<!doctype html><html lang=en><title>Wide bars</title>"
+    f"{STYLE}<style>html,body{{height:100%}}</style><body>"
+    f"<header class=bar><span>Acme</span><span>Admin Portal</span>{ACTIONS}</header>"
+    f"<main><div style='height:200px'></div>{PERIODS}"
+    "<nav class=bar style='width:1200px'><span>Section</span>"
+    f"<a href='#' style='{BUTTON}'>Go on</a></nav>"
+    "<div style='height:1000px'></div>"
+    "<footer class=bar style='width:1200px'><span>Card</span>"
+    f"<button style='{BUTTON}'>Card footer</button></footer>"
+    "<div style='height:200px'></div></main></body>"
+)
+SIDEBAR = (
+    "<!doctype html><html lang=en><title>Sidebar</title>"
+    f"{STYLE}<style>body{{display:flex}}</style><body>"
+    "<nav style='width:200px'><a href='#'>Listings</a> <a href='#'>Landlords</a></nav>"
+    "<main style='width:1000px'><div style='display:flex;justify-content:flex-end'>"
+    "<select style='min-height:44px'><option>Any House Flat</option></select></div>"
+    "<div class=bar style='width:340px'><span>412 3rd Ave</span>"
+    f"<button style='{BUTTON}'>Call tenant</button></div></main></body>"
+)
+CARD_BUTTONS = ["Custom", "Last Month", "This Month", "This Week"]
+
+
+def reach_of(
+    tmp_path: Path, site: str, browser: ModuleType, page: str, html: str
+) -> tuple[list[str], list[str], dict[str, bool | None]]:
+    record = json.loads(measured_page(tmp_path, site, browser, page, html))
+    reach = record["measured"]["reach"]
+    facts = sorted(item["at"] for item in reach if "gap" in item)
+    marked = sorted(item["at"] for item in reach if item.get("grouped") is True)
+    far = {fact.key: fact.ok for fact in reach_facts(record["measured"])}
+    return facts, marked, far
+
+
+def test_a_control_in_a_sticky_or_wide_page_bar_or_a_control_group_has_no_reach_fact(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    facts, marked, far = reach_of(tmp_path, site, browser, "bars", STICKY_BAR)
+    assert facts == sorted([*CARD_BUTTONS, "Call landlord", "Call tenant"]), facts
+    assert marked == [
+        "Archive",
+        "Ask",
+        "Contact us",
+        "Go on",
+        "Go on",
+        "Logout",
+        "Notifications",
+        "Tab end",
+    ], marked
+    assert far["Call landlord"] is False
+    assert far["Call tenant"] is True
+
+
+def test_a_header_at_the_page_top_is_a_page_bar_and_a_card_header_or_footer_is_not(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    facts, marked, _ = reach_of(tmp_path, site, browser, "wide", WIDE_BAR)
+    assert marked == ["Ask", "Logout", "Notifications"], marked
+    assert facts == sorted([*CARD_BUTTONS, "Card footer", "Go on"]), facts
+
+
+def test_a_control_is_never_paired_with_text_from_another_page_region(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = json.loads(measured_page(tmp_path, site, browser, "sidebar", SIDEBAR))
+    pairs = {
+        item["at"]: item["to"] for item in record["measured"]["reach"] if "gap" in item
+    }
+    assert pairs == {"Landlords": "Listings", "Call tenant": "412 3rd Ave"}, pairs
+    marked = [
+        item["at"]
+        for item in record["measured"]["reach"]
+        if item.get("grouped") is True
+    ]
+    assert marked == ["Any House Flat"], marked

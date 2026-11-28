@@ -13,6 +13,8 @@ LIMITS = {
     "desktop_px": 1280,
     "wide_row_px": 768,
     "far_gap_share": 0.5,
+    "page_bar_share": 0.9,
+    "page_bar_edge_px": 64,
     "accent_colours": 2,
     "secondary_words": 20,
     "frame_ratio": 1.1,
@@ -22,6 +24,10 @@ LIMITS = {
     "action_quiet_ms": 500,
     "action_reaction_ms": 1000,
 }
+NO_REACH_CONTROLS = (
+    "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
+    f"{LIMITS['page_bar_share']:.0%} as wide as the page at its top or bottom), a toolbar, a menu bar or a tab list"
+)
 PROOF_KINDS = {
     "Mistake-proof": ("judgement",),
     "Least effort": ("judgement",),
@@ -46,7 +52,7 @@ ITEM_KINDS = {
     "gap": "a claim that two neighbours touch, which opens its note after the tag with that claim, such as chips touch; any other gap item is judgement",
     "radius": "a claim that the corners are square, which opens its note after the tag with that claim, such as square corners; any other radius item is judgement",
     "tap": "the control size against its tap floor",
-    "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text",
+    "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text; a control in a page bar or control group, or with text only in another page region before it, has no key, so write no far item for it",
     "weight": "a claim that the element is bolder or lighter than named elements, which opens its note after the tag with bolder than or lighter than; a weight that is only unlike a neighbour is judgement",
     "align": "whether the text is centred in its parent: a claim that it is not (the default), or, when the note after the tag opens with the claim centred, a claim that it is; any other alignment claim is judgement",
     "judgement": "anything else: placement, any other alignment or weight claim, line count, wording",
@@ -636,18 +642,40 @@ for (const host of texts) {
 const reach = [];
 const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
+const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
+const regionOf = (el) => (el ? el.closest(REGIONS) : null);
+const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
+const pageBar = (bar) => {
+  if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
+  const r = bar.getBoundingClientRect(), root = document.documentElement;
+  if (r.width < LIMITS.page_bar_share * root.clientWidth) return false;
+  const edge = bar.matches("footer,[role=contentinfo]") ? Math.abs(document.body.getBoundingClientRect().bottom - r.bottom) : r.top + scrollY;
+  return edge <= LIMITS.page_bar_edge_px;
+};
+const grouped = (el) => {
+  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
+  for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
+  return false;
+};
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;
+  if (grouped(el)) {
+    reach.push({ at, grouped: true });
+    continue;
+  }
   const b = el.getBoundingClientRect();
   const chain = new Map();
   let depth = 0;
   for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
   let best = null;
+  const region = regionOf(el.parentElement);
+  let apart = false;
   for (const run of lines) {
     if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
     const near = run.rects.filter((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1 && r.right <= b.left + 1);
     if (!near.length) continue;
+    if (regionOf(run.host) !== region) { apart = true; continue; }
     let common = run.host;
     while (common && !chain.has(common)) common = common.parentElement;
     if (!common) continue;
@@ -655,7 +683,10 @@ for (const el of controls) {
     if (!best || level < best.level || (level === best.level && right > best.right)) best = { level, right, common, text: run.n.nodeValue };
   }
   const block = best && blockOf(best.common);
-  if (!block) continue;
+  if (!block) {
+    if (!best && apart) reach.push({ at, grouped: true });
+    continue;
+  }
   const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
   const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
   const fact = { at, to: best.text.replace(/\\s+/g, " ").trim().slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
