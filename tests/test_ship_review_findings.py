@@ -247,3 +247,16 @@ def test_a_finding_in_a_dot_folder_is_answered_by_its_decline(
         "1. .hooks/x.py:483 reason text\nVERDICT: findings",
     )
     assert challenge.shipping_note(branch, head) is not None
+
+
+def test_a_decline_may_describe_the_finding_before_citing_its_file_and_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(
+        branch,
+        "the first run skips the check at 12:30, see src/a.py:3 :: runs later",
+        "a leak that remains open in src/b.py:9 :: closed by the caller",
+    )
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    assert challenge.shipping_note(branch, head) is not None

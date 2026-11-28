@@ -177,6 +177,14 @@ TONAL = {
         ),
         0,
     ),
+    "card-inside-a-dimmed-wrapper": (
+        (
+            "<div style='background-image:linear-gradient(#fff,#f3f4f6)'>"
+            "<div style='opacity:.5'>"
+            f"<div style='background:#fff'>{pair('color:#1e3a8a;background:#dbeafe')}</div></div></div>"
+        ),
+        0,
+    ),
     "barely-there": (pair("color:#1e3a8a;background:#f5f9ff"), 0),
 }
 
