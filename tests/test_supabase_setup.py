@@ -574,3 +574,21 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
         monkeypatch.setenv("SUPABASE_URL", ip_url)
         with pytest.raises(ValueError, match="conflicts with self-hosting"):
             supabase_setup.supabase_server(tmp_path)
+
+    exact_scope = tmp_path / "exact-scope"
+    init(exact_scope)
+    (exact_scope / "deno.json").write_text(
+        json.dumps(
+            {
+                "imports": {"client": "./local.ts"},
+                "scopes": {"./feature": {"client": "npm:@supabase/supabase-js@2.49.0"}},
+            }
+        )
+        + "\n"
+    )
+    (exact_scope / "feature").mkdir()
+    (exact_scope / "feature/main.ts").write_text(
+        'import { x } from "client";\nexport const y = x;\n'
+    )
+    commit(exact_scope, "exact")
+    assert "Supabase" not in agent_hooks.integrated_services(exact_scope)

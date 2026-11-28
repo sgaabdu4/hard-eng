@@ -581,3 +581,140 @@ def test_deno_round5_dynamic_import_opts_multi_version_and_ignored_ws_lock(
             set(),
             ask_git=True,
         )
+
+
+def test_deno_round6_jscpd_config_formats_multiline_skip_and_mixed_children(
+    tmp_path: Path,
+) -> None:
+    """Reject .jscpd.json, missing tsx format, 100mib size, multiline skips, trailing-slash glob; allow reinclusion & mixed-lang JS."""
+    import comments
+
+    repo = _seed(
+        tmp_path / "r6-guards",
+        {
+            "deno.json": json.dumps(
+                {"compilerOptions": {"types": ["./.hooks/untrusted-input.d.ts"]}}
+            )
+            + "\n",
+            ".hooks/untrusted-input.d.ts": "interface JSON { parse(t: string): unknown; }\n",
+            "src/view.tsx": "export const view = () => <div />;\n",
+            "test.ts": 'Deno.test("ok", () => {});\n',
+            "src/deep/nested_test.ts": 'Deno.test("nested", () => {});\n',
+        },
+    )
+    grp: gate_config.Group = {
+        "name": "d",
+        "path": ".",
+        "language": "deno",
+        "sources": ["src"],
+        "checks": [],
+    }
+    prod = {(repo / "src/view.tsx").resolve()}
+    for bad_cmd in (
+        ["jscpd", "src", "--format", "typescript"],
+        ["jscpd", "src", "--format", "typescript,tsx", "--max-size", "100mib"],
+    ):
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            deno_setup.validate_deno_jscpd(repo, grp, bad_cmd, prod)
+    deno_setup.validate_deno_jscpd(
+        repo,
+        grp,
+        ["jscpd", "src", "--format", "typescript,tsx", "--max-size", "100mb"],
+        prod,
+    )
+    (repo / ".jscpd.json").write_text('{"pattern": "**/ok.ts"}\n')
+    with pytest.raises(ValueError, match=".jscpd.json"):
+        deno_setup.validate_deno_jscpd(repo, grp, ["jscpd", "src"], prod)
+    with pytest.raises(ValueError, match=".jscpd.json"):
+        deno_setup.validate_deno_config(repo, repo)
+    (repo / ".jscpd.json").unlink()
+
+    (repo / "test.ts").write_text(
+        'Deno.test({ name: "skip", ignore: // comment\n  true, fn() {} });\n'
+    )
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        comments.validate_suppressions(repo, "HEAD", screens=False, full=True)
+    (repo / "test.ts").write_text('Deno.test("ok", () => {});\n')
+
+    assert deno_setup.deno_settings_switch_offs(
+        repo, "deno.json", json.dumps({"test": {"include": ["test.ts", "src/*/"]}})
+    )
+    assert deno_setup.deno_settings_switch_offs(
+        repo,
+        "deno.json",
+        json.dumps(
+            {
+                "test": {
+                    "include": ["test.ts", "src/**", "!src/deep/**", "src/deep/*.ts"]
+                }
+            }
+        ),
+    )
+    assert not deno_setup.deno_settings_switch_offs(
+        repo,
+        "deno.json",
+        json.dumps(
+            {
+                "test": {
+                    "include": [
+                        "test.ts",
+                        "src/**",
+                        "!src/deep/**",
+                        "src/deep/nested_test.ts",
+                    ]
+                }
+            }
+        ),
+    )
+
+    combo = _seed(
+        tmp_path / "r6-combo",
+        {
+            "package.json": '{"name": "app"}\n',
+            "deno.json": json.dumps({"workspace": ["./functions"]}) + "\n",
+            "functions/deno.json": "{}\n",
+            "functions/mod.ts": "export const x = 1;\n",
+        },
+    )
+    member = combo / "functions"
+    with pytest.raises(ValueError, match="-r or --recursive"):
+        deno_setup.validate_deno_command(
+            ["deno", "outdated", "--latest"], "freshness", member, "deno"
+        )
+    pkg: gate_config.Group = {
+        "name": "functions",
+        "path": "functions",
+        "language": "deno",
+        "sources": ["."],
+        "checks": [
+            {
+                "name": "freshness",
+                "role": "freshness",
+                "command": ["deno", "outdated", "--latest"],
+            }
+        ],
+    }
+    deno_setup.deno_adapt_workspace(combo, member, pkg, "deno.lock")
+    assert "-r" in pkg["checks"][0]["command"]
+
+    mixed = tmp_path / "r6-mixed"
+    (mixed / "src/backend").mkdir(parents=True)
+    browser = (mixed / "src/backend/browser.ts").resolve()
+    browser.write_text("export const b = 1;\n")
+    js_grp: gate_config.Group = {
+        "name": "web",
+        "path": ".",
+        "language": "javascript",
+        "sources": ["src"],
+        "checks": [],
+    }
+    py_grp: gate_config.Group = {
+        "name": "api",
+        "path": "src/backend",
+        "language": "python",
+        "sources": ["."],
+        "checks": [],
+    }
+    assert deno_setup.without_child_packages(
+        mixed, mixed, js_grp, [js_grp, py_grp], {browser}
+    ) == {browser}

@@ -2,7 +2,6 @@
 
 import os
 import posixpath
-import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -234,12 +233,16 @@ def _pattern_matches(
     clean = _normalize_pattern(pattern)
     if not clean:
         return True
+    has_glob = any(ch in clean for ch in "*?[{")
     if clean.endswith("/"):
+        if not match_ancestors and has_glob:
+            return False
+        if not has_glob:
+            return candidate.startswith(clean)
         return _segment_glob_regex(f"{clean}**").fullmatch(candidate) is not None
     regex = _segment_glob_regex(clean)
     if regex.fullmatch(candidate) is not None:
         return True
-    has_glob = any(ch in clean for ch in "*?[{")
     if not match_ancestors and has_glob:
         return False
     ancestors = [
@@ -336,6 +339,49 @@ def _exclude_hits(
     ]
 
 
+def _include_covered(
+    owned: list[str], patterns: list[str], *, tests_only: bool
+) -> set[str]:
+    if not tests_only:
+        positive = [raw for raw in patterns if not raw.startswith("!")]
+        negated = [raw[1:] for raw in patterns if raw.startswith("!")]
+        return {
+            item
+            for item in owned
+            if any(
+                _pattern_matches(raw, item, match_ancestors=False) for raw in positive
+            )
+            and not any(
+                _pattern_matches(raw, item, match_ancestors=True) for raw in negated
+            )
+        }
+    included: set[str] = set()
+    blocked: set[str] = set()
+    for raw in patterns:
+        if raw.startswith("!"):
+            dropped = {
+                item
+                for item in owned
+                if _pattern_matches(raw[1:], item, match_ancestors=True)
+            }
+            blocked |= dropped
+            included -= dropped
+        elif not any(ch in raw for ch in "*?[{"):
+            included |= {
+                item
+                for item in owned
+                if _pattern_matches(raw, item, match_ancestors=False)
+            }
+        else:
+            included |= {
+                item
+                for item in owned
+                if item not in blocked
+                and _pattern_matches(raw, item, match_ancestors=False)
+            }
+    return included
+
+
 def _include_hits(
     directory: Path,
     name: str,
@@ -350,16 +396,7 @@ def _include_hits(
     owned = _owned_deno_files(directory, children, tests_only=tests_only)
     if not owned:
         return []
-    positive = [raw for raw in patterns if not raw.startswith("!")]
-    negated = [raw[1:] for raw in patterns if raw.startswith("!")]
-    included = {
-        item
-        for item in owned
-        if any(_pattern_matches(raw, item, match_ancestors=False) for raw in positive)
-        and not any(
-            _pattern_matches(raw, item, match_ancestors=True) for raw in negated
-        )
-    }
+    included = _include_covered(owned, patterns, tests_only=tests_only)
     omitted = sorted(set(owned) - included)
     if not omitted:
         return []
@@ -552,6 +589,7 @@ def validate_deno_config(
 ) -> None:
     """Enforce strict compiler options, untrusted-input declarations, gitignore coverage, and no Deno switch-offs."""
     from deno_setup import (
+        _reject_jscpd_project_config,
         _workspace_member_manifests,
         deno_manifest,
         deno_workspace_root,
@@ -560,6 +598,7 @@ def validate_deno_config(
     manifest = deno_manifest(directory)
     if manifest is None:
         raise ValueError(f"{directory}: Deno package requires deno.json or deno.jsonc")
+    _reject_jscpd_project_config(directory, root)
     owned = _owned_deno_files(directory, children)
     if ignored := _gitignored_tracked_sources(directory, root, owned):
         raise ValueError(
@@ -716,7 +755,7 @@ def _validate_deno_install_role(flags: list[str], directory: Path | None) -> Non
 def _validate_deno_role_requirements(
     subcommand: str, flags: list[str], role: str | None, directory: Path | None
 ) -> None:
-    from deno_setup import deno_workspace_members
+    from deno_setup import deno_workspace_members, deno_workspace_root
 
     active = _active_deno_flags(flags)
     if role == "format" and subcommand == "fmt" and "--check" not in active:
@@ -728,7 +767,10 @@ def _validate_deno_role_requirements(
             raise ValueError("deno freshness gate must pass --latest")
         if (
             directory is not None
-            and deno_workspace_members(directory)
+            and (
+                deno_workspace_members(directory)
+                or deno_workspace_root(directory) != directory.resolve()
+            )
             and not any(flag in {"-r", "--recursive"} for flag in active)
         ):
             raise ValueError(
@@ -747,6 +789,10 @@ def validate_deno_command(
         return
     executable = Path(command[0]).name
     if language == "deno" and role == "duplicates" and executable == "jscpd":
+        from deno_setup import _parse_deno_jscpd, _reject_jscpd_project_config
+
+        if directory is not None:
+            _reject_jscpd_project_config(directory)
         _parse_deno_jscpd(command)
         return
     if executable != "deno":
@@ -782,164 +828,6 @@ def validate_deno_command(
     _validate_deno_role_requirements(subcommand, flags, role, directory)
 
 
-def _split_jscpd_flag(command: list[str], index: int) -> tuple[str, str, int]:
-    arg = command[index]
-    if arg.startswith(("-i=", "-o=")):
-        return arg[:2], arg[3:], index + 1
-    if arg.startswith(("-i", "-o")) and len(arg) > 2:
-        return arg[:2], arg[2:], index + 1
-    flag, has_eq, value = arg.partition("=")
-    if has_eq:
-        return flag, value, index + 1
-    if flag in JSCPD_VALUE_FLAGS:
-        if index + 1 >= len(command):
-            raise ValueError(f"HE-NO-SWITCH-OFF: jscpd {flag} requires a value")
-        return flag, command[index + 1], index + 2
-    return flag, "", index + 1
-
-
-JSCPD_SIZE_UNITS: dict[str, int] = {
-    "": 1,
-    "b": 1,
-    "k": 1000,
-    "kb": 1000,
-    "kib": 1024,
-    "m": 1_000_000,
-    "mb": 1_000_000,
-    "mib": 1_048_576,
-    "g": 1_000_000_000,
-    "gb": 1_000_000_000,
-    "gib": 1_073_741_824,
-}
-
-
-def _parse_jscpd_bytes(raw: str) -> int | None:
-    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*", raw)
-    if not match:
-        return None
-    factor = JSCPD_SIZE_UNITS.get(match[2].lower())
-    return None if factor is None else int(float(match[1]) * factor)
-
-
-def _expand_braces(pattern: str) -> list[str]:
-    start = pattern.find("{")
-    if start < 0:
-        return [pattern]
-    end = pattern.find("}", start)
-    if end < 0:
-        return [pattern]
-    prefix, suffix = pattern[:start], pattern[end + 1 :]
-    out: list[str] = []
-    for option in pattern[start + 1 : end].split(","):
-        out.extend(_expand_braces(f"{prefix}{option}{suffix}"))
-    return out
-
-
-def _jscpd_ignore_matches(pattern: str, rel: str) -> bool:
-    from deno_setup import _segment_glob_regex
-
-    for expanded in _expand_braces(pattern):
-        target = expanded + "**" if expanded.endswith("/") else expanded
-        if "/" not in target:
-            target = f"**/{target}"
-        if _segment_glob_regex(target).fullmatch(rel) is not None:
-            return True
-    return False
-
-
-def _split_ignore_patterns(raw: str) -> list[str]:
-    parts: list[str] = []
-    start, depth = 0, 0
-    for idx, ch in enumerate(raw):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth = max(0, depth - 1)
-        elif ch == "," and depth == 0:
-            if piece := raw[start:idx].strip():
-                parts.append(piece)
-            start = idx + 1
-    if tail := raw[start:].strip():
-        parts.append(tail)
-    return parts
-
-
-def _validate_jscpd_flag_value(
-    flag: str, value: str, ignores: list[str], formats: set[str]
-) -> None:
-    if flag in {"--ignore", "-i"}:
-        ignores.extend(_split_ignore_patterns(value))
-    elif flag == "--threshold" and value != "0":
-        raise ValueError(
-            f"HE-NO-SWITCH-OFF: Deno jscpd --threshold must be 0, not {value!r}"
-        )
-    elif flag == "--max-size":
-        size = _parse_jscpd_bytes(value)
-        if size is None or size < 100_000_000:
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: Deno jscpd --max-size must be at least 100mb, not {value!r}"
-            )
-    elif flag == "--max-lines":
-        if not value.isdigit() or int(value) < 1_000_000:
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: Deno jscpd --max-lines must be at least 1000000, not {value!r}"
-            )
-    elif flag == "--format":
-        formats.update(p.strip().lower() for p in value.split(",") if p.strip())
-
-
-def _parse_deno_jscpd(
-    command: list[str],
-) -> tuple[list[str], list[str], set[str]]:
-    roots: list[str] = []
-    ignores: list[str] = []
-    formats: set[str] = set()
-    index = 1
-    while index < len(command):
-        arg = command[index]
-        if arg == "--":
-            raise ValueError("HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass `--`")
-        if not arg.startswith("-"):
-            roots.append(arg)
-            index += 1
-            continue
-        flag, value, index = _split_jscpd_flag(command, index)
-        if flag not in JSCPD_ALLOWED_FLAGS:
-            raise ValueError(f"HE-NO-SWITCH-OFF: Deno jscpd gate cannot pass {flag}")
-        _validate_jscpd_flag_value(flag, value, ignores, formats)
-    return roots, ignores, formats
-
-
-def validate_deno_jscpd(
-    directory: Path, group: Group, command: list[str], prod_files: set[Path]
-) -> None:
-    """Ensure a Deno jscpd gate uses only allowed flags, scans every owned production file, and excludes none."""
-    if not command or Path(command[0]).name != "jscpd":
-        return
-    roots, ignores, formats = _parse_deno_jscpd(command)
-    base = directory.resolve()
-    resolved_roots = [(base / item).resolve() for item in roots]
-    for prod in sorted(prod_files):
-        rel = prod.relative_to(base).as_posix()
-        if formats:
-            need = "javascript" if prod.suffix in DENO_JS_SUFFIXES else "typescript"
-            if need not in formats:
-                raise ValueError(
-                    f"HE-NO-SWITCH-OFF: jscpd --format omits {need} required for {rel}"
-                )
-        if not any(
-            prod == root or prod.is_relative_to(root) for root in resolved_roots
-        ):
-            raise ValueError(
-                f"HE-NO-SWITCH-OFF: jscpd gate omits production source {rel}; include its source root"
-            )
-        for pattern in ignores:
-            if _jscpd_ignore_matches(pattern, rel):
-                raise ValueError(
-                    f"HE-NO-SWITCH-OFF: jscpd --ignore {pattern!r} excludes production source {rel}; remove it so jscpd checks every production file"
-                )
-
-
 def prepare_deno_command(
     directory: Path,
     command: list[str],
@@ -948,7 +836,11 @@ def prepare_deno_command(
     groups: list[Group] | None = None,
 ) -> list[str]:
     """Bind Deno install/check/test gates to inline entrypoints and frozen lockfile, and validate Deno jscpd scope."""
-    from deno_setup import deno_workspace_root, inline_external_files
+    from deno_setup import (
+        deno_workspace_root,
+        inline_external_files,
+        validate_deno_jscpd,
+    )
 
     if not command:
         return command
