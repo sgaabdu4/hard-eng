@@ -468,10 +468,6 @@ def configure_deno(
     manifest = deno_manifest(directory)
     if manifest is not None:
         _configure_deno_manifest(root, directory, manifest, changes)
-        for member_manifest in _workspace_member_manifests(directory):
-            _configure_deno_manifest(
-                root, member_manifest.parent, member_manifest, changes
-            )
     relative = PurePosixPath(package["path"]).as_posix()
     if relative == ".":
         return

@@ -678,7 +678,11 @@ def has_untrusted_types_entry(
 
 
 def _require_untrusted_types(
-    manifest: Path, root: Path, children: frozenset[str] = frozenset()
+    manifest: Path,
+    root: Path,
+    children: frozenset[str] = frozenset(),
+    *,
+    is_member: bool = False,
 ) -> None:
     from deno_setup import import_map_remaps_target
 
@@ -690,7 +694,9 @@ def _require_untrusted_types(
     listed = options_dict.get("types")
     types: list[object] = list(listed) if isinstance(listed, list) else []
     target = (root / DECLARATIONS).resolve()
-    if not has_untrusted_types_entry(types, target, directory):
+    if (not is_member or "types" in options_dict) and not has_untrusted_types_entry(
+        types, target, directory
+    ):
         entry = deno_relative_specifier(target, directory)
         raise ValueError(
             f"HE-UNTRUSTED-JSON: {name} omits {DECLARATIONS}; "
@@ -703,6 +709,7 @@ def _require_untrusted_types(
         )
     if (
         has_deno_js_sources(directory, children)
+        and (not is_member or "checkJs" in options_dict)
         and options_dict.get("checkJs") is not True
     ):
         raise ValueError(
@@ -752,7 +759,9 @@ def validate_deno_config(
             root, name, current.read_text(), member_children
         ):
             raise ValueError("HE-NO-SWITCH-OFF: " + "; ".join(hits))
-        _require_untrusted_types(current, root, member_children)
+        _require_untrusted_types(
+            current, root, member_children, is_member=current != manifest
+        )
 
 
 def _validate_deno_install_role(flags: list[str], directory: Path | None) -> None:
