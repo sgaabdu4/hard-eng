@@ -47,7 +47,7 @@
             "--max-lines",
             "1000000",
             "--ignore",
-            "**/*_test.*,**/*.test.*,**/*.spec.*,**/test.*,**/tests/**,**/test/**,**/__tests/**",
+            "**/*_test.*,**/*.test.*,**/*.spec.*,**/test.*,**/tests/**,**/test/**,**/__tests__/**",
             "--reporters",
             "json",
             "--output",

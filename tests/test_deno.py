@@ -648,6 +648,8 @@ def _assert_deno_parity(deno: str, root: Path, fn_dir: Path) -> None:
     member_cfg_path = fn_dir / "fn-a/deno.json"
     saved_member_cfg = member_cfg_path.read_text()
     member_cfg_path.write_text('{"compilerOptions": {"strict": true}}\n')
+    deno_setup.validate_deno_config(fn_dir, root)
+    member_cfg_path.write_text('{"compilerOptions": {"types": []}}\n')
     with pytest.raises(ValueError, match="HE-UNTRUSTED-JSON"):
         deno_setup.validate_deno_config(fn_dir, root)
     member_cfg_path.write_text(saved_member_cfg)
@@ -775,9 +777,14 @@ def test_root_deno_install_passes_fmt_and_small_jscpd(
             root_deno / "coverage/jscpd/jscpd-report.json",
             lambda: reports.jscpd_below_minimum(jscpd_cmd, root_deno, 30),
         )
-        (root_deno / "src/copy.ts").write_text((root_deno / "src/tiny.ts").read_text())
+        block = "".join(
+            f"export function step{i}(v: number): number {{ return v + {i}; }}\n"
+            for i in range(12)
+        )
+        (root_deno / "src/a.ts").write_text(block)
+        (root_deno / "src/b.ts").write_text(block)
         subprocess.run(
-            jscpd_cmd, check=True, cwd=root_deno, capture_output=True, text=True
+            jscpd_cmd, check=False, cwd=root_deno, capture_output=True, text=True
         )
         with pytest.raises(ValueError, match="jscpd"):
             reports.validate_jscpd(

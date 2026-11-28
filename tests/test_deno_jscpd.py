@@ -6,9 +6,10 @@ from pathlib import Path
 
 import comments
 import deno_setup
+import gate_config
 import pytest
 import reports
-from conftest import commit, init
+from test_deno_guards import _seed
 
 JSCPD_BASE = [
     "jscpd",
@@ -19,16 +20,6 @@ JSCPD_BASE = [
     "--max-lines",
     "1000000",
 ]
-
-
-def _seed(directory: Path, files: dict[str, str]) -> Path:
-    init(directory)
-    for rel_path, content in files.items():
-        dest = directory / rel_path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(content, encoding="utf-8")
-    commit(directory, "seed")
-    return directory
 
 
 def test_deno_negated_glob_exclude_and_jscpd_ancestor_and_root_relative_ignores(
@@ -726,3 +717,142 @@ def test_deno_workspace_member_inherits_root_compiler_options(tmp_path: Path) ->
     )
     with pytest.raises(ValueError, match="checkJs"):
         deno_setup.validate_deno_config(ws, repo)
+
+
+def test_advisor_review_fixes_m1_to_m6_and_minors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify M1-M6 and minor advisor fixes: SQL policy lifecycle, MCP isolation, Deno skips, _shared layout, wrappers, and flags."""
+    import mcp_setup
+    import supabase_rls
+    import supabase_setup
+
+    # M5: policy fixed by later ALTER POLICY, DROP POLICY, or DROP TABLE clears historical hit
+    m1 = 'CREATE POLICY "p" ON public.items FOR SELECT TO authenticated USING (user_id = auth.uid());\n'
+    m2_alter = (
+        'ALTER POLICY "p" ON public.items USING (user_id = (SELECT auth.uid()));\n'
+    )
+    assert supabase_rls.rls_hits_for_files([("01.sql", m1), ("02.sql", m2_alter)]) == []
+    m2_drop = 'DROP POLICY "p" ON public.items;\n'
+    assert supabase_rls.rls_hits_for_files([("01.sql", m1), ("02.sql", m2_drop)]) == []
+    m2_drop_tbl = "DROP TABLE public.items;\n"
+    assert (
+        supabase_rls.rls_hits_for_files([("01.sql", m1), ("02.sql", m2_drop_tbl)]) == []
+    )
+    m2_role_only = 'ALTER POLICY "p" ON public.items TO authenticated;\n'
+    assert (
+        len(supabase_rls.rls_hits_for_files([("01.sql", m1), ("02.sql", m2_role_only)]))
+        == 1
+    )
+
+    # M2: non-Supabase mirroring ignores legacy stdio; Supabase allows env headers and localhost MCP.
+    plain = _seed(tmp_path / "plain-js", {"package.json": '{"name":"plain"}\n'})
+    legacy: gate_config.JsonObject = {
+        "supabase": {
+            "command": "npx",
+            "args": ["-y", "@supabase/mcp-server-supabase"],
+            "env": {"SUPABASE_ACCESS_TOKEN": "${SUPABASE_ACCESS_TOKEN}"},
+        }
+    }
+    changes: dict[str, str] = {}
+    mcp_setup.configure_agy_mcp(plain, changes, {}, legacy, "")
+
+    sb = _seed(tmp_path / "sb-mcp", {"supabase/config.toml": 'project_id = "demo"\n'})
+    (sb / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "supabase": {
+                        "type": "http",
+                        "url": "https://mcp.supabase.com/mcp?project_ref=abcdefghijklmnopqrst&read_only=true",
+                        "headers": {"Authorization": "Bearer ${SUPABASE_ACCESS_TOKEN}"},
+                    }
+                }
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321")
+    monkeypatch.setenv("SUPABASE_PROJECT_REF", "abcdefghijklmnopqrst")
+    monkeypatch.delenv("SUPABASE_MCP_URL", raising=False)
+    resolved = supabase_setup.supabase_server(sb)
+    assert resolved is not None and "project_ref=abcdefghijklmnopqrst" in str(
+        resolved.get("url")
+    )
+    (sb / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"supabase": {"url": "http://localhost:54321/mcp"}}})
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("SUPABASE_PROJECT_REF", raising=False)
+    assert supabase_setup.supabase_server(sb) == {"url": "http://localhost:54321/mcp"}
+
+    # M3 + Minor: BDD ignore, coverage-ignore, truthy ignore (!0 / Boolean(1)), and non-Deno step isolation
+    deno_repo = _seed(
+        tmp_path / "deno-skips",
+        {
+            "deno.json": "{}\n",
+            "app_test.ts": (
+                "it.ignore('a', () => {});\n"
+                "describe.ignore('b', () => {});\n"
+                "test.ignore('c', () => {});\n"
+                "it({ name: 'd', ignore: !0, fn() {} });\n"
+                "Deno.test({ name: 'e', ignore: Boolean(1), fn() {} });\n"
+                "// deno-coverage-ignore-start\n"
+                "export const x = 1;\n"
+                "// deno-coverage-ignore-stop\n"
+            ),
+        },
+    )
+    raw_lines = (deno_repo / "app_test.ts").read_text(encoding="utf-8").splitlines()
+    hits = comments.pattern_switch_offs(
+        deno_repo,
+        "app_test.ts",
+        [(idx + 1, line) for idx, line in enumerate(raw_lines)],
+        "adds",
+    )
+    assert len(hits) == 7
+
+    vitest_repo = _seed(
+        tmp_path / "vitest-repo",
+        {
+            "package.json": '{"name":"web"}\n',
+            "flow.test.ts": 'machine.step("x", { only: false });\n',
+        },
+    )
+    assert (
+        deno_setup.deno_test_switch_offs(
+            vitest_repo,
+            "flow.test.ts",
+            [(1, 'machine.step("x", { only: false });')],
+            "adds",
+        )
+        == []
+    )
+
+    # M4: supabase/functions/<fn>/deno.json + unowned _shared/db.ts raises actionable error
+    unowned = _seed(
+        tmp_path / "sb-shared",
+        {
+            "supabase/functions/hello/deno.json": "{}\n",
+            "supabase/functions/hello/index.ts": "export const ok = 1;\n",
+            "supabase/functions/_shared/db.ts": "export const db = 1;\n",
+        },
+    )
+    with pytest.raises(ValueError, match="supabase/functions/deno.json"):
+        deno_setup.filter_deno_manifests(
+            [unowned / "supabase/functions/hello/deno.json"], unowned
+        )
+
+    # Minor: wrapped deno command rejected, --unstable-* allowed
+    with pytest.raises(ValueError, match="invoke `deno` directly"):
+        deno_setup.validate_deno_command(
+            ["sh", "-c", "deno lint supabase/functions"],
+            "lint",
+            deno_repo,
+            "javascript",
+        )
+    deno_setup.validate_deno_command(
+        ["deno", "check", "--unstable-kv"], "types", deno_repo, "deno"
+    )

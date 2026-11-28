@@ -3,6 +3,9 @@
 import re
 
 TableKey = tuple[str, str]
+PolicyKey = tuple[TableKey, str]
+PolicyHit = tuple[str, int, str]
+PolicyState = dict[PolicyKey, tuple[list[PolicyHit], list[PolicyHit]]]
 SqlToken = tuple[str, str, int]
 
 PG_FORMAT_SPEC = re.compile(
@@ -115,8 +118,28 @@ def _apply_create_table(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> 
     out[key] = cols
 
 
+def _rename_policy_table(
+    policies: PolicyState | None, old_key: TableKey, new_key: TableKey
+) -> None:
+    if policies is None or old_key == new_key:
+        return
+    moved = [(key, policies.pop(key)) for key in list(policies) if key[0] == old_key]
+    for (_, pname), val in moved:
+        policies[(new_key, pname)] = val
+
+
+def _drop_policy_table(policies: PolicyState | None, key: TableKey) -> None:
+    if policies is None:
+        return
+    for pkey in [k for k in policies if k[0] == key]:
+        policies.pop(pkey, None)
+
+
 def _apply_alter_action(
-    key: TableKey, part: list[SqlToken], out: dict[TableKey, set[str]]
+    key: TableKey,
+    part: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None = None,
 ) -> TableKey:
     action = part[0][1] if part and part[0][0] == "WORD" else ""
     if action == "add":
@@ -140,7 +163,7 @@ def _apply_alter_action(
         if pos < len(part) and part[pos][0] in {"WORD", "IDENT"} and key in out:
             out[key].discard(part[pos][1])
     elif action == "rename":
-        return _apply_alter_rename(key, part, out)
+        return _apply_alter_rename(key, part, out, policies)
     elif (
         action == "set"
         and len(part) >= 3
@@ -150,12 +173,16 @@ def _apply_alter_action(
         new_key = (part[2][1], key[1])
         if key in out:
             out[new_key] = out.pop(key)
+        _rename_policy_table(policies, key, new_key)
         return new_key
     return key
 
 
 def _apply_alter_rename(
-    key: TableKey, part: list[SqlToken], out: dict[TableKey, set[str]]
+    key: TableKey,
+    part: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None = None,
 ) -> TableKey:
     if (
         len(part) >= 3
@@ -165,6 +192,7 @@ def _apply_alter_rename(
         new_key = (key[0], part[2][1])
         if key in out:
             out[new_key] = out.pop(key)
+        _rename_policy_table(policies, key, new_key)
         return new_key
     pos = 1 + (1 if part[1:2] and part[1][:2] == ("WORD", "column") else 0)
     if (
@@ -188,7 +216,11 @@ def _table_stmt_start(stmt: list[SqlToken], min_len: int) -> int | None:
     return idx
 
 
-def _apply_alter_table(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> None:
+def _apply_alter_table(
+    stmt: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None = None,
+) -> None:
     idx = _table_stmt_start(stmt, 5)
     if idx is None:
         return
@@ -199,29 +231,54 @@ def _apply_alter_table(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> N
         return
     key, idx = parsed
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
-        key = _apply_alter_action(key, part, out)
+        key = _apply_alter_action(key, part, out, policies)
 
 
-def _apply_drop_table(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> None:
+def _apply_drop_table(
+    stmt: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None = None,
+) -> None:
     idx = _table_stmt_start(stmt, 3)
     if idx is None:
         return
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
         if parsed := _parse_qualified_table(part, 0):
             out.pop(parsed[0], None)
+            _drop_policy_table(policies, parsed[0])
 
 
-def apply_ddl_statement(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> None:
-    """Update known table columns chronologically for CREATE/ALTER/DROP TABLE."""
+def _apply_drop_policy(stmt: list[SqlToken], policies: PolicyState | None) -> None:
+    if policies is None or len(stmt) < 5 or stmt[1][:2] != ("WORD", "policy"):
+        return
+    idx = 2
+    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
+        idx += 2
+    if idx + 2 >= len(stmt) or stmt[idx][0] not in {"WORD", "IDENT"}:
+        return
+    pname = stmt[idx][1]
+    if stmt[idx + 1][:2] != ("WORD", "on"):
+        return
+    if parsed := _parse_qualified_table(stmt, idx + 2):
+        policies.pop((parsed[0], pname), None)
+
+
+def apply_ddl_statement(
+    stmt: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None = None,
+) -> None:
+    """Update known table columns and active policy state chronologically for CREATE/ALTER/DROP DDL."""
     if not stmt or stmt[0][0] != "WORD":
         return
     head = stmt[0][1]
     if head == "create":
         _apply_create_table(stmt, out)
     elif head == "alter":
-        _apply_alter_table(stmt, out)
+        _apply_alter_table(stmt, out, policies)
     elif head == "drop":
-        _apply_drop_table(stmt, out)
+        _apply_drop_table(stmt, out, policies)
+        _apply_drop_policy(stmt, policies)
 
 
 def _eval_pg_format(fmt: str, args: list[str | None]) -> str:

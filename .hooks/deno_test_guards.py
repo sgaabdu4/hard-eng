@@ -10,6 +10,7 @@ from untrusted_input import CAST_RULE
 DENO_TEST_CALL = re.compile(
     r"""\bDeno\s*(?:\??\.\s*test|(?:\?\.)?\s*\[\s*['"`]test['"`]\s*\])\s*(?:\?\.\s*)?\("""
 )
+DENO_BDD_TEST_CALL = re.compile(r"""(?<!\.)\b(?:it|describe|test)\s*(?:\?\.\s*)?\(""")
 DENO_STEP_CALL = re.compile(
     r"""(?:\??\.\s*step|(?:\?\.)?\s*\[\s*['"`]step['"`]\s*\])\s*(?:\?\.\s*)?\("""
 )
@@ -18,8 +19,7 @@ DENO_TEST_PROP_OFF = re.compile(
     r"""(?:\??\.\s*(?:ignore|only)|(?:\?\.)?\s*\[\s*['"`](?:ignore|only)['"`]\s*\])\s*(?:\?\.\s*)?\("""
 )
 DENO_TEST_OPT_OFF = re.compile(
-    r"""(?:\b(?:skip|ignore)|(?:\[\s*)?['"`](?:skip|ignore)['"`](?:\s*\])?)\s*:\s*(?:true\b|['"`])"""
-    r"""|(?:\bonly|(?:\[\s*)?['"`]only['"`](?:\s*\])?)\s*:\s*true\b"""
+    r"""(?:\b(?:skip|ignore|only)|(?:\[\s*)?['"`](?:skip|ignore|only)['"`](?:\s*\])?)\s*:(?=\s*(?!false\b|undefined\b|null\b|0\b)\S)"""
 )
 DENO_BRACKET_TEST_KEYS = frozenset({"test", "step", "ignore", "only"})
 DENO_NORMALIZED_KEYS = frozenset({"test", "step", "skip", "ignore", "only"})
@@ -172,10 +172,28 @@ def _scan_opt_calls(
     return found
 
 
+def _in_deno_package(root: Path, target: Path) -> bool:
+    root_res = root.resolve()
+    folder = target.resolve().parent
+    while True:
+        if (folder / "package.json").is_file():
+            return False
+        if (folder / "deno.json").is_file() or (folder / "deno.jsonc").is_file():
+            return True
+        if folder == root_res or folder.parent == folder:
+            return False
+        folder = folder.parent
+
+
+def dedup_switch_offs(base: list[str], extra: list[str]) -> list[str]:
+    seen = {hit.split(" ", 1)[0] for hit in base}
+    return [hit for hit in extra if hit.split(" ", 1)[0] not in seen]
+
+
 def deno_test_switch_offs(
     root: Path, name: str, added: list[tuple[int, str]], verb: str
 ) -> list[str]:
-    """Catch skip/ignore/only options on Deno.test(...) and t.step(...) calls across any JS/TS file, key form, or escape."""
+    """Catch skip/ignore/only options on Deno.test(...), t.step(...), and Deno BDD calls across any key form or escape."""
     suffix = Path(name).suffix
     if suffix not in DENO_SUFFIXES:
         return []
@@ -183,7 +201,9 @@ def deno_test_switch_offs(
     if not target.is_file():
         return []
     raw = target.read_text(errors="replace")
-    if "Deno" not in raw and "step" not in raw and "\\u" not in raw:
+    in_deno = _in_deno_package(root, target)
+    has_deno_hint = "Deno" in raw or "@std/testing" in raw or "\\u" in raw
+    if not in_deno and not has_deno_hint:
         return []
     masked = _mask_non_key_literals(raw, suffix)
     added_lines = {number for number, _ in added}
@@ -196,13 +216,91 @@ def deno_test_switch_offs(
                 f"{name}:{start_line} {verb} {' '.join(prop.group(0).split())!r}"
             )
     found.extend(_scan_opt_calls(masked, DENO_TEST_CALL, name, verb, added_lines))
-    if (
-        is_deno_test_file(PurePosixPath(name))
+    deno_test_ctx = (
+        DENO_TEST_CALL.search(masked) is not None
         or "TestContext" in masked
-        or DENO_TEST_CALL.search(masked) is not None
-    ):
+        or (in_deno and is_deno_test_file(PurePosixPath(name)))
+        or "@std/testing" in raw
+    )
+    if deno_test_ctx:
         found.extend(_scan_opt_calls(masked, DENO_STEP_CALL, name, verb, added_lines))
+        found.extend(
+            _scan_opt_calls(masked, DENO_BDD_TEST_CALL, name, verb, added_lines)
+        )
     return found
+
+
+def reject_unowned_supabase_shared(manifests: list[Path], root: Path | None) -> None:
+    """Refuse supabase/functions/<fn>/deno.json + sibling unowned _shared TS/JS files without a workspace manifest."""
+    if root is None:
+        return
+    fn_root = root / "supabase/functions"
+    if (
+        not fn_root.is_dir()
+        or (fn_root / "deno.json").is_file()
+        or (fn_root / "deno.jsonc").is_file()
+    ):
+        return
+    fn_dirs = sorted(
+        {
+            m.parent.resolve()
+            for m in manifests
+            if m.name in {"deno.json", "deno.jsonc"}
+            and m.parent.resolve().parent == fn_root.resolve()
+        }
+    )
+    if not fn_dirs:
+        return
+    manifest_dirs = {m.parent.resolve() for m in manifests}
+    for item in sorted(fn_root.rglob("*")):
+        if not item.is_file() or item.suffix not in DENO_SUFFIXES:
+            continue
+        res = item.resolve()
+        if any(res.is_relative_to(folder) for folder in manifest_dirs):
+            continue
+        rel = item.relative_to(root).as_posix()
+        members = ", ".join(f'"./{folder.name}"' for folder in fn_dirs)
+        raise ValueError(
+            f"supabase/functions contains unowned shared Deno source {rel} alongside per-function "
+            f'deno.json manifests; add supabase/functions/deno.json with "workspace": [{members}] '
+            "so Hard Eng checks shared code under Deno"
+        )
+
+
+DENO_SHELL_CMD = re.compile(
+    r"(?:^|[;&|]\s*)(?:env\s+(?:\w+=\S+\s+)*)?(?:\S*/)?deno(?:\s|$)"
+)
+
+
+def wrapped_deno_command(command: list[str], directory: Path | None) -> bool:
+    """True when a shell wrapper or package.json script invokes `deno` indirectly."""
+    if not command:
+        return False
+    exe = Path(command[0]).name
+    if exe in {"sh", "bash", "zsh", "dash"} and "-c" in command[1:]:
+        idx = command.index("-c")
+        if idx + 1 < len(command) and DENO_SHELL_CMD.search(command[idx + 1]):
+            return True
+    if exe == "env":
+        rest = [a for a in command[1:] if not a.startswith("-") and "=" not in a]
+        if rest and Path(rest[0]).name == "deno":
+            return True
+    if directory is not None and exe in {"bun", "npm", "pnpm", "yarn"}:
+        from project_setup import package_script_arguments
+
+        try:
+            expanded = package_script_arguments(command, directory)
+        except (ValueError, TypeError, OSError):
+            return False
+        if (
+            expanded != command
+            and expanded
+            and (
+                Path(expanded[0]).name == "deno" or wrapped_deno_command(expanded, None)
+            )
+        ):
+            return True
+    return False
 
 
 def validate_deno_biome_typing(command: list[str]) -> None:
@@ -287,7 +385,11 @@ def validate_deno_flag_list(subcommand: str, flags: list[str]) -> None:
             index += 1
             continue
         flag, has_eq, value = argument.partition("=")
-        if flag not in allowed:
+        if flag not in allowed and not (
+            subcommand in {"check", "test", "lint", "fmt", "install"}
+            and flag.startswith("--unstable-")
+            and len(flag) > len("--unstable-")
+        ):
             raise ValueError(
                 f"HE-NO-SWITCH-OFF: `deno {subcommand}` cannot pass {flag}"
             )

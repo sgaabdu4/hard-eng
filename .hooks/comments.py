@@ -256,9 +256,9 @@ PYTHON_OFF = re.compile(
     r"|^\s*from\s+pytest\s+import\s[^#]*?\b(skip|xfail|importorskip)\b"
 )
 SCRIPT_OFF = re.compile(
-    r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore|deno-(?:lint|fmt)-ignore(?:-file)?"
+    r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore|deno-(?:lint|fmt|coverage)-ignore(?:-(?:file|start|stop))?"
     r"|(?:^\s*(?:\*(?=\s))?\s*|(?://|/\*+(?:\s+\*(?=\s))?)\s*)fallow-override-threshold-next-line\b[\s,]+max(?:Cyclomatic|Cognitive|Crap|UnitSize)\s*="
-    r"|\b(it|test|describe|suite)(?:\.(?:concurrent|sequential|shuffle))*\.(skip|only|fixme|todo|fail|failing|fails|if|runIf)(If)?(?:[.(]|\b)"
+    r"|\b(it|test|describe|suite)(?:\.(?:concurrent|sequential|shuffle))*\.(skip|ignore|only|fixme|todo|fail|failing|fails|if|runIf)(If)?(?:[.(]|\b)"
     r"|\bDeno\.test\.(?:ignore|only)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\("
 )
 DART_OFF = re.compile(r"//\s*ignore(_for_file)?:|@Skip\(")
@@ -418,7 +418,9 @@ def pattern_switch_offs(
     for number, text in lines:
         if hit := (raw.search(text) if raw else None) or masked(number, text):
             found.append(f"{name}:{number} {verb} {hit[0].strip()!r}")
-    return found + wrapped + marks_in_file(root, name, lines, verb)
+    from deno_test_guards import dedup_switch_offs as dedup
+
+    return found + wrapped + dedup(found, marks_in_file(root, name, lines, verb))
 
 
 def rust_cfg_attr_hits(

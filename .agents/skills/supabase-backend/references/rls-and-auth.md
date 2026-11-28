@@ -8,6 +8,7 @@ Supabase exposes Postgres directly through PostgREST and Realtime; RLS is the da
 2. Specify explicit roles on every policy (`TO authenticated`, `TO anon`); omitting `TO` evaluates for every role including `anon`.
 3. Separate `FOR SELECT`, `FOR INSERT`, `FOR UPDATE`, and `FOR DELETE` policies; `INSERT` needs `WITH CHECK`, `UPDATE` needs both `USING` and `WITH CHECK`.
 4. Never use `USING (true)` or `WITH CHECK (true)` on write policies unless the table is intentionally world-writable and rate-limited.
+5. Create Postgres views in exposed schemas with `WITH (security_invoker = true)`; default Postgres views run as the view owner and bypass caller RLS.
 
 ## InitPlan caching for auth calls
 

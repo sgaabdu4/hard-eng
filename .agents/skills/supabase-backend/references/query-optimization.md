@@ -14,7 +14,7 @@ Postgres does not auto-index foreign keys. Add indexes in the same migration tha
 | Uniqueness + idempotency               | Unique index                 | `CREATE UNIQUE INDEX idx_webhook_events_ext_id ON webhook_events (provider, external_id);`        |
 
 - Match `ORDER BY` direction and columns in composite indexes so Postgres reads in index order without an in-memory sort.
-- Model structured data as typed relational columns: `HE-HOT-PATH` (`json-column`) refuses all `json`/`jsonb` columns in `.sql` files and table `->>`/`#>>` reads (excluding `auth.jwt()` reads); see [efficiency.md](../../he/references/efficiency.md).
+- Model structured data as typed relational columns: `HE-HOT-PATH` (`json-column`) refuses `json`/`jsonb` columns in `.sql` files and table `->>`/`#>>` reads (excluding `auth.jwt()`, Auth Hook `CREATE FUNCTION ... RETURNS jsonb` signatures, and `raw_user_meta_data`/`raw_app_meta_data` trigger reads); see [efficiency.md](../../he/references/efficiency.md).
 
 ## Collapse round trips
 
