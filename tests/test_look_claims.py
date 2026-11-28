@@ -299,6 +299,7 @@ def test_a_tap_size_claim_in_other_words_is_refused_and_a_spacing_note_is_not(
         "Save is too small to tap near the bottom of the screen",
         "Save tap target is below the WCAG minimum",
         "Save is hard to tap",
+        "Save is hard to tap because the tap target is too small despite the space around it",
     ):
         refused = judged_with_keys(
             f"image-1.png: {note} [judgement] Fix: enlarge it", TAPS
