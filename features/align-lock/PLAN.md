@@ -12,13 +12,15 @@ Sources: the maintainer's brief of 2026-11-28, read in full. The fault was seen 
 Reviewer: N/A — one fault with a stated cause and a stated fix.
 Deliverables: None
 
-- A no-claim align item on a left text is no code Fail: In scope — Code gives no verdict, `decide_line` leaves the item as the reviewer wrote it
-- A Design system align Fail needs a quote: In scope — `cite_problem` asks for the DESIGN.md words, and with a quote the Fail stands and the dispute accepts it
-- A no-claim align item on a centred text is a Pass: In scope — The claim is disproved
-- A `centred` claim keeps its rule: In scope — A claim on a text that is not centred is still disproved
-- Size, tap and far are unchanged: In scope — Same verdicts, still refused by the dispute
-- A stored old align Fail is released: In scope — The next run does not carry it and a dispute is allowed
-- The prompt texts agree: In scope — The coverage sentence and both kind texts say that code only disproves a claim
+- A no-claim align item on a left text is no code Fail: In scope — A no-claim align item on a left text is no code Fail
+- A no-claim align Design system Fail needs a quote and then stands and can be disputed: In scope — A no-claim align Design system Fail needs a quote and then stands and can be disputed
+- A no-claim align item on a centred text is a Pass: In scope — A no-claim align item on a centred text is a Pass
+- A `centred` claim keeps its rule: In scope — A `centred` claim keeps its rule
+- Size, tap and far stay decided by code and refused by the dispute: In scope — Size, tap and far stay decided by code and refused by the dispute
+- No other kind gives a code Fail without a fixed limit: In scope — No other kind gives a code Fail without a fixed limit
+- A stored align code Fail no longer blocks a dispute: In scope — A stored align code Fail no longer blocks a dispute
+- A stored align code Fail is not listed or carried, also on the next look run: In scope — A stored align code Fail is not listed or carried, also on the next look run
+- The coverage sentence and the kind text say that code only disproves an align claim: In scope — The coverage sentence and the kind text say that code only disproves an align claim
 
 ## Repository context
 
@@ -56,6 +58,7 @@ Authority: Autonomous — the coordinator merges through ship; the builder does 
 - [x] No other kind gives a code Fail without a fixed limit → `tests/test_look_align_lock.py::test_no_other_kind_gives_a_code_fail_without_a_fixed_limit`
 - [x] A stored align code Fail no longer blocks a dispute → `tests/test_look_align_lock.py::test_a_stored_align_code_fail_no_longer_blocks_a_dispute`
 - [x] A stored align code Fail is not listed or carried, also on the next look run → `tests/test_look_align_lock.py::test_a_stored_align_code_fail_is_not_listed_or_carried`, `tests/test_look_align_lock.py::test_the_next_look_run_does_not_carry_a_stored_align_code_fail`
+- [x] The coverage sentence and the kind text say that code only disproves an align claim → `tests/test_look_keys.py::test_code_decides_text_alignment`, `tests/test_look_facts.py::test_the_prompt_lists_the_kinds_from_the_one_table`
 
 ## Baseline + execution
 
