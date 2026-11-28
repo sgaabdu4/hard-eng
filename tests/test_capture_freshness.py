@@ -162,6 +162,40 @@ def test_a_rebase_onto_a_base_with_only_neutral_changes_keeps_both_captures(
     assert ui_proof.unchanged_problem(root, UNCHANGED_UX, head, base) is None
 
 
+def test_a_capture_of_a_commit_whose_ui_change_the_head_lacks_refuses(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    base = git(root, "rev-parse", "HEAD")
+    change(root, {"src/App.tsx": "export const App = () => <p>New</p>;\n"})
+    write_capture(root)
+    git(root, "switch", "-q", "-c", "other", base)
+    change(root, {"PLAN.md": "# neutral\n"})
+    problem = after_problem(root)
+    assert problem is not None and "src/App.tsx" in problem
+
+
+def test_a_changed_submodule_pin_refuses_even_when_git_ignores_submodules(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    git(root, "config", "diff.ignoreSubmodules", "all")
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},widgets")
+    git(root, "commit", "-qm", "pin")
+    write_capture(root)
+    git(root, "update-index", "--cacheinfo", f"160000,{'2' * 40},widgets")
+    git(root, "commit", "-qm", "new pin")
+    problem = after_problem(root)
+    assert problem is not None and "widgets" in problem
+
+
+def test_a_plan_capture_needs_a_committed_plan_in_its_folder(tmp_path: Path) -> None:
+    root, _ = captured_then(tmp_path, {"features/b/shot.png": "changed"})
+    (root / "features/b/PLAN.md").write_text("# B\n")
+    problem = after_problem(root)
+    assert problem is not None and "features/b/shot.png" in problem
+
+
 @pytest.mark.parametrize(
     "files",
     [

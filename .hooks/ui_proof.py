@@ -12,7 +12,7 @@ from typing import Protocol, cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
-from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name, plan_folders
+from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
 from plans import _is_test as is_test_path
 from ui_rules import COMMENT_LINE, is_theme_path
 
@@ -316,7 +316,8 @@ def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
     key = (str(root), commit, head)
     if key not in CHANGES:
         done = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", "-z", commit, head, "--"],
+            ["git", "diff", "--name-only", "--no-renames", "--ignore-submodules=none"]
+            + ["-z", commit, head, "--"],
             cwd=root,
             capture_output=True,
             text=True,
@@ -326,6 +327,21 @@ def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
             return None
         CHANGES[key] = tuple(sorted(name for name in done.stdout.split("\0") if name))
     return CHANGES[key]
+
+
+def committed_plan_folders(root: Path, head: str) -> set[Path]:
+    """The folders of the plans that the head commit holds, so a local check and a pre-push snapshot of the same head agree."""
+    done = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--name-only", head],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    names = done.stdout.split("\0") if done.returncode == 0 else []
+    return {Path(name).parent for name in names if is_plan_path(Path(name))} - {
+        Path(".")
+    }
 
 
 def carry_changes(
@@ -346,7 +362,7 @@ def carry_changes(
     if names is None:
         return None
     folders = (
-        plan_folders(root)
+        committed_plan_folders(root, head)
         if any(Path(name).suffix.lower() in CAPTURES for name in names)
         else set()
     )
