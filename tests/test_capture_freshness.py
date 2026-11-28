@@ -16,7 +16,7 @@ import ui_measure
 import ui_proof
 from conftest import SOURCE, commit, git, init
 from test_browser import session
-from test_local_ui_proof import clear_ci, web_change_repo
+from test_local_ui_proof import clear_ci, pre_push_snapshot, web_change_repo
 from test_look import good_answer, install_agent, look_project, run_look
 from test_ui_quality import REAL_UX, UNCHANGED_UX, write_look
 from tool_setup import TOOL_OWNER
@@ -425,15 +425,11 @@ def test_the_pre_push_snapshot_carries_a_capture_of_an_earlier_commit(
     (owner / "tests/test_app.py").write_text("def test_i() -> None: ...\n")
     head = commit(owner, "a test")
     write_look(owner, head, after)
-    snapshot = tmp_path / "snap"
-    git(owner, "worktree", "add", "--detach", str(snapshot), head)
-    try:
+    with pre_push_snapshot(owner, head, tmp_path / "snap") as snapshot:
         monkeypatch.setenv(
-            TOOL_OWNER, os.pathsep.join([str(snapshot.resolve()), str(owner.resolve())])
+            TOOL_OWNER, f"{snapshot.resolve()}{os.pathsep}{owner.resolve()}"
         )
         assert local_ui_proof.local_ui_proof_problem(snapshot, "origin/main") is None
-    finally:
-        git(owner, "worktree", "remove", "--force", str(snapshot))
 
 
 def test_a_capture_of_the_head_makes_no_git_call(
