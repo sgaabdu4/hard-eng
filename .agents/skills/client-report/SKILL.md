@@ -1,6 +1,6 @@
 ---
 name: client-report
-description: Make a client change report as a PDF, such as "a PDF of the changes", "a report for the client", "what we changed" or "screenshots of what shipped for the customer". Reuses the project's approved template and live-site pictures. Skip PR summaries and in-repo visual proof.
+description: Make a client change report as a PDF, such as "a PDF of the changes", "a report for the client" or "what we changed". Reuses the project's approved template and live-site pictures. Skip PR summaries and in-repo visual proof.
 ---
 
 # Client Report
