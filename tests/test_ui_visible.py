@@ -836,7 +836,7 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
                 "// swift-tools-version: 5.9\n"
                 'let appName = "Leaf"\n'
                 "let package = Package(name: appName, products: [.executable(name: appName, targets: [appName])], "
-                'targets: [.executableTarget(name: appName, path: "Sources/Leaf"), '
+                'targets: [.executableTarget(name: appName, path: "./Sources/Leaf"), '
                 '.testTarget(name: "LeafTests", dependencies: ["Leaf"])])\n'
             ),
             "Sources/Leaf/ToolbarView.swift": APPKIT_TOOLBAR,
@@ -871,6 +871,8 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
     for manifest in (
         'let d = [.product(name: "Leaf", package: "leaf")]\n',
         'let d = [.product(name: "HummingbirdCore", package: "hummingbird")]\n',
+        'let d = [.product(name: "NIOHTTP1", package: "swift-nio")]\n',
+        'let d = [.product(name: "NIOHTTP2", package: "swift-nio-http2")]\n',
         'let vaporPkg = "vapor"\nlet d = [.product(name: "Vapor", package: vaporPkg)]\n',
         '.package(url: "https://github.com/vapor/leaf.git", from: "4.0.0")\n',
         'let vaporURL = "https://github.com/vapor/vapor.git"\n.package(url: vaporURL, from: "4.0.0")\n',
