@@ -102,6 +102,10 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         action="store_true",
         help="Print machine-readable JSON output",
     )
+    add_parser(
+        "env-config",
+        help="Check modular per-environment config, secret hygiene, and config owners (HE-ENV-CONFIG)",
+    )
 
 
 def add_scope_options(checks: ArgumentParser) -> None:

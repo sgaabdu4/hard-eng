@@ -404,6 +404,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off) | No suppressions, skips, focused tests, retries, weakened settings, or net assertion loss. | Check |
 | [HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown) | Non-standard Markdown files must be named by another file or deleted. | Check |
 | [HE-UI-SOURCE](.agents/skills/he/references/requirements.md#he-ui-source) | Blocks raw tokens, `transition: all`, bad imports, duplicate keys, raw base elements outside `ui_library`, stale `UI-LIBRARY.md`, and token drift. | Check |
+| [HE-ENV-CONFIG](.agents/skills/he/references/requirements.md#he-env-config) | A project with `environments/*.json` keeps non-secret settings there, keeps production apart from the other environments, and reads env vars only in declared config owners; `env-config` lists hits. | Check |
 | [HE-NO-TEXT-WALLS](.agents/skills/he/references/requirements.md#he-no-text-walls) | Screen copy ≤25 words & ≤3 sentences per block (≤20 words/sentence); `text-walls` checks it. | Check |
 | [HE-UNTRUSTED-JSON](.agents/skills/he/references/requirements.md#he-untrusted-json) | Parsed JS/TS/Deno JSON stays `unknown` until validated (no casts except `as const`). | Check |
 | [HE-ADR-SCOPE](.agents/skills/he/references/requirements.md#he-adr-scope) | Active ADRs list `Applies to:` path prefixes and update when covered files disappear. | Check |

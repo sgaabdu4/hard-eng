@@ -943,13 +943,8 @@ def validate_rules(
     if not full:
         validate_comments(root, base)
     changed_names = validate_suppressions(root, base, screens, full)
-    if (
-        full
-        and screens
-        and stage == "Complete"
-        and not os.environ.get("GITHUB_ACTIONS")
-        and not os.environ.get("CI")
-    ):
+    in_ci = os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI")
+    if full and screens and stage == "Complete" and not in_ci:
         from local_ui_proof import validate_local_ui_proof
 
         validate_local_ui_proof(root, base, changed_names)
@@ -992,6 +987,10 @@ def validate_suppressions(
     refusals += whole_refusals(root, changed) if full else []
     if refusals:
         raise ValueError("\n".join(refusals))
+    if not full:
+        from env_config import env_config_quick_check
+
+        env_config_quick_check(root, added, changed)
     if not empty:
         ui_source_check(root, added)
         if screens:
