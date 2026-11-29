@@ -363,7 +363,10 @@ def test_delivered_caches_after_downloads_and_checks_attachments_in_parallel(
         head_sha = "a" * 40
         base_ref = "main"
 
-    monkeypatch.setattr(ui_proof, "ship_problem", lambda *a, **k: None)
+    def _no_problem(*_a: object, **_k: object) -> None:
+        return None
+
+    monkeypatch.setattr(ui_proof, "ship_problem", _no_problem)
     ui_proof.ui_evidence(
         root, Pull(), [{"filename": "src/App.tsx"}], ["src/**"], None, parallel_check
     )
