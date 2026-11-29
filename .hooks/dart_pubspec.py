@@ -2,11 +2,13 @@
 
 import json
 import os
+import site
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 
 from python_package_layout import ancestor_dirs
 
@@ -107,13 +109,97 @@ def _parse_worker_json(stdout: str) -> list[tuple[str, dict[object, object]]]:
     ]
 
 
+def _trusted_site_dirs() -> tuple[Path, ...]:
+    dirs: list[Path] = []
+    for entry in site.getsitepackages():
+        try:
+            dirs.append(Path(entry).resolve())
+        except OSError:
+            continue
+    return tuple(dirs)
+
+
+def _is_untrusted_checkout_path(
+    path: Path, root_resolved: Path, site_dirs: tuple[Path, ...]
+) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return True
+    if resolved != root_resolved and not resolved.is_relative_to(root_resolved):
+        return False
+    return not any(
+        resolved == site_dir or resolved.is_relative_to(site_dir)
+        for site_dir in site_dirs
+    )
+
+
+def _module_is_untrusted(
+    mod: ModuleType, root_resolved: Path, site_dirs: tuple[Path, ...]
+) -> bool:
+    mod_file = getattr(mod, "__file__", None)
+    if isinstance(mod_file, str) and _is_untrusted_checkout_path(
+        Path(mod_file), root_resolved, site_dirs
+    ):
+        return True
+    mod_paths = getattr(mod, "__path__", None)
+    if mod_paths is not None:
+        return any(
+            isinstance(entry, str)
+            and _is_untrusted_checkout_path(Path(entry), root_resolved, site_dirs)
+            for entry in mod_paths
+        )
+    return False
+
+
+def _safe_import_yaml(root: Path) -> ModuleType | None:
+    root_resolved = root.resolve()
+    site_dirs = _trusted_site_dirs()
+    existing = sys.modules.get("yaml")
+    if existing is not None and _module_is_untrusted(
+        existing, root_resolved, site_dirs
+    ):
+        return None
+    saved = sys.path[:]
+    sys.path[:] = [
+        entry
+        for entry in saved
+        if not _is_untrusted_checkout_path(Path(entry or "."), root_resolved, site_dirs)
+    ]
+    try:
+        import yaml
+    except ModuleNotFoundError:
+        return None
+    finally:
+        sys.path[:] = saved
+    if _module_is_untrusted(yaml, root_resolved, site_dirs):
+        return None
+    return yaml
+
+
+def _worker_env(root_resolved: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
+    raw_cfg = env.get("UV_CONFIG_FILE")
+    if raw_cfg:
+        try:
+            cfg_path = Path(raw_cfg).expanduser().resolve()
+        except OSError:
+            env.pop("UV_CONFIG_FILE", None)
+        else:
+            if cfg_path == root_resolved or cfg_path.is_relative_to(root_resolved):
+                env.pop("UV_CONFIG_FILE", None)
+            else:
+                env["UV_CONFIG_FILE"] = str(cfg_path)
+    return env
+
+
 def _load_pubspec_dicts_via_uv(
     root: Path, ordered: list[str]
 ) -> list[tuple[str, dict[object, object]]]:
+    root_resolved = root.resolve()
     command = [
         "uv",
         "run",
-        "--no-config",
         "--no-project",
         "--with",
         "pyyaml",
@@ -124,14 +210,14 @@ def _load_pubspec_dicts_via_uv(
         "-c",
         _PUBSPEC_LOADER_SCRIPT,
     ]
-    worker_env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
+    worker_env = _worker_env(root_resolved)
     try:
         with tempfile.TemporaryDirectory() as empty_cwd:
             done = subprocess.run(
                 command,
                 cwd=empty_cwd,
                 env=worker_env,
-                input=json.dumps({"root": str(root.resolve()), "paths": ordered}),
+                input=json.dumps({"root": str(root_resolved), "paths": ordered}),
                 capture_output=True,
                 text=True,
                 check=False,
@@ -154,10 +240,10 @@ def _load_pubspec_dicts_via_uv(
 def _load_pubspec_dicts(
     root: Path, ordered: list[str]
 ) -> list[tuple[str, dict[object, object]]]:
-    try:
-        import yaml
-    except ModuleNotFoundError:
+    if _safe_import_yaml(root) is None:
         return _load_pubspec_dicts_via_uv(root, ordered)
+    import yaml
+
     loaded: list[tuple[str, dict[object, object]]] = []
     for rel in ordered:
         try:
