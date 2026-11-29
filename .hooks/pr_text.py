@@ -571,6 +571,39 @@ def pr_text_command(
     return 0
 
 
+def _source_texts(
+    items: list[tuple[str, str | None]],
+    read_file: Callable[[str], str],
+) -> dict[str, str | None]:
+    from pathlib import PurePosixPath
+
+    from plans import _is_test as is_test_path
+    from project_files import parallel_map
+
+    need = [
+        name
+        for name, patch in items
+        if patch is not None
+        and not is_test_path(PurePosixPath(name))
+        and (
+            PurePosixPath(name).suffix.lower() in {".dart", ".swift"}
+            or "/*" in patch
+            or "*/" in patch
+        )
+    ]
+    unique = list(dict.fromkeys(need))
+    if not unique:
+        return {}
+
+    def load(name: str) -> str | None:
+        try:
+            return read_file(name)
+        except (OSError, ValueError):
+            return None
+
+    return dict(zip(unique, parallel_map(load, unique), strict=True))
+
+
 def _ui_form_problems(
     files: list[dict[str, JsonValue]],
     body: str,
@@ -610,13 +643,21 @@ def _ui_form_problems(
     )
     if after_count and (problem := block_problem(body, after_count)):
         problems.append(problem)
-    changes = [
-        Change(
+    raw_changes = [
+        (
             name,
-            item["patch"] if is_new and isinstance(item.get("patch"), str) else None,
+            item["patch"]
+            if is_new
+            and item.get("status") != "removed"
+            and isinstance(item.get("patch"), str)
+            else None,
         )
         for item in files
         for name, is_new in ui_names(item, patterns)
+    ]
+    source_texts = _source_texts(raw_changes, read_plan)
+    changes = [
+        Change(name, patch, source_texts.get(name)) for name, patch in raw_changes
     ]
     visible = visible_files(changes)
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))

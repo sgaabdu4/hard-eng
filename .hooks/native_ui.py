@@ -11,7 +11,13 @@ from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 
 from gate_config import listed_names, nonproduction_source
-from source_scan import code_without_comments
+from source_scan import (
+    SLASH,
+    blank_spans,
+    code_without_comments,
+    comment_end,
+    without_literals,
+)
 
 NATIVE_LANGUAGES = frozenset(("dart", "swift"))
 ASSETS = frozenset(
@@ -102,6 +108,9 @@ DART_UI = re.compile(
     r"|SliverGridDelegate)\b)"
     r"|\bBuildContext\b"
 )
+SWIFT_TOKEN = re.compile(r'//|/\*|#*"""|#*"|[()]')
+SWIFT_STRING_STOP = re.compile(r'["\\\n]')
+HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 SKIP_DIRS = frozenset(
     (
         ".agents",
@@ -209,6 +218,97 @@ def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
     return target.is_relative_to(web_root)
 
 
+def _scan_swift_string(
+    text: str,
+    pos: int,
+    close_quote: str,
+    escape_prefix: str,
+    triple: bool,
+) -> tuple[int, int, bool]:
+    while pos < len(text):
+        hit = SWIFT_STRING_STOP.search(text, pos)
+        if hit is None:
+            return len(text), len(text), False
+        at = hit.start()
+        char = text[at]
+        if char == "\n" and not triple:
+            return at, at, False
+        if char == "\\" and text.startswith(escape_prefix, at):
+            after = at + len(escape_prefix)
+            if text.startswith("(", after):
+                return at, after + 1, True
+            pos = after + 1
+            continue
+        if char == '"' and text.startswith(close_quote, at):
+            end = at + len(close_quote)
+            return end, end, False
+        pos = at + 1
+    return len(text), len(text), False
+
+
+def _consume_swift_string(
+    text: str,
+    span_start: int,
+    body_start: int,
+    spec: tuple[str, str, bool],
+    spans: list[tuple[int, int]],
+    interp: list[tuple[int, tuple[str, str, bool]]],
+) -> int:
+    close_q, esc, triple = spec
+    blank_end, pos, entered = _scan_swift_string(text, body_start, close_q, esc, triple)
+    spans.append((span_start, blank_end))
+    if entered:
+        interp.append((0, spec))
+    return pos
+
+
+def _swift_non_code_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    interp: list[tuple[int, tuple[str, str, bool]]] = []
+    pos = 0
+    while hit := SWIFT_TOKEN.search(text, pos):
+        start, end, token = hit.start(), hit.end(), hit.group(0)
+        if token == "//":
+            stop = text.find("\n", end)
+            pos = len(text) if stop < 0 else stop
+            spans.append((start, pos))
+        elif token == "/*":
+            pos = comment_end(text, start, ".swift")
+            spans.append((start, pos))
+        elif token in {"(", ")"}:
+            pos = _step_swift_paren(text, token, end, spans, interp)
+        else:
+            triple = token.endswith('"""')
+            hashes = "#" * (len(token) - (3 if triple else 1))
+            spec = (('"""' if triple else '"') + hashes, "\\" + hashes, triple)
+            pos = _consume_swift_string(text, start, end, spec, spans, interp)
+    return spans
+
+
+def _step_swift_paren(
+    text: str,
+    token: str,
+    end: int,
+    spans: list[tuple[int, int]],
+    interp: list[tuple[int, tuple[str, str, bool]]],
+) -> int:
+    if not interp:
+        return end
+    depth, spec = interp[-1]
+    if token == "(":
+        interp[-1] = (depth + 1, spec)
+        return end
+    if depth > 0:
+        interp[-1] = (depth - 1, spec)
+        return end
+    interp.pop()
+    return _consume_swift_string(text, end, end, spec, spans, interp)
+
+
+def _swift_code_only(text: str) -> str:
+    return blank_spans(text, _swift_non_code_spans(text))
+
+
 def _swift_code_is_visible(code: str) -> bool:
     return bool(
         SWIFT_UI_CONFORMANCE.search(code)
@@ -218,11 +318,64 @@ def _swift_code_is_visible(code: str) -> bool:
 
 
 def is_swift_visible(text: str) -> bool:
-    return _swift_code_is_visible(code_without_comments(text, ".swift"))
+    return _swift_code_is_visible(_swift_code_only(text))
 
 
 def is_dart_visible(text: str) -> bool:
-    return bool(DART_UI.search(code_without_comments(text, ".dart")))
+    code = without_literals("a.dart", code_without_comments(text, ".dart"))
+    return bool(DART_UI.search(code))
+
+
+def _reconstruct_old_lines(patch: str, new_lines: list[str]) -> list[str] | None:
+    old_lines: list[str] = []
+    cursor = 0
+    saw_hunk = False
+    in_hunk = False
+    for raw in patch.splitlines():
+        if match := HUNK_HEADER.match(raw):
+            saw_hunk, in_hunk = True, True
+            new_start = int(match[3])
+            new_count = 1 if match[4] is None else int(match[4])
+            target = new_start if new_count == 0 else new_start - 1
+            if target < cursor or target > len(new_lines):
+                return None
+            old_lines.extend(new_lines[cursor:target])
+            cursor = target
+            continue
+        if not in_hunk or raw.startswith("\\"):
+            continue
+        prefix, content = raw[:1], raw[1:]
+        if prefix == "-":
+            old_lines.append(content)
+        elif prefix in {" ", "+"}:
+            if cursor >= len(new_lines) or new_lines[cursor] != content:
+                return None
+            if prefix == " ":
+                old_lines.append(content)
+            cursor += 1
+        else:
+            return None
+    if not saw_hunk:
+        return None
+    old_lines.extend(new_lines[cursor:])
+    return old_lines
+
+
+def _non_blank_code(text: str, suffix: str) -> list[str]:
+    stripped = code_without_comments(text, suffix)
+    return [line.strip() for line in stripped.splitlines() if line.strip()]
+
+
+def is_comment_only_patch(suffix: str, patch: str, text: str | None) -> bool | None:
+    """Whether a unified patch over `text` changes only comments or whitespace; None when reconstruction does not apply."""
+    if text is None or suffix not in SLASH:
+        return None
+    old_lines = _reconstruct_old_lines(patch, text.splitlines())
+    if old_lines is None:
+        return None
+    return _non_blank_code("\n".join(old_lines), suffix) == _non_blank_code(
+        text, suffix
+    )
 
 
 def _deepest_owners(
@@ -309,13 +462,12 @@ def _is_native_marker(
     text = _read_at(root, path.as_posix(), commit)
     if not text:
         return False
-    code = code_without_comments(text, ".swift")
+    code = _swift_code_only(text)
     return bool(SWIFT_UI_IMPORT.search(code) or _swift_code_is_visible(code))
 
 
 def _is_web_marker(
     path: PurePosixPath,
-    packages: list[tuple[PurePosixPath, str]],
     ui_paths: list[str],
 ) -> bool:
     name = path.as_posix()
@@ -325,9 +477,35 @@ def _is_web_marker(
         fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths
     )
     is_web_ui = suffix in WEB_UI_SUFFIXES or (suffix == ".html" and in_ui)
-    if not (is_manifest or is_web_ui):
-        return False
-    return _asset_is_native(name, packages) is not True
+    return is_manifest or is_web_ui
+
+
+def _swift_pkg_has_web_marker(
+    root: Path,
+    swift_pkgs: set[PurePosixPath],
+    packages: list[tuple[PurePosixPath, str]],
+    ui_paths: list[str],
+    commit: str | None,
+) -> bool:
+    if any(
+        language in WEB_LANGUAGES
+        and any(
+            pkg == PurePosixPath(".") or web_pkg.is_relative_to(pkg)
+            for pkg in swift_pkgs
+        )
+        for web_pkg, language in packages
+    ):
+        return True
+    for path in _repo_paths(root, commit):
+        if path.parts and path.parts[0] in SKIP_DIRS:
+            continue
+        if nonproduction_source(Path(path.as_posix())):
+            continue
+        if any(
+            pkg == PurePosixPath(".") or path.is_relative_to(pkg) for pkg in swift_pkgs
+        ) and _is_web_marker(path, ui_paths):
+            return True
+    return False
 
 
 def _repo_is_native_only(
@@ -344,7 +522,7 @@ def _repo_is_native_only(
             continue
         if nonproduction_source(Path(path.as_posix())):
             continue
-        if _is_web_marker(path, packages, ui_paths):
+        if _is_web_marker(path, ui_paths):
             return False
         if not has_native and _is_native_marker(root, path, commit):
             has_native = True
@@ -378,6 +556,16 @@ def _commit_is_native(
 ) -> bool:
     packages, ui_paths = _gate_ui_context(root, commit)
     if any(_in_flutter_web(name, packages) for name in visible):
+        return False
+    swift_pkgs = {
+        pkg
+        for name in visible
+        for pkg, lang in _deepest_owners(name, packages)
+        if lang == "swift"
+    }
+    if swift_pkgs and _swift_pkg_has_web_marker(
+        root, swift_pkgs, packages, ui_paths, commit
+    ):
         return False
     if not others:
         return True
@@ -515,6 +703,22 @@ def _record_origins(
     return list(dict.fromkeys(found))
 
 
+def _origin_is_native(
+    visible: list[str],
+    root: Path,
+    origin: str,
+    *,
+    verify_native: bool = False,
+) -> bool:
+    if not is_native(visible, root, origin, verify_native=verify_native):
+        return False
+    commit = _commit_if_present(root, origin)
+    if (root / ".git").exists() and commit is None:
+        return False
+    packages, ui_paths = _gate_ui_context(root, commit)
+    return _repo_is_native_only(root, packages, ui_paths, commit)
+
+
 def backing_record_is_web(
     root: Path,
     head: str,
@@ -531,7 +735,9 @@ def backing_record_is_web(
             continue
         return any(
             origin != head
-            and not is_native(visible, root, origin, verify_native=verify_native)
+            and not _origin_is_native(
+                visible, root, origin, verify_native=verify_native
+            )
             for origin in _record_origins(root, record, digests)
         )
     return False

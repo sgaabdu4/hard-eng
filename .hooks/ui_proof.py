@@ -16,6 +16,7 @@ from native_ui import (
     ASSETS,
     backing_record_is_web,
     guideline_problem,
+    is_comment_only_patch,
     is_dart_visible,
     is_native,
     is_swift_visible,
@@ -90,10 +91,15 @@ def is_visible(change: Change) -> bool:
         return False
     if change.patch is None:
         return True
-    lines = changed_lines(change.patch)
-    if not any(line.strip() and not COMMENT_LINE.match(line) for line in lines):
-        return False
     suffix = path.suffix.lower()
+    comment_only = is_comment_only_patch(suffix, change.patch, change.text)
+    if comment_only is True:
+        return False
+    lines = changed_lines(change.patch)
+    if comment_only is None and not any(
+        line.strip() and not COMMENT_LINE.match(line) for line in lines
+    ):
+        return False
     if suffix in MARKUP or suffix in ASSETS or is_theme_path(change.path):
         return True
     if suffix in {".arb", ".storyboard", ".xib"} or (
@@ -660,7 +666,7 @@ def evidence_problem(
     full_read: str | None = None,
     changed_ui: Sequence[str] = (),
 ) -> str | None:
-    native_paths = visible or list(changed_ui)
+    native_paths = list(dict.fromkeys((*visible, *changed_ui)))
     verify_native = not visible
     if not is_native(
         native_paths, root, native_heads(head), verify_native=verify_native
@@ -737,11 +743,14 @@ def ship_problem(
         root, [name for name in visible if (root / name).is_file()]
     ):
         return problem
+    changed_ui = [change.path for change in changes]
     if (
         videos
         and not after_urls
         and visible
-        and not is_native(visible, root, native_heads(head))
+        and not is_native(
+            list(dict.fromkeys((*visible, *changed_ui))), root, native_heads(head)
+        )
     ):
         return "the After is a video only; a web change also needs a measured After image, which `browser capture` writes at every width"
     after = _download_all(root, after_urls, downloaded)
@@ -759,7 +768,7 @@ def ship_problem(
         plan_rel,
         verified_digest,
         merge_base(root, base_ref, head=head, base_sha=base_sha) if full_read else None,
-        [change.path for change in changes],
+        changed_ui,
     )
 
 
