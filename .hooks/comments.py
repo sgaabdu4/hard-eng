@@ -803,7 +803,7 @@ def security_switch_offs(
         )
     ]
     for name in names:
-        if hard_eng_workflow(name) and (root / name).is_file():
+        if hard_eng_workflow(name, root) and (root / name).is_file():
             found += workflow_hits(name, (root / name).read_text())
     return found
 

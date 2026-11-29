@@ -631,7 +631,10 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 
     if base is None:
         return False
-    if os.environ.get("GITHUB_ACTIONS") == "true":
+    if (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        or os.environ.get("GITLAB_CI") == "true"
+    ):
         from ci_usage import reused_pull_request
 
         if head := reused_pull_request(ROOT, base):
@@ -663,7 +666,9 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
 
 
 def merging_in_workflow(shard: str | None) -> bool:
-    return shard == "merge" and os.environ.get("GITHUB_ACTIONS") == "true"
+    from forge import is_ci_env
+
+    return shard == "merge" and is_ci_env()
 
 
 @keeping("references", "listings")

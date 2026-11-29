@@ -97,7 +97,13 @@ NEEDS_NO_LINK = {
     "LICENSE",
     "NOTICE",
 }
-NEEDS_NO_LINK_FOLDERS = ("docs/adr/", "docs/requirements.md", ".github/", *UNOWNED)
+NEEDS_NO_LINK_FOLDERS = (
+    "docs/adr/",
+    "docs/requirements.md",
+    ".github/",
+    ".gitlab/",
+    *UNOWNED,
+)
 
 
 def listed_names(root: Path) -> list[str]:
@@ -266,11 +272,11 @@ def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
         lines = list(enumerate(text.splitlines(), 1))
         base = PurePosixPath(name).name
         entries = entry_file(root, name, LINE_IGNORES)
-        if hard_eng_workflow(name):
+        if hard_eng_workflow(name, root):
             found += workflow_hits(name, text)
         if (
             entries
-            or hard_eng_workflow(name)
+            or hard_eng_workflow(name, root)
             or SECURITY_OFF.search(text)
             or any(w in text for w in RETRY_WORDS)
         ):

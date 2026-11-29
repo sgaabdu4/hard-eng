@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -80,6 +80,7 @@ _OPTIONAL_KEYS = {
     "pre_push_mutation_seconds",
     "pre_push_checks",
     "ui_library",
+    "forge",
 }  # older policies lack them
 _DELIVERY_KEYS = {"name", "command"}
 _BRANCH_PARTS = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -315,6 +316,8 @@ def _policy(raw: dict[str, JsonValue]) -> ShippingPolicy:
         raw = {key: raw[key] for key in raw if key in _CONFIG_KEYS | _OPTIONAL_KEYS}
     if not _CONFIG_KEYS <= set(raw) <= _CONFIG_KEYS | _OPTIONAL_KEYS:
         raise ShippingError("shipping policy has unknown or missing keys")
+    if "forge" in raw and raw["forge"] not in ("github", "gitlab"):
+        raise ShippingError('shipping forge must be "github" or "gitlab"')
     base = raw["base"]
     if not isinstance(base, str):
         raise ShippingError("shipping base must be a string")
@@ -649,6 +652,22 @@ def _finished_check(run: dict[str, JsonValue], name: str, budget: float) -> None
         raise ShippingError(f"required check is outside the CI budget: {name}")
 
 
+def wait_for_delivered_checks(limit: float, check: Callable[[], None]) -> None:
+    """Poll delivered base-branch checks until they pass or ci_seconds expires."""
+    deadline = time.monotonic() + limit
+    while True:
+        try:
+            return check()
+        except PendingCheck as pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise PendingCheck(
+                    f"{pending}; the time limit of {limit:g} seconds "
+                    "(shipping ci_seconds) ended first"
+                ) from pending
+        time.sleep(min(CHECK_POLL_SECONDS, remaining))
+
+
 def _stage_checks(
     root: Path,
     repository: str,
@@ -660,25 +679,17 @@ def _stage_checks(
     """Ready judges the PR head at once; delivered waits while a base check is not done."""
     if stage != "delivered":
         return _checks(root, repository, revision, policy, True)
-    limit = policy["ci_seconds"]
-    deadline = time.monotonic() + limit
-    while True:
-        try:
-            return _checks(
-                root, repository, revision, policy, True, push_only=True, branch=branch
-            )
-        except PendingCheck as pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise PendingCheck(
-                    f"{pending}; the time limit of {limit:g} seconds "
-                    "(shipping ci_seconds) ended first"
-                ) from pending
-        time.sleep(min(CHECK_POLL_SECONDS, remaining))
+    wait_for_delivered_checks(
+        policy["ci_seconds"],
+        lambda: _checks(
+            root, repository, revision, policy, True, push_only=True, branch=branch
+        ),
+    )
 
 
 def passed_branch_point(root: Path) -> str | None:
     """The shipping-base commit HEAD left, when its required checks passed in CI."""
+    from forge import detect_forge
     from plans import default_branch_point
 
     try:
@@ -686,6 +697,10 @@ def passed_branch_point(root: Path) -> str | None:
         point = default_branch_point(root)
         if policy is None or point is None:
             return None
+        if detect_forge(root) == "gitlab":
+            from gitlab_ship import gitlab_passed_branch_point
+
+            return point if gitlab_passed_branch_point(root, point, policy) else None
         remote = git(root, "remote", "get-url", "origin").strip()
         _checks(root, origin_repository(remote), point, policy, False)
     except ShippingError:
@@ -902,6 +917,16 @@ def _delivery(root: Path, policy: ShippingPolicy, revision: str, pr_url: str) ->
 
 
 def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
+    from forge import verify_forge_match
+
+    if verify_forge_match(root, pr_url):
+        from gitlab_ship import verify_gitlab
+
+        return verify_gitlab(root, plan, pr_url, stage)
+    return _verify_github(root, plan, pr_url, stage)
+
+
+def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
     from ship_record import base_matches, merge_method
     from ship_scope import delivered_files, plan_scope, target_problem
 

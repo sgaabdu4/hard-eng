@@ -192,9 +192,11 @@ class Tidy:
     scratch: Path
     common: Path
     answers: dict[str, dict[str, float]]
+    gitlab_target: tuple[str, str] | None = None
 
     @classmethod
     def open(cls, root: Path, removed: Counter[str]) -> "Tidy":
+        from forge import detect_forge, gitlab_origin
         from shipping import ShippingError, origin_repository
         from update_runner import update_base
 
@@ -203,12 +205,15 @@ class Tidy:
             tip = fetch_tip(root, base)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise TidyStop(f"fetch of the base branch failed: {error}") from error
+        origin_url = tidy_git(root, "config", "--get", "remote.origin.url").strip()
+        gitlab_target: tuple[str, str] | None = None
         try:
-            repository = origin_repository(
-                tidy_git(root, "config", "--get", "remote.origin.url").strip()
-            )
+            repository = origin_repository(origin_url)
         except ShippingError:
             repository = None
+            if detect_forge(root) == "gitlab":
+                with suppress(ShippingError):
+                    gitlab_target = gitlab_origin(origin_url)
         heads = tidy_git(root, "ls-remote", "--heads", "origin")
         on_origin = {
             line.split("\t")[1].removeprefix("refs/heads/")
@@ -244,6 +249,7 @@ class Tidy:
             scratch,
             common,
             load_answers(common / ANSWERS),
+            gitlab_target,
         )
 
     def content_merged(self, head: str) -> bool:
@@ -383,10 +389,28 @@ class Tidy:
         )
 
     def pr_merged(self, head: str, branch: str | None) -> bool:
-        """gh finds a merged PR with this exact head; a no is remembered for a day."""
+        """gh or glab finds a merged PR/MR with this exact head; a no is remembered for a day."""
         key = f"{branch}@{head}"
-        if branch is None or self.repository is None or self.fresh("unmerged", key):
+        if (
+            branch is None
+            or (self.repository is None and self.gitlab_target is None)
+            or self.fresh("unmerged", key)
+        ):
             return False
+        if self.gitlab_target is not None:
+            from gitlab_tools import tidy_gitlab_mrs
+
+            mrs = tidy_gitlab_mrs(
+                self.root, *self.gitlab_target, "merged", branch, self.base
+            )
+            found = any(
+                isinstance(mr, dict)
+                and str(mr.get("sha") or "").lower() == head.lower()
+                for mr in mrs or []
+            )
+            if mrs is not None and not found:
+                self.remember("unmerged", key)
+            return found
         pulls = self.pulls("merged", branch, "headRefOid")
         found = any(
             isinstance(pull, dict) and pull.get("headRefOid") == head
@@ -397,11 +421,22 @@ class Tidy:
         return found
 
     def open_pr(self, branch: str) -> bool:
-        """True when the branch has an open PR, or when no answer can say that it has none; a yes is remembered for a day."""
+        """True when the branch has an open PR/MR, or when no answer can say that it has none; a yes is remembered for a day."""
         if branch not in self.on_origin:
             return False
-        if self.repository is None or self.fresh("open", branch):
+        if (self.repository is None and self.gitlab_target is None) or self.fresh(
+            "open", branch
+        ):
             return True
+        if self.gitlab_target is not None:
+            from gitlab_tools import tidy_gitlab_mrs
+
+            mrs = tidy_gitlab_mrs(
+                self.root, *self.gitlab_target, "open", branch, self.base
+            )
+            if mrs:
+                self.remember("open", branch)
+            return mrs is None or bool(mrs)
         pulls = self.pulls("open", branch, "number")
         if pulls:
             self.remember("open", branch)

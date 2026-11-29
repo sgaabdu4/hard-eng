@@ -233,6 +233,9 @@ def fix_steps(root: Path) -> str:
 
 def next_step(root: Path) -> str:
     """What to do about a stale install before shipping, from the remote base and the update PR."""
+    from forge import detect_forge
+
+    is_gitlab = detect_forge(root) == "gitlab"
     try:
         base = update_base(root)
         landed = revision_at(root, fetch_base(root, base))
@@ -241,7 +244,13 @@ def next_step(root: Path) -> str:
                 f"The update is already on {base}: run `git fetch origin {base}` and rebase this "
                 f"branch on origin/{base}, then continue."
             )
-        pull = open_pull(root)
+        if is_gitlab:
+            from gitlab_tools import gitlab_mr_check_state, gitlab_open_mr
+
+            mr = gitlab_open_mr(root, UPDATE_BRANCH)
+            pull = {"url": mr.get("web_url"), "_mr": mr} if mr is not None else None
+        else:
+            pull = open_pull(root)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return f"The update PR could not be read ({error}); run `{UPDATE_COMMAND}`."
     if pull is None:
@@ -251,7 +260,17 @@ def next_step(root: Path) -> str:
             f"merge request is denied, run `{UPDATE_COMMAND} --no-merge` and give the user "
             "the merge command it prints once the checks pass."
         )
-    if check_state(pull) == "failing":
+    if is_gitlab:
+        from gitlab_tools import gitlab_mr_check_state
+
+        mr_obj = pull["_mr"]
+        failing = (
+            isinstance(mr_obj, dict)
+            and gitlab_mr_check_state(root, mr_obj) == "failing"
+        )
+    else:
+        failing = check_state(pull) == "failing"
+    if failing:
         return f"The Hard Eng update PR {pull.get('url')} is failing: fix it first. {fix_steps(root)}"
     return (
         f"The Hard Eng update PR {pull.get('url')} merges once its checks pass: wait for them, run "
@@ -464,7 +483,7 @@ def publish(root: Path, merge: bool = True) -> int:
         and not landed(root, tip, branch)
         and (
             git_lines(root, "merge-base", "--is-ancestor", tip, branch) is not None
-            or open_pull(root) is not None
+            or _has_open_update(root, base)
         )
     )
     if revision is None or (revision == current and not repair):
@@ -480,6 +499,35 @@ def publish(root: Path, merge: bool = True) -> int:
     if not pushed_ok:
         return failed_push(stopped)
     title = REPAIR_TITLE if repair else f"Update Hard Eng to {revision[:12]}"
+    return _publish_pull_request(root, base, title, merge)
+
+
+def _has_open_update(root: Path, base: str) -> bool:
+    from forge import detect_forge
+
+    if detect_forge(root) == "gitlab":
+        from gitlab_tools import gitlab_open_mr
+
+        return gitlab_open_mr(root, UPDATE_BRANCH, base) is not None
+    return open_pull(root) is not None
+
+
+def _publish_pull_request(root: Path, base: str, title: str, merge: bool) -> int:
+    from forge import detect_forge
+
+    if detect_forge(root) == "gitlab":
+        from gitlab_tools import gitlab_publish_mr
+
+        return gitlab_publish_mr(
+            root,
+            base,
+            UPDATE_BRANCH,
+            title,
+            BODY,
+            merge,
+            fix_steps(root),
+            UPDATE_COMMAND,
+        )
     pull = open_pull(root)
     if pull is None:
         created = gh(

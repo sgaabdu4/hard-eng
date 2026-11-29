@@ -701,8 +701,7 @@ def repair_installation(root: Path, previous: str) -> str:
         and (
             not (root / name).exists()
             or retired_parent(root, name)
-            or name in RULE_FILES
-            or name in {"hard-eng.gates.json", ".github/workflows/hard-eng.yml"}
+            or name in REPAIR_FILES
             or name == SOURCE_FILE
             and '"skills"' in (root / name).read_text(errors="replace")
             or any(old in (root / name).read_text(errors="replace") for old in retired)
@@ -813,12 +812,18 @@ def install_revision(root: Path, source: Path, old: Path, revision: str) -> str:
 
 
 RULE_FILES = {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md"}
+REPAIR_FILES = RULE_FILES | {
+    "hard-eng.gates.json",
+    ".github/workflows/hard-eng.yml",
+    ".gitlab-ci.yml",
+}
 INSTALLED_FILES = {
     SOURCE_FILE,
     *RULE_FILES,
     ".husky/pre-push",
     ".github/workflows/hard-eng.yml",
     ".github/workflows/pr-text.yml",
+    ".gitlab-ci.yml",
     *agent_hooks.HOOK_FILES.values(),
     agent_hooks.CODEX_RULES_FILE,
 }

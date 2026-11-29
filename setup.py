@@ -611,6 +611,7 @@ def configure_deployment(root: Path, config: GateConfig) -> None:
 STACK_SKILLS = {
     "appwrite-backend": "Appwrite",
     "building-flutter-apps": "Dart",
+    "gitlab": "GitLab",
     "supabase-backend": "Supabase",
     "trello-coordinator": "Trello",
 }

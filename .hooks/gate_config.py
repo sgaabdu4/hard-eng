@@ -456,7 +456,7 @@ def runs_checks(root: Path, base: str, name: str) -> bool:
         (".hooks/", ".agents/skills/he/")
     ):
         return True
-    if not name.startswith(".github/"):
+    if not name.startswith((".github/", ".gitlab/")) and name != ".gitlab-ci.yml":
         return False
     blob = f"{base}:{name}"
     text = subprocess.run(
