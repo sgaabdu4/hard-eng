@@ -205,9 +205,10 @@ def gitlab_settle_mr(
         head,
     ]
     if not merge:
+        prefix = f"GITLAB_HOST={shlex.quote(f'https://{host}')} " if ":" in host else ""
         print(
             "Not merged (--no-merge); ask the user to merge it with "
-            f"`{shlex.join(['glab', *merging])}`."
+            f"`{prefix}{shlex.join(['glab', *merging])}`."
         )
         return 0
     glab(root, *merging, hostname=host)
