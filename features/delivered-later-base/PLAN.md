@@ -19,6 +19,7 @@ Deliverables: None
 - A gone screen file is handled: In scope — A screen file that is gone at the later commit still needs After images, and passes with clean evidence
 - The merge commit route is unchanged: In scope — The merge commit route and its test-only carry still pass
 - The refusal names the route: In scope — The refusal names the route
+- A failed download keeps the route: In scope — A failed download of an After image still prints the route
 - The remote base is the fetched ref, not a name that a local branch can take: In scope — A local branch named like the remote base does not make a commit count
 - Records of other images add no noise: In scope — A record of another image adds no judgement and no line to the refusal
 
@@ -43,6 +44,7 @@ Authority: Autonomous — the coordinator merges through ship; the builder does 
 - [x] A screen file that is gone at the later commit still needs After images, and passes with clean evidence → `tests/test_merged_ui_route.py::test_delivered_passes_at_a_later_base_commit_when_the_screen_file_is_gone`, `tests/test_merged_ui_route.py::test_delivered_refuses_a_gone_screen_file_with_no_attached_after_image`
 - [x] The merge commit route and its test-only carry still pass → `tests/test_merged_ui_route.py::test_delivered_passes_with_a_clean_capture_and_look_at_the_merge_commit`, `tests/test_merged_ui_route.py::test_delivered_still_passes_a_merge_commit_capture_carried_over_a_test_only_commit`
 - [x] The refusal names the route → `tests/test_merged_ui_route.py::test_delivered_passes_at_a_later_base_commit_when_the_merge_commit_has_a_true_finding`
+- [x] A failed download of an After image still prints the route → `tests/test_merged_ui_route.py::test_a_failed_download_of_an_after_image_still_prints_the_route`
 - [x] A local branch named like the remote base does not make a commit count → `tests/test_merged_ui_route.py::test_a_local_branch_named_like_the_remote_base_does_not_make_a_commit_count`
 - [x] A record of another image adds no judgement and no line to the refusal → `tests/test_merged_ui_route.py::test_a_record_of_another_image_adds_no_judgement_and_no_line_to_the_refusal`
 
@@ -65,7 +67,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: Red first (see Baseline). After the last code change: `tests/test_merged_ui_route.py` 15 passed, and 513 tests across the shipping, delivered, UI quality, local UI proof, capture freshness, look and ship files passed; static gates (format, lint, complexity, annotations, types, dead code, duplicates, declarations) clean.
+Evidence: Red first (see Baseline). After the last code change: `tests/test_merged_ui_route.py` 16 passed, and 514 tests across the shipping, delivered, UI quality, local UI proof, capture freshness, look and ship files passed; static gates (format, lint, complexity, annotations, types, dead code, duplicates, declarations) clean.
 E2E: N/A — the proof is the real ship and look code with a fake GitHub and a fake reviewer, no app journey changes.
 Real service: N/A — no outside service is called.
 Retro: Escaped bug on the base branch, the merge commit route printed by an earlier change had no way out for a screen with true findings in parts the PR did not touch → `tests/test_merged_ui_route.py::test_delivered_passes_at_a_later_base_commit_when_the_merge_commit_has_a_true_finding`, the delivered stage of ship, red before this change.

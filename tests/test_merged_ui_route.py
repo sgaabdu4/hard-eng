@@ -215,6 +215,25 @@ def test_delivered_passes_at_a_later_base_commit_when_the_merge_commit_has_a_tru
     assert delivered(root).merged_sha != _native(root, "rev-parse", "HEAD")
 
 
+def test_a_failed_download_of_an_after_image_still_prints_the_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_proof
+
+    root = merged(tmp_path, monkeypatch, later="base", hold=True)
+
+    def failing(_root: Path, url: str) -> bytes:
+        raise shipping.ShippingError(
+            f"UI evidence attachment cannot be downloaded: {url}"
+        )
+
+    monkeypatch.setattr(ui_proof, "download", failing)
+    with pytest.raises(shipping.ShippingError, match="cannot be downloaded") as refusal:
+        delivered(root)
+    assert "UI evidence: " in str(refusal.value)
+    assert "through a normal PR" in str(refusal.value)
+
+
 def test_a_local_branch_named_like_the_remote_base_does_not_make_a_commit_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -237,9 +256,11 @@ def test_a_record_of_another_image_adds_no_judgement_and_no_line_to_the_refusal(
     other.write_text(
         json.dumps({"image": "other-390.png", "sha256": "0" * 64, "commit": "c" * 40})
     )
+    write_look(root, "d" * 40, b"other")
     with pytest.raises(shipping.ShippingError) as refusal:
         delivered(root)
     assert "c" * 12 not in str(refusal.value)
+    assert "d" * 12 not in str(refusal.value)
 
 
 def test_delivered_passes_at_a_later_base_commit_when_the_screen_file_is_gone(
