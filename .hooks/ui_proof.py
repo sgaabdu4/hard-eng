@@ -671,8 +671,10 @@ def look_problem(
     )
 
 
-def is_native(visible: list[str]) -> bool:
-    return bool(visible) and all(name.endswith(NATIVE) for name in visible)
+def is_native(visible: list[str], root: Path | None = None) -> bool:
+    from look_records import native_visible_set
+
+    return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"})
 
 
 def surface_routes(plan_text: str) -> list[str]:
@@ -692,7 +694,7 @@ def evidence_problem(
     plan_digest: str = "",
     full_read: str | None = None,
 ) -> str | None:
-    if not is_native(visible) and (
+    if not is_native(visible, root) and (
         problem := measured_problem(root, head, after, routes)
     ):
         return problem
@@ -746,7 +748,7 @@ def ship_problem(
         root, [name for name in visible if (root / name).is_file()]
     ):
         return problem
-    if videos and not after_urls and visible and not is_native(visible):
+    if videos and not after_urls and visible and not is_native(visible, root):
         return "the After is a video only; a web change also needs a measured After image, which `browser capture` writes at every width"
     after = [download(root, url) for url in after_urls]
     if not after:

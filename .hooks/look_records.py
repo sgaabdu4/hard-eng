@@ -3,7 +3,7 @@
 import json
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import cast
 
 from challenge import store
@@ -16,6 +16,67 @@ STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
 CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
+NATIVE_LANGUAGES = frozenset(("dart", "swift"))
+
+
+def _package_languages(root: Path) -> list[tuple[PurePosixPath, str]]:
+    path = root / "hard-eng.gates.json"
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    packages = raw.get("packages") if isinstance(raw, dict) else None
+    if not isinstance(packages, list):
+        return []
+    return [
+        (PurePosixPath(item["path"]), item["language"])
+        for item in packages
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and isinstance(item.get("language"), str)
+    ]
+
+
+def _asset_is_native(
+    name: str, packages: list[tuple[PurePosixPath, str]]
+) -> bool | None:
+    target = PurePosixPath(name)
+    owners = [
+        (len(pkg.parts) if pkg != PurePosixPath(".") else 0, language)
+        for pkg, language in packages
+        if pkg == PurePosixPath(".") or target.is_relative_to(pkg)
+    ]
+    if not owners:
+        return None
+    return max(owners, key=lambda item: item[0])[1] in NATIVE_LANGUAGES
+
+
+def native_visible_set(
+    visible: list[str],
+    root: Path | None,
+    native_suffixes: tuple[str, ...],
+    asset_suffixes: frozenset[str],
+) -> bool:
+    """True when visible changes are native Dart/Swift files or assets owned by native packages."""
+    if not visible:
+        return False
+    if all(name.endswith(native_suffixes) for name in visible):
+        return True
+    others = [name for name in visible if not name.endswith(native_suffixes)]
+    if not all(PurePosixPath(name).suffix.lower() in asset_suffixes for name in others):
+        return False
+    packages: list[tuple[PurePosixPath, str]] = (
+        _package_languages(root) if root is not None else []
+    )
+    if packages:
+        all_native = all(language in NATIVE_LANGUAGES for _, language in packages)
+        return all(
+            flag if flag is not None else all_native
+            for flag in (_asset_is_native(name, packages) for name in others)
+        )
+    return any(name.endswith(native_suffixes) for name in visible)
 
 
 def _read_record(path: Path) -> dict[str, object] | None:
@@ -42,7 +103,7 @@ def record_heads(root: Path, digests: set[str]) -> set[str]:
     heads: set[str] = set()
     for path in _record_paths(root):
         record = _read_record(path)
-        images = (
+        images: list[dict[str, object]] = (
             cast(list[dict[str, object]], record.get("images", [])) if record else []
         )
         if any(item.get("sha256") in digests for item in images):
@@ -704,7 +765,7 @@ def changed_input(
     for path in _newest_paths(root):
         record = _read_record(path)
         owner = record.get("head") if record else None
-        entries = (
+        entries: list[dict[str, object]] = (
             cast(list[dict[str, object]], record.get("images", [])) if record else []
         )
         if (
