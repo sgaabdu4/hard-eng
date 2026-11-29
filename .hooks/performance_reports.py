@@ -358,7 +358,7 @@ def _assert_safe_bundle_path(
         protected.update({home, *home.parents})
     if (
         len(bundle.parts) <= 2
-        or ".git" in bundle.parts
+        or any(part.lower() == ".git" for part in bundle.parts)
         or _is_protected_path(bundle, protected)
         or (bundle.is_dir() and (bundle / ".git").exists())
     ):
@@ -480,7 +480,7 @@ def _rm_flag_modes(argument: str) -> tuple[bool, bool]:
 
 def _rm_recursive_targets(
     segment: list[str], directory: Path, env: Env = None
-) -> set[str]:
+) -> tuple[set[str], set[str]]:
     recursive, force, options = False, False, True
     raw_targets: list[str] = []
     for argument in segment[1:]:
@@ -492,13 +492,11 @@ def _rm_recursive_targets(
             force |= is_force
         else:
             raw_targets.append(argument)
-    if not recursive:
-        return set()
     resolved = {
         _resolve_bundle_path(target, directory, env, require_xcresult=False)
         for target in raw_targets
     }
-    return resolved if force else set()
+    return (resolved if recursive and force else set()), resolved
 
 
 def _validate_xcode_invocation(
@@ -536,6 +534,7 @@ def _validate_xcode_shell_segment(
     directory: Path,
     removed_bundles: set[str],
     produced_bundles: set[str],
+    rm_targets: set[str],
     env: Env = None,
 ) -> bool:
     if not segment:
@@ -547,7 +546,9 @@ def _validate_xcode_shell_segment(
     if tool == "set" and (redirected or segment != ["set", "-e"]):
         raise _xcode_command_error("only `set -e` is allowed")
     if tool == "rm":
-        removed_bundles.update(_rm_recursive_targets(segment, directory, env))
+        forced, targets = _rm_recursive_targets(segment, directory, env)
+        removed_bundles.update(forced)
+        rm_targets.update(targets)
         return False
     if tool == "xcodebuild" or (tool == "xcrun" and segment[1:2] == ["xcodebuild"]):
         _validate_xcode_invocation(
@@ -569,13 +570,14 @@ def _validate_xcode_shell_segment(
 
 def _validate_xcode_shell_script(
     script: str, directory: Path, reject_filters: FilterGuard, env: Env = None
-) -> tuple[str, set[str]]:
+) -> tuple[str, set[str], set[str]]:
     chunks, used_semicolon = _split_shell_segments(script)
     parsed = [_split_redirect(chunk, directory, env) for chunk in chunks]
     if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], None)):
         raise _xcode_command_error("inline sh -c using `;` must start with `set -e`")
     removed_bundles: set[str] = set()
     produced_bundles: set[str] = set()
+    rm_targets: set[str] = set()
     ran_xcodebuild = False
     pinned_parts: list[str] = []
     for segment, redirect in parsed:
@@ -586,6 +588,7 @@ def _validate_xcode_shell_script(
             directory,
             removed_bundles,
             produced_bundles,
+            rm_targets,
             env,
         )
         part = shlex.join([_pin_executable(segment[0]), *segment[1:]])
@@ -594,27 +597,20 @@ def _validate_xcode_shell_script(
         pinned_parts.append(part)
     if not ran_xcodebuild:
         raise _xcode_command_error("inline sh -c must invoke xcodebuild")
-    return ("; " if used_semicolon else " && ").join(pinned_parts), produced_bundles
+    joined = ("; " if used_semicolon else " && ").join(pinned_parts)
+    return joined, produced_bundles, rm_targets
 
 
 def _reject_tracked_bundle(path: Path) -> None:
-    if not any((parent / ".git").exists() for parent in path.parents):
+    git_root = next((p for p in path.parents if (p / ".git").exists()), None)
+    if git_root is None:
         return
     import subprocess
 
+    spec = f":(literal,icase){path.relative_to(git_root).as_posix()}"
     git_env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_STRIP}
-    cmd = [
-        "git",
-        "-c",
-        "core.fsmonitor=",
-        "--literal-pathspecs",
-        "-C",
-        str(path.parent),
-        "ls-files",
-        "-z",
-        "--",
-        path.name,
-    ]
+    git_prefix = ("git", "-c", "core.fsmonitor=", "-C")
+    cmd = [*git_prefix, str(git_root), "ls-files", "-z", "--", spec]
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, check=False, env=git_env
@@ -641,10 +637,9 @@ def _clean_xcode_bundles(bundles: set[str], directory: Path, env: Env = None) ->
                 f"bundle path {bundle!r} must be an absolute non-symlink .xcresult bundle"
             )
         _assert_safe_bundle_path(path, bundle, base_dir, env)
-        if not path.exists():
-            continue
         _reject_tracked_bundle(path)
-        targets.append(path)
+        if path.exists():
+            targets.append(path)
     for path in targets:
         if path.is_dir():
             shutil.rmtree(path)
@@ -654,7 +649,7 @@ def _clean_xcode_bundles(bundles: set[str], directory: Path, env: Env = None) ->
 
 def _validate_xcode_with_bundles(
     command: list[str], directory: Path, reject_filters: FilterGuard, env: Env = None
-) -> tuple[list[str], set[str]]:
+) -> tuple[list[str], set[str], set[str]]:
     if not command:
         raise _xcode_command_error("command is empty")
     exe = command[0]
@@ -667,22 +662,21 @@ def _validate_xcode_with_bundles(
         bundle = _flag_value(
             command, "-resultBundlePath", directory, env, allow_equals=False
         )
-        return [_pin_executable(exe), *command[1:]], (
-            {bundle} if bundle is not None else set()
-        )
+        bundles = {bundle} if bundle is not None else set()
+        return [_pin_executable(exe), *command[1:]], bundles, set()
     if exe in XCODE_DIRECT_SH and len(command) == 3 and command[1] == "-c":
         _reject_shadowed_executable(exe, directory)
-        pinned_script, bundles = _validate_xcode_shell_script(
+        pinned_script, bundles, rm_targets = _validate_xcode_shell_script(
             command[2], directory, reject_filters, env
         )
-        return [_pin_executable(exe), "-c", pinned_script], bundles
+        return [_pin_executable(exe), "-c", pinned_script], bundles, rm_targets
     raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
 
 
 def validate_xcode_performance_command(
     command: list[str], directory: Path, reject_filters: FilterGuard, env: Env = None
 ) -> list[str]:
-    pinned, _ = _validate_xcode_with_bundles(command, directory, reject_filters, env)
+    pinned, _, _ = _validate_xcode_with_bundles(command, directory, reject_filters, env)
     return pinned
 
 
@@ -697,10 +691,12 @@ def prepare_performance_gate(
     clean_bundles: bool = True,
 ) -> list[str]:
     if scanner == "performance-xcode":
-        pinned, bundles = _validate_xcode_with_bundles(
+        pinned, bundles, rm_targets = _validate_xcode_with_bundles(
             command, directory, reject_filters, env
         )
         if clean_bundles:
+            for target in sorted(rm_targets - bundles):
+                _reject_tracked_bundle(Path(target))
             _clean_xcode_bundles(bundles, directory, env)
         return pinned
     reject_filters(command, directory, language)
