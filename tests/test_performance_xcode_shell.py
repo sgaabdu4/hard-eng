@@ -576,6 +576,8 @@ def test_inline_sh_allows_extra_rm_rf_operands_like_derived_data(
         ("..", r"must not contain '\.\.'"),
         ("/tmp", r"must not point"),
         (".git", r"must not point"),
+        (".GIT", r"must not point"),
+        (".Git/hooks", r"must not point"),
         (".build/link", r"must not traverse symlink"),
     ):
         with pytest.raises(ValueError, match=pattern):
@@ -613,18 +615,18 @@ def test_inline_sh_allows_extra_rm_rf_operands_like_derived_data(
     assert (stale_bundle / "stale.txt").read_text() == "still-here"
 
 
-def test_prepare_refuses_to_delete_git_tracked_xcresult_fixture(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _init_tracked_fixture_repo(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
     repo = tmp_path / "repo"
     fixture = repo / "Tests/Fixtures/Passing.xcresult"
     tracked_file = repo / "Tests/Fixtures/Single.xcresult"
+    base_json = repo / "Tests/Fixtures/base.json"
     untracked = repo / "coverage/Perf.xcresult"
     fixture.mkdir(parents=True)
     untracked.mkdir(parents=True)
     (repo / ".gitignore").write_text("coverage/\n")
     (fixture / "Info.plist").write_text("tracked-fixture")
     tracked_file.write_text("tracked-file")
+    base_json.write_text('{"fixture": true}')
     (untracked / "Info.plist").write_text("stale-untracked")
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
     subprocess.run(
@@ -636,9 +638,17 @@ def test_prepare_refuses_to_delete_git_tracked_xcresult_fixture(
             ".gitignore",
             "Tests/Fixtures/Passing.xcresult/Info.plist",
             "Tests/Fixtures/Single.xcresult",
+            "Tests/Fixtures/base.json",
         ],
         check=True,
     )
+    return repo, fixture, tracked_file, base_json, untracked
+
+
+def test_prepare_refuses_to_delete_git_tracked_xcresult_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, fixture, tracked_file, _, untracked = _init_tracked_fixture_repo(tmp_path)
     monkeypatch.setenv("GIT_DIR", ".git")
 
     for target in ("Tests/Fixtures/Passing.xcresult", "Tests/Fixtures/Single.xcresult"):
@@ -685,3 +695,62 @@ def test_prepare_refuses_to_delete_git_tracked_xcresult_fixture(
     assert not untracked.exists()
     assert (fixture / "Info.plist").read_text() == "tracked-fixture"
     assert tracked_file.read_text() == "tracked-file"
+
+
+def test_prepare_refuses_case_insensitive_git_tracked_bundle(tmp_path: Path) -> None:
+    repo, fixture, _, _, _ = _init_tracked_fixture_repo(tmp_path)
+    glob_untracked = repo / "Tests/Fixtures/Singl?.xcresult"
+    glob_untracked.write_text("untracked-glob-name")
+
+    for target in (
+        "Tests/Fixtures/passing.xcresult",
+        "tests/fixtures/passing.xcresult",
+    ):
+        with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
+            performance_reports.prepare_performance_gate(
+                "performance-xcode",
+                ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target],
+                repo,
+                "swift",
+                gate_runner.reject_test_filters,
+            )
+    assert (fixture / "Info.plist").read_text() == "tracked-fixture"
+
+    performance_reports.prepare_performance_gate(
+        "performance-xcode",
+        [
+            "xcodebuild",
+            "test",
+            "-scheme",
+            "Perf",
+            "-resultBundlePath",
+            "Tests/Fixtures/Singl?.xcresult",
+        ],
+        repo,
+        "swift",
+        gate_runner.reject_test_filters,
+    )
+    assert not glob_untracked.exists()
+
+
+def test_prepare_refuses_extra_rm_rf_operand_with_tracked_files(tmp_path: Path) -> None:
+    repo, _, _, base_json, untracked = _init_tracked_fixture_repo(tmp_path)
+
+    for extra in ("Tests/Fixtures", "tests/fixtures"):
+        with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
+            performance_reports.prepare_performance_gate(
+                "performance-xcode",
+                [
+                    "sh",
+                    "-c",
+                    (
+                        f"rm -rf coverage/Perf.xcresult {extra} && "
+                        "xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult"
+                    ),
+                ],
+                repo,
+                "swift",
+                gate_runner.reject_test_filters,
+            )
+    assert base_json.read_text() == '{"fixture": true}'
+    assert (untracked / "Info.plist").read_text() == "stale-untracked"
