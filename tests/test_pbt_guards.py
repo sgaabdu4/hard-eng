@@ -485,12 +485,23 @@ def test_tla_gate_rejects_sany_and_unrelated_cfg_files(tmp_path: Path) -> None:
     )
     whole_project.validate_whole_project(unrelated_cfg)
 
+    ini_same_stem = _repo(
+        tmp_path,
+        "tla-ini-other-dir",
+        {
+            "specs/Lock.tla": "---- MODULE Lock ----\n====\n",
+            "device/Lock.cfg": "[connection]\nhost = 127.0.0.1\n",
+            "hard-eng.gates.json": base_gates,
+        },
+    )
+    whole_project.validate_whole_project(ini_same_stem)
+
     stem_subdir = _repo(
         tmp_path,
         "tla-stem-subdir",
         {
             "specs/Lock.tla": "---- MODULE Lock ----\n====\n",
-            "specs/configs/Lock.cfg": "SYMMETRY Perms\n",
+            "specs/configs/Lock.cfg": "INIT Init\n",
             "hard-eng.gates.json": base_gates,
         },
     )

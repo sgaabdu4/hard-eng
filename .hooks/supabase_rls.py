@@ -11,6 +11,8 @@ from supabase_sql_ddl import (
     apply_ddl_statement,
     executed_sql_bodies,
     paren_pairs,
+    record_active_policy,
+    rename_active_policy,
     resolve_table_key,
 )
 
@@ -551,7 +553,6 @@ def _policy_table_name(
     start: int,
     state: SchemaState | None = None,
     known: dict[TableKey, set[str]] | None = None,
-    policies: PolicyState | None = None,
 ) -> TableKey | None:
     idx = start + 2
     while idx + 1 < len(tokens):
@@ -565,7 +566,7 @@ def _policy_table_name(
                 and tokens[idx + 3][0] in {"WORD", "IDENT"}
             ):
                 return tokens[idx + 1][1], tokens[idx + 3][1]
-            return resolve_table_key(None, tokens[idx + 1][1], state, known, policies)
+            return resolve_table_key(None, tokens[idx + 1][1], state, known)
         idx += 1
     return None
 
@@ -728,7 +729,7 @@ def _apply_policy_statement(
         return
     verb = tokens[start][1]
     pname = tokens[start + 2][1] if tokens[start + 2][0] in {"WORD", "IDENT"} else None
-    policy_table = _policy_table_name(tokens, start, state, table_columns, policies)
+    policy_table = _policy_table_name(tokens, start, state, table_columns)
     tracked_key = (
         (policy_table, pname)
         if policy_table is not None and pname and pname != "dyn_ident"
@@ -738,17 +739,24 @@ def _apply_policy_statement(
         verb == "alter"
         and tracked_key is not None
         and policy_table is not None
+        and pname is not None
         and (new_name := _policy_rename_target(tokens, start))
     ):
         if old := policies.pop(tracked_key, None):
             policies[(policy_table, new_name)] = old
-        if state is not None and (
-            old_pos := state.active_policies.pop(tracked_key, None)
-        ):
-            state.active_policies[(policy_table, new_name)] = old_pos
+        if state is not None:
+            rename_active_policy(state, policy_table, pname, new_name)
         return
-    if verb == "create" and tracked_key is not None and state is not None:
-        state.active_policies[tracked_key] = (file_name, tokens[start][2] + line_offset)
+    if (
+        verb == "create"
+        and tracked_key is not None
+        and policy_table is not None
+        and pname is not None
+        and state is not None
+    ):
+        record_active_policy(
+            state, policy_table, pname, file_name, tokens[start][2] + line_offset
+        )
     pairs = paren_pairs(tokens)
     outer_cols = set(table_columns.get(policy_table, set())) if policy_table else set()
     outer_cols |= _policy_outer_columns(tokens, start, pairs, policy_table)
@@ -809,8 +817,9 @@ def _scan_sql_in_place(
     has_ddl_verb = "create" in lowered or "alter" in lowered or "drop" in lowered
     has_table = "table" in lowered and has_ddl_verb
     has_view = state is not None and "view" in lowered and has_ddl_verb
+    has_schema = state is not None and "schema" in lowered and has_ddl_verb
     has_exec = DO_OR_EXEC.search(text) is not None
-    if not (has_table or has_policy or has_view or has_exec):
+    if not (has_table or has_policy or has_view or has_schema or has_exec):
         return
     for stmt in _sql_statements(text):
         apply_ddl_statement(stmt, known, policies, state, file_name, line_offset)

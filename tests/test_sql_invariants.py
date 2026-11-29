@@ -1,10 +1,12 @@
 """Tests for deterministic PostgreSQL and Supabase DDL invariant checks."""
 
+import time
 from pathlib import Path
 
 import comments
 import pytest
 import sql_invariants
+import supabase_rls
 import whole_project
 from test_pbt_guards import _repo
 
@@ -285,6 +287,16 @@ def test_sql_replay_tracks_search_path_and_resets_per_migration(tmp_path: Path) 
     mig1.write_text(
         "SET LOCAL search_path = pg_catalog, app, public;\n"
         "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
+    )
+    with pytest.raises(
+        ValueError, match=r"public\.accounts without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    mig1.write_text(
+        "CREATE SCHEMA app;\n"
+        "SET LOCAL search_path = pg_catalog, app, public;\n"
+        "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
         "SELECT pg_catalog.set_config('search_path', 'app, public', false);\n"
         "CREATE VIEW active_accounts AS SELECT id FROM accounts;\n"
     )
@@ -294,6 +306,7 @@ def test_sql_replay_tracks_search_path_and_resets_per_migration(tmp_path: Path) 
         comments.validate_suppressions(root, "HEAD", screens=False, full=True)
 
     mig1.write_text(
+        "CREATE SCHEMA app;\n"
         "SET LOCAL search_path = pg_catalog, app, public;\n"
         "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
         "SELECT pg_catalog.set_config('search_path', 'app, public', false);\n"
@@ -302,6 +315,7 @@ def test_sql_replay_tracks_search_path_and_resets_per_migration(tmp_path: Path) 
     comments.validate_suppressions(root, "HEAD", screens=False, full=True)
 
     mig1.write_text(
+        "CREATE SCHEMA app;\n"
         "SET search_path TO app, public;\n"
         "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
         'CREATE POLICY "own" ON accounts FOR SELECT USING (owner = (SELECT auth.uid()));\n'
@@ -312,6 +326,7 @@ def test_sql_replay_tracks_search_path_and_resets_per_migration(tmp_path: Path) 
         whole_project.validate_whole_project(root)
 
     mig1.write_text(
+        "CREATE SCHEMA app;\n"
         "SET search_path TO app, public;\n"
         "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
         "ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;\n"
@@ -319,6 +334,16 @@ def test_sql_replay_tracks_search_path_and_resets_per_migration(tmp_path: Path) 
     )
     mig2 = root / "supabase/migrations/002_reset.sql"
     mig2.write_text("CREATE TABLE notes (id uuid PRIMARY KEY);\n")
+    with pytest.raises(
+        ValueError, match=r"public\.notes without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    mig2.write_text(
+        "DROP SCHEMA app;\n"
+        "SET search_path TO app, public;\n"
+        "CREATE TABLE notes (id uuid PRIMARY KEY);\n"
+    )
     with pytest.raises(
         ValueError, match=r"public\.notes without ENABLE ROW LEVEL SECURITY"
     ):
@@ -464,6 +489,13 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
         },
     )
     whole_project.validate_whole_project(mono_drizzle)
+    server_mig = mono_drizzle / "packages/app/server/migrations/0001.sql"
+    server_mig.parent.mkdir(parents=True, exist_ok=True)
+    server_mig.write_text("CREATE TABLE public.server_logs (body text);\n")
+    with pytest.raises(ValueError, match=r"public\.server_logs without a PRIMARY KEY"):
+        whole_project.validate_whole_project(mono_drizzle)
+    server_mig.unlink()
+
     (mono_drizzle / "packages/api/migrations/0002.sql").write_text(
         "CREATE TABLE public.events (body text);\n"
     )
@@ -507,6 +539,7 @@ def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
         comments.validate_suppressions(root, "HEAD", screens=False, full=True)
 
     disable_mig.write_text(
+        "CREATE SCHEMA app;\n"
         "SET search_path TO app, public;\n"
         "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
         "ALTER TABLE accounts DISABLE ROW LEVEL SECURITY;\n"
@@ -545,3 +578,24 @@ def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
     )
     with pytest.raises(ValueError, match=r"public\.accounts without a PRIMARY KEY"):
         whole_project.validate_whole_project(idx_pk)
+
+
+def test_search_path_replay_stays_linear_with_4000_policies() -> None:
+    """Resolve 4,000 unqualified policies under multi-schema search_path in linear O(N) time."""
+    header = (
+        "CREATE TABLE public.accounts (id uuid PRIMARY KEY, owner uuid);\n"
+        "ALTER TABLE public.accounts ENABLE ROW LEVEL SECURITY;\n"
+        "SET search_path TO app, public;\n"
+    )
+    policies = "".join(
+        f'CREATE POLICY "p_{i}" ON accounts FOR SELECT USING (owner = (SELECT auth.uid()));\n'
+        for i in range(4000)
+    )
+    start = time.monotonic()
+    hits, states = supabase_rls.replay_sql_files(
+        [("migrations/001_many.sql", header + policies)]
+    )
+    elapsed = time.monotonic() - start
+    assert hits == []
+    assert len(states["migrations"].active_policies) == 4000
+    assert elapsed < 1.5, f"Expected linear O(N) replay, took {elapsed:.3f}s"

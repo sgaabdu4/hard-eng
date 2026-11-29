@@ -39,6 +39,11 @@ IMPORT_LINE_RE = re.compile(
 REL_IMPORT_RE = re.compile(
     r"""(?:from\s+|require\s*\(\s*|import\s+)['"](\.[^'"]+)['"]"""
 )
+PKG_STRING_IMPORT_RE = re.compile(
+    r"""(?:from\s+|require\s*\(\s*|import\s+)['"]([^.'" ][^'"]*)['"]"""
+)
+PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
+RS_MOD_IMPORT_RE = re.compile(r"^\s*use\s+([A-Za-z_][\w:]*)")
 MONOREPO_ROOT_DIRS = frozenset(
     {
         "apps",
@@ -381,7 +386,7 @@ class PbtTestMeta:
     stem: str
     pkg_root: str | None
     imported_words: set[str]
-    import_lines: list[set[str]]
+    pkg_mod_paths: list[tuple[str, ...]]
     resolved_rel_paths: set[str]
 
 
@@ -404,29 +409,44 @@ def _resolve_rel_import(test_path: str, spec: str) -> str | None:
     return norm.lower()
 
 
+def _non_rel_module_segments(line: str) -> list[tuple[str, ...]]:
+    if REL_IMPORT_RE.search(line):
+        return []
+    out: list[tuple[str, ...]] = []
+    for match in PKG_STRING_IMPORT_RE.finditer(line):
+        segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
+        if segs:
+            out.append(segs)
+    if not out:
+        for pat in (PY_MOD_IMPORT_RE, RS_MOD_IMPORT_RE):
+            if match := pat.match(line):
+                segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
+                if segs:
+                    out.append(segs)
+    return out
+
+
 def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     imported_words: set[str] = set()
-    import_lines: list[set[str]] = []
+    pkg_mod_paths: list[tuple[str, ...]] = []
     resolved_rel: set[str] = set()
     for line in text.splitlines():
         if not IMPORT_LINE_RE.search(line):
             continue
-        words = {
+        imported_words.update(
             word.lower()
             for word in IDENT_RE.findall(line)
             if len(word) >= 3 and word.lower() not in IMPORT_STOPWORDS
-        }
-        if words:
-            imported_words.update(words)
-            import_lines.append(words)
+        )
         for rel_match in REL_IMPORT_RE.finditer(line):
             if resolved := _resolve_rel_import(name, rel_match[1]):
                 resolved_rel.add(resolved)
+        pkg_mod_paths.extend(_non_rel_module_segments(line))
     return PbtTestMeta(
         stem=_normalized_test_stem(name),
         pkg_root=_package_root(name),
         imported_words=imported_words,
-        import_lines=import_lines,
+        pkg_mod_paths=pkg_mod_paths,
         resolved_rel_paths=resolved_rel,
     )
 
@@ -461,6 +481,13 @@ def _target_keys(path: str) -> tuple[str, set[str], set[str]]:
     return stem, ({stem} if len(stem) >= 3 else set()), {no_ext}
 
 
+def _module_path_matches(segs: tuple[str, ...], pkg_name: str, stem: str) -> bool:
+    for idx, part in enumerate(segs):
+        if part == pkg_name and stem in segs[idx + 1 :]:
+            return True
+    return False
+
+
 def _test_links_target(
     meta: PbtTestMeta,
     prod_pkg: str | None,
@@ -475,7 +502,8 @@ def _test_links_target(
     if prod_pkg is not None:
         pkg_name = PurePosixPath(prod_pkg).name.lower()
         return any(
-            pkg_name in words and exact_stem in words for words in meta.import_lines
+            _module_path_matches(segs, pkg_name, exact_stem)
+            for segs in meta.pkg_mod_paths
         )
     return False
 
