@@ -53,10 +53,12 @@ CODEBASE_MEMORY = {
 
 import process_group
 import source_trees
+import stale_updates
 import text_readers
 import update
 
 stop_listed_brokers = process_group.stop_idle_codex_brokers
+stale_updates.prune_shared_caches = lambda *_args, **_kwargs: None
 
 
 def below(

@@ -51,7 +51,8 @@ def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bo
         or maybe_installed(name)
         or name in TOOL_FILES
         or PurePosixPath(name).name in TOOL_FILE_NAMES
-        or name.startswith(".github/workflows/")
+        or name.startswith((".github/workflows/", ".gitlab/"))
+        or name == ".gitlab-ci.yml"
     )
 
 

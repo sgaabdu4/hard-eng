@@ -8,6 +8,7 @@ import pytest
 import shipping
 from test_shipping import _PR_URL, _UI_BODY, _UNDO, _check, _native
 from test_ui_quality import (
+    FakeGitHub,
     measured_after,
     serve_attachments,
     ship_setup,
@@ -15,6 +16,36 @@ from test_ui_quality import (
 )
 
 SUITE = 11
+HELD: dict[Path, FakeGitHub] = {}
+
+
+def take_the_later_step(root: Path) -> None:
+    """The printed step: capture the screen at the checked-out later commit, run look, and put the new block in the PR body."""
+    after = measured_after(root)
+    record = write_look(root, _native(root, "rev-parse", "HEAD"), after)
+    HELD[root].pulls[0]["body"] = f"{_UI_BODY}\n{look.block_text(record)}\n{_UNDO}"
+
+
+def _commit_after(root: Path, merge: str, kind: str, removes: bool) -> str:
+    """Commit after the merge commit as `kind` says (see `merged`) and return the commit that the remote base branch points to."""
+    if kind == "side":
+        _native(root, "switch", "-q", "-c", "side", f"{merge}~1")
+    name, text = (
+        ("tests/screen.test.ts", "export {};\n")
+        if kind == "neutral"
+        else ("src/App.tsx", "export const App = () => <p>Fixed</p>;\n")
+    )
+    if removes:
+        _native(root, "rm", "-q", name)
+    else:
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text(text)
+        _native(root, "add", "--all")
+    _native(root, "commit", "-qm", "later commit")
+    if kind in {"base", "neutral"}:
+        _native(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        return _native(root, "rev-parse", "HEAD")
+    return merge
 
 
 def merged(
@@ -24,8 +55,12 @@ def merged(
     findings: list[dict[str, object]] | None = None,
     taken_at: str | None = None,
     attached: bool = True,
+    later: str | None = None,
+    later_findings: list[dict[str, object]] | None = None,
+    later_removes: bool = False,
+    hold: bool = False,
 ) -> Path:
-    """A merged PR whose head is an older commit than its merge commit; the captures and the look record are taken in a checkout at the merge commit, or at `taken_at`."""
+    """A merged PR whose head is an older commit than its merge commit; the captures and the look record are taken in a checkout at the merge commit, or at `taken_at`. With `later`, a second commit follows the merge commit: `base` (on the remote base), `unpushed` (holds the merge commit, not on the remote base), `side` (a branch from before the merge) or `neutral` (changes only a test). The new capture is taken there, and the look record too except for `neutral`, whose look record stays at the merge commit so only the carry of the capture can pass. With `hold`, the merge commit has a true finding and nothing is taken at the later commit until `take_the_later_step`."""
     fixture, fake = ship_setup(tmp_path, monkeypatch)
     root = fixture.root
     (root / "src").mkdir(exist_ok=True)
@@ -34,12 +69,21 @@ def merged(
     _native(root, "commit", "-qm", "merge commit")
     merge = _native(root, "rev-parse", "HEAD")
     _native(root, "update-ref", "refs/remotes/origin/main", merge)
-    after = measured_after(root, findings=findings)
+    small: list[dict[str, object]] = [{"rule": "text-size", "text": "Small"}]
+    after = measured_after(root, findings=findings or (small if hold else None))
+    served, remote_base = merge, merge
+    if hold:
+        HELD[root] = fake
+    if later:
+        remote_base = _commit_after(root, merge, later, later_removes)
+        if not hold:
+            after = measured_after(root, findings=later_findings)
+            served = merge if later == "neutral" else _native(root, "rev-parse", "HEAD")
     if taken_at:
         for record in (root / ".hard-eng/browser").glob("*.json"):
             data = json.loads(record.read_text())
             record.write_text(json.dumps({**data, "commit": taken_at}))
-    block = look.block_text(write_look(root, merge, after))
+    block = look.block_text(write_look(root, served, after))
     fake.pulls[0].update(
         state="closed",
         merged=True,
@@ -66,7 +110,7 @@ def merged(
 
     def controlled_git(path: Path, *args: str) -> str:
         if args[:2] == ("ls-remote", "--heads"):
-            return f"{merge}\trefs/heads/main\n"
+            return f"{remote_base}\trefs/heads/main\n"
         if args[:2] == ("fetch", "--no-tags"):
             return ""
         return real_git(path, *args)
@@ -158,3 +202,129 @@ def test_a_merged_pr_with_a_deleted_screenshot_is_told_the_merge_commit_route(
     assert f"merge commit ({_native(root, 'rev-parse', 'HEAD')[:12]})" in str(
         refusal.value
     )
+
+
+def test_delivered_passes_at_a_later_base_commit_when_the_merge_commit_has_a_true_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, later="base", hold=True)
+    with pytest.raises(shipping.ShippingError, match="has findings") as refusal:
+        delivered(root)
+    assert "fix the screen on the base branch through a normal PR" in str(refusal.value)
+    take_the_later_step(root)
+    assert delivered(root).merged_sha != _native(root, "rev-parse", "HEAD")
+
+
+def test_a_failed_download_of_an_after_image_still_prints_the_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_proof
+
+    root = merged(tmp_path, monkeypatch, later="base", hold=True)
+
+    def failing(_root: Path, url: str) -> bytes:
+        raise shipping.ShippingError(
+            f"UI evidence attachment cannot be downloaded: {url}"
+        )
+
+    monkeypatch.setattr(ui_proof, "download", failing)
+    with pytest.raises(shipping.ShippingError, match="cannot be downloaded") as refusal:
+        delivered(root)
+    assert "UI evidence: " in str(refusal.value)
+    assert "through a normal PR" in str(refusal.value)
+
+
+def test_a_local_branch_named_like_the_remote_base_does_not_make_a_commit_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, later="unpushed")
+    _native(root, "branch", "origin/main", "HEAD")
+    with pytest.raises(shipping.ShippingError, match="not on the remote base branch"):
+        delivered(root)
+
+
+def test_a_record_of_another_image_adds_no_judgement_and_no_line_to_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(
+        tmp_path,
+        monkeypatch,
+        later="base",
+        later_findings=[{"rule": "text-size", "text": "Small"}],
+    )
+    other = root / ".hard-eng/browser/other-390.json"
+    other.write_text(
+        json.dumps({"image": "other-390.png", "sha256": "0" * 64, "commit": "c" * 40})
+    )
+    write_look(root, "d" * 40, b"other")
+    with pytest.raises(shipping.ShippingError) as refusal:
+        delivered(root)
+    assert "c" * 12 not in str(refusal.value)
+    assert "d" * 12 not in str(refusal.value)
+
+
+def test_delivered_passes_at_a_later_base_commit_when_the_screen_file_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, later="base", later_removes=True)
+    assert not (root / "src/App.tsx").exists()
+    assert delivered(root).merged_sha != _native(root, "rev-parse", "HEAD")
+
+
+def test_delivered_refuses_a_gone_screen_file_with_no_attached_after_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(
+        tmp_path, monkeypatch, later="base", later_removes=True, attached=False
+    )
+    with pytest.raises(shipping.ShippingError, match="Before and After"):
+        delivered(root)
+
+
+def test_delivered_still_refuses_findings_at_the_later_base_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(
+        tmp_path,
+        monkeypatch,
+        later="base",
+        later_findings=[{"rule": "text-size", "text": "Small"}],
+    )
+    with pytest.raises(shipping.ShippingError, match="has findings") as refusal:
+        delivered(root)
+    assert f"later base commit ({_native(root, 'rev-parse', 'HEAD')[:12]})" in str(
+        refusal.value
+    )
+
+
+def test_delivered_refuses_a_clean_capture_at_a_commit_that_lacks_the_merge_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, later="side")
+    side = _native(root, "rev-parse", "HEAD")
+    with pytest.raises(shipping.ShippingError) as refusal:
+        delivered(root)
+    assert (
+        f"The capture at {side[:12]} is not judged: it is not a commit that holds the merge commit"
+        in str(refusal.value)
+    )
+
+
+def test_delivered_refuses_a_clean_capture_at_a_commit_that_is_not_on_the_remote_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, later="unpushed")
+    unpushed = _native(root, "rev-parse", "HEAD")
+    with pytest.raises(shipping.ShippingError) as refusal:
+        delivered(root)
+    assert (
+        f"The capture at {unpushed[:12]} is not judged: it is not on the remote base branch"
+        in str(refusal.value)
+    )
+
+
+def test_delivered_still_passes_a_merge_commit_capture_carried_over_a_test_only_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = merged(tmp_path, monkeypatch, later="neutral")
+    assert delivered(root).merged_sha != _native(root, "rev-parse", "HEAD")

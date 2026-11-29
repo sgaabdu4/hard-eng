@@ -7,7 +7,7 @@ This file holds the scaffold's purpose, its current status and the requirements 
 - This repository is the Hard Eng scaffold, added to existing projects so they can follow Hard Eng principles. Setup affects only the target repository.
 - The scaffold checks for Hard Eng changes at agent session start and updates its installed setup under the update rules below.
 - The scaffold adds gates for the entire project based on its actual tech stack.
-- The scaffold supports Claude, Codex and Antigravity with applicable service integrations. Context Mode and Codebase Memory MCP are retired (user instruction, 2026-09-28).
+- The scaffold supports Claude, Codex and Antigravity with applicable service integrations, and supports both GitHub (`gh` + `.github/workflows/`) and conditional GitLab (`glab` + `.gitlab-ci.yml`, including self-hosted and subgroup paths). Context Mode and Codebase Memory MCP are retired (user instruction, 2026-09-28).
 - The scaffold prepends its `AGENTS.md` instructions to the project's `AGENTS.md`. Updates replace the previously added Hard Eng section, keeping it once at the top and preserving the project's own content below. Shared project rules use `AGENTS.md`; redundant Claude instruction wrappers are retired after preserving unique scoped rules.
 
 ## Current status
@@ -50,7 +50,7 @@ Each item is agreed but not yet fully implemented or proven. Tick work happens i
 - [ ] Changed UI: a small runtime journey test plus applicable automated accessibility checks, reusing existing browser or device tests.
 - [ ] Retired integrations: remove Context Mode and Codebase Memory MCP registrations, launchers and generated state during authorized adoption.
 - [ ] MCP readiness: register applicable service tools; real calls against the intended project prove readiness; no unrelated startup probes.
-- [ ] Service MCP readiness: verify the intended Sentry or Appwrite project with a read-only call, only for integrations the project uses.
+- [ ] Service MCP readiness: verify the intended Sentry, Appwrite or Supabase project with a read-only call, only for integrations the project uses.
 - [ ] Container dependencies: scan produced container images with OSV-Scanner in addition to source dependency files.
 - [ ] Bulk and async flows: add only the missing batching, queue-bound, cancellation and request-count regression checks to existing suites.
 - [ ] Hot paths: review time and space complexity and add a representative scaling or operation-count check; add latency or memory budgets only for a real requirement.

@@ -50,10 +50,14 @@ UNCHANGED_LINE = re.compile(
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
 NATIVE = (".dart", ".swift", ".arb")
 MERGE_ROUTE = (
-    "A PR that was merged outside ship has one more route: in a clean checkout of the base branch at its merge commit ({commit}), "
+    "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
     "(`browser capture` for a web screen, native screenshots for a native one), then run "
-    "`look <After images>`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone with a capture of the base branch from before the merge, then run delivered again"
+    "`look <After images>`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone with a capture of the base branch from before the merge, then run delivered again. "
+    "When the screen has findings in parts that the PR did not change, fix the screen on the base branch through a normal PR; "
+    "then in a clean checkout of the base branch at or after that fix, run `browser capture` and `look <After images>`, "
+    "put the After images and the `Look review:` block in the merged PR's body, and run delivered again. "
+    "Delivered then judges the whole screen at that later commit, and a finding there still refuses."
 )
 
 
@@ -835,9 +839,13 @@ def check_attachment(root: Path, url: str) -> str:
 
 
 def download(root: Path, url: str) -> bytes:
-    """The raw bytes of a PR attachment, fetched with the user's own GitHub sign-in."""
+    """The raw bytes of a PR attachment, fetched with the user's own forge sign-in."""
     from shipping import ShippingError
 
+    if urlparse(url).hostname != "github.com":
+        from gitlab_ship import download_gitlab_attachment
+
+        return download_gitlab_attachment(root, url)
     try:
         result = subprocess.run(
             ["gh", "api", "--method", "GET", url],
@@ -855,6 +863,40 @@ def download(root: Path, url: str) -> bytes:
     return result.stdout
 
 
+def later_base_commits(
+    root: Path, merged: str, base_ref: str, head: str, digests: set[str]
+) -> tuple[list[str], list[str]]:
+    """The commits of the capture and look records of the After images (by digest) that delivered also judges: a later commit that holds the merge commit and is on the remote base branch. The second list says why a commit that is neither the PR head, nor older than the merge commit, nor such a commit is not judged."""
+    from look_records import on_branch, record_heads
+    from update import COMMIT_ID
+
+    taken = {
+        str(record.get("commit"))
+        for _, record in browser_record_files(root)
+        if record.get("sha256") in digests
+    }
+    judged: list[str] = []
+    refused: list[str] = []
+    for commit in sorted(
+        name
+        for name in taken | record_heads(root, digests)
+        if COMMIT_ID.fullmatch(name)
+    ):
+        if commit in (merged, head) or on_branch(root, commit, merged):
+            continue
+        if not on_branch(root, merged, commit):
+            refused.append(
+                f"The capture at {commit[:12]} is not judged: it is not a commit that holds the merge commit ({merged[:12]})."
+            )
+        elif not on_branch(root, commit, f"refs/remotes/origin/{base_ref}"):
+            refused.append(
+                f"The capture at {commit[:12]} is not judged: it is not on the remote base branch ({base_ref})."
+            )
+        else:
+            judged.append(commit)
+    return judged, refused
+
+
 class Described(Protocol):
     @property
     def body(self) -> str: ...
@@ -862,6 +904,38 @@ class Described(Protocol):
     def head_sha(self) -> str: ...
     @property
     def base_ref(self) -> str: ...
+
+
+def merged_problem(
+    root: Path,
+    pull: Described,
+    merged: str,
+    problem: str,
+    judged_at: Callable[[str], str | None],
+    after_urls: list[str],
+) -> str | None:
+    """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit (see later_base_commits); else the head's problem, the route and what each commit lacked."""
+    notes: list[str] = []
+    if merged != pull.head_sha:
+        at_merge = judged_at(merged)
+        if at_merge is None:
+            return None
+        if at_merge != problem:
+            notes.append(f"At the merge commit: {at_merge}")
+    try:
+        digests = {sha256(download(root, url)) for url in after_urls}
+    except ValueError:
+        digests = set()
+    later, refused = later_base_commits(
+        root, merged, pull.base_ref, pull.head_sha, digests
+    )
+    for commit in later:
+        at_later = judged_at(commit)
+        if at_later is None:
+            return None
+        notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
+    route = MERGE_ROUTE.format(commit=merged[:12])
+    return " ".join([f"{problem}. {route}", *notes, *refused])
 
 
 def ui_evidence(
@@ -872,12 +946,15 @@ def ui_evidence(
     plan: Path | None,
     check_attachment: Callable[[Path, str], str],
     merged: str | None = None,
+    gitlab: tuple[str, str | None] | None = None,
 ) -> None:
     """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
     from ship_evidence import attachment_urls
 
     try:
-        urls = attachment_urls(pull.body, file_names(files, patterns), patterns)
+        urls = attachment_urls(
+            pull.body, file_names(files, patterns), patterns, gitlab=gitlab
+        )
         kinds = {url: check_attachment(root, url) for url in urls}
     except ValueError as error:
         if not merged:
@@ -914,12 +991,7 @@ def ui_evidence(
             return str(error)
 
     problem = judged_at(pull.head_sha)
-    if problem and merged and merged != pull.head_sha:
-        at_merge = judged_at(merged)
-        if at_merge is None:
-            return
-        problem = f"{problem}. {MERGE_ROUTE.format(commit=merged[:12])}" + (
-            f" At the merge commit: {at_merge}" if at_merge != problem else ""
-        )
+    if problem and merged:
+        problem = merged_problem(root, pull, merged, problem, judged_at, after)
     if problem:
         raise ValueError(f"UI evidence: {problem}")

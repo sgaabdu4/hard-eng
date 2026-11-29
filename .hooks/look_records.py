@@ -37,6 +37,19 @@ def _record_paths(root: Path) -> list[Path]:
     return sorted(folder.glob("*-*.json")) if folder.is_dir() else []
 
 
+def record_heads(root: Path, digests: set[str]) -> set[str]:
+    """The commits that hold a look record of an image with one of these digests."""
+    heads: set[str] = set()
+    for path in _record_paths(root):
+        record = _read_record(path)
+        images = (
+            cast(list[dict[str, object]], record.get("images", [])) if record else []
+        )
+        if any(item.get("sha256") in digests for item in images):
+            heads.add(path.stem.rpartition("-")[0])
+    return heads
+
+
 def image_keys(
     root: Path | None,
     scope: str,
@@ -204,8 +217,8 @@ def full_read_problem(
             record is not None
             and isinstance(owner, str)
             and _read_in_full(record, wanted)
-            and _on_branch(root, owner, head)
-            and not (point and _on_branch(root, owner, point))
+            and on_branch(root, owner, head)
+            and not (point and on_branch(root, owner, point))
         ):
             return None
     reused = sum(
@@ -354,7 +367,7 @@ def earlier_findings(
             record is None
             or record.get("outcome") not in ("clean", "findings")
             or not isinstance(owner, str)
-            or not _on_branch(root, owner, head)
+            or not on_branch(root, owner, head)
         ):
             continue
         entries = cast(list[dict[str, object]], record.get("images", []))
@@ -440,7 +453,7 @@ def earlier_split(
     return (f"{head}: Fail — {'; '.join(own)} {fix}" if own else ""), failed
 
 
-def _on_branch(root: Path, ancestor: str, head: str) -> bool:
+def on_branch(root: Path, ancestor: str, head: str) -> bool:
     done = subprocess.run(
         ["git", "merge-base", "--is-ancestor", ancestor, head],
         cwd=root,
@@ -699,7 +712,7 @@ def changed_input(
             or not isinstance(owner, str)
             or owner == head
             or not wanted & {str(item.get("sha256")) for item in entries}
-            or not _on_branch(root, owner, head)
+            or not on_branch(root, owner, head)
         ):
             continue
         changed = [

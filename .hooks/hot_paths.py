@@ -19,7 +19,7 @@ from gate_config import (
 )
 from generated_marks import generated_sources
 from source_scan import code_step, code_without_comments
-from tool_setup import managed_command
+from tool_setup import command_uv_env, managed_command
 
 Place = TypedDict("Place", {"line": int, "col": int})
 Span = TypedDict("Span", {"path": str, "start": Place, "end": Place})
@@ -102,6 +102,7 @@ def findings(root: Path, targets: list[str], timeout: float) -> list[dict[str, o
         result = subprocess.run(
             [*command, "--quiet", "--json", "--timeout", RULE_CLOCK, *targets],
             cwd=root,
+            env=command_uv_env(command),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -267,9 +268,66 @@ def describe(result: dict[str, object]) -> str:
     return f"{result['path']}:{start['line']} {extra['message']}"
 
 
+SQL_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".agents",
+        ".hooks",
+        ".venv",
+        "venv",
+        "node_modules",
+        "coverage",
+        ".hard-eng",
+    }
+)
+
+
+def _walk_sql_files(root: Path, paths: list[str] | None) -> list[str]:
+    base = root.resolve()
+    candidates: set[str] = set()
+    for raw in paths or ["."]:
+        target = (base / raw).resolve()
+        if not target.is_relative_to(base) or not target.exists():
+            continue
+        items = [target] if target.is_file() else target.rglob("*.sql")
+        for item in items:
+            if not item.is_file() or item.is_symlink() or item.suffix != ".sql":
+                continue
+            rel = item.relative_to(base)
+            if SQL_SKIP_DIRS & set(rel.parts) or nonproduction_source(rel):
+                continue
+            candidates.add(rel.as_posix())
+    return sorted(candidates)
+
+
+def sql_rls_results(root: Path, paths: list[str] | None) -> list[dict[str, object]]:
+    sql_files = _walk_sql_files(root, paths)
+    if not sql_files:
+        return []
+    from supabase_rls import RLS_AUTH_HEADER, rls_hits_for_files
+
+    all_sql = _walk_sql_files(root, None)
+    skipped = generated_sources(root, all_sql) if (root / ".git").exists() else set()
+    ordered = [
+        (name, (root / name).read_text(errors="replace"))
+        for name in all_sql
+        if name not in skipped
+    ]
+    wanted = {name for name in sql_files if name not in skipped}
+    return [
+        {
+            "check_id": "uncached-rls-auth-sql",
+            "path": name,
+            "start": {"line": line, "col": 1},
+            "extra": {"message": f"{RLS_AUTH_HEADER} ({call})"},
+        }
+        for name, line, call in rls_hits_for_files(ordered, wanted=wanted)
+    ]
+
+
 def scan_all(root: Path, timeout: float = 600, paths: list[str] | None = None) -> int:
     """List every finding in the named files, else the whole repository."""
-    results = findings(root, paths or ["."], timeout)
+    results = [*findings(root, paths or ["."], timeout), *sql_rls_results(root, paths)]
     for result in results:
         print(describe(result))
     print(f"HE-HOT-PATH: {len(results)} findings")

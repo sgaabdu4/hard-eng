@@ -1,0 +1,440 @@
+"""Tests for O(1) shared tool storage, daily uvx cutoff, Dart cache isolation and tidy cache pruning."""
+
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import gitleaks_scan
+import hot_paths
+import mutation
+import poetry_freshness
+import project_setup
+import pytest
+import resolved_settings
+import ship_actions
+import stale_updates
+import tidy_guards
+import tool_setup
+from conftest import OLD, commit, git, init
+from test_tidy import age, age_folders, linked, tidy
+
+
+def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "tools"
+    first, second = tmp_path / "wt-a", tmp_path / "wt-b"
+    for path in (first, second):
+        path.mkdir()
+    legacy = shared / "checkouts"
+    for name, owner in (
+        ("gone", tmp_path / "deleted"),
+        ("migrated", first),
+        ("other", second),
+    ):
+        (legacy / name / "mise").mkdir(parents=True)
+        (legacy / name / "checkout").write_text(str(owner))
+    old_tool = shared / "shared/mise/data/installs/npm-biomejs-biome"
+    (old_tool / "1.0.0").mkdir(parents=True)
+    (old_tool / "2.0.0").mkdir(parents=True)
+    (old_tool / "latest").symlink_to("2.0.0")
+
+    monkeypatch.setattr(tool_setup, "CHECKOUT", first.resolve())
+    monkeypatch.setattr(tool_setup, "HELD", [])
+    monkeypatch.delenv(tool_setup.TOOL_OWNER, raising=False)
+    store_a = tool_setup.checkout_storage(shared)
+    tool_setup.HELD[0].close()
+
+    monkeypatch.setattr(tool_setup, "CHECKOUT", second.resolve())
+    monkeypatch.setattr(tool_setup, "HELD", [])
+    store_b = tool_setup.checkout_storage(shared)
+    tool_setup.HELD[0].close()
+
+    assert store_a == store_b == shared / "shared"
+    assert sorted(path.name for path in legacy.iterdir()) == []
+    assert sorted(path.name for path in old_tool.iterdir()) == ["2.0.0", "latest"]
+
+
+def test_release_cutoff_floors_to_the_utc_day() -> None:
+    morning = datetime(2026, 11, 10, 1, 15, 59, tzinfo=UTC)
+    evening = datetime(2026, 11, 10, 23, 59, 59, tzinfo=UTC)
+    assert tool_setup.release_cutoff(morning) == "2026-11-08T00:00:00Z"
+    assert tool_setup.release_cutoff(evening) == "2026-11-08T00:00:00Z"
+
+
+def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    return str(tmp_path / "runner/hard-eng-tools/uv-cache")
+
+
+def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = _configure_scanner_cache(tmp_path, monkeypatch)
+    assert tool_setup.scanner_uv_env({})["UV_CACHE_DIR"] == expected
+
+    seen: list[str | None] = []
+
+    def fake_run(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append(None if env is None else env.get("UV_CACHE_DIR"))
+        return subprocess.CompletedProcess(command, 0, "ruff 9.9.9\n", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert tool_setup.scanner_version("ruff", False, 30) == "9.9.9"
+    assert seen == [expected]
+
+    gate_seen: list[str | None] = []
+
+    def fake_group(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        gate_seen.append(None if env is None else env.get("UV_CACHE_DIR"))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(gitleaks_scan, "run_in_group", fake_group)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        gitleaks_scan.run_gate_command(
+            "lint", ["uvx", "ruff@9.9.9", "check"], tmp_path, 30, log, log
+        )
+        gitleaks_scan.run_gate_command(
+            "tests", ["uv", "run", "pytest"], tmp_path, 30, log, log
+        )
+    assert gate_seen == [expected, None]
+
+    monkeypatch.setenv("CI", "true")
+    assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env()
+    assert "UV_CACHE_DIR" not in tool_setup.scanner_uv_env({"CI": "true"})
+
+
+def test_snapshot_dart_analyze_uses_temporary_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "README.md").write_text("x\n")
+    revision = commit(root, "start")
+    environment = os.environ.copy()
+    with ship_actions.snapshot(root, revision, environment) as checkout:
+        cache = environment.get(tool_setup.DART_CACHE)
+        assert cache is not None
+        assert environment.get("ANALYZER_STATE_LOCATION_OVERRIDE") == cache
+        assert Path(cache).parent == checkout.parent
+        monkeypatch.setenv(tool_setup.DART_CACHE, cache)
+        assert tool_setup.managed_command(["dart", "analyze", "--fatal-infos"]) == [
+            "dart",
+            "analyze",
+            f"--cache={cache}",
+            "--fatal-infos",
+        ]
+        custom = ["dart", "analyze", "--cache=/custom", "--fatal-infos"]
+        assert tool_setup.managed_command(custom) == custom
+
+
+def test_missing_locked_push_worktree_is_unlocked_and_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "README.md").write_text("x\n")
+    commit(root, "start")
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(scratch))
+    push = scratch / "hard-eng-push-abcd1234/project"
+    git(root, "worktree", "add", "--lock", "--detach", str(push), "HEAD")
+    shutil.rmtree(push.parent)
+    assert "hard-eng-push-abcd1234/project" in git(root, "worktree", "list")
+
+    stale_updates.remove_stale_candidates(root)
+    assert "hard-eng-push-abcd1234/project" not in git(root, "worktree", "list")
+
+
+def test_sweep_temporary_removes_stale_seal_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(tmp_path))
+    old_seal = tmp_path / "hard-eng-seal-abcd1234"
+    fresh_seal = tmp_path / "hard-eng-seal-efgh5678"
+    old_seal.mkdir()
+    fresh_seal.mkdir()
+    os.utime(old_seal, (OLD, OLD))
+    stale_updates.sweep_temporary()
+    assert not old_seal.exists()
+    assert fresh_seal.exists()
+
+
+def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "tools"
+    scanner_uv = shared / "uv-cache"
+    default_uv = tmp_path / "default-uv"
+    dart_pm = tmp_path / "home/.dartServer/.plugin_manager"
+    stale_plugin = dart_pm / "oldhash"
+    fresh_plugin = dart_pm / "newhash"
+    open_plugin = dart_pm / "openhash"
+    link_target = tmp_path / "outside"
+    for path in (
+        scanner_uv,
+        default_uv,
+        stale_plugin,
+        fresh_plugin,
+        open_plugin,
+        link_target,
+    ):
+        path.mkdir(parents=True)
+    (dart_pm / "symlink").symlink_to(link_target)
+    eight_days = time.time() - 8 * 86400
+    for folder in (stale_plugin, open_plugin):
+        marker = folder / "plugin.aot"
+        marker.write_bytes(b"bin")
+        os.utime(marker, (eight_days, eight_days))
+        os.utime(folder, (eight_days, eight_days))
+
+    calls: list[list[str]] = []
+    uv = tmp_path / "bin/uv"
+    uv.parent.mkdir()
+    uv.write_text("#!/bin/sh\nexit 0\n")
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{uv.parent}{os.pathsep}{os.environ['PATH']}")
+
+    def fake_run(
+        cwd: Path, limit: float, *command: str, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        del cwd, limit
+        calls.append(list(command))
+        if command[:3] == ("uv", "cache", "dir"):
+            return subprocess.CompletedProcess(command, 0, f"{default_uv}\n", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(tidy_guards, "tidy_run", fake_run)
+    with (default_uv / ".lock").open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_SH)
+        tidy_guards.prune_shared_caches(
+            shared=shared,
+            home=tmp_path / "home",
+            opened={str(open_plugin / "plugin.aot")},
+        )
+
+    assert not stale_plugin.exists()
+    assert fresh_plugin.exists()
+    assert open_plugin.exists()
+    assert link_target.exists()
+    assert ["uv", "cache", "prune", "--cache-dir", str(scanner_uv)] in calls
+    assert ["uv", "cache", "prune"] not in calls
+
+    calls.clear()
+    tidy_guards.prune_shared_caches(shared=shared, home=tmp_path / "home", opened=set())
+    assert calls == []
+
+
+def test_tidy_trims_idle_flutter_and_next_caches_with_guards(primary: Path) -> None:
+    (primary / ".gitignore").write_text(".dart_tool/\n.next/\n")
+    (primary / "pubspec.yaml").write_text("name: demo\n")
+    (primary / "package.json").write_text('{"name": "demo"}\n')
+    commit(primary, "ignore caches")
+    git(primary, "push", "-q", "origin", "main")
+
+    work = linked(primary, "idle-caches")
+    flutter_build = work / ".dart_tool/flutter_build"
+    flutter_other = work / ".dart_tool/package_config.json"
+    next_cache = work / ".next/cache"
+    next_types = work / ".next/types"
+    for folder in (flutter_build / "abc", next_cache / "webpack", next_types):
+        folder.mkdir(parents=True)
+    (flutter_build / "abc/out").write_text("x\n")
+    flutter_other.write_text("{}\n")
+    (next_cache / "webpack/pack").write_text("x\n")
+    (next_types / "routes.d.ts").write_text("// types\n")
+    age_folders(work / ".dart_tool")
+    age_folders(work / ".next")
+    age(work)
+
+    current = linked(primary, "current")
+    fresh = linked(primary, "fresh-caches")
+    fresh_next = fresh / ".next/cache"
+    fresh_next.mkdir(parents=True)
+    (fresh_next / "pack").write_text("x\n")
+
+    tidy(current)
+    assert not flutter_build.exists()
+    assert flutter_other.exists()
+    assert not next_cache.exists()
+    assert next_types.exists()
+    assert fresh_next.exists()
+
+
+def test_all_managed_uvx_callers_use_the_scanner_uv_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = _configure_scanner_cache(tmp_path, monkeypatch)
+    seen: list[tuple[str, str | None]] = []
+
+    def fake_run(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
+        stdout = (
+            '{"results": [], "errors": []}' if "semgrep" in " ".join(command) else ""
+        )
+        return subprocess.CompletedProcess(command, 0, stdout, "")
+
+    def fake_output(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> str:
+        seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
+        return "/venv/bin/python\n"
+
+    def fake_group(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def fake_dependency(*_args: object) -> tuple[str, list[str], str]:
+        return ("poetry", [], "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "check_output", fake_output)
+    monkeypatch.setattr(mutation, "run_in_group", fake_group)
+    monkeypatch.setattr(project_setup, "dependency_command", fake_dependency)
+    resolved_settings.printed(["uvx", "ruff@1.0.0"], [], tmp_path, 30)
+    resolved_settings.shown(["uvx", "ruff@1.0.0"], [], tmp_path, 30)
+    project_setup.python_interpreter(tmp_path, 30)
+    hot_paths.findings(tmp_path, ["app.py"], 30)
+    poetry_freshness.solver_versions(tmp_path, ["add", "--dry-run", "pkg"])
+    mutation.run(
+        ["uvx", "poetry@1.0.0", "run", "mutmut"], tmp_path, None, tmp_path / "log"
+    )
+    assert seen == [("uvx", expected)] * 6
+
+
+def test_use_installed_tools_holds_launcher_and_install_locks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = tmp_path / "shared"
+    launchers = storage / "mise-launcher"
+    stale = launchers / "2026.11.15"
+    current = launchers / "2026.11.14"
+    for directory in (stale, current):
+        binary = directory / tool_setup.MISE_BINARY
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\nexit 0\n")
+        binary.chmod(0o755)
+    data = storage / "mise/data"
+    tool_bin = data / "installs/npm-biomejs-biome/2.0.1/bin"
+    tool_bin.mkdir(parents=True)
+    (data / "installs/npm-biomejs-biome/latest").symlink_to("2.0.1")
+    biome = tool_bin / "biome"
+    biome.write_text("#!/bin/sh\necho 2.0.1\n")
+    biome.chmod(0o755)
+
+    real_newest = tool_setup.newest_launcher
+    picks = 0
+
+    def racing_newest(folder: Path) -> Path | None:
+        nonlocal picks
+        picked = real_newest(folder)
+        picks += 1
+        if picks == 1 and picked == stale:
+            shutil.rmtree(stale)
+        return picked
+
+    locks_held: list[bool] = []
+
+    def fake_run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        for lock_path in (launchers / "2026.11.14.lock", storage / "install.lock"):
+            with lock_path.open("a") as probe:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    locks_held.append(True)
+                else:
+                    locks_held.append(False)
+                    fcntl.flock(probe, fcntl.LOCK_UN)
+        latest_bin = str(data / "installs/npm-biomejs-biome/latest/bin")
+        return subprocess.CompletedProcess(
+            command, 0, json.dumps({"PATH": latest_bin}), ""
+        )
+
+    monkeypatch.setattr(tool_setup, "newest_launcher", racing_newest)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    ok = tool_setup.use_installed_tools(
+        ["npm:@biomejs/biome@latest"],
+        storage,
+        {"MISE_DATA_DIR": str(data)},
+        30,
+    )
+    assert ok
+    assert picks == 2
+    assert locks_held == [True, True]
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(tool_bin.resolve())
+
+
+def test_broken_tool_reinstall_uninstalls_only_the_broken_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = tmp_path / "shared"
+    data = storage / "mise/data"
+    installs = data / "installs/npm-biomejs-biome"
+    working = installs / "2.0.0/bin"
+    working.mkdir(parents=True)
+    (working / "biome").write_text("#!/bin/sh\necho 2.0.0\n")
+    (working / "biome").chmod(0o755)
+
+    mise = tmp_path / "bin/mise"
+    mise.parent.mkdir(parents=True)
+    mise.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, shutil, sys\n"
+        "from pathlib import Path\n"
+        f"state = Path({str(tmp_path)!r})\n"
+        "args = sys.argv[2:]\n"
+        "with (state / 'commands').open('a') as log:\n"
+        "    log.write(' '.join(args) + '\\n')\n"
+        "tool = Path(os.environ['MISE_DATA_DIR'], 'installs/npm-biomejs-biome')\n"
+        "age = os.environ['MISE_MINIMUM_RELEASE_AGE']\n"
+        "version = '2.0.1' if age == '2d' else '2.0.2'\n"
+        "if args[0] == 'uninstall':\n"
+        "    for spec in args[1:]:\n"
+        "        shutil.rmtree(tool / spec.rsplit('@', 1)[1])\n"
+        "elif args[0] == 'install':\n"
+        "    bin_dir = tool / version / 'bin'\n"
+        "    bin_dir.mkdir(parents=True, exist_ok=True)\n"
+        "    script = '#!/bin/sh\\nexit 1\\n' if version == '2.0.1' else '#!/bin/sh\\necho 2.0.2\\n'\n"
+        "    (bin_dir / 'biome').write_text(script)\n"
+        "    (bin_dir / 'biome').chmod(0o755)\n"
+        "    (tool / 'latest').unlink(missing_ok=True)\n"
+        "    (tool / 'latest').symlink_to(version)\n"
+        "elif args[0] == 'env':\n"
+        "    print(json.dumps({'PATH': str(tool / 'latest/bin')}))\n"
+    )
+    mise.chmod(0o755)
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    tool_setup._install_and_export(
+        ["npm:@biomejs/biome@latest"],
+        storage,
+        {"PATH": os.environ["PATH"], "MISE_DATA_DIR": str(data)},
+        mise,
+        30,
+    )
+    commands = (tmp_path / "commands").read_text().splitlines()
+    assert "uninstall npm:@biomejs/biome@2.0.1" in commands
+    assert not any("--all" in line for line in commands)
+    assert (working / "biome").is_file()
+    assert not (installs / "2.0.1").exists()
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(
+        (installs / "2.0.2/bin").resolve()
+    )

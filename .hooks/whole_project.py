@@ -41,7 +41,9 @@ TEXT_SUFFIXES = {
     *HASH,
     *SLASH,
     ".md",
+    ".sql",
     ".json",
+    ".jsonc",
     ".toml",
     ".yaml",
     ".yml",
@@ -55,6 +57,8 @@ LINKED_NAMES = {
     *RUFF_FILES,
     "Cargo.toml",
     *CLIPPY_FILES,
+    "deno.json",
+    "deno.jsonc",
 }
 MARKER = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 ALLOWLIST_LINE = re.compile(r"\s*(\[\[?[\w.-]*allowlists?\]\]?|[\w.-]*allowlists?\s*=)")
@@ -93,7 +97,13 @@ NEEDS_NO_LINK = {
     "LICENSE",
     "NOTICE",
 }
-NEEDS_NO_LINK_FOLDERS = ("docs/adr/", "docs/requirements.md", ".github/", *UNOWNED)
+NEEDS_NO_LINK_FOLDERS = (
+    "docs/adr/",
+    "docs/requirements.md",
+    ".github/",
+    ".gitlab/",
+    *UNOWNED,
+)
 
 
 def listed_names(root: Path) -> list[str]:
@@ -232,6 +242,27 @@ def _line(lines: list[str], key: str) -> int:
     return next((n for n, line in enumerate(lines, 1) if pattern.match(line)), 1)
 
 
+def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]:
+    found = rust_file_hits(name, text)
+    if base in {".shellcheckrc", "shellcheckrc"}:
+        found += rc_hits(name, text)
+    if base == ".gitleaks.toml":
+        found += gitleaks_switch_offs(name, text)
+    if assigns_variables(name):
+        found += config_variable_hits(name, text)
+    if base == "Cargo.toml":
+        found += cargo_switch_offs(name, text)
+    if base in SETTINGS_FILES:
+        found += settings_switch_offs(root, name, text)
+    if base in RUFF_FILES:
+        found += ruff_switch_offs(root, name, text)
+    if base in {"deno.json", "deno.jsonc"}:
+        from deno_setup import deno_settings_switch_offs
+
+        found += deno_settings_switch_offs(root, name, text)
+    return found
+
+
 def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
@@ -241,29 +272,17 @@ def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
         lines = list(enumerate(text.splitlines(), 1))
         base = PurePosixPath(name).name
         entries = entry_file(root, name, LINE_IGNORES)
-        if hard_eng_workflow(name):
+        if hard_eng_workflow(name, root):
             found += workflow_hits(name, text)
         if (
             entries
-            or hard_eng_workflow(name)
+            or hard_eng_workflow(name, root)
             or SECURITY_OFF.search(text)
             or any(w in text for w in RETRY_WORDS)
         ):
             found += security_hits(root, name, lines, "holds", entries)
         found += pattern_switch_offs(root, name, lines, "holds")
-        if base in {".shellcheckrc", "shellcheckrc"}:
-            found += rc_hits(name, text)
-        if base == ".gitleaks.toml":
-            found += gitleaks_switch_offs(name, texts[name])
-        if assigns_variables(name):
-            found += config_variable_hits(name, text)
-        if base == "Cargo.toml":
-            found += cargo_switch_offs(name, text)
-        if base in SETTINGS_FILES:
-            found += settings_switch_offs(root, name, text)
-        found += rust_file_hits(name, text)
-        if base in RUFF_FILES:
-            found += ruff_switch_offs(root, name, text)
+        found += config_switch_offs(root, name, base, text)
     return found
 
 
@@ -410,7 +429,29 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
+def rls_auth_hits(root: Path, texts: dict[str, str]) -> list[str]:
+    sql_files = [
+        name
+        for name in texts
+        if name.endswith(".sql")
+        and not name.startswith(UNOWNED)
+        and not is_test_path(PurePosixPath(name))
+    ]
+    if not sql_files:
+        return []
+    from supabase_rls import rls_hits_for_files
+
+    skipped = generated_sources(root, sql_files)
+    ordered = [(name, texts[name]) for name in sorted(sql_files) if name not in skipped]
+    return [
+        f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
+        for name, line, call in rls_hits_for_files(ordered)
+    ]
+
+
 def validate_whole_project(root: Path) -> None:
+    from supabase_setup import RLS_AUTH_HEADER
+
     names = listed_names(root)
     texts = text_files(root, names)
     sources = source_names(root, texts)
@@ -434,6 +475,7 @@ def validate_whole_project(root: Path) -> None:
             ],
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
+        (RLS_AUTH_HEADER, rls_auth_hits(root, texts)),
     ]
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])

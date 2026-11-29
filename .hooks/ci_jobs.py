@@ -618,6 +618,12 @@ def runs_whole_check(workflow: object, sharded: bool = False) -> bool:
 
 def ci_check_gap(root: Path, sharded: bool = False) -> str | None:
     """Why no workflow runs the check on every pull request, or None when one does."""
+    from forge import detect_forge
+
+    if detect_forge(root) == "gitlab":
+        from gitlab_ci import gitlab_ci_check_gap
+
+        return gitlab_ci_check_gap(root, sharded)
     import yaml
 
     from ci_setup import project_workflows

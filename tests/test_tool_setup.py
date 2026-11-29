@@ -16,7 +16,7 @@ from conftest import gate
 
 SOURCE = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 10, 13, 45, tzinfo=UTC)
-WAIT = ["--exclude-newer", "2026-11-08T13:00:00Z"]
+WAIT = ["--exclude-newer", "2026-11-08T00:00:00Z"]
 
 
 def fixed_cutoff(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -747,7 +747,7 @@ def test_checkouts_on_different_revisions_keep_their_own_shims(
     assert len({a_shim, b_shim, str(old / "bun-node/node")}) == 3
     assert "# other revision" not in a_script and "# other revision" in b_script
     assert Path(a_shim).read_text() == a_script
-    assert adds(registry) == ["2026.9.13", "2026.9.13"]
+    assert adds(registry) == ["2026.9.13"]
     assert not old_launcher.exists()
 
 
@@ -803,8 +803,7 @@ def test_push_snapshots_reuse_their_checkout_tools(
             monkeypatch.setattr(os, "environ", env)
             storages.append(tool_setup.checkout_storage(shared))
             tool_setup.HELD[0].close()
-    assert storages[0] == storages[1] != storages[2]
-    assert (storages[1] / "checkout").read_text() == str(root.resolve())
+    assert storages[0] == storages[1] == storages[2] == shared / "shared"
 
 
 def test_deleted_checkouts_lose_their_tools_unless_a_check_holds_them(

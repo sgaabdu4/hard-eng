@@ -327,6 +327,12 @@ def fetch_pull(root: Path, repository: str, number: int) -> JsonObject:
 
 def pr_text_command(root: Path, pr: str) -> int:
     """Run the CI text check on a pull request, given by URL or number; 1 with the reason on a fault."""
+    from forge import detect_forge, is_gitlab_mr_url
+
+    if is_gitlab_mr_url(pr) or (pr.isdecimal() and detect_forge(root) == "gitlab"):
+        from gitlab_ship import gitlab_pr_text_command
+
+        return gitlab_pr_text_command(root, pr)
     from shipping import _pr_url, git, origin_repository
 
     repository = origin_repository(git(root, "remote", "get-url", "origin").strip())

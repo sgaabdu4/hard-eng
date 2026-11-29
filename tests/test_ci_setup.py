@@ -1,6 +1,5 @@
 """Generated job deadlines honor the consumer's existing shipping budget."""
 
-import hashlib
 import json
 import os
 import shlex
@@ -45,8 +44,7 @@ def test_native_tool_bootstrap_preserves_ci_sdk_executables(
     ):
         monkeypatch.delenv(name, raising=False)
     shared = tmp_path / "hard-eng-tools"
-    checkout = hashlib.sha256(str(tool_setup.CHECKOUT).encode()).hexdigest()[:16]
-    storage = shared / "checkouts" / checkout
+    storage = shared / "shared"
     if location != "local":
         monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
         shared = storage = tmp_path / "runner/hard-eng-tools"

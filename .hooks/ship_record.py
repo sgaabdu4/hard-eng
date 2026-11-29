@@ -131,7 +131,13 @@ def merge_method(root: Path, repository: str, pull: Pull, base: str) -> str:
     return "rebase"
 
 
-def record_ship(root: Path, number: int, head: str, method: str) -> None:
+def record_ship(
+    root: Path,
+    number: int,
+    head: str,
+    method: str,
+    delivery_target: str | None = None,
+) -> None:
     """Write the record `ship ready` leaves for the merge hook: head, time, result and method."""
     path = subprocess.run(
         ["git", "rev-parse", "--git-path", "hard-eng/ship"],
@@ -142,16 +148,15 @@ def record_ship(root: Path, number: int, head: str, method: str) -> None:
     ).stdout.strip()
     folder = root / path
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{number}.json").write_text(
-        json.dumps(
-            {
-                "head": head,
-                "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "result": "passed",
-                "method": method,
-            }
-        )
-    )
+    payload: dict[str, object] = {
+        "head": head,
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "result": "passed",
+        "method": method,
+    }
+    if delivery_target is not None:
+        payload["delivery_target"] = delivery_target
+    (folder / f"{number}.json").write_text(json.dumps(payload))
 
 
 def forget_ship(root: Path, number: int) -> None:

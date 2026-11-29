@@ -44,7 +44,7 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tool_setup import TOOL_OWNER, temporary_root
+from tool_setup import DART_CACHE, TOOL_OWNER, temporary_root
 from update import require_current
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -408,6 +408,9 @@ def snapshot(
             environment[TOOL_OWNER] = os.pathsep.join(
                 [str(checkout.resolve()), str(root.resolve())]
             )
+            dart_cache = str(Path(temporary) / "dart-cache")
+            environment[DART_CACHE] = dart_cache
+            environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
             if prepare:
                 prepare_checkout(root, checkout, environment)
             yield checkout
@@ -519,12 +522,22 @@ def push_check(runner: str, base: str | None, quick: bool) -> list[str]:
 
 
 def warn_ssh(root: Path) -> None:
+    from forge import GITLAB_SSH_PREFIX
+
     with suppress(ShippingError):
-        if GITHUB_SSH_PREFIX.match(git(root, "remote", "get-url", "--push", "origin")):
+        remote = git(root, "remote", "get-url", "--push", "origin")
+        if GITHUB_SSH_PREFIX.match(remote):
             print(
                 "Hard Eng: origin pushes to GitHub over SSH, which can drop the idle "
                 "connection while these checks run (push exit 141 after they pass). "
                 "Switch to HTTPS: git remote set-url origin https://github.com/<owner>/<repo>.git",
+                flush=True,
+            )
+        elif GITLAB_SSH_PREFIX.match(remote):
+            print(
+                "Hard Eng: origin pushes to GitLab over SSH, which can drop the idle "
+                "connection while these checks run (push exit 141 after they pass). "
+                "Switch to HTTPS: git remote set-url origin https://<host>/<group>/<repo>.git",
                 flush=True,
             )
 
@@ -858,6 +871,12 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
 
 def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> Shipment:
     """Merge the verified head, then prove the merged revision."""
+    from forge import is_gitlab_mr_url
+
+    if is_gitlab_mr_url(shipment.pr_url):
+        from gitlab_ship import merge_gitlab
+
+        return merge_gitlab(target, plan, shipment, method)
     if shipment.delivery_target == "PR":
         raise ValueError("The plan authorizes PR delivery, not merging")
     try:
@@ -925,7 +944,13 @@ def pass_review(shipment: Shipment) -> None:
     forget_ship(shipment.root, number)
     if note := shipping_note(shipment.root, shipment.head_sha):
         print(note)
-    record_ship(shipment.root, number, shipment.head_sha, shipment.method)
+    record_ship(
+        shipment.root,
+        number,
+        shipment.head_sha,
+        shipment.method,
+        shipment.delivery_target,
+    )
 
 
 def run(

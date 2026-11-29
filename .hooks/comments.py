@@ -75,7 +75,7 @@ HASH = {".py", ".pyi", ".sh", ".bash", ".zsh"}
 DIRECTIVE = re.compile(
     r"^(#!|#\s*-\*-|//\s*ignore(_for_file)?:|///\s*<reference|//go:|//\s*\+build"
     r"|//\s*#(region|endregion))|(eslint|prettier|biome|jscpd|istanbul|c8|coverage)[-:]"
-    r"|@ts-|noqa|type:\s*ignore|pyright:|pylint:|mypy:|pragma|fmt:\s*(off|on|skip)"
+    r"|@ts-|deno-(?:lint|fmt)-ignore|noqa|type:\s*ignore|pyright:|pylint:|mypy:|pragma|fmt:\s*(off|on|skip)"
     r"|isort:|shellcheck|nolint|NOSONAR|nosemgrep|nosec"
 )
 # Delimiters, blank comment lines, JSDoc type tags and rustdoc section headings carry no narration.
@@ -256,10 +256,10 @@ PYTHON_OFF = re.compile(
     r"|^\s*from\s+pytest\s+import\s[^#]*?\b(skip|xfail|importorskip)\b"
 )
 SCRIPT_OFF = re.compile(
-    r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore"
+    r"eslint-disable|@ts-(ignore|expect-error|nocheck)|biome-ignore|deno-(?:lint|fmt|coverage)-ignore(?:-(?:file|start|stop))?"
     r"|(?:^\s*(?:\*(?=\s))?\s*|(?://|/\*+(?:\s+\*(?=\s))?)\s*)fallow-override-threshold-next-line\b[\s,]+max(?:Cyclomatic|Cognitive|Crap|UnitSize)\s*="
-    r"|\b(it|test|describe|suite)(?:\.(?:concurrent|sequential|shuffle))*\.(skip|only|fixme|todo|fail|failing|fails|if|runIf)(If)?(?:[.(]|\b)"
-    r"|\b(xit|xtest|xdescribe|fit|fdescribe)\("
+    r"|\b(it|test|describe|suite)(?:\.(?:concurrent|sequential|shuffle))*\.(skip|ignore|only|fixme|todo|fail|failing|fails|if|runIf)(If)?(?:[.(]|\b)"
+    r"|\bDeno\.test\.(?:ignore|only)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\("
 )
 DART_OFF = re.compile(r"//\s*ignore(_for_file)?:|@Skip\(")
 SWIFT_OFF = re.compile(
@@ -361,42 +361,40 @@ def off_hit(pattern: re.Pattern[str], text: str, in_test: bool) -> re.Match[str]
     return None
 
 
-def marks_in_file(root: Path, name: str, added: list[tuple[int, str]]) -> list[str]:
-    """Switch-offs that only the whole file shows: Swift traits and Python test classes."""
-    if name.endswith(".py"):
-        marked = any("__test__" in text for _, text in added)
+def marks_in_file(
+    root: Path, name: str, added: list[tuple[int, str]], verb: str = "adds"
+) -> list[str]:
+    """Switch-offs that only the whole file shows: Swift traits, Python classes, and Deno test skips."""
+    if name.endswith(".py") and (root / name).is_file():
         return (
             disabled_classes(root, name, added)
-            if marked and (root / name).is_file()
+            if any("__test__" in t for _, t in added)
             else []
         )
-    if not name.endswith(".swift") or not (root / name).is_file():
-        return []
-    traits = disabled_traits((root / name).read_text(errors="replace"))
-    return [
-        f"{name}:{number} adds '.disabled('" for number, _ in added if number in traits
-    ]
+    if name.endswith(".swift") and (root / name).is_file():
+        traits = disabled_traits((root / name).read_text(errors="replace"))
+        return [f"{name}:{n} {verb} '.disabled('" for n, _ in added if n in traits]
+    if Path(name).suffix in JAVASCRIPT:
+        from deno_setup import deno_test_switch_offs
+
+        return deno_test_switch_offs(root, name, added, verb)
+    return []
 
 
 def switch_off_pattern(name: str) -> re.Pattern[str] | None:
     suffix = Path(name).suffix
-    if suffix == ".py":
-        return PYTHON_OFF
-    if suffix == ".dart":
-        return DART_OFF
     if suffix in {".swift", ".xcscheme", ".xctestplan"}:
         return SWIFT_OFF
-    if suffix == ".rs":
-        return RUST_OFF
-    return SCRIPT_OFF if suffix in JAVASCRIPT else None
+    return {".py": PYTHON_OFF, ".dart": DART_OFF, ".rs": RUST_OFF}.get(
+        suffix, SCRIPT_OFF if suffix in JAVASCRIPT else None
+    )
 
 
 def pattern_switch_offs(
     root: Path, name: str, lines: list[tuple[int, str]], verb: str
 ) -> list[str]:
     """Suppressions, skips and focus marks in the lines of one source file."""
-    pattern = switch_off_pattern(name)
-    if pattern is None:
+    if (pattern := switch_off_pattern(name)) is None:
         return []
     in_test = is_test_path(PurePosixPath(name))
     tested = in_test and TEST_OFF.get(Path(name).suffix)
@@ -420,7 +418,9 @@ def pattern_switch_offs(
     for number, text in lines:
         if hit := (raw.search(text) if raw else None) or masked(number, text):
             found.append(f"{name}:{number} {verb} {hit[0].strip()!r}")
-    return found + wrapped + marks_in_file(root, name, lines)
+    from deno_test_guards import dedup_switch_offs as dedup
+
+    return found + wrapped + dedup(found, marks_in_file(root, name, lines, verb))
 
 
 def rust_cfg_attr_hits(
@@ -463,8 +463,7 @@ def diff_base(root: Path, base: str) -> tuple[str, bool]:
         capture_output=True,
         check=False,
     )
-    unborn = base == "HEAD" and head.returncode == 1
-    if unborn or ALL_ZERO_OBJECT_ID.fullmatch(base):
+    if (base == "HEAD" and head.returncode == 1) or ALL_ZERO_OBJECT_ID.fullmatch(base):
         return initial_point(root)
     return base, False
 
@@ -590,7 +589,7 @@ def assertion_lines(name: str, lines: list[tuple[int, str]]) -> list[tuple[int, 
 WORD = re.compile(r"[A-Za-z_]\w*")
 LITERAL = re.compile(r"\"(\\.|[^\"\\\n])*\"|'(\\.|[^'\\\n])*'|`(\\.|[^`\\\n])*`")
 TEST_START = re.compile(
-    r"^\s*((async\s+)?def\s|class\s|(it|test|testWidgets|describe|group)(\.\w+)?\()"
+    r"^\s*((async\s+)?def\s|class\s|(Deno\.test|it|test|testWidgets|describe|group)(\.\w+)?\()"
 )
 PYTHON_FUNCTION = re.compile(r"^\s*(?:async\s+)?def\s")
 PYTHON_BLOCK = re.compile(r"^\s*(?:(?:async\s+)?def|class)\s")
@@ -804,7 +803,7 @@ def security_switch_offs(
         )
     ]
     for name in names:
-        if hard_eng_workflow(name) and (root / name).is_file():
+        if hard_eng_workflow(name, root) and (root / name).is_file():
             found += workflow_hits(name, (root / name).read_text())
     return found
 

@@ -115,6 +115,14 @@ ROUTES = [
         "appwrite-backend",
     ),
     (
+        "Optimize Supabase Postgres RLS policies and indexes with pgTAP tests",
+        "supabase-backend",
+    ),
+    (
+        "Write a Deno Edge Function webhook and wire Supabase MCP with SOPS deploy",
+        "supabase-backend",
+    ),
+    (
         "Add a Riverpod provider to the Flutter app architecture",
         "building-flutter-apps",
     ),
@@ -137,6 +145,14 @@ ROUTES = [
     (
         "Check the Trello board and report which card comments still need a person",
         "trello-coordinator",
+    ),
+    (
+        "Configure .gitlab-ci.yml pipeline jobs and glab authentication for our self-hosted subgroup",
+        "gitlab",
+    ),
+    (
+        "Fix GitLab merge request shipping checks and gitlab CI job budgets",
+        "gitlab",
     ),
 ]
 

@@ -82,7 +82,7 @@ def mockup_problem(entry: str, mockup: str, root: Path) -> str | None:
         return f"Controls: the mockup in `{entry}` must be an image file in the repository, and `{mockup}` is not"
     import hashlib
 
-    if os.environ.get("GITHUB_ACTIONS"):
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
         return None
     if hashlib.sha256(image.read_bytes()).hexdigest() not in looked_hashes(root):
         return f"Controls: the mockup `{mockup}` has no `look` record; run `python3 .hooks/hard-eng.py look {mockup}`"

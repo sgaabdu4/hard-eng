@@ -1,0 +1,644 @@
+"""Tests for GitLab MR shipping, pr-text, update-pr, ci-usage, stale_updates, and UI uploads."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import ci_usage
+import forge
+import gitlab_ship
+import gitlab_tools
+import pr_text
+import pytest
+import ship_actions
+import ship_evidence
+import shipping
+import update_pr
+
+VALID_BODY = """## Summary
+- Add GitLab shipping support.
+
+## Before and after
+
+**Before**
+```mermaid
+flowchart TD
+  A["Old flow"] --> B["Stop"]
+```
+
+**After**
+```mermaid
+flowchart TD
+  A["New flow"] --> B["Ship"]
+```
+
+Not checked: None — unit test fixture.
+Undo: Revert the commit on main.
+"""
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+
+def _make_gitlab_repo(tmp_path: Path, remote_url: str) -> tuple[Path, str, str]:
+    bare = tmp_path / "origin.git"
+    subprocess.run(
+        ["git", "init", "--bare", "-b", "main", str(bare)],
+        check=True,
+        capture_output=True,
+    )
+    repo = tmp_path / "work"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "user.email", "test@example.com")
+    gates: dict[str, object] = {
+        "shared": list[object](),
+        "packages": list[object](),
+        "shipping": {
+            "base": "main",
+            "checks": ["hard-eng"],
+            "ui_paths": list[str](),
+            "ci_seconds": 180,
+            "pre_push_seconds": 180,
+            "delivery": list[object](),
+        },
+    }
+    (repo / "hard-eng.gates.json").write_text(json.dumps(gates, indent=2) + "\n")
+    (repo / "app.py").write_text("VALUE = 1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "push", "-u", "origin", "main")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+
+    _git(repo, "checkout", "-b", "feat/gitlab")
+    (repo / "app.py").write_text("VALUE = 2\n")
+    _git(repo, "add", "app.py")
+    _git(repo, "commit", "-m", "feat")
+    head_sha = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "remote", "set-url", "origin", remote_url)
+    return repo, base_sha, head_sha
+
+
+def _fake_mr(
+    base_sha: str,
+    head_sha: str,
+    *,
+    state: str = "opened",
+    detailed_merge_status: str = "mergeable",
+    has_conflicts: bool = False,
+    body: str = VALID_BODY,
+    merge_commit_sha: str | None = None,
+    source_pid: int = 10,
+    target_pid: int = 10,
+) -> dict[str, object]:
+    return {
+        "iid": 19,
+        "state": state,
+        "draft": False,
+        "source_branch": "feat/gitlab",
+        "target_branch": "main",
+        "sha": head_sha,
+        "source_project_id": source_pid,
+        "target_project_id": target_pid,
+        "description": body,
+        "detailed_merge_status": detailed_merge_status,
+        "has_conflicts": has_conflicts,
+        "merged_at": "2026-11-28T12:00:00Z" if state == "merged" else None,
+        "merge_commit_sha": merge_commit_sha,
+        "squash_commit_sha": None,
+        "diff_refs": {"base_sha": base_sha},
+        "web_url": "https://git.corp.example/org/sub/repo/-/merge_requests/19",
+        "title": "Add GitLab support",
+    }
+
+
+def _api_router(
+    responses: dict[str, object],
+    calls: list[tuple[str, ...]],
+    *,
+    on_merge: Callable[[], None] | None = None,
+    dynamic_mr: Callable[[], dict[str, object]] | None = None,
+    mr_key: str = "",
+) -> Callable[..., str]:
+    def fake_glab(
+        _root: Path, *args: str, hostname: str | None = None, timeout: float = 30.0
+    ) -> str:
+        del timeout
+        calls.append((hostname or "", *args))
+        if args[:2] == ("mr", "merge"):
+            if on_merge is not None:
+                on_merge()
+            return "Merged"
+        endpoint = args[-1]
+        if dynamic_mr is not None and endpoint == mr_key:
+            return json.dumps(dynamic_mr())
+        for key, value in responses.items():
+            if endpoint == key or endpoint.startswith(key + "?"):
+                return value if isinstance(value, str) else json.dumps(value)
+        raise AssertionError(f"Unexpected glab call: {args!r}")
+
+    return fake_glab
+
+
+def _base_gitlab_responses(
+    enc: str, namespace: str, base_sha: str, head_sha: str, pid: int = 100
+) -> dict[str, object]:
+    return {
+        f"projects/{enc}": {
+            "id": 10,
+            "path_with_namespace": namespace,
+            "default_branch": "main",
+            "merge_method": "ff",
+            "squash_option": "default_off",
+            "only_allow_merge_if_pipeline_succeeds": True,
+        },
+        f"projects/{enc}/merge_requests/19": _fake_mr(base_sha, head_sha),
+        f"projects/{enc}/merge_requests/19/commits": [{"id": head_sha}],
+        f"projects/{enc}/merge_requests/19/discussions": [
+            {"notes": [{"resolvable": True, "resolved": True}]}
+        ],
+        f"projects/{enc}/repository/compare": {"commits": [], "compare_timeout": False},
+        f"projects/{enc}/protected_branches/main": {
+            "name": "main",
+            "allow_force_push": False,
+        },
+        f"projects/{enc}/merge_requests/19/pipelines": [
+            {
+                "id": pid,
+                "sha": head_sha,
+                "status": "success",
+                "source": "merge_request_event",
+            }
+        ],
+        f"projects/{enc}/pipelines/{pid}/jobs": [
+            {
+                "id": 9001,
+                "name": "hard-eng",
+                "status": "success",
+                "allow_failure": False,
+                "duration": 42.0,
+                "commit": {"id": head_sha},
+            }
+        ],
+    }
+
+
+def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://git.corp.example/org/sub/repo/-/merge_requests/19"
+    repo, base_sha, head_sha = _make_gitlab_repo(
+        tmp_path, "https://git.corp.example/org/sub/repo.git"
+    )
+    enc = "org%2Fsub%2Frepo"
+    calls: list[tuple[str, ...]] = []
+    state = {"merged": False}
+    responses = {
+        **_base_gitlab_responses(enc, "org/sub/repo", base_sha, head_sha, pid=501),
+        f"projects/{enc}/pipelines": [
+            {
+                "id": 502,
+                "sha": head_sha,
+                "status": "success",
+                "source": "push",
+                "ref": "main",
+            }
+        ],
+        f"projects/{enc}/pipelines/502/jobs": [
+            {
+                "id": 9002,
+                "name": "hard-eng",
+                "status": "success",
+                "allow_failure": False,
+                "duration": 39.0,
+                "commit": {"id": head_sha},
+            }
+        ],
+        f"projects/{enc}/merge_requests/19/diffs": [
+            {"new_path": "app.py", "old_path": "app.py", "diff": "+VALUE = 2\n"}
+        ],
+    }
+    router = _api_router(
+        responses,
+        calls,
+        on_merge=lambda: state.update(merged=True),
+        dynamic_mr=lambda: _fake_mr(
+            base_sha,
+            head_sha,
+            state="merged" if state["merged"] else "opened",
+            merge_commit_sha=None,
+        ),
+        mr_key=f"projects/{enc}/merge_requests/19",
+    )
+
+    def fake_delivered(
+        _root: Path, pull: shipping._PullRequest, _base: str, _url: str
+    ) -> str:
+        return pull.merge_commit_sha or ""
+
+    monkeypatch.setattr(forge, "glab", router)
+    monkeypatch.setattr(gitlab_ship, "glab", router)
+    monkeypatch.setattr(gitlab_ship, "_delivered", fake_delivered)
+
+    shipment = shipping.verify(repo, None, url, "ready")
+    assert shipment.method == "rebase"
+    assert shipment.head_sha == head_sha
+    assert shipment.repository == "org/sub/repo"
+    assert shipment.rule_note is None
+
+    delivered = ship_actions.merge(repo, None, shipment, shipment.method)
+    assert delivered.merged_sha == head_sha
+    merge_calls = [c for c in calls if c[1:3] == ("mr", "merge")]
+    assert len(merge_calls) == 1
+    assert "--auto-merge=false" in merge_calls[0]
+    assert "--yes" in merge_calls[0]
+    assert "--sha" in merge_calls[0]
+    assert "--skip-ci" not in merge_calls[0]
+    assert merge_calls[0][0] == "git.corp.example"
+
+
+def test_gitlab_ship_rejects_unresolved_discussions_behind_base_budget_and_allow_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://gitlab.com/acme/app/-/merge_requests/19"
+    repo, base_sha, head_sha = _make_gitlab_repo(
+        tmp_path, "https://gitlab.com/acme/app.git"
+    )
+    enc = "acme%2Fapp"
+    base_responses = _base_gitlab_responses(enc, "acme/app", base_sha, head_sha)
+
+    def run_with(overrides: dict[str, object]) -> None:
+        merged = {**base_responses, **overrides}
+        router = _api_router(merged, [])
+        monkeypatch.setattr(forge, "glab", router)
+        shipping.verify(repo, None, url, "ready")
+
+    with pytest.raises(shipping.ShippingError, match="unresolved"):
+        run_with(
+            {
+                f"projects/{enc}/merge_requests/19/discussions": [
+                    {"notes": [{"resolvable": True, "resolved": False}]}
+                ]
+            }
+        )
+    with pytest.raises(shipping.ShippingError, match="behind main"):
+        run_with(
+            {f"projects/{enc}/repository/compare": {"commits": [{"id": "a" * 40}]}}
+        )
+    with pytest.raises(shipping.ShippingError, match="allow_failure"):
+        run_with(
+            {
+                f"projects/{enc}/pipelines/100/jobs": [
+                    {
+                        "id": 1,
+                        "name": "hard-eng",
+                        "status": "success",
+                        "allow_failure": True,
+                        "duration": 20.0,
+                        "commit": {"id": head_sha},
+                    }
+                ]
+            }
+        )
+    with pytest.raises(shipping.ShippingError, match="outside the CI budget"):
+        run_with(
+            {
+                f"projects/{enc}/pipelines/100/jobs": [
+                    {
+                        "id": 1,
+                        "name": "hard-eng",
+                        "status": "success",
+                        "allow_failure": False,
+                        "duration": 999.0,
+                        "commit": {"id": head_sha},
+                    }
+                ]
+            }
+        )
+    with pytest.raises(shipping.ShippingError, match="pipelines to succeed"):
+        run_with(
+            {
+                f"projects/{enc}": {
+                    "id": 10,
+                    "default_branch": "main",
+                    "merge_method": "ff",
+                    "only_allow_merge_if_pipeline_succeeds": False,
+                }
+            }
+        )
+    with pytest.raises(shipping.ShippingError, match="source project does not match"):
+        run_with(
+            {
+                f"projects/{enc}/merge_requests/19": _fake_mr(
+                    base_sha, head_sha, source_pid=99, target_pid=10
+                )
+            }
+        )
+
+
+def test_gitlab_pr_text_update_pr_ci_usage_and_ui_attachments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, base_sha, head_sha = _make_gitlab_repo(
+        tmp_path, "https://gitlab.com/acme/sub/app.git"
+    )
+    enc = "acme%2Fsub%2Fapp"
+    mr_url = "https://gitlab.com/acme/sub/app/-/merge_requests/19"
+    responses: dict[str, object] = {
+        f"projects/{enc}": {"id": 10, "default_branch": "main"},
+        f"projects/{enc}/merge_requests/19": _fake_mr(base_sha, head_sha),
+        f"projects/{enc}/merge_requests/19/commits": [{"id": head_sha}],
+        f"projects/{enc}/pipelines": [
+            {"id": 11, "source": "push"},
+            {"id": 12, "source": "merge_request_event"},
+        ],
+        f"projects/{enc}/pipelines/11/jobs": [
+            {"id": 1, "name": "hard-eng", "status": "success", "duration": 60.0}
+        ],
+        f"projects/{enc}/pipelines/12/jobs": [
+            {"id": 2, "name": "hard-eng", "status": "success", "duration": 90.0}
+        ],
+        f"projects/{enc}/merge_requests": [
+            {
+                "iid": 20,
+                "sha": head_sha,
+                "source_project_id": 10,
+                "target_project_id": 10,
+                "web_url": "https://gitlab.com/acme/sub/app/-/merge_requests/20",
+                "title": "Update Hard Eng",
+            }
+        ],
+        f"projects/{enc}/merge_requests/20/pipelines": [{"id": 12, "sha": head_sha}],
+    }
+    calls: list[tuple[str, ...]] = []
+    router = _api_router(responses, calls)
+    monkeypatch.setattr(forge, "glab", router)
+    monkeypatch.setattr(gitlab_tools, "glab", router)
+
+    assert pr_text.pr_text_command(repo, mr_url) == 0
+    assert "PASS pr-text: acme/sub/app!19" in capsys.readouterr().out
+
+    # GitLab CI event check reads CI_MERGE_REQUEST_DESCRIPTION offline.
+    monkeypatch.setenv("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", "feat/gitlab")
+    monkeypatch.setenv("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "main")
+    monkeypatch.setenv("CI_MERGE_REQUEST_DESCRIPTION", VALID_BODY)
+    assert gitlab_ship.gitlab_event_problem(repo) == 0
+    monkeypatch.setenv("CI_MERGE_REQUEST_DESCRIPTION", "too short without mermaid")
+    assert gitlab_ship.gitlab_event_problem(repo) == 1
+
+    # ci-usage reports GitLab pipelines and duplicate push/MR jobs.
+    assert ci_usage.ci_usage(repo, None, 14, None) == 0
+    usage_out = capsys.readouterr().out
+    assert "Runs on push and merge_request_event: hard-eng" in usage_out
+
+    # update-pr GitLab check state and --no-merge settle message.
+    open_mr = gitlab_tools.gitlab_open_mr(repo, "hard-eng/update")
+    assert open_mr is not None
+    assert gitlab_tools.gitlab_mr_check_state(repo, open_mr, ["hard-eng"]) == "passing"
+    # Failed non-required allow_failure job does not mark update MR failing.
+    responses[f"projects/{enc}/pipelines/12/jobs"] = [
+        {"id": 2, "name": "hard-eng", "status": "success", "duration": 90.0},
+        {"id": 3, "name": "opt-lint", "status": "failed", "allow_failure": True},
+    ]
+    assert gitlab_tools.gitlab_mr_check_state(repo, open_mr, ["hard-eng"]) == "passing"
+    assert (
+        gitlab_tools.gitlab_settle_mr(
+            repo,
+            "https://gitlab.com/acme/sub/app/-/merge_requests/20",
+            head_sha,
+            "passing",
+            False,
+            "fix it",
+            update_pr.UPDATE_COMMAND,
+        )
+        == 0
+    )
+    settle_out = capsys.readouterr().out
+    assert "--auto-merge=false" in settle_out
+    assert f"--sha {head_sha}" in settle_out
+
+    # GitLab upload attachment URLs pass for matching host and fail for mismatched host.
+    h1, h2 = "a" * 32, "b" * 32
+    ui_body = (
+        f"Before: ![Before](https://gitlab.com/acme/sub/app/uploads/{h1}/before.png)\n"
+        f"After: ![After](https://gitlab.com/acme/sub/app/uploads/{h2}/after.png)\n"
+    )
+    urls = ship_evidence.attachment_urls(
+        ui_body, ["web/page.tsx"], ["web/**"], gitlab_host="gitlab.com"
+    )
+    assert len(urls) == 2
+    with pytest.raises(ValueError, match="Before and After"):
+        ship_evidence.attachment_urls(
+            ui_body, ["web/page.tsx"], ["web/**"], gitlab_host="git.other.example"
+        )
+    # Custom HTTPS port upload check uses the REST uploads API endpoint and sniffs octet-stream media.
+    port_url = f"https://gitlab.corp:8443/acme/sub/app/uploads/{h1}/before.png"
+    id_url = f"https://gitlab.com/-/project/42/uploads/{h1}/shot.png"
+    bad_url = f"https://gitlab.com/-/project/42/uploads/{h2}/fake.png"
+    byte_responses: dict[tuple[str | None, str], bytes] = {
+        (
+            "gitlab.corp:8443",
+            f"projects/acme%2Fsub%2Fapp/uploads/{h1}/before.png",
+        ): b"HTTP/2.0 200 OK\r\nContent-Type: image/png\r\nContent-Length: 42\r\n\r\n",
+        (
+            "gitlab.com",
+            f"projects/42/uploads/{h1}/shot.png",
+        ): b"HTTP/2.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 40\r\n\r\n\x89PNG\r\n\x1a\n"
+        + b"\x00" * 32,
+        (
+            "gitlab.com",
+            f"projects/42/uploads/{h2}/fake.png",
+        ): b"HTTP/2.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 22\r\n\r\n<html>not a png</html>",
+    }
+
+    def fake_glab_bytes(
+        _root: Path,
+        endpoint: str,
+        *,
+        hostname: str | None = None,
+        extra: tuple[str, ...] = (),
+        timeout: float = 120.0,
+    ) -> bytes:
+        del timeout
+        raw = byte_responses[(hostname, endpoint)]
+        return raw if "--include" in extra else raw.partition(b"\r\n\r\n")[2]
+
+    monkeypatch.setattr(gitlab_ship, "glab_api_bytes", fake_glab_bytes)
+    assert (
+        gitlab_ship.check_gitlab_attachment(repo, port_url, host="gitlab.corp:8443")
+        == "image/png"
+    )
+    assert (
+        gitlab_ship.check_gitlab_attachment(repo, id_url, host="gitlab.com")
+        == "image/png"
+    )
+    assert gitlab_ship.download_gitlab_attachment(repo, id_url).startswith(
+        b"\x89PNG\r\n\x1a\n"
+    )
+    with pytest.raises(shipping.ShippingError, match="not image or video"):
+        gitlab_ship.check_gitlab_attachment(repo, bad_url, host="gitlab.com")
+    body_443 = (
+        f"Before: ![Before](https://gitlab.com:443/acme/sub/app/uploads/{h1}/before.png)\n"
+        f"After: ![After](https://gitlab.com:443/acme/sub/app/uploads/{h2}/after.png)\n"
+    )
+    assert (
+        len(
+            ship_evidence.attachment_urls(
+                body_443, ["web/page.tsx"], ["web/**"], gitlab_host="gitlab.com"
+            )
+        )
+        == 2
+    )
+
+
+def test_gitlab_review_fixes_pagination_long_body_uploads_and_merged_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha, head_sha = _make_gitlab_repo(
+        tmp_path, "https://gitlab.com/acme/sub/app.git"
+    )
+    enc = "acme%2Fsub%2Fapp"
+    # B1: paginated NDJSON and concatenated JSON arrays parse cleanly.
+    assert forge.parse_paginated_json('{"id": 1}\n{"id": 2}\n', "ndjson") == [
+        {"id": 1},
+        {"id": 2},
+    ]
+    assert forge.parse_paginated_json('[{"id": 1}][{"id": 2}]', "concat") == [
+        {"id": 1},
+        {"id": 2},
+    ]
+    # M5: gitlab_event_problem reads full >2700-char body and real author via CI API.
+    long_body = ("- " + ("detail " * 12) + "\n") * 35 + "\n" + VALID_BODY
+    monkeypatch.setenv("CI_PROJECT_ID", "10")
+    monkeypatch.setenv("CI_MERGE_REQUEST_IID", "19")
+    monkeypatch.setenv("CI_MERGE_REQUEST_DESCRIPTION", long_body[:2700])
+
+    def fake_long_mr(_ep: str, _desc: str) -> dict[str, object]:
+        return {
+            "description": long_body,
+            "source_branch": "feat/gitlab",
+            "target_branch": "main",
+            "author": {"username": "real-author"},
+        }
+
+    def fake_bot_mr(_ep: str, _desc: str) -> dict[str, object]:
+        return {
+            "description": "short bot body",
+            "source_branch": "renovate/deps",
+            "target_branch": "main",
+            "author": {"username": "renovate-bot"},
+        }
+
+    monkeypatch.setattr(gitlab_tools, "gitlab_ci_api_json", fake_long_mr)
+    assert gitlab_ship.gitlab_event_problem(repo) == 0
+    monkeypatch.setattr(gitlab_tools, "gitlab_ci_api_json", fake_bot_mr)
+    assert gitlab_ship.gitlab_event_problem(repo) == 0
+    # Offline truncated description (>=2700 chars) fails closed even if prefix passes.
+    monkeypatch.delenv("CI_PROJECT_ID", raising=False)
+    monkeypatch.setenv(
+        "CI_MERGE_REQUEST_DESCRIPTION",
+        VALID_BODY + "\n" + ("- " + ("pad " * 14) + "\n") * 50,
+    )
+    assert gitlab_ship.gitlab_event_problem(repo) == 1
+    # push_only=True rejects non-push (manual/scheduled) pipelines.
+    responses_push: dict[str, object] = {
+        f"projects/{enc}/pipelines": [
+            {"id": 600, "sha": head_sha, "source": "schedule"}
+        ]
+    }
+    monkeypatch.setattr(forge, "glab", _api_router(responses_push, []))
+    assert (
+        gitlab_ship._pipelines_for_revision(
+            repo, "gitlab.com", "acme/sub/app", head_sha, push_only=True, branch="main"
+        )[0]
+        == []
+    )
+    # gitlab_open_mr filters by target_branch when base is specified.
+    responses_mr: dict[str, object] = {
+        f"projects/{enc}/merge_requests": [
+            {
+                "iid": 21,
+                "source_project_id": 10,
+                "target_project_id": 10,
+                "target_branch": "old-base",
+            }
+        ]
+    }
+    monkeypatch.setattr(forge, "glab", _api_router(responses_mr, []))
+    assert gitlab_tools.gitlab_open_mr(repo, "hard-eng/update", "main") is None
+    assert gitlab_tools.gitlab_open_mr(repo, "hard-eng/update", "old-base") is not None
+
+    # M6: relative GitLab /uploads/ links resolve to full project URLs.
+    rel_body = (
+        f"Before: ![b](/uploads/{'a' * 32}/before.png)\n"
+        f"After: ![a](/uploads/{'b' * 32}/after.png)\n"
+    )
+    assert ship_evidence.attachment_urls(
+        rel_body,
+        ["src/App.tsx"],
+        ["src/*.tsx"],
+        gitlab_host="gitlab.com",
+        gitlab_project="acme/sub/app",
+    ) == [
+        f"https://gitlab.com/acme/sub/app/uploads/{'a' * 32}/before.png",
+        f"https://gitlab.com/acme/sub/app/uploads/{'b' * 32}/after.png",
+    ]
+
+    # M7 + Minors: merged results pipeline, scheduled pending status, and transient checking flip.
+    merged_sha = "d" * 40
+    responses: dict[str, object] = {
+        f"projects/{enc}": {"id": 10, "default_branch": "main"},
+        f"projects/{enc}/merge_requests/19": _fake_mr(base_sha, head_sha),
+        f"projects/{enc}/merge_requests/19/commits": [{"id": head_sha}],
+        f"projects/{enc}/merge_requests/19/pipelines": [
+            {"id": 500, "sha": merged_sha, "ref": "refs/merge-requests/19/merge"}
+        ],
+        f"projects/{enc}/repository/commits/{merged_sha}": {
+            "id": merged_sha,
+            "parent_ids": [base_sha, head_sha],
+        },
+        f"projects/{enc}/pipelines/500/jobs": [
+            {
+                "id": 9,
+                "name": "hard-eng",
+                "status": "success",
+                "allow_failure": False,
+                "duration": 30.0,
+                "commit": {"id": merged_sha},
+            }
+        ],
+    }
+    monkeypatch.setattr(forge, "glab", _api_router(responses, []))
+    policy = shipping.load_policy(repo, required=True)
+    assert policy is not None
+    gitlab_ship.gitlab_checks(
+        repo, "gitlab.com", "acme/sub/app", head_sha, policy, mr_iid=19
+    )
+    responses[f"projects/{enc}/pipelines/500/jobs"] = [
+        {
+            "id": 10,
+            "name": "hard-eng",
+            "status": "scheduled",
+            "commit": {"id": merged_sha},
+        }
+    ]
+    with pytest.raises(shipping.PendingCheck):
+        gitlab_ship.gitlab_checks(
+            repo, "gitlab.com", "acme/sub/app", head_sha, policy, mr_iid=19
+        )
+    mr_clean, _ = gitlab_ship.fetch_gitlab_pull(repo, "gitlab.com", "acme/sub/app", 19)
+    mr_checking = dataclasses.replace(
+        mr_clean, mergeable=None, mergeable_state="checking"
+    )
+    assert gitlab_ship._pull_changed(mr_clean, mr_checking) is False
+    mr_conflict = dataclasses.replace(
+        mr_clean, mergeable=False, mergeable_state="dirty"
+    )
+    assert gitlab_ship._pull_changed(mr_clean, mr_conflict) is True
