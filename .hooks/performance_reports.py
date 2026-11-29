@@ -52,6 +52,18 @@ XCODE_SHELL_TOOLS = {
 XCODE_DIRECT_XCODEBUILD = frozenset({"xcodebuild", "/usr/bin/xcodebuild"})
 XCODE_DIRECT_XCRUN = frozenset({"xcrun", "/usr/bin/xcrun"})
 XCODE_DIRECT_SH = frozenset({"sh", "/bin/sh"})
+XCODE_SYSTEM_BINARIES = {
+    "xcodebuild": "/usr/bin/xcodebuild",
+    "xcrun": "/usr/bin/xcrun",
+    "sh": "/bin/sh",
+    "rm": "/bin/rm",
+    "mkdir": "/bin/mkdir",
+}
+
+
+def _pin_executable(exe: str) -> str:
+    target = XCODE_SYSTEM_BINARIES.get(exe)
+    return target if target is not None and os.path.isfile(target) else exe
 
 
 def _xcode_command_error(reason: str) -> ValueError:
@@ -124,12 +136,27 @@ def _repo_root(directory: Path) -> Path:
     return resolved
 
 
+def _expand_path_entry(entry: str, directory: Path) -> Path:
+    if not entry or entry in {".", "~+"}:
+        return directory
+    if entry.startswith("~+/"):
+        return directory / entry[3:]
+    if (entry == "~-" or entry.startswith("~-/")) and (
+        oldpwd := os.environ.get("OLDPWD")
+    ):
+        base = Path(oldpwd)
+        return base / entry[3:] if entry.startswith("~-/") else base
+    if entry.startswith("~"):
+        expanded = os.path.expanduser(entry)
+        return Path(expanded) if os.path.isabs(expanded) else directory / expanded
+    return Path(entry) if os.path.isabs(entry) else directory / entry
+
+
 def _first_on_path(exe: str, directory: Path) -> Path | None:
     path_env = os.environ.get("PATH")
     entries = (os.defpath if path_env is None else path_env).split(os.pathsep)
     for entry in entries:
-        base = Path(entry) if os.path.isabs(entry) else (directory / (entry or "."))
-        candidate = base / exe
+        candidate = _expand_path_entry(entry, directory) / exe
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
     return None
@@ -157,16 +184,17 @@ def _reject_shadowed_executable(exe: str, directory: Path) -> None:
             )
 
 
-def _split_redirect(chunk: str) -> tuple[list[str], bool]:
+def _split_redirect(chunk: str) -> tuple[list[str], str | None]:
     positions = _unquoted_positions(chunk, ">")
     if not positions:
-        return shlex.split(chunk), False
+        return shlex.split(chunk), None
     if len(positions) != 1:
         raise _xcode_command_error("invalid output redirection")
     before, after = chunk[: positions[0]], chunk[positions[0] + 1 :]
-    if len(shlex.split(after)) != 1:
+    targets = shlex.split(after)
+    if len(targets) != 1:
         raise _xcode_command_error("invalid output redirection")
-    return shlex.split(before), True
+    return shlex.split(before), targets[0]
 
 
 def _flag_value(
@@ -277,32 +305,38 @@ def _validate_xcode_shell_script(
     script: str,
     directory: Path,
     reject_filters: Callable[[list[str], Path, str | None], None],
-) -> None:
+) -> str:
     chunks, used_semicolon = _split_shell_segments(script)
     parsed = [_split_redirect(chunk) for chunk in chunks]
-    if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], False)):
+    if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], None)):
         raise _xcode_command_error("inline sh -c using `;` must start with `set -e`")
     removed_bundles: set[str] = set()
     produced_bundles: set[str] = set()
     ran_xcodebuild = False
-    for segment, redirected in parsed:
+    pinned_parts: list[str] = []
+    for segment, redirect_target in parsed:
         ran_xcodebuild |= _validate_xcode_shell_segment(
             segment,
-            redirected,
+            redirect_target is not None,
             reject_filters,
             directory,
             removed_bundles,
             produced_bundles,
         )
+        pinned = shlex.join([_pin_executable(segment[0]), *segment[1:]])
+        if redirect_target is not None:
+            pinned = f"{pinned} > {shlex.quote(redirect_target)}"
+        pinned_parts.append(pinned)
     if not ran_xcodebuild:
         raise _xcode_command_error("inline sh -c must invoke xcodebuild")
+    return ("; " if used_semicolon else " && ").join(pinned_parts)
 
 
 def validate_xcode_performance_command(
     command: list[str],
     directory: Path,
     reject_filters: Callable[[list[str], Path, str | None], None],
-) -> None:
+) -> list[str]:
     if not command:
         raise _xcode_command_error("command is empty")
     exe = command[0]
@@ -312,11 +346,13 @@ def validate_xcode_performance_command(
         _reject_shadowed_executable(exe, directory)
         reject_filters(command, directory, "swift")
         _flag_value(command, "-resultBundlePath", allow_equals=False)
-        return
+        return [_pin_executable(exe), *command[1:]]
     if exe in XCODE_DIRECT_SH and len(command) == 3 and command[1] == "-c":
         _reject_shadowed_executable(exe, directory)
-        _validate_xcode_shell_script(command[2], directory, reject_filters)
-        return
+        pinned_script = _validate_xcode_shell_script(
+            command[2], directory, reject_filters
+        )
+        return [_pin_executable(exe), "-c", pinned_script]
     raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
 
 
@@ -326,10 +362,9 @@ def prepare_performance_gate(
     directory: Path,
     language: str | None,
     reject_filters: Callable[[list[str], Path, str | None], None],
-) -> None:
+) -> list[str]:
     if scanner == "performance-xcode":
-        validate_xcode_performance_command(command, directory, reject_filters)
-        return
+        return validate_xcode_performance_command(command, directory, reject_filters)
     reject_filters(command, directory, language)
     from gate_config import performance_suites
 
@@ -342,6 +377,7 @@ def prepare_performance_gate(
                 "(.agents/skills/he/references/gates.md). "
                 "A new project starts without one: the first code change adds it"
             )
+    return command
 
 
 def has_skipped_performance_tests(path: Path, report_type: str) -> bool:
