@@ -184,10 +184,10 @@ def _reject_shadowed_executable(exe: str, directory: Path) -> None:
             )
 
 
-def _split_redirect(chunk: str) -> tuple[list[str], bool]:
+def _split_redirect(chunk: str) -> tuple[list[str], tuple[str, str, bool] | None]:
     positions = _unquoted_positions(chunk, ">")
     if not positions:
-        return shlex.split(chunk), False
+        return shlex.split(chunk), None
     if len(positions) != 1:
         raise _xcode_command_error("invalid output redirection")
     pos = positions[0]
@@ -196,21 +196,26 @@ def _split_redirect(chunk: str) -> tuple[list[str], bool]:
         start -= 1
     if start == pos or (start > 0 and not chunk[start - 1].isspace()):
         start = pos
+    fd = chunk[start:pos]
     before, after = chunk[:start], chunk[pos + 1 :]
-    if len(shlex.split(after)) != 1:
+    targets = shlex.split(after)
+    if len(targets) != 1:
         raise _xcode_command_error("invalid output redirection")
-    return shlex.split(before), True
+    home_relative = (
+        after.lstrip(" \t").startswith("~/")
+        and targets[0].startswith("~/")
+        and bool(targets[0][2:])
+    )
+    return shlex.split(before), (fd, targets[0], home_relative)
 
 
-def _pin_chunk_executable(chunk: str, exe: str) -> str:
-    pinned = _pin_executable(exe)
-    if pinned == exe:
-        return chunk
-    lead = len(chunk) - len(chunk.lstrip(" \t"))
-    trimmed = chunk[lead:]
-    stops = _unquoted_positions(trimmed, " \t>")
-    end = lead + (stops[0] if stops else len(trimmed))
-    return f"{chunk[:lead]}{shlex.quote(pinned)}{chunk[end:]}"
+def _format_redirect(redirect: tuple[str, str, bool]) -> str:
+    fd, target, home_relative = redirect
+    target_expr = (
+        f"~/{shlex.quote(target[2:])}" if home_relative else shlex.quote(target)
+    )
+    spacer = "" if fd else " "
+    return f"{fd}>{spacer}{target_expr}"
 
 
 def _flag_value(
@@ -324,25 +329,28 @@ def _validate_xcode_shell_script(
 ) -> str:
     chunks, used_semicolon = _split_shell_segments(script)
     parsed = [_split_redirect(chunk) for chunk in chunks]
-    if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], False)):
+    if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], None)):
         raise _xcode_command_error("inline sh -c using `;` must start with `set -e`")
     removed_bundles: set[str] = set()
     produced_bundles: set[str] = set()
     ran_xcodebuild = False
-    pinned_chunks: list[str] = []
-    for chunk, (segment, redirected) in zip(chunks, parsed, strict=True):
+    pinned_parts: list[str] = []
+    for segment, redirect in parsed:
         ran_xcodebuild |= _validate_xcode_shell_segment(
             segment,
-            redirected,
+            redirect is not None,
             reject_filters,
             directory,
             removed_bundles,
             produced_bundles,
         )
-        pinned_chunks.append(_pin_chunk_executable(chunk, segment[0]))
+        part = shlex.join([_pin_executable(segment[0]), *segment[1:]])
+        if redirect is not None:
+            part = f"{part} {_format_redirect(redirect)}"
+        pinned_parts.append(part)
     if not ran_xcodebuild:
         raise _xcode_command_error("inline sh -c must invoke xcodebuild")
-    return (";" if used_semicolon else "&&").join(pinned_chunks)
+    return ("; " if used_semicolon else " && ").join(pinned_parts)
 
 
 def validate_xcode_performance_command(
