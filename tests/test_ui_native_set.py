@@ -327,6 +327,7 @@ def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
     assert not ui_proof.is_native(
         ["app/web/icons/brand.svg"], moved, (later_head, pr_head)
     )
+    assert ui_proof.is_native(["app/assets/icon.svg"], moved, (later_head, "a" * 40))
     assert not ui_proof.is_native(["app/assets/icon.svg"], moved, "a" * 40)
 
     sparse = tmp_path / "sparse-swift"
