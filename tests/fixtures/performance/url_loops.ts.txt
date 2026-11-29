@@ -102,8 +102,12 @@ export function checkUrls(
     count += "image/*".length + (URL.parse(base)?.host.length ?? 0); /* trailing block comment */
     // ruleid: url-parse-in-loop-javascript-destructuring
     count += 10 / (URL.parse(base)?.host.length ?? 1) / 2;
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += count! / Number(URL.parse(base)?.searchParams.get("capacity")); // normalize by capacity
     const tagged = /* note */ value; // TODO: prepend URL.parse(base).pathname
     count += tagged.length + value.replace(/'/g, "").length; /* Node's URL.parse(base) rejects quoted hosts. */
+    // ruleid: regex-built-in-function-javascript
+    count += Number(ids.some((segment) => /'/.test(segment))); /* Don't use URL.parse(base) here. */
     const href = value.trim();
     const normalized = href.toLowerCase();
     count += URL.parse(normalized)?.host.length ?? 0;
