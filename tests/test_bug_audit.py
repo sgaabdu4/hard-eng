@@ -274,20 +274,33 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     root = tmp_path / "monorepo-audit"
     init(root)
     for rel, text in {
+        "apps/api/package.json": '{"name": "@repo/api"}\n',
         "apps/api/src/auth/index.ts": "export const verify = (t: string) => t.length > 0;\n",
         "apps/api/src/billing/index.ts": "export const total = (n: number) => n;\n",
         "apps/api/src/tokens/index.ts": "export const sign = (s: string) => s;\n",
         "apps/api/src/session/index.ts": "export const check = (s: string) => Boolean(s);\n",
         "packages/api/package.json": (
-            '{"name": "@workspace/api", "exports": {"./parser": "./src/modules/parser.ts"}}\n'
+            '{"name": "@workspace/api", "exports": {'
+            '"./parser": {"import": "./src/esm/parser.mjs", "require": "./src/cjs/parser.cjs"}, '
+            '"./dual": {"import": "./src/esm/dual.mjs", "require": "./src/cjs/dual.cjs"}, '
+            '"./json-parser": "./src/modules/parser.ts", '
+            '"./vendor-only": "./src/modules/vendor_only.ts"}}\n'
         ),
-        "packages/api/src/modules/parser.ts": "export const parse = (s: string) => s;\n",
+        "packages/api/src/esm/parser.mjs": "export const parse = (s) => s;\n",
+        "packages/api/src/cjs/parser.cjs": "module.exports = { parse: (s) => s };\n",
+        "packages/api/src/esm/dual.mjs": "export const dual = (s) => s;\n",
+        "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s };\n",
+        "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s;\n",
         "packages/api/src/other/parser.ts": "export const parseOther = (s: string) => s;\n",
+        "packages/api/src/modules/vendor_only.ts": "export const vendorOnly = (s: string) => s;\n",
+        "packages/lib/package.json": '{"name": "@workspace/lib"}\n',
         "packages/lib/src/modules/formatter.ts": "export const fmt = (s: string) => s;\n",
         "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s)\n",
         "packages/api/integrations/auth.py": "def sync_auth(s: str) -> bool:\n    return bool(s)\n",
         "packages/api/billing.py": "def bill_py(n: int) -> int:\n    return n\n",
+        "packages/api/integrations/billing.py": "def sync_bill_py(n: int) -> int:\n    return n\n",
         "crates/api/src/ledger.rs": "pub fn add(a: i32) -> i32 { a }\n",
+        "crates/api/src/integrations/ledger.rs": "pub fn sync_ledger(a: i32) -> i32 { a }\n",
         "crates/api/src/billing.rs": "pub fn charge(a: i32) -> i32 { a }\n",
         "crates/api/src/integrations/billing.rs": "pub fn sync_bill(a: i32) -> i32 { a }\n",
         "apps/web/tests/auth.test.ts": (
@@ -305,8 +318,11 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { sign } from "../../api/src/tokens";\n'
             'import { check } from "@repo/api/session";\n'
             'import { parse } from "@workspace/api/parser";\n'
+            'import { parseJson } from "@workspace/api/json-parser";\n'
+            'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
-            "fc.assert(fc.property(fc.string(), (s) => sign(s) === parse(fmt(s)) && check(s)));\n"
+            'const { dual } = require("@workspace/api/dual");\n'
+            "fc.assert(fc.property(fc.string(), (s) => sign(s) === parse(parseJson(dual(fmt(vendorOnly(s))))) && check(s)));\n"
         ),
         "packages/web/tests/test_py_cross.py": (
             "from hypothesis import given, strategies as st\n"
@@ -344,49 +360,35 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     )
     commit(root, "fix: reject blank auth tokens and update web auth test")
 
-    (root / "apps/api/src/billing/index.ts").write_text(
-        "export const total = (n: number) => Math.max(0, n);\n"
-    )
-    (root / "apps/api/src/tokens/index.ts").write_text(
-        "export const sign = (s: string) => s.trim();\n"
-    )
-    (root / "apps/api/src/session/index.ts").write_text(
-        "export const check = (s: string) => s.trim().length > 0;\n"
-    )
-    (root / "packages/api/src/modules/parser.ts").write_text(
-        "export const parse = (s: string) => s.trim();\n"
-    )
-    (root / "packages/api/src/other/parser.ts").write_text(
-        "export const parseOther = (s: string) => s.trim();\n"
-    )
-    (root / "packages/lib/src/modules/formatter.ts").write_text(
-        "export const fmt = (s: string) => s.trim();\n"
-    )
-    (root / "packages/api/auth.py").write_text(
-        "def verify_py(s: str) -> bool:\n    return bool(s.strip())\n"
-    )
-    (root / "packages/api/integrations/auth.py").write_text(
-        "def sync_auth(s: str) -> bool:\n    return bool(s.strip())\n"
-    )
-    (root / "packages/api/billing.py").write_text(
-        "def bill_py(n: int) -> int:\n    return max(0, n)\n"
-    )
-    (root / "crates/api/src/ledger.rs").write_text(
-        "pub fn add(a: i32) -> i32 { a.saturating_add(0) }\n"
-    )
-    (root / "crates/api/src/billing.rs").write_text(
-        "pub fn charge(a: i32) -> i32 { a.saturating_add(0) }\n"
-    )
-    (root / "crates/api/src/integrations/billing.rs").write_text(
-        "pub fn sync_bill(a: i32) -> i32 { a.saturating_add(0) }\n"
-    )
+    for rel, body in {
+        "apps/api/src/billing/index.ts": "export const total = (n: number) => Math.max(0, n);\n",
+        "apps/api/src/tokens/index.ts": "export const sign = (s: string) => s.trim();\n",
+        "apps/api/src/session/index.ts": "export const check = (s: string) => s.trim().length > 0;\n",
+        "packages/api/src/esm/parser.mjs": "export const parse = (s) => s.trim();\n",
+        "packages/api/src/cjs/parser.cjs": "module.exports = { parse: (s) => s.trim() };\n",
+        "packages/api/src/esm/dual.mjs": "export const dual = (s) => s.trim();\n",
+        "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s.trim() };\n",
+        "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s.trim();\n",
+        "packages/api/src/other/parser.ts": "export const parseOther = (s: string) => s.trim();\n",
+        "packages/api/src/modules/vendor_only.ts": "export const vendorOnly = (s: string) => s.trim();\n",
+        "packages/lib/src/modules/formatter.ts": "export const fmt = (s: string) => s.trim();\n",
+        "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s.strip())\n",
+        "packages/api/integrations/auth.py": "def sync_auth(s: str) -> bool:\n    return bool(s.strip())\n",
+        "packages/api/billing.py": "def bill_py(n: int) -> int:\n    return max(0, n)\n",
+        "packages/api/integrations/billing.py": "def sync_bill_py(n: int) -> int:\n    return max(0, n)\n",
+        "crates/api/src/ledger.rs": "pub fn add(a: i32) -> i32 { a.saturating_add(0) }\n",
+        "crates/api/src/integrations/ledger.rs": "pub fn sync_ledger(a: i32) -> i32 { a.saturating_add(0) }\n",
+        "crates/api/src/billing.rs": "pub fn charge(a: i32) -> i32 { a.saturating_add(0) }\n",
+        "crates/api/src/integrations/billing.rs": "pub fn sync_bill(a: i32) -> i32 { a.saturating_add(0) }\n",
+    }.items():
+        (root / rel).write_text(body)
     commit(
         root,
-        "fix: clamp billing, trim tokens/parser/fmt, tighten session, py auth/integrations/billing, rs ledger/billing",
+        "fix: clamp billing, trim tokens/parser/dual/fmt, tighten session, py and rs cross modules",
     )
 
     _, by_path = _candidates_by_path(
-        bug_audit.audit_bugs(root, since=base_sha, limit=20)
+        bug_audit.audit_bugs(root, since=base_sha, limit=30)
     )
     auth = by_path["apps/api/src/auth/index.ts"]
     assert auth["has_pbt"] is False
@@ -395,12 +397,19 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert by_path["apps/api/src/billing/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/tokens/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/session/index.ts"]["has_pbt"] is True
+    assert by_path["packages/api/src/esm/parser.mjs"]["has_pbt"] is True
+    assert by_path["packages/api/src/cjs/parser.cjs"]["has_pbt"] is False
+    assert by_path["packages/api/src/esm/dual.mjs"]["has_pbt"] is False
+    assert by_path["packages/api/src/cjs/dual.cjs"]["has_pbt"] is True
     assert by_path["packages/api/src/modules/parser.ts"]["has_pbt"] is True
     assert by_path["packages/api/src/other/parser.ts"]["has_pbt"] is False
-    assert by_path["packages/lib/src/modules/formatter.ts"]["has_pbt"] is True
+    assert by_path["packages/api/src/modules/vendor_only.ts"]["has_pbt"] is False
+    assert by_path["packages/lib/src/modules/formatter.ts"]["has_pbt"] is False
     assert by_path["packages/api/auth.py"]["has_pbt"] is False
     assert by_path["packages/api/integrations/auth.py"]["has_pbt"] is True
     assert by_path["packages/api/billing.py"]["has_pbt"] is True
+    assert by_path["packages/api/integrations/billing.py"]["has_pbt"] is False
     assert by_path["crates/api/src/ledger.rs"]["has_pbt"] is True
+    assert by_path["crates/api/src/integrations/ledger.rs"]["has_pbt"] is False
     assert by_path["crates/api/src/billing.rs"]["has_pbt"] is False
     assert by_path["crates/api/src/integrations/billing.rs"]["has_pbt"] is True

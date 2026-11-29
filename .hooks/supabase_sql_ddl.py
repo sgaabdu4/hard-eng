@@ -38,6 +38,7 @@ class ViewInfo:
     line: int
     security_invoker: bool = False
     touched_files: set[str] = field(default_factory=set)
+    schema_renamed_files: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -884,19 +885,17 @@ def _rename_schema_state(
         return
     state.created_schemas.discard(old)
     state.created_schemas.add(new)
-    exposed = new == "public"
     for key in sorted(_schema_table_keys(old, out, state)):
         new_key = (new, key[1])
         if key in out:
             out[new_key] = out.pop(key)
         _rename_state_table(policies, state, key, new_key)
-        if exposed and (info := state.tables.get(new_key)) is not None:
+        if (info := state.tables.get(new_key)) is not None:
             info.schema_touched_files.add(file_name)
             info.schema_moved_loc = (file_name, line)
     for vkey in [k for k in state.views if k[0] == old]:
         vinfo = state.views[(new, vkey[1])] = state.views.pop(vkey)
-        if exposed:
-            vinfo.touched_files.add(file_name)
+        vinfo.schema_renamed_files.add(file_name)
 
 
 def _drop_schema_state(
