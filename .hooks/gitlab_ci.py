@@ -305,13 +305,17 @@ def _load_gitlab_yaml(text: str) -> object:
     return yaml.load(text, Loader=_GitLabLoader)
 
 
+def _is_unresolved_ref(value: object) -> bool:
+    return isinstance(value, dict) and set(value) == {"!reference"}
+
+
 def _resolve_references(
     data: dict[object, object], value: object, depth: int = 0
 ) -> object:
-    if depth > 8:
+    if depth > 16:
         return value
     if isinstance(value, dict):
-        if set(value) == {"!reference"}:
+        if _is_unresolved_ref(value):
             ref = value["!reference"]
             if isinstance(ref, list) and ref:
                 cur: object = data
@@ -330,16 +334,24 @@ def _resolve_references(
         resolved: list[object] = []
         for item in value:
             part = _resolve_references(data, item, depth + 1)
-            if (
-                isinstance(item, dict)
-                and set(item) == {"!reference"}
-                and isinstance(part, list)
-            ):
+            if _is_unresolved_ref(item) and isinstance(part, list):
                 resolved.extend(part)
             else:
                 resolved.append(part)
         return resolved
     return value
+
+
+def _flatten_rules(rules: list[object], depth: int = 0) -> list[object]:
+    if depth > 8:
+        return []
+    flat: list[object] = []
+    for item in rules:
+        if isinstance(item, list):
+            flat.extend(_flatten_rules(item, depth + 1))
+        else:
+            flat.append(item)
+    return flat
 
 
 def _flatten_script(value: object) -> list[str]:
@@ -426,6 +438,16 @@ def _is_safe_false(value: object) -> bool:
     return isinstance(value, (bool, str)) and value in SAFE_FALSE
 
 
+def _rule_precheck_hits(name: str, label: str, flat: list[object]) -> list[str]:
+    hits: list[str] = []
+    for rule in flat:
+        if _is_unresolved_ref(rule):
+            hits.append(f"{name}:1 {label} uses unresolved !reference: {FIX}")
+        elif isinstance(rule, dict):
+            hits += _job_variable_hits(name, f"{label} rule", rule)
+    return hits
+
+
 def _evaluate_rules(
     name: str,
     label: str,
@@ -434,14 +456,10 @@ def _evaluate_rules(
     default_when: str,
     check_allow_failure: bool,
 ) -> list[str]:
-    hits: list[str] = [
-        hit
-        for rule in rules
-        if isinstance(rule, dict)
-        for hit in _job_variable_hits(name, f"{label} rule", rule)
-    ]
-    for rule in rules:
-        if not isinstance(rule, dict):
+    flat = _flatten_rules(rules)
+    hits = _rule_precheck_hits(name, label, flat)
+    for rule in flat:
+        if not isinstance(rule, dict) or _is_unresolved_ref(rule):
             continue
         cond = str(rule.get("if") or "")
         when = str(rule.get("when") or default_when)
@@ -471,9 +489,11 @@ def _evaluate_rules(
 
 def _workflow_rules_hits(name: str, data: dict[object, object]) -> list[str]:
     workflow = data.get("workflow")
+    if _is_unresolved_ref(workflow):
+        return [f"{name}:1 workflow uses unresolved !reference: {FIX}"]
     if not isinstance(workflow, dict) or "rules" not in workflow:
         return []
-    rules = _resolve_references(data, workflow.get("rules"))
+    rules = workflow.get("rules")
     if not isinstance(rules, list):
         return [f"{name}:1 workflow.rules is not a list: {FIX}"]
     return _evaluate_rules(
@@ -501,6 +521,8 @@ def _only_filter_hits(name: str, job_name: str, only: object) -> list[str]:
 
 
 def _except_filter_hits(name: str, job_name: str, exc: object) -> list[str]:
+    if _is_unresolved_ref(exc):
+        return [f"{name}:1 job {job_name} except uses unresolved !reference: {FIX}"]
     if isinstance(exc, list) and "merge_requests" in exc:
         return [f"{name}:1 job {job_name} excludes merge_requests: {FIX}"]
     if isinstance(exc, dict):
@@ -531,6 +553,11 @@ def _legacy_filter_hits(
 def _job_rules_hits(name: str, job_name: str, job: dict[object, object]) -> list[str]:
     hits = _legacy_filter_hits(name, job_name, job)
     rules = job.get("rules")
+    if _is_unresolved_ref(rules):
+        return [
+            *hits,
+            f"{name}:1 job {job_name} rules uses unresolved !reference: {FIX}",
+        ]
     if not isinstance(rules, list):
         return hits
     return hits + _evaluate_rules(
@@ -615,7 +642,7 @@ def _job_variable_hits(
     variables = holder.get("variables")
     if not isinstance(variables, dict):
         return []
-    if set(variables) == {"!reference"}:
+    if _is_unresolved_ref(variables):
         return [f"{name}:1 {scope} uses unresolved !reference in variables: {FIX}"]
     hits: list[str] = []
     for key, value in variables.items():
@@ -641,9 +668,10 @@ def _job_triggers_mr_pipeline(job: dict[object, object]) -> bool:
     rules = job.get("rules")
     if isinstance(rules, list) and any(
         isinstance(rule, dict)
+        and not _is_unresolved_ref(rule)
         and str(rule.get("when") or "on_success") != "never"
         and not _disjoint_from_mr(str(rule.get("if") or ""))
-        for rule in rules
+        for rule in _flatten_rules(rules)
     ):
         return True
     only = job.get("only")
@@ -683,7 +711,12 @@ def _check_job_hits(
         )
     hits += _job_rules_hits(name, job_name, job)
     hits += _job_variable_hits(name, f"job {job_name}", job)
-    before_raw = "\n".join(_flatten_script(job.get("before_script", default_before)))
+    raw_before = job.get("before_script", default_before)
+    if _is_unresolved_ref(raw_before):
+        hits.append(
+            f"{name}:1 job {job_name} before_script uses unresolved !reference: {FIX}"
+        )
+    before_raw = "\n".join(_flatten_script(raw_before))
     before_text = "\n".join(without_comment(line) for line in before_raw.splitlines())
     if STEP_ENDING.search(before_text):
         hits.append(
@@ -746,11 +779,15 @@ def gitlab_workflow_hits(
     except ImportError:
         return []
     try:
-        data = _load_gitlab_yaml(text)
+        raw_data = _load_gitlab_yaml(text)
     except yaml.YAMLError:
         return [f"{name}:1 cannot be read as YAML: {FIX}"]
-    if not isinstance(data, dict):
+    if not isinstance(raw_data, dict):
         return [f"{name}:1 is not a GitLab CI configuration: {FIX}"]
+    resolved = _resolve_references(raw_data, raw_data)
+    if not isinstance(resolved, dict):
+        return [f"{name}:1 is not a GitLab CI configuration: {FIX}"]
+    data = resolved
     found = _workflow_rules_hits(name, data) + _job_variable_hits(
         name, "pipeline", data
     )
@@ -759,15 +796,16 @@ def gitlab_workflow_hits(
             f"{name}:1 uses include:, which can override blocking Hard Eng settings: {FIX}"
         )
     default = data.get("default")
+    if _is_unresolved_ref(default):
+        found.append(f"{name}:1 default uses unresolved !reference: {FIX}")
     default_allow = (
         default.get("allow_failure", False) if isinstance(default, dict) else False
     )
-    raw_default_before = (
+    default_before = (
         default.get("before_script", data.get("before_script"))
         if isinstance(default, dict)
         else data.get("before_script")
     )
-    default_before = _resolve_references(data, raw_default_before)
     job_found, scopes, words = _scan_gitlab_jobs(
         name, data, default_allow, default_before
     )
