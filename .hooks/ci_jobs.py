@@ -72,6 +72,12 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "ui-library", help="Write UI-LIBRARY.md from the ui_library folders"
     ).add_argument("--write", action="store_true", required=True)
+    pr_text = add_parser("pr-text", help="Run the CI PR text check on a PR or file")
+    pr_text.add_argument("--pr", help="PR URL or number")
+    pr_text.add_argument(
+        "--body-file", help="Check a local PR body file without GitHub"
+    )
+    pr_text.add_argument("--base", help="Git comparison base for --body-file")
 
 
 def add_scope_options(checks: ArgumentParser) -> None:
@@ -354,6 +360,11 @@ BUN_LATEST = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n        with:\n          bun-version: )latest$"
 )
 BUN_VERSION = "${{ steps.impact.outputs.bun || 'latest' }}"
+BUN_SETUP_STEP = re.compile(
+    r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n(?:        [^\n]*\n)*)"
+)
+BUN_TOKEN_LINE = "          GITHUB_TOKEN: ${{ github.token }}\n"
+BUN_TOKEN_ENV = f"        env:\n{BUN_TOKEN_LINE}"
 
 
 def migrate_bun_version(content: str) -> str:
@@ -365,6 +376,20 @@ def migrate_bun_version(content: str) -> str:
         else job
         for job in jobs
     )
+
+
+def migrate_bun_token(content: str) -> str:
+    """Pass GITHUB_TOKEN to oven-sh/setup-bun so runners avoid unauthenticated 403 rate limits."""
+
+    def add_token(match: re.Match[str]) -> str:
+        step = match[1]
+        if "GITHUB_TOKEN:" in step:
+            return step
+        if "        env:\n" in step:
+            return step.replace("        env:\n", f"        env:\n{BUN_TOKEN_LINE}", 1)
+        return step + BUN_TOKEN_ENV
+
+    return BUN_SETUP_STEP.sub(add_token, content)
 
 
 def migrate_runner_variable(content: str) -> str:

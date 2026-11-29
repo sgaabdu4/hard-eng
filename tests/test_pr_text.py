@@ -682,7 +682,7 @@ def test_remote_check_fails_with_one_line_when_the_files_query_fails(
     assert problem.endswith(f". {_EDIT_HINT}")
 
 
-def test_remote_check_reports_the_text_fault_before_missing_pictures(
+def test_remote_check_reports_both_text_faults_and_missing_pictures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     problem, calls = _ui_problem(
@@ -690,7 +690,8 @@ def test_remote_check_reports_the_text_fault_before_missing_pictures(
     )
     assert problem is not None
     assert "Not checked" in problem
-    assert calls == []
+    assert "UI changes require distinct Before and After" in problem
+    assert len(calls) == 1
 
 
 def _workflow_text() -> str:
@@ -757,11 +758,11 @@ def test_the_step_judges_the_text_that_the_pr_has_now_not_the_text_of_the_event(
     assert "Not checked" in broken.stderr
 
 
-def test_a_new_event_waits_for_the_running_pr_text_job_and_never_cancels_it() -> None:
+def test_a_new_event_cancels_the_running_pr_text_job() -> None:
     job = yaml.safe_load(_workflow_text())["jobs"]["pr-text"]
     assert job["concurrency"] == {
         "group": "pr-text-check-${{ github.event.pull_request.number }}",
-        "cancel-in-progress": False,
+        "cancel-in-progress": True,
     }
 
 
@@ -891,3 +892,74 @@ def test_the_pr_text_command_refuses_a_url_of_another_repository(
     assert pr_text_command(root, "https://github.com/other/widget/pull/1") == 1
     assert "does not match origin" in capsys.readouterr().err
     assert fake.calls == []
+
+
+def test_body_problem_reports_all_faults_and_long_labels_in_one_pass() -> None:
+    bad = _flow('A["First very long label"] --> B["Second very long label"]')
+    problem = body_problem(bad)
+    assert problem is not None
+    for expected in (
+        "Undo:",
+        "Before and after",
+        '"First very long label" has 21 characters',
+        '"Second very long label" has 22 characters',
+        "Not checked:",
+    ):
+        assert expected in problem
+
+
+def test_pr_text_command_checks_local_body_file_without_github_api(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    (root / "src/App.tsx").write_text("export const A = () => <div/>;\n")
+    body = tmp_path / "body.md"
+    body.write_text(_GOOD)
+    monkeypatch.setattr(
+        shipping, "gh", lambda *a, **k: pytest.fail("gh must not be called")
+    )
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 1
+    err = capsys.readouterr().err
+    assert "Not checked:" in err
+    assert "UI changes require distinct Before and After" in err
+    body.write_text(_VALID)
+    (root / "src/App.tsx").unlink()
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 0
+    assert "PASS pr-text:" in capsys.readouterr().out
+
+
+def test_remove_claude_footer_skips_gh_api_when_event_body_has_no_footer(
+    tmp_path: Path,
+) -> None:
+    steps = yaml.safe_load(_workflow_text())["jobs"]["remove-claude-footer"]["steps"]
+    run = next(step["run"] for step in steps if "run" in step)
+    work, tools, temp = (tmp_path / n for n in ("work", "tools", "temp"))
+    for d in (work, tools, temp):
+        d.mkdir()
+    (work / ".hooks").symlink_to(SOURCE / ".hooks")
+    asked = tmp_path / "asked"
+    fake_gh = tools / "gh"
+    fake_gh.write_text('#!/bin/sh\necho "$*" >> "$GH_ASKED"\n')
+    fake_gh.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_EVENT_PATH": _event(tmp_path, _VALID),
+        "GH_ASKED": str(asked),
+        "RUNNER_TEMP": str(temp),
+        "PR": "1",
+        "REPO": "acme/widget",
+    }
+    done = subprocess.run(
+        ["bash", "-c", run],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0
+    assert not asked.exists()

@@ -931,9 +931,6 @@ def main() -> int:
         help="The running agent, only when it cannot be detected",
     )
     commands.add_parser(
-        "pr-text", help="Run the CI PR text check on a pull request"
-    ).add_argument("--pr", required=True, help="PR URL or number")
-    commands.add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
     shipping = commands.add_parser(
