@@ -68,15 +68,9 @@ WEB_BLOCKED_SUFFIXES = (
 )
 SWIFT_WEB_PACKAGE = re.compile(
     r"""(?i)"""
-    r"""github\.com[/:](?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)\b"""
-    r"""|\.package\s*\([^)]*\bpath\s*:\s*["'](?:[^"']*/)?(?:vapor|leaf|hummingbird)/?["']"""
-    r"""|\.product\s*\(\s*name\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
-    r"""|\bpackage\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
-)
-SWIFT_DEPS_BLOCK = re.compile(r"\bdependencies\s*:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]")
-SWIFT_WEB_DEP_NAME = re.compile(r"""(?i)["'](vapor|leaf|hummingbird)["']""")
-SWIFT_LOCAL_TARGET = re.compile(
-    r"""(?i)\.(?:executableT|t)arget\s*\(\s*name\s*:\s*["'](vapor|leaf|hummingbird)["']"""
+    r"""\.package\s*\([^)]*\b(?:url|path)\s*:\s*["'](?:[^"']*[/:])?(?:vapor|leaf|hummingbird|swift-nio)(?:\.git)?/?["']"""
+    r"""|\.product\s*\([^)]*\bname\s*:\s*["'](?:vapor|leaf|hummingbird|nio(?:http\d*|core|posix|foundationcompat)?)["'][^)]*\bpackage\s*:\s*["'][^"']+["']"""
+    r"""|\.product\s*\([^)]*\bpackage\s*:\s*["'](?:vapor|leaf|hummingbird|swift-nio)["']"""
 )
 SWIFT_WEB_RESOURCE_DIRS = frozenset(("views", "public"))
 ROOT_PKG = PurePosixPath(".")
@@ -651,31 +645,23 @@ def _is_web_doc_or_script(
     path: PurePosixPath,
     ui_paths: list[str],
     pkg: PurePosixPath,
+    *,
+    strict_html: bool = False,
 ) -> bool:
     suffix = path.suffix.lower()
     if suffix not in WEB_DOC_OR_SCRIPT_SUFFIXES:
         return False
-    rel = path if pkg == PurePosixPath(".") else path.relative_to(pkg)
+    rel = path if pkg == ROOT_PKG else path.relative_to(pkg)
     if [part.lower() for part in rel.parts[:-1][:1]] == [
         "public"
     ] or _is_resources_web_dir(path):
+        return True
+    if strict_html and suffix in WEB_DOC_SUFFIXES:
         return True
     if not ui_paths:
         return suffix in WEB_DOC_SUFFIXES
     name = path.as_posix()
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths)
-
-
-def _swift_package_is_web(text: str) -> bool:
-    code = code_without_comments(text, ".swift")
-    if SWIFT_WEB_PACKAGE.search(code):
-        return True
-    local = {match.group(1).lower() for match in SWIFT_LOCAL_TARGET.finditer(code)}
-    return any(
-        dep.group(1).lower() not in local
-        for block in SWIFT_DEPS_BLOCK.finditer(code)
-        for dep in SWIFT_WEB_DEP_NAME.finditer(block.group(0))
-    )
 
 
 def _is_web_marker(
@@ -685,6 +671,7 @@ def _is_web_marker(
     commit: str | None = None,
     *,
     swift_resources_exempt: bool = False,
+    strict_html: bool = False,
     pkg: PurePosixPath = ROOT_PKG,
 ) -> bool:
     suffix = path.suffix.lower()
@@ -692,10 +679,14 @@ def _is_web_marker(
         return True
     if path.name == "Package.swift":
         text = _read_at(root, path.as_posix(), commit)
-        return bool(text and _swift_package_is_web(text))
+        return bool(
+            text and SWIFT_WEB_PACKAGE.search(code_without_comments(text, ".swift"))
+        )
     if swift_resources_exempt and _is_swift_bundled_resource(path):
         return False
-    return suffix in WEB_STYLE_SUFFIXES or _is_web_doc_or_script(path, ui_paths, pkg)
+    return suffix in WEB_STYLE_SUFFIXES or _is_web_doc_or_script(
+        path, ui_paths, pkg, strict_html=strict_html
+    )
 
 
 def _swift_pkg_has_web_marker(
@@ -704,26 +695,29 @@ def _swift_pkg_has_web_marker(
     packages: list[tuple[PurePosixPath, str]],
     ui_paths: list[str],
     commit: str | None,
+    *,
+    exempt_resources: bool = True,
 ) -> bool:
     if any(
         language in WEB_LANGUAGES
-        and any(
-            pkg == PurePosixPath(".") or web_pkg.is_relative_to(pkg)
-            for pkg in swift_pkgs
-        )
+        and any(pkg == ROOT_PKG or web_pkg.is_relative_to(pkg) for pkg in swift_pkgs)
         for web_pkg, language in packages
     ):
         return True
     for path in _repo_paths(root, commit):
-        if path.parts and path.parts[0] in SKIP_DIRS:
-            continue
-        if nonproduction_source(Path(path.as_posix())):
+        if (path.parts and path.parts[0] in SKIP_DIRS) or nonproduction_source(
+            Path(path.as_posix())
+        ):
             continue
         for pkg in swift_pkgs:
-            if (
-                pkg == PurePosixPath(".") or path.is_relative_to(pkg)
-            ) and _is_web_marker(
-                root, path, ui_paths, commit, swift_resources_exempt=True, pkg=pkg
+            if (pkg == ROOT_PKG or path.is_relative_to(pkg)) and _is_web_marker(
+                root,
+                path,
+                ui_paths,
+                commit,
+                swift_resources_exempt=exempt_resources,
+                strict_html=not exempt_resources,
+                pkg=pkg,
             ):
                 return True
     return False
@@ -734,6 +728,8 @@ def _repo_is_native_only(
     packages: list[tuple[PurePosixPath, str]],
     ui_paths: list[str],
     commit: str | None = None,
+    *,
+    exempt_swift_resources: bool = True,
 ) -> bool:
     if any(language in WEB_LANGUAGES for _, language in packages):
         return False
@@ -743,14 +739,20 @@ def _repo_is_native_only(
     )
     has_native = any(language in NATIVE_LANGUAGES for _, language in packages)
     for path in repo_paths:
-        if path.parts and path.parts[0] in SKIP_DIRS:
-            continue
-        if nonproduction_source(Path(path.as_posix())):
+        if (path.parts and path.parts[0] in SKIP_DIRS) or nonproduction_source(
+            Path(path.as_posix())
+        ):
             continue
         deepest = _deepest_owners(path.as_posix(), packages)
-        pkg = deepest[0][0] if len(deepest) == 1 else PurePosixPath(".")
+        pkg = deepest[0][0] if len(deepest) == 1 else ROOT_PKG
         if _is_web_marker(
-            root, path, ui_paths, commit, swift_resources_exempt=has_swift, pkg=pkg
+            root,
+            path,
+            ui_paths,
+            commit,
+            swift_resources_exempt=has_swift and exempt_swift_resources,
+            strict_html=not exempt_swift_resources,
+            pkg=pkg,
         ):
             return False
         if not has_native and _is_native_marker(root, path, commit):
@@ -782,10 +784,13 @@ def _commit_is_native(
     others: list[str],
     root: Path,
     commit: str | None,
+    *,
+    verify_native: bool = False,
 ) -> bool:
     packages, ui_paths = _gate_ui_context(root, commit)
     if any(_in_flutter_web(name, packages) for name in visible):
         return False
+    exempt = not verify_native
     swift_pkgs = {
         pkg
         for name in visible
@@ -793,7 +798,7 @@ def _commit_is_native(
         if lang == "swift"
     }
     if swift_pkgs and _swift_pkg_has_web_marker(
-        root, swift_pkgs, packages, ui_paths, commit
+        root, swift_pkgs, packages, ui_paths, commit, exempt_resources=exempt
     ):
         return False
     if not others:
@@ -803,7 +808,9 @@ def _commit_is_native(
         return False
     if all(flag is True for flag in flags):
         return True
-    return _repo_is_native_only(root, packages, ui_paths, commit)
+    return _repo_is_native_only(
+        root, packages, ui_paths, commit, exempt_swift_resources=exempt
+    )
 
 
 def _is_native_asset_path(name: str, asset_suffixes: frozenset[str]) -> bool:
@@ -847,7 +854,10 @@ def native_visible_set(
     commits = _resolve_heads(root, head)
     if commits is None:
         return False
-    return all(_commit_is_native(visible, others, root, commit) for commit in commits)
+    return all(
+        _commit_is_native(visible, others, root, commit, verify_native=verify_native)
+        for commit in commits
+    )
 
 
 def guideline_problem(root: Path, visible: list[str]) -> str | None:
@@ -956,7 +966,9 @@ def _origin_is_native(
     if (root / ".git").exists() and commit is None:
         return False
     packages, ui_paths = _gate_ui_context(root, commit)
-    return _repo_is_native_only(root, packages, ui_paths, commit)
+    return _repo_is_native_only(
+        root, packages, ui_paths, commit, exempt_swift_resources=not verify_native
+    )
 
 
 def backing_record_is_web(
