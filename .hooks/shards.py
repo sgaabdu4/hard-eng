@@ -1,6 +1,5 @@
 """Split a pytest tests gate over CI shards; only a shard run or a full check loads this."""
 
-import ast
 import json
 import os
 import re
@@ -186,9 +185,7 @@ def _string_list(value: object, default: list[str]) -> list[str]:
     return default
 
 
-def _pytest_discovery(
-    directory: Path,
-) -> tuple[Path, list[str], list[str], list[str], list[str]]:
+def _pytest_discovery(directory: Path) -> tuple[Path, list[str], list[str]]:
     folder = directory.resolve()
     for base in (folder, *folder.parents):
         for name in PYTEST_FILES:
@@ -203,10 +200,8 @@ def _pytest_discovery(
                 base,
                 _string_list(table.get("testpaths"), ["."]),
                 _string_list(table.get("python_files"), ["test_*.py", "*_test.py"]),
-                _string_list(table.get("python_functions"), ["test"]),
-                _string_list(table.get("python_classes"), ["Test"]),
             )
-    return folder, ["."], ["test_*.py", "*_test.py"], ["test"], ["Test"]
+    return folder, ["."], ["test_*.py", "*_test.py"]
 
 
 def _testpath_starts(base: Path, entry: str) -> list[Path]:
@@ -222,78 +217,28 @@ def _testpath_starts(base: Path, entry: str) -> list[Path]:
     ]
 
 
-def _pytest_name_match(name: str, patterns: list[str]) -> bool:
-    return any(
-        name.startswith(pattern) or fnmatchcase(name, pattern) for pattern in patterns
-    )
-
-
-def _is_test_class(node: ast.ClassDef, cls_patterns: list[str]) -> bool:
-    if _pytest_name_match(node.name, cls_patterns):
-        return True
-    return any(
-        (isinstance(base, ast.Name) and base.id == "TestCase")
-        or (isinstance(base, ast.Attribute) and base.attr == "TestCase")
-        for base in node.bases
-    )
-
-
-def _defines_pytest_tests(
-    path: Path, fn_patterns: list[str], cls_patterns: list[str]
-) -> bool:
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, SyntaxError):
-        return False
-    for node in tree.body:
-        if isinstance(
-            node, (ast.FunctionDef, ast.AsyncFunctionDef)
-        ) and _pytest_name_match(node.name, fn_patterns):
-            return True
-        if (
-            isinstance(node, ast.ClassDef)
-            and _is_test_class(node, cls_patterns)
-            and (
-                bool(node.bases)
-                or any(
-                    isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and _pytest_name_match(child.name, fn_patterns)
-                    for child in node.body
-                )
-            )
-        ):
-            return True
-    return False
-
-
-def _testpath_files(
-    start: Path,
-    patterns: list[str],
-    fn_patterns: list[str],
-    cls_patterns: list[str],
-) -> list[Path]:
+def _testpath_files(start: Path, patterns: list[str]) -> tuple[list[Path], bool]:
     if start.is_file():
         if start.suffix != ".py" or start.name in {"conftest.py", "__init__.py"}:
-            return []
-        if any(fnmatchcase(start.name, pattern) for pattern in patterns):
-            return [start]
-        return (
-            [start] if _defines_pytest_tests(start, fn_patterns, cls_patterns) else []
-        )
-    return [
-        path
-        for path in sorted(start.rglob("*.py"))
-        if path.is_file()
-        and any(fnmatchcase(path.name, pattern) for pattern in patterns)
-    ]
+            return [], False
+        matches_pattern = any(fnmatchcase(start.name, pattern) for pattern in patterns)
+        return [start], not matches_pattern
+    return (
+        [
+            path
+            for path in sorted(start.rglob("*.py"))
+            if path.is_file()
+            and any(fnmatchcase(path.name, pattern) for pattern in patterns)
+        ],
+        False,
+    )
 
 
-def discover_test_files(
+def _discover_test_files(
     root: Path, group: Group, every: list[Group] | None = None
-) -> tuple[Path, dict[str, int]]:
-    """List pytest test files and byte sizes using only stdlib before pytest exists."""
+) -> tuple[Path, dict[str, int], bool]:
     directory = (root / group["path"]).resolve()
-    base, testpaths, patterns, fn_patterns, cls_patterns = _pytest_discovery(directory)
+    base, testpaths, patterns = _pytest_discovery(directory)
     children = [
         (root / child["path"]).resolve()
         for child in (every or [])
@@ -301,15 +246,27 @@ def discover_test_files(
         and (root / child["path"]).resolve().is_relative_to(directory)
     ]
     sizes: dict[str, int] = {}
+    ambiguous = False
     for entry in testpaths:
         for start in _testpath_starts(base, entry):
-            for path in _testpath_files(start, patterns, fn_patterns, cls_patterns):
+            files, file_ambiguous = _testpath_files(start, patterns)
+            for path in files:
                 rel = path.relative_to(base)
                 if SKIP_TEST_DIRS & set(rel.parts) or any(
                     path.is_relative_to(child) for child in children
                 ):
                     continue
                 sizes[rel.as_posix()] = path.stat().st_size
+                if file_ambiguous:
+                    ambiguous = True
+    return base, sizes, ambiguous
+
+
+def discover_test_files(
+    root: Path, group: Group, every: list[Group] | None = None
+) -> tuple[Path, dict[str, int]]:
+    """List pytest test files and byte sizes using only stdlib before pytest exists."""
+    base, sizes, _ = _discover_test_files(root, group, every)
     return base, sizes
 
 
@@ -323,12 +280,17 @@ def shard_needs_dart(
         or not (root / ".hooks/dart_declarations.pubspec.lock").is_file()
     ):
         return False
-    base, sizes = discover_test_files(root, group, every)
+    base, sizes, ambiguous = _discover_test_files(root, group, every)
     if not sizes:
         return False
     part = gate.get("part")
     count = gate.get("shards")
-    if isinstance(part, str) and part.isdecimal() and isinstance(count, int):
+    if (
+        not ambiguous
+        and isinstance(part, str)
+        and part.isdecimal()
+        and isinstance(count, int)
+    ):
         names = split(shard_weights(root, group, base, sizes), count)[int(part) - 1]
     else:
         names = sorted(sizes)

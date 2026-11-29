@@ -503,38 +503,60 @@ def test_updating_base_matrix_workflow_adds_shard_flag_to_impact(
 
 
 @pytest.mark.parametrize(
-    ("pattern", "plain_rel", "dart_rel", "helper_rel", "dart_body"),
+    ("pattern", "files", "expected_dart_count"),
     [
         (
+            "tests",
+            {
+                "tests/unit/test_plain.py": "def test_ok() -> None:\n    assert True\n",
+                "tests/dart_suite/test_uses_dart.py": (
+                    "import pytest\n\n@pytest.mark.dart\n"
+                    "def test_dart() -> None:\n    assert True\n"
+                ),
+            },
+            1,
+        ),
+        (
             "tests/*",
-            "tests/test_line_coverage.py",
-            "tests/dart_suite/test_uses_dart.py",
-            "tests/switch_off_forms.py",
-            "import pytest\n\n@pytest.mark.dart\ndef test_dart() -> None:\n    assert True\n",
+            {
+                "tests/switch_off_forms.py": "SWITCHES = []\n",
+                "tests/test_plain.py": "def test_ok() -> None:\n    assert True\n",
+                "tests/test_line_coverage.py": (
+                    "import pytest\n\n@pytest.mark.dart\n"
+                    "def test_dart() -> None:\n    assert True\n"
+                ),
+            },
+            2,
         ),
         (
-            "tests/integration/*_scenario.py",
-            "tests/integration/plain_scenario.py",
-            "tests/integration/dart_scenario.py",
-            "tests/integration/helper_scenario.py",
-            "import pytest\n\n@pytest.mark.dart\ndef test_dart() -> None:\n    assert True\n",
+            "tests/*_scenario.py",
+            {
+                "tests/abc_scenario.py": (
+                    "from abc import ABC\n\nclass TestScenario(ABC):\n    pass\n"
+                ),
+                "tests/plain_scenario.py": "def test_ok() -> None:\n    assert True\n",
+                "tests/inherited_scenario.py": (
+                    "import pytest\n\n@pytest.mark.dart\n"
+                    "class TestInheritedDart(Base):\n    pass\n"
+                ),
+            },
+            2,
         ),
         (
-            "tests/integration/*_scenario.py",
-            "tests/integration/plain_scenario.py",
-            "tests/integration/inherited_scenario.py",
-            "tests/integration/helper_scenario.py",
-            "import pytest\n\n@pytest.mark.dart\nclass TestInheritedDart(BaseSuite):\n    pass\n",
+            "tests/*",
+            {
+                "tests/switch_off_forms.py": "SWITCHES = []\n",
+                "tests/test_plain.py": "def test_ok() -> None:\n    assert True\n",
+            },
+            0,
         ),
     ],
 )
 def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
     tmp_path: Path,
     pattern: str,
-    plain_rel: str,
-    dart_rel: str,
-    helper_rel: str,
-    dart_body: str,
+    files: dict[str, str],
+    expected_dart_count: int,
 ) -> None:
     import ci_setup
     import shards
@@ -545,17 +567,10 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
     (tmp_path / "pyproject.toml").write_text(
         f'[tool.pytest.ini_options]\ntestpaths = ["{pattern}"]\n'
     )
-    plain = tmp_path / plain_rel
-    dart = tmp_path / dart_rel
-    helper = tmp_path / helper_rel
-    for path in (plain, dart, helper):
+    for rel, body in files.items():
+        path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-    plain.write_text("def test_ok() -> None:\n    assert True\n")
-    dart.write_text(dart_body)
-    helper.write_text(
-        'SAMPLE = """\ndef test_inside_string() -> None:\n    pass\n"""\n'
-        "class TestEmpty:\n    pass\n"
-    )
+        path.write_text(body)
     group: Group = {
         "path": ".",
         "language": "python",
@@ -575,7 +590,7 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
     }
     base, found = shards.discover_test_files(tmp_path, group, [group])
     assert base.resolve() == tmp_path.resolve()
-    assert sorted(found) == sorted([plain_rel, dart_rel])
+    assert sorted(found) == sorted(files)
     dart_shards = [
         number
         for number in (1, 2)
@@ -584,7 +599,7 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
             tmp_path, shards.shard_groups([group], str(number)), [group]
         )
     ]
-    assert len(dart_shards) == 1
+    assert len(dart_shards) == expected_dart_count
     assert "dart@latest" not in ci_setup.impact_tools(
         tmp_path, shards.shard_groups([group], "rest"), [group]
     )
