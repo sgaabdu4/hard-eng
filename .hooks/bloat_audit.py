@@ -13,33 +13,24 @@ from typing import TypedDict
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
-from python_dead_code_ast import (
+from python_dead_code_ast import dotted_name, without_module_docstring
+from python_package_layout import (
     PyLayout,
     ancestor_dirs,
     build_py_layout,
     declared_entry_points,
-    dotted_name,
     python_module_names,
     resolve_py_targets,
     resolve_python_relative,
-    without_module_docstring,
 )
 from scope_check import SOURCE_FOLDERS, installed_files
 
 SOURCE_SUFFIXES = frozenset(
     {".py", ".ts", ".tsx", ".js", ".jsx", ".dart", ".rs", ".swift"}
 )
-JS_SUFFIXES = frozenset({".ts", ".tsx", ".js", ".jsx"})
-JS_RESOLVE_EXTS = (
-    ".ts",
-    ".tsx",
-    ".js",
-    ".jsx",
-    "/index.ts",
-    "/index.tsx",
-    "/index.js",
-    "/index.jsx",
-)
+JS_EXTS = (".ts", ".tsx", ".js", ".jsx")
+JS_SUFFIXES = frozenset(JS_EXTS)
+JS_RESOLVE_EXTS = (*JS_EXTS, *(f"/index{ext}" for ext in JS_EXTS))
 SKIP_TOP_FOLDERS = frozenset({".agents", ".claude"})
 ENTRY_STEMS = frozenset(
     {
@@ -128,6 +119,9 @@ JS_PASSTHROUGH_ARROW = re.compile(
 )
 DART_IMPORT_RE = re.compile(
     r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""", re.MULTILINE
+)
+PUBSPEC_NAME_RE = re.compile(
+    r"""(?m)^\s*name\s*:\s*['"]?([A-Za-z_]\w*)['"]?\s*(?:#.*)?$"""
 )
 RUST_MOD_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;", re.MULTILINE
@@ -343,23 +337,41 @@ def _extract_pubspec_deps(
     return raw_deps
 
 
+def _load_pubspec_dicts(
+    root: Path, ordered: list[str]
+) -> list[tuple[str, dict[object, object]]]:
+    try:
+        import yaml
+    except ModuleNotFoundError:
+        return [
+            (rel, {"name": match[1]})
+            for rel in ordered
+            if (
+                match := PUBSPEC_NAME_RE.search(
+                    (root / rel).read_text(errors="replace")
+                )
+            )
+        ]
+    loaded: list[tuple[str, dict[object, object]]] = []
+    for rel in ordered:
+        try:
+            data = yaml.safe_load((root / rel).read_text(errors="replace"))
+        except (OSError, yaml.YAMLError):
+            continue
+        if isinstance(data, dict):
+            loaded.append((rel, data))
+    return loaded
+
+
 def _dart_packages(root: Path, pubspecs: list[str]) -> _DartIndex:
     """Index tracked Dart packages and local `path:` deps for O(depth) lookup."""
     if not pubspecs:
         return _DartIndex(packages={}, by_dir={})
-    import yaml
-
     packages: dict[str, list[str]] = {}
     dir_to_name: dict[str, str] = {}
     raw_by_dir: dict[str, dict[str, str | None]] = {}
     ordered = sorted(pubspecs, key=lambda rel: (len(PurePosixPath(rel).parts), rel))
-    for rel in ordered:
-        try:
-            loaded = yaml.safe_load((root / rel).read_text(errors="replace"))
-        except (OSError, yaml.YAMLError):
-            continue
-        if not isinstance(loaded, dict):
-            continue
+    for rel, loaded in _load_pubspec_dicts(root, ordered):
         parent = PurePosixPath(rel).parent.as_posix()
         parent_dir = "" if parent == "." else parent
         prefix = "" if not parent_dir else f"{parent_dir}/"
@@ -372,12 +384,12 @@ def _dart_packages(root: Path, pubspecs: list[str]) -> _DartIndex:
         raw_by_dir[parent_dir] = _extract_pubspec_deps(loaded, parent_dir)
     by_dir: dict[str, _PubspecInfo] = {}
     for parent_dir, deps in raw_by_dir.items():
-        verified: dict[str, str | None] = {}
-        for dep_name, target_dir in deps.items():
-            if target_dir is not None and dir_to_name.get(target_dir) == dep_name:
-                verified[dep_name] = "" if not target_dir else f"{target_dir}/"
-            else:
-                verified[dep_name] = None
+        verified: dict[str, str | None] = {
+            dep: ("" if not target else f"{target}/")
+            if target is not None and dir_to_name.get(target) == dep
+            else None
+            for dep, target in deps.items()
+        }
         by_dir[parent_dir] = _PubspecInfo(
             name=dir_to_name.get(parent_dir), path_deps=verified
         )
@@ -880,26 +892,14 @@ def _is_auditable_module(rel: str, info: ModuleInfo, prefixes: tuple[str, ...]) 
 
 
 def _rank_test_only(graph: _ImportGraph) -> list[TestOnlyEntry]:
-    found: list[TestOnlyEntry] = []
-    for rel, info in graph.infos.items():
-        if not _is_auditable_module(rel, info, graph.prefixes):
-            continue
-        tests = sorted(graph.test_importers.get(rel, []))
-        if tests and not graph.prod_importers.get(rel):
-            found.append(
-                {
-                    "path": rel,
-                    "code_lines": info.code_lines,
-                    "test_importers": tests,
-                }
-            )
-    found.sort(
-        key=lambda item: (
-            -len(item["test_importers"]),
-            -item["code_lines"],
-            item["path"],
-        )
-    )
+    found: list[TestOnlyEntry] = [
+        {"path": rel, "code_lines": info.code_lines, "test_importers": tests}
+        for rel, info in graph.infos.items()
+        if _is_auditable_module(rel, info, graph.prefixes)
+        and (tests := sorted(graph.test_importers.get(rel, [])))
+        and not graph.prod_importers.get(rel)
+    ]
+    found.sort(key=lambda x: (-len(x["test_importers"]), -x["code_lines"], x["path"]))
     return found
 
 
@@ -911,9 +911,9 @@ def _rank_thin_wrappers(graph: _ImportGraph) -> list[ThinWrapperEntry]:
         importers = sorted(
             {*graph.prod_importers.get(rel, []), *graph.test_importers.get(rel, [])}
         )
-        thin_fan_in = len(importers) == 1 and info.code_lines <= THIN_LINE_LIMIT
-        reexport = info.reexport_only and len(importers) <= 1
-        if thin_fan_in or reexport:
+        if (len(importers) == 1 and info.code_lines <= THIN_LINE_LIMIT) or (
+            info.reexport_only and len(importers) <= 1
+        ):
             found.append(
                 {
                     "path": rel,
@@ -923,11 +923,7 @@ def _rank_thin_wrappers(graph: _ImportGraph) -> list[ThinWrapperEntry]:
                 }
             )
     found.sort(
-        key=lambda item: (
-            0 if item["reexport_only"] else 1,
-            item["code_lines"],
-            item["path"],
-        )
+        key=lambda x: (0 if x["reexport_only"] else 1, x["code_lines"], x["path"])
     )
     return found
 
@@ -941,53 +937,39 @@ def _format_report(report: AuditReport) -> str:
         f"{counts['pass_through_functions']} pass-through review candidates)"
     )
     lines = [summary]
-    test_only = report["test_only_modules"]
-    if test_only:
+    if test_only := report["test_only_modules"]:
         lines.append(f"\nTest-only production modules ({counts['test_only_modules']}):")
-        for item in test_only:
-            importers = item["test_importers"]
-            shown = ", ".join(importers[:3])
-            lines.append(
-                f"  {item['path']} ({item['code_lines']} lines, imported only by {len(importers)} test file(s): {shown})"
-            )
-    thin = report["thin_wrapper_modules"]
-    if thin:
+        lines.extend(
+            f"  {it['path']} ({it['code_lines']} lines, imported only by "
+            f"{len(it['test_importers'])} test file(s): {', '.join(it['test_importers'][:3])})"
+            for it in test_only
+        )
+    if thin := report["thin_wrapper_modules"]:
         lines.append(
             f"\nSingle-importer / thin wrapper modules ({counts['thin_wrapper_modules']}):"
         )
-        for item in thin:
-            importers = item["importers"]
-            tag = (
-                "re-export only"
-                if item["reexport_only"]
-                else f"{item['code_lines']} lines"
-            )
-            who = ", ".join(importers) or "none"
-            lines.append(f"  {item['path']} ({tag}, importers: {who})")
-    passthroughs = report["pass_through_functions"]
-    if passthroughs:
+        lines.extend(
+            f"  {it['path']} ({'re-export only' if it['reexport_only'] else str(it['code_lines']) + ' lines'}, "
+            f"importers: {', '.join(it['importers']) or 'none'})"
+            for it in thin
+        )
+    if passthroughs := report["pass_through_functions"]:
         lines.append(
             f"\nShallow pass-through functions — review candidates ({counts['pass_through_functions']}):"
         )
-        for item in passthroughs:
-            lines.append(
-                f"  {item['path']}:{item['line']} {item['name']} -> {item['callee']}"
-            )
-    if not test_only and not thin and not passthroughs:
+        lines.extend(
+            f"  {it['path']}:{it['line']} {it['name']} -> {it['callee']}"
+            for it in passthroughs
+        )
+    if not (test_only or thin or passthroughs):
         lines.append("No deletion or simplification candidates found.")
     return "\n".join(lines)
 
 
 def bloat_audit_command(
-    root: Path,
-    paths: list[str] | None = None,
-    limit: int = 25,
-    as_json: bool = False,
+    root: Path, paths: list[str] | None = None, limit: int = 25, as_json: bool = False
 ) -> int:
     """Run the read-only bloat audit and print text or JSON; always exits 0."""
     report = audit_repository(root, paths=paths, limit=limit)
-    if as_json:
-        print(json.dumps(report, indent=2))
-    else:
-        print(_format_report(report))
+    print(json.dumps(report, indent=2) if as_json else _format_report(report))
     return 0
