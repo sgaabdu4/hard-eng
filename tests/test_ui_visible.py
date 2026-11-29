@@ -85,6 +85,12 @@ SWIFT_VISIBLE_SAMPLES = {
         '  func make() -> UIAlertController { UIAlertController(title: "Hi", message: nil, preferredStyle: .alert) }\n'
         "}\n"
     ),
+    "swift-interp-with-menu": (
+        "import Foundation\n"
+        'let greeting = "Hello \\(user ?? "Guest")"\n'
+        "let menu = NSMenu()\n"
+    ),
+    "swift-interp-inside-string": ('let desc = "Menu: \\(NSMenu())"\n'),
 }
 
 SWIFT_NONVISUAL_SAMPLES = {
@@ -92,6 +98,14 @@ SWIFT_NONVISUAL_SAMPLES = {
     "foundation-nsobject": "import Foundation\nfinal class SyncManager: NSObject { func sync() {} }\n",
     "appkit-pasteboard-only": "import AppKit\nstruct Clipboard { func read() -> String? { NSPasteboard.general.string(forType: .string) } }\n",
     "comment-mentioning-nswindow": "import Foundation\n// Later displayed in NSWindow\nstruct Record { let count: Int }\n",
+    "diagnostic-log-nsmenu": (
+        'import Foundation\nfunc reconnect() { logger.info("NSMenu reconnected") }\n'
+    ),
+    "multiline-string-nsmenu": (
+        "import Foundation\n"
+        'let note = """\n  NSMenu reconnected\n  NSWindow closed\n"""\n'
+    ),
+    "raw-string-nsalert": 'import Foundation\nlet note = #"NSAlert shown"#\n',
 }
 
 DART_VISIBLE_SAMPLES = {
@@ -126,6 +140,7 @@ DART_NONVISUAL_SAMPLES = {
     "pure-logic": "int sum(int a, int b) => a + b;\n",
     "non-flutter-state": "class LoginState extends State {}\n",
     "comment-mentioning-widget": "// Widget note\nint sum(int a, int b) => a + b;\n",
+    "string-mentioning-widget": "const tag = 'Widget rebuilt';\nint sum(int a, int b) => a + b;\n",
 }
 
 
@@ -166,3 +181,54 @@ def test_flutter_painters_render_objects_state_and_widgets_are_visible(
 )
 def test_dart_nonvisual_logic_and_comments_stay_nonvisual(source: str) -> None:
     assert not is_visible(Change("app/lib/logic.dart", "+final v = 1;", source))
+
+
+def test_multiline_block_comment_interior_edit_in_appkit_view_is_not_visible() -> None:
+    source = (
+        "import AppKit\n"
+        "\n"
+        "/*\n"
+        "  New interior doc line without leading star\n"
+        "*/\n"
+        "final class ToolbarView: NSStackView {\n"
+        "  func setup() {}\n"
+        "}\n"
+    )
+    comment_patch = (
+        "@@ -3,3 +3,3 @@\n"
+        " /*\n"
+        "-  Old interior doc line without leading star\n"
+        "+  New interior doc line without leading star\n"
+        " */\n"
+    )
+    assert not is_visible(
+        Change("Sources/App/ToolbarView.swift", comment_patch, source)
+    )
+
+    uncommented = (
+        "import AppKit\n"
+        "\n"
+        "final class ToolbarView: NSStackView {\n"
+        "  func setup() { addSubview(NSButton()) }\n"
+        "}\n"
+    )
+    uncomment_patch = (
+        "@@ -3,5 +3,3 @@\n"
+        " final class ToolbarView: NSStackView {\n"
+        "-/*\n"
+        "   func setup() { addSubview(NSButton()) }\n"
+        "-*/\n"
+        " }\n"
+    )
+    assert is_visible(
+        Change("Sources/App/ToolbarView.swift", uncomment_patch, uncommented)
+    )
+
+    code_patch = (
+        "@@ -6,3 +6,3 @@\n"
+        " final class ToolbarView: NSStackView {\n"
+        "-  func old() {}\n"
+        "+  func setup() {}\n"
+        " }\n"
+    )
+    assert is_visible(Change("Sources/App/ToolbarView.swift", code_patch, source))
