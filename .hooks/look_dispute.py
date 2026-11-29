@@ -24,6 +24,7 @@ CITE = re.compile(r"(.+):(\d+)-(\d+)")
 ANSWER = re.compile(r"(?i)^dispute\s*:\s*(stands|disproved)\s*$")
 RELIES = re.compile(r"(?i)^relies on\s*:\s*(.*?)\s*$")
 PREMISE = re.compile(r"(?i)^premise\s*:\s*(.*?)\s*$")
+NO_PREMISE = re.compile(r"(?i)^(none\b|$)")
 CITE_LINE = re.compile(r"(?i)cite (\d+) line (\d+)")
 PLAIN_FILE = ("100644", "100755")
 PROMPT = (
@@ -219,6 +220,11 @@ def image_of(
     raise problem(f"the item names no image of this run ({frame})")
 
 
+def plain(line: str) -> str:
+    """The line without the list bullet, bold and backtick marks that reviewers add."""
+    return line.replace("*", "").replace("`", "").lstrip("-• ").strip()
+
+
 def verdict_of(answer: str, cites: list[Cite], measured: str) -> tuple[str, str]:
     """The verdict and the relied line of the reviewer's answer; a `disproved` answer must rely on a line inside a cited range, or on the measured fact when one was cited."""
     lines = [line.strip() for line in answer.splitlines() if line.strip()]
@@ -229,10 +235,12 @@ def verdict_of(answer: str, cites: list[Cite], measured: str) -> tuple[str, str]
         )
     if said[1].lower() == "stands":
         return "stands", "none"
-    premise = next((m[1] for line in lines if (m := PREMISE.match(line))), None)
-    if premise is not None and premise.lower().strip(" .`") in ("", "none"):
+    premise = next(
+        (m[1] for line in lines if (m := PREMISE.match(plain(line)))), "none"
+    )
+    if NO_PREMISE.match(premise):
         raise ValueError(
-            "look: dispute not done: the items state no premise, so nothing can be disproved"
+            "look: dispute not done: the answer names no premise, so nothing can be disproved"
         )
     relies = next((m[1] for line in lines if (m := RELIES.match(line))), "")
     if relies.lower() == "measured":
@@ -308,11 +316,18 @@ def decided(
     record["outcome"] = "findings" if failed else "clean"
 
 
-def already_decided(record: dict[str, object], item: str) -> bool:
-    """True when this head's own review decided a dispute that covered the item; a dispute carried from an earlier head does not count."""
+def already_decided(
+    record: dict[str, object], item: str, labels: set[str] | None = None
+) -> bool:
+    """True when this head's own review decided a dispute that covered the item under one of the rules; a dispute carried from an earlier head does not count."""
     return any(
         item in (*cast(list[str], entry.get("items", [])), entry.get("item"))
         and "carried_from" not in entry
+        and (
+            labels is None
+            or "rules" not in entry
+            or bool(labels & set(cast(list[str], entry["rules"])))
+        )
         for entry in cast(list[dict[str, object]], record.get("disputes", []))
     )
 
@@ -371,7 +386,8 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         raise problem("no findings record at this head for these images; run `look`")
     item = " ".join(args.dispute.split())
     found, items = locate(record, item)
-    if any(already_decided(record, each) for each in items):
+    labels = {each.label for each in found}
+    if any(already_decided(record, each, labels) for each in items):
         raise problem("this head already decided a dispute for this element")
     frames = list(dict.fromkeys(frame_of(each) for each in items))
     shown: list[tuple[Path, str, str]] = []
@@ -393,6 +409,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         {
             "item": item,
             "items": items,
+            "rules": sorted(labels),
             "cites": [
                 {
                     "path": cite.path,
