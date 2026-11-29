@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import cast
@@ -16,12 +15,17 @@ from forge import (
     glab_api,
     glab_api_items,
     glab_api_json,
-    glab_host_env,
     glab_repo_arg,
     parse_gitlab_mr_url,
     project_api_path,
 )
 from gate_config import JsonValue
+from gitlab_tools import (
+    gitlab_upload_api_endpoint,
+    glab_api_bytes,
+    sniff_media_type,
+    split_http_response,
+)
 from shipping import (
     _SHA,
     PendingCheck,
@@ -60,9 +64,6 @@ GITLAB_PENDING_STATUSES = frozenset(
 GITLAB_SKIPPED_STATUSES = frozenset(("skipped", "manual"))
 GITLAB_DEPENDENCY_BOTS = frozenset(
     ("renovate", "renovate-bot", "dependabot", "dependabot-gitlab")
-)
-GITLAB_UPLOAD_PATH = re.compile(
-    r"^/(?:.+/)?(?:-/project/\d+/)?uploads/[0-9a-f]{32}/[^/?#\s]+$"
 )
 HTTP_STATUS_LINE = re.compile(r"(?m)^HTTP/\S+\s+(\d{3})\b")
 CONTENT_TYPE_HEADER = re.compile(r"(?im)^content-type:\s*([^;\r\n]+)")
@@ -494,63 +495,82 @@ def gitlab_merge_method(
     return "merge"
 
 
-def check_gitlab_attachment(root: Path, url: str, *, host: str | None = None) -> str:
-    """Verify a GitLab MR upload URL exists and serves an image or video."""
+def _validated_upload_target(url: str, *, host: str | None = None) -> tuple[str, str]:
     parsed = urlparse(url)
     expected_host = host.lower().removesuffix(":443") if host else None
     url_host = parsed.netloc.lower().removesuffix(":443") if parsed.hostname else ""
+    endpoint = gitlab_upload_api_endpoint(parsed.path)
     if (
         parsed.scheme != "https"
         or not url_host
         or (expected_host and url_host != expected_host)
         or parsed.query
         or parsed.fragment
-        or not GITLAB_UPLOAD_PATH.fullmatch(parsed.path)
+        or endpoint is None
     ):
         raise ShippingError("UI evidence URL is not an allowed GitLab upload")
-    target_host = url_host
-    extra = ("--method", "GET", "--include", "--silent")
+    return url_host, endpoint
+
+
+def check_gitlab_attachment(root: Path, url: str, *, host: str | None = None) -> str:
+    """Verify a GitLab MR upload exists via the REST uploads API and serves image/video."""
+    target_host, endpoint = _validated_upload_target(url, host=host)
+    extra = ("--method", "GET", "--include")
     try:
-        response = glab_api(
-            root, url, hostname=target_host, extra=(*extra, "-H", "Range: bytes=0-0")
+        raw = glab_api_bytes(
+            root,
+            endpoint,
+            hostname=target_host,
+            extra=(*extra, "-H", "Range: bytes=0-63"),
+            timeout=30.0,
         )
     except ShippingError:
         try:
-            response = glab_api(root, url, hostname=target_host, extra=extra)
+            raw = glab_api_bytes(
+                root, endpoint, hostname=target_host, extra=extra, timeout=30.0
+            )
         except ShippingError as error:
             raise ShippingError(
                 f"UI evidence attachment is unavailable: {url} ({error})"
             ) from error
-    statuses = HTTP_STATUS_LINE.findall(response)
+    header_text, body = split_http_response(raw)
+    statuses = HTTP_STATUS_LINE.findall(header_text)
     if not statuses or not 200 <= int(statuses[-1]) < 300:
         raise ShippingError(f"UI evidence attachment is unavailable: {url}")
-    types = CONTENT_TYPE_HEADER.findall(response)
+    types = CONTENT_TYPE_HEADER.findall(header_text)
     content_type = types[-1].lower() if types else ""
     if not content_type.startswith(("image/", "video/")):
-        raise ShippingError("UI evidence attachment is not image or video")
-    lengths = CONTENT_LENGTH_HEADER.findall(response)
+        sniffed = (
+            sniff_media_type(body)
+            if content_type in {"", "application/octet-stream"}
+            else None
+        )
+        if sniffed is None:
+            raise ShippingError("UI evidence attachment is not image or video")
+        content_type = sniffed
+    lengths = CONTENT_LENGTH_HEADER.findall(header_text)
     if lengths and int(lengths[-1]) <= 0:
         raise ShippingError("UI evidence attachment has invalid length")
     return content_type
 
 
 def download_gitlab_attachment(root: Path, url: str) -> bytes:
-    parsed = urlparse(url)
-    host = parsed.netloc.lower().removesuffix(":443") if parsed.hostname else None
-    host_args = ["--hostname", host] if host and ":" not in host else []
-    cmd = ["glab", "api", "--method", "GET", *host_args, url]
-    env = glab_host_env(host)
+    target_host, endpoint = _validated_upload_target(url)
     try:
-        result = subprocess.run(
-            cmd, cwd=root, capture_output=True, timeout=120, env=env, check=False
+        data = glab_api_bytes(
+            root,
+            endpoint,
+            hostname=target_host,
+            extra=("--method", "GET"),
+            timeout=120.0,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except ShippingError as error:
         raise ShippingError(
             f"UI evidence attachment cannot be downloaded: {url}"
         ) from error
-    if result.returncode != 0 or not result.stdout:
+    if not data:
         raise ShippingError(f"UI evidence attachment cannot be downloaded: {url}")
-    return result.stdout
+    return data
 
 
 def gitlab_raw_file(

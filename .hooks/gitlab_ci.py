@@ -309,10 +309,23 @@ def _is_unresolved_ref(value: object) -> bool:
     return isinstance(value, dict) and set(value) == {"!reference"}
 
 
+def _has_unresolved_ref(value: object) -> bool:
+    stack: list[object] = [value]
+    while stack:
+        item = stack.pop()
+        if _is_unresolved_ref(item):
+            return True
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+    return False
+
+
 def _resolve_references(
-    data: dict[object, object], value: object, depth: int = 0
+    data: dict[object, object], value: object, hops: int = 0, depth: int = 0
 ) -> object:
-    if depth > 16:
+    if hops > 12 or depth > 64:
         return value
     if isinstance(value, dict):
         if _is_unresolved_ref(value):
@@ -324,16 +337,16 @@ def _resolve_references(
                         cur = cur[part]
                     else:
                         return value
-                return _resolve_references(data, cur, depth + 1)
+                return _resolve_references(data, cur, hops + 1, depth + 1)
             return value
         return {
-            key: _resolve_references(data, item, depth + 1)
+            key: _resolve_references(data, item, hops, depth + 1)
             for key, item in value.items()
         }
     if isinstance(value, list):
         resolved: list[object] = []
         for item in value:
-            part = _resolve_references(data, item, depth + 1)
+            part = _resolve_references(data, item, hops, depth + 1)
             if _is_unresolved_ref(item) and isinstance(part, list):
                 resolved.extend(part)
             else:
@@ -342,13 +355,13 @@ def _resolve_references(
     return value
 
 
-def _flatten_rules(rules: list[object], depth: int = 0) -> list[object]:
-    if depth > 8:
-        return []
+def _flatten_rules(rules: list[object]) -> list[object]:
     flat: list[object] = []
-    for item in rules:
+    stack: list[object] = list(reversed(rules))
+    while stack:
+        item = stack.pop()
         if isinstance(item, list):
-            flat.extend(_flatten_rules(item, depth + 1))
+            stack.extend(reversed(item))
         else:
             flat.append(item)
     return flat
@@ -712,7 +725,7 @@ def _check_job_hits(
     hits += _job_rules_hits(name, job_name, job)
     hits += _job_variable_hits(name, f"job {job_name}", job)
     raw_before = job.get("before_script", default_before)
-    if _is_unresolved_ref(raw_before):
+    if _has_unresolved_ref(raw_before):
         hits.append(
             f"{name}:1 job {job_name} before_script uses unresolved !reference: {FIX}"
         )
@@ -723,7 +736,10 @@ def _check_job_hits(
             f"{name}:1 job {job_name} before_script can exit early before the check: {FIX}"
         )
     hits += _shell_tamper_hits(name, f"job {job_name} before_script", before_raw)
-    script_items = _flatten_script(job.get("script"))
+    raw_script = job.get("script")
+    if _has_unresolved_ref(raw_script):
+        hits.append(f"{name}:1 job {job_name} script uses unresolved !reference: {FIX}")
+    script_items = _flatten_script(raw_script)
     script_text = "\n".join(script_items)
     hits += _shell_tamper_hits(name, f"job {job_name} script", script_text)
     scopes, script_problems = _script_check_scopes(script_items)

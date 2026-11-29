@@ -564,6 +564,44 @@ def test_gitlab_top_level_reference_and_nested_rule_arrays() -> None:
             ".b:\n  workflow: !reference [.a, workflow]\n"
             "workflow: !reference [.a, workflow]\n" + check_job
         ),
+        "deep_default_before_script_ref_chain": (
+            "".join(
+                f".h{i}:\n  bs:\n    - !reference [.h{i + 1}, bs]\n" for i in range(9)
+            )
+            + ".h9:\n  bs:\n    - alias python3=true\n"
+            + "default:\n  before_script:\n    - !reference [.h0, bs]\n"
+            + check_job
+        ),
+        "deep_top_level_before_script_ref_chain": (
+            "".join(
+                f".t{i}:\n  bs:\n    - !reference [.t{i + 1}, bs]\n" for i in range(10)
+            )
+            + ".t10:\n  bs:\n    - alias python3=true\n"
+            + "before_script:\n  - !reference [.t0, bs]\n"
+            + check_job
+        ),
+        "unresolved_ref_inside_before_script_list": (
+            "default:\n  before_script:\n    - echo ok\n    - !reference [.missing, bs]\n"
+            + check_job
+        ),
+        "deep_nested_rules_skip_mr": (
+            "hard-eng:\n  rules:\n"
+            + '    - [[[[[[[[[[{"if": "$CI_PIPELINE_SOURCE == \'merge_request_event\'", "when": "never"}]]]]]]]]]]\n'
+            + "    - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n"
+            + '  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+        ),
+        "deep_nested_workflow_var_override": (
+            "workflow:\n  rules:\n"
+            + '    - [[[[[[[[[[{"if": "$CI_COMMIT_BRANCH == \'main\'", "variables": {"CI_COMMIT_BEFORE_SHA": "HEAD"}}]]]]]]]]]]\n'
+            + "    - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n"
+            + check_job
+        ),
+        "deep_nested_other_job_mr_trigger": (
+            "other:\n  rules:\n"
+            + '    - [[[[[[[[[[{"if": "$CI_PIPELINE_SOURCE == \'merge_request_event\'"}]]]]]]]]]]\n'
+            + "  script:\n    - echo other\n"
+            + check_job
+        ),
     }
     for label, yaml_text in bad_cases.items():
         assert workflow_blocking.workflow_hits(".gitlab-ci.yml", yaml_text), label
