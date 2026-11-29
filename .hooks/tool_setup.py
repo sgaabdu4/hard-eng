@@ -872,7 +872,7 @@ def replace_file(
             shutil.copymode(target, temporary)
         else:
             os.chmod(temporary, 0o644)
-        os.replace(temporary, target)
+        Path(temporary).replace(target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise

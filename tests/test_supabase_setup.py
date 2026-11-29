@@ -8,6 +8,7 @@ from types import ModuleType
 import agent_hooks
 import change_size
 import pytest
+import supabase_setup
 from test_mcp_setup import executable_launcher
 from test_setup import repository
 
@@ -324,7 +325,6 @@ def test_sql_rls_auth_tokenizer_handles_comments_quotes_and_long_policies(
     tmp_path: Path,
 ) -> None:
     import hot_paths
-    import supabase_setup
     import whole_project
     from conftest import commit, init
 
@@ -422,7 +422,6 @@ def test_supabase_round4_custom_domain_scoped_aliases_and_legacy_alias_mcp(
     import re
 
     import mcp_setup
-    import supabase_setup
     from conftest import SOURCE, commit, init
 
     _clear_supabase_env(monkeypatch)
@@ -510,7 +509,6 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
 ) -> None:
     """Reject literal headers on aliased Cloud MCP, preserve quoted SQL case, honor scope overrides, and block IP hosts."""
     import mcp_setup
-    import supabase_setup
     from conftest import commit, init
 
     hdr_repo = tmp_path / "cloud-headers"
@@ -596,7 +594,6 @@ def test_supabase_round5_headers_case_sensitive_alias_override_and_private_ips(
 
 def test_supabase_round8_null_imports_subpath_and_do_block_rls(tmp_path: Path) -> None:
     """Inactive importMap vs imports:null, exact vs prefix alias subpaths, and DO $policy$ blocks."""
-    import supabase_setup
     from conftest import commit, init
 
     inactive_map = tmp_path / "inactive-map"
@@ -665,7 +662,6 @@ def test_supabase_round9_subpath_scope_priority_and_dynamic_execute_rls(
     tmp_path: Path,
 ) -> None:
     """Detect unversioned/aliased Supabase subpaths, honor scoped prefix overrides, and scan EXECUTE dynamic policy SQL."""
-    import supabase_setup
     from conftest import commit, init
 
     unversioned = tmp_path / "unversioned-subpath"
@@ -733,7 +729,6 @@ def test_supabase_round10_rls_type_col_from_col_dynamic_format_prefix_and_mcp_id
 ) -> None:
     """Catch date-column SubPlans and E/format EXECUTE policies, allow local FROM InitPlans, honor longer pkg aliases, and rerun Codex MCP setup cleanly."""
     import mcp_setup
-    import supabase_setup
     from conftest import commit, init
 
     date_col_bad = (
@@ -834,7 +829,6 @@ def test_supabase_round11_schema_qualified_rls_format_args_comments_and_relative
 ) -> None:
     """Separate schema tables and infer outer policy cols in RLS, handle %2$s/%s and pg_catalog.format, and fix comment/relative imports."""
     import hot_paths
-    import supabase_setup
     from conftest import commit, init
 
     schema_split_bad = (
@@ -913,7 +907,6 @@ def test_supabase_round12_chronological_ddl_whole_project_parity_file_scope_and_
 ) -> None:
     """Replay DDL chronologically in both hot_paths and whole_project (including RENAME COLUMN), handle file:// scopes, and format('%*s', ...)."""
     import hot_paths
-    import supabase_setup
     import whole_project
     from conftest import commit, init
 
@@ -979,10 +972,8 @@ def test_supabase_round12_chronological_ddl_whole_project_parity_file_scope_and_
 
 
 def test_supabase_url_validation_parses_each_url_once(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import supabase_setup
-
     orig, calls = supabase_setup.urlparse, list[str]()
 
     def spy(url: str) -> object:
@@ -994,5 +985,15 @@ def test_supabase_url_validation_parses_each_url_once(
     cloud = f"https://mcp.supabase.com/mcp?project_ref={ref}"
     assert supabase_setup._is_local_supabase_mcp_url(local) and len(calls) == 1
     supabase_setup._validate_url_entry(".mcp.json", {"type": "http", "url": local})
-    assert supabase_setup._resolve_cloud_url([{"url": cloud}], ref) == cloud
-    assert len(calls) == 3
+    assert (
+        supabase_setup._resolve_cloud_url([{"url": cloud}], ref) == cloud
+        and len(calls) == 3
+    )
+    calls.clear()
+    mcp = {"mcpServers": {"supabase": {"type": "http", "url": cloud}}}
+    (tmp_path / ".mcp.json").write_text(json.dumps(mcp))
+    monkeypatch.setenv("SUPABASE_URL", f"https://{ref}.supabase.co")
+    assert (
+        supabase_setup.supabase_server(tmp_path) == {"url": cloud}
+        and calls.count(cloud) == 1
+    )

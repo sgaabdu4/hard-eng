@@ -737,3 +737,17 @@ def test_gitlab_local_body_file_and_mr_multi_error_reporting(
     assert problem is not None
     assert "Not checked:" in problem
     assert "UI changes require distinct Before and After" in problem
+
+    def _diff_error(
+        _root: Path, _host: str, _project: str, _iid: int
+    ) -> list[dict[str, object]]:
+        raise shipping.ShippingError("gitlab 502")
+
+    monkeypatch.setattr(gitlab_ship, "gitlab_changed_files", _diff_error)
+    empty_pull = dataclasses.replace(pull, body="")
+    combined = gitlab_ship.gitlab_mr_text_problem(
+        empty_pull, repo, "gitlab.com", "acme/sub/app", 5
+    )
+    assert combined is not None
+    assert "Undo:" in combined
+    assert "gitlab 502" in combined

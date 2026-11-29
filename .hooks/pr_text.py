@@ -471,17 +471,35 @@ def _local_gitlab_context(root: Path) -> tuple[str, str | None] | None:
         return None
 
 
+def _verify_local_base(root: Path, base: str) -> str | None:
+    commit_ref = base + "^{commit}"
+    done = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", commit_ref],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        detail = done.stderr.strip() or "unknown revision"
+        return f"Cannot compare local changes against --base {base!r}: {detail}"
+    return None
+
+
 def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
     from plans import default_branch_point
     from shipping import ShippingError, load_policy
 
     body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
     problems = body_problems(body)
+    base_error = _verify_local_base(root, base) if base is not None else None
+    if base_error is not None:
+        problems.append(base_error)
     try:
         policy = load_policy(root, required=False)
     except ShippingError:
         policy = None
-    if policy is not None and policy["ui_paths"]:
+    if policy is not None and policy["ui_paths"] and base_error is None:
         ref = base or default_branch_point(root) or "HEAD"
         try:
             files = _local_changed_files(root, ref)
@@ -564,7 +582,11 @@ def _ui_form_problems(
     from look import block_problem
     from plan_parent import named_parents
     from plans import is_plan_path
-    from ship_evidence import UI_APPEARANCE_UNCHANGED, attachment_urls
+    from ship_evidence import (
+        UI_APPEARANCE_UNCHANGED,
+        after_attachment_count,
+        attachment_urls,
+    )
     from ui_proof import (
         Change,
         file_names,
@@ -576,13 +598,17 @@ def _ui_form_problems(
 
     problems: list[str] = []
     urls: list[str] = []
+    ui_paths = file_names(files, patterns)
     try:
-        urls = attachment_urls(
-            body, file_names(files, patterns), patterns, gitlab=gitlab
-        )
+        urls = attachment_urls(body, ui_paths, patterns, gitlab=gitlab)
     except ValueError as error:
         problems.append(str(error))
-    if urls and (problem := block_problem(body, len(urls) // 2)):
+    after_count = (
+        len(urls) // 2
+        if urls
+        else (after_attachment_count(body, gitlab) if ui_paths else 0)
+    )
+    if after_count and (problem := block_problem(body, after_count)):
         problems.append(problem)
     changes = [
         Change(

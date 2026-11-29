@@ -314,3 +314,18 @@ def test_validate_plan_checks_present_sections_when_another_section_is_misnamed(
     assert "## Risks + recovery" in message
     assert "unresolved Blockers" in message
     assert "plan Result 'Failed'" in message
+
+    draft_bad = (
+        completed_plan.replace("Status: Complete", "Status: Draft", 1)
+        .replace("## Risks + recovery", "## Risks and recovery")
+        .replace("Blockers: None", "Owner: team")
+        .replace("Handoff: Approval", "Notes: wip")
+    )
+    draft_path = tmp_path / "DRAFT.md"
+    draft_path.write_text(draft_bad)
+    with pytest.raises(ValueError) as draft_refusal:
+        plans.validate_plan(draft_path)
+    draft_msg = str(draft_refusal.value)
+    assert "## Risks + recovery" in draft_msg
+    assert "'Handoff:'" in draft_msg
+    assert "'Blockers:'" in draft_msg

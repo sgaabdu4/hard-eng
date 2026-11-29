@@ -358,3 +358,44 @@ def test_run_gates_caches_shared_registry_fetch_across_groups(
     monkeypatch.setattr(gate_runner, "ROOT", root)
     assert gate_runner.run_gates(groups, 60, None) is False
     assert hits == 1
+
+
+def test_fetch_json_caches_failures_across_concurrent_callers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import freshness
+    import https_open
+    from project_files import keeping
+
+    entered = threading.Event()
+    release = threading.Event()
+    hits = 0
+
+    def slow_timeout(_req: object, timeout: int = 60) -> object:
+        nonlocal hits
+        hits += 1
+        entered.set()
+        release.wait(timeout=2)
+        raise TimeoutError("registry timed out")
+
+    monkeypatch.setattr(https_open, "open_https", slow_timeout)
+    url = "https://pypi.org/pypi/slow-fail/json"
+
+    def call() -> BaseException | None:
+        try:
+            freshness.fetch_json(url)
+        except TimeoutError as err:
+            return err
+        return None
+
+    with keeping("freshness"), ThreadPoolExecutor(max_workers=4) as pool:
+        first = pool.submit(call)
+        assert entered.wait(timeout=2)
+        others = [pool.submit(call) for _ in range(3)]
+        release.set()
+        results = [first.result(), *(f.result() for f in others)]
+    assert hits == 1
+    assert all(isinstance(err, TimeoutError) for err in results)
