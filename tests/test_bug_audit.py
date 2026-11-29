@@ -305,6 +305,12 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/wild/src/parser.mjs": "export const wildRoot = (s) => s;\n",
         "packages/wild/src/modules/parser.mjs": "export const wildMod = (s) => s;\n",
         "packages/wild/src/shared/parser.mjs": "export const wildShared = (s) => s;\n",
+        "apps/worker/bun.lock": "{}\n",
+        "packages/distpkg/package.json": (
+            '{"name": "@workspace/distpkg", '
+            '"exports": {".": {"node": "./dist/parser.mjs", "default": "./src/portable/parser.mjs"}}}\n'
+        ),
+        "packages/distpkg/src/portable/parser.mjs": "export const p = (s) => s;\n",
         "packages/typespkg/package.json": (
             '{"name": "@workspace/typespkg", "exports": "./src/parser.ts"}\n'
         ),
@@ -344,12 +350,13 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { parse } from "@workspace/api/parser";\n'
             'import { nodeParse } from "@workspace/api/node-first";\n'
             'import { bunParse } from "@workspace/api/bun-first";\n'
+            'import { p as distP } from "@workspace/distpkg";\n'
             'import { parseJson } from "@workspace/api/json-parser";\n'
             'import { wildMod } from "@workspace/wild/parser";\n'
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
             'const { dual } = require("@workspace/api/dual");\n'
-            "fc.assert(fc.property(fc.string(), (s) => sign(s) === schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))))) && check(s)));\n"
+            "fc.assert(fc.property(fc.string(), (s) => sign(s) === distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s)))))))))) && check(s)));\n"
         ),
         "packages/web/tests/test_py_cross.py": (
             "from hypothesis import given, strategies as st\n"
@@ -405,6 +412,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/wild/src/parser.mjs": "export const wildRoot = (s) => s.trim();\n",
         "packages/wild/src/modules/parser.mjs": "export const wildMod = (s) => s.trim();\n",
         "packages/wild/src/shared/parser.mjs": "export const wildShared = (s) => s.trim();\n",
+        "packages/distpkg/src/portable/parser.mjs": "export const p = (s) => s.trim();\n",
         "packages/typespkg/src/parser.ts": "export type Parser = (s: string) => string;\nexport const id = (s: string) => s.trim();\n",
         "packages/typeval/src/schema.ts": "export const type = (s: string) => s.trim();\n",
         "packages/lib/src/modules/formatter.ts": "export const fmt = (s: string) => s.trim();\n",
@@ -448,6 +456,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert by_path["packages/wild/src/modules/parser.mjs"]["has_pbt"] is True
     assert by_path["packages/wild/src/shared/parser.mjs"]["has_pbt"] is False
     assert by_path["packages/wild/src/parser.mjs"]["has_pbt"] is False
+    assert by_path["packages/distpkg/src/portable/parser.mjs"]["has_pbt"] is False
     assert by_path["packages/typespkg/src/parser.ts"]["has_pbt"] is False
     assert by_path["packages/typeval/src/schema.ts"]["has_pbt"] is True
     assert by_path["packages/lib/src/modules/formatter.ts"]["has_pbt"] is False

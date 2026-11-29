@@ -43,7 +43,6 @@ JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""
 JS_REQUIRE_STR_RE = re.compile(r"""\brequire\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)""")
 TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
-EXPORT_RESOLVE_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
@@ -393,6 +392,7 @@ class PbtTestMeta:
     pkg_mod_paths: list[tuple[str, ...]]
     js_pkg_imports: list[tuple[str, str]]
     resolved_rel_paths: set[str]
+    uses_bun: bool = False
 
 
 def _lang_family(path: str) -> str:
@@ -560,7 +560,21 @@ def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     )
 
 
-def _scan_pbt_tests(root: Path, head_files: set[str]) -> dict[str, PbtTestMeta]:
+def _test_uses_bun(test_path: str, bun_dirs: set[str]) -> bool:
+    if not bun_dirs:
+        return False
+    if "" in bun_dirs:
+        return True
+    return any(
+        anc.as_posix().lower() in bun_dirs
+        for anc in PurePosixPath(test_path).parents
+        if anc != PurePosixPath(".")
+    )
+
+
+def _scan_pbt_tests(
+    root: Path, head_files: set[str], bun_dirs: set[str]
+) -> dict[str, PbtTestMeta]:
     pbt_links: dict[str, PbtTestMeta] = {}
     for name in sorted(head_files):
         pure = PurePosixPath(name)
@@ -575,7 +589,9 @@ def _scan_pbt_tests(root: Path, head_files: set[str]) -> dict[str, PbtTestMeta]:
             continue
         text = path.read_text(errors="replace")
         if _has_pbt_construct(name, text):
-            pbt_links[name] = _parse_pbt_test_meta(name, text)
+            meta = _parse_pbt_test_meta(name, text)
+            meta.uses_bun = _test_uses_bun(name, bun_dirs)
+            pbt_links[name] = meta
     return pbt_links
 
 
@@ -650,53 +666,35 @@ def _load_pkg_manifest(root: Path, prod_pkg: str) -> JsPkgManifest:
     return JsPkgManifest(name=name, exports=_parse_exports_map(data.get("exports")))
 
 
-def _export_file_exists(low: str, repo_files: frozenset[str]) -> bool:
-    if PurePosixPath(low).suffix in CODE_SUFFIXES:
-        return low in repo_files
-    base = low.removesuffix("/index")
-    return any(
-        f"{base}{ext}" in repo_files or f"{base}/index{ext}" in repo_files
-        for ext in EXPORT_RESOLVE_EXTS
-    )
-
-
-def _resolve_export_leaf(
-    value: str, prod_pkg: str, repo_files: frozenset[str], stem: str | None
-) -> str | None:
+def _resolve_export_leaf(value: str, prod_pkg: str, stem: str | None) -> str | None:
     raw = value.replace("*", stem) if stem is not None else value
     if raw.endswith(".d.ts") or "*" in raw:
         return None
     norm = posixpath.normpath(f"{prod_pkg}/{raw}")
-    if norm.startswith(".."):
-        return None
-    low = norm.lower()
-    return low if _export_file_exists(low, repo_files) else None
+    return None if norm.startswith("..") else norm.lower()
 
 
 def _resolve_export_cond(
     value: object,
     cond: str,
-    target: "ProdTarget",
+    prod_pkg: str,
+    uses_bun: bool,
     stem: str | None = None,
 ) -> str | None:
-    if target.pkg is None:
-        return None
     if isinstance(value, str):
-        return _resolve_export_leaf(value, target.pkg, target.repo_files, stem)
+        return _resolve_export_leaf(value, prod_pkg, stem)
     if isinstance(value, list):
         for sub in value:
-            if found := _resolve_export_cond(sub, cond, target, stem):
+            if found := _resolve_export_cond(sub, cond, prod_pkg, uses_bun, stem):
                 return found
         return None
     if isinstance(value, dict):
         active = (
-            {cond, "node", "bun", "default"}
-            if target.uses_bun
-            else {cond, "node", "default"}
+            {cond, "node", "bun", "default"} if uses_bun else {cond, "node", "default"}
         )
         for key, subval in value.items():
             if key in active and (
-                found := _resolve_export_cond(subval, cond, target, stem)
+                found := _resolve_export_cond(subval, cond, prod_pkg, uses_bun, stem)
             ):
                 return found
     return None
@@ -717,11 +715,14 @@ def _match_wildcard_key(pat: str, export_key: str) -> tuple[int, int, str] | Non
 
 
 def _resolve_exports_entry(
-    export_key: str, cond: str, target: "ProdTarget"
+    export_key: str,
+    cond: str,
+    prod_pkg: str,
+    exports: dict[str, object],
+    uses_bun: bool,
 ) -> tuple[bool, str | None]:
-    exports = target.manifest.exports
     if export_key in exports:
-        return True, _resolve_export_cond(exports[export_key], cond, target)
+        return True, _resolve_export_cond(exports[export_key], cond, prod_pkg, uses_bun)
     best: tuple[int, int, str, object] | None = None
     for pat, val in exports.items():
         if matched := _match_wildcard_key(pat, export_key):
@@ -730,7 +731,7 @@ def _resolve_exports_entry(
                 best = (rank[0], rank[1], matched[2], val)
     if best is None:
         return False, None
-    return True, _resolve_export_cond(best[3], cond, target, best[2])
+    return True, _resolve_export_cond(best[3], cond, prod_pkg, uses_bun, best[2])
 
 
 def _export_norm_matches(norm_low: str, target: "ProdTarget") -> bool:
@@ -764,12 +765,14 @@ class ProdTarget:
     import_keys: set[str]
     target_paths: set[str]
     manifest: JsPkgManifest = field(default_factory=JsPkgManifest)
-    repo_files: frozenset[str] = field(default_factory=frozenset)
-    uses_bun: bool = False
 
 
 def _js_pkg_import_matches(
-    spec: str, cond: str, mod_parts: tuple[str, ...], target: ProdTarget
+    spec: str,
+    cond: str,
+    mod_parts: tuple[str, ...],
+    target: ProdTarget,
+    uses_bun: bool,
 ) -> bool:
     if target.pkg is None:
         return False
@@ -777,7 +780,9 @@ def _js_pkg_import_matches(
     if not _js_pkg_name_matches(spec_pkg, target.pkg, target.manifest):
         return False
     export_key = "." if not raw_subpath else f"./{raw_subpath}"
-    matched_exports, resolved = _resolve_exports_entry(export_key, cond, target)
+    matched_exports, resolved = _resolve_exports_entry(
+        export_key, cond, target.pkg, target.manifest.exports, uses_bun
+    )
     if matched_exports:
         return resolved is not None and _export_norm_matches(resolved, target)
     if not raw_subpath:
@@ -820,7 +825,7 @@ def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
     pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
     if target.lang == "js":
         return any(
-            _js_pkg_import_matches(spec, cond, mod_parts, target)
+            _js_pkg_import_matches(spec, cond, mod_parts, target, meta.uses_bun)
             for spec, cond in meta.js_pkg_imports
         )
     return any(
@@ -835,8 +840,6 @@ def _file_pbt_coverage(
     stats: FileBugStats,
     pbt_links: dict[str, PbtTestMeta],
     manifest_cache: dict[str, JsPkgManifest],
-    repo_files: frozenset[str],
-    uses_bun: bool,
 ) -> tuple[bool, list[str]]:
     exact_stem, import_keys, target_paths = _target_keys(path)
     prod_lang = _lang_family(path)
@@ -854,8 +857,6 @@ def _file_pbt_coverage(
         import_keys=import_keys,
         target_paths=target_paths,
         manifest=manifest,
-        repo_files=repo_files,
-        uses_bun=uses_bun,
     )
     linked = {
         name for name, meta in pbt_links.items() if _test_links_target(meta, target)
@@ -895,19 +896,20 @@ def audit_bugs(
                 stats.latest_commit = sha[:12]
                 stats.latest_subject = subject
             stats.co_tests.update(commit_tests)
-    pbt_links = _scan_pbt_tests(root, head_files)
-    repo_files = frozenset(name.lower() for name in head_files)
-    uses_bun = (
-        any(PurePosixPath(f).name in {"bun.lock", "bun.lockb"} for f in head_files)
-        or (root / "bun.lock").is_file()
-        or (root / "bun.lockb").is_file()
-    )
+    bun_dirs = {
+        "" if (par := PurePosixPath(f).parent.as_posix()) == "." else par.lower()
+        for f in head_files
+        if PurePosixPath(f).name in {"bun.lock", "bun.lockb"}
+    }
+    if (root / "bun.lock").is_file() or (root / "bun.lockb").is_file():
+        bun_dirs.add("")
+    pbt_links = _scan_pbt_tests(root, head_files, bun_dirs)
     manifest_cache: dict[str, JsPkgManifest] = {}
     rows: list[tuple[tuple[object, ...], dict[str, object]]] = []
     for path, stats in by_file.items():
         priority, logic_score = _priority_and_score(path, stats.latest_subject)
         has_pbt, cochanged_hints = _file_pbt_coverage(
-            root, path, stats, pbt_links, manifest_cache, repo_files, uses_bun
+            root, path, stats, pbt_links, manifest_cache
         )
         row: dict[str, object] = {
             "path": path,
