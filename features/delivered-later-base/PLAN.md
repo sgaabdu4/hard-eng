@@ -19,6 +19,8 @@ Deliverables: None
 - A gone screen file is handled: In scope — A screen file that is gone at the later commit still needs After images, and passes with clean evidence
 - The merge commit route is unchanged: In scope — The merge commit route and its test-only carry still pass
 - The refusal names the route: In scope — The refusal names the route
+- The remote base is the fetched ref, not a name that a local branch can take: In scope — A local branch named like the remote base does not make a commit count
+- Records of other images add no noise: In scope — A record of another image adds no judgement and no line to the refusal
 
 ## Repository context
 
@@ -40,7 +42,9 @@ Authority: Autonomous — the coordinator merges through ship; the builder does 
 - [x] A clean capture at a commit that is not on the remote base is refused with its reason → `tests/test_merged_ui_route.py::test_delivered_refuses_a_clean_capture_at_a_commit_that_is_not_on_the_remote_base`
 - [x] A screen file that is gone at the later commit still needs After images, and passes with clean evidence → `tests/test_merged_ui_route.py::test_delivered_passes_at_a_later_base_commit_when_the_screen_file_is_gone`, `tests/test_merged_ui_route.py::test_delivered_refuses_a_gone_screen_file_with_no_attached_after_image`
 - [x] The merge commit route and its test-only carry still pass → `tests/test_merged_ui_route.py::test_delivered_passes_with_a_clean_capture_and_look_at_the_merge_commit`, `tests/test_merged_ui_route.py::test_delivered_still_passes_a_merge_commit_capture_carried_over_a_test_only_commit`
-- [x] The refusal names the route → `tests/test_merged_ui_route.py::test_the_refusal_names_the_later_base_commit_route`
+- [x] The refusal names the route → `tests/test_merged_ui_route.py::test_delivered_passes_at_a_later_base_commit_when_the_merge_commit_has_a_true_finding`
+- [x] A local branch named like the remote base does not make a commit count → `tests/test_merged_ui_route.py::test_a_local_branch_named_like_the_remote_base_does_not_make_a_commit_count`
+- [x] A record of another image adds no judgement and no line to the refusal → `tests/test_merged_ui_route.py::test_a_record_of_another_image_adds_no_judgement_and_no_line_to_the_refusal`
 
 ## Baseline + execution
 
@@ -50,7 +54,8 @@ Execution: One builder, test first. The tests went in the first commit and faile
 
 ## Risks + recovery
 
-The whole screen is judged at the later commit, so a later base commit can have findings that the PR did not cause; those must be fixed on the base branch first, which is the route the refusal now names. Only the commits of capture and look records of the checkout are tried, so a stale record adds one more judgement and one more line in a refusal, never a pass; a record at a commit that is older than the merge commit is skipped without a line. A screen file that is gone (renamed or deleted) at the later commit stays a changed screen, because the check reads the screen files from the PR's own file list and patch, not from the later checkout: the PR body still needs its Before and After images, and the later capture and look still judge the whole screen. Undo is a revert of the change; no stored record changes form.
+The whole screen is judged at the later commit, so a later base commit can have findings that the PR did not cause; those must be fixed on the base branch first, which is the route the refusal now names. Only the commits of capture and look records of the After images (matched by digest) are tried; a record of another image, the PR head, and a commit that is older than the merge commit are skipped without a line, and a commit that fails the merge commit or remote base test gets one line, never a pass. The remote base is tested by its full ref name `refs/remotes/origin/<base>`, so a local branch or tag named `origin/<base>` cannot stand in for it. A screen file that is gone (renamed or deleted) at the later commit stays a changed screen, because the check reads the screen files from the PR's own file list and patch, not from the later checkout: the PR body still needs its Before and After images, and the later capture and look still judge the whole screen. Undo is a revert of the change; no stored record changes form.
+Review declined: .hooks/ui_proof.py:ship_problem downloads the After images again for each judged commit :: only commits of records of this PR's own images are judged, the extra calls run only on a refusal, and sharing one download would change the signature of `ship_problem` for no false block.
 Not checked: a real merged PR through the delivered stage on GitHub; a native screen at a later commit (only a look record names the commit there).
 
 ## ux_reference
@@ -60,7 +65,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: Red first (see Baseline). After the last code change: `tests/test_merged_ui_route.py` 14 passed, and 512 tests across the shipping, delivered, UI quality, local UI proof, capture freshness, look and ship files passed; static gates (format, lint, complexity, annotations, types, dead code, duplicates, declarations) clean.
+Evidence: Red first (see Baseline). After the last code change: `tests/test_merged_ui_route.py` 15 passed, and 513 tests across the shipping, delivered, UI quality, local UI proof, capture freshness, look and ship files passed; static gates (format, lint, complexity, annotations, types, dead code, duplicates, declarations) clean.
 E2E: N/A — the proof is the real ship and look code with a fake GitHub and a fake reviewer, no app journey changes.
 Real service: N/A — no outside service is called.
 Retro: Escaped bug on the base branch, the merge commit route printed by an earlier change had no way out for a screen with true findings in parts the PR did not touch → `tests/test_merged_ui_route.py::test_delivered_passes_at_a_later_base_commit_when_the_merge_commit_has_a_true_finding`, the delivered stage of ship, red before this change.
