@@ -53,8 +53,9 @@ SKIP_DIRS = frozenset(
 def _commit_if_present(root: Path, head: str | None) -> str | None:
     if not head or not (root / ".git").exists():
         return None
+    spec = f"{head}^{{commit}}"
     probe = subprocess.run(
-        ["git", "cat-file", "-e", f"{head}^{{commit}}"],
+        ["git", "cat-file", "-e", spec],
         cwd=root,
         capture_output=True,
         check=False,
@@ -64,8 +65,9 @@ def _commit_if_present(root: Path, head: str | None) -> str | None:
 
 def _read_at(root: Path, rel_path: str, commit: str | None) -> str | None:
     if commit is not None:
+        spec = f"{commit}:{rel_path}"
         result = subprocess.run(
-            ["git", "show", f"{commit}:{rel_path}"],
+            ["git", "show", spec],
             cwd=root,
             capture_output=True,
             check=False,
@@ -80,18 +82,6 @@ def _read_at(root: Path, rel_path: str, commit: str | None) -> str | None:
         return path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return None
-
-
-def _file_exists_at(root: Path, rel_path: str, commit: str | None) -> bool:
-    if commit is not None:
-        probe = subprocess.run(
-            ["git", "cat-file", "-e", f"{commit}:{rel_path}"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        return probe.returncode == 0
-    return (root / rel_path).is_file()
 
 
 def _gate_ui_context(
@@ -129,23 +119,14 @@ def _gate_ui_context(
     return packages, ui_paths
 
 
-def _is_flutter_web_asset(
-    root: Path,
-    target: PurePosixPath,
-    pkg: PurePosixPath,
-    commit: str | None = None,
-) -> bool:
+def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
     web_root = PurePosixPath("web") if pkg == PurePosixPath(".") else pkg / "web"
-    return target.is_relative_to(web_root) and _file_exists_at(
-        root, (web_root / "index.html").as_posix(), commit
-    )
+    return target.is_relative_to(web_root)
 
 
 def _asset_is_native(
-    root: Path,
     name: str,
     packages: list[tuple[PurePosixPath, str]],
-    commit: str | None = None,
 ) -> bool | None:
     target = PurePosixPath(name)
     owners = [
@@ -158,7 +139,7 @@ def _asset_is_native(
     max_depth = max(depth for depth, _, _ in owners)
     deepest = [(pkg, language) for depth, pkg, language in owners if depth == max_depth]
     if any(
-        language == "dart" and _is_flutter_web_asset(root, target, pkg, commit)
+        language == "dart" and _is_flutter_web_asset(target, pkg)
         for pkg, language in deepest
     ):
         return False
@@ -208,11 +189,9 @@ def _is_native_marker(
 
 
 def _is_web_marker(
-    root: Path,
     path: PurePosixPath,
     packages: list[tuple[PurePosixPath, str]],
     ui_paths: list[str],
-    commit: str | None = None,
 ) -> bool:
     name = path.as_posix()
     suffix = path.suffix.lower()
@@ -223,7 +202,7 @@ def _is_web_marker(
     is_web_ui = suffix in WEB_UI_SUFFIXES or (suffix == ".html" and in_ui)
     if not (is_manifest or is_web_ui):
         return False
-    return _asset_is_native(root, name, packages, commit) is not True
+    return _asset_is_native(name, packages) is not True
 
 
 def _repo_is_native_only(
@@ -240,7 +219,7 @@ def _repo_is_native_only(
             continue
         if nonproduction_source(Path(path.as_posix())):
             continue
-        if _is_web_marker(root, path, packages, ui_paths, commit):
+        if _is_web_marker(path, packages, ui_paths):
             return False
         if not has_native and _is_native_marker(root, path, commit):
             has_native = True
@@ -265,8 +244,10 @@ def native_visible_set(
     if root is None:
         return any(name.endswith(native_suffixes) for name in visible)
     commit = _commit_if_present(root, head)
+    if head is not None and (root / ".git").exists() and commit is None:
+        return False
     packages, ui_paths = _gate_ui_context(root, commit)
-    flags = [_asset_is_native(root, name, packages, commit) for name in others]
+    flags = [_asset_is_native(name, packages) for name in others]
     if any(flag is False for flag in flags):
         return False
     if all(flag is True for flag in flags):
