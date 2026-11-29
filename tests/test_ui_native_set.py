@@ -434,3 +434,35 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     assert native_ui.backing_record_is_web(
         repo, reused_head, visible, {"d3"}, lambda _: True
     )
+
+    native_base: dict[str, object] = {
+        "head": middle,
+        "outcome": "clean",
+        "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
+    }
+    native_reused = look_records.combined(
+        [shot1], ["d4"], native_base, {"d4"}, None, repo
+    )
+    native_reused_head = "d" * 40
+    native_reused["head"] = native_reused_head
+    (look_dir / f"{middle}-unrelated.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "images": [
+                    {
+                        "sha256": "d4",
+                        "read_at": "T4",
+                        "carried_from": old_web,
+                        "carried_heads": [old_web],
+                    }
+                ],
+            }
+        )
+    )
+    (look_dir / f"{native_reused_head}-native.json").write_text(
+        json.dumps(native_reused)
+    )
+    assert not native_ui.backing_record_is_web(
+        repo, native_reused_head, visible, {"d4"}, lambda _: True
+    )

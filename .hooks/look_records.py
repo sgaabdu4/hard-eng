@@ -175,17 +175,6 @@ def record_files(
     return found
 
 
-def owned_records(root: Path, head: str) -> list[dict[str, object]]:
-    """Records saved on disk directly for `head`, without carrying from other heads."""
-    return [
-        record
-        for path in _record_paths(root)
-        if path.stem.rpartition("-")[0] == head
-        and (record := _read_record(path)) is not None
-        and record.get("head") == head
-    ]
-
-
 def records_for(root: Path, head: str) -> list[dict[str, object]]:
     return [record for _, record in record_files(root, head, design_rev=head)]
 
@@ -326,6 +315,10 @@ def legacy_carried_heads(
     root: Path, pending: list[tuple[str, str, object]]
 ) -> list[str]:
     """Earlier heads reachable via owned records matching exact `(sha256, read_at)`."""
+    by_head: dict[str, list[Path]] = {}
+    for path in _record_paths(root):
+        by_head.setdefault(path.stem.rpartition("-")[0], []).append(path)
+    cache: dict[str, list[dict[str, object]]] = {}
     found: list[str] = []
     seen: set[tuple[str, str, object]] = set()
     while pending:
@@ -334,7 +327,14 @@ def legacy_carried_heads(
             continue
         seen.add(hop)
         origin, digest, read_at = hop
-        for earlier in owned_records(root, origin):
+        if origin not in cache:
+            cache[origin] = [
+                record
+                for path in by_head.get(origin, ())
+                if (record := _read_record(path)) is not None
+                and record.get("head") == origin
+            ]
+        for earlier in cache[origin]:
             images = earlier.get("images")
             for item in images if isinstance(images, list) else ():
                 if (
@@ -345,7 +345,7 @@ def legacy_carried_heads(
                     continue
                 if isinstance(heads := item.get("carried_heads"), list):
                     found.extend(v for v in heads if isinstance(v, str) and v)
-                if isinstance(parent := item.get("carried_from"), str) and parent:
+                elif isinstance(parent := item.get("carried_from"), str) and parent:
                     found.append(parent)
                     pending.append((parent, digest, read_at))
     return list(dict.fromkeys(found))
