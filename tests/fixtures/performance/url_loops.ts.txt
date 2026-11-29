@@ -89,8 +89,13 @@ export function checkUrls(
   }
 
   for (const [key, value] of Object.entries(params)) {
+    // regular comment above code must not suppress the next statement
     // ruleid: url-parse-in-loop-javascript-destructuring
     count += (URL.parse(base)?.host.length ?? 0) + key.length;
+    // URL.parse(base) inside a line comment stays ignored
+    /* before */
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += new URL(base).host.length; /* after */
     const href = value.trim();
     const normalized = href.toLowerCase();
     count += URL.parse(normalized)?.host.length ?? 0;

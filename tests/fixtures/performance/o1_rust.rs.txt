@@ -31,6 +31,8 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
         r"^admin$", // admin route
         /* mod route */
         r"^mod$",
+        /* ops route */
+        r"^ops$",
     ])
     .unwrap();
     // ruleid: regex-built-in-function-rust
@@ -47,6 +49,7 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
         pattern,
     ])
     .unwrap();
+    let mixed_block_comment_set = RegexSet::new([r"^admin$", /* tenant rule */ pattern, /* staff rule */ r"^mod$"]).unwrap();
     let mixed_qual_set = regex::RegexSet::new(&[r"^admin$", pattern]).unwrap();
     let dynamic_bytes = regex::bytes::Regex::new(pattern).unwrap();
     let fast: HashSet<&str> = allowed.iter().copied().collect();
@@ -69,6 +72,7 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
             && dynamic_set.is_match(pattern)
             && mixed_set.is_match(pattern)
             && mixed_comment_set.is_match(pattern)
+            && mixed_block_comment_set.is_match(pattern)
             && mixed_qual_set.is_match(pattern)
             && dynamic_bytes.is_match(pattern.as_bytes()),
     );
@@ -122,12 +126,14 @@ pub fn sql_queries() -> usize {
     let user_meta = "SELECT raw_user_meta_data->>'name' FROM auth.users";
     let app_meta = "SELECT raw_app_meta_data->>'provider' FROM auth.users";
     let cast_jsonb = "SELECT '{}'::jsonb";
+    let cast_spaced_jsonb = "SELECT '{}':: jsonb";
     let fn_jsonb = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT '{}'::jsonb $$ LANGUAGE sql";
+    let fn_cast_jsonb = "CREATE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT CAST('[]' AS jsonb) $$";
     // ruleid: json-column-rust
     let fn_with_arrow = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT data->>'name' FROM users $$ LANGUAGE sql";
     let mime = "application/json";
     // Stores a jsonb blob.
-    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + fn_jsonb.len() + fn_with_arrow.len() + mime.len()
+    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + cast_spaced_jsonb.len() + fn_jsonb.len() + fn_cast_jsonb.len() + fn_with_arrow.len() + mime.len()
 }
 
 #[cfg(test)]
