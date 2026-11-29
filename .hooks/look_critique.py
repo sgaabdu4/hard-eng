@@ -15,7 +15,9 @@ REQUIRED_CHANGES = 3
 SCORE_LINE = re.compile(r"(?im)^(?:[-*#]+\s*)?score\s*:\s*(10|[1-9])\s*/\s*10\b")
 TELLS_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?ai-made tells(?:\s*\([^)]*\))?\s*:(.*)$")
 CHANGES_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?top\s+3\s+changes\s*:(.*)$")
-NUMBERED_CHANGE = re.compile(r"^(?:[-*]\s*)?([1-3])[.)]\s+\S")
+HEADING_LINE = re.compile(r"^#{1,6}\s+\S")
+WORD_CHAR = re.compile(r"[A-Za-z0-9]")
+NUMBERED_CHANGE = re.compile(r"^(?:[-*]\s*)?([1-3])[.)]\s+(.*)$")
 PROMPT = (
     "You are a harsh, fresh-context design critic seeing this design for the first time. "
     "Open every image in this folder with your image reader: {all_names}. "
@@ -90,12 +92,12 @@ def parse_score(answer: str) -> int | None:
 def _has_tells_section(lines: list[str]) -> bool:
     for index, line in enumerate(lines):
         if match := TELLS_HEAD.match(line):
-            if match[1].strip():
+            if WORD_CHAR.search(match[1]):
                 return True
             for body in lines[index + 1 :]:
-                if CHANGES_HEAD.match(body):
+                if CHANGES_HEAD.match(body) or HEADING_LINE.match(body):
                     return False
-                if body:
+                if WORD_CHAR.search(body):
                     return True
             return False
     return False
@@ -105,9 +107,18 @@ def _has_three_changes(lines: list[str]) -> bool:
     for index, line in enumerate(lines):
         if CHANGES_HEAD.match(line):
             seen: set[int] = set()
+            seen_blank = False
             for body in lines[index + 1 :]:
-                if item := NUMBERED_CHANGE.match(body):
-                    seen.add(int(item[1]))
+                if not body:
+                    seen_blank = True
+                elif HEADING_LINE.match(body):
+                    break
+                elif item := NUMBERED_CHANGE.match(body):
+                    if WORD_CHAR.search(item[2]):
+                        seen.add(int(item[1]))
+                    seen_blank = False
+                elif seen_blank:
+                    break
             return seen == set(range(1, REQUIRED_CHANGES + 1))
     return False
 
