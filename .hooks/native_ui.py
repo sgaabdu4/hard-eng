@@ -364,29 +364,62 @@ def retry_native_heads(
         _RETRY_NATIVE_HEADS.reset(token)
 
 
-def backing_record_heads(
+def is_native(
+    visible: list[str],
+    root: Path | None = None,
+    head: str | Sequence[str] | None = None,
+) -> bool:
+    return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
+
+
+def _record_origins(
+    record: dict[str, object], digests: set[str], *, require_digest: bool = False
+) -> list[str]:
+    images = record.get("images")
+    matched = [
+        item
+        for item in (images if isinstance(images, list) else ())
+        if isinstance(item, dict) and item.get("sha256") in digests
+    ]
+    if require_digest and not matched:
+        return []
+    found = [
+        value
+        for value in (record.get("carried_from"), record.get("head"))
+        if isinstance(value, str) and value
+    ]
+    found.extend(
+        value
+        for item in matched
+        if isinstance(value := item.get("carried_from"), str) and value
+    )
+    return list(dict.fromkeys(found))
+
+
+def backing_record_is_web(
     root: Path,
     head: str,
+    visible: list[str],
+    digests: set[str],
     matches: Callable[[dict[str, object]], bool],
-) -> tuple[str, ...]:
+) -> bool:
     from look_records import records_for
 
     for record in records_for(root, head):
         if not matches(record):
             continue
-        found = [
-            value
-            for value in (record.get("carried_from"), record.get("head"))
-            if isinstance(value, str) and value
-        ]
-        images = record.get("images")
-        if isinstance(images, list):
-            found.extend(
-                value
-                for item in images
-                if isinstance(item, dict)
-                and isinstance(value := item.get("carried_from"), str)
-                and value
-            )
-        return tuple(dict.fromkeys(found))
-    return ()
+        pending = _record_origins(record, digests)
+        seen: set[str] = set()
+        while pending:
+            origin = pending.pop()
+            if origin in seen:
+                continue
+            seen.add(origin)
+            if origin == head:
+                continue
+            if not is_native(visible, root, origin):
+                return True
+            for earlier in records_for(root, origin):
+                pending.extend(_record_origins(earlier, digests, require_digest=True))
+        return False
+    return False
