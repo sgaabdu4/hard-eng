@@ -14,13 +14,11 @@ PY_PACKAGING_TOOLS = frozenset({"setuptools", "poetry", "flit", "pdm", "maturin"
 
 def ancestor_dirs(rel: str) -> Iterator[str]:
     """Yield repository-relative parent directories from deepest to root `""` in O(depth)."""
-    cur = PurePosixPath(rel).parent
-    while True:
-        text = cur.as_posix()
-        yield "" if text == "." else text
-        if text == ".":
-            break
-        cur = cur.parent
+    cur, sep, _ = rel.rpartition("/")
+    while sep:
+        yield cur
+        cur, sep, _ = cur.rpartition("/")
+    yield ""
 
 
 def _join_rel_dir(manifest_dir: str, rel_dir: str) -> str:
@@ -201,6 +199,7 @@ class _PkgManifest:
     dir_to_pkg: dict[str, tuple[str, ...]]
     search_roots: tuple[str, ...]
     search_root_set: frozenset[str]
+    default_roots: tuple[str, ...]
 
 
 def _default_roots_for(m_dir: str) -> tuple[str, ...]:
@@ -229,6 +228,7 @@ def _build_manifest(m_dir: str, data: dict[str, object] | None = None) -> _PkgMa
         dir_to_pkg={k: tuple(v) for k, v in rev.items()},
         search_roots=unique_roots,
         search_root_set=frozenset(unique_roots),
+        default_roots=_default_roots_for(m_dir),
     )
 
 
@@ -265,7 +265,7 @@ def _file_module_names(rel: str, manifest: _PkgManifest) -> list[str]:
     root_set = (
         manifest.search_root_set
         if has_configured
-        else frozenset(_default_roots_for(manifest.manifest_dir))
+        else frozenset(manifest.default_roots)
     )
     for idx in range(1, len(parts)):
         prefix_dir = "/".join(parts[:idx])
@@ -358,12 +358,10 @@ def build_py_layout(
 def _lookup_in_roots(
     roots: tuple[str, ...] | list[str], mod_name: str, file_set: set[str]
 ) -> list[str]:
-    rel_sub = PurePosixPath(*mod_name.split("."))
+    rel_sub = mod_name.replace(".", "/")
     hits: list[str] = []
     for base in roots:
-        stem = (
-            (PurePosixPath(base) / rel_sub).as_posix() if base else rel_sub.as_posix()
-        )
+        stem = f"{base}/{rel_sub}" if base else rel_sub
         for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
             if candidate in file_set and candidate not in hits:
                 hits.append(candidate)
@@ -414,9 +412,7 @@ def resolve_py_targets(
     manifest = _enclosing_manifest(caller_rel, layout.manifests)
     if hits := _resolve_in_manifest(manifest, mod_name, layout.file_set):
         return tuple(hits)
-    if hits := _lookup_in_roots(
-        _default_roots_for(manifest.manifest_dir), mod_name, layout.file_set
-    ):
+    if hits := _lookup_in_roots(manifest.default_roots, mod_name, layout.file_set):
         return tuple(hits)
     return tuple(layout.index.get(mod_name, ()))
 

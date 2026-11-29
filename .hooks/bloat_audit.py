@@ -120,9 +120,6 @@ JS_PASSTHROUGH_ARROW = re.compile(
 DART_IMPORT_RE = re.compile(
     r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""", re.MULTILINE
 )
-PUBSPEC_NAME_RE = re.compile(
-    r"""(?m)^\s*name\s*:\s*['"]?([A-Za-z_]\w*)['"]?\s*(?:#.*)?$"""
-)
 RUST_MOD_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;", re.MULTILINE
 )
@@ -343,15 +340,10 @@ def _load_pubspec_dicts(
     try:
         import yaml
     except ModuleNotFoundError:
-        return [
-            (rel, {"name": match[1]})
-            for rel in ordered
-            if (
-                match := PUBSPEC_NAME_RE.search(
-                    (root / rel).read_text(errors="replace")
-                )
-            )
-        ]
+        from tool_setup import ensure_python_runtime
+
+        ensure_python_runtime()
+        import yaml
     loaded: list[tuple[str, dict[object, object]]] = []
     for rel in ordered:
         try:
