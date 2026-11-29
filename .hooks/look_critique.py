@@ -11,7 +11,7 @@ from look_reviewer import folder_proof, run_first_reviewer
 
 MIN_REFS = 1
 MAX_REFS = 3
-REQUIRED_CHANGES = 3
+REQUIRED_CHANGE_NUMBERS = frozenset(range(1, 4))
 SCORE_LINE = re.compile(r"(?im)^(?:[-*#]+\s*)?score\s*:\s*(10|[1-9])\s*/\s*10\b")
 TELLS_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?ai-made tells(?:\s*\([^)]*\))?\s*:(.*)$")
 CHANGES_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?top\s+3\s+changes\s*:(.*)$")
@@ -119,7 +119,7 @@ def _has_three_changes(lines: list[str]) -> bool:
                     seen_blank = False
                 elif seen_blank:
                     break
-            return seen == set(range(1, REQUIRED_CHANGES + 1))
+            return seen == REQUIRED_CHANGE_NUMBERS
     return False
 
 
