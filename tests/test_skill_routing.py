@@ -300,6 +300,13 @@ def test_visual_artifact_boundary_against_client_report_and_he_plan() -> None:
         == "client-report"
     )
     assert (
+        ranked(
+            index,
+            "Create a PDF release document with screenshots of the new app features for our client",
+        )[0]
+        == "client-report"
+    )
+    assert (
         ranked(index, "Plan the UI screen changes before writing production code")[0]
         == "he-plan"
     )
