@@ -134,7 +134,7 @@ Proof: check
 
 ## HE-REAL-SERVICE-RUN
 
-An outside service is a separate program outside the project's code, such as a hosted database, payment provider, message service, public data API or the project's own hosted backend, reached over a network or vendor CLI. Local file tools (compiler, test runner, local Git) and local test-started database servers are not outside services: run against the deployed app's test or staging project. Fakes can share the code's wrong assumption, so tests pass while the real service fails.
+An outside service is a separate program outside the project's code, reached over a network or through a client program such as a vendor CLI. Examples are a hosted database, payment provider, message service, public data API and the project's own hosted backend. Local file tools (compiler, test runner, local Git) are not outside services. A local database server that tests start is a test copy, not the real service: run against the deployed app's test or staging project. Fakes can share the code's wrong assumption, so tests pass while the real service fails.
 
 A change can add or change a call to an outside service, or the code that builds its request or reads its reply. Before the plan is Complete, run the journey through each changed call one time against the real service. Do the run with a one-time command or by hand. Do not add it to the test suite. Run a write as the code runs it: the same order, and the same transaction if the code uses one. Compare the reply with the fake, for each field that the project's code reads. A field also counts as read when other code of the project reads it after the reply is passed on. If the project's code stores the reply whole, or sends it whole to a place outside the project, each field counts as read. Among the fields that are read, find the ones that the service sets by itself, the ones that are empty in the reply, and the ones that the fake has and the reply lacks. If the reply differs from the fake in a field that is read, correct the fake in the same change. A field that no code of the project reads can stay out of the fake.
 
@@ -150,13 +150,13 @@ The Verification section of the plan has one `Real service:` line, in one of thr
 
 A run on a fake, a mock, a stub, a test double or an in-memory copy is not a real run. Such a run is not a reason for `N/A`. A run after the release is too late, so the line has no form for it. If you have no approved test account, keep the line `Required`, set the plan to Draft with that blocker and ask the user. Only the user can decide to skip the real run: write `N/A — user, <place of the decision>: <reason>`.
 
-The check reads only the form of the line. It cannot prove that the run was done, or that the change calls no outside service. A small change has no plan, so it has no `Real service:` line. The rule still applies: run the journey through each changed call one time against the real service, and tell the user what it returned.
+The check reads only the line's form; it cannot prove the run happened or that no outside service is called. A small change has no plan, so it has no `Real service:` line. The rule still applies: run the journey through each changed call one time against the real service, and tell the user what it returned.
 
 Proof: check
 
 ## HE-SEND-LIMIT
 
-Unattended code runs again without a person starting each run: timed jobs, queue workers, webhook handlers, alarms or retries continuing after a person's request ends. A send is a message to a person (email, SMS, chat, push, page or new issue) or a billed/quota-counted provider call.
+Unattended code is code that can run again without a person starting each run: a timed job, queue worker, webhook handler, alarm or retry that continues after the person's request ends. A send is a message to a person (email, SMS, chat, push, page or new issue) or a call the provider bills or counts against a quota.
 
 Unattended code that can send has a limit: a maximum number of sends for each period. A send that answers one outside event, such as one receipt for each payment, can use one send for each event ID instead of the maximum. This is allowed only when the ID stays the same each time the code runs again for the same event. The count lives outside the run, so the limit holds also when each run fails. An alarm sends one time for a fault, not one time for each failed run. It sends again only after the fault clears or after a set wait, and never more than the maximum for each period. For a change to unattended code or to what starts it, follow the failure path to each send, also to a send in code that the change did not touch.
 
