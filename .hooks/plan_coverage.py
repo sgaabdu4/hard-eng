@@ -124,9 +124,13 @@ def form_errors(sections: dict[str, str]) -> list[str]:
                 )
             ]
         return []
-    for name, wanted in LINES.items():
-        if len(found[name]) != 1 or not found[name][0]:
-            return [f"needs one '{name}:' line: {wanted}"]
+    missing_lines = [
+        f"needs one '{name}:' line: {wanted}"
+        for name, wanted in LINES.items()
+        if len(found[name]) != 1 or not found[name][0]
+    ]
+    if missing_lines:
+        return missing_lines
     entries = [entry.strip() for entry in sources[0].split(";") if entry.strip()]
     unread = [entry for entry in entries if not read_state(entry)]
     if unread:

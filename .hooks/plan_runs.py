@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 import plans
 
@@ -87,4 +88,68 @@ def run_errors(
     except ValueError as error:
         if age is None or age():
             errors.append(f"Verification: {error}; {REAL_HELP} (HE-REAL-SERVICE-RUN)")
+    return errors
+
+
+UX_IMAGE = r"!\[[^\]\n]*\]\((\S[^)\n]*)\)"
+
+
+def _try_field(content: str, name: str, errors: list[str]) -> str | None:
+    try:
+        return plans.field(content, name)
+    except ValueError as error:
+        errors.append(str(error))
+        return None
+
+
+def ux_proof_errors(
+    content: str,
+    *,
+    legacy: bool = False,
+    age: Callable[[], bool] | None = None,
+    plan: Path | None = None,
+) -> list[str]:
+    if plans.NOT_APPLICABLE_WITH_REASON.fullmatch(content.strip()):
+        return []
+    errors: list[str] = []
+    plans._collect(errors, lambda: plans.proof(content, {"Passed"}))
+    if not re.search(UX_IMAGE, content):
+        errors.append(
+            "UX evidence needs a Markdown image reference to the rendered proposal"
+        )
+    if legacy and not plans.SURFACE_FIELD.search(content):
+        return errors
+    surface = _try_field(content, "Surface", errors)
+    if surface is not None and not plans.SURFACE_VALUE.fullmatch(surface):
+        errors.append(
+            "UX Surface needs Existing, New or Mock — actual screen or design-system owner"
+        )
+    before = _try_field(content, "Before", errors)
+    baseline = re.fullmatch(UX_IMAGE, before) if before is not None else None
+    if (
+        before is not None
+        and baseline is None
+        and not (
+            (surface or "").startswith(("New — ", "Mock — "))
+            and plans.NOT_APPLICABLE_WITH_TEXT.fullmatch(before)
+        )
+    ):
+        errors.append(
+            "UX Before needs the actual baseline image; only a new app or design-system mock may explain its absence"
+        )
+    proposed_raw = _try_field(content, "Proposed", errors)
+    proposed = (
+        re.fullmatch(UX_IMAGE, proposed_raw) if proposed_raw is not None else None
+    )
+    if proposed_raw is not None and proposed is None:
+        errors.append("UX Proposed needs a Markdown image of the rendered proposal")
+    if baseline and proposed and baseline[1] == proposed[1]:
+        errors.append(
+            "A visible UX change needs distinct before and proposed image references"
+        )
+    for name in ("Capture", "Review"):
+        plans._collect(errors, lambda n=name: plans.evidence_field(content, n))
+    if not legacy:
+        plans._collect(errors, lambda: plans.judged_plan_controls(content, plan, age))
+        plans._collect(errors, lambda: plans.judged_rules(content, age))
     return errors
