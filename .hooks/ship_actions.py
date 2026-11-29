@@ -408,7 +408,9 @@ def snapshot(
             environment[TOOL_OWNER] = os.pathsep.join(
                 [str(checkout.resolve()), str(root.resolve())]
             )
-            environment[DART_CACHE] = str(Path(temporary) / "dart-cache")
+            dart_cache = str(Path(temporary) / "dart-cache")
+            environment[DART_CACHE] = dart_cache
+            environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
             if prepare:
                 prepare_checkout(root, checkout, environment)
             yield checkout
