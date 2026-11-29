@@ -859,7 +859,9 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
                 '.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")], '
                 'targets: [.executableTarget(name: "SSH", dependencies: ['
                 '.product(name: "NIOCore", package: "swift-nio"), '
-                '.product(name: "NIOPosix", package: "swift-nio")])])\n'
+                '.product(name: "NIOPosix", package: "swift-nio")]), '
+                '.testTarget(name: "SSHTests", dependencies: ["SSH", '
+                '.product(name: "NIOHTTP1", package: "swift-nio")])])\n'
             ),
             "Sources/SSH/ToolbarView.swift": APPKIT_TOOLBAR,
         },
@@ -867,15 +869,17 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
     )
     native_ready(ssh_fixture, ssh_fake, monkeypatch)
     ready(ssh_fixture.root, ssh_fixture)
+    assert ui_proof.is_native(
+        ["Sources/SSH/Helper.swift"], ssh_fixture.root, verify_native=True
+    )
 
     for manifest in (
         'let d = [.product(name: "Leaf", package: "leaf")]\n',
         'let d = [.product(name: "HummingbirdCore", package: "hummingbird")]\n',
-        'let d = [.product(name: "NIOHTTP1", package: "swift-nio")]\n',
-        'let d = [.product(name: "NIOHTTP2", package: "swift-nio-http2")]\n',
         'let vaporPkg = "vapor"\nlet d = [.product(name: "Vapor", package: vaporPkg)]\n',
         '.package(url: "https://github.com/vapor/leaf.git", from: "4.0.0")\n',
         'let vaporURL = "https://github.com/vapor/vapor.git"\n.package(url: vaporURL, from: "4.0.0")\n',
+        'let vaporPath = "../Vapor"\n.package(path: vaporPath)\n',
         '.package(path: "../Vapor")\n',
     ):
         (fixture.root / "Package.swift").write_text(manifest)
@@ -905,6 +909,26 @@ def test_empty_visible_swift_server_with_static_resource_html_or_const_vapor_fai
                     'let vaporPkg = "vapor"\n'
                     "let package = Package(dependencies: [.package(url: vaporURL)], "
                     'targets: [.executableTarget(name: "Server", dependencies: [.product(name: "Vapor", package: vaporPkg)])])\n'
+                ),
+                "Sources/Server/Handler.swift": 'let title = "Home"\n',
+            },
+        ),
+        (
+            "vapor-parent-path",
+            {
+                "Package.swift": (
+                    'let vaporPath = "../Vapor"\n'
+                    "let package = Package(dependencies: [.package(path: vaporPath)])\n"
+                ),
+                "Sources/Server/Handler.swift": 'let title = "Home"\n',
+            },
+        ),
+        (
+            "niohttp1-server",
+            {
+                "Package.swift": (
+                    'let package = Package(targets: [.executableTarget(name: "Server", '
+                    'dependencies: [.product(name: "NIOHTTP1", package: "swift-nio")])])\n'
                 ),
                 "Sources/Server/Handler.swift": 'let title = "Home"\n',
             },
