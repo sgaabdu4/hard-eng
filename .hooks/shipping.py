@@ -699,11 +699,14 @@ def _ui_evidence(
     files: list[dict[str, JsonValue]],
     policy: ShippingPolicy,
     plan: Path | None,
+    merged: str | None,
 ) -> None:
     from ui_proof import check_attachment, ui_evidence
 
     try:
-        ui_evidence(root, pull, files, policy["ui_paths"], plan, check_attachment)
+        ui_evidence(
+            root, pull, files, policy["ui_paths"], plan, check_attachment, merged
+        )
     except ValueError as error:
         raise ShippingError(str(error)) from error
 
@@ -945,7 +948,7 @@ def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
             resolved_root, pull, identity, policy, resolved_plan, stage
         )
         if policy["ui_paths"]:
-            _ui_evidence(resolved_root, pull, files, policy, resolved_plan)
+            _ui_evidence(resolved_root, pull, files, policy, resolved_plan, merged_sha)
         _stage_checks(resolved_root, repository, revision, policy, stage, pull.base_ref)
         if stage == "delivered" and target == "Deploy":
             _delivery(resolved_root, policy, revision, url)

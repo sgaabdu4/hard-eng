@@ -13,8 +13,8 @@ from typing import NamedTuple, cast
 import look
 from challenge import git_text
 from look_answer import fail_parts, part_item
-from look_facts import FACTS, fact_key
-from look_records import owner_prefixes
+from look_facts import FACTS, decided_by_code, fact_key
+from look_records import CODE_STAMP, owner_prefixes
 from look_reviewer import claude_proof, codex_proof, run_first_reviewer
 from plans import split_rule_line
 
@@ -105,7 +105,8 @@ def locate(record: dict[str, object], item: str) -> list[Found]:
                 continue
             if text.startswith(owner_prefixes()):
                 raise problem("an owner check decides this line, not a reviewer")
-            if " — code:" in part:
+            shown = part_item(part)[1]
+            if CODE_STAMP in part and (shown is None or decided_by_code(shown.kind)):
                 raise problem("code decides this item (`— code:`); fix the screen")
             found.append(Found(index, label, parts, fix))
     if found:

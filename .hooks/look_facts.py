@@ -369,7 +369,10 @@ def _covered(kind: str, facts: list[Fact], measured: dict[str, object]) -> str:
         counted = sum(fact.ok is not None for fact in facts)
         if not counted:
             return "align: no align facts in this record, so code does not decide align"
-        return f"align: checked for all {counted} text elements: {outside} not centred in their parent"
+        return (
+            f"align: code checks only a claim about centring, for {counted} text elements ({outside} not centred in their parent); "
+            "it disproves a false claim, and whether a text must be centred is judgement from DESIGN.md"
+        )
     return CLAIM_ONLY[kind].format(count=count)
 
 
@@ -492,6 +495,18 @@ def _touch(element: str, measured: dict[str, object]) -> tuple[bool, str] | None
     return True, f"gap {held[0]} px, the neighbours do not touch"
 
 
+def _off_centre(element: str, measured: dict[str, object]) -> tuple[bool, str] | None:
+    """The default align claim, `not centred`, is disproved by a text that is measured as centred; a text that is not centred leaves the item with the reviewer, because whether it must be centred is a reading of DESIGN.md."""
+    held = [
+        row
+        for row in _held(measured, "texts", _at, element)
+        if isinstance(row.get("centred"), bool)
+    ]
+    if not held or not all(row["centred"] for row in held):
+        return None
+    return True, f"text-align {held[0].get('align')}, centred in its parent"
+
+
 STATES = {"square": _square, "centred": _centred, "touch": _touch}
 NAME_JOIN = re.compile(
     r"\s*(?:,\s*(?:(?:and|or)\s+)?|&\s*|(?:and|or)\s+)", re.IGNORECASE
@@ -545,9 +560,9 @@ def _weight_claim(
     return None
 
 
-def decided_by_code(kind: str, note: str) -> bool:
-    """True when code gives a Pass or a Fail for an item of this kind with this note, whatever the fact is: `size`, `tap`, `far`, and `align` with no claim in the note. A claim-only kind, and a note that claims `centred`, are decided only in one direction (a true claim stays with the reviewer), so they are not."""
-    return kind in FACTS and kind not in CLAIM_ONLY and not claimed_state(kind, note)
+def decided_by_code(kind: str) -> bool:
+    """True when code gives a Pass or a Fail for an item of this kind, whatever the fact is: only a kind with a fixed limit (`size`, `tap`, `far`). Any other kind, `align` included, is decided only in one direction, because code disproves a false claim and a true claim stays with the reviewer."""
+    return kind in NOTES
 
 
 def verdict(
@@ -561,10 +576,11 @@ def verdict(
         return _weight_claim(element, measured, claim)
     if state := claimed_state(kind, claim):
         return STATES[state](element, measured)
-    build = FACTS.get(kind)
-    if build is None or kind in CLAIM_ONLY:
+    if kind == "align":
+        return _off_centre(element, measured)
+    if not decided_by_code(kind):
         return None
-    hits = [fact for fact in build(measured) if fact.key == element]
+    hits = [fact for fact in FACTS[kind](measured) if fact.key == element]
     if not hits or any(fact.ok is None for fact in hits):
         return None
     if len({fact.ok for fact in hits}) != 1:
