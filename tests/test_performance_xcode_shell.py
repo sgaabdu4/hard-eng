@@ -1,10 +1,12 @@
 """Xcode shell preparation expands unquoted tildes once, blocks traversal/symlinks/non-test actions, and emits pure quoted literals."""
 
+import contextlib
 import json
 import os
 import subprocess
 import sys
 import threading
+from collections.abc import Generator
 from pathlib import Path
 from types import ModuleType
 
@@ -870,3 +872,36 @@ def test_prepare_preserves_git_config_safe_directory_while_stripping_overrides(
     assert captured[0]["GIT_CONFIG_VALUE_0"] == "*"
     assert "GIT_LITERAL_PATHSPECS" not in captured[0]
     assert "GIT_DIR" not in captured[0]
+
+
+def test_prepare_refuses_tracked_file_even_with_untracked_hardlink_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _, tracked_file, _, _ = _init_tracked_fixture_repo(tmp_path)
+    early_alias = repo / "Tests/Fixtures/000-alias.xcresult"
+    os.link(tracked_file, early_alias)
+    real_scandir = os.scandir
+
+    @contextlib.contextmanager
+    def _alias_first_scandir(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+    ) -> Generator[list[os.DirEntry[str]]]:
+        with real_scandir(os.fsdecode(path)) as entries:
+            yield sorted(entries, key=lambda entry: entry.name)
+
+    monkeypatch.setattr(os, "scandir", _alias_first_scandir)
+    for target in (
+        "Tests/Fixtures/Single.xcresult",
+        "Tests/Fixtures/single.xcresult",
+        "Tests/Fixtures/000-alias.xcresult",
+    ):
+        with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
+            performance_reports.prepare_performance_gate(
+                "performance-xcode",
+                ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target],
+                repo,
+                "swift",
+                gate_runner.reject_test_filters,
+            )
+    assert tracked_file.read_text() == "tracked-file"
+    assert early_alias.read_text() == "tracked-file"
