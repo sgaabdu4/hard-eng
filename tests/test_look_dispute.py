@@ -269,7 +269,7 @@ def test_the_dispute_prompt_of_one_item_holds_only_the_item_the_image_and_the_ci
         "nothing. Reply with exactly three lines: `Premise: <the premise in one line, or "
         "none>`, then `DISPUTE: stands` or `DISPUTE: disproved`, then `Relies on: cite "
         "<n> line <k>`, `Relies on: measured` or `Relies on: none`."
-        f"\n\nFail items:\n{item}\n\nCited lines (the repository at HEAD):\n"
+        f"\n\nFail items:\nDesign system:\n{item}\n\nCited lines (the repository at HEAD):\n"
         "[cite 1] src/form.ts lines 2-3\n2:   email: (value: string) => value.length >= 0,\n3: };"
         "\n\nMeasured facts of Chip in image-1.png:\n- radius: corner radius 6 px"
     )
@@ -575,8 +575,8 @@ def test_a_record_that_carries_one_image_keeps_the_disputes_it_rests_on(
         {k: v for k, v in entry.items() if k != "carried_from"} for entry in held
     ] == base["disputes"]
     assert all(entry["carried_from"] == base["head"] for entry in held)
-    assert not look_dispute.already_decided(record, str(held[0]["item"]))
-    assert look_dispute.already_decided(base, str(held[0]["item"]))
+    assert not look_dispute.decided_rules(record, [str(held[0]["item"])])
+    assert look_dispute.decided_rules(base, [str(held[0]["item"])]) == {"Design system"}
     (project / "src/form.ts").write_text(FORM.replace(">= 0", "> 0"))
     head = commit(project, "the rule changed")
     assert not look_dispute.cites_hold(project, head, record)
@@ -693,8 +693,9 @@ def test_a_reviewer_that_opens_only_some_of_the_images_decides_nothing(
     assert record_file(project, images).read_text() == before
 
 
+@pytest.mark.parametrize("first", [DISPROVE, f"Premise: {PREMISE}\n{STANDS}"])
 def test_a_dispute_of_one_rule_leaves_another_rule_open_to_its_own_dispute(
-    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
     images = found_widths(
         tmp_path,
@@ -702,15 +703,33 @@ def test_a_dispute_of_one_rule_leaves_another_rule_open_to_its_own_dispute(
         monkeypatch,
         {"Design system": [WIDTHS[0], WIDTHS[1]], "Hierarchy": [WIDTHS[0]]},
     )
-    install_agent(tmp_path, "claude", 3, DISPROVE)
-    assert dispute(project, images, WIDTHS[1], ["src/form.ts:2-2"]) == 1
-    after = stored(project, images)
-    assert any(
-        line.startswith("Hierarchy: Fail") for line in cast(list[str], after["rules"])
-    )
+    install_agent(tmp_path, "claude", 3, first)
+    dispute(project, images, WIDTHS[1], ["src/form.ts:2-2"])
     install_agent(tmp_path, "claude", 3, f"Premise: {PREMISE}\n{STANDS}")
     assert dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"]) == 1
-    assert len(cast(list[object], stored(project, images)["disputes"])) == 2
+    held = cast(list[dict[str, object]], stored(project, images)["disputes"])
+    assert [entry["rules"] for entry in held] == [["Design system"], ["Hierarchy"]]
+    install_agent(tmp_path, "claude", 3, DISPROVE)
+    assert "already decided" in refused(project, images, WIDTHS[0], ["src/form.ts:2-2"])
+
+
+def test_the_dispute_prompt_names_each_rule_and_the_reason_that_opens_its_line(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(
+        tmp_path,
+        project,
+        monkeypatch,
+        {
+            "Design system": [f"The label hides the field. {WIDTHS[0]}", *WIDTHS[1:]],
+            "Hierarchy": [f"Two labels compete. {WIDTHS[0]}"],
+        },
+    )
+    log = install_agent(tmp_path, "claude", 3, DISPROVE)
+    dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"])
+    prompt = json.loads(log.read_text())["stdin"]
+    assert "Design system: The label hides the field.\n" + WIDTHS[0] in prompt
+    assert "Hierarchy: Two labels compete.\n" + WIDTHS[0] in prompt
 
 
 def test_a_dispute_judges_each_frame_that_the_item_names_and_no_other_element(

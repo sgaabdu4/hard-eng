@@ -60,6 +60,7 @@ class Found(NamedTuple):
     label: str
     parts: list[str]
     fix: str
+    why: str
 
 
 def problem(text: str) -> ValueError:
@@ -142,9 +143,12 @@ def in_group(part: str, item: str, element: str) -> bool:
     return bool(element and shown and shown.element == element and not code_part(part))
 
 
-def locate(record: dict[str, object], item: str) -> tuple[list[Found], list[str]]:
-    """The Fail lines of this head's record that hold the group of the item, and the items of the group in record order. The group is the named item and every judged item of the same element key under the same rules, in any image of the run."""
+def locate(
+    record: dict[str, object], item: str, skip: set[str] | None = None
+) -> tuple[list[Found], list[str]]:
+    """The Fail lines of this head's record that hold the group of the item, and the items of the group in record order. The group is the named item and every judged item of the same element key under the same rules, in any image of the run; the rules in `skip` are left out."""
     labels, element = named_labels(record, item)
+    labels -= skip or set()
     founds: list[Found] = []
     items: list[str] = []
     for index, line in enumerate(cast(list[str], record.get("rules", []))):
@@ -158,7 +162,9 @@ def locate(record: dict[str, object], item: str) -> tuple[list[Found], list[str]
         parts, fix = fail_parts(line)
         members = [held(part) for part in parts if in_group(part, item, element)]
         if members:
-            founds.append(Found(index, label, parts, fix))
+            founds.append(
+                Found(index, label, parts, fix, part_item(parts[0])[0].strip())
+            )
             items.extend(members)
     return founds, list(dict.fromkeys(items))
 
@@ -317,19 +323,38 @@ def decided(
     record["outcome"] = "findings" if failed else "clean"
 
 
-def already_decided(
-    record: dict[str, object], item: str, labels: set[str] | None = None
-) -> bool:
-    """True when this head's own review decided a dispute that covered the item under one of the rules; a dispute carried from an earlier head does not count."""
-    return any(
-        item in (*cast(list[str], entry.get("items", [])), entry.get("item"))
-        and "carried_from" not in entry
-        and (
-            labels is None
-            or "rules" not in entry
-            or bool(labels & set(cast(list[str], entry["rules"])))
-        )
+def decided_rules(record: dict[str, object], items: list[str]) -> set[str]:
+    """The rules under which this head's own review already decided a dispute that covered one of the items; a dispute carried from an earlier head does not count."""
+    return {
+        rule
         for entry in cast(list[dict[str, object]], record.get("disputes", []))
+        if "carried_from" not in entry
+        and {*items} & {*cast(list[str], entry.get("items", [])), entry.get("item")}
+        for rule in cast(list[str], entry.get("rules", []))
+    }
+
+
+def group_of(record: dict[str, object], item: str) -> tuple[list[Found], list[str]]:
+    """The group of the item under the rules that no dispute of this head has decided for it; a refusal when each rule was decided."""
+    found, items = locate(record, item)
+    done = decided_rules(record, items)
+    if done:
+        found, items = locate(record, item, done)
+    if not found:
+        raise problem("this head already decided a dispute for this element")
+    return found, items
+
+
+def items_text(found: list[Found], items: list[str]) -> str:
+    """The items of the group under the name of each rule and the reason that opens its Fail line."""
+    return "\n\n".join(
+        "\n".join(
+            [
+                f"{each.label}: {each.why}".strip(),
+                *(held(part) for part in each.parts if held(part) in items),
+            ]
+        )
+        for each in found
     )
 
 
@@ -386,10 +411,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     if not isinstance(record, dict) or record.get("outcome") != "findings":
         raise problem("no findings record at this head for these images; run `look`")
     item = " ".join(args.dispute.split())
-    found, items = locate(record, item)
-    labels = {each.label for each in found}
-    if any(already_decided(record, each, labels) for each in items):
-        raise problem("this head already decided a dispute for this element")
+    found, items = group_of(record, item)
     frames = list(dict.fromkeys(frame_of(each) for each in items))
     shown: list[tuple[Path, str, str]] = []
     for frame in frames:
@@ -398,7 +420,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     measured = measured_text(root, shown, args.measured) if args.measured else ""
     prompt = PROMPT.format(
         images=", ".join(frames),
-        items="\n".join(items),
+        items=items_text(found, items),
         cites=cites_text(cites),
         measured=measured,
     )
@@ -410,7 +432,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         {
             "item": item,
             "items": items,
-            "rules": sorted(labels),
+            "rules": sorted({each.label for each in found}),
             "cites": [
                 {
                     "path": cite.path,
