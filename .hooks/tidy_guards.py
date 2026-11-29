@@ -1,5 +1,6 @@
 """The checks the tidy runs before it removes anything, and the commands they use."""
 
+import fcntl
 import os
 import re
 import shutil
@@ -249,6 +250,100 @@ def cargo_target(worktree: Path) -> bool:
     with suppress(OSError):
         return tag.read_text().startswith(CARGO_SIGNATURE)
     return False
+
+
+def flutter_build_cache(worktree: Path) -> bool:
+    return (worktree / "pubspec.yaml").is_file() and (
+        worktree / ".dart_tool/flutter_build"
+    ).is_dir()
+
+
+def next_build_cache(worktree: Path) -> bool:
+    return (worktree / "package.json").is_file() and (worktree / ".next/cache").is_dir()
+
+
+DART_PLUGIN_DAYS = 7
+CACHE_PRUNE_STAMP = "cache-pruned"
+
+
+def _prune_uv_dir(cache_dir: Path, explicit: bool) -> None:
+    if not cache_dir.is_dir() or shutil.which("uv") is None:
+        return
+    with (cache_dir / ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            note(f"skipped uv cache prune ({cache_dir}): cache in use")
+            return
+    arguments = ("--cache-dir", str(cache_dir)) if explicit else ()
+    done = tidy_run(cache_dir, 120, "uv", "cache", "prune", *arguments)
+    if done.returncode == 0:
+        note(f"pruned uv cache {cache_dir}")
+
+
+def _entry_stale(entry: Path, cutoff: float) -> bool:
+    try:
+        if entry.stat().st_mtime > cutoff:
+            return False
+        with os.scandir(entry) as children:
+            for child in children:
+                if child.stat(follow_symlinks=False).st_mtime > cutoff:
+                    return False
+                if child.is_dir(follow_symlinks=False):
+                    with os.scandir(child.path) as nested:
+                        if any(
+                            item.stat(follow_symlinks=False).st_mtime > cutoff
+                            for item in nested
+                        ):
+                            return False
+        return True
+    except OSError:
+        return False
+
+
+def _prune_dart_plugins(home: Path, opened: set[str] | None, now: float) -> None:
+    plugins = home / ".dartServer/.plugin_manager"
+    if opened is None or plugins.is_symlink() or not plugins.is_dir():
+        return
+    cutoff = now - DART_PLUGIN_DAYS * 86400
+    for entry in plugins.iterdir():
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        if inside(entry, opened) or not _entry_stale(entry, cutoff):
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+        note(f"removed stale dart plugin cache {entry}")
+
+
+def prune_shared_caches(
+    shared: Path | None = None,
+    home: Path | None = None,
+    opened: set[str] | None = None,
+) -> None:
+    """At most once a day, prune unlocked uv caches and stale Dart analyzer plugin caches."""
+    from tool_setup import shared_tool_folder
+
+    root = shared_tool_folder() if shared is None else shared
+    user_home = Path.home() if home is None else home
+    stamp = root / CACHE_PRUNE_STAMP
+    with suppress(OSError):
+        if stamp.is_file() and not idle(stamp.stat().st_mtime):
+            return
+    with suppress(OSError):
+        root.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(f"{time.time()}\n")
+    with suppress(*ITEM_ERRORS):
+        _prune_uv_dir(root / "uv-cache", True)
+    with suppress(*ITEM_ERRORS):
+        if shutil.which("uv") is not None:
+            found = tidy_run(user_home, 30, "uv", "cache", "dir")
+            default = Path(found.stdout.strip()) if found.returncode == 0 else None
+            if default is not None and not same_place(default, root / "uv-cache"):
+                _prune_uv_dir(default, False)
+    with suppress(*ITEM_ERRORS):
+        _prune_dart_plugins(
+            user_home, open_paths() if opened is None else opened, time.time()
+        )
 
 
 def quiet_folders(target: Path) -> bool:

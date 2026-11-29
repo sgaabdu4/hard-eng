@@ -809,7 +809,7 @@ def test_uvx_tools_wait_two_days_after_a_release(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime(2026, 11, 10, 13, 45, 10, tzinfo=UTC)
-    cutoff = ["--exclude-newer", "2026-11-08T13:00:00Z"]
+    cutoff = ["--exclude-newer", "2026-11-08T00:00:00Z"]
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
     assert tool_setup.managed_command(["ruff", "check"], now=now) == [
