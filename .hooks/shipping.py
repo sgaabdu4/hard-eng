@@ -9,7 +9,6 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Generator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -861,37 +860,16 @@ def _ready_state(
         raise ShippingError("local task branch or HEAD does not match PR")
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
-    from change_size import commits_problem
-    from pr_text import body_problem, ready_problem
-    from ship_actions import rebase_problem
     from ship_record import route
+    from ship_scope import ready_threads_and_text, run_parallel_when
 
     found = route(root, pull, policy["base"])
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        compare_job = pool.submit(
-            _current_with_base, root, identity, pull, policy["base"]
-        )
-        threads = _complete_nodes(
-            _graphql_pull(root, *identity, _THREADS_QUERY)[1].get("reviewThreads")
-        )
-        if threads is None or any(
-            node.get("isResolved") is not True for node in threads
-        ):
-            raise ShippingError("a review conversation is unresolved or uncounted")
-        if problem := (
-            ready_problem(pull, root, identity[2])
-            or body_problem(pull.body)
-            or (None if found in ("release", "join") else commits_problem(pull.commits))
-            or (
-                rebase_problem(
-                    root, "/".join(identity[:2]), pull.base_ref, pull.head_sha
-                )
-                if pull.rebaseable is False and found is None
-                else None
-            )
-        ):
-            raise ShippingError(problem)
-        compare_job.result()
+    needs_rebase_check = pull.rebaseable is False and found is None
+    run_parallel_when(
+        not needs_rebase_check,
+        lambda: _current_with_base(root, identity, pull, policy["base"]),
+        lambda: ready_threads_and_text(root, pull, identity, found, needs_rebase_check),
+    )
     if pull.mergeable is not True or pull.mergeable_state != "clean":
         _checks(root, "/".join(identity[:2]), pull.head_sha, policy, True)
     bypass = pull.mergeable is True and pull.mergeable_state == "blocked"
