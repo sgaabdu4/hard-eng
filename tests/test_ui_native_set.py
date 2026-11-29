@@ -344,3 +344,60 @@ def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
     git(sparse, "update-index", "--skip-worktree", "Sources/App/View.swift")
     (sparse / "Sources/App/View.swift").unlink()
     assert ui_proof.is_native(["Resources/example.svg"], sparse)
+
+
+def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import native_ui
+    from conftest import init
+
+    repo = tmp_path / "carry-chain"
+    init(repo)
+    (repo / "app/web/icons").mkdir(parents=True)
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
+    )
+    (repo / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
+    commit(repo, "web head")
+    old_web = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    commit(repo, "middle native head")
+    middle = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "notes.txt").write_text("docs\n")
+    commit(repo, "latest native head")
+    head = git(repo, "rev-parse", "HEAD").strip()
+
+    look_dir = repo / ".git/hard-eng/look"
+    look_dir.mkdir(parents=True)
+    (look_dir / f"{middle}-1.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "images": [{"sha256": "d1", "carried_from": old_web}],
+            }
+        )
+    )
+    (look_dir / f"{head}-1.json").write_text(
+        json.dumps(
+            {
+                "head": head,
+                "images": [
+                    {"sha256": "d1", "carried_from": middle},
+                    {"sha256": "d2"},
+                ],
+            }
+        )
+    )
+
+    visible = ["app/web/icons/brand.svg"]
+    assert native_ui.backing_record_is_web(repo, head, visible, {"d1"}, lambda _: True)
+    assert not native_ui.backing_record_is_web(
+        repo, head, visible, {"d2"}, lambda _: True
+    )

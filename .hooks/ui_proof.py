@@ -14,11 +14,10 @@ from urllib.parse import urlparse
 from gate_config import JsonValue
 from native_ui import (
     ASSETS,
-    NATIVE,
-    backing_record_heads,
+    backing_record_is_web,
     guideline_problem,
+    is_native,
     native_heads,
-    native_visible_set,
     retry_native_heads,
 )
 from plans import _is_test as is_test_path
@@ -643,14 +642,6 @@ def look_problem(
     )
 
 
-def is_native(
-    visible: list[str],
-    root: Path | None = None,
-    head: str | Sequence[str] | None = None,
-) -> bool:
-    return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
-
-
 def surface_routes(plan_text: str) -> list[str]:
     """Every route that the plan's `Surface: Existing — /a, /b and /c, rendered by ...` line names, or an empty list."""
     found = SURFACE_ROUTES.search(reference_section(plan_text))
@@ -676,17 +667,15 @@ def evidence_problem(
         root, head, body, after, plan_rel, plan_digest, full_read
     ):
         return problem
-    rec_heads = backing_record_heads(
+    if backing_record_is_web(
         root,
         head,
-        lambda rec: (
-            look_record_problem(rec, head, body, after, root, plan_rel, plan_digest)
+        visible,
+        {sha256(data) for data in after},
+        lambda r: (
+            look_record_problem(r, head, body, after, root, plan_rel, plan_digest)
             is None
         ),
-    )
-    if any(
-        rec_head != head and not is_native(visible, root, rec_head)
-        for rec_head in rec_heads
     ):
         return measured_problem(root, head, after, routes)
     return None
