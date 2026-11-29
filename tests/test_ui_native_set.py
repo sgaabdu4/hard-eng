@@ -118,6 +118,12 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
     assert ui_proof.is_native(["Sources/App/Icon.swift", "Resources/example.svg"])
     assert not ui_proof.is_native(["Resources/example.svg"])
 
+
+def test_basic_mode_swift_and_cocoa_assets_are_native_only_without_web_ui(
+    tmp_path: Path,
+) -> None:
+    import json
+
     for order in (
         [{"path": ".", "language": "dart"}, {"path": ".", "language": "javascript"}],
         [{"path": ".", "language": "javascript"}, {"path": ".", "language": "dart"}],
@@ -187,6 +193,10 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
     (swift_server / "Resources/Views/home.leaf").write_text("<h1>Hi</h1>\n")
     (swift_server / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
     assert not ui_proof.is_native(["Public/images/brand.svg"], swift_server)
+
+
+def test_basic_mode_mixed_and_sibling_packages_fail_closed(tmp_path: Path) -> None:
+    import json
 
     swift_with_py = tmp_path / "swiftpm-python"
     (swift_with_py / "Sources/App").mkdir(parents=True)
