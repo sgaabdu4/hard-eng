@@ -146,7 +146,11 @@ def locate(record: dict[str, object], item: str) -> tuple[list[Found], list[str]
     items: list[str] = []
     for index, line in enumerate(cast(list[str], record.get("rules", []))):
         label, verdict, text, _ = split_rule_line(line)
-        if label not in labels or verdict != "Fail" or text.startswith(owner_prefixes()):
+        if (
+            label not in labels
+            or verdict != "Fail"
+            or text.startswith(owner_prefixes())
+        ):
             continue
         parts, fix = fail_parts(line)
         members = [held(part) for part in parts if in_group(part, item, element)]
@@ -175,7 +179,9 @@ def measured_text(root: Path, shown: list[tuple[Path, str, str]], key: str) -> s
         if (lines := measured_lines(root, digest, key))
     ]
     if not blocks:
-        raise problem(f"no measured fact has the key `{key}` for the images of the items")
+        raise problem(
+            f"no measured fact has the key `{key}` for the images of the items"
+        )
     return "\n\n" + "\n\n".join(blocks)
 
 

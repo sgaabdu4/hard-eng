@@ -145,7 +145,9 @@ def test_a_code_pass_of_the_claim_part_gives_the_same_part_the_same_verdict() ->
     )
 
 
-def test_a_dispute_clears_the_same_element_in_every_image_and_no_other_element() -> None:
+def test_a_dispute_clears_the_same_element_in_every_image_and_no_other_element() -> (
+    None
+):
     line, _ = filled(
         f"image-4.png: Cancel flow [judgement] {CLAIM}",
         "image-5.png: Cancel flow [judgement] same",

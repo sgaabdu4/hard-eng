@@ -315,9 +315,10 @@ def test_a_dispute_that_cites_nothing_real_is_refused(
     assert not log.exists()
 
 
-def test_a_dispute_on_a_code_item_or_an_owner_line_is_refused(
-    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def found_hint(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, fail: str
+) -> list[Path]:
+    """One head whose Hint text is under the size floor, so code adds a size Fail to the reviewer's `fail`."""
     monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
     write_files(project, {"src/form.ts": FORM, "DESIGN.md": DESIGN})
     commit(project, "sources")
@@ -327,10 +328,17 @@ def test_a_dispute_on_a_code_item_or_an_owner_line_is_refused(
     ui_measure.write_record(
         project, images[0], 1280, [finding], "/kpi", measured=measured
     )
-    install_agent(
-        tmp_path, "claude", 1, answer_with("image-1.png: Hint [size] Fix: bigger")
-    )
+    install_agent(tmp_path, "claude", 1, answer_with(fail))
     run_look(project, "codex", images)
+    return images
+
+
+def test_a_dispute_on_a_code_item_or_an_owner_line_is_refused(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_hint(
+        tmp_path, project, monkeypatch, "image-1.png: Hint [size] Fix: bigger"
+    )
     record = stored(project, images)
     code_item = look_answer.fail_parts(design_line(record))[0][0].strip()
     assert " — code: " in code_item
@@ -550,7 +558,9 @@ def found_widths(
         for name, _ in usability_rules()
     ]
     details = [f"Image image-{n}.png: a form" for n in (1, 2, 3)]
-    install_agent(tmp_path, "claude", 3, "\n".join([*rules, *details, "VERDICT: findings"]))
+    install_agent(
+        tmp_path, "claude", 3, "\n".join([*rules, *details, "VERDICT: findings"])
+    )
     assert run_look(project, "codex", images)["outcome"] == "findings"
     return images
 
@@ -602,7 +612,10 @@ def test_a_disproved_answer_with_no_premise_changes_nothing(
 ) -> None:
     images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
     install_agent(
-        tmp_path, "claude", 3, "Premise: none\nDISPUTE: disproved\nRelies on: cite 1 line 2"
+        tmp_path,
+        "claude",
+        3,
+        "Premise: none\nDISPUTE: disproved\nRelies on: cite 1 line 2",
     )
     before = record_file(project, images).read_text()
     with pytest.raises(ValueError, match="no premise"):
@@ -645,20 +658,13 @@ def test_a_second_dispute_of_the_same_element_at_the_same_head_is_refused(
 def test_a_code_decided_item_of_the_same_element_stays_when_the_others_are_disproved(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
-    write_files(project, {"src/form.ts": FORM, "DESIGN.md": DESIGN})
-    commit(project, "sources")
-    images = make_images(project, 1)
-    finding: dict[str, object] = {"rule": "text-size", "at": "Hint", "px": 9}
-    measured = values(texts=[text_fact("Hint", 10.5, under=True)])
-    ui_measure.write_record(
-        project, images[0], 1280, [finding], "/kpi", measured=measured
-    )
     judged = f"image-1.png: Hint [judgement] the hint looks faint {CITE}"
-    install_agent(
-        tmp_path, "claude", 1, answer_with(f"image-1.png: Hint [size]; {judged} Fix: bigger")
+    images = found_hint(
+        tmp_path,
+        project,
+        monkeypatch,
+        f"image-1.png: Hint [size]; {judged} Fix: bigger",
     )
-    run_look(project, "codex", images)
     install_agent(tmp_path, "claude", 1, DISPROVE)
     dispute(project, images, judged, ["src/form.ts:2-2"])
     line = design_line(stored(project, images))
