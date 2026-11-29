@@ -1,6 +1,6 @@
 ---
 name: visual-artifact
-description: Create standalone HTML explainers, interactive SVG diagrams, visual infographics, or general PDF documents. Skip all client change reports and product UI screens.
+description: Produce standalone HTML explainers, interactive SVG diagrams, visual infographics, or general PDF files. Skip all client change reports and product UI screens.
 ---
 
 # Visual Artifact
