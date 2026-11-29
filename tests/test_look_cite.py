@@ -136,7 +136,7 @@ def test_only_a_design_system_item_of_a_judgement_kind_needs_a_source() -> None:
 def test_an_old_record_with_an_uncited_design_fail_still_reads() -> None:
     line = f"Design system: Fail — {ITEM} Fix: Put Add a landlord beside the title."
     record: dict[str, object] = {"outcome": "findings", "rules": [line]}
-    found = look_dispute.locate(record, ITEM)
+    found, _ = look_dispute.locate(record, ITEM)
     assert [item.label for item in found] == ["Design system"]
     assert look_records.decide_line(line, {"image-1.png": MEASURED}) == line
     problem = ui_proof._look_rules_problem(

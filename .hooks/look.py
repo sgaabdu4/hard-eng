@@ -140,6 +140,7 @@ FINDINGS_NOTE = (
     "parts this change did not touch. A Fail is a reviewer fault only when it contradicts "
     "a measured value, the markup or a quoted DESIGN.md line; then dispute that item: "
     "`look <images> --dispute '<item>' --cite <path>:<from>-<to> [--measured <key>]`. "
+    "One dispute covers each item of that element, in every image. "
     "No declined, answered or skip line clears a Fail; only the dispute command does."
 )
 BLOCK_HEAD = "Look review:"
