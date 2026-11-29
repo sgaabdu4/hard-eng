@@ -31,9 +31,9 @@ Single source: `locate` is the only place that builds a group, and `already_deci
 Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the coordinator merges through ship; the builder does not ship or merge.
-Decision: the old prompt said to answer `stands` when unsure. That sentence is dropped. `disproved` needs a cited line or the measured fact that contradicts the premise, and the code already refuses a `disproved` answer that relies on a line outside the cites. `stands` stays for a premise that holds and for items that state none.
+Decision: the old prompt said to answer `stands` when unsure. That sentence is dropped. `disproved` needs a cited line or the measured fact that contradicts the claim that the premise is broken (it may show that the premise does not apply, or that the element meets it), and the code already refuses a `disproved` answer that relies on a line outside the cites. `stands` stays for a claim that no cite or measured fact contradicts and for items that state no premise.
 Decision: a reviewer that finds a premise only in the cited text can still answer `disproved`. The code cannot tell where a premise came from, and the cite and line checks decide the answer. The `stands` rule for items with no premise is a prompt rule, not a code check.
-Decision: items of one element can rest on different premises. The prompt says to judge each premise and to answer `disproved` only when the cites or the measured fact contradict every premise, so a true Fail that rests on a premise that holds is never cleared with a false one.
+Decision: items of one element can rest on different premises. The prompt says to judge each premise and to answer `disproved` only when the cites or the measured fact contradict the claim of every premise, so a true Fail whose claim holds is never cleared with a false one.
 Decision: the `Premise:` line is asked first so the reviewer decides the premise before the verdict. A `disproved` answer with no `Premise:` line, or with `none`, is refused (bullets, bold and backticks are ignored). A `stands` answer needs no premise line.
 Decision: measured facts are shown for each image that has any; none in all of them is a refusal, as before.
 
