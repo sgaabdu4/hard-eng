@@ -279,3 +279,50 @@ def test_hard_eng_ci_uses_twelve_worksteal_shards() -> None:
     assert "--dist=worksteal" in tests_gate["command"]
     workflow = (ROOT / ".github/workflows/hard-eng.yml").read_text()
     assert "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]" in workflow
+
+
+def test_clears_reports_tracks_report_directory_and_places_each_scan_right_after_its_cleaner() -> (
+    None
+):
+    root_js: Group = {"path": ".", "language": "javascript", "checks": []}
+    admin_js: Group = {"path": "apps/admin", "language": "javascript", "checks": []}
+    shared: Group = {"path": ".", "checks": []}
+    root_tests: Gate = {"name": "root-tests", "role": "tests", "command": ["vitest"]}
+    admin_tests: Gate = {"name": "admin-tests", "role": "tests", "command": ["vitest"]}
+    fallow: Gate = {
+        "name": "root-fallow",
+        "role": "dead-code",
+        "command": ["fallow"],
+        "report": {"type": "fallow", "path": "coverage/fallow.json"},
+    }
+    secrets: Gate = {
+        "name": "secrets-history",
+        "role": "secrets-history",
+        "parallel": True,
+        "command": ["gitleaks"],
+    }
+    admin_semgrep: Gate = {
+        "name": "admin-semgrep",
+        "role": "security",
+        "parallel": True,
+        "command": ["semgrep"],
+        "report": {"type": "semgrep", "path": "apps/admin/coverage/semgrep.json"},
+    }
+    assert gate_schedule.waits((admin_js, admin_tests), (shared, admin_semgrep), {})
+    assert not gate_schedule.waits((admin_js, admin_tests), (shared, secrets), {})
+    ordered = gate_schedule.gate_order(
+        [
+            (root_js, root_tests),
+            (root_js, fallow),
+            (admin_js, admin_tests),
+            (shared, secrets),
+            (shared, admin_semgrep),
+        ]
+    )
+    assert [gate["name"] for _, gate in ordered] == [
+        "root-tests",
+        "secrets-history",
+        "root-fallow",
+        "admin-tests",
+        "admin-semgrep",
+    ]
