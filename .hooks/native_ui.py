@@ -364,15 +364,29 @@ def retry_native_heads(
         _RETRY_NATIVE_HEADS.reset(token)
 
 
-def backing_record_head(
+def backing_record_heads(
     root: Path,
     head: str,
     matches: Callable[[dict[str, object]], bool],
-) -> str | None:
+) -> tuple[str, ...]:
     from look_records import records_for
 
     for record in records_for(root, head):
-        if matches(record):
-            rec_head = record.get("carried_from") or record.get("head")
-            return rec_head if isinstance(rec_head, str) else None
-    return None
+        if not matches(record):
+            continue
+        found = [
+            value
+            for value in (record.get("carried_from"), record.get("head"))
+            if isinstance(value, str) and value
+        ]
+        images = record.get("images")
+        if isinstance(images, list):
+            found.extend(
+                value
+                for item in images
+                if isinstance(item, dict)
+                and isinstance(value := item.get("carried_from"), str)
+                and value
+            )
+        return tuple(dict.fromkeys(found))
+    return ()
