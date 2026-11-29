@@ -983,3 +983,14 @@ def test_local_body_file_fails_on_bad_base_and_treats_binary_ui_asset_as_visible
     assert "no-such-ref" in capsys.readouterr().err
     assert pr_text_command(root, body_file=str(body), base="HEAD") == 1
     assert "UI appearance: unchanged" in capsys.readouterr().err
+    after_only = _VALID + "After: ![a](https://github.com/user-attachments/assets/a)\n"
+    body.write_text(after_only)
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 1
+    err = capsys.readouterr().err
+    assert "Before and After" in err and "Look review:" in err
+    no_ui_dir = tmp_path / "no-ui"
+    no_ui_dir.mkdir()
+    no_ui = _project(no_ui_dir, ui_paths=[])
+    body.write_text(_VALID)
+    assert pr_text_command(no_ui, body_file=str(body), base="no-such-ref") == 1
+    assert "no-such-ref" in capsys.readouterr().err

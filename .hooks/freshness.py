@@ -8,6 +8,7 @@ import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 from gate_config import Gate, JsonObject
 from project_files import KEPT, keeping, parallel_map
@@ -32,27 +33,33 @@ _FETCH_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, threading.Event] = {}
 
 
+def _cached_or_claim(key: tuple[str, str], url: str) -> tuple[bool, object]:
+    while True:
+        with _FETCH_LOCK:
+            store = KEPT.get("freshness")
+            if store is not None and key in store:
+                return True, store[key]
+            if store is not None and (pending := _IN_FLIGHT.get(url)) is not None:
+                wait_for = pending
+            else:
+                if store is not None:
+                    _IN_FLIGHT[url] = threading.Event()
+                return False, None
+        wait_for.wait()
+
+
 def fetch_json(url: str) -> object:
     import urllib.request
 
     import https_open
 
     key = ("freshness_fetch", url)
-    while True:
-        with _FETCH_LOCK:
-            store = KEPT.get("freshness")
-            if store is not None and key in store:
-                return store[key]
-            if store is not None and (pending := _IN_FLIGHT.get(url)) is not None:
-                wait_for = pending
-            else:
-                wait_for = None
-                if store is not None:
-                    _IN_FLIGHT[url] = threading.Event()
-        if wait_for is not None:
-            wait_for.wait()
-            continue
-        break
+    hit, entry = _cached_or_claim(key, url)
+    if hit:
+        ok, cached = cast(tuple[bool, object], entry)
+        if ok:
+            return cached
+        raise cast(Exception, cached)
     try:
         request = urllib.request.Request(
             url, headers={"User-Agent": "hard-eng-freshness"}
@@ -60,10 +67,14 @@ def fetch_json(url: str) -> object:
         with https_open.open_https(request, timeout=60) as response:
             payload = json.load(response)
         with _FETCH_LOCK:
-            store = KEPT.get("freshness")
-            if store is not None:
-                store[key] = payload
+            if (store := KEPT.get("freshness")) is not None:
+                store[key] = (True, payload)
         return payload
+    except Exception as error:
+        with _FETCH_LOCK:
+            if (store := KEPT.get("freshness")) is not None:
+                store[key] = (False, error)
+        raise
     finally:
         with _FETCH_LOCK:
             if event := _IN_FLIGHT.pop(url, None):

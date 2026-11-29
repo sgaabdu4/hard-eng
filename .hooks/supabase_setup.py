@@ -432,16 +432,28 @@ def _local_supabase_mcp_parsed(parsed: ParseResult) -> bool:
     return all(_valid_cloud_param(key, val) for key, val in pairs)
 
 
-def _is_local_supabase_mcp_url(value: object) -> bool:
+def _parse_url(url: str, cache: dict[str, ParseResult] | None = None) -> ParseResult:
+    if cache is None:
+        return urlparse(url)
+    if url not in cache:
+        cache[url] = urlparse(url)
+    return cache[url]
+
+
+def _is_local_supabase_mcp_url(
+    value: object, cache: dict[str, ParseResult] | None = None
+) -> bool:
     if not isinstance(value, str) or "#" in value:
         return False
-    return _local_supabase_mcp_parsed(urlparse(value))
+    return _local_supabase_mcp_parsed(_parse_url(value, cache))
 
 
-def _is_cloud_mcp_hostname(val: object) -> bool:
+def _is_cloud_mcp_hostname(
+    val: object, cache: dict[str, ParseResult] | None = None
+) -> bool:
     return (
         isinstance(val, str)
-        and (urlparse(val).hostname or "").lower() == "mcp.supabase.com"
+        and (_parse_url(val, cache).hostname or "").lower() == "mcp.supabase.com"
     )
 
 
@@ -507,7 +519,11 @@ def _legacy_stdio_has_literal_secret(server: JsonObject) -> bool:
 
 
 def reject_unsafe_supabase_mcp(
-    servers: object, source: str, *, require_migration: bool = True
+    servers: object,
+    source: str,
+    *,
+    require_migration: bool = True,
+    parsed_cache: dict[str, ParseResult] | None = None,
 ) -> None:
     """Refuse legacy stdio Supabase MCP entries (or hardcoded secrets) and unsafe mcp.supabase.com URLs."""
     if not isinstance(servers, dict):
@@ -523,8 +539,8 @@ def reject_unsafe_supabase_mcp(
                 "remove @supabase/mcp-server-supabase and migrate to Cloud OAuth or ./scripts/supabase-mcp"
             )
         for key in ("url", "serverUrl"):
-            if _is_cloud_mcp_hostname(entry.get(key)):
-                _validate_url_entry(source, entry)
+            if _is_cloud_mcp_hostname(entry.get(key), parsed_cache):
+                _validate_url_entry(source, entry, parsed_cache)
                 break
 
 
@@ -535,7 +551,9 @@ def _parsed_project_ref(parsed: ParseResult) -> str | None:
     return None
 
 
-def _raw_supabase_entries(root: Path) -> list[tuple[str, JsonObject]]:
+def _raw_supabase_entries(
+    root: Path, parsed_cache: dict[str, ParseResult] | None = None
+) -> list[tuple[str, JsonObject]]:
     found: list[tuple[str, JsonObject]] = []
     for name, section in MCP_FILES:
         path = root / name
@@ -545,7 +563,7 @@ def _raw_supabase_entries(root: Path) -> list[tuple[str, JsonObject]]:
             path, root, tomllib.loads if name.endswith(".toml") else json.loads
         )
         servers = parsed.get(section, {})
-        reject_unsafe_supabase_mcp(servers, name)
+        reject_unsafe_supabase_mcp(servers, name, parsed_cache=parsed_cache)
         if not isinstance(servers, dict) or "supabase" not in servers:
             continue
         entry = servers["supabase"]
@@ -557,7 +575,11 @@ def _raw_supabase_entries(root: Path) -> list[tuple[str, JsonObject]]:
     return found
 
 
-def _validate_url_entry(host_file: str, server: JsonObject) -> None:
+def _validate_url_entry(
+    host_file: str,
+    server: JsonObject,
+    parsed_cache: dict[str, ParseResult] | None = None,
+) -> None:
     url = server.get("url")
     server_url = server.get("serverUrl")
     if host_file in {".mcp.json", ".codex/config.toml"} and "serverUrl" in server:
@@ -576,7 +598,11 @@ def _validate_url_entry(host_file: str, server: JsonObject) -> None:
         )
     chosen = url if url is not None else server_url
     transport = server.get("type")
-    parsed = urlparse(chosen) if isinstance(chosen, str) and "#" not in chosen else None
+    parsed = (
+        _parse_url(chosen, parsed_cache)
+        if isinstance(chosen, str) and "#" not in chosen
+        else None
+    )
     if (
         transport not in (None, "http")
         or parsed is None
@@ -588,7 +614,9 @@ def _validate_url_entry(host_file: str, server: JsonObject) -> None:
 
 
 def _validate_existing_entries(
-    root: Path, entries: list[tuple[str, JsonObject]]
+    root: Path,
+    entries: list[tuple[str, JsonObject]],
+    parsed_cache: dict[str, ParseResult] | None = None,
 ) -> None:
     from mcp_setup import repository_launcher
 
@@ -599,7 +627,7 @@ def _validate_existing_entries(
                 "launcher ./scripts/supabase-mcp; preserve settings and migrate before setup"
             )
         if server.get("url") is not None or server.get("serverUrl") is not None:
-            _validate_url_entry(host_file, server)
+            _validate_url_entry(host_file, server, parsed_cache)
             continue
         transport = server.get("type")
         if (
@@ -638,7 +666,9 @@ def _apply_project_ref(
 
 
 def _resolve_cloud_url(
-    existing: list[JsonObject], host_ref: str | None = None
+    existing: list[JsonObject],
+    host_ref: str | None = None,
+    parsed_cache: dict[str, ParseResult] | None = None,
 ) -> str | None:
     from mcp_setup import server_url
 
@@ -647,12 +677,12 @@ def _resolve_cloud_url(
         url = server_url(server)
         if not isinstance(url, str) or "#" in url:
             continue
-        parsed = urlparse(url)
+        parsed = _parse_url(url, parsed_cache)
         if _supabase_cloud_parsed(parsed):
             by_key.setdefault(_canonical_cloud_parsed(parsed), (url, parsed))
     env_url = os.environ.get("SUPABASE_MCP_URL", "").strip() or None
     if env_url is not None:
-        env_parsed = None if "#" in env_url else urlparse(env_url)
+        env_parsed = None if "#" in env_url else _parse_url(env_url, parsed_cache)
         if env_parsed is None or not _supabase_cloud_parsed(env_parsed):
             raise ValueError(
                 "SUPABASE_MCP_URL must use https://mcp.supabase.com/mcp with only documented query parameters and no fragments"
@@ -713,12 +743,13 @@ def supabase_server(root: Path) -> JsonObject | None:
     """Resolve Cloud OAuth or self-hosted Supabase MCP without storing secrets in tracked config."""
     from mcp_setup import repository_launcher, service_value
 
-    entries = _raw_supabase_entries(root)
-    _validate_existing_entries(root, entries)
+    parsed_cache: dict[str, ParseResult] = {}
+    entries = _raw_supabase_entries(root, parsed_cache)
+    _validate_existing_entries(root, entries, parsed_cache)
     existing = [entry for _, entry in entries]
     configured_launcher = _existing_launcher(root, existing)
     url_value = service_value(existing, "SUPABASE_URL")
-    url_parsed = urlparse(url_value) if url_value is not None else None
+    url_parsed = _parse_url(url_value, parsed_cache) if url_value is not None else None
     host_cloud = _cloud_host_parsed(url_parsed) if url_parsed is not None else None
     local_host = (
         _is_local_or_internal_parsed(url_parsed) if url_parsed is not None else False
@@ -738,10 +769,10 @@ def supabase_server(root: Path) -> JsonObject | None:
     local_mcp_urls = {
         str(url)
         for server in existing
-        if _is_local_supabase_mcp_url(url := _mcp_server_url(server))
+        if _is_local_supabase_mcp_url(url := _mcp_server_url(server), parsed_cache)
     }
     repo_script = repository_launcher(root, "./scripts/supabase-mcp")
-    cloud_url = _resolve_cloud_url(existing, host_ref)
+    cloud_url = _resolve_cloud_url(existing, host_ref, parsed_cache)
     if cloud_url is not None:
         if local_host and not loopback_host:
             raise ValueError(

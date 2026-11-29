@@ -129,6 +129,21 @@ def attachment_urls(
     return urls
 
 
+def after_attachment_count(
+    body: str, gitlab: tuple[str, str | None] | None = None
+) -> int:
+    """Number of labelled After attachments in the body, even when Before is missing."""
+    if gitlab is not None:
+        return len(
+            _resolve_gitlab_urls(
+                _GL_AFTER.findall(body) + _GL_RAW_AFTER.findall(body),
+                gitlab[0],
+                gitlab[1],
+            )
+        )
+    return len(_AFTER.findall(body) + _RAW_AFTER.findall(body))
+
+
 def later_base_commits(
     root: Path, merged: str, base_ref: str, head: str, digests: set[str]
 ) -> tuple[list[str], list[str]]:

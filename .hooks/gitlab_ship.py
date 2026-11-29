@@ -848,16 +848,24 @@ def gitlab_mr_text_problem(
         return None
     problems = body_problems(pull.body)
     if policy is not None and policy["ui_paths"]:
-        files = gitlab_changed_files(root, host, project, iid)
-        problems.extend(
-            _ui_form_problems(
-                files,
-                pull.body,
-                policy["ui_paths"],
-                lambda plan: gitlab_raw_file(root, host, project, plan, pull.head_sha),
-                gitlab=(host, project),
+        try:
+            files = gitlab_changed_files(root, host, project, iid)
+        except ShippingError as error:
+            problems.append(
+                f"The list of files that the MR changes is unavailable ({error})"
             )
-        )
+        else:
+            problems.extend(
+                _ui_form_problems(
+                    files,
+                    pull.body,
+                    policy["ui_paths"],
+                    lambda plan: gitlab_raw_file(
+                        root, host, project, plan, pull.head_sha
+                    ),
+                    gitlab=(host, project),
+                )
+            )
     if problems:
         joined = "\n".join(problems)
         return f"{joined}. Edit the MR description, then re-run `pr-text` or trigger a new MR pipeline."
