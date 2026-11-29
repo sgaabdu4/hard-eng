@@ -233,6 +233,25 @@ def _report_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
     ]
 
 
+def _clear_dirs(group: Group, gate: Gate) -> set[PurePosixPath]:
+    js_dir = PurePosixPath(group["path"])
+    dirs = {js_dir / "coverage"}
+    for report in _report_paths(group, gate):
+        if report.parent != js_dir:
+            dirs.add(report.parent)
+    return dirs
+
+
+def _mentions_dir(command: list[str], dirs: set[PurePosixPath]) -> bool:
+    prefixes = tuple(f"{folder.as_posix()}/" for folder in dirs)
+    return any(
+        prefix in arg
+        or (arg.startswith("./") and any(arg[2:].startswith(p) for p in prefixes))
+        for arg in command
+        for prefix in prefixes
+    )
+
+
 def _cleared_by(item: Check, cleaner: Check) -> bool:
     (group, gate), (js_group, js_gate) = item, cleaner
     if not clears_reports(js_group, js_gate):
@@ -240,10 +259,14 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     js_dir = PurePosixPath(js_group["path"])
     if PurePosixPath(group["path"]) == js_dir:
         return True
-    coverage_dir = js_dir / "coverage"
-    return any(
-        report.is_relative_to(coverage_dir) for report in _report_paths(group, gate)
-    )
+    dirs = _clear_dirs(js_group, js_gate)
+    if any(
+        report.is_relative_to(folder)
+        for report in _report_paths(group, gate)
+        for folder in dirs
+    ):
+        return True
+    return _mentions_dir(gate["command"], dirs)
 
 
 def reads_coverage(gate: Gate) -> bool:

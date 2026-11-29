@@ -308,7 +308,37 @@ def test_clears_reports_tracks_report_directory_and_places_each_scan_right_after
         "command": ["semgrep"],
         "report": {"type": "semgrep", "path": "apps/admin/coverage/semgrep.json"},
     }
+    custom_tests: Gate = {
+        "name": "custom-tests",
+        "role": "tests",
+        "command": ["vitest"],
+        "report": {"type": "coverage", "coverage": "test-results/coverage/lcov.info"},
+    }
+    custom_semgrep: Gate = {
+        "name": "custom-semgrep",
+        "role": "security",
+        "parallel": True,
+        "command": ["semgrep"],
+        "report": {
+            "type": "semgrep",
+            "path": "apps/admin/test-results/coverage/semgrep.json",
+        },
+    }
+    redirect_actionlint: Gate = {
+        "name": "redirect-actionlint",
+        "role": "workflows",
+        "parallel": True,
+        "command": [
+            "sh",
+            "-c",
+            "actionlint > apps/admin/coverage/actionlint.json",
+        ],
+    }
     assert gate_schedule.waits((admin_js, admin_tests), (shared, admin_semgrep), {})
+    assert gate_schedule.waits(
+        (admin_js, admin_tests), (shared, redirect_actionlint), {}
+    )
+    assert gate_schedule.waits((admin_js, custom_tests), (shared, custom_semgrep), {})
     assert not gate_schedule.waits((admin_js, admin_tests), (shared, secrets), {})
     ordered = gate_schedule.gate_order(
         [
