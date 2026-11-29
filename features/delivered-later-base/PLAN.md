@@ -13,12 +13,12 @@ Reviewer: N/A — one fault with a stated fix and stated near misses.
 Deliverables: None
 
 - A merged PR reaches delivered at a later base commit: In scope — Delivered passes at a later base commit when the merge commit has a true finding
-- A later commit with findings still refuses: In scope — Findings at the later base commit refuse and name the commit
-- A commit without the merge commit is refused: In scope — A clean capture at a side branch is refused with a reason
-- A commit off the remote base is refused: In scope — A clean capture at a commit that is not on the remote base is refused with a reason
-- A gone screen file is handled: In scope — A deleted screen file still needs After images and passes with clean evidence at the later commit
-- The merge commit route is unchanged: In scope — The merge commit capture still carries over a test-only commit
-- The refusal names the route: In scope — The refusal text names the normal PR fix and the capture at or after it
+- A later commit with findings still refuses: In scope — Findings at the later base commit refuse and name that commit
+- A commit without the merge commit is refused: In scope — A clean capture at a commit that lacks the merge commit is refused with its reason
+- A commit off the remote base is refused: In scope — A clean capture at a commit that is not on the remote base is refused with its reason
+- A gone screen file is handled: In scope — A screen file that is gone at the later commit still needs After images, and passes with clean evidence
+- The merge commit route is unchanged: In scope — The merge commit route and its test-only carry still pass
+- The refusal names the route: In scope — The refusal names the route
 
 ## Repository context
 
