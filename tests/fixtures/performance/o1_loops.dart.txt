@@ -1,0 +1,24 @@
+int checkMembership(List<String> items, List<String> allowed, List<List<String>> groups) {
+  final fast = allowed.toSet();
+  var count = 0;
+  for (final item in items) {
+    if (fast.contains(item)) {
+      count += 1;
+    }
+    // ruleid: set-built-in-loop-dart
+    if (allowed.toSet().contains(item)) {
+      count += 1;
+    }
+    // ruleid: set-built-in-loop-dart
+    if (Set.from(allowed).contains(item)) {
+      count += 1;
+    }
+  }
+  for (final group in groups) {
+    final perGroup = group.toSet();
+    final copy = group;
+    final fromLocal = copy.toSet();
+    count += perGroup.length + fromLocal.length;
+  }
+  return count;
+}

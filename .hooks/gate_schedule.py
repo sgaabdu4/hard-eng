@@ -71,6 +71,8 @@ READ_ONLY_ROLES = (
         "types-lint",
         "react",
         "shipped-format",
+        "deployment",
+        "container-vulnerabilities",
     }
 )
 
@@ -139,11 +141,18 @@ def with_libraries(
     return sorted(found)
 
 
+def parallel_gate(gate: Gate) -> bool:
+    """True when a gate declared itself safe to run in parallel."""
+    return gate.get("parallel", False) is True
+
+
 def early_scan(gate: Gate) -> bool:
-    return gate.get("role") in SCAN_ROLES and gate.get("parallel", False) is True
+    return gate.get("role") in SCAN_ROLES and parallel_gate(gate) and not writes(gate)
 
 
 def writes(gate: Gate) -> bool:
+    if "writes" in gate:
+        return gate["writes"]
     return gate.get("role") not in READ_ONLY_ROLES
 
 
@@ -184,7 +193,19 @@ def gate_order(checks: list[Check]) -> list[Check]:
         (i + 1 for i, (_, gate) in enumerate(order) if writes(gate) or timed(gate)),
         default=0,
     )
-    return setup + order[:cut] + scans + order[cut:]
+    buckets: dict[int, list[Check]] = {}
+    for item in scans:
+        pos = max(
+            (i + 1 for i, other in enumerate(order) if _cleared_by(item, other)),
+            default=cut,
+        )
+        buckets.setdefault(max(cut, pos), []).append(item)
+    merged: list[Check] = []
+    for i, item in enumerate(order):
+        merged.extend(buckets.get(i, ()))
+        merged.append(item)
+    merged.extend(buckets.get(len(order), ()))
+    return setup + merged
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
@@ -201,6 +222,41 @@ def clears_reports(group: Group, gate: Gate) -> bool:
     return group.get("language") == "javascript" and gate.get("role") == "tests"
 
 
+def _report_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
+    report = gate.get("report")
+    if not isinstance(report, dict):
+        return []
+    return [
+        PurePosixPath(posixpath.normpath(posixpath.join(group["path"], value)))
+        for key in ("path", "tests", "coverage")
+        if isinstance(value := report.get(key), str)
+    ]
+
+
+def _clear_dirs(group: Group, gate: Gate) -> set[PurePosixPath]:
+    js_dir = PurePosixPath(group["path"])
+    dirs = {js_dir / "coverage"}
+    for report in _report_paths(group, gate):
+        if report.parent != js_dir:
+            dirs.add(report.parent)
+    return dirs
+
+
+def _cleared_by(item: Check, cleaner: Check) -> bool:
+    (group, gate), (js_group, js_gate) = item, cleaner
+    if not clears_reports(js_group, js_gate):
+        return False
+    js_dir = PurePosixPath(js_group["path"])
+    if PurePosixPath(group["path"]) == js_dir:
+        return True
+    dirs = _clear_dirs(js_group, js_gate)
+    return any(
+        report.is_relative_to(folder)
+        for report in _report_paths(group, gate)
+        for folder in dirs
+    )
+
+
 def reads_coverage(gate: Gate) -> bool:
     """A Fallow gate may reuse the coverage of the packages it depends on."""
     return gate.get("report", {}).get("type") == "fallow"
@@ -213,15 +269,13 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     (first, a), (second, b) = earlier, later
     if {a.get("role"), b.get("role")} & {"lockfiles", "performance"}:
         return True
-    parallel = a.get("parallel", False), b.get("parallel", False)
+    parallel = parallel_gate(a), parallel_gate(b)
     if first is second and not any(parallel):
         return True
     ordered = early_scan(a) or early_scan(b) or not all(parallel)
     if (writes(a) or writes(b)) and ordered and related(first, second, reach):
         return True
-    if first["path"] == second["path"] and (
-        clears_reports(first, a) or clears_reports(second, b)
-    ):
+    if _cleared_by(later, earlier) or _cleared_by(earlier, later):
         return True
     return (
         reads_coverage(b)
@@ -260,7 +314,7 @@ def run_checks(
     checks: list[Check], run: Callable[[Group, Gate], bool], packages: list[Group]
 ) -> bool | None:
     """Start each gate once the gates it waits for finish; a serial gate may use every
-    core, so at most max(2, CPUs / 4) run at once. None when dependency setup failed."""
+    core, so at most max(2, min(4, CPUs / 2)) run at once. None when dependency setup failed."""
     ordered = gate_order(checks)
     reach = reachable([group for group in packages if "depends_on" in group])
     needs = [
@@ -268,7 +322,7 @@ def run_checks(
         for index, item in enumerate(ordered)
     ]
     workers = os.cpu_count() or 2
-    budget = max(2, workers // 4)
+    budget = max(2, min(4, workers // 2))
     waiting = list(range(len(ordered)))
     running: dict[Future[bool], int] = {}
     finished: set[int] = set()
@@ -279,12 +333,11 @@ def run_checks(
             try:
                 while waiting or running:
                     serial = sum(
-                        not ordered[i][1].get("parallel", False)
-                        for i in running.values()
+                        not parallel_gate(ordered[i][1]) for i in running.values()
                     )
                     for index in list(waiting):
                         group, gate = ordered[index]
-                        heavy = not gate.get("parallel", False)
+                        heavy = not parallel_gate(gate)
                         if len(running) == workers:
                             break
                         if not needs[index] <= finished or (heavy and serial == budget):

@@ -762,7 +762,7 @@ def watch_checkout_setup(
     """A post-checkout hook that leaves a marker, and a spy on the setup of the pushed copy."""
     pushed.add_submodule(pushed.root)
     git(pushed.root, "commit", "-qm", "add a component")
-    marker = pushed.root.parent / "post-checkout-ran"
+    marker = pushed.root / ".git/post-checkout-ran"
     hook = pushed.root / ".git/hooks/post-checkout"
     hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
     hook.chmod(0o755)

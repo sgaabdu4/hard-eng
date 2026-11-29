@@ -12,6 +12,14 @@ from typing import Protocol, cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
+from native_ui import (
+    ASSETS,
+    backing_record_is_web,
+    guideline_problem,
+    is_native,
+    native_heads,
+    retry_native_heads,
+)
 from plans import _is_test as is_test_path
 from ui_rules import COMMENT_LINE, is_theme_path
 
@@ -20,10 +28,6 @@ CONTENT_TYPE_HEADER = re.compile(r"(?im)^content-type:\s*([^\r\n]+)")
 CONTENT_LENGTH_HEADER = re.compile(r"(?im)^content-length:\s*([^\r\n]+)")
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
-)
-ASSETS = frozenset(
-    (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".svg")
-    + (".woff", ".woff2", ".ttf", ".otf")
 )
 CATALOG_FOLDERS = frozenset(("l10n", "locales", "i18n", "messages"))
 PAGE_WRITE = re.compile(
@@ -48,7 +52,6 @@ UNCHANGED_LINE = re.compile(
     r"N/A — unchanged: !\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — \S"
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
-NATIVE = (".dart", ".swift", ".arb")
 MERGE_ROUTE = (
     "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
@@ -213,38 +216,6 @@ def browser_record_files(root: Path) -> list[tuple[Path, dict[str, object]]]:
         if isinstance(record, dict) and "sha256" in record and "image" in record:
             found.append((path, record))
     return found
-
-
-GUIDELINES = (
-    "textContrastGuideline",
-    "labeledTapTargetGuideline",
-    "iOSTapTargetGuideline",
-    "androidTapTargetGuideline",
-)
-
-
-def guideline_problem(root: Path, visible: list[str]) -> str | None:
-    """Each changed Flutter screen file has a widget test that imports it and checks the four accessibility guidelines."""
-    from flutter_screens import flutter_packages, screen_files
-
-    screens = [name for name in screen_files(root, visible) if name.endswith(".dart")]
-    packages = flutter_packages(root)
-    for screen in screens:
-        base = next(item for item in packages if screen.startswith(f"{item}lib/"))
-        inside = screen.removeprefix(f"{base}lib/")
-        tests = [
-            path.read_text(errors="replace")
-            for path in sorted((root / base / "test").rglob("*_test.dart"))
-        ]
-        covering = [
-            text for text in tests if inside in text and "meetsGuideline" in text
-        ]
-        if not covering:
-            return f"the Flutter screen {screen} changed, but no widget test imports it and calls meetsGuideline; add one"
-        for guideline in GUIDELINES:
-            if not any(guideline in text for text in covering):
-                return f"the widget test for {screen} does not check {guideline}; add it with meetsGuideline"
-    return None
 
 
 def merge_base(
@@ -671,10 +642,6 @@ def look_problem(
     )
 
 
-def is_native(visible: list[str]) -> bool:
-    return bool(visible) and all(name.endswith(NATIVE) for name in visible)
-
-
 def surface_routes(plan_text: str) -> list[str]:
     """Every route that the plan's `Surface: Existing — /a, /b and /c, rendered by ...` line names, or an empty list."""
     found = SURFACE_ROUTES.search(reference_section(plan_text))
@@ -692,11 +659,26 @@ def evidence_problem(
     plan_digest: str = "",
     full_read: str | None = None,
 ) -> str | None:
-    if not is_native(visible) and (
+    if not is_native(visible, root, native_heads(head)) and (
         problem := measured_problem(root, head, after, routes)
     ):
         return problem
-    return look_problem(root, head, body, after, plan_rel, plan_digest, full_read)
+    if problem := look_problem(
+        root, head, body, after, plan_rel, plan_digest, full_read
+    ):
+        return problem
+    if backing_record_is_web(
+        root,
+        head,
+        visible,
+        {sha256(data) for data in after},
+        lambda r: (
+            look_record_problem(r, head, body, after, root, plan_rel, plan_digest)
+            is None
+        ),
+    ):
+        return measured_problem(root, head, after, routes)
+    return None
 
 
 def ship_problem(
@@ -718,15 +700,19 @@ def ship_problem(
     from gate_config import generated_sources
     from ship_evidence import UI_APPEARANCE_UNCHANGED
 
-    changes = []
-    for item in files:
-        for name, is_new in ui_names(item, patterns):
-            patch = item.get("patch") if is_new else None
-            local = root / name
-            text = local.read_text(errors="replace") if local.is_file() else None
-            changes.append(
-                Change(name, patch if isinstance(patch, str) else None, text)
-            )
+    changes = [
+        Change(
+            name,
+            patch
+            if isinstance(patch := item.get("patch") if is_new else None, str)
+            else None,
+            (root / name).read_text(errors="replace")
+            if (root / name).is_file()
+            else None,
+        )
+        for item in files
+        for name, is_new in ui_names(item, patterns)
+    ]
     visible = visible_files(changes)
     visible = [name for name in visible if name not in generated_sources(root, visible)]
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
@@ -746,7 +732,12 @@ def ship_problem(
         root, [name for name in visible if (root / name).is_file()]
     ):
         return problem
-    if videos and not after_urls and visible and not is_native(visible):
+    if (
+        videos
+        and not after_urls
+        and visible
+        and not is_native(visible, root, native_heads(head))
+    ):
         return "the After is a video only; a web change also needs a measured After image, which `browser capture` writes at every width"
     after = [download(root, url) for url in after_urls]
     if not after:
@@ -969,26 +960,27 @@ def ui_evidence(
 
     def judged_at(commit: str) -> str | None:
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
-        try:
-            return ship_problem(
-                root,
-                commit,
-                pull.body,
-                cast(list[dict[str, object]], files),
-                patterns,
-                plan_text,
-                after,
-                pull.base_ref,
-                videos,
-                base_sha=getattr(pull, "base_sha", None),
-                plan_rel=plan_rel,
-                plan_digest=plan_digest,
-                full_read=merged is None,
-            )
-        except ValueError as error:
-            if merged is None:
-                raise
-            return str(error)
+        with retry_native_heads(commit, pull.head_sha, merged):
+            try:
+                return ship_problem(
+                    root,
+                    commit,
+                    pull.body,
+                    cast(list[dict[str, object]], files),
+                    patterns,
+                    plan_text,
+                    after,
+                    pull.base_ref,
+                    videos,
+                    base_sha=getattr(pull, "base_sha", None),
+                    plan_rel=plan_rel,
+                    plan_digest=plan_digest,
+                    full_read=merged is None,
+                )
+            except ValueError as error:
+                if merged is None:
+                    raise
+                return str(error)
 
     problem = judged_at(pull.head_sha)
     if problem and merged:

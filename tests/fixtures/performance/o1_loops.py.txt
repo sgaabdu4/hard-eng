@@ -1,0 +1,45 @@
+def check_membership(items, allowed, pairs):
+    fast = set(allowed)
+    found = []
+    for item in items:
+        if item in fast:
+            found.append(item)
+        # ruleid: set-built-in-loop-python
+        if item in set(allowed):
+            found.append(item)
+        # ruleid: set-built-in-loop-python
+        if item in frozenset(allowed):
+            found.append(item)
+        unique_tags = set(item.tags)
+        empty = set()
+        found.append((unique_tags, empty))
+    for item in items:
+        trimmed = item.labels
+        local_set = set(trimmed)
+        found.append(local_set)
+    for key, value in pairs:
+        # ruleid: set-built-in-loop-python
+        if key in set(allowed):
+            found.append(value)
+        if key in set(value):
+            found.append(key)
+        scoped = value.get("tags", [])
+        found.append(set(scoped))
+        if key == "skip":
+            continue
+        elif key:
+            block = value.get("text", "")
+            found.append(set(block))
+    for nested in filter(None, frozenset(allowed)):
+        found.append(nested)
+    for path, _, text in ((p, 0, v) for p, v in pairs):
+        found.append(set(text))
+    for group in items:
+        group_allowed = group.allowed_ids
+        for row in group.rows:
+            # ruleid: set-built-in-loop-python
+            if row.id in set(group_allowed):
+                found.append(row)
+            row_tags = row.tags
+            found.append(set(row_tags))
+    return found

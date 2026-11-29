@@ -69,3 +69,480 @@ def test_the_local_complete_check_takes_a_localization_file_as_native(
     head = git(root, "rev-parse", "HEAD").strip()
     write_look(root, head, b"native-shot")
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+def test_native_assets_are_native_only_when_owned_by_native_packages(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    swift_root = tmp_path / "swift-app"
+    swift_root.mkdir()
+    (swift_root / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "swift", "checks": []}]})
+    )
+    assert ui_proof.is_native(
+        ["Sources/App/Icon.swift", "Resources/example.svg"], swift_root
+    )
+    assert ui_proof.is_native(["Resources/example.svg"], swift_root)
+    assert ui_proof.is_native(["Resources/AppIcon.icns"], swift_root)
+    assert not ui_proof.is_native(
+        ["Sources/App/Icon.swift", "Sources/App/page.html"], swift_root
+    )
+
+    nested_swift = tmp_path / "nested-swift"
+    nested_swift.mkdir()
+    (nested_swift / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {"packages": [{"path": "Sources/App", "language": "swift", "checks": []}]}
+        )
+    )
+    assert ui_proof.is_native(["Resources/example.svg"], nested_swift)
+
+    mono = tmp_path / "monorepo"
+    mono.mkdir()
+    (mono / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "packages": [
+                    {"path": "web", "language": "javascript", "checks": []},
+                    {"path": "app", "language": "dart", "checks": []},
+                ]
+            }
+        )
+    )
+    assert ui_proof.is_native(["app/lib/card.dart", "app/assets/icon.svg"], mono)
+    (mono / "app/web").mkdir(parents=True)
+    (mono / "app/web/index.html").write_text("<html></html>\n")
+    assert not ui_proof.is_native(["app/web/icons/brand.svg"], mono)
+    assert not ui_proof.is_native(
+        ["app/lib/card.dart", "app/web/icons/brand.svg"], mono
+    )
+    assert not ui_proof.is_native(["app/lib/card.dart", "web/public/logo.svg"], mono)
+    assert not ui_proof.is_native(["app/lib/card.dart", "shared/logo.svg"], mono)
+    assert not ui_proof.is_native(["web/public/logo.svg"], mono)
+    assert ui_proof.is_native(["Sources/App/Icon.swift", "Resources/example.svg"])
+    assert not ui_proof.is_native(["Resources/example.svg"])
+
+
+def test_basic_mode_swift_and_cocoa_assets_are_native_only_without_web_ui(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    for order in (
+        [{"path": ".", "language": "dart"}, {"path": ".", "language": "javascript"}],
+        [{"path": ".", "language": "javascript"}, {"path": ".", "language": "dart"}],
+    ):
+        shared = tmp_path / f"shared-{order[0]['language']}"
+        shared.mkdir()
+        (shared / "hard-eng.gates.json").write_text(
+            json.dumps({"packages": [{**pkg, "checks": []} for pkg in order]})
+        )
+        assert not ui_proof.is_native(["public/hero.png"], shared)
+        assert not ui_proof.is_native(["lib/card.dart", "web/logo.svg"], shared)
+
+    swiftpm = tmp_path / "swiftpm-basic"
+    swiftpm.mkdir()
+    (swiftpm / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swiftpm / "Sources/App").mkdir(parents=True)
+    (swiftpm / "Sources/App/Panel.swift").write_text(
+        "import SwiftUI\nstruct Panel: View { var body: some View { EmptyView() } }\n"
+    )
+    (swiftpm / "Resources/Help").mkdir(parents=True)
+    (swiftpm / "Resources/Help/index.html").write_text("<html>Help</html>\n")
+    (swiftpm / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "packages": [],
+                "shipping": {"ui_paths": ["Sources/App/*", "Resources/*.svg"]},
+            }
+        )
+    )
+    assert ui_proof.is_native(["Resources/example.svg"], swiftpm)
+    assert ui_proof.is_native(["Resources/AppIcon.icns"], swiftpm)
+    assert ui_proof.is_native(
+        ["Sources/App/Panel.swift", "Resources/example.svg"], swiftpm
+    )
+
+    swift_with_site = tmp_path / "swiftpm-site"
+    (swift_with_site / "Sources/App").mkdir(parents=True)
+    (swift_with_site / "site/images").mkdir(parents=True)
+    (swift_with_site / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swift_with_site / "Sources/App/Panel.swift").write_text("import SwiftUI\n")
+    (swift_with_site / "site/support.html").write_text("<html>Support</html>\n")
+    (swift_with_site / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "packages": [],
+                "shipping": {"ui_paths": ["Sources/App/*", "site/**"]},
+            }
+        )
+    )
+    assert not ui_proof.is_native(["site/images/logo.svg"], swift_with_site)
+
+    cocoa_app = tmp_path / "cocoa-app"
+    (cocoa_app / "Sources/App").mkdir(parents=True)
+    (cocoa_app / "Sources/App/MainController.swift").write_text(
+        "import Cocoa\nfinal class MainController: NSViewController {}\n"
+    )
+    (cocoa_app / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert ui_proof.is_native(
+        ["Sources/App/MainController.swift", "Assets.xcassets/icon.svg"], cocoa_app
+    )
+
+    swift_server = tmp_path / "swiftpm-vapor"
+    (swift_server / "Resources/Views").mkdir(parents=True)
+    (swift_server / "Sources/App").mkdir(parents=True)
+    (swift_server / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swift_server / "Sources/App/routes.swift").write_text("func routes() {}\n")
+    (swift_server / "Resources/Views/home.leaf").write_text("<h1>Hi</h1>\n")
+    (swift_server / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert not ui_proof.is_native(["Public/images/brand.svg"], swift_server)
+
+
+def test_basic_mode_mixed_and_sibling_packages_fail_closed(tmp_path: Path) -> None:
+    import json
+
+    swift_with_py = tmp_path / "swiftpm-python"
+    (swift_with_py / "Sources/App").mkdir(parents=True)
+    (swift_with_py / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swift_with_py / "Sources/App/Icon.swift").write_text(
+        "import SwiftUI\nstruct Icon: View { var body: some View { EmptyView() } }\n"
+    )
+    (swift_with_py / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {"packages": [{"path": "scripts", "language": "python", "checks": []}]}
+        )
+    )
+    assert ui_proof.is_native(
+        ["Sources/App/Icon.swift", "Resources/example.svg"], swift_with_py
+    )
+    assert ui_proof.is_native(["Resources/example.svg"], swift_with_py)
+    assert not ui_proof.is_native(["scripts/chart.svg"], swift_with_py)
+
+    mixed_basic = tmp_path / "mixed-basic"
+    (mixed_basic / "Sources/App").mkdir(parents=True)
+    (mixed_basic / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (mixed_basic / "Sources/App/Icon.swift").write_text(
+        "import SwiftUI\nstruct Icon: View { var body: some View { EmptyView() } }\n"
+    )
+    (mixed_basic / "web").mkdir()
+    (mixed_basic / "web/index.html").write_text("<html></html>\n")
+    (mixed_basic / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert not ui_proof.is_native(["Resources/example.svg"], mixed_basic)
+    assert not ui_proof.is_native(
+        ["Sources/App/Icon.swift", "web/logo.svg"], mixed_basic
+    )
+
+    xcode = tmp_path / "xcode-only"
+    (xcode / "App.xcodeproj").mkdir(parents=True)
+    (xcode / "App").mkdir()
+    (xcode / "App/AppDelegate.swift").write_text("import UIKit\n")
+    (xcode / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert ui_proof.is_native(["App/Assets.xcassets/logo.png"], xcode)
+
+
+def test_local_complete_check_treats_swift_with_svg_asset_as_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from conftest import init
+
+    clear_ci(monkeypatch)
+    root = tmp_path / "swift-repo"
+    init(root)
+    (root / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "packages": [],
+                "shared": [],
+                "shipping": {
+                    "base": "main",
+                    "checks": ["hard-eng"],
+                    "ui_paths": ["Sources/App/*", "Resources/*"],
+                    "ui_library": ["Sources/App/*"],
+                    "ci_seconds": 180,
+                    "pre_push_seconds": 180,
+                    "delivery": [],
+                },
+            }
+        )
+    )
+    (root / "Sources/App").mkdir(parents=True)
+    (root / "Resources").mkdir(parents=True)
+    (root / "Sources/App/View.swift").write_text(
+        'struct Panel: View { var body: some View { Text("Old") } }\n'
+    )
+    (root / "PLAN.md").write_text(REAL_UX)
+    commit(root, "base")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+    (root / "Resources/example.svg").write_text("<svg></svg>\n")
+    commit(root, "add svg asset to basic-mode swift app")
+    head = git(root, "rev-parse", "HEAD").strip()
+    write_look(root, head, b"native-shot")
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from conftest import init
+
+    mobile = tmp_path / "mobile-only-flutter"
+    (mobile / "web/icons").mkdir(parents=True)
+    (mobile / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    (mobile / "web/privacy.html").write_text("<html>Privacy</html>\n")
+    (mobile / "web/icons/brand.svg").write_text("<svg></svg>\n")
+    assert not ui_proof.is_native(["web/icons/brand.svg"], mobile)
+    assert not ui_proof.is_native(["web/privacy.html"], mobile)
+
+    moved = tmp_path / "moved-flutter-web"
+    init(moved)
+    (moved / "app/web/icons").mkdir(parents=True)
+    (moved / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
+    )
+    (moved / "app/web/index.html").write_text("<html></html>\n")
+    (moved / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
+    commit(moved, "flutter web icon change under app/")
+    pr_head = git(moved, "rev-parse", "HEAD").strip()
+
+    (moved / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    (moved / "app/web/index.html").unlink()
+    commit(moved, "later move of flutter package to root")
+
+    assert not ui_proof.is_native(["app/web/icons/brand.svg"], moved, pr_head)
+    later_head = git(moved, "rev-parse", "HEAD").strip()
+    assert not ui_proof.is_native(
+        ["app/web/icons/brand.svg"], moved, (later_head, pr_head)
+    )
+    assert not ui_proof.is_native(
+        ["app/web/icons/brand.svg"], moved, (later_head, pr_head, "a" * 40)
+    )
+    assert ui_proof.is_native(["app/assets/icon.svg"], moved, (later_head, "a" * 40))
+    assert not ui_proof.is_native(["app/assets/icon.svg"], moved, "a" * 40)
+
+    sparse = tmp_path / "sparse-swift"
+    init(sparse)
+    (sparse / "Sources/App").mkdir(parents=True)
+    (sparse / "Resources").mkdir()
+    (sparse / "Sources/App/View.swift").write_text("import SwiftUI\n")
+    (sparse / "Resources/example.svg").write_text("<svg></svg>\n")
+    (sparse / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    commit(sparse, "swift app")
+    git(sparse, "update-index", "--skip-worktree", "Sources/App/View.swift")
+    (sparse / "Sources/App/View.swift").unlink()
+    assert ui_proof.is_native(["Resources/example.svg"], sparse)
+
+
+def _carry_chain_repo(tmp_path: Path) -> tuple[Path, str, str, str, Path]:
+    import json
+
+    from conftest import init
+
+    repo = tmp_path / "carry-chain"
+    init(repo)
+    (repo / "app/web/icons").mkdir(parents=True)
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
+    )
+    (repo / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
+    commit(repo, "web head")
+    old_web = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    commit(repo, "middle native head")
+    middle = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "notes.txt").write_text("docs\n")
+    commit(repo, "latest native head")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    look_dir = repo / ".git/hard-eng/look"
+    look_dir.mkdir(parents=True)
+    return repo, old_web, middle, head, look_dir
+
+
+def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import look_records
+    import native_ui
+
+    repo, old_web, middle, head, look_dir = _carry_chain_repo(tmp_path)
+    shot1, shot2 = tmp_path / "shot1.png", tmp_path / "shot2.png"
+    base_old: dict[str, object] = {
+        "head": old_web,
+        "outcome": "clean",
+        "images": [{"sha256": "d1", "read": True}],
+    }
+    mid_record = look_records.combined([shot1], ["d1"], base_old, {"d1"}, None)
+    mid_record["head"] = middle
+    head_record = look_records.combined(
+        [shot1, shot2],
+        ["d1", "d2"],
+        mid_record,
+        {"d1"},
+        {"outcome": "clean", "images": [{"sha256": "d2", "read": True}]},
+    )
+    head_record["head"] = head
+    (look_dir / f"{middle}-1.json").write_text(
+        json.dumps({"head": middle, "images": [{"sha256": "d1"}]})
+    )
+    (look_dir / f"{old_web}-other.json").write_text(
+        json.dumps({"head": old_web, "images": [{"sha256": "d2"}]})
+    )
+    (look_dir / f"{head}-1.json").write_text(json.dumps(head_record))
+
+    visible = ["app/web/icons/brand.svg"]
+    assert native_ui.backing_record_is_web(repo, head, visible, {"d1"}, lambda _: True)
+    assert not native_ui.backing_record_is_web(
+        repo, head, visible, {"d2"}, lambda _: True
+    )
+
+    native_base: dict[str, object] = {
+        "head": middle,
+        "outcome": "clean",
+        "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
+    }
+    native_reused = look_records.combined(
+        [shot1], ["d4"], native_base, {"d4"}, None, repo
+    )
+    native_reused_head = "d" * 40
+    native_reused["head"] = native_reused_head
+    (look_dir / f"{middle}-unrelated.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "outcome": "clean",
+                "images": [
+                    {
+                        "sha256": "d4",
+                        "read_at": "T4",
+                        "read": True,
+                        "carried_from": old_web,
+                        "carried_heads": [old_web],
+                    }
+                ],
+            }
+        )
+    )
+    (look_dir / f"{native_reused_head}-native.json").write_text(
+        json.dumps(native_reused)
+    )
+    assert not native_ui.backing_record_is_web(
+        repo, native_reused_head, visible, {"d4"}, lambda _: True
+    )
+
+
+def test_backing_record_is_web_resolves_legacy_carried_from_chains(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import look_records
+    import native_ui
+
+    repo, old_web, middle, _, look_dir = _carry_chain_repo(tmp_path)
+    shot1 = tmp_path / "shot1.png"
+    visible = ["app/web/icons/brand.svg"]
+
+    legacy_head = "b" * 40
+    (look_dir / f"{middle}-legacy.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "outcome": "clean",
+                "images": [
+                    {
+                        "sha256": "d3",
+                        "read_at": "T1",
+                        "read": True,
+                        "carried_from": old_web,
+                    }
+                ],
+            }
+        )
+    )
+    legacy_record: dict[str, object] = {
+        "head": legacy_head,
+        "outcome": "clean",
+        "images": [
+            {"sha256": "d3", "read_at": "T1", "read": True, "carried_from": middle}
+        ],
+    }
+    (look_dir / f"{legacy_head}-legacy.json").write_text(json.dumps(legacy_record))
+    assert native_ui.backing_record_is_web(
+        repo, legacy_head, visible, {"d3"}, lambda _: True
+    )
+    reused = look_records.combined([shot1], ["d3"], legacy_record, {"d3"}, None, repo)
+    reused_head = "c" * 40
+    reused["head"] = reused_head
+    (look_dir / f"{middle}-legacy.json").unlink()
+    (look_dir / f"{reused_head}-legacy.json").write_text(json.dumps(reused))
+    assert native_ui.backing_record_is_web(
+        repo, reused_head, visible, {"d3"}, lambda _: True
+    )
+
+    (look_dir / f"{middle}-directread.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "outcome": "clean",
+                "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
+            }
+        )
+    )
+    for suffix, outcome, digest, stamp, target in (
+        ("direct", "clean", "d4", "T4", "e" * 40),
+        ("notdone", "not done", "d5", "T5", "f" * 40),
+    ):
+        (look_dir / f"{middle}-{suffix}.json").write_text(
+            json.dumps(
+                {
+                    "head": middle,
+                    "outcome": outcome,
+                    "images": [
+                        {
+                            "sha256": digest,
+                            "read_at": stamp,
+                            "read": True,
+                            "carried_from": old_web,
+                        }
+                    ],
+                }
+            )
+        )
+        (look_dir / f"{target}-legacy.json").write_text(
+            json.dumps(
+                {
+                    "head": target,
+                    "outcome": "clean",
+                    "images": [
+                        {
+                            "sha256": digest,
+                            "read_at": stamp,
+                            "read": True,
+                            "carried_from": middle,
+                        }
+                    ],
+                }
+            )
+        )
+        assert native_ui.backing_record_is_web(
+            repo, target, visible, {digest}, lambda _: True
+        )

@@ -131,9 +131,10 @@ def bun_rows(text: str) -> list[Stale]:
         raise ValueError("bun outdated printed no report")
     columns: list[str] = []
     rows = []
+    border = frozenset("|-")
     for line in text.splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not line.startswith("|") or set(line) <= set("|-"):
+        if not line.startswith("|") or set(line) <= border:
             continue
         if cells[0] == "Package":
             columns = cells
