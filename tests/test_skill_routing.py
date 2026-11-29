@@ -328,6 +328,20 @@ def test_visual_artifact_boundary_against_client_report_and_he_plan() -> None:
         == "visual-artifact"
     )
     assert (
+        ranked(
+            index,
+            "Create a PDF explainer for our deployment pipeline",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Make a one-page PDF explainer about how database backups work",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
         ranked(index, "Plan the UI screen changes before writing production code")[0]
         == "he-plan"
     )
