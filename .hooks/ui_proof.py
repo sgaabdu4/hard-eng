@@ -969,7 +969,9 @@ def ui_evidence(
                 plan_rel=plan_rel,
                 plan_digest=plan_digest,
                 full_read=merged is None,
-                native_head=(commit, pull.head_sha),
+                native_head=tuple(
+                    ref for ref in (commit, merged, pull.head_sha) if ref
+                ),
             )
         except ValueError as error:
             if merged is None:
