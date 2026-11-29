@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import cast
 
@@ -13,6 +14,8 @@ from shipping import (
     ShippingPolicy,
     _pull,
     _PullRequest,
+    _stage_checks,
+    _ui_evidence,
     load_policy,
 )
 
@@ -150,3 +153,32 @@ def delivered_files(
             f"--plan is missing: this PR changed {named}; pass --plan {named}"
         )
     return files
+
+
+def verify_stage_files_and_checks(
+    root: Path,
+    pull: _PullRequest,
+    identity: tuple[str, str, int],
+    policy: ShippingPolicy,
+    plan: Path | None,
+    stage: str,
+    repository: str,
+    revision: str,
+    merged_sha: str | None,
+) -> None:
+    """Overlap read-only file/UI checks with required CI check queries on ready."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        checks_job = (
+            pool.submit(
+                _stage_checks, root, repository, revision, policy, stage, pull.base_ref
+            )
+            if stage == "ready"
+            else None
+        )
+        files = delivered_files(root, pull, identity, policy, plan, stage)
+        if policy["ui_paths"]:
+            _ui_evidence(root, pull, files, policy, plan, merged_sha)
+        if checks_job is not None:
+            checks_job.result()
+        else:
+            _stage_checks(root, repository, revision, policy, stage, pull.base_ref)

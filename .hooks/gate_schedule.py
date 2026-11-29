@@ -23,6 +23,8 @@ SCAN_ROLES = frozenset(
         "workflows",
         "ci-security",
         "shell",
+        "deployment",
+        "container-vulnerabilities",
     }
 )
 QUICK_ROLES = frozenset(
@@ -139,11 +141,21 @@ def with_libraries(
     return sorted(found)
 
 
+def parallel_gate(gate: Gate) -> bool:
+    """True when a gate declared itself parallel or is a read-only jscpd scan."""
+    return (
+        gate.get("parallel", False) is True
+        or gate.get("report", {}).get("type") == "jscpd"
+    )
+
+
 def early_scan(gate: Gate) -> bool:
-    return gate.get("role") in SCAN_ROLES and gate.get("parallel", False) is True
+    return gate.get("role") in SCAN_ROLES and parallel_gate(gate)
 
 
 def writes(gate: Gate) -> bool:
+    if "writes" in gate:
+        return gate["writes"]
     return gate.get("role") not in READ_ONLY_ROLES
 
 
@@ -213,7 +225,7 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     (first, a), (second, b) = earlier, later
     if {a.get("role"), b.get("role")} & {"lockfiles", "performance"}:
         return True
-    parallel = a.get("parallel", False), b.get("parallel", False)
+    parallel = parallel_gate(a), parallel_gate(b)
     if first is second and not any(parallel):
         return True
     ordered = early_scan(a) or early_scan(b) or not all(parallel)
@@ -260,7 +272,7 @@ def run_checks(
     checks: list[Check], run: Callable[[Group, Gate], bool], packages: list[Group]
 ) -> bool | None:
     """Start each gate once the gates it waits for finish; a serial gate may use every
-    core, so at most max(2, CPUs / 4) run at once. None when dependency setup failed."""
+    core, so at most max(2, min(4, CPUs / 2)) run at once. None when dependency setup failed."""
     ordered = gate_order(checks)
     reach = reachable([group for group in packages if "depends_on" in group])
     needs = [
@@ -268,7 +280,7 @@ def run_checks(
         for index, item in enumerate(ordered)
     ]
     workers = os.cpu_count() or 2
-    budget = max(2, workers // 4)
+    budget = max(2, min(4, workers // 2))
     waiting = list(range(len(ordered)))
     running: dict[Future[bool], int] = {}
     finished: set[int] = set()
@@ -279,12 +291,11 @@ def run_checks(
             try:
                 while waiting or running:
                     serial = sum(
-                        not ordered[i][1].get("parallel", False)
-                        for i in running.values()
+                        not parallel_gate(ordered[i][1]) for i in running.values()
                     )
                     for index in list(waiting):
                         group, gate = ordered[index]
-                        heavy = not gate.get("parallel", False)
+                        heavy = not parallel_gate(gate)
                         if len(running) == workers:
                             break
                         if not needs[index] <= finished or (heavy and serial == budget):
