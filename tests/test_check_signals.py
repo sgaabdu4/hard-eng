@@ -56,7 +56,7 @@ def start_check(
     (project / "PLAN.md").write_text(completed_plan)
     for name in ("PRODUCT.md", "DESIGN.md"):
         (project / name).write_text((SOURCE / name).read_text())
-    (project / "main.py").write_text("")
+    (project / "main.py").write_text("VALUE = 1\n")
     (project / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [], "shared": shared})
     )

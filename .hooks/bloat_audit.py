@@ -5,7 +5,7 @@ import json
 import os
 import re
 import subprocess
-import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
@@ -13,6 +13,14 @@ from typing import TypedDict
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
+from python_dead_code_ast import (
+    declared_entry_points,
+    dotted_name,
+    python_module_index,
+    python_module_names,
+    resolve_python_relative,
+    without_module_docstring,
+)
 from scope_check import SOURCE_FOLDERS, installed_files
 
 SOURCE_SUFFIXES = frozenset(
@@ -110,13 +118,16 @@ JS_REEXPORT_LINE = re.compile(
     r"""^(?:export\s+(?:\*|\{[^}]*\})\s+from\s+['"][^'"]+['"]|import\s+.*|export\s+\{[^}]*\})\s*;?$"""
 )
 JS_PASSTHROUGH_FN = re.compile(
-    r"(?m)^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)(?:\s*:\s*[^{]+)?\{\s*return\s+(?:await\s+)?([A-Za-z_$][\w$.]*)\s*\(([^;{}]*)\)\s*;?\s*\}$"
+    r"(?m)^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)(?:\s*:\s*[^{]+)?\s*\{\s*return\s+(?:await\s+)?([A-Za-z_$][\w$.]*)\s*\(([^;{}]*)\)\s*;?\s*\}$"
 )
 JS_PASSTHROUGH_ARROW = re.compile(
     r"(?m)^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)(?:\s*:\s*[^=]+)?=>\s*(?:await\s+)?([A-Za-z_$][\w$.]*)\s*\(([^;\n{}]*)\)\s*;?$"
 )
 DART_IMPORT_RE = re.compile(
     r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""", re.MULTILINE
+)
+PUBSPEC_NAME_RE = re.compile(
+    r"""(?m)^\s*name\s*:\s*['"]?([A-Za-z_]\w*)['"]?\s*(?:#.*)?$"""
 )
 RUST_MOD_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;", re.MULTILINE
@@ -126,7 +137,7 @@ RUST_USE_RE = re.compile(
     re.MULTILINE,
 )
 SWIFT_PASSTHROUGH = re.compile(
-    r"(?m)^\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+)?func\s+([A-Za-z_]\w*)\s*\([^)]*\)(?:\s*async)?(?:\s*throws)?(?:\s*->\s*[^{]+)?\{\s*(?:return\s+)?(?:try\s+)?(?:await\s+)?([A-Za-z_][\w.]*)\s*\(([^;{}]*)\)\s*\}$"
+    r"(?m)^\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+)?func\s+([A-Za-z_]\w*)\s*\([^)]*\)(?:\s*async)?(?:\s*throws)?(?:\s*->\s*[^{]+)?\s*\{\s*(?:return\s+)?(?:try\s+)?(?:await\s+)?([A-Za-z_][\w.]*)\s*\(([^;{}]*)\)\s*\}$"
 )
 
 
@@ -233,26 +244,6 @@ def _tracked_sources(root: Path) -> list[str]:
     return [name for name in candidates if name not in generated]
 
 
-def _pyproject_entry_modules(root: Path) -> set[str]:
-    pyproject = root / "pyproject.toml"
-    if not pyproject.is_file():
-        return set()
-    try:
-        data = tomllib.loads(pyproject.read_text(errors="replace"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return set()
-    project = data.get("project")
-    if not isinstance(project, dict):
-        return set()
-    return {
-        target.split(":", 1)[0].strip()
-        for table in ("scripts", "gui-scripts")
-        if isinstance(scripts := project.get(table), dict)
-        for target in scripts.values()
-        if isinstance(target, str)
-    }
-
-
 def _package_json_entry_modules(root: Path) -> set[str]:
     package_json = root / "package.json"
     if not package_json.is_file():
@@ -281,37 +272,20 @@ def _package_json_entry_modules(root: Path) -> set[str]:
     return entries
 
 
-def _manifest_entry_modules(root: Path) -> set[str]:
-    return _pyproject_entry_modules(root) | _package_json_entry_modules(root)
-
-
-def _python_module_names(rel: str) -> list[str]:
-    posix = PurePosixPath(rel)
-    parts = list(posix.parts)
-    if parts[-1] == "__init__.py":
-        parts = parts[:-1]
-    else:
-        parts[-1] = posix.stem
-    if not parts:
-        return []
-    names = [".".join(parts)]
-    if len(parts) > 1 and parts[0] in {"src", "lib", ".hooks"}:
-        names.append(".".join(parts[1:]))
-    return names
-
-
-def _build_python_index(files: list[str]) -> dict[str, str]:
-    index: dict[str, str] = {}
-    for rel in files:
-        if not rel.endswith(".py"):
+def _dart_packages(root: Path) -> dict[str, str]:
+    """Map each owned Dart package name from `pubspec.yaml` to its repository-relative prefix."""
+    packages: dict[str, str] = {}
+    for manifest in sorted(root.rglob("pubspec.yaml")):
+        rel = manifest.relative_to(root)
+        if SOURCE_FOLDERS & set(rel.parts) or rel.parts[0] in SKIP_TOP_FOLDERS | {
+            ".hooks"
+        }:
             continue
-        for mod in _python_module_names(rel):
-            index.setdefault(mod, rel)
-    return index
-
-
-def _build_path_set(files: list[str]) -> set[str]:
-    return set(files)
+        match = PUBSPEC_NAME_RE.search(manifest.read_text(errors="replace"))
+        if match:
+            parent = rel.parent.as_posix()
+            packages[match[1]] = "" if parent == "." else f"{parent}/"
+    return packages
 
 
 def _code_line_count(text: str, suffix: str) -> int:
@@ -340,14 +314,7 @@ def _is_main_guard(stmt: ast.stmt) -> bool:
 
 
 def _is_reexport_python(tree: ast.Module) -> bool:
-    body = tree.body
-    if (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    ):
-        body = body[1:]
+    body = without_module_docstring(tree.body)
     if not body:
         return False
     has_import = False
@@ -364,15 +331,6 @@ def _is_reexport_python(tree: ast.Module) -> bool:
             continue
         return False
     return has_import
-
-
-def _callee_name(node: ast.expr) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        prefix = _callee_name(node.value)
-        return f"{prefix}.{node.attr}" if prefix else None
-    return None
 
 
 def _has_complex_arg(call: ast.Call) -> bool:
@@ -394,23 +352,20 @@ def _decorator_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
     return names
 
 
-def _python_passthroughs(rel: str, tree: ast.Module) -> list[PassThrough]:
+def _python_passthroughs(
+    rel: str, tree: ast.Module, entry_points: set[tuple[str, str]]
+) -> list[PassThrough]:
     found: list[PassThrough] = []
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        if node.name.startswith("__") and node.name.endswith("__"):
-            continue
-        if SKIP_DECORATORS & _decorator_names(node):
-            continue
-        body = node.body
         if (
-            body
-            and isinstance(body[0], ast.Expr)
-            and isinstance(body[0].value, ast.Constant)
-            and isinstance(body[0].value.value, str)
+            (node.name.startswith("__") and node.name.endswith("__"))
+            or (rel, node.name) in entry_points
+            or (SKIP_DECORATORS & _decorator_names(node))
         ):
-            body = body[1:]
+            continue
+        body = without_module_docstring(node.body)
         if (
             len(body) != 1
             or not isinstance(body[0], ast.Return)
@@ -421,28 +376,13 @@ def _python_passthroughs(rel: str, tree: ast.Module) -> list[PassThrough]:
         call = expr.value if isinstance(expr, ast.Await) else expr
         if not isinstance(call, ast.Call):
             continue
-        callee = _callee_name(call.func)
+        callee = dotted_name(call.func)
         if not callee or callee in TRIVIAL_BUILTINS or callee == node.name:
             continue
         if _has_complex_arg(call):
             continue
         found.append(PassThrough(rel, node.lineno, node.name, callee))
     return found
-
-
-def _resolve_python_relative(
-    rel: str, level: int, module: str | None, py_index: dict[str, str]
-) -> str | None:
-    parts = list(PurePosixPath(rel).parts[:-1])
-    if parts and parts[0] in {"src", "lib", ".hooks"}:
-        parts = parts[1:]
-    up = level - 1
-    if up > len(parts):
-        return None
-    base_parts = parts[: len(parts) - up] if up else parts
-    target_parts = [*base_parts, *(module.split(".") if module else [])]
-    candidate = ".".join(target_parts)
-    return py_index.get(candidate)
 
 
 def _add_from_targets(
@@ -454,11 +394,11 @@ def _add_from_targets(
     targets: set[str],
 ) -> None:
     if level > 0:
-        if hit := _resolve_python_relative(rel, level, module, py_index):
+        if hit := resolve_python_relative(rel, level, module, py_index):
             targets.add(hit)
         for name in names:
             sub = f"{module}.{name}" if module else name
-            if hit := _resolve_python_relative(rel, level, sub, py_index):
+            if hit := resolve_python_relative(rel, level, sub, py_index):
                 targets.add(hit)
     elif module:
         _add_py_target(module, py_index, targets)
@@ -500,7 +440,6 @@ def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
         joined = PurePosixPath(os.path.normpath((parent / spec).as_posix())).as_posix()
     elif spec.startswith(("@/", "~/")):
         bare = spec[2:]
-        joined = f"src/{bare}" if f"src/{bare}" in all_files else bare
         for prefix in ("src/", ""):
             if hit := _match_js_candidate(f"{prefix}{bare}", all_files):
                 return hit
@@ -539,19 +478,32 @@ def _is_reexport_js(text: str) -> bool:
     return bool(lines) and all(JS_REEXPORT_LINE.match(line) for line in lines)
 
 
+def _iter_matches_with_lines(
+    text: str, pattern: re.Pattern[str]
+) -> Iterator[tuple[re.Match[str], int]]:
+    """Yield `(match, 1-based line)` in O(N) time with a single monotonic cursor."""
+    line, pos = 1, 0
+    for match in pattern.finditer(text):
+        start = match.start()
+        line += text.count("\n", pos, start)
+        pos = start
+        yield match, line
+
+
 def _js_passthroughs(rel: str, text: str) -> list[PassThrough]:
     found: list[PassThrough] = []
     for pattern in (JS_PASSTHROUGH_FN, JS_PASSTHROUGH_ARROW):
-        for match in pattern.finditer(text):
+        for match, line in _iter_matches_with_lines(text, pattern):
             name, callee, args = match[1], match[2], match[3]
             if callee == name or any(op in args for op in ("?", "=>", "&&", "||")):
                 continue
-            line = text.count("\n", 0, match.start()) + 1
             found.append(PassThrough(rel, line, name, callee))
     return found
 
 
-def _dart_imports(rel: str, text: str, all_files: set[str]) -> set[str]:
+def _dart_imports(
+    rel: str, text: str, all_files: set[str], dart_packages: dict[str, str]
+) -> set[str]:
     targets: set[str] = set()
     parent = PurePosixPath(rel).parent
     for match in DART_IMPORT_RE.finditer(text):
@@ -559,8 +511,9 @@ def _dart_imports(rel: str, text: str, all_files: set[str]) -> set[str]:
         if spec.startswith("dart:"):
             continue
         if spec.startswith("package:"):
-            rest = spec.split("/", 1)[1] if "/" in spec else ""
-            candidate = f"lib/{rest}" if rest else ""
+            pkg, _, rest = spec.removeprefix("package:").partition("/")
+            prefix = dart_packages.get(pkg)
+            candidate = f"{prefix}lib/{rest}" if prefix is not None and rest else ""
         else:
             candidate = PurePosixPath(
                 os.path.normpath((parent / spec).as_posix())
@@ -596,10 +549,9 @@ def _rust_imports(rel: str, text: str, all_files: set[str]) -> set[str]:
 
 def _swift_passthroughs(rel: str, text: str) -> list[PassThrough]:
     found: list[PassThrough] = []
-    for match in SWIFT_PASSTHROUGH.finditer(text):
+    for match, line in _iter_matches_with_lines(text, SWIFT_PASSTHROUGH):
         name, callee = match[1], match[2]
         if callee != name:
-            line = text.count("\n", 0, match.start()) + 1
             found.append(PassThrough(rel, line, name, callee))
     return found
 
@@ -611,7 +563,7 @@ def _is_entry_path(rel: str, manifest_entries: set[str], has_main: bool) -> bool
     if rel in manifest_entries:
         return True
     return posix.suffix == ".py" and any(
-        name in manifest_entries for name in _python_module_names(rel)
+        name in manifest_entries for name in python_module_names(rel)
     )
 
 
@@ -660,12 +612,17 @@ def _python_test_imports(rel: str, text: str, py_index: dict[str, str]) -> set[s
     return targets
 
 
+@dataclass(frozen=True)
+class _RepoIndex:
+    py_index: dict[str, str]
+    all_files: set[str]
+    manifest_entries: set[str]
+    entry_points: set[tuple[str, str]]
+    dart_packages: dict[str, str]
+
+
 def _analyze_file(
-    root: Path,
-    rel: str,
-    py_index: dict[str, str],
-    all_files: set[str],
-    manifest_entries: set[str],
+    root: Path, rel: str, index: _RepoIndex
 ) -> tuple[ModuleInfo, set[str], list[PassThrough]]:
     text = (root / rel).read_text(errors="replace")
     posix = PurePosixPath(rel)
@@ -679,7 +636,7 @@ def _analyze_file(
     has_graph = suffix != ".swift"
     if suffix == ".py":
         if is_test:
-            imports = _python_test_imports(rel, text, py_index)
+            imports = _python_test_imports(rel, text, index.py_index)
         else:
             try:
                 tree = ast.parse(text)
@@ -688,23 +645,23 @@ def _analyze_file(
             if tree is not None:
                 has_main = any(_is_main_guard(stmt) for stmt in tree.body)
                 reexport_only = _is_reexport_python(tree)
-                imports = _python_imports(rel, tree, py_index)
-                passthroughs = _python_passthroughs(rel, tree)
+                imports = _python_imports(rel, tree, index.py_index)
+                passthroughs = _python_passthroughs(rel, tree, index.entry_points)
     elif suffix in JS_SUFFIXES:
-        imports = _js_imports(rel, text, all_files)
+        imports = _js_imports(rel, text, index.all_files)
         reexport_only = _is_reexport_js(text)
         if not is_test:
             passthroughs = _js_passthroughs(rel, text)
     elif suffix == ".dart":
-        imports = _dart_imports(rel, text, all_files)
+        imports = _dart_imports(rel, text, index.all_files, index.dart_packages)
     elif suffix == ".rs":
-        imports = _rust_imports(rel, text, all_files)
+        imports = _rust_imports(rel, text, index.all_files)
     elif suffix == ".swift" and not is_test:
         passthroughs = _swift_passthroughs(rel, text)
     info = ModuleInfo(
         path=rel,
         is_test=is_test,
-        is_entry=_is_entry_path(rel, manifest_entries, has_main),
+        is_entry=_is_entry_path(rel, index.manifest_entries, has_main),
         is_barrel=posix.name in PACKAGE_BARRELS or posix.stem == "index",
         code_lines=code_lines,
         reexport_only=reexport_only,
@@ -718,26 +675,34 @@ def audit_repository(
 ) -> AuditReport:
     """Scan tracked source files in O(N) time and rank deletion/simplification candidates."""
     files = _tracked_sources(root)
-    py_index = _build_python_index(files)
-    all_files = _build_path_set(files)
-    manifest_entries = _manifest_entry_modules(root)
+    py_index = python_module_index(files)
+    entry_points = declared_entry_points(root, py_index)
+    manifest_entries = _package_json_entry_modules(root) | {
+        rel for rel, _ in entry_points
+    }
+    repo_index = _RepoIndex(
+        py_index=py_index,
+        all_files=set(files),
+        manifest_entries=manifest_entries,
+        entry_points=entry_points,
+        dart_packages=_dart_packages(root),
+    )
     prefixes = _scope_filter(root, paths)
     infos: dict[str, ModuleInfo] = {}
     prod_importers: dict[str, list[str]] = {}
     test_importers: dict[str, list[str]] = {}
     passthroughs: list[PassThrough] = []
     for rel in files:
-        info, imports, found = _analyze_file(
-            root, rel, py_index, all_files, manifest_entries
-        )
+        info, imports, found = _analyze_file(root, rel, repo_index)
         infos[rel] = info
         if _in_scope(rel, prefixes):
             passthroughs.extend(found)
         bucket = test_importers if info.is_test else prod_importers
         for target in imports:
             bucket.setdefault(target, []).append(rel)
-    test_only = _rank_test_only(infos, prod_importers, test_importers, prefixes)
-    thin = _rank_thin_wrappers(infos, prod_importers, test_importers, prefixes)
+    graph = _ImportGraph(infos, prod_importers, test_importers, prefixes)
+    test_only = _rank_test_only(graph)
+    thin = _rank_thin_wrappers(graph)
     passthroughs.sort(key=lambda item: (item.path, item.line, item.name))
     cap = limit if limit > 0 else len(files) + len(passthroughs)
     return {
@@ -763,24 +728,31 @@ def audit_repository(
     }
 
 
-def _rank_test_only(
-    infos: dict[str, ModuleInfo],
-    prod_importers: dict[str, list[str]],
-    test_importers: dict[str, list[str]],
-    prefixes: tuple[str, ...],
-) -> list[TestOnlyEntry]:
+@dataclass(frozen=True)
+class _ImportGraph:
+    infos: dict[str, ModuleInfo]
+    prod_importers: dict[str, list[str]]
+    test_importers: dict[str, list[str]]
+    prefixes: tuple[str, ...]
+
+
+def _is_auditable_module(rel: str, info: ModuleInfo, prefixes: tuple[str, ...]) -> bool:
+    return (
+        _in_scope(rel, prefixes)
+        and not info.is_test
+        and not info.is_entry
+        and not info.is_barrel
+        and info.has_import_graph
+    )
+
+
+def _rank_test_only(graph: _ImportGraph) -> list[TestOnlyEntry]:
     found: list[TestOnlyEntry] = []
-    for rel, info in infos.items():
-        if (
-            not _in_scope(rel, prefixes)
-            or info.is_test
-            or info.is_entry
-            or info.is_barrel
-            or not info.has_import_graph
-        ):
+    for rel, info in graph.infos.items():
+        if not _is_auditable_module(rel, info, graph.prefixes):
             continue
-        tests = sorted(test_importers.get(rel, []))
-        if tests and not prod_importers.get(rel):
+        tests = sorted(graph.test_importers.get(rel, []))
+        if tests and not graph.prod_importers.get(rel):
             found.append(
                 {
                     "path": rel,
@@ -798,23 +770,14 @@ def _rank_test_only(
     return found
 
 
-def _rank_thin_wrappers(
-    infos: dict[str, ModuleInfo],
-    prod_importers: dict[str, list[str]],
-    test_importers: dict[str, list[str]],
-    prefixes: tuple[str, ...],
-) -> list[ThinWrapperEntry]:
+def _rank_thin_wrappers(graph: _ImportGraph) -> list[ThinWrapperEntry]:
     found: list[ThinWrapperEntry] = []
-    for rel, info in infos.items():
-        if (
-            not _in_scope(rel, prefixes)
-            or info.is_test
-            or info.is_entry
-            or info.is_barrel
-            or not info.has_import_graph
-        ):
+    for rel, info in graph.infos.items():
+        if not _is_auditable_module(rel, info, graph.prefixes):
             continue
-        importers = sorted({*prod_importers.get(rel, []), *test_importers.get(rel, [])})
+        importers = sorted(
+            {*graph.prod_importers.get(rel, []), *graph.test_importers.get(rel, [])}
+        )
         thin_fan_in = len(importers) == 1 and info.code_lines <= THIN_LINE_LIMIT
         reexport = info.reexport_only and len(importers) <= 1
         if thin_fan_in or reexport:
