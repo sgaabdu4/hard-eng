@@ -360,11 +360,6 @@ BUN_LATEST = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n        with:\n          bun-version: )latest$"
 )
 BUN_VERSION = "${{ steps.impact.outputs.bun || 'latest' }}"
-BUN_SETUP_STEP = re.compile(
-    r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n(?:        [^\n]*\n)*)"
-)
-BUN_TOKEN_LINE = "          GITHUB_TOKEN: ${{ github.token }}\n"
-BUN_TOKEN_ENV = f"        env:\n{BUN_TOKEN_LINE}"
 
 
 def migrate_bun_version(content: str) -> str:
@@ -376,20 +371,6 @@ def migrate_bun_version(content: str) -> str:
         else job
         for job in jobs
     )
-
-
-def migrate_bun_token(content: str) -> str:
-    """Pass GITHUB_TOKEN to oven-sh/setup-bun so runners avoid unauthenticated 403 rate limits."""
-
-    def add_token(match: re.Match[str]) -> str:
-        step = match[1]
-        if "GITHUB_TOKEN:" in step:
-            return step
-        if "        env:\n" in step:
-            return step.replace("        env:\n", f"        env:\n{BUN_TOKEN_LINE}", 1)
-        return step + BUN_TOKEN_ENV
-
-    return BUN_SETUP_STEP.sub(add_token, content)
 
 
 def migrate_runner_variable(content: str) -> str:

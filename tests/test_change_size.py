@@ -876,3 +876,13 @@ def test_the_commit_warning_counts_a_merge_commit_as_github_does(
     git(repository, "merge", "-q", "--no-ff", "-m", "Merge the side branch", "side")
     change_size.commit_note(repository)
     assert "this branch has 80 commits" in capsys.readouterr().out
+
+
+def test_gitlab_pipeline_starter_is_not_exempt_from_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("GITLAB_CI", "true")
+    monkeypatch.setenv("CI_MERGE_REQUEST_IID", "7")
+    monkeypatch.setenv("GITLAB_USER_LOGIN", "dependabot[bot]")
+    assert change_size.dependency_bot_needs_no_plan({"uv.lock"}, False) is False
