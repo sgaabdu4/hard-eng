@@ -198,6 +198,10 @@ def test_critique_proves_both_ref_and_target_images_were_opened(
             "3 numbered items",
         ),
         (
+            "Score: 9/10\nAI-made tells (worst first):\n**Reference comparison:** Both reference sites use a denser layout.\nTop 3 changes:\n1. Fix contrast\n2. Tighten spacing\n3. Replace font",
+            "AI-made tells",
+        ),
+        (
             "Score: 8/10\nAI-made tells (worst first):\n- image-1.png: weak contrast\nTop 3 changes:\n1. Fix contrast\n2. Tighten spacing\n3. ---",
             "3 numbered items",
         ),
