@@ -43,7 +43,7 @@ JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""
 JS_REQUIRE_STR_RE = re.compile(r"""\brequire\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)""")
 TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
-TS_TYPE_ITEM_RE = re.compile(r"^\s*type\s+[A-Za-z_$]")
+EXPORT_RESOLVE_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
@@ -473,12 +473,21 @@ def _py_rust_module_segments(line: str) -> list[tuple[str, ...]]:
     return []
 
 
+def _is_ts_type_only_item(item: str) -> bool:
+    parts = item.split()
+    if not parts or parts[0] != "type":
+        return False
+    return (len(parts) == 2 and parts[1] != "as") or (
+        len(parts) >= 4 and parts[2] == "as"
+    )
+
+
 def _is_ts_type_only_import(line: str) -> bool:
     if TS_TYPE_ONLY_STMT_RE.match(line):
         return True
     if match := TS_NAMED_ONLY_RE.match(line):
         items = [part.strip() for part in match[1].split(",") if part.strip()]
-        return bool(items) and all(TS_TYPE_ITEM_RE.match(item) for item in items)
+        return bool(items) and all(_is_ts_type_only_item(item) for item in items)
     return False
 
 
@@ -641,17 +650,56 @@ def _load_pkg_manifest(root: Path, prod_pkg: str) -> JsPkgManifest:
     return JsPkgManifest(name=name, exports=_parse_exports_map(data.get("exports")))
 
 
-def _resolve_export_cond(value: object, cond: str) -> list[str]:
+def _export_file_exists(low: str, repo_files: frozenset[str]) -> bool:
+    if PurePosixPath(low).suffix in CODE_SUFFIXES:
+        return low in repo_files
+    base = low.removesuffix("/index")
+    return any(
+        f"{base}{ext}" in repo_files or f"{base}/index{ext}" in repo_files
+        for ext in EXPORT_RESOLVE_EXTS
+    )
+
+
+def _resolve_export_leaf(
+    value: str, prod_pkg: str, repo_files: frozenset[str], stem: str | None
+) -> str | None:
+    raw = value.replace("*", stem) if stem is not None else value
+    if raw.endswith(".d.ts") or "*" in raw:
+        return None
+    norm = posixpath.normpath(f"{prod_pkg}/{raw}")
+    if norm.startswith(".."):
+        return None
+    low = norm.lower()
+    return low if _export_file_exists(low, repo_files) else None
+
+
+def _resolve_export_cond(
+    value: object,
+    cond: str,
+    target: "ProdTarget",
+    stem: str | None = None,
+) -> str | None:
+    if target.pkg is None:
+        return None
     if isinstance(value, str):
-        return [value]
+        return _resolve_export_leaf(value, target.pkg, target.repo_files, stem)
     if isinstance(value, list):
-        return [item for sub in value for item in _resolve_export_cond(sub, cond)]
+        for sub in value:
+            if found := _resolve_export_cond(sub, cond, target, stem):
+                return found
+        return None
     if isinstance(value, dict):
-        active = {cond, "node", "bun", "default"}
+        active = (
+            {cond, "node", "bun", "default"}
+            if target.uses_bun
+            else {cond, "node", "default"}
+        )
         for key, subval in value.items():
-            if key in active and (hits := _resolve_export_cond(subval, cond)):
-                return hits
-    return []
+            if key in active and (
+                found := _resolve_export_cond(subval, cond, target, stem)
+            ):
+                return found
+    return None
 
 
 def _match_wildcard_key(pat: str, export_key: str) -> tuple[int, int, str] | None:
@@ -669,10 +717,11 @@ def _match_wildcard_key(pat: str, export_key: str) -> tuple[int, int, str] | Non
 
 
 def _resolve_exports_entry(
-    export_key: str, exports: dict[str, object], cond: str
-) -> list[str] | None:
+    export_key: str, cond: str, target: "ProdTarget"
+) -> tuple[bool, str | None]:
+    exports = target.manifest.exports
     if export_key in exports:
-        return _resolve_export_cond(exports[export_key], cond)
+        return True, _resolve_export_cond(exports[export_key], cond, target)
     best: tuple[int, int, str, object] | None = None
     for pat, val in exports.items():
         if matched := _match_wildcard_key(pat, export_key):
@@ -680,17 +729,11 @@ def _resolve_exports_entry(
             if best is None or rank > (best[0], best[1]):
                 best = (rank[0], rank[1], matched[2], val)
     if best is None:
-        return None
-    return [raw.replace("*", best[2]) for raw in _resolve_export_cond(best[3], cond)]
+        return False, None
+    return True, _resolve_export_cond(best[3], cond, target, best[2])
 
 
-def _export_target_matches(prod_pkg: str, raw: str, target: "ProdTarget") -> bool:
-    if raw.endswith(".d.ts") or "*" in raw:
-        return False
-    norm = posixpath.normpath(f"{prod_pkg}/{raw}")
-    if norm.startswith(".."):
-        return False
-    norm_low = norm.lower()
+def _export_norm_matches(norm_low: str, target: "ProdTarget") -> bool:
     if PurePosixPath(norm_low).suffix in CODE_SUFFIXES:
         return norm_low == target.path.lower()
     return norm_low.removesuffix("/index") in target.target_paths
@@ -721,6 +764,8 @@ class ProdTarget:
     import_keys: set[str]
     target_paths: set[str]
     manifest: JsPkgManifest = field(default_factory=JsPkgManifest)
+    repo_files: frozenset[str] = field(default_factory=frozenset)
+    uses_bun: bool = False
 
 
 def _js_pkg_import_matches(
@@ -732,9 +777,9 @@ def _js_pkg_import_matches(
     if not _js_pkg_name_matches(spec_pkg, target.pkg, target.manifest):
         return False
     export_key = "." if not raw_subpath else f"./{raw_subpath}"
-    resolved = _resolve_exports_entry(export_key, target.manifest.exports, cond)
-    if resolved is not None:
-        return any(_export_target_matches(target.pkg, raw, target) for raw in resolved)
+    matched_exports, resolved = _resolve_exports_entry(export_key, cond, target)
+    if matched_exports:
+        return resolved is not None and _export_norm_matches(resolved, target)
     if not raw_subpath:
         return False
     sub_parts = _strip_src_prefix(
@@ -790,6 +835,8 @@ def _file_pbt_coverage(
     stats: FileBugStats,
     pbt_links: dict[str, PbtTestMeta],
     manifest_cache: dict[str, JsPkgManifest],
+    repo_files: frozenset[str],
+    uses_bun: bool,
 ) -> tuple[bool, list[str]]:
     exact_stem, import_keys, target_paths = _target_keys(path)
     prod_lang = _lang_family(path)
@@ -807,6 +854,8 @@ def _file_pbt_coverage(
         import_keys=import_keys,
         target_paths=target_paths,
         manifest=manifest,
+        repo_files=repo_files,
+        uses_bun=uses_bun,
     )
     linked = {
         name for name, meta in pbt_links.items() if _test_links_target(meta, target)
@@ -847,12 +896,18 @@ def audit_bugs(
                 stats.latest_subject = subject
             stats.co_tests.update(commit_tests)
     pbt_links = _scan_pbt_tests(root, head_files)
+    repo_files = frozenset(name.lower() for name in head_files)
+    uses_bun = (
+        any(PurePosixPath(f).name in {"bun.lock", "bun.lockb"} for f in head_files)
+        or (root / "bun.lock").is_file()
+        or (root / "bun.lockb").is_file()
+    )
     manifest_cache: dict[str, JsPkgManifest] = {}
     rows: list[tuple[tuple[object, ...], dict[str, object]]] = []
     for path, stats in by_file.items():
         priority, logic_score = _priority_and_score(path, stats.latest_subject)
         has_pbt, cochanged_hints = _file_pbt_coverage(
-            root, path, stats, pbt_links, manifest_cache
+            root, path, stats, pbt_links, manifest_cache, repo_files, uses_bun
         )
         row: dict[str, object] = {
             "path": path,

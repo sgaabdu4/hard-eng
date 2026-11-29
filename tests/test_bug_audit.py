@@ -283,6 +283,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             '{"name": "@workspace/api", "exports": {'
             '"./parser": {"import": "./src/esm/parser.mjs", "require": "./src/cjs/parser.cjs"}, '
             '"./node-first": {"node": "./src/node/parser.mjs", "import": "./src/esm/node_fallback.mjs"}, '
+            '"./bun-first": {"bun": "./src/bun/parser.mjs", "node": "./src/node/bun_fallback.mjs"}, '
             '"./dual": {"import": "./src/esm/dual.mjs", "require": "./src/cjs/dual.cjs"}, '
             '"./json-parser": "./src/modules/parser.ts", '
             '"./vendor-only": "./src/modules/vendor_only.ts"}}\n'
@@ -291,20 +292,27 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/cjs/parser.cjs": "module.exports = { parse: (s) => s };\n",
         "packages/api/src/node/parser.mjs": "export const nodeParse = (s) => s;\n",
         "packages/api/src/esm/node_fallback.mjs": "export const nodeParse = (s) => s;\n",
+        "packages/api/src/bun/parser.mjs": "export const bunParse = (s) => s;\n",
+        "packages/api/src/node/bun_fallback.mjs": "export const bunParse = (s) => s;\n",
         "packages/api/src/esm/dual.mjs": "export const dual = (s) => s;\n",
         "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s };\n",
         "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s;\n",
         "packages/api/src/other/parser.ts": "export const parseOther = (s: string) => s;\n",
         "packages/api/src/modules/vendor_only.ts": "export const vendorOnly = (s: string) => s;\n",
         "packages/wild/package.json": (
-            '{"name": "@workspace/wild", "exports": {"./*": "./src/modules/*.mjs"}}\n'
+            '{"name": "@workspace/wild", "exports": {"./*": ["./src/modules/*.mjs", "./src/shared/*.mjs"]}}\n'
         ),
         "packages/wild/src/parser.mjs": "export const wildRoot = (s) => s;\n",
         "packages/wild/src/modules/parser.mjs": "export const wildMod = (s) => s;\n",
+        "packages/wild/src/shared/parser.mjs": "export const wildShared = (s) => s;\n",
         "packages/typespkg/package.json": (
             '{"name": "@workspace/typespkg", "exports": "./src/parser.ts"}\n'
         ),
         "packages/typespkg/src/parser.ts": "export type Parser = (s: string) => string;\n",
+        "packages/typeval/package.json": (
+            '{"name": "@workspace/typeval", "exports": "./src/schema.ts"}\n'
+        ),
+        "packages/typeval/src/schema.ts": "export const type = (s: string) => s;\n",
         "packages/lib/package.json": '{"name": "@workspace/lib"}\n',
         "packages/lib/src/modules/formatter.ts": "export const fmt = (s: string) => s;\n",
         "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s)\n",
@@ -329,17 +337,19 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "apps/web/tests/tokens_integration.test.ts": (
             'import fc from "fast-check";\n'
             'import type { Parser } from "@workspace/typespkg";\n'
-            'import { type Helper } from "@workspace/typespkg";\n'
+            'import { type Helper, type Parser as P } from "@workspace/typespkg";\n'
+            'import { type as schema } from "@workspace/typeval";\n'
             'import { sign } from "../../api/src/tokens";\n'
             'import { check } from "@repo/api/session";\n'
             'import { parse } from "@workspace/api/parser";\n'
             'import { nodeParse } from "@workspace/api/node-first";\n'
+            'import { bunParse } from "@workspace/api/bun-first";\n'
             'import { parseJson } from "@workspace/api/json-parser";\n'
             'import { wildMod } from "@workspace/wild/parser";\n'
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
             'const { dual } = require("@workspace/api/dual");\n'
-            "fc.assert(fc.property(fc.string(), (s) => sign(s) === parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))) && check(s)));\n"
+            "fc.assert(fc.property(fc.string(), (s) => sign(s) === schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))))) && check(s)));\n"
         ),
         "packages/web/tests/test_py_cross.py": (
             "from hypothesis import given, strategies as st\n"
@@ -385,6 +395,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/cjs/parser.cjs": "module.exports = { parse: (s) => s.trim() };\n",
         "packages/api/src/node/parser.mjs": "export const nodeParse = (s) => s.trim();\n",
         "packages/api/src/esm/node_fallback.mjs": "export const nodeParse = (s) => s.trim();\n",
+        "packages/api/src/bun/parser.mjs": "export const bunParse = (s) => s.trim();\n",
+        "packages/api/src/node/bun_fallback.mjs": "export const bunParse = (s) => s.trim();\n",
         "packages/api/src/esm/dual.mjs": "export const dual = (s) => s.trim();\n",
         "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s.trim() };\n",
         "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s.trim();\n",
@@ -392,7 +404,9 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/modules/vendor_only.ts": "export const vendorOnly = (s: string) => s.trim();\n",
         "packages/wild/src/parser.mjs": "export const wildRoot = (s) => s.trim();\n",
         "packages/wild/src/modules/parser.mjs": "export const wildMod = (s) => s.trim();\n",
+        "packages/wild/src/shared/parser.mjs": "export const wildShared = (s) => s.trim();\n",
         "packages/typespkg/src/parser.ts": "export type Parser = (s: string) => string;\nexport const id = (s: string) => s.trim();\n",
+        "packages/typeval/src/schema.ts": "export const type = (s: string) => s.trim();\n",
         "packages/lib/src/modules/formatter.ts": "export const fmt = (s: string) => s.trim();\n",
         "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s.strip())\n",
         "packages/api/integrations/auth.py": "def sync_auth(s: str) -> bool:\n    return bool(s.strip())\n",
@@ -424,14 +438,18 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert by_path["packages/api/src/cjs/parser.cjs"]["has_pbt"] is False
     assert by_path["packages/api/src/node/parser.mjs"]["has_pbt"] is True
     assert by_path["packages/api/src/esm/node_fallback.mjs"]["has_pbt"] is False
+    assert by_path["packages/api/src/bun/parser.mjs"]["has_pbt"] is False
+    assert by_path["packages/api/src/node/bun_fallback.mjs"]["has_pbt"] is True
     assert by_path["packages/api/src/esm/dual.mjs"]["has_pbt"] is False
     assert by_path["packages/api/src/cjs/dual.cjs"]["has_pbt"] is True
     assert by_path["packages/api/src/modules/parser.ts"]["has_pbt"] is True
     assert by_path["packages/api/src/other/parser.ts"]["has_pbt"] is False
     assert by_path["packages/api/src/modules/vendor_only.ts"]["has_pbt"] is False
     assert by_path["packages/wild/src/modules/parser.mjs"]["has_pbt"] is True
+    assert by_path["packages/wild/src/shared/parser.mjs"]["has_pbt"] is False
     assert by_path["packages/wild/src/parser.mjs"]["has_pbt"] is False
     assert by_path["packages/typespkg/src/parser.ts"]["has_pbt"] is False
+    assert by_path["packages/typeval/src/schema.ts"]["has_pbt"] is True
     assert by_path["packages/lib/src/modules/formatter.ts"]["has_pbt"] is False
     assert by_path["packages/api/auth.py"]["has_pbt"] is False
     assert by_path["packages/api/integrations/auth.py"]["has_pbt"] is True

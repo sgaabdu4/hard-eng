@@ -586,6 +586,18 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
     ):
         whole_project.validate_whole_project(pg_sqlite_named)
 
+    pg_catalog_named = _repo(
+        tmp_path,
+        "pg-catalog-filename",
+        {
+            "migrations/001_sqlite_imports.sql": (
+                'CREATE TABLE public.pg_imports (payload "pg_catalog"."jsonb");\n'
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match=r"public\.pg_imports without a PRIMARY KEY"):
+        whole_project.validate_whole_project(pg_catalog_named)
+
 
 def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
     tmp_path: Path,
@@ -792,3 +804,19 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
     assert bulk_states["migrations"].tables == {}
     assert bulk_states["migrations"].active_policies == {}
     assert elapsed < 1.5, f"Expected O(T+P) schema rename+drop, took {elapsed:.3f}s CPU"
+
+    array_line = "SELECT " + ",".join("ARRAY[1]" for _ in range(20000)) + ";"
+    unclosed_line = "SELECT " + "[a" * 20000 + ";"
+    t0 = time.process_time()
+    cleaned_arr = supabase_rls.sql_without_comments(
+        array_line, strip_strings=True, strip_idents=True
+    )
+    cleaned_unclosed = supabase_rls.sql_without_comments(
+        unclosed_line, strip_strings=True, strip_idents=True
+    )
+    strip_elapsed = time.process_time() - t0
+    assert "ARRAY" in cleaned_arr
+    assert "[a" in cleaned_unclosed
+    assert strip_elapsed < 0.5, (
+        f"Expected O(N) SQL stripping, took {strip_elapsed:.3f}s"
+    )

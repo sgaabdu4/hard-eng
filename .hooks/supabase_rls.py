@@ -189,46 +189,70 @@ def _skip_dollar_quote(text: str, index: int, tag: str) -> tuple[int, int]:
     return end, text.count("\n", index, end)
 
 
+def _skip_sql_quote(text: str, at: int, tok: str) -> int:
+    bs = tok == "'" and at > 0 and text[at - 1] in "eE"
+    return _skip_quoted(text, at, tok, backslash=bs)[0]
+
+
 def _advance_sql_literal(text: str, at: int, tok: str) -> int:
     if tok in ("'", '"'):
-        bs = tok == "'" and at > 0 and text[at - 1] in "eE"
-        return _skip_quoted(text, at, tok, backslash=bs)[0]
+        return _skip_sql_quote(text, at, tok)
     if dtag := DOLLAR_TAG.match(text, at):
         return _skip_dollar_quote(text, at, dtag[0])[0]
     return at + 1
 
 
+def _strip_bracket_end(text: str, at: int, bounds: list[int]) -> int | None:
+    if at < bounds[1]:
+        return None
+    close = text.find("]", at + 1, bounds[0])
+    if close >= 0:
+        return close + 1
+    bounds[1] = bounds[0]
+    return None
+
+
 def _strip_sql_span_end(
-    text: str, at: int, tok: str, strip_strings: bool
+    text: str,
+    at: int,
+    tok: str,
+    strip_strings: bool,
+    strip_idents: bool,
+    bounds: list[int],
 ) -> int | None:
     if tok == "--":
-        nl = text.find("\n", at + 2)
-        return len(text) if nl < 0 else nl
+        return bounds[0]
     if tok == "/*":
         return _skip_block_comment(text, at)[0]
     if not strip_strings:
         return None
-    if tok in ("'", '"', "`"):
-        bs = tok == "'" and at > 0 and text[at - 1] in "eE"
-        return _skip_quoted(text, at, tok, backslash=bs)[0]
-    if tok == "[":
-        close = text.find("]", at + 1)
-        nl = text.find("\n", at + 1)
-        if close >= 0 and (nl < 0 or close < nl):
-            return close + 1
+    if tok == "'" or (strip_idents and tok in ('"', "`")):
+        return _skip_sql_quote(text, at, tok)
+    if strip_idents and tok == "[":
+        return _strip_bracket_end(text, at, bounds)
     return None
 
 
-def sql_without_comments(text: str, *, strip_strings: bool = False) -> str:
-    """Strip SQL -- and nested /* */ comments (and optionally quoted literals/identifiers) in O(N) time."""
+def sql_without_comments(
+    text: str, *, strip_strings: bool = False, strip_idents: bool = True
+) -> str:
+    """Strip SQL -- and nested /* */ comments (and optionally quoted literals/identifiers) in strict O(N) time."""
     if not strip_strings and "--" not in text and "/*" not in text:
         return text
-    stop = SQL_DIALECT_STOP if strip_strings else SQL_COMMENT_STOP
+    stop = SQL_DIALECT_STOP if strip_strings and strip_idents else SQL_COMMENT_STOP
     out: list[str] = []
     pos, last = 0, 0
+    bounds = [-1, -1]
     while match := stop.search(text, pos):
         at, tok = match.start(), match[0]
-        if (end := _strip_sql_span_end(text, at, tok, strip_strings)) is not None:
+        if at > bounds[0]:
+            nl = text.find("\n", at)
+            bounds[0] = len(text) if nl < 0 else nl
+        if (
+            end := _strip_sql_span_end(
+                text, at, tok, strip_strings, strip_idents, bounds
+            )
+        ) is not None:
             out.extend((text[last:at], " "))
             pos = last = end
         else:
