@@ -334,6 +334,10 @@ def test_gitlab_ci_generation_shards_and_custom_preservation(tmp_path: Path) -> 
             "CI_COMMIT_BEFORE_SHA",
         ),
         (
+            '.nested:\n  base:\n    vars:\n      CI_COMMIT_BEFORE_SHA: HEAD\nworkflow:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n    - if: \'$CI_COMMIT_BRANCH == "main"\'\n      variables: !reference [.nested, base, vars]\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "CI_COMMIT_BEFORE_SHA",
+        ),
+        (
             'hard-eng:\n  script:\n    - echo ok\n  after_script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
             "after_script",
         ),

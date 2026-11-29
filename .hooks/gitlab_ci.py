@@ -313,12 +313,14 @@ def _resolve_references(
     if isinstance(value, dict):
         if set(value) == {"!reference"}:
             ref = value["!reference"]
-            if isinstance(ref, list) and len(ref) == 1 and ref[0] in data:
-                return _resolve_references(data, data[ref[0]], depth + 1)
-            if isinstance(ref, list) and len(ref) == 2:
-                src = data.get(ref[0])
-                if isinstance(src, dict) and ref[1] in src:
-                    return _resolve_references(data, src[ref[1]], depth + 1)
+            if isinstance(ref, list) and ref:
+                cur: object = data
+                for part in ref:
+                    if isinstance(cur, dict) and part in cur:
+                        cur = cur[part]
+                    else:
+                        return value
+                return _resolve_references(data, cur, depth + 1)
             return value
         return {
             key: _resolve_references(data, item, depth + 1)
@@ -613,6 +615,8 @@ def _job_variable_hits(
     variables = holder.get("variables")
     if not isinstance(variables, dict):
         return []
+    if set(variables) == {"!reference"}:
+        return [f"{name}:1 {scope} uses unresolved !reference in variables: {FIX}"]
     hits: list[str] = []
     for key, value in variables.items():
         if key in FORBIDDEN_VARS:
