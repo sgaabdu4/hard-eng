@@ -326,15 +326,15 @@ def validate_gate(
     validate_config_variables(command)
     found = direct(command, directory)
     parts = [found] if found else []
+    from deno_setup import validate_deno_command
+    from python_dead_code import validate_dead_code_command
     from ruff_settings import validate_ruff_command
-
-    validate_ruff_command(parts, directory, gate.get("role"))
     from rust_settings import validate_rust_command
 
+    validate_ruff_command(parts, directory, gate.get("role"))
     validate_rust_command(parts)
-    from deno_setup import validate_deno_command
-
     validate_deno_command(command, gate.get("role"), directory, language)
+    validate_dead_code_command(command, directory, gate.get("role"))
     validate_named_output(gate, command, directory, report)
 
 

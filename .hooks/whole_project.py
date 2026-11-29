@@ -256,6 +256,10 @@ def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]
         found += settings_switch_offs(root, name, text)
     if base in RUFF_FILES:
         found += ruff_switch_offs(root, name, text)
+    if base == "pyproject.toml":
+        from python_dead_code import settings_switch_offs as dead_code_switch_offs
+
+        found += dead_code_switch_offs(root, name, text)
     if base in {"deno.json", "deno.jsonc"}:
         from deno_setup import deno_settings_switch_offs
 
@@ -450,6 +454,7 @@ def rls_auth_hits(root: Path, texts: dict[str, str]) -> list[str]:
 
 
 def validate_whole_project(root: Path) -> None:
+    from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
     from supabase_setup import RLS_AUTH_HEADER
 
     names = listed_names(root)
@@ -476,6 +481,7 @@ def validate_whole_project(root: Path) -> None:
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
         (RLS_AUTH_HEADER, rls_auth_hits(root, texts)),
+        (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
     ]
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])
