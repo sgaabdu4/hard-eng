@@ -777,3 +777,96 @@ def test_prepare_refuses_tracked_bundle_when_git_literal_pathspecs_set(
             gate_runner.reject_test_filters,
         )
     assert (fixture / "Info.plist").read_text() == "tracked-fixture"
+
+
+def test_prepare_refuses_unicode_alias_of_git_tracked_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _, _, _, untracked = _init_tracked_fixture_repo(tmp_path)
+    tracked = repo / "Tracked"
+    tracked.mkdir()
+    (tracked / "file.txt").write_text("tracked-content")
+    subprocess.run(["git", "-C", str(repo), "add", "Tracked/file.txt"], check=True)
+    kelvin = repo / "Trac\u212aed"
+    if not kelvin.exists():
+        real_lstat = os.lstat
+        tracked_stat = real_lstat(tracked)
+
+        def _fold_kelvin(
+            target: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        ) -> os.stat_result:
+            return (
+                tracked_stat
+                if os.fsdecode(target) == str(kelvin)
+                else real_lstat(target)
+            )
+
+        monkeypatch.setattr(os, "lstat", _fold_kelvin)
+
+    with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            [
+                "sh",
+                "-c",
+                (
+                    "rm -rf coverage/Perf.xcresult Trac\u212aed && "
+                    "xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult"
+                ),
+            ],
+            repo,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+    assert (tracked / "file.txt").read_text() == "tracked-content"
+    assert (untracked / "Info.plist").read_text() == "stale-untracked"
+
+
+def test_prepare_preserves_git_config_safe_directory_while_stripping_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _, _, _, untracked = _init_tracked_fixture_repo(tmp_path)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "safe.directory")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "*")
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    monkeypatch.setenv("GIT_DIR", ".git")
+    captured: list[dict[str, str]] = []
+    real_run = subprocess.run
+
+    def _record_run(
+        cmd: list[str],
+        *,
+        capture_output: bool = False,
+        text: bool = False,
+        check: bool = False,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if env is not None:
+            captured.append(dict(env))
+        return real_run(
+            cmd, capture_output=capture_output, text=text, check=check, env=env
+        )
+
+    monkeypatch.setattr(subprocess, "run", _record_run)
+    performance_reports.prepare_performance_gate(
+        "performance-xcode",
+        [
+            "xcodebuild",
+            "test",
+            "-scheme",
+            "Perf",
+            "-resultBundlePath",
+            "coverage/Perf.xcresult",
+        ],
+        repo,
+        "swift",
+        gate_runner.reject_test_filters,
+    )
+    assert not untracked.exists()
+    assert len(captured) == 1
+    assert captured[0]["GIT_CONFIG_COUNT"] == "1"
+    assert captured[0]["GIT_CONFIG_KEY_0"] == "safe.directory"
+    assert captured[0]["GIT_CONFIG_VALUE_0"] == "*"
+    assert "GIT_LITERAL_PATHSPECS" not in captured[0]
+    assert "GIT_DIR" not in captured[0]
