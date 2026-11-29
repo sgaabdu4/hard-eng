@@ -324,21 +324,16 @@ def test_clears_reports_tracks_report_directory_and_places_each_scan_right_after
             "path": "apps/admin/test-results/coverage/semgrep.json",
         },
     }
-    redirect_actionlint: Gate = {
-        "name": "redirect-actionlint",
-        "role": "workflows",
-        "parallel": True,
-        "command": [
-            "sh",
-            "-c",
-            "actionlint > apps/admin/coverage/actionlint.json",
-        ],
+    nested_py: Group = {"path": "services/api", "language": "python", "checks": []}
+    py_tests: Gate = {
+        "name": "py-tests",
+        "role": "tests",
+        "command": ["pytest", "--cov-report=json:coverage/coverage.json"],
+        "report": {"type": "coverage", "coverage": "coverage/coverage.json"},
     }
     assert gate_schedule.waits((admin_js, admin_tests), (shared, admin_semgrep), {})
-    assert gate_schedule.waits(
-        (admin_js, admin_tests), (shared, redirect_actionlint), {}
-    )
     assert gate_schedule.waits((admin_js, custom_tests), (shared, custom_semgrep), {})
+    assert not gate_schedule.waits((root_js, root_tests), (nested_py, py_tests), {})
     assert not gate_schedule.waits((admin_js, admin_tests), (shared, secrets), {})
     ordered = gate_schedule.gate_order(
         [
