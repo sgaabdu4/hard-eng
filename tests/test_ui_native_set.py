@@ -286,3 +286,40 @@ def test_local_complete_check_treats_swift_with_svg_asset_as_native(
     head = git(root, "rev-parse", "HEAD").strip()
     write_look(root, head, b"native-shot")
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+def test_flutter_web_classification_reads_judged_commit_and_requires_web_target(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from conftest import init
+
+    mobile = tmp_path / "mobile-only-flutter"
+    (mobile / "web/icons").mkdir(parents=True)
+    (mobile / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    (mobile / "web/help.html").write_text("<html>Help</html>\n")
+    (mobile / "web/icons/brand.svg").write_text("<svg></svg>\n")
+    assert ui_proof.is_native(["web/icons/brand.svg"], mobile)
+    assert not ui_proof.is_native(["web/help.html"], mobile)
+
+    moved = tmp_path / "moved-flutter-web"
+    init(moved)
+    (moved / "app/web/icons").mkdir(parents=True)
+    (moved / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
+    )
+    (moved / "app/web/index.html").write_text("<html></html>\n")
+    (moved / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
+    commit(moved, "flutter web icon change under app/")
+    pr_head = git(moved, "rev-parse", "HEAD").strip()
+
+    (moved / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    (moved / "app/web/index.html").unlink()
+    commit(moved, "later move of flutter package to root")
+
+    assert not ui_proof.is_native(["app/web/icons/brand.svg"], moved, pr_head)

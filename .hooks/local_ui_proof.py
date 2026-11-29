@@ -510,7 +510,7 @@ def local_ui_proof_problem(
             return None
     plan_routes = [tuple(surface_routes(text)) for text in visual_plans]
     groups = [list(group) for group in dict.fromkeys(plan_routes) if group]
-    native = is_native(visible, root)
+    native = is_native(visible, root, None if dirty_ui else head)
     route_hashes: list[set[str]] = []
     if not native:
         for group in groups or [[]]:

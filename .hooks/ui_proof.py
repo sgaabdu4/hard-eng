@@ -12,6 +12,7 @@ from typing import Protocol, cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
+from native_ui import native_visible_set
 from plans import _is_test as is_test_path
 from ui_rules import COMMENT_LINE, is_theme_path
 
@@ -671,10 +672,10 @@ def look_problem(
     )
 
 
-def is_native(visible: list[str], root: Path | None = None) -> bool:
-    from look_records import native_visible_set
-
-    return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"})
+def is_native(
+    visible: list[str], root: Path | None = None, head: str | None = None
+) -> bool:
+    return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
 
 
 def surface_routes(plan_text: str) -> list[str]:
@@ -694,7 +695,7 @@ def evidence_problem(
     plan_digest: str = "",
     full_read: str | None = None,
 ) -> str | None:
-    if not is_native(visible, root) and (
+    if not is_native(visible, root, head) and (
         problem := measured_problem(root, head, after, routes)
     ):
         return problem
@@ -748,7 +749,7 @@ def ship_problem(
         root, [name for name in visible if (root / name).is_file()]
     ):
         return problem
-    if videos and not after_urls and visible and not is_native(visible, root):
+    if videos and not after_urls and visible and not is_native(visible, root, head):
         return "the After is a video only; a web change also needs a measured After image, which `browser capture` writes at every width"
     after = [download(root, url) for url in after_urls]
     if not after:
