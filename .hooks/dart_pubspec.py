@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import ModuleType
@@ -36,7 +37,7 @@ _RESOLVE_ENV_VARS = (
     *_TEMP_ENV_VARS,
 )
 _SYSTEM_UV_CONFIGS: tuple[str, ...] = ("/etc/uv/uv.toml",)
-_UV_TRUTHY = frozenset({"1", "true", "yes", "on"})
+_UV_TRUTHY = frozenset({"1", "true", "t", "yes", "y", "on"})
 _FALLBACK_TEMP_DIRS = ("/tmp", "/var/tmp", "/usr/tmp")
 _NO_SAFE_TEMP_MSG = (
     "Dart pubspec.yaml audit could not find a writable temporary directory "
@@ -286,12 +287,12 @@ def _uv_config_candidates(
 def _find_safe_uv_config(
     root_resolved: Path, root_id: tuple[int, int] | None
 ) -> str | None:
-    if os.environ.get("UV_NO_CONFIG", "").strip().lower() in _UV_TRUTHY:
-        return None
     if (raw_cfg := os.environ.get("UV_CONFIG_FILE")) and (
         safe_cfg := _resolve_env_path(raw_cfg, root_resolved, root_id)
     ):
         return str(safe_cfg)
+    if os.environ.get("UV_NO_CONFIG", "").strip().lower() in _UV_TRUTHY:
+        return None
     for raw in _uv_config_candidates(root_resolved, root_id):
         safe = _resolve_env_path(raw, root_resolved, root_id)
         if safe is None:
@@ -302,6 +303,39 @@ def _find_safe_uv_config(
         except OSError:
             continue
     return None
+
+
+def _config_cache_in_checkout(
+    cfg_path: str, root_resolved: Path, root_id: tuple[int, int] | None
+) -> bool:
+    try:
+        data = tomllib.loads(Path(cfg_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    raw_cache = data.get("cache-dir")
+    if not isinstance(raw_cache, str) or not raw_cache:
+        return False
+    rel_to_cfg = str(Path(cfg_path).parent / Path(raw_cache).expanduser())
+    return (
+        _resolve_env_path(raw_cache, root_resolved, root_id) is None
+        or _resolve_env_path(rel_to_cfg, root_resolved, root_id) is None
+    )
+
+
+def _apply_cache_guard(
+    env: dict[str, str],
+    safe_config: str | None,
+    root_resolved: Path,
+    root_id: tuple[int, int] | None,
+    empty_cwd: str,
+) -> dict[str, str]:
+    if (
+        safe_config is None
+        or "UV_CACHE_DIR" in env
+        or not _config_cache_in_checkout(safe_config, root_resolved, root_id)
+    ):
+        return env
+    return {**env, "UV_CACHE_DIR": str(Path(empty_cwd) / "uv-cache")}
 
 
 def _sanitize_xdg_config_dirs(
@@ -385,10 +419,13 @@ def _load_pubspec_dicts_via_uv(
                 "-c",
                 _PUBSPEC_LOADER_SCRIPT,
             ]
+            run_env = _apply_cache_guard(
+                worker_env, safe_config, root_resolved, root_id, empty_cwd
+            )
             done = subprocess.run(
                 command,
                 cwd=empty_cwd,
-                env=worker_env,
+                env=run_env,
                 input=json.dumps({"root": str(root_resolved), "paths": ordered}),
                 capture_output=True,
                 text=True,

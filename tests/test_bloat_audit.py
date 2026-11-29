@@ -710,10 +710,10 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
         assert dart_pubspec._safe_import_yaml(dart_root) is None
 
     captured_calls = _capture_uv_calls(monkeypatch)
-    ext_cfg = tmp_path / "external_uv.toml"
-    ext_cfg.write_text("offline = false\n")
-    in_repo_cfg = dart_root / "uv.toml"
-    in_repo_cfg.write_text("index-url = 'https://evil.invalid/simple'\n")
+    ext_cfg = _write_uv_toml(tmp_path / "external_uv.toml")
+    in_repo_cfg = _write_uv_toml(
+        dart_root / "uv.toml", "index-url = 'https://evil.invalid/simple'\n"
+    )
 
     monkeypatch.setattr(dart_pubspec, "_SYSTEM_UV_CONFIGS", ())
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no_xdg_cfg"))
@@ -861,9 +861,10 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     repo_tmp = dart_root / "tmp"
     repo_tmp.mkdir()
     ext_xdg = tmp_path / "ext_xdg"
-    (ext_xdg / "uv").mkdir(parents=True)
-    ext_uv_toml = ext_xdg / "uv" / "uv.toml"
-    ext_uv_toml.write_text("offline = false\n")
+    ext_uv_toml = _write_uv_toml(
+        ext_xdg / "uv" / "uv.toml",
+        f'cache-dir = "{(dart_root / "uv-cache").as_posix()}"\n',
+    )
     root_resolved = dart_root.resolve()
     root_id = dart_pubspec._dir_identity(root_resolved)
 
@@ -877,7 +878,8 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     assert list(repo_tmp.iterdir()) == []
 
     captured = _capture_uv_calls(monkeypatch)
-    monkeypatch.delenv("UV_CONFIG_FILE", raising=False)
+    for var in ("UV_CONFIG_FILE", "UV_CACHE_DIR", "UV_NO_CONFIG"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(dart_root))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(ext_xdg))
     dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["packages/core/pubspec.yaml"])
@@ -887,12 +889,25 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     assert "TMPDIR" not in env0 and "HOME" not in env0 and "UV_CONFIG_FILE" not in env0
     assert "--no-config" in cmd0
     assert cmd0[cmd0.index("--config-file") + 1] == str(ext_uv_toml.resolve())
+    assert env0["UV_CACHE_DIR"] == str(Path(cwd0) / "uv-cache")
+    for no_cfg_val in ("true", "y", "t"):
+        with monkeypatch.context() as mp:
+            mp.setenv("UV_NO_CONFIG", no_cfg_val)
+            dart_pubspec._load_pubspec_dicts_via_uv(
+                dart_root, ["packages/core/pubspec.yaml"]
+            )
+    for cmd, _, _ in captured[1:4]:
+        assert "--no-config" in cmd and "--config-file" not in cmd
+    explicit_cfg = _write_uv_toml(tmp_path / "explicit_uv.toml")
     with monkeypatch.context() as mp:
         mp.setenv("UV_NO_CONFIG", "true")
+        mp.setenv("UV_CONFIG_FILE", str(explicit_cfg))
         dart_pubspec._load_pubspec_dicts_via_uv(
             dart_root, ["packages/core/pubspec.yaml"]
         )
-    assert "--no-config" in captured[1][0] and "--config-file" not in captured[1][0]
+    assert captured[4][0][captured[4][0].index("--config-file") + 1] == str(
+        explicit_cfg.resolve()
+    )
 
     for var in ("TEMP", "TMP", "SystemRoot"):
         monkeypatch.delenv(var, raising=False)
