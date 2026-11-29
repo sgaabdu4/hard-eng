@@ -1,0 +1,70 @@
+import Foundation
+
+struct Row {
+  let href: String
+  let optionalUrl: String?
+}
+
+struct Group {
+  let links: [String]
+}
+
+func checkUrls(
+  items: [String],
+  rows: [Row],
+  dict: [String: String],
+  groups: [Group],
+  base: String
+) -> Int {
+  let outside = URL(string: base)
+  var count = outside?.host?.count ?? 0
+
+  for seg in URL(string: base)?.pathComponents ?? [] {
+    count += seg.count
+  }
+
+  for item in items {
+    count += URL(string: item)?.host?.count ?? 0
+    let trimmed = item.trimmingCharacters(in: .whitespaces)
+    count += URL(string: trimmed)?.host?.count ?? 0
+    // ruleid: url-parse-in-loop-swift
+    count += URL(string: base)?.host?.count ?? 0
+    let copy = base
+    // ruleid: url-parse-in-loop-swift
+    count += URL(string: copy)?.host?.count ?? 0
+  }
+
+  for row in rows {
+    if let raw = row.optionalUrl {
+      count += URL(string: raw)?.host?.count ?? 0
+    }
+    guard let raw = row.optionalUrl else { continue }
+    count += URL(string: raw)?.host?.count ?? 0
+  }
+
+  for i in 0..<rows.count {
+    let row = rows[i]
+    let href = row.href
+    count += URL(string: href)?.host?.count ?? 0
+    // ruleid: url-parse-in-loop-swift
+    count += URL(string: base)?.host?.count ?? 0
+  }
+
+  for (key, value) in dict {
+    count += (URL(string: value)?.host?.count ?? 0) + key.count
+    // ruleid: url-parse-in-loop-swift
+    count += URL(string: base)?.host?.count ?? 0
+  }
+
+  for group in groups {
+    for link in group.links {
+      let trimmed = link.trimmingCharacters(in: .whitespaces)
+      count += URL(string: link)?.host?.count ?? 0
+      count += URL(string: trimmed)?.host?.count ?? 0
+      // ruleid: url-parse-in-loop-swift
+      count += URL(string: base)?.host?.count ?? 0
+    }
+  }
+
+  return count
+}

@@ -1,0 +1,83 @@
+use url::Url;
+
+struct Row<'a> {
+    href: &'a str,
+    optional_url: Option<&'a str>,
+}
+
+struct Group<'a> {
+    links: Vec<&'a str>,
+}
+
+pub fn check_urls(
+    items: &[&str],
+    rows: &[Row<'_>],
+    pairs: &[(&str, &str)],
+    groups: &[Group<'_>],
+    base: &str,
+) -> usize {
+    let outside = Url::parse(base).unwrap();
+    let outside_qual = url::Url::parse(base).unwrap();
+    let mut count = outside.as_str().len() + outside_qual.as_str().len();
+
+    for seg in Url::parse(base).unwrap().path_segments().unwrap() {
+        count += seg.len();
+    }
+
+    for item in items {
+        count += Url::parse(item).unwrap().as_str().len();
+        count += url::Url::parse(item).unwrap().as_str().len();
+        let trimmed = item.trim();
+        count += Url::parse(trimmed).unwrap().as_str().len();
+        // ruleid: url-parse-in-loop-rust
+        count += Url::parse(base).unwrap().as_str().len();
+        // ruleid: url-parse-in-loop-rust
+        count += url::Url::parse(base).unwrap().as_str().len();
+        let copy = base;
+        // ruleid: url-parse-in-loop-rust
+        count += Url::parse(copy).unwrap().as_str().len();
+    }
+
+    for row in rows {
+        if let Some(raw) = row.optional_url {
+            count += Url::parse(raw).unwrap().as_str().len();
+        }
+    }
+
+    for i in 0..rows.len() {
+        let row = &rows[i];
+        let href = row.href;
+        count += Url::parse(href).unwrap().as_str().len();
+        // ruleid: url-parse-in-loop-rust
+        count += Url::parse(base).unwrap().as_str().len();
+    }
+
+    for (key, value) in pairs {
+        count += Url::parse(value).unwrap().as_str().len() + key.len();
+        // ruleid: url-parse-in-loop-rust
+        count += Url::parse(base).unwrap().as_str().len();
+    }
+
+    for group in groups {
+        for link in &group.links {
+            let trimmed = link.trim();
+            count += Url::parse(link).unwrap().as_str().len();
+            count += Url::parse(trimmed).unwrap().as_str().len();
+            // ruleid: url-parse-in-loop-rust
+            count += Url::parse(base).unwrap().as_str().len();
+        }
+    }
+
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_loop(items: &[&str], base: &str) {
+        for _item in items {
+            let _ = Url::parse(base);
+        }
+    }
+}
