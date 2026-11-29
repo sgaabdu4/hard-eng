@@ -175,6 +175,17 @@ def record_files(
     return found
 
 
+def owned_records(root: Path, head: str) -> list[dict[str, object]]:
+    """Records saved on disk directly for `head`, without carrying from other heads."""
+    return [
+        record
+        for path in _record_paths(root)
+        if path.stem.rpartition("-")[0] == head
+        and (record := _read_record(path)) is not None
+        and record.get("head") == head
+    ]
+
+
 def records_for(root: Path, head: str) -> list[dict[str, object]]:
     return [record for _, record in record_files(root, head, design_rev=head)]
 

@@ -372,7 +372,37 @@ def is_native(
     return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
 
 
-def _record_origins(record: dict[str, object], digests: set[str]) -> list[str]:
+def _legacy_origins(root: Path, pending: list[tuple[str, str, object]]) -> list[str]:
+    from look_records import owned_records
+
+    found: list[str] = []
+    seen: set[tuple[str, str, object]] = set()
+    while pending:
+        hop = pending.pop()
+        if hop in seen:
+            continue
+        seen.add(hop)
+        origin, digest, read_at = hop
+        for earlier in owned_records(root, origin):
+            images = earlier.get("images")
+            for item in images if isinstance(images, list) else ():
+                if (
+                    not isinstance(item, dict)
+                    or item.get("sha256") != digest
+                    or item.get("read_at") != read_at
+                ):
+                    continue
+                if isinstance(heads := item.get("carried_heads"), list):
+                    found.extend(v for v in heads if isinstance(v, str) and v)
+                elif isinstance(parent := item.get("carried_from"), str) and parent:
+                    found.append(parent)
+                    pending.append((parent, digest, read_at))
+    return found
+
+
+def _record_origins(
+    root: Path, record: dict[str, object], digests: set[str]
+) -> list[str]:
     images = record.get("images")
     matched = [
         item
@@ -384,11 +414,16 @@ def _record_origins(record: dict[str, object], digests: set[str]) -> list[str]:
         for value in (record.get("carried_from"), record.get("head"))
         if isinstance(value, str) and value
     ]
+    legacy: list[tuple[str, str, object]] = []
     for item in matched:
         if isinstance(value := item.get("carried_from"), str) and value:
             found.append(value)
+            if not isinstance(item.get("carried_heads"), list):
+                legacy.append((value, str(item["sha256"]), item.get("read_at")))
         if isinstance(heads := item.get("carried_heads"), list):
             found.extend(v for v in heads if isinstance(v, str) and v)
+    if legacy:
+        found.extend(_legacy_origins(root, legacy))
     return list(dict.fromkeys(found))
 
 
@@ -406,6 +441,6 @@ def backing_record_is_web(
             continue
         return any(
             origin != head and not is_native(visible, root, origin)
-            for origin in _record_origins(record, digests)
+            for origin in _record_origins(root, record, digests)
         )
     return False
