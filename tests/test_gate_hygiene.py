@@ -8,6 +8,7 @@ from pathlib import Path
 
 import dependency_graph
 import pytest
+import tool_setup
 import whole_project
 from ci_cache import mise_token_hits, playwright_install_messages, report_cache_problems
 from conftest import SOURCE, commit, init
@@ -87,6 +88,13 @@ def _make_js_workspace(tmp_path: Path) -> set[tuple[str, str]]:
     return {(".", "javascript"), ("packages/web", "javascript")}
 
 
+def _wf(steps: str, *, wf_env: str = "", job_env: str = "") -> str:
+    return (
+        f"on: push\n{wf_env}jobs:\n  build:\n    runs-on: ubuntu-latest\n"
+        f"{job_env}    steps:\n{steps}"
+    )
+
+
 def _workflow_repo(tmp_path: Path, name: str, content: str) -> Path:
     root = tmp_path / "repo"
     init(root)
@@ -154,20 +162,27 @@ def test_duplicate_gate_commands_including_uvx_and_script_expansion_are_refused(
     with pytest.raises(ValueError, match=r"shared: gate `b` duplicates `\./a`"):
         validate_gate_hygiene(tmp_path, direct_dup, set())
 
-    uvx_dup: GateConfig = {
-        "packages": [
-            {
-                "path": ".",
-                "checks": [
-                    _gate("first", ["uvx", "ruff@latest", "check", "."]),
-                    _gate("second", ["ruff", "check", "."]),
-                ],
-            }
-        ],
-        "shared": [],
-    }
-    with pytest.raises(ValueError, match=r"gate `second` duplicates `\./first`"):
-        validate_gate_hygiene(tmp_path, uvx_dup, set())
+    launcher_dups: list[tuple[list[str], list[str]]] = [
+        (
+            ["uvx", "ruff@latest", "check", "."],
+            ["uv", "tool", "run", "ruff@latest", "check", "."],
+        ),
+        (["bun", "x", "biome", "ci", "."], ["bunx", "biome", "ci", "."]),
+        (["npm", "exec", "--", "biome", "ci", "."], ["npx", "biome", "ci", "."]),
+        (["pnpm", "dlx", "biome", "ci", "."], ["pnpx", "biome", "ci", "."]),
+    ]
+    for first_cmd, second_cmd in launcher_dups:
+        dup_cfg: GateConfig = {
+            "packages": [
+                {
+                    "path": ".",
+                    "checks": [_gate("first", first_cmd), _gate("second", second_cmd)],
+                }
+            ],
+            "shared": [],
+        }
+        with pytest.raises(ValueError, match=r"gate `second` duplicates `\./first`"):
+            validate_gate_hygiene(tmp_path, dup_cfg, set())
 
     with pytest.raises(
         ValueError, match=r"gate `script-lint` duplicates `\./format-lint`"
@@ -211,6 +226,8 @@ def test_distinct_cwds_and_pinned_uvx_versions_are_not_duplicate_commands(
                     _gate("lint", ["biome", "ci", "."]),
                     _gate("ruff-pinned", ["uvx", "ruff@0.9.0", "check", "."]),
                     _gate("ruff-plain", ["ruff", "check", "."]),
+                    _gate("deptry-local", ["deptry", "."]),
+                    _gate("deptry-uvx", ["uvx", "deptry@latest", "."]),
                     _gate("pytest-venv", ["pytest", "tests"]),
                     _gate("pytest-uvx", ["uvx", "pytest@latest", "tests"]),
                 ],
@@ -376,50 +393,37 @@ def test_workspace_child_exemptions_pass_hygiene(tmp_path: Path) -> None:
         (tmp_path / rel / "package.json").write_text(json.dumps({"name": rel}))
     (tmp_path / "packages/own-lock/bun.lock").write_text("{}\n")
 
+    def js_pkg(path: str, checks: list[Gate]) -> Group:
+        return {"path": path, "language": "javascript", "checks": checks}
+
+    bun_lock = ["bun", "install", "--frozen-lockfile"]
+    bun_osv = ["osv-scanner", "scan", "source", "--lockfile=bun.lock"]
+    bun_fresh = ["bun", "outdated", "--minimum-release-age=172800"]
     config: GateConfig = {
         "packages": [
             _js_workspace_root_group(recursive_freshness=False),
-            {
-                "path": "packages/own-lock",
-                "language": "javascript",
-                "checks": [
-                    _gate(
-                        "own-lock", ["bun", "install", "--frozen-lockfile"], "lockfiles"
-                    ),
-                    _gate(
-                        "own-osv",
-                        ["osv-scanner", "scan", "source", "--lockfile=bun.lock"],
-                        "vulnerabilities",
-                    ),
+            js_pkg(
+                "packages/own-lock",
+                [
+                    _gate("own-lock", bun_lock, "lockfiles"),
+                    _gate("own-osv", bun_osv, "vulnerabilities"),
                 ],
-            },
-            {
-                "path": "packages/custom",
-                "language": "javascript",
-                "checks": [
+            ),
+            js_pkg(
+                "packages/custom",
+                [
                     _gate(
                         "custom-audit",
                         [sys.executable, "-c", "_ = 1"],
                         "vulnerabilities",
                     ),
-                    _gate(
-                        "child-fresh-no-r",
-                        ["bun", "outdated", "--minimum-release-age=172800"],
-                        "freshness",
-                    ),
+                    _gate("child-fresh-no-r", bun_fresh, "freshness"),
                 ],
-            },
-            {
-                "path": "packages/standalone",
-                "language": "javascript",
-                "checks": [
-                    _gate(
-                        "standalone-lock",
-                        ["bun", "install", "--frozen-lockfile"],
-                        "lockfiles",
-                    ),
-                ],
-            },
+            ),
+            js_pkg(
+                "packages/standalone",
+                [_gate("standalone-lock", bun_lock, "lockfiles")],
+            ),
         ],
         "shared": [],
     }
@@ -605,6 +609,16 @@ def test_dependency_graph_allows_js_cycles_and_non_js_dags(
             'cat <<EOF > doc.txt\necho "GITHUB_TOKEN=fake" >> "$GITHUB_ENV"\nEOF\nmise install',
             "",
         ),
+        ('read -r -a tools <<< "$SDK_TOOLS"\nmise install', ""),
+        (
+            "unset GITHUB_TOKEN\nmise install",
+            "        env:\n          GITHUB_TOKEN: ${{ github.token }}\n",
+        ),
+        ('if [ "$EVENT" = "push" ]; then export GITHUB_TOKEN=x; fi\nmise install', ""),
+        (
+            'GITHUB_TOKEN="" mise install',
+            "        env:\n          GITHUB_TOKEN: ${{ github.token }}\n",
+        ),
     ],
     ids=[
         "install",
@@ -622,16 +636,17 @@ def test_dependency_graph_allows_js_cycles_and_non_js_dags(
         "inline-token-only-first-and",
         "backslash-continuation",
         "heredoc-spoofed-env",
+        "here-string-before-mise",
+        "unset-inherited-token",
+        "conditional-if-export",
+        "inline-empty-clears-token",
     ],
 )
 def test_workflow_mise_run_step_without_token_is_blocked(
     tmp_path: Path, run_block: str, extra_env: str
 ) -> None:
     indented = "\n".join(f"          {line}" for line in run_block.splitlines())
-    content = (
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-        f"      - name: Setup tools\n{extra_env}        run: |\n{indented}\n"
-    )
+    content = _wf(f"      - name: Setup tools\n{extra_env}        run: |\n{indented}\n")
     root = _workflow_repo(tmp_path, "ci.yml", content)
     with pytest.raises(ValueError, match=r"(?s)CI mise token:.*invokes mise without"):
         validate_whole_project(root)
@@ -640,61 +655,40 @@ def test_workflow_mise_run_step_without_token_is_blocked(
 @pytest.mark.parametrize(
     "content",
     [
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - uses: jdx/mise-action@v2\n"
+        _wf("      - uses: jdx/mise-action@v2\n"),
+        _wf(
+            "      - run: mise install\n",
+            wf_env="env:\n  GITHUB_TOKEN: ${{ github.token }}\n",
         ),
-        (
-            "on: push\nenv:\n  GITHUB_TOKEN: ${{ github.token }}\njobs:\n  build:\n"
-            "    runs-on: ubuntu-latest\n    steps:\n      - run: mise install\n"
+        _wf(
+            "      - run: mise exec -- pytest\n",
+            job_env="    env:\n      MISE_GITHUB_TOKEN: ${{ github.token }}\n",
         ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    env:\n"
-            "      MISE_GITHUB_TOKEN: ${{ github.token }}\n    steps:\n      - run: mise exec -- pytest\n"
-        ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        _wf(
             "      - env:\n          MISE_GITHUB_CREDENTIAL_COMMAND: gh auth token\n"
             "        run: mise use python@3.12\n"
         ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - run: GITHUB_TOKEN=${{ github.token }} mise install\n"
-        ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        _wf("      - run: GITHUB_TOKEN=${{ github.token }} mise install\n"),
+        _wf(
             '      - run: |\n          echo "GITHUB_TOKEN=$TOKEN" >> "$GITHUB_ENV"\n'
             "      - run: mise install\n"
         ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - run: |\n"
-            "          # mise install is handled elsewhere\n"
+        _wf(
+            "      - run: |\n          # mise install is handled elsewhere\n"
             '          echo "MISE_DATA_DIR=$RUNNER_TEMP/mise/data" >> "$GITHUB_ENV"\n'
-            "          rm -rf ~/.local/share/mise\n"
-            "          mise --version\n"
+            "          rm -rf ~/.local/share/mise\n          mise --version\n"
         ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - run: |\n"
-            "          export GITHUB_TOKEN=${{ github.token }}\n"
-            "          mise install uv@latest\n"
-            "          mise exec uv@latest -- pytest\n"
+        _wf(
+            "      - run: |\n          export GITHUB_TOKEN=${{ github.token }}\n"
+            "          mise install uv@latest\n          mise exec uv@latest -- pytest\n"
         ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - run: |\n"
-            "          cat <<'EOF' > notes.txt\n"
-            "          mise install node@22\n"
-            "          EOF\n"
-            "          cat <<-END > other.txt\n"
-            "          \tmise exec -- pytest\n"
+        _wf(
+            "      - run: |\n          cat <<'EOF' > notes.txt\n"
+            "          mise install node@22\n          EOF\n"
+            "          cat <<-END > other.txt\n          \tmise exec -- pytest\n"
             "          \tEND\n"
         ),
-        (
-            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - run: sh -c 'GITHUB_TOKEN=abc mise install'\n"
-        ),
+        _wf("      - run: sh -c 'GITHUB_TOKEN=abc mise install'\n"),
     ],
     ids=[
         "mise-action",
@@ -755,7 +749,9 @@ def test_unconditional_playwright_install_alongside_cache_warns(
     assert "CI Playwright install: .github/workflows/e2e.yml job e2e" in stderr
     assert "cache-hit" in stderr
     assert "Playwright version and browser set" in stderr
+    assert "guard only browser downloads" in stderr
     assert "playwright install-deps" in stderr
+    assert "guard `playwright install --with-deps`" not in stderr
     assert "existing browser directory" not in stderr
 
 
@@ -816,19 +812,27 @@ def test_workspace_child_vulnerabilities_compares_actual_scan_targets(
     uv_root = ["osv-scanner", "scan", "source", "--lockfile=tools/uv.lock"]
     bun_root = ["osv-scanner", "scan", "source", "--lockfile=bun.lock"]
     dir_root = ["osv-scanner", "scan", "source", "."]
+    rec_dir_root = ["osv-scanner", "scan", "source", "-r", "."]
     child_parent_lock = ["osv-scanner", "scan", "source", "--lockfile=../../bun.lock"]
+    child_nested_lock = ["osv-scanner", "scan", "source", "--lockfile=tools/uv.lock"]
 
     check(uv_root, child_parent_lock)
     check(uv_root, ["osv-scanner", "scan", "source", "--lockfile=bun.lock"])
     check(bun_root, [*child_parent_lock, "--lockfile=extra/custom.lock"])
+    check(dir_root, child_nested_lock)
+    check(
+        ["osv-scanner", "scan", "source", "--recursive=false", "."], child_nested_lock
+    )
     with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
         check(bun_root, child_parent_lock)
     with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
         check(dir_root, child_parent_lock)
+    with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
+        check(rec_dir_root, child_nested_lock)
 
 
 def test_tsgo_passes_real_group_loader_and_still_refuses_subsumed_project_typecheck(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "js"
     init(root)
@@ -860,6 +864,15 @@ def test_tsgo_passes_real_group_loader_and_still_refuses_subsumed_project_typech
     validate_group(root, config["packages"][0], set())
     validate_required_checks(root, config, repository_files(root))
 
+    provisioned: list[list[str]] = []
+
+    def record_batch(batch: list[str], _timeout: float) -> None:
+        provisioned.append(batch)
+
+    monkeypatch.setattr(tool_setup, "provision_batch", record_batch)
+    tool_setup.provision_tools(root, config["packages"], 30)
+    assert any("npm:@typescript/native-preview@latest" in b for b in provisioned)
+
     config["packages"][0]["checks"].append(
         _gate("project-typecheck", ["bun", "run", "typecheck"], "project-typecheck")
     )
@@ -870,36 +883,41 @@ def test_tsgo_passes_real_group_loader_and_still_refuses_subsumed_project_typech
 
 def test_workflow_mise_token_respects_prior_step_if_conditions() -> None:
     base = (
-        "on: [push, pull_request]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
         "      - if: github.event_name == 'push'\n"
         '        run: echo "GITHUB_TOKEN=$TOKEN" >> "$GITHUB_ENV"\n'
     )
-    unconditional = base + "      - run: mise install\n"
-    different_if = (
-        base
-        + "      - if: github.event_name == 'pull_request'\n"
-        + "        run: mise install\n"
+    unconditional = _wf(base + "      - run: mise install\n")
+    different_if = _wf(
+        base + "      - if: github.event_name == 'pull_request'\n"
+        "        run: mise install\n"
     )
-    matching_if = (
-        base
-        + "      - if: github.event_name == 'push'\n"
-        + "        run: mise install\n"
+    matching_if = _wf(
+        base + "      - if: github.event_name == 'push'\n        run: mise install\n"
+    )
+    unrelated_env = _wf(
+        "      - run: |\n          GITHUB_TOKEN=x mise install\n"
+        '          echo "MISE_DATA_DIR=/tmp" >> "$GITHUB_ENV"\n'
+        "      - run: mise exec -- pytest\n"
+    )
+    heredoc_env = _wf(
+        '      - run: |\n          cat <<EOF >> "$GITHUB_ENV"\n'
+        "          GITHUB_TOKEN=$TOKEN\n          EOF\n"
+        "      - run: mise install\n"
     )
     assert len(mise_token_hits(".github/workflows/ci.yml", unconditional)) == 1
     assert len(mise_token_hits(".github/workflows/ci.yml", different_if)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", matching_if) == []
+    assert len(mise_token_hits(".github/workflows/ci.yml", unrelated_env)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", heredoc_env) == []
 
 
 def test_whole_project_reuses_generated_sources_for_mise_token_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_wf = (
-        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
-        "      - run: echo ok\n"
-    )
-    mise_wf = (
-        "on: push\nenv:\n  GITHUB_TOKEN: ${{ github.token }}\njobs:\n  build:\n"
-        "    runs-on: ubuntu-latest\n    steps:\n      - run: mise install\n"
+    plain_wf = _wf("      - run: echo ok\n")
+    mise_wf = _wf(
+        "      - run: mise install\n",
+        wf_env="env:\n  GITHUB_TOKEN: ${{ github.token }}\n",
     )
     for sub in ("plain", "mise"):
         (tmp_path / sub).mkdir()

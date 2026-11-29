@@ -62,9 +62,13 @@ MISE_FLAGS_WITH_VALUE = frozenset(
     {"-C", "--cd", "-E", "--env", "--profile", "-j", "--jobs"}
 )
 SHELL_OPERATORS = frozenset({"&&", "||", ";", "|", "&", "(", ")"})
+BLOCK_OPENERS = frozenset({"if", "case", "for", "while", "until"})
+BLOCK_BRANCHES = frozenset({"elif", "else"})
+BLOCK_CLOSERS = frozenset({"fi", "esac", "done"})
 SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "do", "fi", "!", "{"})
 LAUNCHER_VALUE_FLAGS = frozenset({"-p", "--package", "-u", "--unset", "-C", "--cwd"})
 HEREDOC_DELIM_STOPS = frozenset({" ", "\t", ";", "&", "|", "(", ")", "<", ">", "#"})
+GITHUB_ENV_TARGETS = frozenset({"$GITHUB_ENV", "${GITHUB_ENV}"})
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
 GITHUB_ENV_MISE_TOKEN = re.compile(
@@ -199,10 +203,11 @@ def _job_playwright_install_messages(
         messages.append(
             f"CI Playwright install: {relative} job {job_name} runs `playwright install --with-deps` "
             "unconditionally alongside a Playwright browser cache step, so every run repeats OS "
-            "package installation even on a cache hit. Key the cache by Playwright version and "
-            "browser set, guard `playwright install --with-deps` on "
-            "`steps.<cache-id>.outputs.cache-hit != 'true'`, or separate `playwright install-deps` "
-            "(omitting `--with-deps` when system libraries are already baked into the runner image)."
+            "package installation even on a cache hit. Cache the browser directory keyed by "
+            "Playwright version and browser set, guard only browser downloads (`playwright install`) "
+            "on a cache miss (`steps.<cache-id>.outputs.cache-hit != 'true'`), and install OS "
+            "libraries separately with `playwright install-deps` (or omit `--with-deps` when "
+            "system libraries are already baked into the runner image)."
         )
     return messages
 
@@ -268,11 +273,11 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
             continue
         if char == "#" and not word_open:
             break
-        if (
-            char == "<"
-            and line[index : index + 2] == "<<"
-            and line[index : index + 3] != "<<<"
-        ):
+        if line[index : index + 3] == "<<<":
+            word_open = False
+            index += 3
+            continue
+        if line[index : index + 2] == "<<":
             pos = index + 2
             strip_tabs = pos < len(line) and line[pos] == "-"
             pos += int(strip_tabs)
@@ -288,20 +293,22 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
     return found
 
 
-def _logical_shell_lines(script: str) -> list[tuple[int, str]]:
-    """Join backslash line continuations and skip heredoc bodies and comment lines."""
+def _logical_shell_lines(script: str) -> list[tuple[int, str, list[str]]]:
+    """Join backslash line continuations and separate heredoc bodies from commands."""
     raw_lines = script.splitlines()
-    logical_lines: list[tuple[int, str]] = []
-    pending_heredocs: deque[tuple[str, bool]] = deque()
+    logical_lines: list[tuple[int, str, list[str]]] = []
+    pending_heredocs: deque[tuple[str, bool, list[str]]] = deque()
     index = 0
     while index < len(raw_lines):
         if pending_heredocs:
-            delim, strip_tabs = pending_heredocs[0]
+            delim, strip_tabs, body = pending_heredocs[0]
             candidate = (
                 raw_lines[index].lstrip("\t") if strip_tabs else raw_lines[index]
             )
             if candidate == delim:
                 pending_heredocs.popleft()
+            else:
+                body.append(candidate)
             index += 1
             continue
         start = index
@@ -313,8 +320,10 @@ def _logical_shell_lines(script: str) -> list[tuple[int, str]]:
         joined = "".join(parts)
         stripped = joined.strip()
         if stripped and not stripped.startswith("#"):
-            pending_heredocs.extend(_find_heredocs(joined))
-            logical_lines.append((start, stripped))
+            heredoc_body: list[str] = []
+            for delim, strip_tabs in _find_heredocs(joined):
+                pending_heredocs.append((delim, strip_tabs, heredoc_body))
+            logical_lines.append((start, stripped, heredoc_body))
         index += 1
     return logical_lines
 
@@ -340,10 +349,11 @@ def _consume_quoted(line: str, index: int, quote: str, word: list[str]) -> int:
     return index
 
 
-def _split_shell_segments(line: str) -> list[list[str]]:
-    segments: list[list[str]] = []
+def _split_shell_segments(line: str) -> list[tuple[str, list[str]]]:
+    segments: list[tuple[str, list[str]]] = []
     segment: list[str] = []
     word: list[str] = []
+    preceding_op = ""
     index = 0
     while index < len(line):
         char = line[index]
@@ -356,17 +366,27 @@ def _split_shell_segments(line: str) -> list[list[str]]:
             continue
         if char == "#" and not word:
             break
-        if char.isspace() or char in SHELL_OPERATORS:
+        if char.isspace():
             _flush_word(word, segment)
-            if char in SHELL_OPERATORS and segment:
-                segments.append(segment)
+        elif char in SHELL_OPERATORS:
+            _flush_word(word, segment)
+            op = (
+                line[index : index + 2]
+                if line[index : index + 2] in {"&&", "||", ";;"}
+                else char
+            )
+            if segment:
+                segments.append((preceding_op, segment))
                 segment = []
+            preceding_op = op
+            index += len(op)
+            continue
         else:
             word.append(char)
         index += 1
     _flush_word(word, segment)
     if segment:
-        segments.append(segment)
+        segments.append((preceding_op, segment))
     return segments
 
 
@@ -406,7 +426,23 @@ def _is_mise_head(word: str, mise_vars: set[str]) -> bool:
     )
 
 
-def _segment_inline_token(segment: list[str]) -> bool:
+def _apply_env_flags(segment: list[str], index: int, active: set[str]) -> int:
+    while index < len(segment) and segment[index].startswith("-"):
+        flag = segment[index]
+        if flag in {"-i", "--ignore-environment", "-"}:
+            active.clear()
+        elif flag in {"-u", "--unset"} and index + 1 < len(segment):
+            active.discard(segment[index + 1])
+            index += 2
+            continue
+        elif flag.startswith("--unset="):
+            active.discard(flag.split("=", 1)[1])
+        index += 1
+    return index
+
+
+def _effective_segment_tokens(segment: list[str], exported_vars: set[str]) -> set[str]:
+    active = set(exported_vars)
     index = 0
     while index < len(segment):
         word = segment[index]
@@ -415,26 +451,33 @@ def _segment_inline_token(segment: list[str]) -> bool:
             continue
         if ENV_ASSIGN.match(word):
             var, val = word.split("=", 1)
-            if var in MISE_TOKEN_VARS and val.strip() != "":
-                return True
+            if var in MISE_TOKEN_VARS:
+                if val.strip() != "":
+                    active.add(var)
+                else:
+                    active.discard(var)
             index += 1
             continue
         if PurePosixPath(word).name == "env":
-            index = _skip_flags(segment, index + 1)
+            index = _apply_env_flags(segment, index + 1, active)
             continue
         break
-    return False
+    return active
 
 
-def _segment_invokes_mise(segment: list[str], mise_vars: set[str]) -> bool:
+def _segment_unauthenticated_mise(
+    segment: list[str], mise_vars: set[str], effective_tokens: set[str]
+) -> bool:
     args = _skip_launcher_prefix(segment)
     if not args:
         return False
     if PurePosixPath(args[0]).name in {"sh", "bash"} and "-c" in args[1:]:
         pos = args.index("-c")
         if pos + 1 < len(args):
-            return _first_unauthenticated_mise(args[pos + 1], False) is not None
-    if not _is_mise_head(args[0], mise_vars):
+            return (
+                _first_unauthenticated_mise(args[pos + 1], effective_tokens) is not None
+            )
+    if effective_tokens or not _is_mise_head(args[0], mise_vars):
         return False
     index = 1
     while index < len(args) and args[index].startswith("-"):
@@ -448,22 +491,39 @@ def _record_token_assignment(
     val: str,
     assigned_vars: set[str],
     exported_vars: set[str],
+    scope_added: list[set[str]],
     *,
     export: bool,
+    conditional: bool,
 ) -> None:
     if var not in MISE_TOKEN_VARS:
         return
-    if val.strip() != "":
-        assigned_vars.add(var)
-        if export:
-            exported_vars.add(var)
-    else:
+    if val.strip() == "":
         assigned_vars.discard(var)
         exported_vars.discard(var)
+        for scope in scope_added:
+            scope.discard(var)
+        return
+    if conditional:
+        return
+    was_assigned = var in assigned_vars
+    was_exported = var in exported_vars
+    assigned_vars.add(var)
+    if export:
+        exported_vars.add(var)
+    if scope_added and (
+        (export and not was_exported) or (not export and not was_assigned)
+    ):
+        scope_added[-1].add(var)
 
 
 def _apply_export_segment(
-    args: list[str], assigned_vars: set[str], exported_vars: set[str]
+    args: list[str],
+    assigned_vars: set[str],
+    exported_vars: set[str],
+    scope_added: list[set[str]],
+    *,
+    conditional: bool,
 ) -> None:
     for arg in args:
         if arg.startswith("-"):
@@ -471,64 +531,127 @@ def _apply_export_segment(
         if "=" in arg:
             var, val = arg.split("=", 1)
             _record_token_assignment(
-                var, val, assigned_vars, exported_vars, export=True
+                var,
+                val,
+                assigned_vars,
+                exported_vars,
+                scope_added,
+                export=True,
+                conditional=conditional,
             )
-        elif arg in assigned_vars:
+        elif not conditional and arg in assigned_vars:
+            if scope_added and arg not in exported_vars:
+                scope_added[-1].add(arg)
             exported_vars.add(arg)
+
+
+def _consume_control_keywords(
+    segment: list[str],
+    assigned_vars: set[str],
+    exported_vars: set[str],
+    scope_added: list[set[str]],
+) -> list[str]:
+    while segment:
+        head = segment[0]
+        if head in BLOCK_OPENERS:
+            scope_added.append(set())
+        elif head in BLOCK_BRANCHES:
+            if scope_added:
+                exported_vars.difference_update(scope_added[-1])
+                assigned_vars.difference_update(scope_added[-1])
+                scope_added[-1].clear()
+        elif head in BLOCK_CLOSERS:
+            if scope_added:
+                added = scope_added.pop()
+                exported_vars.difference_update(added)
+                assigned_vars.difference_update(added)
+        elif head not in SHELL_KEYWORDS:
+            break
+        segment = segment[1:]
+    return segment
 
 
 def _update_shell_token_state(
     segment: list[str],
     assigned_vars: set[str],
     exported_vars: set[str],
+    scope_added: list[set[str]],
     allexport: bool,
+    *,
+    conditional: bool,
 ) -> tuple[bool, bool]:
     """Track export/unset/set -a state; returns `(handled_as_state_only, new_allexport)`."""
     if segment[0] == "set":
-        if "-a" in segment[1:] or segment[1:3] == ["-o", "allexport"]:
-            return True, True
-        if "+a" in segment[1:] or segment[1:3] == ["+o", "allexport"]:
-            return True, False
+        if not conditional and not scope_added:
+            if "-a" in segment[1:] or segment[1:3] == ["-o", "allexport"]:
+                return True, True
+            if "+a" in segment[1:] or segment[1:3] == ["+o", "allexport"]:
+                return True, False
         return True, allexport
     if segment[0] == "unset":
-        assigned_vars.difference_update(segment[1:])
-        exported_vars.difference_update(segment[1:])
+        targets = set(segment[1:])
+        assigned_vars.difference_update(targets)
+        exported_vars.difference_update(targets)
+        for scope in scope_added:
+            scope.difference_update(targets)
         return True, allexport
     if segment[0] == "export":
-        _apply_export_segment(segment[1:], assigned_vars, exported_vars)
+        _apply_export_segment(
+            segment[1:],
+            assigned_vars,
+            exported_vars,
+            scope_added,
+            conditional=conditional,
+        )
         return True, allexport
     if all(ENV_ASSIGN.match(word) for word in segment):
         for word in segment:
             var, val = word.split("=", 1)
             _record_token_assignment(
-                var, val, assigned_vars, exported_vars, export=allexport
+                var,
+                val,
+                assigned_vars,
+                exported_vars,
+                scope_added,
+                export=allexport,
+                conditional=conditional,
             )
         return True, allexport
     return False, allexport
 
 
 def _first_unauthenticated_mise(
-    script: str, base_has_token: bool
+    script: str, base_tokens: set[str]
 ) -> tuple[int, str] | None:
-    if base_has_token:
+    if "mise" not in script:
         return None
     mise_vars: set[str] = set()
-    assigned_vars: set[str] = set()
-    exported_vars: set[str] = set()
+    assigned_vars = set(base_tokens)
+    exported_vars = set(base_tokens)
+    scope_added: list[set[str]] = []
     allexport = False
-    for offset, logical in _logical_shell_lines(script):
+    for offset, logical, _ in _logical_shell_lines(script):
         if match := MISE_ARRAY_ASSIGN.match(logical):
             mise_vars.add(match[1])
             continue
-        for segment in _split_shell_segments(logical):
+        for op, raw_segment in _split_shell_segments(logical):
+            segment = _consume_control_keywords(
+                raw_segment, assigned_vars, exported_vars, scope_added
+            )
+            if not segment:
+                continue
             handled, allexport = _update_shell_token_state(
-                segment, assigned_vars, exported_vars, allexport
+                segment,
+                assigned_vars,
+                exported_vars,
+                scope_added,
+                allexport,
+                conditional=op in {"&&", "||"},
             )
             if handled:
                 continue
-            if _segment_invokes_mise(segment, mise_vars) and not (
-                exported_vars or _segment_inline_token(segment)
-            ):
+            effective = _effective_segment_tokens(segment, exported_vars)
+            if _segment_unauthenticated_mise(segment, mise_vars, effective):
                 return offset, logical
     return None
 
@@ -543,11 +666,12 @@ def _merged_env(*mappings: object) -> dict[str, object]:
     return merged
 
 
-def _env_has_mise_token(env: Mapping[str, object]) -> bool:
-    return any(
-        (value := env.get(name)) is not None and str(value).strip() != ""
+def _env_mise_tokens(env: Mapping[str, object]) -> set[str]:
+    return {
+        name
         for name in MISE_TOKEN_VARS
-    )
+        if (value := env.get(name)) is not None and str(value).strip() != ""
+    }
 
 
 def _step_condition(step: dict[str, object]) -> str | None:
@@ -558,16 +682,118 @@ def _step_condition(step: dict[str, object]) -> str | None:
     return text or None
 
 
-def _script_github_env_tokens(script: str) -> set[str]:
-    lines = [logical for _, logical in _logical_shell_lines(script)]
-    if not any("GITHUB_ENV" in line for line in lines):
-        return set()
+def _segment_redirects_to_github_env(segment: list[str]) -> bool:
+    for index, token in enumerate(segment):
+        if (
+            token in {">", ">>"}
+            and index + 1 < len(segment)
+            and segment[index + 1] in GITHUB_ENV_TARGETS
+        ):
+            return True
+        if token.endswith(
+            (">$GITHUB_ENV", ">>$GITHUB_ENV", ">${GITHUB_ENV}", ">>${GITHUB_ENV}")
+        ):
+            return True
+    args = _skip_launcher_prefix(segment)
+    return (
+        bool(args)
+        and PurePosixPath(args[0]).name == "tee"
+        and any(token in GITHUB_ENV_TARGETS for token in args[1:])
+    )
+
+
+def _segment_stdout_payloads(segment: list[str]) -> list[str]:
+    args = _skip_launcher_prefix(segment)
+    if not args or PurePosixPath(args[0]).name not in {"echo", "printf"}:
+        return []
+    payloads: list[str] = []
+    index = 1
+    while index < len(args):
+        token = args[index]
+        if token in {">", ">>"}:
+            index += 2
+            continue
+        if token.startswith((">", ">>")):
+            index += 1
+            continue
+        cleaned = token.split(">>", 1)[0].split(">", 1)[0]
+        if cleaned:
+            payloads.append(cleaned)
+        index += 1
+    return payloads
+
+
+def _extract_tokens_from_texts(texts: list[str]) -> set[str]:
     return {
         match[1]
-        for line in lines
-        for match in GITHUB_ENV_MISE_TOKEN.finditer(line)
+        for text in texts
+        for match in GITHUB_ENV_MISE_TOKEN.finditer(text)
         if match[2].strip() != ""
     }
+
+
+def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
+    while segment:
+        head = segment[0]
+        if head in BLOCK_OPENERS:
+            depth += 1
+        elif head in BLOCK_CLOSERS:
+            depth = max(0, depth - 1)
+        elif head not in BLOCK_BRANCHES and head not in {"then", "do", "!"}:
+            break
+        segment = segment[1:]
+    return segment, depth
+
+
+def _collect_github_env_segment(
+    segment: list[str],
+    heredoc_body: list[str],
+    *,
+    unconditional: bool,
+    brace_payloads: list[str] | None,
+    found: set[str],
+) -> list[str] | None:
+    if segment[0] == "{":
+        brace_payloads = [] if unconditional else None
+        segment = segment[1:]
+    if segment and segment[0] == "}":
+        if (
+            brace_payloads is not None
+            and unconditional
+            and _segment_redirects_to_github_env(segment)
+        ):
+            found.update(_extract_tokens_from_texts(brace_payloads))
+        return None
+    if not segment:
+        return brace_payloads
+    payloads = _segment_stdout_payloads(segment)
+    if brace_payloads is not None:
+        brace_payloads.extend(payloads)
+    elif unconditional and _segment_redirects_to_github_env(segment):
+        extra = heredoc_body if any("<<" in token for token in segment) else []
+        found.update(_extract_tokens_from_texts([*payloads, *extra]))
+    return brace_payloads
+
+
+def _script_github_env_tokens(script: str) -> set[str]:
+    if "GITHUB_ENV" not in script:
+        return set()
+    found: set[str] = set()
+    depth = 0
+    brace_payloads: list[str] | None = None
+    for _, logical, heredoc_body in _logical_shell_lines(script):
+        for op, raw_segment in _split_shell_segments(logical):
+            segment, depth = _update_control_depth(raw_segment, depth)
+            if not segment:
+                continue
+            brace_payloads = _collect_github_env_segment(
+                segment,
+                heredoc_body,
+                unconditional=depth == 0 and op not in {"&&", "||"},
+                brace_payloads=brace_payloads,
+                found=found,
+            )
+    return found
 
 
 def _step_line_number(text: str, needle: str, fallback: str) -> int:
@@ -602,7 +828,7 @@ def _job_mise_token_hits(
         merged = _merged_env(
             workflow_env, job.get("env"), inherited_github_env, step.get("env")
         )
-        if found := _first_unauthenticated_mise(run_text, _env_has_mise_token(merged)):
+        if found := _first_unauthenticated_mise(run_text, _env_mise_tokens(merged)):
             offset, hit_line = found
             raw_lines = run_text.splitlines()
             raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
