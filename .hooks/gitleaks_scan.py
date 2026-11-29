@@ -1,5 +1,6 @@
 """Run current-files scans without ignored build output."""
 
+import errno
 import os
 import re
 import shutil
@@ -11,6 +12,8 @@ from typing import IO
 from gate_config import Group
 from process_group import run_in_group
 from project_files import GIT_LISTING
+
+FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACCES})
 
 TOOL_VARIABLES = re.compile(
     r"GITLEAKS_CONFIG(?:_TOML)?|FALLOW_\w+|CARGO_ALIAS_\w+|CLIPPY_CONF_DIR|SHELLCHECK_OPTS"
@@ -84,6 +87,7 @@ class ScanCache:
     def __init__(self) -> None:
         self.listings: dict[Path, list[Path]] = {}
         self.tracked: dict[Path, set[str]] = {}
+        self.linkable = True
 
     def paths(self, root: Path) -> list[Path]:
         if root not in self.listings:
@@ -203,15 +207,27 @@ def validate_current_files_gate(role: object, command: list[str]) -> None:
 
 
 def copy_link_target(
-    source: Path, target: Path, ancestors: frozenset[Path], cache: ScanCache
+    source: Path,
+    target: Path,
+    ancestors: frozenset[Path],
+    cache: ScanCache,
+    *,
+    from_symlink: bool = False,
 ) -> None:
-    """Copy a safe tracked alias without preserving an executable link."""
+    """Copy a safe tracked alias without preserving an executable link; hardlink regular files when supported."""
     if source.is_dir():
         copy_scan_tree(source, target, ancestors, cache)
         return
     if not source.is_file():
         raise ValueError(f"Scan source is not a regular file: {source}")
     target.parent.mkdir(parents=True, exist_ok=True)
+    if not from_symlink and cache.linkable and not source.is_symlink():
+        try:
+            os.link(source, target)
+            return
+        except OSError as error:
+            if error.errno in FALLBACK_ERRNOS:
+                cache.linkable = False
     shutil.copy2(source, target)
 
 
@@ -234,7 +250,7 @@ def copy_scan_entry(
     if entry.is_symlink():
         if source.is_file() and not cache.is_tracked(source):
             return
-        copy_link_target(source, target, ancestors, cache)
+        copy_link_target(source, target, ancestors, cache, from_symlink=True)
         return
     if source.is_dir():
         if not is_gitlink(root, relative_path):

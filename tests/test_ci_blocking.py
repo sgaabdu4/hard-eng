@@ -98,6 +98,12 @@ REFUSED = {
     "docs only after impact": workflow(
         f'{IMPACT}\necho docs_only=true >> "$GITHUB_OUTPUT"\n{CHECK}'
     ),
+    "proven after impact": workflow(
+        f'{IMPACT}\necho proven=true >> "$GITHUB_OUTPUT"\n{CHECK}'
+    ),
+    "proven equals true step if": workflow(
+        step="        if: steps.impact.outputs.proven == 'true'\n"
+    ),
     "check deleted": workflow("echo nothing"),
     "on narrowed": workflow(on="on:\n  workflow_dispatch:\n"),
     "on narrowed to a string": workflow(on="on: workflow_dispatch\n"),
@@ -184,6 +190,17 @@ PASSED = {
     "impact and check": workflow(f"{IMPACT}\n{CHECK}"),
     "docs only step": workflow(
         step="        if: steps.impact.outputs.docs_only == 'true'\n"
+    ),
+    "proven guarded docs only step": workflow(
+        step="        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only == 'true'\n"
+    ),
+    "proven guarded full check step": workflow(
+        step="        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'\n"
+    ),
+    "impact with shard": workflow(
+        'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard "$SHARD" >> "$GITHUB_OUTPUT" || echo docs_only=false >> "$GITHUB_OUTPUT"\n'
+        + CHECK
+        + ' --shard "$SHARD"'
     ),
     "shard": workflow(CHECK + ' --shard "$SHARD"'),
     "other steps are free": workflow(

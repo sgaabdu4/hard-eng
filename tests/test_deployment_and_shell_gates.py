@@ -36,6 +36,7 @@ def test_deployment_detection(installer: ModuleType, tmp_path: Path, name: str) 
         {
             "name": "trivy-config",
             "role": "deployment",
+            "parallel": True,
             "command": ["trivy", "config", "--exit-code", "1", "--format", "json", "."],
             "report": {"type": "trivy", "path": "coverage/trivy.json", "stdout": True},
         }

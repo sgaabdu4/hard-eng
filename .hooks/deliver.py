@@ -1,8 +1,74 @@
 """The commands that run no gates: adopt, ci-usage, hot-paths, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
-from argparse import Namespace
+from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
+
+
+def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
+    add_parser("pre-push", help="Verify the actual commits being pushed")
+    add_parser("adopt", help="Record old findings once as shrink-only debt")
+    usage = add_parser(
+        "ci-usage", help="Report billed GitHub Actions minutes by workflow and job"
+    )
+    usage.add_argument("--repo", help="owner/name; defaults to origin")
+    usage.add_argument("--days", type=int, default=14)
+    usage.add_argument(
+        "--runs", type=int, help="Use the newest N runs instead of --days"
+    )
+    add_parser(
+        "hot-paths",
+        help="List known slow patterns in the named files, else the whole repository",
+    ).add_argument("paths", nargs="*")
+    mutating = add_parser(
+        "mutation",
+        help="Report changed lines whose tests miss small deliberate bugs",
+    )
+    mutating.add_argument("--base", required=True)
+    mutating.add_argument("--seconds", type=float, help="Stop after this many seconds")
+    mutating.add_argument(
+        "--in-place",
+        action="store_true",
+        help="Mutate this checkout, which must be disposable, instead of a snapshot",
+    )
+    updating = add_parser(
+        "update",
+        help="Install the newest CI-verified Hard Eng revision and record the result",
+    )
+    updating.add_argument(
+        "--apply", action="store_true", help="Run inside the supervising update process"
+    )
+    add_parser(
+        "update-pr",
+        help="Push the prepared Hard Eng update branch, open its PR and merge it once its checks pass; --no-merge prints the merge command instead",
+    ).add_argument("--no-merge", dest="merge", action="store_false")
+    challenging = add_parser(
+        "challenge",
+        help="Have the other agent CLI review this branch read-only and record the result",
+    )
+    challenging.add_argument(
+        "--base", help="Git comparison base; defaults to the merge base"
+    )
+    challenging.add_argument(
+        "--host",
+        choices=("claude", "codex", "agy"),
+        help="The running agent, only when it cannot be detected",
+    )
+    add_parser(
+        "gap-issue", help="File a Hard Eng issue for a check it lacks"
+    ).add_argument("text", help="the missing check, described generically")
+    shipping = add_parser(
+        "ship", help="Verify PR delivery or perform guarded shipping actions"
+    )
+    shipping.add_argument(
+        "--plan", help="Task plan; optional only when `check` reports Size: small"
+    )
+    shipping.add_argument("--pr", required=True)
+    shipping.add_argument(
+        "--stage", choices=("ready", "merge", "delivered", "cleanup"), default="ready"
+    )
+    shipping.add_argument("--worktree", help="Task worktree in the same repository")
+    shipping.add_argument("--merge-method", choices=("rebase",), default="rebase")
 
 
 def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:

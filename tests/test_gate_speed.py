@@ -205,8 +205,13 @@ def test_impact_takes_the_fast_path_when_the_change_is_already_proven(
     module.__dict__["proven_elsewhere"] = proven
     assert module.impact("HEAD") == 0
     captured = capsys.readouterr()
-    assert captured.out == "docs_only=true\nrunner=ubuntu-latest\napple=false\n"
+    assert (
+        captured.out
+        == "docs_only=true\nproven=true\nrunner=ubuntu-latest\napple=false\n"
+    )
     assert "proven against HEAD" in captured.err
+    assert module.impact("HEAD", shard="2") == 0
+    assert (repository / "coverage/shards/2/proven.txt").is_file()
 
 
 def test_old_impact_step_gains_the_token_its_reuse_lookup_needs() -> None:
@@ -257,6 +262,16 @@ def test_a_gate_waits_only_for_gates_that_can_disturb_it() -> None:
         "report": {"type": "fallow", "path": "coverage/fallow.json"},
     }
     performance: Gate = {"name": "performance", "role": "performance", "command": ["x"]}
+    reported_scan: Gate = {
+        **scan,
+        "report": {"type": "semgrep", "path": "coverage/semgrep.json"},
+    }
+    metadata_scan: Gate = {
+        "name": "secrets-history",
+        "role": "secrets-history",
+        "command": ["gitleaks"],
+        "parallel": True,
+    }
     reach = {"api": {"lib"}}
     assert waits((web, write), (web, scan), reach)
     assert waits((python, write), (web, scan), reach)
@@ -265,13 +280,19 @@ def test_a_gate_waits_only_for_gates_that_can_disturb_it() -> None:
     assert not waits((web, tests), (api, fallow), reach)
     assert not waits((web, write), (api, scan), reach)
     assert waits((web, build), (web, scan), reach)
+    assert not waits((web, build), (shared, metadata_scan), reach)
+    assert not waits((shared, metadata_scan), (web, build), reach)
     assert not waits((web, build), (web, lint), reach)
-    assert waits((javascript, scan), (javascript, tests), reach)
-    assert waits((javascript, tests), (javascript, scan), reach)
+    assert not waits((javascript, scan), (javascript, tests), reach)
+    assert not waits((javascript, tests), (javascript, scan), reach)
+    assert waits((javascript, reported_scan), (javascript, tests), reach)
+    assert waits((javascript, tests), (javascript, reported_scan), reach)
     assert not waits((python, scan), (python, tests), reach)
     assert not waits((web, scan), (javascript, tests), reach)
-    assert waits((javascript, tests), (shared, lint), reach)
-    assert waits((shared, lint), (javascript, tests), reach)
+    assert not waits((javascript, tests), (shared, lint), reach)
+    assert not waits((shared, lint), (javascript, tests), reach)
+    assert waits((javascript, tests), (shared, reported_scan), reach)
+    assert waits((shared, reported_scan), (javascript, tests), reach)
     assert waits((web, scan), (python, performance), reach)
     assert waits((web, tests), (web, dead), reach)
     assert not waits((web, tests), (web, lint), reach)

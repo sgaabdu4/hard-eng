@@ -460,12 +460,16 @@ def configure_javascript(
     typescript_config(root, directory, package["sources"], changes, deno_children)
     scripts = read_project_file(directory / "package.json", root).get("scripts", {})
     if native_typecheck(scripts, package["checks"]):
-        wrapper = {"name": "project-typecheck", "role": "project-typecheck"}
+        base = {
+            "name": "project-typecheck",
+            "role": "project-typecheck",
+            "command": ["run", "typecheck"],
+        }
         package["checks"] = [
             gate
             for gate in package["checks"]
             if {**gate, "command": gate["command"][1:]}
-            != {**wrapper, "command": ["run", "typecheck"]}
+            not in (base, {**base, "parallel": True})
         ]
     elif "typecheck" in scripts and not any(
         gate["command"] == [manager, "run", "typecheck"] for gate in package["checks"]
@@ -474,6 +478,7 @@ def configure_javascript(
             {
                 "name": "project-typecheck",
                 "role": "project-typecheck",
+                "parallel": True,
                 "command": [manager, "run", "typecheck"],
             }
         )
@@ -583,21 +588,15 @@ def configure_deployment(root: Path, config: GateConfig) -> None:
         for gate in config["shared"]
     ):
         return
+    command = ["trivy", "config", "--exit-code", "1", "--format", "json", "."]
     for path in repository_files(root):
         if is_deployment_file(path):
             config["shared"].append(
                 {
                     "name": "trivy-config",
                     "role": "deployment",
-                    "command": [
-                        "trivy",
-                        "config",
-                        "--exit-code",
-                        "1",
-                        "--format",
-                        "json",
-                        ".",
-                    ],
+                    "parallel": True,
+                    "command": command,
                     "report": {
                         "type": "trivy",
                         "path": "coverage/trivy.json",
