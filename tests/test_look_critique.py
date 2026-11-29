@@ -164,8 +164,23 @@ def test_critique_proves_both_ref_and_target_images_were_opened(
     assert not list((project / ".git/hard-eng/look").glob("*.json"))
 
 
-def test_critique_refuses_answer_without_score_line(
-    tmp_path: Path, project: Path
+@pytest.mark.parametrize(
+    ("bad_answer", "expected_reason"),
+    [
+        ("Looks mostly fine.", "Score: <1-10>/10"),
+        ("Score: 9/10", "AI-made tells"),
+        (
+            "Score: 8/10\nAI-made tells (worst first):\n\nTop 3 changes:\n1. One\n2. Two\n3. Three",
+            "AI-made tells",
+        ),
+        (
+            "Score: 8/10\nAI-made tells (worst first):\n- image-1.png: weak contrast\nTop 3 changes:\n1. Fix contrast\n2. Tighten spacing",
+            "3 numbered items",
+        ),
+    ],
+)
+def test_critique_refuses_incomplete_answers(
+    tmp_path: Path, project: Path, bad_answer: str, expected_reason: str
 ) -> None:
     images = make_images(project, 1)
     refs = make_refs(project, 1)
@@ -173,9 +188,12 @@ def test_critique_refuses_answer_without_score_line(
         tmp_path,
         "claude",
         0,
-        "Looks mostly fine.",
+        bad_answer,
         read_names=["ref-1.png", "image-1.png"],
     )
+    record = look_critique.critique_review(images, refs, "codex", project)
+    assert str(record["outcome"]).startswith("not done")
+    assert expected_reason in str(record["outcome"])
     code = look.look_command(
         project,
         [str(images[0]), "--host", "codex", "--critique", "--refs", str(refs[0])],
