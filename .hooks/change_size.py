@@ -60,6 +60,7 @@ PROTECTED_DIRECTORIES = {
     ".hooks",
     ".agents",
     ".claude",
+    "environments",
     "migrations",
 }
 
@@ -69,6 +70,7 @@ def _is_protected(path: PurePosixPath) -> bool:
 
     return (
         path.name in PROTECTED_NAMES
+        or path.name == "environments"
         or is_supabase_config(path)
         or (path.name.startswith("requirements") and path.suffix == ".txt")
         or path.name.startswith("bun.lock")
