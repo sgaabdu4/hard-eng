@@ -372,37 +372,11 @@ def is_native(
     return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
 
 
-def _legacy_origins(root: Path, pending: list[tuple[str, str, object]]) -> list[str]:
-    from look_records import owned_records
-
-    found: list[str] = []
-    seen: set[tuple[str, str, object]] = set()
-    while pending:
-        hop = pending.pop()
-        if hop in seen:
-            continue
-        seen.add(hop)
-        origin, digest, read_at = hop
-        for earlier in owned_records(root, origin):
-            images = earlier.get("images")
-            for item in images if isinstance(images, list) else ():
-                if (
-                    not isinstance(item, dict)
-                    or item.get("sha256") != digest
-                    or item.get("read_at") != read_at
-                ):
-                    continue
-                if isinstance(heads := item.get("carried_heads"), list):
-                    found.extend(v for v in heads if isinstance(v, str) and v)
-                elif isinstance(parent := item.get("carried_from"), str) and parent:
-                    found.append(parent)
-                    pending.append((parent, digest, read_at))
-    return found
-
-
 def _record_origins(
     root: Path, record: dict[str, object], digests: set[str]
 ) -> list[str]:
+    from look_records import legacy_carried_heads
+
     images = record.get("images")
     matched = [
         item
@@ -416,14 +390,18 @@ def _record_origins(
     ]
     legacy: list[tuple[str, str, object]] = []
     for item in matched:
+        digest = str(item["sha256"])
+        read_at = item.get("read_at")
         if isinstance(value := item.get("carried_from"), str) and value:
             found.append(value)
-            if not isinstance(item.get("carried_heads"), list):
-                legacy.append((value, str(item["sha256"]), item.get("read_at")))
+            legacy.append((value, digest, read_at))
         if isinstance(heads := item.get("carried_heads"), list):
-            found.extend(v for v in heads if isinstance(v, str) and v)
+            for value in heads:
+                if isinstance(value, str) and value:
+                    found.append(value)
+                    legacy.append((value, digest, read_at))
     if legacy:
-        found.extend(_legacy_origins(root, legacy))
+        found.extend(legacy_carried_heads(root, legacy))
     return list(dict.fromkeys(found))
 
 

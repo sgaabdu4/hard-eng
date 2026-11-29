@@ -418,14 +418,19 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
             }
         )
     )
-    (look_dir / f"{legacy_head}-legacy.json").write_text(
-        json.dumps(
-            {
-                "head": legacy_head,
-                "images": [{"sha256": "d3", "read_at": "T1", "carried_from": middle}],
-            }
-        )
-    )
+    legacy_record: dict[str, object] = {
+        "head": legacy_head,
+        "images": [{"sha256": "d3", "read_at": "T1", "carried_from": middle}],
+    }
+    (look_dir / f"{legacy_head}-legacy.json").write_text(json.dumps(legacy_record))
     assert native_ui.backing_record_is_web(
         repo, legacy_head, visible, {"d3"}, lambda _: True
+    )
+    reused = look_records.combined([shot1], ["d3"], legacy_record, {"d3"}, None, repo)
+    reused_head = "c" * 40
+    reused["head"] = reused_head
+    (look_dir / f"{middle}-legacy.json").unlink()
+    (look_dir / f"{reused_head}-legacy.json").write_text(json.dumps(reused))
+    assert native_ui.backing_record_is_web(
+        repo, reused_head, visible, {"d3"}, lambda _: True
     )
