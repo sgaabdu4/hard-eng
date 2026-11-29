@@ -449,3 +449,104 @@ def test_proven_guard_requires_a_valid_impact_step_in_job_covers() -> None:
         },
     }
     assert not ci_jobs.runs_whole_check(fake_impact_wf)
+
+
+def test_updating_base_matrix_workflow_adds_shard_flag_to_impact(
+    tmp_path: Path,
+) -> None:
+    import ci_jobs
+    import ci_setup
+    import shards
+
+    config = json.loads(OWN_GATES.read_text())
+    current = shards.split_test_shards(config, WORKFLOW_TEMPLATE.read_text())
+    base_matrix = (
+        current.replace(
+            'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard rest',
+            'python3 .hooks/hard-eng.py impact --base "$BASE_SHA"',
+        )
+        .replace(
+            'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard "$SHARD"',
+            'python3 .hooks/hard-eng.py impact --base "$BASE_SHA"',
+        )
+        .replace("        if: steps.impact.outputs.proven != 'true'\n", "")
+        .replace("steps.impact.outputs.proven != 'true' && ", "")
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "0.1.0"\n'
+    )
+    (tmp_path / "uv.lock").write_text("")
+    workflow = tmp_path / ".github/workflows/hard-eng.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(base_matrix)
+    changes: dict[str, str] = {}
+    ci_setup.adapt_ci(tmp_path, SOURCE, config, changes)
+    updated = changes[".github/workflows/hard-eng.yml"]
+    checks_part, _, rest = updated.partition("\n  tests:\n")
+    tests_part = rest.partition("\n  hard-eng:\n")[0]
+    assert 'impact --base "$BASE_SHA" --shard rest' in checks_part
+    assert 'impact --base "$BASE_SHA" --shard "$SHARD"' in tests_part
+    assert "steps.impact.outputs.proven != 'true'" in checks_part
+    assert "steps.impact.outputs.proven != 'true'" in tests_part
+    assert ci_jobs.runs_whole_check(yaml.safe_load(updated))
+    workflow.write_text(updated)
+    second: dict[str, str] = {}
+    ci_setup.adapt_ci(tmp_path, SOURCE, config, second)
+    assert ".github/workflows/hard-eng.yml" not in second
+
+
+def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
+    tmp_path: Path,
+) -> None:
+    import ci_setup
+    import shards
+
+    (tmp_path / ".hooks").mkdir()
+    (tmp_path / ".hooks/dart_declarations.pubspec.lock").write_text("packages: {}\n")
+    (tmp_path / "uv.lock").write_text("")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["tests/*"]\n'
+    )
+    (tmp_path / "tests/unit").mkdir(parents=True)
+    (tmp_path / "tests/dart_suite").mkdir(parents=True)
+    (tmp_path / "tests/unit/test_plain.py").write_text(
+        "def test_ok() -> None:\n    assert True\n"
+    )
+    (tmp_path / "tests/dart_suite/test_uses_dart.py").write_text(
+        "import pytest\n\n@pytest.mark.dart\ndef test_dart() -> None:\n    assert True\n"
+    )
+    group: Group = {
+        "path": ".",
+        "language": "python",
+        "checks": [
+            {
+                "name": "tests",
+                "role": "tests",
+                "shards": 2,
+                "command": ["uv", "run", "pytest"],
+                "report": {
+                    "type": "python-tests",
+                    "tests": "coverage/junit.xml",
+                    "coverage": "coverage/coverage.json",
+                },
+            }
+        ],
+    }
+    base, found = shards.discover_test_files(tmp_path, group, [group])
+    assert base.resolve() == tmp_path.resolve()
+    assert sorted(found) == [
+        "tests/dart_suite/test_uses_dart.py",
+        "tests/unit/test_plain.py",
+    ]
+    dart_shards = [
+        number
+        for number in (1, 2)
+        if "dart@latest"
+        in ci_setup.impact_tools(
+            tmp_path, shards.shard_groups([group], str(number)), [group]
+        )
+    ]
+    assert len(dart_shards) == 1
+    assert "dart@latest" not in ci_setup.impact_tools(
+        tmp_path, shards.shard_groups([group], "rest"), [group]
+    )

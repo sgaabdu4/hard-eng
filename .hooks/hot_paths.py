@@ -2,13 +2,14 @@
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from gate_config import (
     SOURCE_FILE,
@@ -463,8 +464,18 @@ SEMGREP_VALUE_OPTIONS = frozenset(
     }
 )
 NARROW_SEMGREP_OPTIONS = frozenset(
-    {"--include", "--exclude", "--severity", "--lang", "-l"}
+    {
+        "--include",
+        "--exclude",
+        "--severity",
+        "--lang",
+        "-l",
+        "--baseline-commit",
+        "--exclude-minified-files",
+        "--exclude-product",
+    }
 )
+SEMGREP_DEFAULT_MAX_TARGET_BYTES = 1_000_000
 STANDARD_SEMGREP_PACKS = frozenset(
     {"p/python", "p/javascript", "p/typescript", "p/react", "p/nextjs"}
 )
@@ -500,14 +511,31 @@ def _normalize_semgrep_config(value: str, directory: Path) -> str:
     return str((directory / value).resolve())
 
 
-def _semgrep_scan_args(
-    command: list[str], directory: Path
-) -> tuple[set[str], list[str], set[str], bool]:
+class _SemgrepArgs(NamedTuple):
+    configs: set[str]
+    targets: list[str]
+    excluded_rules: set[str]
+    narrowed: bool
+    max_target_bytes: float | None
+    no_git_ignore: bool
+
+
+def _parse_max_target_bytes(value: str) -> float | None:
+    text = value.strip()
+    if not text or not text.isascii() or not text.isdecimal():
+        return None
+    limit = int(text)
+    return math.inf if limit == 0 else float(limit)
+
+
+def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
     start = _semgrep_scan_index(command)
     configs: set[str] = set()
     targets: list[str] = []
     excluded_rules: set[str] = set()
     narrowed = False
+    max_target_bytes: float | None = float(SEMGREP_DEFAULT_MAX_TARGET_BYTES)
+    no_git_ignore = False
     args = command[start + 1 :] if start else []
     index = 0
     while index < len(args):
@@ -529,39 +557,42 @@ def _semgrep_scan_args(
             configs.add(_normalize_semgrep_config(value, directory))
         elif flag == "--exclude-rule":
             excluded_rules.add(value)
+        elif flag == "--max-target-bytes":
+            if max_target_bytes is not None:
+                max_target_bytes = (
+                    _parse_max_target_bytes(value) if (has_eq or take_next) else None
+                )
+        elif flag == "--no-git-ignore":
+            no_git_ignore = True
         elif flag in NARROW_SEMGREP_OPTIONS:
             narrowed = True
-    return configs, targets, excluded_rules, narrowed
+    return _SemgrepArgs(
+        configs, targets, excluded_rules, narrowed, max_target_bytes, no_git_ignore
+    )
 
 
-def _child_covers_semgrep(
-    parent_configs: set[str],
-    parent_excluded: set[str],
-    child: Group,
-    child_dir: Path,
-) -> bool:
+def _child_covers_semgrep(parent: _SemgrepArgs, child: Group, child_dir: Path) -> bool:
+    if parent.max_target_bytes is None:
+        return False
     for gate in child["checks"]:
         if gate.get("role") != "security":
             continue
-        configs, targets, excluded_rules, narrowed = _semgrep_scan_args(
-            gate["command"], child_dir
-        )
+        found = _semgrep_scan_args(gate["command"], child_dir)
         if (
-            targets == ["."]
-            and not narrowed
-            and parent_configs <= configs
-            and excluded_rules <= parent_excluded
+            found.targets == ["."]
+            and not found.narrowed
+            and parent.configs <= found.configs
+            and found.excluded_rules <= parent.excluded_rules
+            and found.max_target_bytes is not None
+            and found.max_target_bytes >= parent.max_target_bytes
+            and (not parent.no_git_ignore or found.no_git_ignore)
         ):
             return True
     return False
 
 
 def _covered_semgrep_children(
-    root: Path,
-    base: Path,
-    parent_configs: set[str],
-    parent_excluded: set[str],
-    groups: list[Group],
+    root: Path, base: Path, parent: _SemgrepArgs, groups: list[Group]
 ) -> list[Path]:
     matches = sorted(
         {
@@ -569,7 +600,7 @@ def _covered_semgrep_children(
             for child in groups
             if (child_dir := (root / child["path"]).resolve()) != base
             and child_dir.is_relative_to(base)
-            and _child_covers_semgrep(parent_configs, parent_excluded, child, child_dir)
+            and _child_covers_semgrep(parent, child, child_dir)
         }
     )
     return [
@@ -620,21 +651,21 @@ def _semgrep_child_excludes(
     if not every:
         return []
     base = directory.resolve()
-    configs, _targets, excluded_rules, _ = _semgrep_scan_args(gate["command"], base)
-    covered = _covered_semgrep_children(root, base, configs, excluded_rules, every)
+    parent = _semgrep_scan_args(gate["command"], base)
+    covered = _covered_semgrep_children(root, base, parent, every)
     if not covered:
         return []
     chosen = set(
         covered
         if selected is None
-        else _covered_semgrep_children(root, base, configs, excluded_rules, selected)
+        else _covered_semgrep_children(root, base, parent, selected)
     )
     installed_prefixes = tuple(installed) if base == root.resolve() else ()
     prefixes = tuple(
         child.relative_to(base).as_posix().rstrip("/") + "/" for child in covered
     )
     if not _has_scannable_files(
-        root, directory, names, (*installed_prefixes, *prefixes), configs
+        root, directory, names, (*installed_prefixes, *prefixes), parent.configs
     ):
         if set(covered) <= chosen:
             return None
@@ -643,7 +674,7 @@ def _semgrep_child_excludes(
             child.relative_to(base).as_posix().rstrip("/") + "/" for child in covered
         )
         if not covered or not _has_scannable_files(
-            root, directory, names, (*installed_prefixes, *kept), configs
+            root, directory, names, (*installed_prefixes, *kept), parent.configs
         ):
             return []
     return [

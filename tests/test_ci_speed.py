@@ -633,3 +633,119 @@ def test_read_only_roles_metadata_scans_and_sixteen_core_budget(
         )
         is False
     )
+
+
+def test_semgrep_does_not_exclude_child_with_narrower_max_target_bytes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "root.py").write_text("x = 1\n")
+    for sub in (
+        "apps/eq_small",
+        "apps/space_small",
+        "apps/bad_limit",
+        "apps/unlimited",
+        "apps/baseline",
+        "apps/default_child",
+    ):
+        (root / sub).mkdir(parents=True)
+        (root / sub / "app.py").write_text("y = 2\n")
+
+    def gate_with(*extra: str) -> Gate:
+        return {
+            "name": "security",
+            "role": "security",
+            "command": ["semgrep", "scan", "--config", "p/python", *extra, "."],
+        }
+
+    parent_gate = gate_with()
+    parent: Group = {"path": ".", "checks": [parent_gate]}
+    children: list[Group] = [
+        {"path": "apps/eq_small", "checks": [gate_with("--max-target-bytes=10000")]},
+        {
+            "path": "apps/space_small",
+            "checks": [gate_with("--max-target-bytes", "10000")],
+        },
+        {"path": "apps/bad_limit", "checks": [gate_with("--max-target-bytes=abc")]},
+        {"path": "apps/unlimited", "checks": [gate_with("--max-target-bytes=0")]},
+        {
+            "path": "apps/baseline",
+            "checks": [gate_with("--baseline-commit", "origin/main")],
+        },
+        {"path": "apps/default_child", "checks": [gate_with()]},
+    ]
+    every = [parent, *children]
+    cmd = hot_paths.semgrep_options(
+        root, parent, parent_gate, parent_gate["command"], every=every, selected=every
+    )
+    assert "--exclude=/apps/unlimited/" in cmd
+    assert "--exclude=/apps/default_child/" in cmd
+    for kept in ("eq_small", "space_small", "bad_limit", "baseline"):
+        assert f"--exclude=/apps/{kept}/" not in cmd
+    unlimited_parent_gate = gate_with("--max-target-bytes=0")
+    unlimited_parent: Group = {"path": ".", "checks": [unlimited_parent_gate]}
+    unlimited_cmd = hot_paths.semgrep_options(
+        root,
+        unlimited_parent,
+        unlimited_parent_gate,
+        unlimited_parent_gate["command"],
+        every=[unlimited_parent, *children],
+        selected=[unlimited_parent, *children],
+    )
+    assert "--exclude=/apps/unlimited/" in unlimited_cmd
+    assert "--exclude=/apps/default_child/" not in unlimited_cmd
+
+
+def test_parallel_coverage_reader_writing_outside_coverage_still_waits_for_js_tests() -> (
+    None
+):
+    app: Group = {"path": "apps/web", "language": "javascript", "checks": []}
+    tests: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": ["bun", "test"],
+        "report": {
+            "type": "js-tests",
+            "tests": "coverage/junit.xml",
+            "coverage": "coverage/coverage-final.json",
+        },
+    }
+    fallow_cli: Gate = {
+        "name": "fallow-cli",
+        "role": "dead-code-duplicates",
+        "parallel": True,
+        "command": [
+            "bun",
+            "x",
+            "fallow@latest",
+            "--coverage",
+            "coverage/coverage-final.json",
+        ],
+        "report": {"type": "fallow", "path": "reports/fallow.json"},
+    }
+    fallow_implicit: Gate = {
+        "name": "fallow-implicit",
+        "role": "dead-code-duplicates",
+        "parallel": True,
+        "command": ["bun", "x", "fallow@latest"],
+        "report": {"type": "fallow", "path": "reports/fallow-implicit.json"},
+    }
+    custom_reader: Gate = {
+        "name": "coverage-audit",
+        "role": "lint",
+        "parallel": True,
+        "command": ["node", "audit.mjs", "--input=coverage/lcov.info"],
+        "report": {"type": "custom", "path": "reports/audit.json"},
+    }
+    biome: Gate = {
+        "name": "lint",
+        "role": "lint",
+        "parallel": True,
+        "command": ["biome", "check", "."],
+    }
+    assert gate_schedule.waits((app, tests), (app, fallow_cli), {})
+    assert gate_schedule.waits((app, fallow_cli), (app, tests), {})
+    assert gate_schedule.waits((app, tests), (app, fallow_implicit), {})
+    assert gate_schedule.waits((app, tests), (app, custom_reader), {})
+    assert not gate_schedule.waits((app, tests), (app, biome), {})

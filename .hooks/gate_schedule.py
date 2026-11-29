@@ -273,16 +273,34 @@ def _clear_dirs(group: Group, gate: Gate) -> set[PurePosixPath]:
     return dirs
 
 
+def _command_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
+    paths: list[PurePosixPath] = []
+    for token in gate.get("command", ()):
+        candidate = token.partition("=")[2] if token.startswith("-") else token
+        if not candidate or "://" in candidate:
+            continue
+        parts = (
+            (candidate, candidate.partition(":")[2])
+            if ":" in candidate
+            else (candidate,)
+        )
+        for part in parts:
+            if part and not part.startswith(("-", "/")):
+                paths.append(
+                    PurePosixPath(
+                        posixpath.normpath(posixpath.join(group["path"], part))
+                    )
+                )
+    return paths
+
+
 def _cleared_by(item: Check, cleaner: Check) -> bool:
     (group, gate), (js_group, js_gate) = item, cleaner
     if not clears_reports(js_group, js_gate):
         return False
     dirs = _clear_dirs(js_group, js_gate)
-    return any(
-        report.is_relative_to(folder)
-        for report in _report_paths(group, gate)
-        for folder in dirs
-    )
+    touched = _report_paths(group, gate) + _command_paths(group, gate)
+    return any(path.is_relative_to(folder) for path in touched for folder in dirs)
 
 
 def reads_coverage(gate: Gate) -> bool:
@@ -313,7 +331,10 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     return (
         reads_coverage(b)
         and a.get("role") == "tests"
-        and first["path"] in reach.get(second["path"], ())
+        and (
+            first["path"] == second["path"]
+            or first["path"] in reach.get(second["path"], ())
+        )
     )
 
 
