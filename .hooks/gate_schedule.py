@@ -189,37 +189,23 @@ def gate_order(checks: list[Check]) -> list[Check]:
             order.insert(max(after, default=0), item)
         else:
             order.append(item)
-    clear_dirs = {
-        PurePosixPath(group["path"])
-        for group, gate in order
-        if clears_reports(group, gate)
-    }
-    free_scans = [
-        item for item in scans if PurePosixPath(item[0]["path"]) not in clear_dirs
-    ]
-    after_clear = [
-        item for item in scans if PurePosixPath(item[0]["path"]) in clear_dirs
-    ]
     cut = max(
         (i + 1 for i, (_, gate) in enumerate(order) if writes(gate) or timed(gate)),
         default=0,
     )
-    clear_cut = max(
-        (
-            i + 1
-            for i, (group, gate) in enumerate(order)
-            if writes(gate) or timed(gate) or clears_reports(group, gate)
-        ),
-        default=cut,
-    )
-    return (
-        setup
-        + order[:cut]
-        + free_scans
-        + order[cut:clear_cut]
-        + after_clear
-        + order[clear_cut:]
-    )
+    buckets: dict[int, list[Check]] = {}
+    for item in scans:
+        pos = max(
+            (i + 1 for i, other in enumerate(order) if _cleared_by(item, other)),
+            default=cut,
+        )
+        buckets.setdefault(max(cut, pos), []).append(item)
+    merged: list[Check] = []
+    for i, item in enumerate(order):
+        merged.extend(buckets.get(i, ()))
+        merged.append(item)
+    merged.extend(buckets.get(len(order), ()))
+    return setup + merged
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
@@ -234,6 +220,30 @@ def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
 def clears_reports(group: Group, gate: Gate) -> bool:
     """JavaScript test runners clear coverage/, where other gates in the folder write."""
     return group.get("language") == "javascript" and gate.get("role") == "tests"
+
+
+def _report_paths(group: Group, gate: Gate) -> list[PurePosixPath]:
+    report = gate.get("report")
+    if not isinstance(report, dict):
+        return []
+    return [
+        PurePosixPath(posixpath.normpath(posixpath.join(group["path"], value)))
+        for key in ("path", "tests", "coverage")
+        if isinstance(value := report.get(key), str)
+    ]
+
+
+def _cleared_by(item: Check, cleaner: Check) -> bool:
+    (group, gate), (js_group, js_gate) = item, cleaner
+    if not clears_reports(js_group, js_gate):
+        return False
+    js_dir = PurePosixPath(js_group["path"])
+    if PurePosixPath(group["path"]) == js_dir:
+        return True
+    coverage_dir = js_dir / "coverage"
+    return any(
+        report.is_relative_to(coverage_dir) for report in _report_paths(group, gate)
+    )
 
 
 def reads_coverage(gate: Gate) -> bool:
@@ -254,9 +264,7 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     ordered = early_scan(a) or early_scan(b) or not all(parallel)
     if (writes(a) or writes(b)) and ordered and related(first, second, reach):
         return True
-    if PurePosixPath(first["path"]) == PurePosixPath(second["path"]) and (
-        clears_reports(first, a) or clears_reports(second, b)
-    ):
+    if _cleared_by(later, earlier) or _cleared_by(earlier, later):
         return True
     return (
         reads_coverage(b)
