@@ -118,6 +118,58 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
     assert ui_proof.is_native(["Sources/App/Icon.swift", "Resources/example.svg"])
     assert not ui_proof.is_native(["Resources/example.svg"])
 
+    for order in (
+        [{"path": ".", "language": "dart"}, {"path": ".", "language": "javascript"}],
+        [{"path": ".", "language": "javascript"}, {"path": ".", "language": "dart"}],
+    ):
+        shared = tmp_path / f"shared-{order[0]['language']}"
+        shared.mkdir()
+        (shared / "hard-eng.gates.json").write_text(
+            json.dumps({"packages": [{**pkg, "checks": []} for pkg in order]})
+        )
+        assert not ui_proof.is_native(["public/hero.png"], shared)
+        assert not ui_proof.is_native(["lib/card.dart", "web/logo.svg"], shared)
+
+    swiftpm = tmp_path / "swiftpm-basic"
+    swiftpm.mkdir()
+    (swiftpm / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swiftpm / "Sources/App").mkdir(parents=True)
+    (swiftpm / "Sources/App/Helper.swift").write_text("struct Helper {}\n")
+    (swiftpm / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert ui_proof.is_native(["Resources/example.svg"], swiftpm)
+    assert ui_proof.is_native(["Resources/AppIcon.icns"], swiftpm)
+
+    swift_with_py = tmp_path / "swiftpm-python"
+    swift_with_py.mkdir()
+    (swift_with_py / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swift_with_py / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {"packages": [{"path": "scripts", "language": "python", "checks": []}]}
+        )
+    )
+    assert ui_proof.is_native(
+        ["Sources/App/Icon.swift", "Resources/example.svg"], swift_with_py
+    )
+    assert ui_proof.is_native(["Resources/example.svg"], swift_with_py)
+    assert not ui_proof.is_native(["scripts/chart.svg"], swift_with_py)
+
+    mixed_basic = tmp_path / "mixed-basic"
+    mixed_basic.mkdir()
+    (mixed_basic / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (mixed_basic / "web").mkdir()
+    (mixed_basic / "web/index.html").write_text("<html></html>\n")
+    (mixed_basic / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert not ui_proof.is_native(["Resources/example.svg"], mixed_basic)
+    assert not ui_proof.is_native(
+        ["Sources/App/Icon.swift", "web/logo.svg"], mixed_basic
+    )
+
+    xcode = tmp_path / "xcode-only"
+    (xcode / "App.xcodeproj").mkdir(parents=True)
+    (xcode / "App.xcodeproj/project.pbxproj").write_text("// !$*UTF8*$!\n")
+    (xcode / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert ui_proof.is_native(["App/Assets.xcassets/logo.png"], xcode)
+
 
 def test_local_complete_check_treats_swift_with_svg_asset_as_native(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -129,11 +181,12 @@ def test_local_complete_check_treats_swift_with_svg_asset_as_native(
     clear_ci(monkeypatch)
     root = tmp_path / "swift-repo"
     init(root)
+    (root / "Package.swift").write_text("// swift-tools-version: 5.9\n")
     (root / "hard-eng.gates.json").write_text(
         json.dumps(
             {
                 "version": 1,
-                "packages": [{"path": ".", "language": "swift", "checks": []}],
+                "packages": [],
                 "shared": [],
                 "shipping": {
                     "base": "main",
@@ -156,11 +209,8 @@ def test_local_complete_check_treats_swift_with_svg_asset_as_native(
     commit(root, "base")
     git(root, "branch", "-f", "main", "HEAD")
     git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
-    (root / "Sources/App/View.swift").write_text(
-        'struct Panel: View { var body: some View { Text("New") } }\n'
-    )
     (root / "Resources/example.svg").write_text("<svg></svg>\n")
-    commit(root, "add svg asset to swift app")
+    commit(root, "add svg asset to basic-mode swift app")
     head = git(root, "rev-parse", "HEAD").strip()
     write_look(root, head, b"native-shot")
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None

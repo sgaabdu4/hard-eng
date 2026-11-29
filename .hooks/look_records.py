@@ -1,12 +1,14 @@
 """The look records that back a head: its own, the clean verdicts and the no-Fail images of findings records that carry from earlier heads one image at a time, and the owner-check line of each rule that the reviewer does not decide."""
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 from challenge import store
+from gate_config import listed_names, nonproduction_source
 from look_answer import KIND_TAG, Item, fail_parts, part_item
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
@@ -17,6 +19,26 @@ CODE_FIX = "Fix: bring each item to its measured limit"
 CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
 NATIVE_LANGUAGES = frozenset(("dart", "swift"))
+WEB_LANGUAGES = frozenset(("javascript", "deno"))
+WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
+WEB_UI_SUFFIXES = frozenset(
+    (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
+)
+NATIVE_MARKERS = frozenset(("Package.swift", "pubspec.yaml"))
+NATIVE_PROJECT_SUFFIXES = (".xcodeproj", ".xcworkspace")
+SKIP_DIRS = frozenset(
+    (
+        ".agents",
+        ".hooks",
+        ".claude",
+        ".git",
+        "node_modules",
+        ".build",
+        ".dart_tool",
+        ".venv",
+        "vendor",
+    )
+)
 
 
 def _package_languages(root: Path) -> list[tuple[PurePosixPath, str]]:
@@ -50,7 +72,66 @@ def _asset_is_native(
     ]
     if not owners:
         return None
-    return max(owners, key=lambda item: item[0])[1] in NATIVE_LANGUAGES
+    max_depth = max(depth for depth, _ in owners)
+    return all(
+        language in NATIVE_LANGUAGES for depth, language in owners if depth == max_depth
+    )
+
+
+def _repo_paths(root: Path) -> list[PurePosixPath]:
+    if (root / ".git").exists():
+        try:
+            return [PurePosixPath(name) for name in listed_names(root)]
+        except (subprocess.CalledProcessError, OSError):
+            pass
+    found: list[PurePosixPath] = []
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+        rel_dir = Path(current).relative_to(root)
+        for filename in files:
+            rel = PurePosixPath(*(rel_dir / filename).parts)
+            if rel.parts and rel.parts[0] not in SKIP_DIRS:
+                found.append(rel)
+    return found
+
+
+def _is_native_marker(path: PurePosixPath, native_suffixes: tuple[str, ...]) -> bool:
+    return (
+        path.name in NATIVE_MARKERS
+        or path.as_posix().endswith(native_suffixes)
+        or any(part.endswith(NATIVE_PROJECT_SUFFIXES) for part in path.parts)
+    )
+
+
+def _is_web_marker(
+    path: PurePosixPath, packages: list[tuple[PurePosixPath, str]]
+) -> bool:
+    if path.name not in WEB_MANIFESTS and path.suffix.lower() not in WEB_UI_SUFFIXES:
+        return False
+    return _asset_is_native(path.as_posix(), packages) is not True
+
+
+def _repo_is_native_only(
+    root: Path,
+    packages: list[tuple[PurePosixPath, str]],
+    visible: list[str],
+    native_suffixes: tuple[str, ...],
+) -> bool:
+    if any(language in WEB_LANGUAGES for _, language in packages):
+        return False
+    has_native = any(language in NATIVE_LANGUAGES for _, language in packages) or any(
+        name.endswith(native_suffixes) for name in visible
+    )
+    for path in _repo_paths(root):
+        if path.parts and path.parts[0] in SKIP_DIRS:
+            continue
+        if nonproduction_source(Path(path.as_posix())):
+            continue
+        if _is_web_marker(path, packages):
+            return False
+        if _is_native_marker(path, native_suffixes):
+            has_native = True
+    return has_native
 
 
 def native_visible_set(
@@ -67,16 +148,15 @@ def native_visible_set(
     others = [name for name in visible if not name.endswith(native_suffixes)]
     if not all(PurePosixPath(name).suffix.lower() in asset_suffixes for name in others):
         return False
-    packages: list[tuple[PurePosixPath, str]] = (
-        _package_languages(root) if root is not None else []
-    )
-    if packages:
-        all_native = all(language in NATIVE_LANGUAGES for _, language in packages)
-        return all(
-            flag if flag is not None else all_native
-            for flag in (_asset_is_native(name, packages) for name in others)
-        )
-    return any(name.endswith(native_suffixes) for name in visible)
+    if root is None:
+        return any(name.endswith(native_suffixes) for name in visible)
+    packages: list[tuple[PurePosixPath, str]] = _package_languages(root)
+    flags = [_asset_is_native(name, packages) for name in others]
+    if any(flag is False for flag in flags):
+        return False
+    if all(flag is True for flag in flags):
+        return True
+    return _repo_is_native_only(root, packages, visible, native_suffixes)
 
 
 def _read_record(path: Path) -> dict[str, object] | None:
