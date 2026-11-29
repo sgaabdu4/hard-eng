@@ -5,6 +5,7 @@ import re
 import sys
 from collections import deque
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 VARIABLE_OR_SELF_HOSTED_CONDITION = re.compile(r"vars\.|self-hosted")
@@ -74,6 +75,7 @@ MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\
 GITHUB_ENV_MISE_TOKEN = re.compile(
     r"\b(GITHUB_TOKEN|MISE_GITHUB_TOKEN|MISE_GITHUB_CREDENTIAL_COMMAND)=([^\s\"';&|]*)"
 )
+PRINTF_SPEC = re.compile(r"%(?:%|[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[a-zA-Z])")
 PLAYWRIGHT_INSTALL_WITH_DEPS = re.compile(
     r"\bplaywright\s+install\b[^\n]*--with-deps\b"
     r"|--with-deps\b[^\n]*\bplaywright\s+install\b"
@@ -328,12 +330,6 @@ def _logical_shell_lines(script: str) -> list[tuple[int, str, list[str]]]:
     return logical_lines
 
 
-def _flush_word(word: list[str], segment: list[str]) -> None:
-    if word:
-        segment.append("".join(word))
-        word.clear()
-
-
 def _consume_quoted(line: str, index: int, quote: str, word: list[str]) -> int:
     index += 1
     while index < len(line):
@@ -349,46 +345,64 @@ def _consume_quoted(line: str, index: int, quote: str, word: list[str]) -> int:
     return index
 
 
+def _read_shell_op(line: str, index: int) -> str:
+    if line[index : index + 3] == ";;&":
+        return ";;&"
+    if line[index : index + 2] in {"&&", "||", ";;", ";&"}:
+        return line[index : index + 2]
+    return line[index]
+
+
+def _push_shell_op(
+    op: str,
+    segment: list[str],
+    preceding_op: str,
+    segments: list[tuple[str, list[str]]],
+) -> tuple[list[str], str]:
+    if segment:
+        segments.append((preceding_op, segment))
+    if op in {"(", ")", ";;", ";&", ";;&"}:
+        segments.append((op, []))
+        return [], ""
+    return [], op
+
+
 def _split_shell_segments(line: str) -> list[tuple[str, list[str]]]:
     segments: list[tuple[str, list[str]]] = []
     segment: list[str] = []
-    word: list[str] = []
+    word: list[str] | None = None
     preceding_op = ""
     index = 0
     while index < len(line):
         char = line[index]
         if char in {"'", '"'}:
+            word = [] if word is None else word
             index = _consume_quoted(line, index, char, word)
             continue
         if char == "\\" and index + 1 < len(line):
+            word = [] if word is None else word
             word.append(line[index + 1])
             index += 2
             continue
-        if char == "#" and not word:
+        if char == "#" and word is None:
             break
-        if char.isspace():
-            _flush_word(word, segment)
-        elif char in SHELL_OPERATORS:
-            _flush_word(word, segment)
-            op = (
-                line[index : index + 2]
-                if line[index : index + 2] in {"&&", "||", ";;"}
-                else char
-            )
-            if segment:
-                segments.append((preceding_op, segment))
-                segment = []
-            if op in {"(", ")"}:
-                segments.append((op, []))
-                preceding_op = ""
-            else:
-                preceding_op = op
-            index += len(op)
-            continue
+        if char.isspace() or char in SHELL_OPERATORS:
+            if word is not None:
+                segment.append("".join(word))
+                word = None
+            if char in SHELL_OPERATORS:
+                op = _read_shell_op(line, index)
+                segment, preceding_op = _push_shell_op(
+                    op, segment, preceding_op, segments
+                )
+                index += len(op)
+                continue
         else:
+            word = [] if word is None else word
             word.append(char)
         index += 1
-    _flush_word(word, segment)
+    if word is not None:
+        segment.append("".join(word))
     if segment:
         segments.append((preceding_op, segment))
     return segments
@@ -490,44 +504,59 @@ def _segment_unauthenticated_mise(
     return index < len(args) and args[index] in MISE_SUBCOMMANDS
 
 
+@dataclass
+class _ShellState:
+    assigned: set[str]
+    exported: set[str]
+    scopes: list[set[str]] = field(default_factory=list)
+    cases: list[bool] = field(default_factory=list)
+    allexport: bool = False
+
+    def copy(self) -> "_ShellState":
+        return _ShellState(
+            set(self.assigned),
+            set(self.exported),
+            [set(scope) for scope in self.scopes],
+            list(self.cases),
+            self.allexport,
+        )
+
+    def clear_top_scope(self, *, pop: bool = False) -> None:
+        if not self.scopes:
+            return
+        cleared = self.scopes.pop() if pop else self.scopes[-1]
+        self.exported.difference_update(cleared)
+        self.assigned.difference_update(cleared)
+        if not pop:
+            cleared.clear()
+
+
 def _record_token_assignment(
-    var: str,
-    val: str,
-    assigned_vars: set[str],
-    exported_vars: set[str],
-    scope_added: list[set[str]],
-    *,
-    export: bool,
-    conditional: bool,
+    var: str, val: str, state: _ShellState, *, export: bool, conditional: bool
 ) -> None:
     if var not in MISE_TOKEN_VARS:
         return
     if val.strip() == "":
-        assigned_vars.discard(var)
-        exported_vars.discard(var)
-        for scope in scope_added:
+        state.assigned.discard(var)
+        state.exported.discard(var)
+        for scope in state.scopes:
             scope.discard(var)
         return
     if conditional:
         return
-    was_assigned = var in assigned_vars
-    was_exported = var in exported_vars
-    assigned_vars.add(var)
+    was_assigned = var in state.assigned
+    was_exported = var in state.exported
+    state.assigned.add(var)
     if export:
-        exported_vars.add(var)
-    if scope_added and (
+        state.exported.add(var)
+    if state.scopes and (
         (export and not was_exported) or (not export and not was_assigned)
     ):
-        scope_added[-1].add(var)
+        state.scopes[-1].add(var)
 
 
 def _apply_export_segment(
-    args: list[str],
-    assigned_vars: set[str],
-    exported_vars: set[str],
-    scope_added: list[set[str]],
-    *,
-    conditional: bool,
+    args: list[str], state: _ShellState, *, conditional: bool
 ) -> None:
     for arg in args:
         if arg.startswith("-"):
@@ -535,115 +564,79 @@ def _apply_export_segment(
         if "=" in arg:
             var, val = arg.split("=", 1)
             _record_token_assignment(
-                var,
-                val,
-                assigned_vars,
-                exported_vars,
-                scope_added,
-                export=True,
-                conditional=conditional,
+                var, val, state, export=True, conditional=conditional
             )
-        elif not conditional and arg in assigned_vars:
-            if scope_added and arg not in exported_vars:
-                scope_added[-1].add(arg)
-            exported_vars.add(arg)
+        elif not conditional and arg in state.assigned:
+            if state.scopes and arg not in state.exported:
+                state.scopes[-1].add(arg)
+            state.exported.add(arg)
 
 
-def _consume_control_keywords(
-    segment: list[str],
-    assigned_vars: set[str],
-    exported_vars: set[str],
-    scope_added: list[set[str]],
-) -> list[str]:
+def _consume_control_keywords(segment: list[str], state: _ShellState) -> list[str]:
     while segment:
         head = segment[0]
         if head in BLOCK_OPENERS:
-            scope_added.append(set())
+            state.scopes.append(set())
+            if head == "case":
+                state.cases.append(True)
         elif head in BLOCK_BRANCHES:
-            if scope_added:
-                exported_vars.difference_update(scope_added[-1])
-                assigned_vars.difference_update(scope_added[-1])
-                scope_added[-1].clear()
+            state.clear_top_scope()
         elif head in BLOCK_CLOSERS:
-            if scope_added:
-                added = scope_added.pop()
-                exported_vars.difference_update(added)
-                assigned_vars.difference_update(added)
+            state.clear_top_scope(pop=True)
+            if head == "esac" and state.cases:
+                state.cases.pop()
         elif head not in SHELL_KEYWORDS:
             break
         segment = segment[1:]
-    return segment
+    return [] if state.cases and state.cases[-1] else segment
 
 
 def _update_shell_token_state(
-    segment: list[str],
-    assigned_vars: set[str],
-    exported_vars: set[str],
-    scope_added: list[set[str]],
-    allexport: bool,
-    *,
-    conditional: bool,
-) -> tuple[bool, bool]:
-    """Track export/unset/set -a state; returns `(handled_as_state_only, new_allexport)`."""
+    segment: list[str], state: _ShellState, *, conditional: bool
+) -> bool:
+    """Track export/unset/set -a state; returns True when segment is state-only."""
     if segment[0] == "set":
-        if not conditional and not scope_added:
+        if not conditional and not state.scopes:
             if "-a" in segment[1:] or segment[1:3] == ["-o", "allexport"]:
-                return True, True
-            if "+a" in segment[1:] or segment[1:3] == ["+o", "allexport"]:
-                return True, False
-        return True, allexport
+                state.allexport = True
+            elif "+a" in segment[1:] or segment[1:3] == ["+o", "allexport"]:
+                state.allexport = False
+        return True
     if segment[0] == "unset":
         targets = set(segment[1:])
-        assigned_vars.difference_update(targets)
-        exported_vars.difference_update(targets)
-        for scope in scope_added:
+        state.assigned.difference_update(targets)
+        state.exported.difference_update(targets)
+        for scope in state.scopes:
             scope.difference_update(targets)
-        return True, allexport
+        return True
     if segment[0] == "export":
-        _apply_export_segment(
-            segment[1:],
-            assigned_vars,
-            exported_vars,
-            scope_added,
-            conditional=conditional,
-        )
-        return True, allexport
+        _apply_export_segment(segment[1:], state, conditional=conditional)
+        return True
     if all(ENV_ASSIGN.match(word) for word in segment):
         for word in segment:
             var, val = word.split("=", 1)
             _record_token_assignment(
-                var,
-                val,
-                assigned_vars,
-                exported_vars,
-                scope_added,
-                export=allexport,
-                conditional=conditional,
+                var, val, state, export=state.allexport, conditional=conditional
             )
-        return True, allexport
-    return False, allexport
+        return True
+    return False
 
 
-def _apply_subshell_boundary(
-    op: str,
-    assigned_vars: set[str],
-    exported_vars: set[str],
-    scope_added: list[set[str]],
-    allexport: bool,
-    subshell_stack: list[tuple[set[str], set[str], list[set[str]], bool]],
-) -> tuple[set[str], set[str], list[set[str]], bool]:
-    if op == "(":
-        subshell_stack.append(
-            (
-                set(assigned_vars),
-                set(exported_vars),
-                [set(scope) for scope in scope_added],
-                allexport,
-            )
-        )
+def _apply_shell_boundary(
+    op: str, state: _ShellState, subshell_stack: list[_ShellState]
+) -> _ShellState:
+    if op in {";;", ";&", ";;&"}:
+        state.clear_top_scope()
+        if state.cases:
+            state.cases[-1] = True
+    elif state.cases and state.cases[-1]:
+        if op == ")":
+            state.cases[-1] = False
+    elif op == "(":
+        subshell_stack.append(state.copy())
     elif op == ")" and subshell_stack:
         return subshell_stack.pop()
-    return assigned_vars, exported_vars, scope_added, allexport
+    return state
 
 
 def _first_unauthenticated_mise(
@@ -652,44 +645,22 @@ def _first_unauthenticated_mise(
     if "mise" not in script:
         return None
     mise_vars: set[str] = set()
-    assigned_vars = set(base_tokens)
-    exported_vars = set(base_tokens)
-    scope_added: list[set[str]] = []
-    subshell_stack: list[tuple[set[str], set[str], list[set[str]], bool]] = []
-    allexport = False
+    state = _ShellState(set(base_tokens), set(base_tokens))
+    subshell_stack: list[_ShellState] = []
     for offset, logical, _ in _logical_shell_lines(script):
         if match := MISE_ARRAY_ASSIGN.match(logical):
             mise_vars.add(match[1])
             continue
         for op, raw_segment in _split_shell_segments(logical):
             if not raw_segment:
-                assigned_vars, exported_vars, scope_added, allexport = (
-                    _apply_subshell_boundary(
-                        op,
-                        assigned_vars,
-                        exported_vars,
-                        scope_added,
-                        allexport,
-                        subshell_stack,
-                    )
-                )
+                state = _apply_shell_boundary(op, state, subshell_stack)
                 continue
-            segment = _consume_control_keywords(
-                raw_segment, assigned_vars, exported_vars, scope_added
-            )
-            if not segment:
+            segment = _consume_control_keywords(raw_segment, state)
+            if not segment or _update_shell_token_state(
+                segment, state, conditional=op in {"&&", "||"}
+            ):
                 continue
-            handled, allexport = _update_shell_token_state(
-                segment,
-                assigned_vars,
-                exported_vars,
-                scope_added,
-                allexport,
-                conditional=op in {"&&", "||"},
-            )
-            if handled:
-                continue
-            effective = _effective_segment_tokens(segment, exported_vars)
+            effective = _effective_segment_tokens(segment, state.exported)
             if _segment_unauthenticated_mise(segment, mise_vars, effective):
                 return offset, logical
     return None
@@ -741,9 +712,27 @@ def _segment_redirects_to_github_env(segment: list[str]) -> bool:
     )
 
 
+def _render_printf_payload(tokens: list[str]) -> list[str]:
+    if not tokens or tokens[0] == "-v":
+        return []
+    if tokens[0] == "--":
+        tokens = tokens[1:]
+    if not tokens:
+        return []
+    fmt, values = tokens[0], iter(tokens[1:])
+
+    def replace(match: re.Match[str]) -> str:
+        return "%" if match[0] == "%%" else next(values, "")
+
+    return [PRINTF_SPEC.sub(replace, fmt)]
+
+
 def _segment_stdout_payloads(segment: list[str]) -> list[str]:
     args = _skip_launcher_prefix(segment)
-    if not args or PurePosixPath(args[0]).name not in {"echo", "printf"}:
+    if not args:
+        return []
+    head = PurePosixPath(args[0]).name
+    if head not in {"echo", "printf"}:
         return []
     payloads: list[str] = []
     index = 1
@@ -755,11 +744,9 @@ def _segment_stdout_payloads(segment: list[str]) -> list[str]:
         if token.startswith((">", ">>")):
             index += 1
             continue
-        cleaned = token.split(">>", 1)[0].split(">", 1)[0]
-        if cleaned:
-            payloads.append(cleaned)
+        payloads.append(token.split(">>", 1)[0].split(">", 1)[0])
         index += 1
-    return payloads
+    return _render_printf_payload(payloads) if head == "printf" else payloads
 
 
 def _apply_github_env_texts(
@@ -802,10 +789,7 @@ def _collect_github_env_segment(
     added: set[str],
     cleared: set[str],
 ) -> tuple[bool, list[tuple[list[str], bool]]] | None:
-    if segment[0] == "{":
-        brace_state = (unconditional, [])
-        segment = segment[1:]
-    if segment and segment[0] == "}":
+    if segment[0] == "}":
         if brace_state is not None and _segment_redirects_to_github_env(segment):
             brace_uncond, entries = brace_state
             for entry_payloads, entry_uncond in entries:
@@ -816,8 +800,6 @@ def _collect_github_env_segment(
                     unconditional=brace_uncond and entry_uncond,
                 )
         return None
-    if not segment:
-        return brace_state
     payloads = _segment_stdout_payloads(segment)
     if brace_state is not None:
         brace_state[1].append((payloads, unconditional))
@@ -839,6 +821,9 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
     for _, logical, heredoc_body in _logical_shell_lines(script):
         for op, raw_segment in _split_shell_segments(logical):
             segment, depth = _update_control_depth(raw_segment, depth)
+            if segment and segment[0] == "{":
+                brace_state = (depth == 0 and op not in {"&&", "||"}, [])
+                segment, depth = _update_control_depth(segment[1:], depth)
             if not segment:
                 continue
             brace_state = _collect_github_env_segment(
@@ -854,16 +839,13 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
 
 def _inherited_github_env(
     added: dict[str, set[str | None]],
-    cleared: dict[str, set[str | None]],
+    cleared: set[str],
     cond: str | None,
 ) -> dict[str, str]:
-    env: dict[str, str] = {}
+    env = {var: "" for var in cleared}
     for var, conds in added.items():
         if None in conds or (cond is not None and cond in conds):
             env[var] = "<github_env>"
-    for var, conds in cleared.items():
-        if None in conds or cond is None or cond in conds:
-            env[var] = ""
     return env
 
 
@@ -871,20 +853,15 @@ def _record_step_github_env(
     run_text: str,
     cond: str | None,
     added_by_var: dict[str, set[str | None]],
-    cleared_by_var: dict[str, set[str | None]],
+    cleared_vars: set[str],
 ) -> None:
     step_added, step_cleared = _script_github_env_tokens(run_text)
     for var in step_cleared:
-        if cond is None:
-            added_by_var.pop(var, None)
-        elif var in added_by_var:
-            added_by_var[var].discard(cond)
-        cleared_by_var.setdefault(var, set()).add(cond)
+        added_by_var.pop(var, None)
+        cleared_vars.add(var)
     for var in step_added:
         if cond is None:
-            cleared_by_var.pop(var, None)
-        elif var in cleared_by_var:
-            cleared_by_var[var].discard(cond)
+            cleared_vars.discard(var)
         added_by_var.setdefault(var, set()).add(cond)
 
 
@@ -907,13 +884,13 @@ def _job_mise_token_hits(
         return []
     hits: list[str] = []
     added_by_var: dict[str, set[str | None]] = {}
-    cleared_by_var: dict[str, set[str | None]] = {}
+    cleared_vars: set[str] = set()
     for index, step in enumerate(steps, 1):
         if not isinstance(step, dict) or not isinstance(step.get("run"), str):
             continue
         run_text = step["run"]
         cond = _step_condition(step)
-        inherited_github_env = _inherited_github_env(added_by_var, cleared_by_var, cond)
+        inherited_github_env = _inherited_github_env(added_by_var, cleared_vars, cond)
         merged = _merged_env(
             workflow_env, job.get("env"), inherited_github_env, step.get("env")
         )
@@ -928,7 +905,7 @@ def _job_mise_token_hits(
                 f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
                 "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
             )
-        _record_step_github_env(run_text, cond, added_by_var, cleared_by_var)
+        _record_step_github_env(run_text, cond, added_by_var, cleared_vars)
     return hits
 
 

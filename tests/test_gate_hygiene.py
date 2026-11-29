@@ -809,34 +809,30 @@ def test_workspace_child_vulnerabilities_compares_actual_scan_targets(
         }
         validate_gate_hygiene(tmp_path, cfg, manifests)
 
-    uv_root = ["osv-scanner", "scan", "source", "--lockfile=tools/uv.lock"]
-    bun_root = ["osv-scanner", "scan", "source", "--lockfile=bun.lock"]
-    dir_root = ["osv-scanner", "scan", "source", "."]
-    rec_dir_root = ["osv-scanner", "scan", "source", "-r", "."]
-    child_parent_lock = ["osv-scanner", "scan", "source", "--lockfile=../../bun.lock"]
-    child_nested_lock = ["osv-scanner", "scan", "source", "--lockfile=tools/uv.lock"]
+    osv = ["osv-scanner", "scan", "source"]
+    uv_root = [*osv, "--lockfile=tools/uv.lock"]
+    bun_root = [*osv, "--lockfile=bun.lock"]
+    dir_root = [*osv, "."]
+    rec_dir_root = [*osv, "-r", "."]
+    child_parent_lock = [*osv, "--lockfile=../../bun.lock"]
+    child_nested_lock = [*osv, "--lockfile=tools/uv.lock"]
 
     check(uv_root, child_parent_lock)
-    check(uv_root, ["osv-scanner", "scan", "source", "--lockfile=bun.lock"])
+    check(uv_root, [*osv, "--lockfile=bun.lock"])
     check(bun_root, [*child_parent_lock, "--lockfile=extra/custom.lock"])
     check(dir_root, child_nested_lock)
-    check(
-        ["osv-scanner", "scan", "source", "--recursive=false", "."], child_nested_lock
-    )
-    check(
-        ["osv-scanner", "scan", "source", "--recursive", "--x-exclude=g:**/tools", "."],
-        child_nested_lock,
-    )
-    check(
-        ["osv-scanner", "scan", "source", "-r", "--config", "osv.toml", "."],
-        child_nested_lock,
-    )
-    with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
-        check(bun_root, child_parent_lock)
-    with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
-        check(dir_root, child_parent_lock)
-    with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
-        check(rec_dir_root, child_nested_lock)
+    check([*osv, "--recursive=false", "."], child_nested_lock)
+    check([*osv, "--recursive", "--x-exclude=g:**/tools", "."], child_nested_lock)
+    check([*osv, "-r", "--config", "osv.toml", "."], child_nested_lock)
+    check([*osv, "-r", "--x-exclude=packages/web", "-L", "bun.lock", "."], dir_root)
+    for parent_cmd, child_cmd in (
+        (bun_root, child_parent_lock),
+        (dir_root, child_parent_lock),
+        (rec_dir_root, child_nested_lock),
+        (rec_dir_root, dir_root),
+    ):
+        with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
+            check(parent_cmd, child_cmd)
 
 
 def test_tsgo_passes_real_group_loader_and_still_refuses_subsumed_project_typecheck(
