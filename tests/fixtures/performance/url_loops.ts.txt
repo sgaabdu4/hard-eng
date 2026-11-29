@@ -98,9 +98,23 @@ export function checkUrls(
     count += new URL(base).host.length; /* after */
     // ruleid: url-parse-in-loop-javascript-destructuring
     count += "https://docs.example.com".length + (URL.parse(base)?.host.length ?? 0);
+    const tagged = /* note */ value; // TODO: prepend URL.parse(base).pathname
+    count += tagged.length;
     const href = value.trim();
     const normalized = href.toLowerCase();
     count += URL.parse(normalized)?.host.length ?? 0;
+  }
+
+  for (const [key, value] of Object.entries(params)) {
+    count +=
+      `Documentation:
+      // ruleid: url-parse-in-loop-javascript-destructuring
+      https://docs.example.com`.length + (URL.parse(base)?.host.length ?? 0) + key.length + value.length;
+  }
+
+  for (const [key, value] of Object.entries(params)) {
+    const annotated = /** @type {string} */ (value); // TODO: prepend URL.parse(base).pathname
+    count += key.length + annotated.length;
   }
 
   for (const [key, value] of new URL(base).searchParams.entries()) {
