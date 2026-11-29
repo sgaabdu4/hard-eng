@@ -790,8 +790,6 @@ def validate_required_checks(
     if basic and starting:
         return
     shared_roles = require_shared_roles(root, config, files, secrets=not basic)
-    if basic:
-        return
     workspace_languages = dict(manifests)
     by_directory = {
         (
@@ -818,6 +816,9 @@ def validate_required_checks(
             config["packages"],
             deno_shared_roles,
         )
+    from gate_hygiene import validate_gate_hygiene
+
+    validate_gate_hygiene(root, config, manifests)
 
 
 def _inherited_workspace_roles(

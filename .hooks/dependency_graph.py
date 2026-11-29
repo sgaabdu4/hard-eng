@@ -54,18 +54,90 @@ def impact_inputs(group: Group) -> list[PurePosixPath]:
     return [PurePosixPath(value) for value in inputs]
 
 
-def dependency_review_guidance(packages: list[Group]) -> str | None:
-    if len(packages) < 2:
-        return None
-    missing = [group["path"] for group in packages if "depends_on" not in group]
-    if missing:
+NON_JS_LANGUAGES = frozenset({"python", "dart", "swift", "deno", "rust"})
+
+
+def _duplicate_items(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for item in items:
+        if item in seen and item not in duplicates:
+            duplicates.append(item)
+        seen.add(item)
+    return duplicates
+
+
+def _validate_group_depends_on(group: Group, known_paths: set[str]) -> str | None:
+    path = group["path"]
+    deps = group["depends_on"]
+    if not isinstance(deps, list) or not all(isinstance(dep, str) for dep in deps):
+        return f"{path}: `depends_on` must be a list of package paths"
+    if path in deps:
         return (
-            "Review `depends_on` in hard-eng.gates.json for "
-            + ", ".join(missing)
-            + "; list direct internal dependencies, including root "
-            "packages that supply shared lockfiles or tools. Use [] only after "
-            "review confirms none."
+            f"{path}: `depends_on` cannot list itself (`{path}`); "
+            f"remove `{path}` from `depends_on`"
         )
+    if duplicates := _duplicate_items(deps):
+        listed = ", ".join(f"`{dep}`" for dep in duplicates)
+        return (
+            f"{path}: duplicate entries in `depends_on`: {listed}; "
+            "list each dependency once"
+        )
+    if unknown := [dep for dep in deps if dep not in known_paths]:
+        listed = ", ".join(f"`{dep}`" for dep in unknown)
+        return (
+            f"{path}: unknown `depends_on` target: {listed}; "
+            "list only declared package paths in hard-eng.gates.json"
+        )
+    return None
+
+
+def _validate_declared_depends_on(packages: list[Group]) -> str | None:
+    known_paths = {
+        group["path"]
+        for group in packages
+        if isinstance(group, dict) and isinstance(group.get("path"), str)
+    }
+    for group in packages:
+        if (
+            isinstance(group, dict)
+            and "depends_on" in group
+            and (problem := _validate_group_depends_on(group, known_paths))
+        ):
+            return problem
+    return None
+
+
+def _non_js_cycle_guidance(packages: list[Group]) -> str | None:
+    languages_by_path: dict[str, set[str | None]] = {}
+    edges: dict[str, set[str]] = {}
+    for group in packages:
+        path = group["path"]
+        languages_by_path.setdefault(path, set()).add(group.get("language"))
+        edges.setdefault(path, set()).update(group["depends_on"])
+    non_js = {
+        path
+        for path, languages in languages_by_path.items()
+        if languages and languages <= NON_JS_LANGUAGES
+    }
+    if len(non_js) < 2:
+        return None
+    non_js_edges = {
+        path: {dep for dep in edges.get(path, ()) if dep in non_js} for path in non_js
+    }
+    reach = _reachable_edges(non_js_edges)
+    cycled = sorted(path for path in non_js if path in reach.get(path, ()))
+    if not cycled:
+        return None
+    return (
+        "Non-JavaScript packages cannot form a `depends_on` cycle: "
+        + ", ".join(f"`{path}`" for path in cycled)
+        + ". Break the cycle by replacing a reverse edge with `impact_inputs` "
+        "naming the shared files."
+    )
+
+
+def _outside_cycle_guidance(packages: list[Group]) -> str | None:
     reach = reachable(packages)
     entries = [
         f"`{group['path']}` -> `{dependency}`"
@@ -85,10 +157,25 @@ def dependency_review_guidance(packages: list[Group]) -> str | None:
     )
 
 
-def reachable(packages: list[Group]) -> dict[str, set[str]]:
-    edges: dict[str, set[str]] = {}
-    for group in packages:
-        edges.setdefault(group["path"], set()).update(group["depends_on"])
+def dependency_review_guidance(packages: list[Group]) -> str | None:
+    if len(packages) >= 2:
+        missing = [group["path"] for group in packages if "depends_on" not in group]
+        if missing:
+            return (
+                "Review `depends_on` in hard-eng.gates.json for "
+                + ", ".join(missing)
+                + "; list direct internal dependencies, including root "
+                "packages that supply shared lockfiles or tools. Use [] only after "
+                "review confirms none."
+            )
+    if declared_problem := _validate_declared_depends_on(packages):
+        return declared_problem
+    if len(packages) < 2:
+        return None
+    return _non_js_cycle_guidance(packages) or _outside_cycle_guidance(packages)
+
+
+def _reachable_edges(edges: dict[str, set[str]]) -> dict[str, set[str]]:
     reach: dict[str, set[str]] = {}
     for start, direct in edges.items():
         seen: set[str] = set()
@@ -99,6 +186,13 @@ def reachable(packages: list[Group]) -> dict[str, set[str]]:
                 pending.extend(edges.get(node, ()))
         reach[start] = seen
     return reach
+
+
+def reachable(packages: list[Group]) -> dict[str, set[str]]:
+    edges: dict[str, set[str]] = {}
+    for group in packages:
+        edges.setdefault(group["path"], set()).update(group["depends_on"])
+    return _reachable_edges(edges)
 
 
 def expand_dependents(
