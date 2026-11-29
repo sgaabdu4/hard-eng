@@ -36,6 +36,8 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
     ])
     .unwrap();
     // ruleid: regex-built-in-function-rust
+    let bad_nested_comment_set = RegexSet::new([r"^admin$", /* r"^old$", /* legacy route */ */ r"^mod$"]).unwrap();
+    // ruleid: regex-built-in-function-rust
     let bad_qual_set = regex::RegexSet::new(&[r"a+", r"b+"]).unwrap();
     // ruleid: regex-built-in-function-rust
     let bad_bytes = regex::bytes::Regex::new(r"a+b").unwrap();
@@ -65,6 +67,7 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
             && bad.is_match(pattern)
             && bad_set.is_match(pattern)
             && bad_comment_set.is_match(pattern)
+            && bad_nested_comment_set.is_match(pattern)
             && bad_qual_set.is_match(pattern)
             && bad_bytes.is_match(pattern.as_bytes())
             && bad_bytes_builder.is_match(pattern.as_bytes())
@@ -130,10 +133,12 @@ pub fn sql_queries() -> usize {
     let fn_jsonb = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT '{}'::jsonb $$ LANGUAGE sql";
     let fn_cast_jsonb = "CREATE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT CAST('[]' AS jsonb) $$";
     // ruleid: json-column-rust
+    let domain_jsonb = "CREATE DOMAIN json_payload AS jsonb";
+    // ruleid: json-column-rust
     let fn_with_arrow = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT data->>'name' FROM users $$ LANGUAGE sql";
     let mime = "application/json";
     // Stores a jsonb blob.
-    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + cast_spaced_jsonb.len() + fn_jsonb.len() + fn_cast_jsonb.len() + fn_with_arrow.len() + mime.len()
+    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + cast_spaced_jsonb.len() + fn_jsonb.len() + fn_cast_jsonb.len() + domain_jsonb.len() + fn_with_arrow.len() + mime.len()
 }
 
 #[cfg(test)]

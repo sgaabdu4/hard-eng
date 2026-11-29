@@ -96,6 +96,8 @@ export function checkUrls(
     /* before */
     // ruleid: url-parse-in-loop-javascript-destructuring
     count += new URL(base).host.length; /* after */
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += "https://docs.example.com".length + (URL.parse(base)?.host.length ?? 0);
     const href = value.trim();
     const normalized = href.toLowerCase();
     count += URL.parse(normalized)?.host.length ?? 0;
