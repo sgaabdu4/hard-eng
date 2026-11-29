@@ -7869,6 +7869,9 @@
       9,
       31,
       35
+    ],
+    "set-built-in-loop-swift": [
+      25
     ]
   },
   "r25_sweep_ts.tsx": {
@@ -8279,6 +8282,9 @@
       9,
       31,
       35
+    ],
+    "set-built-in-loop-swift": [
+      25
     ]
   },
   "r26_sweep_ts.tsx": {

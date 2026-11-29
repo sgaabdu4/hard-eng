@@ -10245,3 +10245,304 @@ rules:
           - metavariable-regex:
               metavariable: $A
               regex: ^(const\s+)?Duration\s*(\.\s*zero|\(\s*\)|\(\s*(milliseconds|microseconds)\s*:\s*(\d|1[0-6])\s*\))$
+  - id: regex-built-in-function-rust
+    languages: [rust]
+    severity: ERROR
+    message: Compile this constant regex once with LazyLock or OnceLock and reuse it.
+    paths: *paths
+    patterns:
+      - pattern-inside: |
+          fn $F(...) {
+            ...
+          }
+      - pattern-not-inside: LazyLock::new(...)
+      - pattern-not-inside: $LOCK.get_or_init(...)
+      - pattern-not-inside: |
+          #[cfg(test)]
+          mod $M {
+            ...
+          }
+      - pattern-either:
+          - pattern: Regex::new("...")
+          - pattern: regex::Regex::new("...")
+          - pattern: RegexBuilder::new("...")
+          - pattern: regex::RegexBuilder::new("...")
+  - id: set-built-in-loop-python
+    languages: [python]
+    severity: ERROR
+    message: This builds a set from the same input on every loop pass. Build it once before the loop for O(1) lookups.
+    paths: *paths
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-inside: |
+                  for $I in $Y:
+                    ...
+              - pattern-either:
+                  - pattern: set($ARG)
+                  - pattern: frozenset($ARG)
+              - pattern-not: set(<... $I ...>)
+              - pattern-not: frozenset(<... $I ...>)
+              - pattern-not-inside: |
+                  for ($A, $B) in $Z:
+                    ...
+              - pattern-not-inside: |
+                  for ($A, $B, $C) in $Z:
+                    ...
+              - pattern-not-inside: |
+                  for ($A, $B, $C, $D) in $Z:
+                    ...
+              - metavariable-pattern:
+                  metavariable: $Y
+                  patterns:
+                    - pattern-not: <... set($ARG) ...>
+                    - pattern-not: <... frozenset($ARG) ...>
+          - patterns:
+              - pattern-inside: |
+                  for ($K1, $K2) in $Y:
+                    ...
+              - pattern-either:
+                  - pattern: set($ARG)
+                  - pattern: frozenset($ARG)
+              - pattern-not: set(<... $K1 ...>)
+              - pattern-not: frozenset(<... $K1 ...>)
+              - pattern-not: set(<... $K2 ...>)
+              - pattern-not: frozenset(<... $K2 ...>)
+              - metavariable-pattern:
+                  metavariable: $Y
+                  patterns:
+                    - pattern-not: <... set($ARG) ...>
+                    - pattern-not: <... frozenset($ARG) ...>
+          - patterns:
+              - pattern-inside: |
+                  for ($K1, $K2, $K3) in $Y:
+                    ...
+              - pattern-either:
+                  - pattern: set($ARG)
+                  - pattern: frozenset($ARG)
+              - pattern-not: set(<... $K1 ...>)
+              - pattern-not: frozenset(<... $K1 ...>)
+              - pattern-not: set(<... $K2 ...>)
+              - pattern-not: frozenset(<... $K2 ...>)
+              - pattern-not: set(<... $K3 ...>)
+              - pattern-not: frozenset(<... $K3 ...>)
+              - metavariable-pattern:
+                  metavariable: $Y
+                  patterns:
+                    - pattern-not: <... set($ARG) ...>
+                    - pattern-not: <... frozenset($ARG) ...>
+      - pattern-not: set($X.pop(...))
+      - pattern-not: set($X.read(...))
+      - pattern-not:
+          patterns:
+            - pattern-inside: |
+                for $LV in $LI:
+                  ...
+                  $LOC = $RHS
+                  ...
+            - pattern-either:
+                - pattern: set(<... $LOC ...>)
+                - pattern: frozenset(<... $LOC ...>)
+      - pattern-not:
+          patterns:
+            - pattern-inside: |
+                for $LV in $LI:
+                  ...
+                  if $COND:
+                    ...
+                    $LOC = $RHS
+                    ...
+            - pattern-either:
+                - pattern: set(<... $LOC ...>)
+                - pattern: frozenset(<... $LOC ...>)
+  - id: set-built-in-loop-javascript
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: This builds a Set or Map from the same input on every loop pass. Build it once before the loop for O(1) lookups.
+    paths: *paths
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-inside: for (const $I of $C) { ... }
+              - pattern-either:
+                  - pattern: new Set($ARG)
+                  - pattern: new Map($ARG)
+              - pattern-not: new Set(<... $I ...>)
+              - pattern-not: new Map(<... $I ...>)
+              - pattern-not-inside: for (const [...] of $LIST) { ... }
+              - pattern-not-inside: for (const {...} of $LIST) { ... }
+              - pattern-not-inside: ([...]) => $BODY
+              - pattern-not-inside: "({...}) => $BODY"
+              - metavariable-pattern:
+                  metavariable: $C
+                  patterns:
+                    - pattern-not: <... new Set($ARG) ...>
+                    - pattern-not: <... new Map($ARG) ...>
+          - patterns:
+              - pattern-inside: for (let $I of $C) { ... }
+              - pattern-either:
+                  - pattern: new Set($ARG)
+                  - pattern: new Map($ARG)
+              - pattern-not: new Set(<... $I ...>)
+              - pattern-not: new Map(<... $I ...>)
+              - pattern-not-inside: for (let [...] of $LIST) { ... }
+              - pattern-not-inside: for (let {...} of $LIST) { ... }
+              - pattern-not-inside: ([...]) => $BODY
+              - pattern-not-inside: "({...}) => $BODY"
+              - metavariable-pattern:
+                  metavariable: $C
+                  patterns:
+                    - pattern-not: <... new Set($ARG) ...>
+                    - pattern-not: <... new Map($ARG) ...>
+          - patterns:
+              - pattern-inside: for (let $I = $S; $T; $U) { ... }
+              - pattern-either:
+                  - pattern: new Set($ARG)
+                  - pattern: new Map($ARG)
+              - pattern-not: new Set(<... $I ...>)
+              - pattern-not: new Map(<... $I ...>)
+              - pattern-not-inside: for (const [...] of $LIST) { ... }
+              - pattern-not-inside: for (const {...} of $LIST) { ... }
+      - pattern-not:
+          patterns:
+            - pattern-inside: |
+                for (const $LV of $LC) {
+                  ...
+                  const $LOC = $RHS;
+                  ...
+                }
+            - pattern-either:
+                - pattern: new Set(<... $LOC ...>)
+                - pattern: new Map(<... $LOC ...>)
+  - id: set-built-in-loop-dart
+    languages: [dart]
+    severity: ERROR
+    message: This builds a Set from the same input on every loop pass. Build it once before the loop for O(1) lookups.
+    paths: *paths
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-inside: for (final $I in $C) { ... }
+              - pattern-either:
+                  - pattern: $ARG.toSet()
+                  - pattern: Set.from($ARG)
+                  - pattern: Set.of($ARG)
+                  - pattern: Set<$T>.from($ARG)
+                  - pattern: Set<$T>.of($ARG)
+              - pattern-not: $I.toSet()
+              - pattern-not: $I.$M.toSet()
+              - pattern-not: $I.$M(...).toSet()
+              - pattern-not: Set.from(<... $I ...>)
+              - pattern-not: Set.of(<... $I ...>)
+              - pattern-not: Set<$T>.from(<... $I ...>)
+              - pattern-not: Set<$T>.of(<... $I ...>)
+              - metavariable-pattern:
+                  metavariable: $C
+                  patterns:
+                    - pattern-not: <... $ARG.toSet() ...>
+                    - pattern-not: <... Set.from($ARG) ...>
+                    - pattern-not: <... Set.of($ARG) ...>
+                    - pattern-not: <... Set<$T>.from($ARG) ...>
+                    - pattern-not: <... Set<$T>.of($ARG) ...>
+          - patterns:
+              - pattern-inside: for (var $I in $C) { ... }
+              - pattern-either:
+                  - pattern: $ARG.toSet()
+                  - pattern: Set.from($ARG)
+                  - pattern: Set.of($ARG)
+                  - pattern: Set<$T>.from($ARG)
+                  - pattern: Set<$T>.of($ARG)
+              - pattern-not: $I.toSet()
+              - pattern-not: $I.$M.toSet()
+              - pattern-not: $I.$M(...).toSet()
+              - pattern-not: Set.from(<... $I ...>)
+              - pattern-not: Set.of(<... $I ...>)
+              - pattern-not: Set<$T>.from(<... $I ...>)
+              - pattern-not: Set<$T>.of(<... $I ...>)
+              - metavariable-pattern:
+                  metavariable: $C
+                  patterns:
+                    - pattern-not: <... $ARG.toSet() ...>
+                    - pattern-not: <... Set.from($ARG) ...>
+                    - pattern-not: <... Set.of($ARG) ...>
+                    - pattern-not: <... Set<$T>.from($ARG) ...>
+                    - pattern-not: <... Set<$T>.of($ARG) ...>
+      - pattern-not:
+          patterns:
+            - pattern-inside: |
+                for (final $LV in $LC) {
+                  ...
+                  final $LOC = $RHS;
+                  ...
+                }
+            - pattern-either:
+                - pattern: $LOC.toSet()
+                - pattern: Set.from(<... $LOC ...>)
+                - pattern: Set.of(<... $LOC ...>)
+                - pattern: Set<$T>.from(<... $LOC ...>)
+                - pattern: Set<$T>.of(<... $LOC ...>)
+  - id: set-built-in-loop-swift
+    languages: [swift]
+    severity: ERROR
+    message: This builds a Set from the same input on every loop pass. Build it once before the loop for O(1) lookups.
+    paths: *paths
+    patterns:
+      - pattern-inside: for $I in $C { ... }
+      - pattern: Set($ARG)
+      - pattern-not: Set(<... $I ...>)
+      - metavariable-pattern:
+          metavariable: $C
+          patterns:
+            - pattern-not: <... Set($ARG) ...>
+      - pattern-not:
+          patterns:
+            - pattern-inside: |
+                for $LV in $LC {
+                  ...
+                  let $LOC = $RHS
+                  ...
+                }
+            - pattern: Set(<... $LOC ...>)
+  - id: set-built-in-loop-rust
+    languages: [rust]
+    severity: ERROR
+    message: This builds a set from the same input on every loop pass. Build it once before the loop for O(1) lookups.
+    paths: *paths
+    patterns:
+      - pattern-inside: for $I in $C { ... }
+      - pattern-not-inside: |
+          #[cfg(test)]
+          mod $M {
+            ...
+          }
+      - pattern-either:
+          - pattern: HashSet::from($ARG)
+          - pattern: BTreeSet::from($ARG)
+          - pattern: $ARG.iter().collect::<HashSet<_>>()
+          - pattern: $ARG.iter().collect::<BTreeSet<_>>()
+      - pattern-not: HashSet::from(<... $I ...>)
+      - pattern-not: BTreeSet::from(<... $I ...>)
+      - pattern-not: $I.iter().collect::<HashSet<_>>()
+      - pattern-not: $I.$M.iter().collect::<HashSet<_>>()
+      - pattern-not: $I.iter().collect::<BTreeSet<_>>()
+      - pattern-not: $I.$M.iter().collect::<BTreeSet<_>>()
+      - metavariable-pattern:
+          metavariable: $C
+          patterns:
+            - pattern-not: <... HashSet::from($ARG) ...>
+            - pattern-not: <... BTreeSet::from($ARG) ...>
+            - pattern-not: <... $ARG.iter().collect::<HashSet<_>>() ...>
+            - pattern-not: <... $ARG.iter().collect::<BTreeSet<_>>() ...>
+      - pattern-not:
+          patterns:
+            - pattern-inside: |
+                for $LV in $LC {
+                  ...
+                  let $LOC = $RHS;
+                  ...
+                }
+            - pattern-either:
+                - pattern: HashSet::from(<... $LOC ...>)
+                - pattern: BTreeSet::from(<... $LOC ...>)
+                - pattern: $LOC.iter().collect::<HashSet<_>>()
+                - pattern: $LOC.iter().collect::<BTreeSet<_>>()

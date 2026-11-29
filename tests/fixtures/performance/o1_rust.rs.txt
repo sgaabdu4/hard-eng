@@ -1,0 +1,32 @@
+use std::collections::{BTreeSet, HashSet};
+use std::sync::LazyLock;
+use regex::Regex;
+
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
+
+pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &str) -> usize {
+    static LOCAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").unwrap());
+    // ruleid: regex-built-in-function-rust
+    let bad = Regex::new(r"a+b").unwrap();
+    let dynamic = Regex::new(pattern).unwrap();
+    let fast: HashSet<&str> = allowed.iter().copied().collect();
+    let mut count = usize::from(WORD.is_match(pattern) && LOCAL.is_match(pattern) && bad.is_match(pattern) && dynamic.is_match(pattern));
+    for item in items {
+        if fast.contains(item) {
+            count += 1;
+        }
+        // ruleid: set-built-in-loop-rust
+        if HashSet::from(allowed).contains(item) {
+            count += 1;
+        }
+        // ruleid: set-built-in-loop-rust
+        if allowed.iter().collect::<BTreeSet<_>>().contains(&item) {
+            count += 1;
+        }
+    }
+    for group in groups {
+        let per_group: HashSet<_> = group.iter().collect();
+        count += per_group.len();
+    }
+    count
+}
