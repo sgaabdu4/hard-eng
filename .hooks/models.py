@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict
 
+from project_files import git_stdout as _git_stdout
+
 MODELS_FILE = ".agents/models.json"
 SHIPPED_MODELS = Path(__file__).resolve().parents[1] / MODELS_FILE
 HOSTS = ("claude", "codex", "agy")
@@ -66,17 +68,6 @@ def _read_object(path: Path, label: str) -> dict[str, object]:
     except OSError as error:
         raise ValueError(f"{label}: unreadable JSON ({error})") from error
     return _parse_object(text, label)
-
-
-def _git_stdout(root: Path, *args: str) -> str | None:
-    result = subprocess.run(
-        ["git", *args],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result.stdout if result.returncode == 0 else None
 
 
 def _git_blob_if_present(root: Path, ref: str, path: str) -> str | None:

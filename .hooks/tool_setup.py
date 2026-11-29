@@ -20,6 +20,7 @@ from typing import IO
 
 from fallow_report import native_scanner_command
 from gate_config import Gate, GateConfig, Group, has_workflows, require_roles
+from project_files import replace_file
 from project_setup import (
     is_deployment_file,
     package_script_invocation,
@@ -845,19 +846,6 @@ def bun_node(storage: Path, environment: dict[str, str]) -> None:
         target["PATH"] = os.pathsep.join(
             [str(directory), target.get("PATH", os.defpath)]
         )
-
-
-def replace_file(path: Path, text: str, mode: int = 0o644) -> None:
-    """A concurrent reader sees the old or the new file, never a partial one."""
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "w") as file:
-            file.write(text)
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
 
 
 def export_tool_paths(output: str, data_directory: Path) -> None:

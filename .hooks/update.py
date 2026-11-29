@@ -17,6 +17,7 @@ from gate_config import SOURCE_FILE, load_groups, repository_files
 from local_edits import refusal_reason
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
+from project_files import replace_file as atomic_replace_file
 from release_history import StaleRelease, ordered
 from submodules import update_submodules
 from update_runner import (
@@ -598,19 +599,8 @@ def write_changes(root: Path, changes: dict[str, str | None]) -> None:
 
 
 def replace_file(target: Path, content: bytes) -> None:
-    """Swap in the whole file, so a write is never partial."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.is_symlink():
-        target.write_bytes(content)
-        return
-    pending = target.with_name(target.name + ".hard-eng-pending")
-    try:
-        pending.write_bytes(content)
-        if target.exists():
-            shutil.copymode(target, pending)
-        pending.replace(target)
-    finally:
-        pending.unlink(missing_ok=True)
+    """Swap in the whole file atomically via mkstemp while preserving symlinks."""
+    atomic_replace_file(target, content, follow_symlink=True)
 
 
 def write_links(root: Path, links: dict[str, str | None]) -> None:

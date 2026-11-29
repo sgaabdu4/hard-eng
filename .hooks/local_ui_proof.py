@@ -3,13 +3,13 @@
 import json
 import os
 import re
-import subprocess
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 from gate_config import ALL_ZERO_OBJECT_ID
 from plans import _is_test as is_test_path
+from project_files import git_stdout as _git_stdout
 
 PLAN_ROUTE_TOKEN = re.compile(
     r"(?:^|[\s`(])(/(?:[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/?))(?=$|[\s`),.;:?#])"
@@ -74,13 +74,6 @@ def evidence_root(root: Path) -> Path:
         if candidate.is_dir():
             return candidate
     return root
-
-
-def _git_stdout(root: Path, *args: str) -> str | None:
-    done = subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, text=True, check=False
-    )
-    return done.stdout if done.returncode == 0 else None
 
 
 def _parse_patches(raw: str) -> dict[str, str | None]:

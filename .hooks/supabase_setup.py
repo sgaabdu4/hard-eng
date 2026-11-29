@@ -9,10 +9,10 @@ import sys
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
-from urllib.parse import ParseResult, parse_qsl, unquote, urljoin, urlparse
+from urllib.parse import ParseResult, parse_qsl, urlparse
 
 from gate_config import JsonObject, nonproduction_source
-from project_files import read_project_file
+from project_files import read_project_file, resolve_file_url
 from source_scan import SLASH, blank_spans, scanned_spans, unescape_js_string
 from supabase_rls import (
     RLS_AUTH_HEADER,
@@ -119,14 +119,6 @@ def _alias_targets(mapping: object) -> dict[str, str]:
     }
 
 
-def _resolve_local_url(base: Path, spec: str) -> Path | None:
-    base_uri = base.resolve().as_uri().rstrip("/") + "/"
-    parsed = urlparse(urljoin(base_uri, spec))
-    if parsed.scheme != "file":
-        return None
-    return Path(unquote(parsed.path)).resolve()
-
-
 def _collect_alias_scopes(
     imports_root: Path,
     scopes_base: Path,
@@ -144,7 +136,7 @@ def _collect_alias_scopes(
             continue
         if not (scoped := _alias_targets(mapping)):
             continue
-        target = _resolve_local_url(scopes_base, prefix)
+        target = resolve_file_url(scopes_base, prefix)
         if target is not None and target.is_relative_to(root_resolved):
             out.append((target, True, prefix.endswith("/"), scoped))
 
@@ -179,7 +171,7 @@ def supabase_deno_alias_scopes(
         )
         if (
             isinstance(imp_map, str)
-            and (map_path := _resolve_local_url(path.parent, imp_map))
+            and (map_path := resolve_file_url(path.parent, imp_map))
             and map_path.is_relative_to(root_resolved)
             and map_path.is_file()
         ):
