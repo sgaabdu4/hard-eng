@@ -1,16 +1,23 @@
 """Tests for O(1) shared tool storage, daily uvx cutoff, Dart cache isolation and tidy cache pruning."""
 
 import fcntl
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import gitleaks_scan
+import hot_paths
+import mutation
+import poetry_freshness
+import project_setup
 import pytest
+import resolved_settings
 import ship_actions
 import stale_updates
 import tidy_guards
@@ -62,13 +69,17 @@ def test_release_cutoff_floors_to_the_utc_day() -> None:
     assert tool_setup.release_cutoff(evening) == "2026-11-08T00:00:00Z"
 
 
-def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
-    expected = str(tmp_path / "runner/hard-eng-tools/uv-cache")
+    return str(tmp_path / "runner/hard-eng-tools/uv-cache")
+
+
+def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = _configure_scanner_cache(tmp_path, monkeypatch)
     assert tool_setup.scanner_uv_env({})["UV_CACHE_DIR"] == expected
 
     seen: list[str | None] = []
@@ -261,3 +272,168 @@ def test_tidy_trims_idle_flutter_and_next_caches_with_guards(primary: Path) -> N
     assert not next_cache.exists()
     assert next_types.exists()
     assert fresh_next.exists()
+
+
+def test_all_managed_uvx_callers_use_the_scanner_uv_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = _configure_scanner_cache(tmp_path, monkeypatch)
+    seen: list[tuple[str, str | None]] = []
+
+    def fake_run(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
+        stdout = (
+            '{"results": [], "errors": []}' if "semgrep" in " ".join(command) else ""
+        )
+        return subprocess.CompletedProcess(command, 0, stdout, "")
+
+    def fake_output(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> str:
+        seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
+        return "/venv/bin/python\n"
+
+    def fake_group(
+        command: list[str], *, env: dict[str, str] | None = None, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        seen.append((command[0], None if env is None else env.get("UV_CACHE_DIR")))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def fake_dependency(*_args: object) -> tuple[str, list[str], str]:
+        return ("poetry", [], "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "check_output", fake_output)
+    monkeypatch.setattr(mutation, "run_in_group", fake_group)
+    monkeypatch.setattr(project_setup, "dependency_command", fake_dependency)
+    resolved_settings.printed(["uvx", "ruff@1.0.0"], [], tmp_path, 30)
+    resolved_settings.shown(["uvx", "ruff@1.0.0"], [], tmp_path, 30)
+    project_setup.python_interpreter(tmp_path, 30)
+    hot_paths.findings(tmp_path, ["app.py"], 30)
+    poetry_freshness.solver_versions(tmp_path, ["add", "--dry-run", "pkg"])
+    mutation.run(
+        ["uvx", "poetry@1.0.0", "run", "mutmut"], tmp_path, None, tmp_path / "log"
+    )
+    assert seen == [("uvx", expected)] * 6
+
+
+def test_use_installed_tools_holds_launcher_and_install_locks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = tmp_path / "shared"
+    launchers = storage / "mise-launcher"
+    stale = launchers / "2026.11.15"
+    current = launchers / "2026.11.14"
+    for directory in (stale, current):
+        binary = directory / tool_setup.MISE_BINARY
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\nexit 0\n")
+        binary.chmod(0o755)
+    data = storage / "mise/data"
+    tool_bin = data / "installs/npm-biomejs-biome/2.0.1/bin"
+    tool_bin.mkdir(parents=True)
+    (data / "installs/npm-biomejs-biome/latest").symlink_to("2.0.1")
+    biome = tool_bin / "biome"
+    biome.write_text("#!/bin/sh\necho 2.0.1\n")
+    biome.chmod(0o755)
+
+    real_newest = tool_setup.newest_launcher
+    picks = 0
+
+    def racing_newest(folder: Path) -> Path | None:
+        nonlocal picks
+        picked = real_newest(folder)
+        picks += 1
+        if picks == 1 and picked == stale:
+            shutil.rmtree(stale)
+        return picked
+
+    locks_held: list[bool] = []
+
+    def fake_run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        for lock_path in (launchers / "2026.11.14.lock", storage / "install.lock"):
+            with lock_path.open("a") as probe:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    locks_held.append(True)
+                else:
+                    locks_held.append(False)
+                    fcntl.flock(probe, fcntl.LOCK_UN)
+        latest_bin = str(data / "installs/npm-biomejs-biome/latest/bin")
+        return subprocess.CompletedProcess(
+            command, 0, json.dumps({"PATH": latest_bin}), ""
+        )
+
+    monkeypatch.setattr(tool_setup, "newest_launcher", racing_newest)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    ok = tool_setup.use_installed_tools(
+        ["npm:@biomejs/biome@latest"],
+        storage,
+        {"MISE_DATA_DIR": str(data)},
+        30,
+    )
+    assert ok
+    assert picks == 2
+    assert locks_held == [True, True]
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(tool_bin.resolve())
+
+
+def test_broken_tool_reinstall_uninstalls_only_the_broken_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = tmp_path / "shared"
+    data = storage / "mise/data"
+    installs = data / "installs/npm-biomejs-biome"
+    working = installs / "2.0.0/bin"
+    working.mkdir(parents=True)
+    (working / "biome").write_text("#!/bin/sh\necho 2.0.0\n")
+    (working / "biome").chmod(0o755)
+
+    mise = tmp_path / "bin/mise"
+    mise.parent.mkdir(parents=True)
+    mise.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, shutil, sys\n"
+        "from pathlib import Path\n"
+        f"state = Path({str(tmp_path)!r})\n"
+        "args = sys.argv[2:]\n"
+        "with (state / 'commands').open('a') as log:\n"
+        "    log.write(' '.join(args) + '\\n')\n"
+        "tool = Path(os.environ['MISE_DATA_DIR'], 'installs/npm-biomejs-biome')\n"
+        "age = os.environ['MISE_MINIMUM_RELEASE_AGE']\n"
+        "version = '2.0.1' if age == '2d' else '2.0.2'\n"
+        "if args[0] == 'uninstall':\n"
+        "    for spec in args[1:]:\n"
+        "        shutil.rmtree(tool / spec.rsplit('@', 1)[1])\n"
+        "elif args[0] == 'install':\n"
+        "    bin_dir = tool / version / 'bin'\n"
+        "    bin_dir.mkdir(parents=True, exist_ok=True)\n"
+        "    script = '#!/bin/sh\\nexit 1\\n' if version == '2.0.1' else '#!/bin/sh\\necho 2.0.2\\n'\n"
+        "    (bin_dir / 'biome').write_text(script)\n"
+        "    (bin_dir / 'biome').chmod(0o755)\n"
+        "    (tool / 'latest').unlink(missing_ok=True)\n"
+        "    (tool / 'latest').symlink_to(version)\n"
+        "elif args[0] == 'env':\n"
+        "    print(json.dumps({'PATH': str(tool / 'latest/bin')}))\n"
+    )
+    mise.chmod(0o755)
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    tool_setup._install_and_export(
+        ["npm:@biomejs/biome@latest"],
+        storage,
+        {"PATH": os.environ["PATH"], "MISE_DATA_DIR": str(data)},
+        mise,
+        30,
+    )
+    commands = (tmp_path / "commands").read_text().splitlines()
+    assert "uninstall npm:@biomejs/biome@2.0.1" in commands
+    assert not any("--all" in line for line in commands)
+    assert (working / "biome").is_file()
+    assert not (installs / "2.0.1").exists()
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(
+        (installs / "2.0.2/bin").resolve()
+    )
