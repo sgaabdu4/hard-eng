@@ -290,6 +290,8 @@ def _ci_api_candidates() -> tuple[str, list[dict[str, str]]] | None:
 def _ci_api_request(
     url: str, headers: dict[str, str], description: str
 ) -> tuple[str, str]:
+    import http.client
+
     import https_open
     from shipping import ShippingError
 
@@ -299,7 +301,7 @@ def _ci_api_request(
             body = resp.read().decode("utf-8")
             next_page = (resp.headers.get("X-Next-Page") or "").strip()
             return body, next_page
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise ShippingError(
             f"{description} failed via GitLab CI API: {error}"
         ) from error

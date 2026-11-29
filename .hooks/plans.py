@@ -445,26 +445,19 @@ def no_blockers(text: str) -> bool:
 def draft_handoff(sections: dict[str, str]) -> tuple[str | None, str | None, list[str]]:
     """Validate the declared Draft pause without treating it as authorization."""
     decisions = sections["Decisions + authorization"]
+    found: dict[str, str] = {}
     errors: list[str] = []
-    handoff: str | None = None
-    blockers: str | None = None
-    try:
-        handoff = field(decisions, "Handoff")
-    except ValueError as error:
-        errors.append(str(error))
-    try:
-        blockers = field(decisions, "Blockers")
-    except ValueError as error:
-        errors.append(str(error))
-    if handoff is None or blockers is None:
-        return handoff, blockers, errors
-    question = not no_blockers(blockers) and PLACEHOLDERS.search(blockers) is None
-    if handoff not in HANDOFFS:
+    for name in ("Handoff", "Blockers"):
+        _collect(errors, lambda n=name: found.__setitem__(n, field(decisions, n)))
+    handoff, blockers = found.get("Handoff"), found.get("Blockers")
+    if handoff is not None and handoff not in HANDOFFS:
         errors.append("Handoff must be Clarification or Approval")
-    elif handoff == "Clarification" and not question:
-        errors.append("Clarification needs concrete Blockers")
-    elif handoff == "Approval" and not no_blockers(blockers) and not question:
-        errors.append("Approval Blockers must be None or a concrete decision")
+    elif handoff is not None and blockers is not None:
+        question = not no_blockers(blockers) and PLACEHOLDERS.search(blockers) is None
+        if handoff == "Clarification" and not question:
+            errors.append("Clarification needs concrete Blockers")
+        elif handoff == "Approval" and not no_blockers(blockers) and not question:
+            errors.append("Approval Blockers must be None or a concrete decision")
     return handoff, blockers, errors
 
 

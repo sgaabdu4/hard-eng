@@ -329,3 +329,16 @@ def test_validate_plan_checks_present_sections_when_another_section_is_misnamed(
     assert "## Risks + recovery" in draft_msg
     assert "'Handoff:'" in draft_msg
     assert "'Blockers:'" in draft_msg
+
+    bad_handoff = (
+        completed_plan.replace("Status: Complete", "Status: Draft", 1)
+        .replace("Handoff: Approval", "Handoff: Review")
+        .replace("Blockers: None", "Owner: team")
+    )
+    bad_handoff_path = tmp_path / "DRAFT_HANDOFF.md"
+    bad_handoff_path.write_text(bad_handoff)
+    with pytest.raises(ValueError) as handoff_refusal:
+        plans.validate_plan(bad_handoff_path)
+    handoff_msg = str(handoff_refusal.value)
+    assert "Handoff must be Clarification or Approval" in handoff_msg
+    assert "'Blockers:'" in handoff_msg
