@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
 
-from dart_pubspec import DartIndex
+from dart_pubspec import DartIndex, safe_temp_base
 from dart_pubspec import load_dart_index as _dart_packages
 from dart_pubspec import resolve_dart_package as _resolve_dart_package
 from generated_marks import generated_sources
@@ -247,7 +247,11 @@ def _source_files_from(root: Path, tracked: list[str], in_git: bool) -> list[str
     ]
     if not candidates:
         return []
-    generated = generated_sources(root, candidates) if in_git else set()
+    generated = (
+        generated_sources(root, candidates, temp_dir=safe_temp_base(root))
+        if in_git
+        else set()
+    )
     return [name for name in candidates if name not in generated]
 
 

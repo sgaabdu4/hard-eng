@@ -460,11 +460,13 @@ def copy_findings(root: Path) -> list[str]:
     return found
 
 
-def marked_by_git(root: Path, names: list[str], keys: set[str]) -> set[str]:
+def marked_by_git(
+    root: Path, names: list[str], keys: set[str], temp_dir: str | None = None
+) -> set[str]:
     import tempfile
 
     # A live stdin pipe deadlocked against git's per-path output on macOS (issue 375).
-    with tempfile.TemporaryFile() as paths:
+    with tempfile.TemporaryFile(dir=temp_dir) as paths:
         paths.write(("\0".join(names) + "\0").encode())
         paths.seek(0)
         listed = subprocess.run(
@@ -495,7 +497,10 @@ def marked_by_git(root: Path, names: list[str], keys: set[str]) -> set[str]:
 
 
 def generated_sources(
-    root: Path, names: list[str], generated_only: bool = False
+    root: Path,
+    names: list[str],
+    generated_only: bool = False,
+    temp_dir: str | None = None,
 ) -> set[str]:
     if not names:
         return set()
@@ -503,7 +508,7 @@ def generated_sources(
     if listed.issuperset(names) and not generated_only:
         return generated.intersection(names)
     keys = {"linguist-generated"} if generated_only else GENERATED_KEYS
-    marked = marked_by_git(root, names, keys)
+    marked = marked_by_git(root, names, keys, temp_dir=temp_dir)
     if keys == GENERATED_KEYS and root.resolve() == repository_top(root):
         ASKED[root.resolve()] = (set(names), set(marked))
     return {name for name in marked if hidden_by_exact_marks(root, name, keys)}
