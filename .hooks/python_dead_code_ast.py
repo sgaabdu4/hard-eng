@@ -75,11 +75,7 @@ def _undo_record[T](
 ) -> None:
     if key in log:
         return
-    if key in table:
-        prev = table[key]
-        log[key] = set(prev) if prev is not None else None
-    else:
-        log[key] = _MISSING
+    log[key] = table.get(key, _MISSING)
 
 
 def _undo_restore[T](
@@ -93,6 +89,29 @@ def _undo_restore[T](
             table[key] = prev
 
 
+def _extend_table[T](
+    table: dict[str, set[T] | None],
+    undo_log: dict[str, set[T] | None | _MissingType] | None,
+    key: str,
+    added: set[T],
+    getter: Callable[[str], set[T] | None],
+) -> None:
+    if not added:
+        return
+    if key in table and (cur := table[key]) is not None:
+        if undo_log is None or (key in undo_log and cur is not undo_log[key]):
+            cur.update(added)
+            return
+        if key not in undo_log:
+            undo_log[key] = cur
+        table[key] = cur | added
+        return
+    if undo_log is not None and key not in undo_log:
+        undo_log[key] = table.get(key, _MISSING)
+    pre = getter(key)
+    table[key] = (pre | added) if pre else set(added)
+
+
 def _snapshot_keys[T](
     keys: Iterable[str], getter: Callable[[str], set[T] | None]
 ) -> dict[str, set[T] | None]:
@@ -104,7 +123,7 @@ def _snapshot_keys[T](
 def _merge_channel[T](
     deltas: list[dict[str, set[T] | None]],
     total_paths: int,
-    getter: Callable[[str], set[T] | None],
+    extender: Callable[[str, set[T]], None],
     setter: Callable[[str, set[T] | None], None],
 ) -> None:
     unioned: dict[str, set[T]] = {}
@@ -116,9 +135,10 @@ def _merge_channel[T](
             if val:
                 bucket.update(val)
     for key, merged in unioned.items():
-        if touched[key] < total_paths and (pre := getter(key)):
-            merged.update(pre)
-        setter(key, merged if merged else None)
+        if touched[key] < total_paths:
+            extender(key, merged)
+        else:
+            setter(key, merged if merged else None)
 
 
 @dataclass
@@ -160,6 +180,24 @@ class _ScopeEnv:
             self.syms.pop(key, None)
         else:
             self.syms[key] = set(val) if val is not None else None
+
+    def extend_mod(self, key: str, added: set[str]) -> None:
+        _extend_table(
+            self.mods,
+            self.undo[-1].mods if self.undo else None,
+            key,
+            added,
+            self.get_mod,
+        )
+
+    def extend_sym(self, key: str, added: set[tuple[str, str]]) -> None:
+        _extend_table(
+            self.syms,
+            self.undo[-1].syms if self.undo else None,
+            key,
+            added,
+            self.get_sym,
+        )
 
     def add_mod(self, key: str, values: tuple[str, ...]) -> None:
         bucket = self.mods.get(key)
@@ -330,9 +368,9 @@ def _run_branches(
             sym_deltas.append(p_syms)
     total_paths = len(runners) + (1 if include_fallthrough else 0)
     if mod_deltas:
-        _merge_channel(mod_deltas, total_paths, live_env.get_mod, live_env.set_mod)
+        _merge_channel(mod_deltas, total_paths, live_env.extend_mod, live_env.set_mod)
     if sym_deltas:
-        _merge_channel(sym_deltas, total_paths, live_env.get_sym, live_env.set_sym)
+        _merge_channel(sym_deltas, total_paths, live_env.extend_sym, live_env.set_sym)
 
 
 def _walk_scope_body(
@@ -412,9 +450,9 @@ def _walk_try(
             sym_deltas.append(h_syms)
     total_paths = 2 if node.handlers else 1
     if mod_deltas:
-        _merge_channel(mod_deltas, total_paths, live_env.get_mod, live_env.set_mod)
+        _merge_channel(mod_deltas, total_paths, live_env.extend_mod, live_env.set_mod)
     if sym_deltas:
-        _merge_channel(sym_deltas, total_paths, live_env.get_sym, live_env.set_sym)
+        _merge_channel(sym_deltas, total_paths, live_env.extend_sym, live_env.set_sym)
     _walk_stmts(node.finalbody, fctx, live_env, closure_env)
 
 
@@ -429,9 +467,9 @@ def _walk_try_handlers(
     base_frame = _UndoFrame({}, {})
     live_env.undo.append(base_frame)
     if try_post_mods:
-        _merge_channel([try_post_mods], 2, live_env.get_mod, live_env.set_mod)
+        _merge_channel([try_post_mods], 2, live_env.extend_mod, live_env.set_mod)
     if try_post_syms:
-        _merge_channel([try_post_syms], 2, live_env.get_sym, live_env.set_sym)
+        _merge_channel([try_post_syms], 2, live_env.extend_sym, live_env.set_sym)
     for handler in handlers:
         if handler.type is not None:
             _walk_node(handler.type, fctx, live_env, closure_env)

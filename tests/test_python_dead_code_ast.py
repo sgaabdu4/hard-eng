@@ -747,3 +747,69 @@ def test_branch_delta_tracking_scales_linearly_on_800_if_branches(
     assert t_large < max(t_small * 3.5, 0.15), (
         f"non-linear branch scaling: 400={t_small:.3f}s vs 800={t_large:.3f}s"
     )
+
+
+def test_repeated_if_rebind_of_same_alias_scales_linearly_to_3200_branches(
+    tmp_path: Path,
+) -> None:
+    def _cpu_for_rebinds(count: int) -> float:
+        texts: dict[str, str] = {"src/pkg/__init__.py": ""}
+        clauses = [
+            f"    if flags[{idx}]:\n        import pkg.s_{idx:04d} as selected"
+            for idx in range(count)
+        ]
+        for idx in range(count):
+            texts[f"src/pkg/s_{idx:04d}.py"] = f"def _go() -> int:\n    return {idx}\n"
+        texts["src/pkg/selector.py"] = (
+            "def choose(flags: list[bool]) -> int:\n"
+            + "\n".join(clauses)
+            + "\n    return selected._go()\n"
+        )
+        texts["tests/test_selector.py"] = (
+            "import pkg.s_0000 as s_0000\n\ndef test_s0() -> None:\n    assert s_0000._go() == 0\n"
+        )
+        start = time.process_time()
+        assert pdc.dead_code_hits(tmp_path, texts) == []
+        return time.process_time() - start
+
+    t_800 = _cpu_for_rebinds(800)
+    t_1600 = _cpu_for_rebinds(1600)
+    t_3200 = _cpu_for_rebinds(3200)
+    assert t_3200 < 1.5, f"3200-rebind scan took {t_3200:.3f}s CPU"
+    assert t_1600 < max(t_800 * 3.0, 0.10), (
+        f"non-linear rebind scaling: 800={t_800:.3f}s vs 1600={t_1600:.3f}s"
+    )
+    assert t_3200 < max(t_1600 * 3.0, 0.20), (
+        f"non-linear rebind scaling: 1600={t_1600:.3f}s vs 3200={t_3200:.3f}s"
+    )
+
+    nested_root = _repo(
+        tmp_path / "cow_isolation",
+        {
+            "src/pkg/__init__.py": "",
+            "src/pkg/base_be.py": "def _run() -> int:\n    return 1\n",
+            "src/pkg/inner_be.py": (
+                "def _run() -> int:\n    return 2\n\n"
+                "def _only_else() -> int:\n    return 3\n"
+            ),
+            "src/pkg/flow.py": (
+                "def run(outer: bool, inner: bool) -> int:\n"
+                "    import pkg.base_be as be\n\n"
+                "    if outer:\n"
+                "        if inner:\n"
+                "            import pkg.inner_be as be\n"
+                "        return be._run()\n"
+                "    else:\n"
+                "        return be._only_else()\n"
+            ),
+            "tests/test_flow.py": (
+                "from pkg.base_be import _run as base_run\n"
+                "from pkg.inner_be import _only_else, _run as inner_run\n\n"
+                "def test_all() -> None:\n"
+                "    assert base_run() + inner_run() + _only_else() == 6\n"
+            ),
+        },
+    )
+    assert _dead_code_lines(nested_root) == [
+        "src/pkg/inner_be.py:4 defines private _only_else used only in tests; delete it or move it to tests",
+    ]

@@ -500,23 +500,41 @@ def test_bloat_audit_runs_offline_on_python_repo_without_yaml_or_uv(
 
 
 def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     dart_root = _repo(
         tmp_path / "dart_lazy_yaml",
         {
             "apps/app/pubspec.yaml": (
-                "name: lazy_app\n"
+                "name: on\n"
+                "description: >\n"
+                "  A toggle package whose\n"
+                "  name: fake_pkg\n"
                 "dependencies:\n"
+                "  remote_git:\n"
+                "    git:\n"
+                "      url: https://example.com/repo.git\n"
+                "      path: ../../packages/ui_kit\n"
                 "  ui_kit: { path: ../../vendor/ui_kit }\n"
-                "  overridden: { path: ../../vendor/overridden }\n"
+                "  overridden:\n"
+                "    path: ../../vendor/overridden\n"
                 "dependency_overrides:\n"
                 "  overridden: 2.0.0\n"
             ),
+            "apps/app/lib/toggle.dart": "bool isOn() => true;\n",
+            "apps/app/lib/unused_toggle.dart": "bool isOff() => false;\n",
             "apps/app/lib/main.dart": (
+                "import 'package:on/toggle.dart';\n"
                 "import 'package:ui_kit/card.dart';\n"
                 "import 'package:overridden/badge.dart';\n"
-                "void main() { card(); badge(); }\n"
+                "void main() { isOn(); card(); badge(); }\n"
+            ),
+            "apps/app/test/toggle_test.dart": (
+                "import 'package:on/toggle.dart';\n"
+                "import 'package:on/unused_toggle.dart';\n"
+                "void main() { isOn(); isOff(); }\n"
             ),
             "packages/ui_kit/pubspec.yaml": "name: ui_kit\n",
             "packages/ui_kit/lib/card.dart": "int card() => 1;\n",
@@ -539,6 +557,16 @@ def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
         tmp_path / "py_no_bootstrap",
         {"src/app.py": "VALUE = 1\n"},
     )
+
+    def _assert_dart_resolution(report: bloat_audit.AuditReport) -> None:
+        test_only = [item["path"] for item in report["test_only_modules"]]
+        assert "apps/app/lib/toggle.dart" not in test_only
+        assert "apps/app/lib/unused_toggle.dart" in test_only
+        assert "packages/ui_kit/lib/card.dart" in test_only
+        assert "vendor/ui_kit/lib/card.dart" not in test_only
+        assert "vendor/overridden/lib/badge.dart" in test_only
+
+    _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
 
     real_import = builtins.__import__
     bootstrapped = False
@@ -563,15 +591,17 @@ def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
     monkeypatch.setattr(builtins, "__import__", guarded_import)
     monkeypatch.setattr(tool_setup, "ensure_python_runtime", fake_bootstrap)
 
-    bloat_audit.audit_repository(py_root)
+    _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
     assert calls == 0
 
-    report = bloat_audit.audit_repository(dart_root)
+    assert bloat_audit.bloat_audit_command(py_root, as_json=True) == 0
+    capsys.readouterr()
+    assert calls == 0
+
+    assert bloat_audit.bloat_audit_command(dart_root, as_json=True) == 0
     assert calls == 1
-    test_only = [item["path"] for item in report["test_only_modules"]]
-    assert "packages/ui_kit/lib/card.dart" in test_only
-    assert "vendor/ui_kit/lib/card.dart" not in test_only
-    assert "vendor/overridden/lib/badge.dart" in test_only
+    cli_report: bloat_audit.AuditReport = json.loads(capsys.readouterr().out)
+    _assert_dart_resolution(cli_report)
 
     def no_spec(_name: str) -> None:
         return None
@@ -588,7 +618,7 @@ def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
     monkeypatch.setattr(importlib.util, "find_spec", no_spec)
     monkeypatch.setenv("PATH", str(no_uv_bin))
     with pytest.raises(FileNotFoundError, match="uv is not on PATH"):
-        bloat_audit.audit_repository(dart_root)
+        bloat_audit.bloat_audit_command(dart_root, as_json=True)
 
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
