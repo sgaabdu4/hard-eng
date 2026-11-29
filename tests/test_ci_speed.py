@@ -644,6 +644,7 @@ def test_semgrep_does_not_exclude_child_with_narrower_max_target_bytes(
     for sub in (
         "apps/eq_small",
         "apps/space_small",
+        "apps/dataflow_small",
         "apps/bad_limit",
         "apps/unlimited",
         "apps/baseline",
@@ -667,6 +668,10 @@ def test_semgrep_does_not_exclude_child_with_narrower_max_target_bytes(
             "path": "apps/space_small",
             "checks": [gate_with("--max-target-bytes", "10000")],
         },
+        {
+            "path": "apps/dataflow_small",
+            "checks": [gate_with("--dataflow-traces", "--max-target-bytes=10000")],
+        },
         {"path": "apps/bad_limit", "checks": [gate_with("--max-target-bytes=abc")]},
         {"path": "apps/unlimited", "checks": [gate_with("--max-target-bytes=0")]},
         {
@@ -681,7 +686,7 @@ def test_semgrep_does_not_exclude_child_with_narrower_max_target_bytes(
     )
     assert "--exclude=/apps/unlimited/" in cmd
     assert "--exclude=/apps/default_child/" in cmd
-    for kept in ("eq_small", "space_small", "bad_limit", "baseline"):
+    for kept in ("eq_small", "space_small", "dataflow_small", "bad_limit", "baseline"):
         assert f"--exclude=/apps/{kept}/" not in cmd
     unlimited_parent_gate = gate_with("--max-target-bytes=0")
     unlimited_parent: Group = {"path": ".", "checks": [unlimited_parent_gate]}
