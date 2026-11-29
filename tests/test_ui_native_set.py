@@ -546,3 +546,307 @@ def test_backing_record_is_web_resolves_legacy_carried_from_chains(
         assert native_ui.backing_record_is_web(
             repo, target, visible, {digest}, lambda _: True
         )
+
+
+APPKIT_TOOLBAR = (
+    "import AppKit\nfinal class ToolbarView: NSStackView {\n  func update() {}\n}\n"
+)
+APPKIT_MENU_CONTROLLER = (
+    "import AppKit\n"
+    "final class MenuController: NSObject {\n"
+    "  func buildMenu() -> NSMenu {\n"
+    "    let menu = NSMenu()\n"
+    '    menu.addItem(NSMenuItem(title: "Open", action: nil, keyEquivalent: "o"))\n'
+    "    return menu\n"
+    "  }\n"
+    "}\n"
+)
+SWIFT_HELPER = "import Foundation\nstruct ToolbarState { let count: Int }\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("Sources/App/ToolbarView.swift", APPKIT_TOOLBAR),
+        ("Sources/App/MenuController.swift", APPKIT_MENU_CONTROLLER),
+    ],
+    ids=["appkit-stack-view", "appkit-menu-controller"],
+)
+def test_swift_appkit_pr_passes_ship_ready_with_native_look_and_no_browser_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, source: str
+) -> None:
+    fixture, fake = ship_setup(
+        tmp_path,
+        monkeypatch,
+        files=[file_change(name, "+  let updated = true")],
+        committed={name: source},
+    )
+    native_ready(fixture, fake, monkeypatch)
+    ready(fixture.root, fixture)
+
+
+def test_native_pr_with_empty_visible_set_and_after_images_passes_ship_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for folder in ("basic-appkit", "swift-pkg", "mono-dart-only"):
+        (tmp_path / folder).mkdir()
+    basic_fixture, basic_fake = ship_setup(
+        tmp_path / "basic-appkit",
+        monkeypatch,
+        ux=NO_UX,
+        files=[file_change("Sources/App/ToolbarState.swift", "+let step = 2")],
+        committed={
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Sources/App/ToolbarState.swift": SWIFT_HELPER,
+        },
+    )
+    native_ready(basic_fixture, basic_fake, monkeypatch)
+    ready(basic_fixture.root, basic_fixture)
+
+    pkg_fixture, pkg_fake = ship_setup(
+        tmp_path / "swift-pkg",
+        monkeypatch,
+        ux=NO_UX,
+        files=[file_change("Sources/App/ToolbarState.swift", "+let step = 2")],
+        committed={"Sources/App/ToolbarState.swift": SWIFT_HELPER},
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(pkg_fixture, pkg_fake, monkeypatch)
+    ready(pkg_fixture.root, pkg_fixture)
+
+    mono_fixture, mono_fake = ship_setup(
+        tmp_path / "mono-dart-only",
+        monkeypatch,
+        ux=NO_UX,
+        files=[file_change("app/lib/logic.dart", "+int g(int a) => a + 1;")],
+        committed={"app/lib/logic.dart": "int g(int a) => a + 1;\n"},
+        packages=[
+            {"path": "web", "language": "javascript", "checks": []},
+            {"path": "app", "language": "dart", "checks": []},
+        ],
+    )
+    native_ready(mono_fixture, mono_fake, monkeypatch)
+    ready(mono_fixture.root, mono_fixture)
+
+
+@pytest.mark.parametrize(
+    ("label", "files", "committed", "packages"),
+    [
+        (
+            "web-nonvisual-ts",
+            [file_change("src/api.ts", "-const a = 1\n+const a = 2")],
+            {"src/api.ts": "const a = 2;\n"},
+            None,
+        ),
+        (
+            "web-comment-only-tsx",
+            [file_change("src/App.tsx", "-// old\n+// new")],
+            {"src/App.tsx": "// new\nexport const App = () => <p>Hi</p>;\n"},
+            None,
+        ),
+        (
+            "mixed-mono-dart-and-web",
+            [
+                file_change("app/lib/logic.dart", "+int g(int a) => a + 1;"),
+                file_change("src/api.ts", "+const a = 2;"),
+            ],
+            {
+                "app/lib/logic.dart": "int g(int a) => a + 1;\n",
+                "src/api.ts": "const a = 2;\n",
+            },
+            [
+                {"path": "src", "language": "javascript", "checks": []},
+                {"path": "app", "language": "dart", "checks": []},
+            ],
+        ),
+        (
+            "flutter-web-dart",
+            [file_change("app/web/helper.dart", "+int g(int a) => a + 1;")],
+            {"app/web/helper.dart": "int g(int a) => a + 1;\n"},
+            [{"path": "app", "language": "dart", "checks": []}],
+        ),
+        (
+            "flutter-web-svg-comment",
+            [file_change("app/web/icons/brand.svg", "-// old\n+// new")],
+            {"app/web/icons/brand.svg": "<svg></svg>\n"},
+            [{"path": "app", "language": "dart", "checks": []}],
+        ),
+        (
+            "swift-vapor-server",
+            [file_change("Sources/App/routes.swift", "+func routes() {}")],
+            {
+                "Sources/App/routes.swift": "func routes() {}\n",
+                "Resources/Views/home.leaf": "<h1>Hi</h1>\n",
+            },
+            None,
+        ),
+        (
+            "mixed-basic-swift-and-html",
+            [file_change("Sources/App/ToolbarState.swift", "+let step = 2")],
+            {
+                "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+                "Sources/App/ToolbarState.swift": SWIFT_HELPER,
+                "src/index.html": "<html></html>\n",
+            },
+            None,
+        ),
+    ],
+    ids=lambda item: item if isinstance(item, str) else "",
+)
+def test_empty_visible_fallback_fails_closed_for_web_and_mixed_repos(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    files: list[dict[str, object]],
+    committed: dict[str, str],
+    packages: list[dict[str, object]] | None,
+) -> None:
+    (tmp_path / label).mkdir()
+    fixture, fake = ship_setup(
+        tmp_path / label,
+        monkeypatch,
+        ux=NO_UX,
+        files=files,
+        committed=committed,
+        packages=packages,
+    )
+    native_ready(fixture, fake, monkeypatch)
+    with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
+        ready(fixture.root, fixture)
+
+
+def test_evidence_problem_fails_closed_with_empty_visible_and_no_changed_ui(
+    tmp_path: Path,
+) -> None:
+    from conftest import init
+
+    repo = tmp_path / "empty-fallback"
+    init(repo)
+    (repo / "Sources/App").mkdir(parents=True)
+    (repo / "Sources/App/ToolbarView.swift").write_text(APPKIT_TOOLBAR)
+    commit(repo, "appkit")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    problem = ui_proof.evidence_problem(repo, head, "", [b"shot"], [])
+    assert problem is not None and "matches no measured capture" in problem
+
+
+def test_empty_visible_reused_web_look_record_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import look
+    import look_records
+    from test_shipping import _UI_BODY, _UNDO
+    from test_ui_quality import serve_attachments
+
+    fixture, _ = ship_setup(
+        tmp_path,
+        monkeypatch,
+        ux=NO_UX,
+        files=[file_change("Sources/App/ToolbarState.swift", "+let step = 2")],
+        committed={
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Sources/App/ToolbarState.swift": SWIFT_HELPER,
+            "src/index.html": "<html></html>\n",
+        },
+    )
+    root = fixture.root
+    web_head = fixture.head
+    after = b"reused-web-shot"
+    old_record = write_look(root, web_head, after)
+
+    (root / "src/index.html").unlink()
+    commit(root, "remove web page")
+    native_head = git(root, "rev-parse", "HEAD").strip()
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(after)
+    digest = ui_proof.sha256(after)
+    carried = look_records.combined([shot], [digest], old_record, {digest}, None, root)
+    carried["head"] = native_head
+    record_path = look.record_path(root, native_head, [digest])
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    record_path.write_text(json.dumps(carried))
+
+    serve_attachments(monkeypatch, after)
+    assert ui_proof.is_native(
+        ["Sources/App/ToolbarState.swift"], root, native_head, verify_native=True
+    )
+    problem = ui_proof.ship_problem(
+        root,
+        native_head,
+        f"{_UI_BODY}\n{look.block_text(carried)}\n{_UNDO}",
+        [file_change("Sources/App/ToolbarState.swift", "+let step = 2")],
+        ["src/**", "app/**", "Sources/**"],
+        (root / "PLAN.md").read_text(),
+        ["https://github.com/user-attachments/assets/new-image"],
+        "main",
+        full_read=False,
+    )
+    assert problem is not None and "matches no measured capture" in problem
+
+
+def test_local_complete_check_handles_swift_appkit_and_flutter_web_dart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from conftest import init
+
+    clear_ci(monkeypatch)
+    root = tmp_path / "appkit-local"
+    init(root)
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "packages": [],
+                "shared": [],
+                "shipping": {
+                    "base": "main",
+                    "checks": ["hard-eng"],
+                    "ui_paths": ["Sources/App/*", "Resources/*"],
+                    "ci_seconds": 180,
+                    "pre_push_seconds": 180,
+                    "delivery": [],
+                },
+            }
+        )
+    )
+    (root / "Sources/App").mkdir(parents=True)
+    (root / "Sources/App/ToolbarView.swift").write_text(
+        "final class ToolbarView: NSStackView { func old() {} }\n"
+    )
+    (root / "PLAN.md").write_text("# AppKit\n\nStatus: Draft\n")
+    commit(root, "base")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+
+    (root / "Sources/App/ToolbarView.swift").write_text(
+        "final class ToolbarView: NSStackView { func updated() {} }\n"
+    )
+    (root / "PLAN.md").write_text(
+        f"# AppKit\n\nStatus: Complete\n\n## ux_reference\n{NO_UX}\n"
+    )
+    commit(root, "edit appkit stack view")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "ux_reference says N/A" in problem
+
+    (root / "PLAN.md").write_text(
+        f"# AppKit\n\nStatus: Complete\n\n## ux_reference\n{REAL_UX}\n"
+    )
+    commit(root, "add ux reference")
+    head = git(root, "rev-parse", "HEAD").strip()
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "Look review" in problem
+    write_look(root, head, b"appkit-shot")
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    assert ui_proof.is_native(["Resources/icon.svg"], root)
+
+    mono = tmp_path / "flutter-web-dart"
+    mono.mkdir()
+    (mono / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
+    )
+    assert not ui_proof.is_native(["app/web/lib/foo.dart"], mono)
+    assert not ui_proof.is_native(["app/web/lib/foo.dart", "app/assets/icon.svg"], mono)
