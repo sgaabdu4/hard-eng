@@ -54,7 +54,7 @@ Atomic Design does not apply. Do not create components just to fill a level.]
 
 [TODO: Established interaction, accessibility and consistency rules.]
 
-<!-- Starter defaults for visual projects (keep unless the user or brand explicitly asks otherwise; omit for CLI/backend-only repositories): -->
+<!-- Starter defaults for new visual apps and full visual redesigns (keep unless the user or brand explicitly asks otherwise; remove or adjust when documenting an existing app's current design or in CLI/backend-only repositories): -->
 - Do not use `Inter` font.
 - Do not use purple gradients or glowing buttons.
 - Do not use a serif headline with one italic word.
