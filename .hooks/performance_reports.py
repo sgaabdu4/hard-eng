@@ -330,10 +330,55 @@ def _check_no_symlinks_under(base: Path, parts: tuple[str, ...], raw: str) -> Pa
     return current
 
 
-def _resolve_absolute_bundle(raw: str, candidate: Path, base_dir: Path) -> str:
+def _safe_home(env: Mapping[str, str] | None = None) -> Path | None:
+    raw_home = (os.environ if env is None else env).get("HOME", "")
+    if raw_home and os.path.isabs(raw_home):
+        return Path(raw_home).resolve()
+    try:
+        return Path.home().resolve()
+    except RuntimeError:
+        return None
+
+
+def _is_protected_path(bundle: Path, protected: set[Path]) -> bool:
+    if bundle in protected:
+        return True
+    if not bundle.exists():
+        return False
+    for entry in protected:
+        try:
+            if entry.exists() and os.path.samefile(bundle, entry):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _assert_safe_bundle_path(
+    bundle: Path, raw: str, base_dir: Path, env: Mapping[str, str] | None = None
+) -> None:
+    if ".." in bundle.parts:
+        raise _xcode_command_error(f"bundle path {raw!r} must not contain '..'")
+    if bundle.suffix != ".xcresult" or not bundle.stem.strip("."):
+        raise _xcode_command_error(
+            f"bundle path {raw!r} must point to a dedicated .xcresult bundle"
+        )
+    protected = {base_dir, *base_dir.parents}
+    home = _safe_home(env)
+    if home is not None:
+        protected.update({home, *home.parents})
+    if _is_protected_path(bundle, protected) or (
+        bundle.is_dir() and (bundle / ".git").exists()
+    ):
+        raise _xcode_command_error(
+            f"bundle path {raw!r} must not point to the project, home, or an ancestor directory"
+        )
+
+
+def _resolve_absolute_bundle(raw: str, candidate: Path, base_dir: Path) -> Path:
     if candidate.is_relative_to(base_dir):
         rel = candidate.relative_to(base_dir)
-        return str(_check_no_symlinks_under(base_dir, rel.parts, raw))
+        return _check_no_symlinks_under(base_dir, rel.parts, raw)
     cursor = candidate
     trailing: list[str] = []
     while not cursor.exists() and not cursor.is_symlink():
@@ -351,21 +396,27 @@ def _resolve_absolute_bundle(raw: str, candidate: Path, base_dir: Path) -> str:
     canonical = cursor.resolve()
     for part in reversed(trailing):
         canonical = canonical / part
-    return str(canonical)
+    return canonical
 
 
-def _resolve_bundle_path(value: str, directory: Path) -> str:
+def _resolve_bundle_path(
+    value: str, directory: Path, env: Mapping[str, str] | None = None
+) -> str:
     posix = PurePosixPath(value)
     if ".." in posix.parts:
         raise _xcode_command_error(f"bundle path {value!r} must not contain '..'")
     base_dir = directory.resolve()
     if not os.path.isabs(value):
-        return str(_check_no_symlinks_under(base_dir, posix.parts, value))
-    candidate = Path(value)
-    if candidate.is_relative_to(directory):
-        rel = candidate.relative_to(directory)
-        return str(_check_no_symlinks_under(base_dir, rel.parts, value))
-    return _resolve_absolute_bundle(value, candidate, base_dir)
+        resolved = _check_no_symlinks_under(base_dir, posix.parts, value)
+    else:
+        candidate = Path(value)
+        if candidate.is_relative_to(directory):
+            rel = candidate.relative_to(directory)
+            resolved = _check_no_symlinks_under(base_dir, rel.parts, value)
+        else:
+            resolved = _resolve_absolute_bundle(value, candidate, base_dir)
+    _assert_safe_bundle_path(resolved, value, base_dir, env)
+    return str(resolved)
 
 
 def _require_xcode_test_action(segment: list[str]) -> None:
@@ -394,7 +445,8 @@ def _flag_value(
     flag: str,
     *,
     allow_equals: bool = True,
-    directory: Path | None = None,
+    directory: Path,
+    env: Mapping[str, str] | None = None,
 ) -> str | None:
     found: str | None = None
     index, length = 1, len(segment)
@@ -417,34 +469,39 @@ def _flag_value(
             continue
         if found is not None or not value:
             raise _xcode_command_error(f"invalid {flag} argument")
-        found = (
-            _resolve_bundle_path(value, directory)
-            if directory is not None
-            else os.path.normpath(value)
-        )
+        found = _resolve_bundle_path(value, directory, env)
     return found
 
 
-def _rm_recursive_targets(segment: list[str], directory: Path) -> set[str]:
+def _rm_flag_modes(argument: str) -> tuple[bool, bool]:
+    if argument.startswith("--"):
+        if argument not in RM_ALLOWED_LONG:
+            raise _xcode_command_error(f"unsupported rm flag {argument!r}")
+        return argument == "--recursive", argument == "--force"
+    flags = set(argument[1:])
+    if not flags <= RM_ALLOWED_SHORT:
+        raise _xcode_command_error(f"unsupported rm flag {argument!r}")
+    return bool(flags & {"r", "R"}), "f" in flags
+
+
+def _rm_recursive_targets(
+    segment: list[str], directory: Path, env: Mapping[str, str] | None = None
+) -> set[str]:
     recursive, force, options = False, False, True
-    targets: list[str] = []
+    raw_targets: list[str] = []
     for argument in segment[1:]:
         if options and argument == "--":
             options = False
-        elif options and argument.startswith("--"):
-            if argument not in RM_ALLOWED_LONG:
-                raise _xcode_command_error(f"unsupported rm flag {argument!r}")
-            recursive |= argument == "--recursive"
-            force |= argument == "--force"
         elif options and argument.startswith("-") and len(argument) > 1:
-            flags = set(argument[1:])
-            if not flags <= RM_ALLOWED_SHORT:
-                raise _xcode_command_error(f"unsupported rm flag {argument!r}")
-            recursive |= bool(flags & {"r", "R"})
-            force |= "f" in flags
+            is_recursive, is_force = _rm_flag_modes(argument)
+            recursive |= is_recursive
+            force |= is_force
         else:
-            targets.append(_resolve_bundle_path(argument, directory))
-    return set(targets) if recursive and force else set()
+            raw_targets.append(argument)
+    if not recursive:
+        return set()
+    resolved = {_resolve_bundle_path(target, directory, env) for target in raw_targets}
+    return resolved if force else set()
 
 
 def _validate_xcode_invocation(
@@ -453,11 +510,12 @@ def _validate_xcode_invocation(
     reject_filters: Callable[[list[str], Path, str | None], None],
     removed_bundles: set[str],
     produced_bundles: set[str],
+    env: Mapping[str, str] | None = None,
 ) -> None:
     _require_xcode_test_action(segment)
     reject_filters(segment, directory, "swift")
     bundle = _flag_value(
-        segment, "-resultBundlePath", allow_equals=False, directory=directory
+        segment, "-resultBundlePath", allow_equals=False, directory=directory, env=env
     )
     if bundle is not None:
         if bundle not in removed_bundles:
@@ -481,6 +539,7 @@ def _validate_xcode_shell_segment(
     directory: Path,
     removed_bundles: set[str],
     produced_bundles: set[str],
+    env: Mapping[str, str] | None = None,
 ) -> bool:
     if not segment:
         raise _xcode_command_error("empty shell command")
@@ -491,24 +550,29 @@ def _validate_xcode_shell_segment(
     if tool == "set" and (redirected or segment != ["set", "-e"]):
         raise _xcode_command_error("only `set -e` is allowed")
     if tool == "rm":
-        removed_bundles.update(_rm_recursive_targets(segment, directory))
+        removed_bundles.update(_rm_recursive_targets(segment, directory, env))
         return False
     if tool == "xcodebuild":
         _validate_xcode_invocation(
-            segment, directory, reject_filters, removed_bundles, produced_bundles
+            segment, directory, reject_filters, removed_bundles, produced_bundles, env
         )
         return True
     if tool == "xcrun":
         if segment[1:2] == ["xcodebuild"]:
             _validate_xcode_invocation(
-                segment, directory, reject_filters, removed_bundles, produced_bundles
+                segment,
+                directory,
+                reject_filters,
+                removed_bundles,
+                produced_bundles,
+                env,
             )
             return True
         if segment[1:5] != ["xcresulttool", "get", "test-results", "summary"]:
             raise _xcode_command_error(
                 "xcrun may only run xcodebuild or xcresulttool summary"
             )
-        summary_path = _flag_value(segment, "--path", directory=directory)
+        summary_path = _flag_value(segment, "--path", directory=directory, env=env)
         if summary_path is None or summary_path not in produced_bundles:
             raise _xcode_command_error(
                 "xcresulttool --path must match a prior xcodebuild -resultBundlePath"
@@ -538,6 +602,7 @@ def _validate_xcode_shell_script(
             directory,
             removed_bundles,
             produced_bundles,
+            env,
         )
         part = shlex.join([_pin_executable(segment[0]), *segment[1:]])
         if redirect is not None:
@@ -548,15 +613,21 @@ def _validate_xcode_shell_script(
     return ("; " if used_semicolon else " && ").join(pinned_parts), produced_bundles
 
 
-def _clean_xcode_bundles(bundles: set[str]) -> None:
+def _clean_xcode_bundles(
+    bundles: set[str], directory: Path, env: Mapping[str, str] | None = None
+) -> None:
     if not bundles:
         return
     import shutil
 
+    base_dir = directory.resolve()
     for bundle in sorted(bundles):
         path = Path(bundle)
-        if path.is_symlink():
-            raise _xcode_command_error(f"bundle path {bundle!r} must not be a symlink")
+        if not path.is_absolute() or path.is_symlink():
+            raise _xcode_command_error(
+                f"bundle path {bundle!r} must be an absolute non-symlink .xcresult bundle"
+            )
+        _assert_safe_bundle_path(path, bundle, base_dir, env)
         if path.is_dir():
             shutil.rmtree(path)
         elif path.exists():
@@ -579,7 +650,11 @@ def _validate_xcode_with_bundles(
         _require_xcode_test_action(command)
         reject_filters(command, directory, "swift")
         bundle = _flag_value(
-            command, "-resultBundlePath", allow_equals=False, directory=directory
+            command,
+            "-resultBundlePath",
+            allow_equals=False,
+            directory=directory,
+            env=env,
         )
         return [_pin_executable(exe), *command[1:]], (
             {bundle} if bundle is not None else set()
@@ -618,7 +693,7 @@ def prepare_performance_gate(
             command, directory, reject_filters, env
         )
         if clean_bundles:
-            _clean_xcode_bundles(bundles)
+            _clean_xcode_bundles(bundles, directory, env)
         return pinned
     reject_filters(command, directory, language)
     from gate_config import performance_suites
