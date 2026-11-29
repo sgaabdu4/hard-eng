@@ -472,9 +472,9 @@ def _osv_parent_covers_child(
         )
     if not c_dirs:
         return False
-    if all(any(dir_covers_dir(pd, directory) for pd in p_dirs) for directory in c_dirs):
-        return True
-    return not c_recursive and c_dirs == {child_dir} and parent_has_ecosystem
+    return all(
+        any(dir_covers_dir(pd, directory) for pd in p_dirs) for directory in c_dirs
+    )
 
 
 def _parent_gate_covers_child(
