@@ -2,6 +2,7 @@ export function checkUrls(
   ids: string[],
   rows: { url: string; href: string; data: { href: string } }[],
   entries: [string, string][],
+  params: Record<string, string>,
   groups: { links: string[] }[],
   base: string,
   jobPromise: Promise<{ id: string }>,
@@ -85,6 +86,18 @@ export function checkUrls(
     count += new URL(value).host.length + key.length;
     const trimmed = value.trim();
     count += URL.parse(trimmed)?.host.length ?? 0;
+  }
+
+  for (const [key, value] of Object.entries(params)) {
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += (URL.parse(base)?.host.length ?? 0) + key.length;
+    const href = value.trim();
+    const normalized = href.toLowerCase();
+    count += URL.parse(normalized)?.host.length ?? 0;
+  }
+
+  for (const [key, value] of new URL(base).searchParams.entries()) {
+    count += key.length + value.length;
   }
 
   for (const { href } of rows) {

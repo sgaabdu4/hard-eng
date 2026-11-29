@@ -27,6 +27,13 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
     // ruleid: regex-built-in-function-rust
     let bad_set = RegexSet::new([r"^admin$", r"^mod$"]).unwrap();
     // ruleid: regex-built-in-function-rust
+    let bad_comment_set = RegexSet::new([
+        r"^admin$", // admin route
+        /* mod route */
+        r"^mod$",
+    ])
+    .unwrap();
+    // ruleid: regex-built-in-function-rust
     let bad_qual_set = regex::RegexSet::new(&[r"a+", r"b+"]).unwrap();
     // ruleid: regex-built-in-function-rust
     let bad_bytes = regex::bytes::Regex::new(r"a+b").unwrap();
@@ -35,6 +42,11 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
     let dynamic = Regex::new(pattern).unwrap();
     let dynamic_set = RegexSet::new([pattern]).unwrap();
     let mixed_set = RegexSet::new([r"^admin$", pattern]).unwrap();
+    let mixed_comment_set = RegexSet::new([
+        r"^admin$", // comment
+        pattern,
+    ])
+    .unwrap();
     let mixed_qual_set = regex::RegexSet::new(&[r"^admin$", pattern]).unwrap();
     let dynamic_bytes = regex::bytes::Regex::new(pattern).unwrap();
     let fast: HashSet<&str> = allowed.iter().copied().collect();
@@ -49,12 +61,14 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
             && bad_set_once.is_match(pattern)
             && bad.is_match(pattern)
             && bad_set.is_match(pattern)
+            && bad_comment_set.is_match(pattern)
             && bad_qual_set.is_match(pattern)
             && bad_bytes.is_match(pattern.as_bytes())
             && bad_bytes_builder.is_match(pattern.as_bytes())
             && dynamic.is_match(pattern)
             && dynamic_set.is_match(pattern)
             && mixed_set.is_match(pattern)
+            && mixed_comment_set.is_match(pattern)
             && mixed_qual_set.is_match(pattern)
             && dynamic_bytes.is_match(pattern.as_bytes()),
     );
@@ -109,9 +123,11 @@ pub fn sql_queries() -> usize {
     let app_meta = "SELECT raw_app_meta_data->>'provider' FROM auth.users";
     let cast_jsonb = "SELECT '{}'::jsonb";
     let fn_jsonb = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT '{}'::jsonb $$ LANGUAGE sql";
+    // ruleid: json-column-rust
+    let fn_with_arrow = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT data->>'name' FROM users $$ LANGUAGE sql";
     let mime = "application/json";
     // Stores a jsonb blob.
-    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + fn_jsonb.len() + mime.len()
+    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + fn_jsonb.len() + fn_with_arrow.len() + mime.len()
 }
 
 #[cfg(test)]

@@ -10235,20 +10235,18 @@ rules:
       include: ["*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts"]
       exclude: *excluded
     patterns:
-      - pattern-either: &js-destruct-loops
-          - pattern-inside: "for (const [$A, $B] of $C) { ... }"
-          - pattern-inside: "for (let [$A, $B] of $C) { ... }"
-          - pattern-inside: "for (const [$A, $B, $C2] of $C) { ... }"
-          - pattern-inside: "for (let [$A, $B, $C2] of $C) { ... }"
-          - pattern-inside: "for (const { $A } of $C) { ... }"
-          - pattern-inside: "for (let { $A } of $C) { ... }"
-          - pattern-inside: "for (const { $A, $B } of $C) { ... }"
-          - pattern-inside: "for (let { $A, $B } of $C) { ... }"
-          - pattern-inside: "for (const { $K: $A } of $C) { ... }"
-          - pattern-inside: "for (let { $K: $A } of $C) { ... }"
-          - pattern-inside: "for (const { $A, $K: $B } of $C) { ... }"
-          - pattern-inside: "for (const { $K: $A, $B } of $C) { ... }"
-          - pattern-inside: "for (const { $A, $B, $C2 } of $C) { ... }"
+      - pattern-either:
+          - pattern-inside: "for ($DECL [$A, $B] of ...) { ... }"
+          - pattern-inside: "for ($DECL [$A, $B, $C2] of ...) { ... }"
+          - pattern-inside: "for ($DECL { $A } of ...) { ... }"
+          - pattern-inside: "for ($DECL { $A, $B } of ...) { ... }"
+          - pattern-inside: "for ($DECL { $K: $A } of ...) { ... }"
+          - pattern-inside: "for ($DECL { $A, $K: $B } of ...) { ... }"
+          - pattern-inside: "for ($DECL { $K: $A, $B } of ...) { ... }"
+          - pattern-inside: "for ($DECL { $A, $B, $C2 } of ...) { ... }"
+      - metavariable-regex: &js-decl
+          metavariable: $DECL
+          regex: ^(?:const|let)$
       - pattern-either: &js-gen-url-parse
           - pattern: new URL(...)
           - pattern: URL.parse(...)
@@ -10259,37 +10257,29 @@ rules:
       - pattern-not-inside: "`...`"
       - pattern-not:
           patterns:
-            - pattern-either: *js-destruct-loops
-            - pattern-inside: $C
+            - pattern-either:
+                - pattern-inside: "for ($DECL [...] of ...)"
+                - pattern-inside: "for ($DECL { ... } of ...)"
             - pattern-either: *js-gen-url-parse
       - pattern-not:
           patterns:
             - pattern-either:
-                - pattern-inside: "for (const [$BIND, $B] of $C) { ... }"
-                - pattern-inside: "for (const [$A, $BIND] of $C) { ... }"
-                - pattern-inside: "for (let [$BIND, $B] of $C) { ... }"
-                - pattern-inside: "for (let [$A, $BIND] of $C) { ... }"
-                - pattern-inside: "for (const [$BIND, $B, $C2] of $C) { ... }"
-                - pattern-inside: "for (const [$A, $BIND, $C2] of $C) { ... }"
-                - pattern-inside: "for (const [$A, $B, $BIND] of $C) { ... }"
-                - pattern-inside: "for (let [$BIND, $B, $C2] of $C) { ... }"
-                - pattern-inside: "for (let [$A, $BIND, $C2] of $C) { ... }"
-                - pattern-inside: "for (let [$A, $B, $BIND] of $C) { ... }"
-                - pattern-inside: "for (const { $BIND } of $C) { ... }"
-                - pattern-inside: "for (let { $BIND } of $C) { ... }"
-                - pattern-inside: "for (const { $BIND, $B } of $C) { ... }"
-                - pattern-inside: "for (const { $A, $BIND } of $C) { ... }"
-                - pattern-inside: "for (let { $BIND, $B } of $C) { ... }"
-                - pattern-inside: "for (let { $A, $BIND } of $C) { ... }"
-                - pattern-inside: "for (const { $K: $BIND } of $C) { ... }"
-                - pattern-inside: "for (let { $K: $BIND } of $C) { ... }"
-                - pattern-inside: "for (const { $BIND, $K: $B } of $C) { ... }"
-                - pattern-inside: "for (const { $A, $K: $BIND } of $C) { ... }"
-                - pattern-inside: "for (const { $K: $BIND, $B } of $C) { ... }"
-                - pattern-inside: "for (const { $K: $A, $BIND } of $C) { ... }"
-                - pattern-inside: "for (const { $BIND, $B, $C2 } of $C) { ... }"
-                - pattern-inside: "for (const { $A, $BIND, $C2 } of $C) { ... }"
-                - pattern-inside: "for (const { $A, $B, $BIND } of $C) { ... }"
+                - pattern-inside: "for ($DECL [$BIND, $B] of ...) { ... }"
+                - pattern-inside: "for ($DECL [$A, $BIND] of ...) { ... }"
+                - pattern-inside: "for ($DECL [$BIND, $B, $C2] of ...) { ... }"
+                - pattern-inside: "for ($DECL [$A, $BIND, $C2] of ...) { ... }"
+                - pattern-inside: "for ($DECL [$A, $B, $BIND] of ...) { ... }"
+                - pattern-inside: "for ($DECL { $BIND } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $BIND, $B } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $A, $BIND } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $K: $BIND } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $BIND, $K: $B } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $A, $K: $BIND } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $K: $BIND, $B } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $K: $A, $BIND } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $BIND, $B, $C2 } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $A, $BIND, $C2 } of ...) { ... }"
+                - pattern-inside: "for ($DECL { $A, $B, $BIND } of ...) { ... }"
             - pattern-either: &js-gen-url-uses-bind
                 - pattern: new URL($BIND)
                 - pattern: new URL(... $BIND ...)
@@ -10299,65 +10289,106 @@ rules:
           patterns:
             - pattern-either:
                 - pattern-inside: |
-                    for (const [$A, $BIND] of $C) {
+                    for ($DECL [$A, $BIND] of ...) {
                       ...
-                      const $LOC = ... $BIND ...;
-                      ...
-                    }
-                - pattern-inside: |
-                    for (const [$BIND, $B] of $C) {
-                      ...
-                      const $LOC = ... $BIND ...;
+                      $D1 $LOC = ... $BIND ...;
                       ...
                     }
                 - pattern-inside: |
-                    for (let [$A, $BIND] of $C) {
+                    for ($DECL [$BIND, $B] of ...) {
                       ...
-                      const $LOC = ... $BIND ...;
-                      ...
-                    }
-                - pattern-inside: |
-                    for (let [$BIND, $B] of $C) {
-                      ...
-                      const $LOC = ... $BIND ...;
+                      $D1 $LOC = ... $BIND ...;
                       ...
                     }
                 - pattern-inside: |
-                    for (const { $BIND } of $C) {
+                    for ($DECL [$A, $B, $BIND] of ...) {
                       ...
-                      const $LOC = ... $BIND ...;
-                      ...
-                    }
-                - pattern-inside: |
-                    for (const { $A, $BIND } of $C) {
-                      ...
-                      const $LOC = ... $BIND ...;
+                      $D1 $LOC = ... $BIND ...;
                       ...
                     }
                 - pattern-inside: |
-                    for (const { $BIND, $B } of $C) {
+                    for ($DECL { $BIND } of ...) {
                       ...
-                      const $LOC = ... $BIND ...;
-                      ...
-                    }
-                - pattern-inside: |
-                    for (const { $K: $BIND } of $C) {
-                      ...
-                      const $LOC = ... $BIND ...;
+                      $D1 $LOC = ... $BIND ...;
                       ...
                     }
                 - pattern-inside: |
-                    for (const [$A, $BIND] of $C) {
+                    for ($DECL { $A, $BIND } of ...) {
                       ...
-                      let $LOC = ... $BIND ...;
+                      $D1 $LOC = ... $BIND ...;
                       ...
                     }
                 - pattern-inside: |
-                    for (const { $BIND } of $C) {
+                    for ($DECL { $BIND, $B } of ...) {
                       ...
-                      let $LOC = ... $BIND ...;
+                      $D1 $LOC = ... $BIND ...;
                       ...
                     }
+                - pattern-inside: |
+                    for ($DECL { $K: $BIND } of ...) {
+                      ...
+                      $D1 $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($DECL [$A, $BIND] of ...) {
+                      ...
+                      $D1 $MID = ... $BIND ...;
+                      ...
+                      $D2 $LOC = ... $MID ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($DECL [$BIND, $B] of ...) {
+                      ...
+                      $D1 $MID = ... $BIND ...;
+                      ...
+                      $D2 $LOC = ... $MID ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($DECL [$A, $B, $BIND] of ...) {
+                      ...
+                      $D1 $MID = ... $BIND ...;
+                      ...
+                      $D2 $LOC = ... $MID ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($DECL { $BIND } of ...) {
+                      ...
+                      $D1 $MID = ... $BIND ...;
+                      ...
+                      $D2 $LOC = ... $MID ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($DECL { $A, $BIND } of ...) {
+                      ...
+                      $D1 $MID = ... $BIND ...;
+                      ...
+                      $D2 $LOC = ... $MID ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($DECL { $BIND, $B } of ...) {
+                      ...
+                      $D1 $MID = ... $BIND ...;
+                      ...
+                      $D2 $LOC = ... $MID ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for ($DECL { $K: $BIND } of ...) {
+                      ...
+                      $D1 $MID = ... $BIND ...;
+                      ...
+                      $D2 $LOC = ... $MID ...;
+                      ...
+                    }
+            - metavariable-regex:
+                metavariable: $D1
+                regex: ^(?:const|let)$
             - pattern-either: &js-gen-url-uses-loc
                 - pattern: new URL($LOC)
                 - pattern: new URL(... $LOC ...)
@@ -10365,9 +10396,10 @@ rules:
                 - pattern: URL.parse(... $LOC ...)
       - pattern-not:
           patterns:
-            - pattern-either:
-                - pattern-inside: "for (const $INNER of $IC) { ... }"
-                - pattern-inside: "for (let $INNER of $IC) { ... }"
+            - pattern-inside: "for ($DECL2 $INNER of ...) { ... }"
+            - metavariable-regex:
+                metavariable: $DECL2
+                regex: ^(?:const|let)$
             - pattern-either:
                 - pattern: new URL($INNER)
                 - pattern: new URL(... $INNER ...)
@@ -11145,8 +11177,7 @@ rules:
       - pattern: '"$SQL"'
       - metavariable-regex:
           metavariable: $SQL
-          regex: (?is)^(?:(?>/\*.*?\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:\s*\)|\s*(?:->|->>|#>|#>>)\s*(?:'[^']*'|\d+))*)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))).)*?(?:(?<!::)\bjsonb\b|->>|#>>)
-      - pattern-not-regex: (?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b[^;$]*?\bRETURNS\s+jsonb?\b
+          regex: (?is)^(?:(?>/\*.*?\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:\s*\)|\s*(?:->|->>|#>|#>>)\s*(?:'[^']*'|\d+))*)|(?>\bRETURNS\s+jsonb?\b)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b)|\bRETURNS\s+jsonb?\b)).)*?(?:(?<!::)\bjsonb\b|->>|#>>)
   - id: whole-entity-load-python
     languages: [python]
     severity: ERROR
@@ -11629,7 +11660,7 @@ rules:
                           - pattern: regex::RegexSet::new($ARR)
                       - metavariable-regex:
                           metavariable: $ARR
-                          regex: (?s)^&?\s*\[\s*(?:(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")\s*(?:,\s*(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")\s*)*,?\s*)\]$
+                          regex: (?s)^&?(?:\s|//[^\n]*\n|/\*.*?\*/)*\[(?:\s|//[^\n]*\n|/\*.*?\*/)*(?:(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")(?:\s|//[^\n]*\n|/\*.*?\*/)*(?:,(?:\s|//[^\n]*\n|/\*.*?\*/)*(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")(?:\s|//[^\n]*\n|/\*.*?\*/)*)*,?(?:\s|//[^\n]*\n|/\*.*?\*/)*)\]$
                   - pattern: regex::bytes::Regex::new("...")
                   - pattern: regex::bytes::RegexBuilder::new("...")
           - patterns:
