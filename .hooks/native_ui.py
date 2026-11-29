@@ -69,9 +69,9 @@ WEB_BLOCKED_SUFFIXES = (
 SWIFT_WEB_PACKAGE = re.compile(
     r"""(?i)"""
     r"""["'][^"']*(?:github\.com[/:](?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)|://[^"']*/(?:vapor|leaf|hummingbird))(?:\.git)?/?["']"""
-    r"""|["'](?:\.\.?/)+(?:[^"']*/)?(?:vapor|leaf|hummingbird)/?["']"""
     r"""|\.package\s*\([^)]*\bpath\s*:\s*["'](?:[^"']*/)?(?:vapor|leaf|hummingbird)/?["']"""
-    r"""|\.product\s*\([^)]*\b(?:name|package)\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
+    r"""|\.product\s*\([^)]*\bname\s*:\s*["'](?:vapor|leaf|hummingbird|niohttp[12])["']"""
+    r"""|\.product\s*\([^)]*\bpackage\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
 )
 SWIFT_WEB_RESOURCE_DIRS = frozenset(("views", "public"))
 ROOT_PKG = PurePosixPath(".")
