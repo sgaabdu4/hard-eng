@@ -21,6 +21,7 @@ from conftest import (
     WORKFLOW_TEMPLATE,
     commit,
     init,
+    line_coverage,
     load_module,
     migrates_to_template,
 )
@@ -462,7 +463,7 @@ def test_xccov_coverage_keeps_the_higher_count_per_file(tmp_path: Path) -> None:
         {"app": {first: (1, 4), second: (2, 2)}, "tests": {first: (3, 4)}},
     )
     expected = {root / "Runner/A.swift", root / "Runner/B.swift"}
-    assert reports.line_coverage(path, "xcode-tests", root, expected) == (5, 6)
+    assert line_coverage(path, "xcode-tests", root, expected) == (5, 6)
 
 
 def test_xccov_coverage_fails_for_a_production_file_missing_from_the_report(
@@ -474,7 +475,7 @@ def test_xccov_coverage_fails_for_a_production_file_missing_from_the_report(
     (root / "Runner/B.swift").write_text(CODE)
     expected = {root / "Runner/A.swift", root / "Runner/B.swift"}
     with pytest.raises(ValueError, match=r"omits production files: Runner/B.swift"):
-        reports.line_coverage(path, "xcode-tests", root, expected)
+        line_coverage(path, "xcode-tests", root, expected)
 
 
 @pytest.mark.parametrize(
@@ -541,7 +542,7 @@ def test_coverage_accepts_a_missing_file_with_no_executable_code(
 
     monkeypatch.setattr(reports, "erased_swift", erased)
     expected = {root / "Runner/A.swift", root / "Runner/Empty.swift"}
-    assert reports.line_coverage(path, "xcode-tests", root, expected) == (2, 2)
+    assert line_coverage(path, "xcode-tests", root, expected) == (2, 2)
 
 
 @pytest.mark.parametrize(
@@ -882,7 +883,7 @@ def test_xccov_coverage_keeps_the_larger_denominator_per_file(tmp_path: Path) ->
     file = str(root / "Runner/A.swift")
     path = xccov(root / "c.json", {"app": {file: (7, 100)}, "tests": {file: (8, 10)}})
     expected = {root / "Runner/A.swift"}
-    assert reports.line_coverage(path, "xcode-tests", root, expected) == (7, 100)
+    assert line_coverage(path, "xcode-tests", root, expected) == (7, 100)
 
 
 def test_flutter_dependency_setup_runs_before_the_pods_gate(
@@ -914,3 +915,25 @@ def test_session_start_survives_a_python_without_the_yaml_module(
     status = agent_hooks.gate_status(root)
     assert status.startswith("Gates: not checked at session start")
     assert "PyYAML" in status
+
+
+def test_erased_swift_parses_files_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    import threading
+
+    import coverage_sources
+
+    a, b = tmp_path / "A.swift", tmp_path / "B.swift"
+    a.write_text("protocol A {}\n")
+    b.write_text("func b() {}\n")
+    barrier = threading.Barrier(2, timeout=2)
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        barrier.wait()
+        out = "(brace_stmt)" if cmd[-1].endswith("B.swift") else "(protocol_decl)"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(coverage_sources.subprocess, "run", fake_run)
+    assert coverage_sources.erased_swift({a, b}) == {a}

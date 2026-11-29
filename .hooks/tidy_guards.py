@@ -133,11 +133,6 @@ def proc_files(
     return found
 
 
-def proc_paths(proc: Path = Path("/proc")) -> set[str] | None:
-    files = proc_files(proc)
-    return None if files is None else {name for _, name in files}
-
-
 def open_files(own: bool = False) -> list[tuple[int, str]] | None:
     """Each process (not this one) with a path as its folder or open file, as (process, path), or only those of our account with `own`; None when the host cannot say."""
     if os.name != "posix":

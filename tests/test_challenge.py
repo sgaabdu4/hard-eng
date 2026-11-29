@@ -71,7 +71,6 @@ def test_reviewer_is_the_other_agent_of_the_running_host(
     if agy:
         monkeypatch.setenv("ANTIGRAVITY_AGENT", agy)
     assert challenge.reviewers_for(host) == reviewers
-    assert challenge.reviewer_for(host) == reviewers[0]
 
 
 @pytest.mark.parametrize(
@@ -91,7 +90,7 @@ def test_unknown_or_ambiguous_host_asks_for_the_host(
     for name, value in markers.items():
         monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match="--host"):
-        challenge.reviewer_for(None)
+        challenge.reviewers_for(None)
 
 
 def test_the_reviewer_does_not_inherit_host_markers(

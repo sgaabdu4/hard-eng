@@ -328,3 +328,45 @@ def test_delivered_still_passes_a_merge_commit_capture_carried_over_a_test_only_
 ) -> None:
     root = merged(tmp_path, monkeypatch, later="neutral")
     assert delivered(root).merged_sha != _native(root, "rev-parse", "HEAD")
+
+
+def test_delivered_caches_after_downloads_and_checks_attachments_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    import ui_proof
+
+    root = merged(tmp_path, monkeypatch, later="base")
+    orig_download = ui_proof.download
+    downloads: list[str] = []
+
+    def spy_download(r: Path, url: str) -> bytes:
+        downloads.append(url)
+        return orig_download(r, url)
+
+    monkeypatch.setattr(ui_proof, "download", spy_download)
+    assert delivered(root).merged_sha != _native(root, "rev-parse", "HEAD")
+    assert len(downloads) == len(set(downloads)) == 1
+
+    barrier = threading.Barrier(2, timeout=2)
+
+    def parallel_check(_root: Path, _url: str) -> str:
+        barrier.wait()
+        return "image/png"
+
+    class Pull:
+        body = (
+            "Before: ![b](https://github.com/user-attachments/assets/before-img)\n"
+            "After: ![a](https://github.com/user-attachments/assets/after-img)\n"
+        )
+        head_sha = "a" * 40
+        base_ref = "main"
+
+    def _no_problem(*_a: object, **_k: object) -> None:
+        return None
+
+    monkeypatch.setattr(ui_proof, "ship_problem", _no_problem)
+    ui_proof.ui_evidence(
+        root, Pull(), [{"filename": "src/App.tsx"}], ["src/**"], None, parallel_check
+    )

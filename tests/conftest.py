@@ -728,3 +728,16 @@ def branch(repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         fake_cli(tmp_path / "bin", name, "", 1, f"{name} not faked by this test")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     return repository
+
+
+def line_coverage(
+    path: Path, kind: str, directory: Path, expected: set[Path]
+) -> tuple[int, int]:
+    import reports
+
+    return reports.coverage_totals(
+        path,
+        kind,
+        directory,
+        reports.expected_coverage(path, kind, directory, expected),
+    )

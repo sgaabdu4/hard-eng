@@ -72,6 +72,12 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "ui-library", help="Write UI-LIBRARY.md from the ui_library folders"
     ).add_argument("--write", action="store_true", required=True)
+    pr_text = add_parser("pr-text", help="Run the CI PR text check on a PR or file")
+    pr_text.add_argument("--pr", help="PR URL or number")
+    pr_text.add_argument(
+        "--body-file", help="Check a local PR body file without GitHub"
+    )
+    pr_text.add_argument("--base", help="Git comparison base for --body-file")
 
 
 def add_scope_options(checks: ArgumentParser) -> None:

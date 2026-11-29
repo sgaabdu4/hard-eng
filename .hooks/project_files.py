@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Container, Generator, Iterable
+from collections.abc import Callable, Container, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -94,6 +94,18 @@ def background[T](
         return outcome
 
     return answer
+
+
+def parallel_map[T, U](
+    work: Callable[[T], U], items: Sequence[T], max_workers: int = 8
+) -> list[U]:
+    """Run work across items with a bounded thread pool when there is more than one item."""
+    if len(items) <= 1:
+        return [work(item) for item in items]
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
+        return list(pool.map(work, items))
 
 
 def clean_tree(root: Path) -> tuple[str, bool] | None:
@@ -210,20 +222,61 @@ def refuse_ignored_locks(
     root: Path, locks: Iterable[Path], listed: Container[str], *, ask_git: bool
 ) -> None:
     """A lock file that Git ignores is missing from a fresh clone; ask Git when the file is not on disk yet or is a link at setup."""
+    pending: list[tuple[Path, bool]] = []
     for lockfile in locks:
         relative = lockfile.relative_to(root)
         written = lockfile.is_file()
         if written and not (ask_git and lockfile.is_symlink()):
-            ignored = str(relative) not in listed
-        else:
-            ignored = (
-                ask_git
-                and not subprocess.run(
-                    ["git", "check-ignore", "-q", str(relative)], cwd=root, check=False
-                ).returncode
-            )
-        if ignored:
+            if str(relative) not in listed:
+                raise ValueError(ignored_text(relative, ""))
+        elif ask_git:
+            pending.append((relative, written))
+    if not pending:
+        return
+    done = subprocess.run(
+        ["git", "check-ignore", "-z", "--stdin"],
+        cwd=root,
+        input="\0".join(relative.as_posix() for relative, _ in pending) + "\0",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    ignored = set(done.stdout.split("\0")) - {""}
+    for relative, written in pending:
+        if relative.as_posix() in ignored:
             raise ValueError(ignored_text(relative, "" if written else INSTALL_STEP))
+
+
+def resolve_file_url(base: Path, spec: str) -> Path | None:
+    """Resolve a local file path or file: URL relative to base; None for non-file schemes."""
+    from urllib.parse import unquote, urljoin, urlparse
+
+    base_uri = base.resolve().as_uri().rstrip("/") + "/"
+    parsed = urlparse(urljoin(base_uri, spec))
+    if parsed.scheme != "file":
+        return None
+    return Path(unquote(parsed.path)).resolve()
+
+
+def replace_file(
+    target: Path,
+    content: bytes | str,
+    mode: int | None = None,
+    *,
+    follow_symlink: bool = False,
+) -> None:
+    """Swap in the whole file atomically via mkstemp so readers never see partial writes."""
+    from tool_setup import replace_file as atomic_replace
+
+    atomic_replace(target, content, mode, follow_symlink=follow_symlink)
+
+
+def git_stdout(root: Path, *args: str) -> str | None:
+    """Run git in root and return stdout when exit code is 0, else None."""
+    done = subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+    )
+    return done.stdout if done.returncode == 0 else None
 
 
 def dependency_free(directory: Path) -> bool:

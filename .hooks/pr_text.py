@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gate_config import JsonObject, JsonValue
+from project_files import GIT_LISTING
 
 if TYPE_CHECKING:
     from shipping import _PullRequest
@@ -86,24 +89,25 @@ def _visible(body: str) -> str:
     return LINK_TARGET.sub("]()", _hide_details(text))
 
 
-def _size_problem(body: str) -> str | None:
-    """Name a wall of visible text or one very long visible line; None when short."""
+def _size_problems(body: str) -> list[str]:
+    """Name a wall of visible text and every very long visible line; empty when short."""
+    problems: list[str] = []
     visible = _visible(body)
     size = len(visible.replace("\n", ""))
     if size > MAX_VISIBLE_CHARACTERS:
-        return (
+        problems.append(
             f"PR body shows {size:,} characters outside folded blocks and code blocks; "
             f"the limit is {MAX_VISIBLE_CHARACTERS:,}. Put a short summary first, "
             "and move each long list into a <details> block or link the plan"
         )
     for number, line in enumerate(visible.split("\n"), 1):
         if len(line) > MAX_LINE_CHARACTERS:
-            return (
+            problems.append(
                 f"PR body line {number} has {len(line):,} characters "
                 f'(it starts "{line.strip()[:40]}"); the limit is {MAX_LINE_CHARACTERS}. '
                 "Split it into a list or short paragraphs, or move it into a <details> block"
             )
-    return None
+    return problems
 
 
 def _diagrams(body: str) -> list[str]:
@@ -195,8 +199,9 @@ def _statement_labels(statement: str, defined: set[str]) -> tuple[list[str], lis
     return labels, BARE_ID.findall(rest)
 
 
-def _label_problem(body: str) -> str | None:
-    """Name the first flowchart label line over the limit; None when all fit."""
+def _label_problems(body: str) -> list[str]:
+    """Name every flowchart label line over the limit; empty when all fit."""
+    found_problems: list[str] = []
     for block in _diagrams(body):
         defined: set[str] = set()
         labels: list[str] = []
@@ -215,36 +220,48 @@ def _label_problem(body: str) -> str | None:
                         if "\x00" in shown
                         else ""
                     )
-                    return (
+                    found_problems.append(
                         f'Mermaid label line "{shown.replace(chr(0), "#;")}" has '
                         f"{len(shown)} characters; the limit is {MAX_LABEL_CHARACTERS}, "
                         "because GitHub cuts longer lines at zoom levels other than 100%. "
                         'Split the label with <br> into shorter lines, such as A["Pull request<br>opened"]'
                         f"{note}"
                     )
-    return None
+    return list(dict.fromkeys(found_problems))
 
 
-def body_problem(body: str) -> str | None:
-    """Name what a PR body lacks or has too much of; None when it passes."""
+def body_problems(body: str) -> list[str]:
+    """List every failing PR body rule in one pass; empty when it passes."""
+    problems: list[str] = []
     if not UNDO_LINE.search(body):
-        return "PR body needs a line that starts `Undo:` and lists the undo steps"
+        problems.append(
+            "PR body needs a line that starts `Undo:` and lists the undo steps"
+        )
     if len(_diagrams(body)) < 2:
-        return (
+        problems.append(
             "PR body needs a `Before and after` part with two or more Mermaid diagrams: "
             "one of the old flow and one of the new flow for each main change, "
             "or two or more of the new flows when no old flow exists"
         )
-    if problem := _label_problem(body):
-        return problem
-    for found in NOT_CHECKED_LINE.findall(body):
-        if not EMPTY_ANSWER.fullmatch(found.strip().rstrip(".")):
-            return _size_problem(body)
-    return (
-        "PR body needs a line that starts `Not checked:`, with the answer on that line: "
-        "`Not checked: <what no check covered>`, "
-        "or `Not checked: None — <reason>`"
+    problems.extend(_label_problems(body))
+    has_not_checked = any(
+        not EMPTY_ANSWER.fullmatch(found.strip().rstrip("."))
+        for found in NOT_CHECKED_LINE.findall(body)
     )
+    if not has_not_checked:
+        problems.append(
+            "PR body needs a line that starts `Not checked:`, with the answer on that line: "
+            "`Not checked: <what no check covered>`, "
+            "or `Not checked: None — <reason>`"
+        )
+    problems.extend(_size_problems(body))
+    return problems
+
+
+def body_problem(body: str) -> str | None:
+    """Name what a PR body lacks or has too much of; None when it passes."""
+    problems = body_problems(body)
+    return "\n".join(problems) if problems else None
 
 
 def _at(value: JsonValue, *keys: str) -> JsonValue:
@@ -276,17 +293,24 @@ def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
     if policy is not None and _at(pull, "base", "ref") != policy["base"]:
         return None
     body = str(pull.get("body") or "")
-    problem = body_problem(body)
-    if not problem and policy is not None and policy["ui_paths"]:
-        problem = ui_problem(
-            root,
-            str(_at(pull, "base", "repo", "full_name") or ""),
-            (number, str(_at(pull, "head", "sha") or "")),
-            body,
-            policy["ui_paths"],
+    problems = body_problems(body)
+    if (
+        policy is not None
+        and policy["ui_paths"]
+        and (
+            ui := ui_problem(
+                root,
+                str(_at(pull, "base", "repo", "full_name") or ""),
+                (number, str(_at(pull, "head", "sha") or "")),
+                body,
+                policy["ui_paths"],
+            )
         )
-    if problem:
-        return f"{problem}. Edit the PR text; this check runs again on each edit."
+    ):
+        problems.append(ui)
+    if problems:
+        joined = "\n".join(problems)
+        return f"{joined}. Edit the PR text; this check runs again on each edit."
     return None
 
 
@@ -325,8 +349,200 @@ def fetch_pull(root: Path, repository: str, number: int) -> JsonObject:
     return pull
 
 
-def pr_text_command(root: Path, pr: str) -> int:
-    """Run the CI text check on a pull request, given by URL or number; 1 with the reason on a fault."""
+def _local_changed_files(root: Path, base: str) -> list[dict[str, JsonValue]]:
+    """Changed and untracked files against base, shaped like GitHub PR file records."""
+    diff_out = subprocess.run(
+        ["git", "diff", "--name-status", "-M", "-z", base, "--"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if diff_out.returncode != 0:
+        detail = diff_out.stderr.strip() or "git diff failed"
+        raise ValueError(
+            f"Cannot compare local changes against --base {base!r}: {detail}"
+        )
+    items: list[dict[str, JsonValue]] = []
+    seen: set[str] = set()
+    if diff_out.stdout:
+        tokens = diff_out.stdout.split("\0")
+        idx = 0
+        while idx < len(tokens) and tokens[idx]:
+            status = tokens[idx]
+            idx += 1
+            if status.startswith(("R", "C")) and idx + 1 < len(tokens):
+                prev, curr = tokens[idx], tokens[idx + 1]
+                idx += 2
+                items.append(
+                    {"filename": curr, "previous_filename": prev, "status": "renamed"}
+                )
+                seen.add(curr)
+            elif idx < len(tokens):
+                curr = tokens[idx]
+                idx += 1
+                kind = "removed" if status == "D" else "modified"
+                items.append({"filename": curr, "status": kind})
+                seen.add(curr)
+    untracked = subprocess.run(
+        [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if untracked.returncode == 0:
+        for name in untracked.stdout.split("\0"):
+            if name and name not in seen and (root / name).is_file():
+                items.append({"filename": name, "status": "added"})
+                seen.add(name)
+    return items
+
+
+def _binary_tracked_paths(root: Path, base: str, names: list[str]) -> set[str]:
+    if not names:
+        return set()
+    done = subprocess.run(
+        ["git", "diff", "--numstat", "--no-renames", "-z", base, "--", *names],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        return set()
+    binary: set[str] = set()
+    for entry in done.stdout.split("\0"):
+        if not entry:
+            continue
+        added, removed, path = entry.split("\t", 2)
+        if added == "-" and removed == "-":
+            binary.add(path)
+    return binary
+
+
+def _attach_local_patches(
+    root: Path, base: str, items: list[dict[str, JsonValue]], patterns: list[str]
+) -> None:
+    from ui_proof import matches
+
+    tracked = [
+        str(item["filename"])
+        for item in items
+        if item.get("status") not in {"removed", "added"}
+        and matches(str(item["filename"]), patterns)
+    ]
+    binary = _binary_tracked_paths(root, base, tracked)
+    for item in items:
+        name = str(item["filename"])
+        if item.get("status") == "removed" or not matches(name, patterns):
+            continue
+        if item.get("status") == "added":
+            path = root / name
+            if path.is_file():
+                raw = path.read_bytes()
+                if b"\x00" not in raw[:8192]:
+                    text = raw.decode(errors="replace")
+                    item["patch"] = "\n".join(f"+{line}" for line in text.splitlines())
+            continue
+        if name in binary:
+            continue
+        done = subprocess.run(
+            ["git", "diff", base, "--", name],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode == 0 and done.stdout:
+            item["patch"] = done.stdout
+
+
+def _local_gitlab_context(root: Path) -> tuple[str, str | None] | None:
+    from forge import detect_forge, gitlab_origin
+    from shipping import ShippingError, git
+
+    if detect_forge(root) != "gitlab":
+        return None
+    try:
+        origin_url = git(root, "remote", "get-url", "origin").strip()
+        return gitlab_origin(origin_url)
+    except (ShippingError, ValueError):
+        return None
+
+
+def _verify_local_base(root: Path, base: str) -> str | None:
+    commit_ref = base + "^{commit}"
+    done = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", commit_ref],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        detail = done.stderr.strip() or "unknown revision"
+        return f"Cannot compare local changes against --base {base!r}: {detail}"
+    return None
+
+
+def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
+    from plans import default_branch_point
+    from shipping import ShippingError, load_policy
+
+    body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
+    problems = body_problems(body)
+    base_error = _verify_local_base(root, base) if base is not None else None
+    if base_error is not None:
+        problems.append(base_error)
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        policy = None
+    if policy is not None and policy["ui_paths"] and base_error is None:
+        ref = base or default_branch_point(root) or "HEAD"
+        try:
+            files = _local_changed_files(root, ref)
+        except ValueError as error:
+            problems.append(str(error))
+        else:
+            _attach_local_patches(root, ref, files, policy["ui_paths"])
+            problems.extend(
+                _ui_form_problems(
+                    files,
+                    body,
+                    policy["ui_paths"],
+                    lambda plan: (root / plan).read_text(),
+                    gitlab=_local_gitlab_context(root),
+                )
+            )
+    if problems:
+        joined = "\n".join(problems)
+        print(f"Hard Eng: {joined}", file=sys.stderr)
+        return 1
+    print(f"PASS pr-text: {body_file}")
+    return 0
+
+
+def pr_text_command(
+    root: Path,
+    pr: str | None = None,
+    body_file: str | None = None,
+    base: str | None = None,
+) -> int:
+    """Run the CI text check on a pull request or local body file; 1 with the reason on a fault."""
+    if body_file:
+        if pr:
+            print(
+                "Hard Eng: pass either --pr or --body-file, not both", file=sys.stderr
+            )
+            return 1
+        return _local_pr_text(root, body_file, base)
+    if not pr:
+        print(
+            "Hard Eng: pass --pr <URL or number> or --body-file <path>", file=sys.stderr
+        )
+        return 1
     from forge import detect_forge, is_gitlab_mr_url
 
     if is_gitlab_mr_url(pr) or (pr.isdecimal() and detect_forge(root) == "gitlab"):
@@ -355,22 +571,24 @@ def pr_text_command(root: Path, pr: str) -> int:
     return 0
 
 
-def ui_problem(
-    root: Path,
-    repository: str,
-    pull: tuple[int, str],
+def _ui_form_problems(
+    files: list[dict[str, JsonValue]],
     body: str,
     patterns: list[str],
-) -> str | None:
-    """The screen-evidence form of a PR that changes a UI file; CI has no captures, so it checks forms only."""
+    read_plan: Callable[[str], str],
+    *,
+    gitlab: tuple[str, str | None] | None = None,
+) -> list[str]:
     from look import block_problem
     from plan_parent import named_parents
     from plans import is_plan_path
-    from ship_evidence import UI_APPEARANCE_UNCHANGED, attachment_urls
-    from shipping import ShippingError, gh
+    from ship_evidence import (
+        UI_APPEARANCE_UNCHANGED,
+        after_attachment_count,
+        attachment_urls,
+    )
     from ui_proof import (
         Change,
-        changed_files,
         file_names,
         plans_reference_problem,
         reference_problem,
@@ -378,18 +596,20 @@ def ui_problem(
         visible_files,
     )
 
-    owner, _, name = repository.partition("/")
-    number, head_sha = pull
+    problems: list[str] = []
+    urls: list[str] = []
+    ui_paths = file_names(files, patterns)
     try:
-        files = changed_files(root, owner, name, number)
-    except ShippingError as error:
-        return f"The list of files that the PR changes is unavailable ({error})"
-    try:
-        urls = attachment_urls(body, file_names(files, patterns), patterns)
+        urls = attachment_urls(body, ui_paths, patterns, gitlab=gitlab)
     except ValueError as error:
-        return str(error)
-    if urls and (problem := block_problem(body, len(urls) // 2)):
-        return problem
+        problems.append(str(error))
+    after_count = (
+        len(urls) // 2
+        if urls
+        else (after_attachment_count(body, gitlab) if ui_paths else 0)
+    )
+    if after_count and (problem := block_problem(body, after_count)):
+        problems.append(problem)
     changes = [
         Change(
             name,
@@ -405,21 +625,60 @@ def ui_problem(
         for item in files
         if is_plan_path(Path(str(item["filename"]))) and item.get("status") != "removed"
     ]
-    if not plans and (problem := reference_problem("", visible, body, note)):
-        return problem
-    texts = {}
+    if not plans:
+        if problem := reference_problem("", visible, body, note):
+            problems.append(problem)
+        return problems
+    texts: dict[str, str] = {}
     for plan in plans:
-        endpoint = f"repos/{owner}/{name}/contents/{plan}?ref={head_sha}"
         try:
-            texts[plan] = gh(
-                root, "api", "-H", "Accept: application/vnd.github.raw", endpoint
-            )
-        except ShippingError as error:
-            return f"The plan {plan} cannot be read at the PR head ({error})"
-    parents = named_parents(texts)
-    return plans_reference_problem(
-        [text for plan, text in texts.items() if plan not in parents],
-        visible,
-        body,
-        note,
-    )
+            texts[plan] = read_plan(plan)
+        except (OSError, ValueError) as error:
+            problems.append(f"The plan {plan} cannot be read at the PR head ({error})")
+    if texts:
+        parents = named_parents(texts)
+        if problem := plans_reference_problem(
+            [text for plan, text in texts.items() if plan not in parents],
+            visible,
+            body,
+            note,
+        ):
+            problems.append(problem)
+    return problems
+
+
+def ui_problems(
+    root: Path,
+    repository: str,
+    pull: tuple[int, str],
+    body: str,
+    patterns: list[str],
+) -> list[str]:
+    """List all screen-evidence form faults of a PR that changes a UI file."""
+    from shipping import ShippingError, gh
+    from ui_proof import changed_files
+
+    owner, _, name = repository.partition("/")
+    number, head_sha = pull
+    try:
+        files = changed_files(root, owner, name, number)
+    except ShippingError as error:
+        return [f"The list of files that the PR changes is unavailable ({error})"]
+
+    def read_remote_plan(plan: str) -> str:
+        endpoint = f"repos/{owner}/{name}/contents/{plan}?ref={head_sha}"
+        return gh(root, "api", "-H", "Accept: application/vnd.github.raw", endpoint)
+
+    return _ui_form_problems(files, body, patterns, read_remote_plan)
+
+
+def ui_problem(
+    root: Path,
+    repository: str,
+    pull: tuple[int, str],
+    body: str,
+    patterns: list[str],
+) -> str | None:
+    """The screen-evidence form of a PR that changes a UI file; CI has no captures, so it checks forms only."""
+    problems = ui_problems(root, repository, pull, body, patterns)
+    return "\n".join(problems) if problems else None

@@ -847,14 +847,32 @@ def bun_node(storage: Path, environment: dict[str, str]) -> None:
         )
 
 
-def replace_file(path: Path, text: str, mode: int = 0o644) -> None:
-    """A concurrent reader sees the old or the new file, never a partial one."""
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+def replace_file(
+    target: Path,
+    content: bytes | str,
+    mode: int | None = None,
+    *,
+    follow_symlink: bool = False,
+) -> None:
+    """Swap in the whole file atomically via mkstemp so readers never see partial writes."""
+    data = content.encode() if isinstance(content, str) else content
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if follow_symlink and target.is_symlink():
+        target.write_bytes(data)
+        return
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{target.name}-", dir=target.parent
+    )
     try:
-        with os.fdopen(descriptor, "w") as file:
-            file.write(text)
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+        if mode is not None:
+            os.chmod(temporary, mode)
+        elif target.exists() and not target.is_symlink():
+            shutil.copymode(target, temporary)
+        else:
+            os.chmod(temporary, 0o644)
+        Path(temporary).replace(target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise

@@ -8,7 +8,7 @@ from types import ModuleType
 
 import pytest
 import yaml
-from conftest import commit, git, init
+from conftest import commit, git, init, line_coverage
 from dart_boundaries import nested_package_patterns, validate_dart_boundaries
 from fallow_report import Report, validate_scanner_command
 from gate_config import (
@@ -29,7 +29,7 @@ from project_setup import (
     javascript_manager,
     strict_scanner_flags,
 )
-from reports import completed_tests, line_coverage
+from reports import completed_tests
 from shipping import ShippingPolicy
 
 ROOT_ANALYZER = ["dart", "analyze", "--fatal-infos", "."]

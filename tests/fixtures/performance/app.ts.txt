@@ -153,11 +153,26 @@ export async function load(blocks: Db, session: Db, db: Db, users: Db, orders: D
   return [fourth, user, org, left, right, top, bottom, same, ids.map((id) => new URL(id).host), links.map(({ href }) => new URL(href))];
 }
 
-export function queries(db: Db, prisma: Prisma, supabase: Supabase, args: object) {
+export function queries(db: Db, prisma: Prisma, supabase: Supabase, other: Other, args: object) {
   return [
     // ruleid: whole-row-query-javascript
+    supabase.from("users").select(),
+    // ruleid: whole-row-query-javascript
     supabase.from("users").select("*"),
+    // ruleid: whole-row-query-javascript
+    supabase.from("users").select(" * "),
+    // ruleid: whole-row-query-javascript
+    supabase.from("users").select("*, profiles(id)"),
+    // ruleid: whole-row-query-javascript
+    supabase.from("users").select("users.*, profiles(id)", { count: "exact" }),
+    // ruleid: whole-row-query-javascript
+    supabase.from("users").select("profiles(id), *"),
+    supabase.from("users").select("*", { count: "exact", head: true }),
+    supabase.from("users").select("count(*)"),
+    supabase.from("users").select("id, count(*)"),
     supabase.from("users").select("id,name"),
+    supabase.from("users").select("id, profiles(id)"),
+    other.select("*"),
     // ruleid: whole-row-query-javascript
     db.select().from(usersTable),
     db.select({ id: usersTable.id }).from(usersTable),

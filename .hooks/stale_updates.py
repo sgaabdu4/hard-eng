@@ -275,17 +275,12 @@ class Tidy:
     def named_commits(self, cwd: Path, refs: list[str], tips: list[str]) -> set[str]:
         """The tips and both commit ids of every line in the logs of the refs; a zero id is no commit."""
         commits = set(tips)
-        for ref in refs:
-            log = Path(
-                tidy_git(
-                    cwd,
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-path",
-                    f"logs/{ref}",
-                ).strip()
-            )
-            commits |= logged_ids(log)
+        if refs:
+            args = [item for ref in refs for item in ("--git-path", f"logs/{ref}")]
+            output = tidy_git(cwd, "rev-parse", "--path-format=absolute", *args)
+            for line in output.splitlines():
+                if line.strip():
+                    commits |= logged_ids(Path(line.strip()))
         return {commit for commit in commits if commit.strip("0")}
 
     def unreachable(self, commits: set[str], *excluded: str) -> list[str]:

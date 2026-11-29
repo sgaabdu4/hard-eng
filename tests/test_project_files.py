@@ -214,3 +214,86 @@ def test_a_line_is_told_one_time_while_a_check_keeps_its_listings(
         project_files.tell_once("note\nother\n")
     project_files.tell_once("note\nnote\n")
     assert capsys.readouterr().err == "note\nmore\nother\nnote\nnote\n"
+
+
+def test_refuse_ignored_locks_batches_git_check_ignore_into_one_subprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".gitignore").write_text("pkg-c/uv.lock\n")
+    locks = [repo / f"pkg-{c}/uv.lock" for c in ("a", "b", "c")]
+    calls: list[list[str]] = []
+    orig = project_files.subprocess.run
+
+    def spy(
+        cmd: list[str],
+        *,
+        cwd: Path,
+        input: str = "",
+        capture_output: bool = True,
+        text: bool = True,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        return orig(
+            cmd,
+            cwd=cwd,
+            input=input,
+            capture_output=capture_output,
+            text=text,
+            check=check,
+        )
+
+    monkeypatch.setattr(project_files.subprocess, "run", spy)
+    with pytest.raises(ValueError, match="pkg-c/uv.lock is ignored by Git"):
+        project_files.refuse_ignored_locks(repo, locks, set(), ask_git=True)
+    assert len(calls) == 1
+    assert "--stdin" in calls[0]
+
+
+def test_replace_file_is_atomic_mkstemp_and_handles_symlinks(tmp_path: Path) -> None:
+    import update
+
+    target = tmp_path / "file.txt"
+    target.write_bytes(b"old")
+    target.chmod(0o755)
+    (tmp_path / "file.txt.hard-eng-pending").mkdir()
+    update.replace_file(target, b"new")
+    assert target.read_bytes() == b"new"
+    assert target.stat().st_mode & 0o777 == 0o755
+
+    real = tmp_path / "real.txt"
+    real.write_bytes(b"before")
+    link = tmp_path / "link.txt"
+    link.symlink_to(real)
+    update.replace_file(link, b"through")
+    assert link.is_symlink()
+    assert real.read_bytes() == b"through"
+
+    project_files.replace_file(link, "replaced", mode=0o644)
+    assert not link.is_symlink()
+    assert link.read_text() == "replaced"
+
+
+def test_stale_updates_named_commits_batches_rev_parse_into_one_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import stale_updates
+
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    calls: list[tuple[str, ...]] = []
+    orig = stale_updates.tidy_git
+
+    def spy(cwd: Path, *args: str) -> str:
+        calls.append(args)
+        return orig(cwd, *args)
+
+    monkeypatch.setattr(stale_updates, "tidy_git", spy)
+    tidy = object.__new__(stale_updates.Tidy)
+    stale_updates.Tidy.named_commits(
+        tidy, repo, ["HEAD", "refs/heads/main", "refs/heads/dev"], []
+    )
+    assert len(calls) == 1
+    assert calls[0].count("--git-path") == 3

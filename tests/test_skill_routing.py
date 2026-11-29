@@ -139,6 +139,14 @@ ROUTES = [
         "client-report",
     ),
     (
+        "Create a standalone HTML explainer with interactive SVG diagrams for our architecture",
+        "visual-artifact",
+    ),
+    (
+        "Make a general printable PDF infographic explaining how the pipeline works",
+        "visual-artifact",
+    ),
+    (
         "Run the Trello coordinator now: answer every card comment and move cards with proof",
         "trello-coordinator",
     ),
@@ -266,3 +274,200 @@ def test_misrouting_and_overlapping_descriptions_are_caught() -> None:
     assert similarity_failures(index) == [
         "he-copy and he-ship are 1.00 alike (limit 0.4)"
     ]
+
+
+def test_visual_artifact_boundary_against_client_report_and_he_plan() -> None:
+    index = Index(descriptions(SOURCE))
+    assert (
+        ranked(
+            index,
+            "Make a PDF report for the client showing what we changed since last week",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Design a printable PDF showing what's new in the app for our client",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Build a PDF brief on the app updates for our client",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a PDF release document with screenshots of the new app features for our client",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Produce a standalone PDF file with screenshots of the new release for our client",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a visual PDF status report for our customer with screenshots of the new release",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a one-page PDF with screenshots of the new release for the customer",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Make a standalone PDF with screenshots of the new release for the customer",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Build a PDF showing what shipped, with screenshots, for the customer",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Craft a PDF with screenshots of what shipped for the customer",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a PDF showing how our checkout flow works",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Build a PDF showing how the onboarding flow works",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Give me a PDF explainer of the signup flow with screenshots for our customers",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Give me visual proof with screenshots of what changed in the browser",
+        )[0]
+        == "e2e"
+    )
+    assert (
+        ranked(
+            index,
+            "Verify the signup flow in the browser and take screenshots",
+        )[0]
+        == "e2e"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a PDF for our customer with screenshots of what shipped in the checkout flow",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Draw the architecture of our backend",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Draw a flowchart of our onboarding process",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a printable PDF guide to using our app offline",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Verify the signup walkthrough in the browser and take screenshots",
+        )[0]
+        == "e2e"
+    )
+    assert (
+        ranked(
+            index,
+            "Show the customer what shipped this week in a PDF walkthrough with screenshots",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
+            "Design the architecture and public API for our billing system",
+        )[0]
+        == "codebase-design"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a standalone PDF file explaining our deployment pipeline",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a PDF explainer for our deployment pipeline",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Make a one-page PDF explainer about how database backups work",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Create an architecture map of our backend services",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(index, "Plan the UI screen changes before writing production code")[0]
+        == "he-plan"
+    )
+    assert (
+        ranked(
+            index,
+            "Build an interactive HTML explainer page with custom SVG diagrams",
+        )[0]
+        == "visual-artifact"
+    )

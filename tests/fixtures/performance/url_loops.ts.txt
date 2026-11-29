@@ -1,0 +1,170 @@
+export function checkUrls(
+  ids: string[],
+  rows: { url: string; href: string; data: { href: string } }[],
+  entries: [string, string][],
+  params: Record<string, string>,
+  groups: { links: string[] }[],
+  base: string,
+  jobPromise: Promise<{ id: string }>,
+): number {
+  const outside = new URL(base);
+  const outsideParse = URL.parse(base);
+  let count = outside.host.length + (outsideParse?.host.length ?? 0);
+  void jobPromise.then((job) => count + job.id.length + (URL.parse(base)?.host.length ?? 0));
+  count += ids.reduce((acc, item) => acc + new URL(item).host.length, 0);
+  // ruleid: url-parse-in-loop-javascript
+  count += ids.reduce((acc, item) => acc + (URL.parse(base)?.host.length ?? 0) + item.length, 0);
+
+  for (const part of new URL(base).pathname.split("/")) {
+    count += part.length;
+  }
+  for (const part of (URL.parse(base)?.pathname ?? "").split("/")) {
+    count += part.length;
+  }
+  new URL(base).searchParams.forEach((value) => {
+    count += value.length;
+  });
+
+  for (const id of ids) {
+    const trimmed = id.trim();
+    count += new URL(trimmed).host.length;
+    count += URL.parse(trimmed)?.host.length ?? 0;
+    count += new URL("/api", id).host.length;
+    count += URL.parse("/api", id)?.host.length ?? 0;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(base).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+    const copy = base;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(copy).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(copy)?.host.length ?? 0;
+  }
+
+  for (let id of ids) {
+    let target = id.trim();
+    count += new URL(target).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+  }
+
+  for (const key in rows) {
+    count += new URL(rows[Number(key)].url).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(base).host.length;
+  }
+
+  for (let i = 0; i < rows.length; i++) {
+    const rowUrl = rows[i].url;
+    count += new URL(rowUrl).host.length;
+    count += URL.parse(rowUrl)?.host.length ?? 0;
+    const row = rows[i];
+    const href = row.href;
+    count += new URL(href).host.length;
+    count += URL.parse(href)?.host.length ?? 0;
+    const copy = base;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(copy).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+  }
+
+  for (const row of rows) {
+    const data = row.data;
+    const href = data.href;
+    count += new URL(href).host.length;
+    const { url } = row;
+    count += new URL(url).host.length;
+    const [, suffix] = row.url.split("/");
+    count += new URL(suffix, base).host.length;
+  }
+
+  for (const [key, value] of entries) {
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += (URL.parse(base)?.host.length ?? 0) + key.length;
+    count += new URL(value).host.length + key.length;
+    const trimmed = value.trim();
+    count += URL.parse(trimmed)?.host.length ?? 0;
+  }
+
+  for (const [key, value] of Object.entries(params)) {
+    // regular comment above code must not suppress the next statement
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += (URL.parse(base)?.host.length ?? 0) + key.length;
+    // URL.parse(base) inside a line comment stays ignored
+    /* before */
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += new URL(base).host.length; /* after */
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += "https://docs.example.com".length + (URL.parse(base)?.host.length ?? 0);
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += "image/*".length + (URL.parse(base)?.host.length ?? 0); /* trailing block comment */
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += 10 / (URL.parse(base)?.host.length ?? 1) / 2;
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += count! / Number(URL.parse(base)?.searchParams.get("capacity")); // normalize by capacity
+    const tagged = /* note */ value; // TODO: prepend URL.parse(base).pathname
+    count += tagged.length + value.replace(/'/g, "").length; /* Node's URL.parse(base) rejects quoted hosts. */
+    // ruleid: regex-built-in-function-javascript
+    count += Number(ids.some((segment) => /'/.test(segment))); /* Don't use URL.parse(base) here. */
+    const href = value.trim();
+    const normalized = href.toLowerCase();
+    count += URL.parse(normalized)?.host.length ?? 0;
+  }
+
+  for (const [key, value] of Object.entries(params)) {
+    count +=
+      `Documentation:
+      // ruleid: url-parse-in-loop-javascript-destructuring
+      https://docs.example.com`.length + (URL.parse(base)?.host.length ?? 0) + key.length + value.length;
+  }
+
+  for (const [key, value] of Object.entries(params)) {
+    const annotated = /** @type {string} */ (value); // TODO: prepend URL.parse(base).pathname
+    count += key.length + annotated.length;
+  }
+
+  for (const [key, value] of new URL(base).searchParams.entries()) {
+    count += key.length + value.length;
+  }
+
+  for (const { href } of rows) {
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += URL.parse(base)?.host.length ?? 0;
+    count += new URL(href).host.length;
+  }
+
+  // ruleid: url-parse-in-loop-javascript
+  const viaParse = ids.map((id) => URL.parse(base)?.host === id);
+  const viaDestruct = rows.map(({ href }) => URL.parse(href)?.host);
+  // ruleid: url-parse-in-loop-javascript
+  const viaDestructBad = rows.map(({ href }) => (URL.parse(base)?.host ?? "") + href);
+  const viaTupleOk = entries.map(([k, v]) => (URL.parse(v)?.host ?? "") + k);
+  // ruleid: url-parse-in-loop-javascript
+  const viaTupleBad = entries.map(([k, v]) => (URL.parse(base)?.host ?? "") + k + v);
+  ids.forEach((id) => {
+    const trimmed = id.trim();
+    count += new URL(trimmed).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(base).host.length;
+  });
+  ids.forEach(function (id) {
+    const trimmed = id.trim();
+    count += URL.parse(trimmed)?.host.length ?? 0;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+  });
+
+  for (const group of groups) {
+    for (const link of group.links) {
+      const cleaned = link.trim();
+      count += new URL(cleaned).host.length;
+      count += new URL(link).host.length;
+      // ruleid: url-parse-in-loop-javascript
+      count += new URL(base).host.length;
+    }
+  }
+
+  return count + viaParse.length + viaDestruct.length + viaDestructBad.length + viaTupleOk.length + viaTupleBad.length;
+}

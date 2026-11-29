@@ -835,19 +835,7 @@ def gitlab_mr_text_problem(
     pull: _PullRequest, root: Path, host: str, project: str, iid: int
 ) -> str | None:
     """Run Hard Eng's PR text + UI form rules against a GitLab MR."""
-    from look import block_problem
-    from plan_parent import named_parents
-    from plans import is_plan_path
-    from pr_text import body_problem
-    from ship_evidence import UI_APPEARANCE_UNCHANGED, attachment_urls
-    from ui_proof import (
-        Change,
-        file_names,
-        plans_reference_problem,
-        reference_problem,
-        ui_names,
-        visible_files,
-    )
+    from pr_text import _ui_form_problems, body_problems
     from update_runner import UPDATE_BRANCH
 
     if pull.head_ref == UPDATE_BRANCH and pull.head_repository == pull.base_repository:
@@ -858,57 +846,29 @@ def gitlab_mr_text_problem(
         policy = None
     if policy is not None and pull.base_ref != policy["base"]:
         return None
-    problem = body_problem(pull.body)
-    if not problem and policy is not None and policy["ui_paths"]:
-        files = gitlab_changed_files(root, host, project, iid)
+    problems = body_problems(pull.body)
+    if policy is not None and policy["ui_paths"]:
         try:
-            urls = attachment_urls(
-                pull.body,
-                file_names(files, policy["ui_paths"]),
-                policy["ui_paths"],
-                gitlab_host=host,
-                gitlab_project=project,
+            files = gitlab_changed_files(root, host, project, iid)
+        except ShippingError as error:
+            problems.append(
+                f"The list of files that the MR changes is unavailable ({error})"
             )
-        except ValueError as error:
-            problem = str(error)
         else:
-            if urls and (block := block_problem(pull.body, len(urls) // 2)):
-                problem = block
-            else:
-                changes = [
-                    Change(
-                        name,
-                        item["patch"]
-                        if is_new and isinstance(item.get("patch"), str)
-                        else None,
-                    )
-                    for item in files
-                    for name, is_new in ui_names(item, policy["ui_paths"])
-                ]
-                visible = visible_files(changes)
-                note = bool(UI_APPEARANCE_UNCHANGED.search(pull.body))
-                plans = [
-                    str(item["filename"])
-                    for item in files
-                    if is_plan_path(Path(str(item["filename"])))
-                    and item.get("status") != "removed"
-                ]
-                if not plans:
-                    problem = reference_problem("", visible, pull.body, note)
-                else:
-                    texts = {
-                        plan: gitlab_raw_file(root, host, project, plan, pull.head_sha)
-                        for plan in plans
-                    }
-                    parents = named_parents(texts)
-                    problem = plans_reference_problem(
-                        [text for plan, text in texts.items() if plan not in parents],
-                        visible,
-                        pull.body,
-                        note,
-                    )
-    if problem:
-        return f"{problem}. Edit the MR description, then re-run `pr-text` or trigger a new MR pipeline."
+            problems.extend(
+                _ui_form_problems(
+                    files,
+                    pull.body,
+                    policy["ui_paths"],
+                    lambda plan: gitlab_raw_file(
+                        root, host, project, plan, pull.head_sha
+                    ),
+                    gitlab=(host, project),
+                )
+            )
+    if problems:
+        joined = "\n".join(problems)
+        return f"{joined}. Edit the MR description, then re-run `pr-text` or trigger a new MR pipeline."
     return None
 
 

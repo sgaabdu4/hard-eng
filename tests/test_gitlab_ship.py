@@ -642,3 +642,145 @@ def test_gitlab_review_fixes_pagination_long_body_uploads_and_merged_results(
         mr_clean, mergeable=False, mergeable_state="dirty"
     )
     assert gitlab_ship._pull_changed(mr_clean, mr_conflict) is True
+
+
+def test_collect_gitlab_usage_fetches_pipeline_jobs_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    import gitlab_tools
+
+    barrier = threading.Barrier(2, timeout=2)
+
+    def fake_items(
+        _root: Path, endpoint: str, _label: str, *, hostname: str | None = None
+    ) -> list[dict[str, object]]:
+        barrier.wait()
+        pid = int(endpoint.split("/pipelines/")[1].split("/")[0])
+        return [{"name": f"job-{pid}", "status": "success", "duration": 60.0}]
+
+    monkeypatch.setattr(gitlab_tools, "glab_api_items", fake_items)
+    grouped, minutes, counts = gitlab_tools._collect_gitlab_usage(
+        tmp_path,
+        "gitlab.com",
+        "acme%2Fapp",
+        [{"id": 1, "source": "push"}, {"id": 2, "source": "merge_request_event"}],
+    )
+    assert counts["jobs"] == 2
+    assert minutes["total"] == 2.0
+    assert ("push", "job-1") in grouped and ("merge_request_event", "job-2") in grouped
+
+
+def test_gitlab_local_body_file_and_mr_multi_error_reporting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import look
+    from test_shipping import _DIAGRAM
+    from test_ui_quality import sample_record
+
+    repo, _, _ = _make_gitlab_repo(
+        tmp_path / "gl", "https://gitlab.com/acme/sub/app.git"
+    )
+    gates = json.loads((repo / "hard-eng.gates.json").read_text())
+    gates["shipping"]["ui_paths"] = ["src/**"]
+    (repo / "hard-eng.gates.json").write_text(json.dumps(gates))
+    (repo / "src").mkdir()
+    (repo / "src/App.tsx").write_text("export const A = () => <p>old</p>;\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init ui")
+    (repo / "src/App.tsx").write_text("export const A = () => <p>new</p>;\n")
+    body_text = (
+        "Undo: revert.\n"
+        + _DIAGRAM * 2
+        + "Not checked: live runner.\n"
+        + "Before: ![b](/uploads/11111111111111111111111111111111/before.png)\n"
+        + "After: ![a](/uploads/22222222222222222222222222222222/after.png)\n"
+        + look.block_text(sample_record(images=1))
+        + "\n"
+    )
+    body = tmp_path / "body.md"
+    body.write_text(body_text)
+    assert pr_text.pr_text_command(repo, body_file=str(body), base="HEAD") == 0
+    assert "PASS pr-text:" in capsys.readouterr().out
+
+    pull = shipping._PullRequest(
+        state="open",
+        draft=False,
+        head_ref="feat/ui",
+        head_sha="b" * 40,
+        head_repository="acme/sub/app",
+        base_ref="main",
+        base_repository="acme/sub/app",
+        body="Undo: revert.\n" + _DIAGRAM * 2,
+        mergeable=True,
+        mergeable_state="clean",
+        merged=False,
+        merged_at=None,
+        merge_commit_sha=None,
+        commits=1,
+        rebaseable=True,
+        base_sha="a" * 40,
+    )
+
+    def _changed(
+        _root: Path, _host: str, _project: str, _iid: int
+    ) -> list[dict[str, object]]:
+        return [{"filename": "src/App.tsx", "patch": "+<p>hi</p>"}]
+
+    monkeypatch.setattr(gitlab_ship, "gitlab_changed_files", _changed)
+    problem = gitlab_ship.gitlab_mr_text_problem(
+        pull, repo, "gitlab.com", "acme/sub/app", 5
+    )
+    assert problem is not None
+    assert "Not checked:" in problem
+    assert "UI changes require distinct Before and After" in problem
+
+    def _diff_error(
+        _root: Path, _host: str, _project: str, _iid: int
+    ) -> list[dict[str, object]]:
+        raise shipping.ShippingError("gitlab 502")
+
+    monkeypatch.setattr(gitlab_ship, "gitlab_changed_files", _diff_error)
+    empty_pull = dataclasses.replace(pull, body="")
+    combined = gitlab_ship.gitlab_mr_text_problem(
+        empty_pull, repo, "gitlab.com", "acme/sub/app", 5
+    )
+    assert combined is not None
+    assert "Undo:" in combined
+    assert "gitlab 502" in combined
+
+    import http.client
+
+    import https_open
+
+    monkeypatch.undo()
+    monkeypatch.setenv("GITLAB_CI", "true")
+    monkeypatch.setenv("CI_API_V4_URL", "https://gitlab.com/api/v4")
+    monkeypatch.setenv("GITLAB_TOKEN", "tok")
+
+    def _no_glab(_name: str) -> None:
+        return None
+
+    def _truncated(_req: object, timeout: int = 30) -> object:
+        raise http.client.IncompleteRead(b"partial")
+
+    monkeypatch.setattr(forge.shutil, "which", _no_glab)
+    monkeypatch.setattr(https_open, "open_https", _truncated)
+    truncated_err = gitlab_ship.gitlab_mr_text_problem(
+        empty_pull, repo, "gitlab.com", "acme/sub/app", 5
+    )
+    assert truncated_err is not None
+    assert "Undo:" in truncated_err
+    assert "GitLab CI API" in truncated_err
+
+    dup_after = (
+        "After: ![a](/uploads/22222222222222222222222222222222/after.png)\n"
+        "After: ![b](https://gitlab.com/acme/sub/app/uploads/22222222222222222222222222222222/after.png)\n"
+    )
+    assert (
+        ship_evidence.after_attachment_count(dup_after, ("gitlab.com", "acme/sub/app"))
+        == 1
+    )

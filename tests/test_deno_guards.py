@@ -956,3 +956,38 @@ def test_deno_round8_dot_ignore_root_include_computed_skip_null_imports_and_inli
             directory=inline_only,
         )
     assert "deno update" not in str(exc.value)
+
+
+def test_workspace_member_manifests_precompiles_member_globs_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "deno.json").write_text(
+        json.dumps({"workspace": ["packages/*", "!packages/skip"]})
+    )
+    for name in ("a", "b", "c", "skip"):
+        pkg = ws / "packages" / name
+        pkg.mkdir(parents=True)
+        (pkg / "deno.json").write_text("{}\n")
+    calls = 0
+    orig = deno_setup._segment_glob_regex
+
+    def spy(pattern: str) -> object:
+        nonlocal calls
+        calls += 1
+        return orig(pattern)
+
+    monkeypatch.setattr(deno_setup, "_segment_glob_regex", spy)
+    found = deno_setup._workspace_member_manifests(ws)
+    assert len(found) == 3
+    assert calls == 2
+
+    calls = 0
+    manifests = [
+        ws / "deno.json",
+        *(ws / "packages" / n / "deno.json" for n in ("a", "b", "c", "skip")),
+    ]
+    kept = deno_setup.filter_deno_manifests(manifests, root=ws)
+    assert kept == [ws / "deno.json", ws / "packages/skip/deno.json"]
+    assert calls == 2

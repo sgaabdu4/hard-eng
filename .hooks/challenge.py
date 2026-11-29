@@ -113,11 +113,6 @@ def reviewers_for(host: str | None, root: Path | None = None) -> tuple[str, ...]
     return challenge_order_for(host_for(host), root, trusted_ref=trusted_base_ref(root))
 
 
-def reviewer_for(host: str | None, root: Path | None = None) -> str:
-    """The primary reviewer for the running host."""
-    return reviewers_for(host, root)[0]
-
-
 def command(reviewer: str, prompt: str, root: Path) -> list[str]:
     flags = cli_flags(reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root))
     if reviewer == "codex":

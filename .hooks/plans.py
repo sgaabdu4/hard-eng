@@ -169,11 +169,24 @@ def plan_status(content: str) -> str | None:
         return None
 
 
+def _collect(errors: list[str], check: Callable[[], object], prefix: str = "") -> None:
+    try:
+        check()
+    except ValueError as error:
+        errors.append(f"{prefix}{error}")
+
+
 def proof(content: str, allowed: set[str]) -> None:
-    result = field(content, "Result")
-    if result not in allowed:
-        raise ValueError(f"plan Result {result!r} must be one of {sorted(allowed)}")
-    evidence_field(content, "Evidence")
+    errors: list[str] = []
+    try:
+        result = field(content, "Result")
+        if result not in allowed:
+            errors.append(f"plan Result {result!r} must be one of {sorted(allowed)}")
+    except ValueError as error:
+        errors.append(str(error))
+    _collect(errors, lambda: evidence_field(content, "Evidence"))
+    if errors:
+        raise ValueError("; ".join(errors))
 
 
 def evidence_field(content: str, name: str) -> str:
@@ -185,17 +198,20 @@ def evidence_field(content: str, name: str) -> str:
     return value
 
 
-def plan_sections(content: str, *, allow_placeholders: bool = False) -> dict[str, str]:
+def _parse_sections(
+    content: str, *, allow_placeholders: bool = False
+) -> tuple[dict[str, str], list[str]]:
+    errors: list[str] = []
     if not allow_placeholders and PLACEHOLDERS.search(content):
-        raise ValueError("plan contains unfilled template placeholders")
+        errors.append("plan contains unfilled template placeholders")
     if not TITLE_LINE.search(content):
-        raise ValueError("plan needs a title")
+        errors.append("plan needs a title")
     parts = SECTION_HEADING.split(content + "\n")
     headings = [heading.strip() for heading in parts[1::2]]
     sections = dict(zip(headings, parts[2::2]))
     for heading in SECTIONS:
         if headings.count(heading) != 1 or not sections[heading].strip():
-            raise ValueError(f"plan needs one filled '## {heading}' section")
+            errors.append(f"plan needs one filled '## {heading}' section")
     bare = [
         f"line {number}: {line.strip()[:60]}"
         for number, line in enumerate(content.splitlines(), 1)
@@ -205,9 +221,16 @@ def plan_sections(content: str, *, allow_placeholders: bool = False) -> dict[str
         )
     ]
     if bare:
-        raise ValueError(
+        errors.append(
             f"plan N/A needs an inline reason: N/A — reason; {'; '.join(bare)}; add the reason after each N/A"
         )
+    return sections, errors
+
+
+def plan_sections(content: str, *, allow_placeholders: bool = False) -> dict[str, str]:
+    sections, errors = _parse_sections(content, allow_placeholders=allow_placeholders)
+    if errors:
+        raise ValueError("; ".join(errors))
     return sections
 
 
@@ -320,16 +343,19 @@ def ux_rules(content: str) -> None:
                 else ""
             )
         )
+    rule_errors: list[str] = []
     for label, ((verdict, text),) in given.items():
         if verdict == "Fail":
-            raise ValueError(
+            rule_errors.append(
                 f"UX Rules: {label} is Fail; fix the design, inspect it again and judge it again before it is shown"
             )
         if verdict == "Pass" and (absent := uncounted(text, rules[label])):
             example = ", ".join(f"3 {unit}" for unit in rules[label])
-            raise ValueError(
+            rule_errors.append(
                 f"UX Rules: {label} needs a number before the word {', '.join(absent)}; write the line like `- {label}: Pass — {example}`"
             )
+    if rule_errors:
+        raise ValueError("; ".join(rule_errors))
 
 
 def uncounted(text: str, units: list[str]) -> list[str]:
@@ -378,42 +404,10 @@ def ux_proof(
     age: Callable[[], bool] | None = None,
     plan: Path | None = None,
 ) -> None:
-    if NOT_APPLICABLE_WITH_REASON.fullmatch(content.strip()):
-        return
-    proof(content, {"Passed"})
-    image = r"!\[[^\]\n]*\]\((\S[^)\n]*)\)"
-    if not re.search(image, content):
-        raise ValueError(
-            "UX evidence needs a Markdown image reference to the rendered proposal"
-        )
-    if legacy and not SURFACE_FIELD.search(content):
-        return
-    surface = field(content, "Surface")
-    if not SURFACE_VALUE.fullmatch(surface):
-        raise ValueError(
-            "UX Surface needs Existing, New or Mock — actual screen or design-system owner"
-        )
-    before = field(content, "Before")
-    baseline = re.fullmatch(image, before)
-    if baseline is None and not (
-        surface.startswith(("New — ", "Mock — "))
-        and NOT_APPLICABLE_WITH_TEXT.fullmatch(before)
-    ):
-        raise ValueError(
-            "UX Before needs the actual baseline image; only a new app or design-system mock may explain its absence"
-        )
-    proposed = re.fullmatch(image, field(content, "Proposed"))
-    if proposed is None:
-        raise ValueError("UX Proposed needs a Markdown image of the rendered proposal")
-    if baseline and baseline[1] == proposed[1]:
-        raise ValueError(
-            "A visible UX change needs distinct before and proposed image references"
-        )
-    for name in ("Capture", "Review"):
-        evidence_field(content, name)
-    if not legacy:
-        judged_plan_controls(content, plan, age)
-        judged_rules(content, age)
+    from plan_runs import ux_proof_errors
+
+    if errors := ux_proof_errors(content, legacy=legacy, age=age, plan=plan):
+        raise ValueError("; ".join(errors))
 
 
 def readiness_errors(
@@ -426,6 +420,8 @@ def readiness_errors(
 ) -> list[str]:
     errors = []
     for name in ("Baseline + execution", "ux_reference"):
+        if not sections.get(name, "").strip():
+            continue
         try:
             if name == "Baseline + execution":
                 proof(sections[name], {"Passed"})
@@ -436,7 +432,8 @@ def readiness_errors(
     from plan_coverage import coverage_errors
     from plan_runs import run_errors
 
-    errors += run_errors(sections["Verification"], status, legacy, age)
+    if sections.get("Verification", "").strip():
+        errors += run_errors(sections["Verification"], status, legacy, age)
     return errors + coverage_errors(sections, legacy, age)
 
 
@@ -448,19 +445,19 @@ def no_blockers(text: str) -> bool:
 def draft_handoff(sections: dict[str, str]) -> tuple[str | None, str | None, list[str]]:
     """Validate the declared Draft pause without treating it as authorization."""
     decisions = sections["Decisions + authorization"]
-    errors = []
-    try:
-        handoff = field(decisions, "Handoff")
-        blockers = field(decisions, "Blockers")
-    except ValueError as error:
-        return None, None, [str(error)]
-    question = not no_blockers(blockers) and PLACEHOLDERS.search(blockers) is None
-    if handoff not in HANDOFFS:
+    found: dict[str, str] = {}
+    errors: list[str] = []
+    for name in ("Handoff", "Blockers"):
+        _collect(errors, lambda n=name: found.__setitem__(n, field(decisions, n)))
+    handoff, blockers = found.get("Handoff"), found.get("Blockers")
+    if handoff is not None and handoff not in HANDOFFS:
         errors.append("Handoff must be Clarification or Approval")
-    elif handoff == "Clarification" and not question:
-        errors.append("Clarification needs concrete Blockers")
-    elif handoff == "Approval" and not no_blockers(blockers) and not question:
-        errors.append("Approval Blockers must be None or a concrete decision")
+    elif handoff is not None and blockers is not None:
+        question = not no_blockers(blockers) and PLACEHOLDERS.search(blockers) is None
+        if handoff == "Clarification" and not question:
+            errors.append("Clarification needs concrete Blockers")
+        elif handoff == "Approval" and not no_blockers(blockers) and not question:
+            errors.append("Approval Blockers must be None or a concrete decision")
     return handoff, blockers, errors
 
 
@@ -589,57 +586,56 @@ def newer_fields(
     legacy: bool,
     changed: bool,
     age: Callable[[], bool] | None,
-) -> None:
+) -> list[str]:
     """Old Complete plans skip Same cause; Single source and Retro bind only edited plans."""
+    errors: list[str] = []
+    context = sections.get("Repository context", "")
     if not legacy:
-        reasoned(field(sections["Repository context"], "Same cause"), "Same cause")
-        acceptance_tests(sections)
+        if context.strip():
+            _collect(
+                errors,
+                lambda: reasoned(field(context, "Same cause"), "Same cause"),
+            )
+        if sections.get("Acceptance + steps", "").strip():
+            _collect(errors, lambda: acceptance_tests(sections))
     if not changed:
-        return
-    try:
-        field(sections["Repository context"], "Single source")
-        if status == "Complete":
-            reasoned(field(sections["Verification"], "Retro"), "Retro")
-    except ValueError:
-        if age is None or age():
-            raise
+        return errors
+    soft: list[str] = []
+    if context.strip():
+        _collect(soft, lambda: field(context, "Single source"))
+    if status == "Complete" and sections.get("Verification", "").strip():
+        _collect(
+            soft,
+            lambda: reasoned(field(sections["Verification"], "Retro"), "Retro"),
+        )
+    if soft and (age is None or age()):
+        errors.extend(soft)
+    return errors
 
 
 def validate_plan(path: Path, *, changed: bool = True) -> str:
     """Unchanged Complete plans predate later rules such as the E2E field."""
+    from plan_runs import active_plan_errors
+
     content = path.read_text()
-    sections = plan_sections(content)
-    status = header_status(content)
+    sections, errors = _parse_sections(content)
+    try:
+        status = header_status(content)
+    except ValueError as error:
+        errors.append(str(error))
+        raise ValueError("; ".join(errors)) from error
     if status not in STAGES:
-        raise ValueError("plan Status must be Draft, Ready or Complete")
-    verification = sections["Verification"]
+        errors.append("plan Status must be Draft, Ready or Complete")
+        raise ValueError("; ".join(errors))
     if status == "Draft":
-        _, _, errors = draft_handoff(sections)
-        if errors:
-            raise ValueError("; ".join(errors))
-        return status
-    if not no_blockers(field(sections["Decisions + authorization"], "Blockers")):
-        raise ValueError("ready/complete plan has unresolved Blockers")
-    legacy = status == "Complete" and not changed
-    asked: list[bool] = []
-
-    def age() -> bool:
-        asked[:] = asked or [touched_since_update(path)]
-        return asked[0]
-
-    soft = age if status == "Complete" else None
-    errors = readiness_errors(sections, status, legacy=legacy, age=soft, plan=path)
+        if sections.get("Decisions + authorization", "").strip():
+            errors.extend(draft_handoff(sections)[2])
+    else:
+        errors.extend(
+            active_plan_errors(path, content, sections, status, changed=changed)
+        )
     if errors:
         raise ValueError("; ".join(errors))
-    newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
-    if status == "Complete":
-        markers = CHECKBOX_LABEL.findall(content)
-        if any(marker.lower() != "x" for marker in markers):
-            raise ValueError("complete plan has unchecked requirements")
-        try:
-            proof(verification, {"Passed"})
-        except ValueError as error:
-            raise ValueError(f"Verification: {error}") from error
     return status
 
 
@@ -666,17 +662,20 @@ def acceptance_tests(
     from requirement_registry import REQUIREMENT_ID
 
     requirements: set[str] = set()
+    missing_lines: list[str] = []
     for line in CHECKBOX_REST.findall(sections["Acceptance + steps"]):
         found = TEST_REFERENCE.findall(line)
         named = set(REQUIREMENT_ID.findall(line))
         if found:
             named = {name for name in named if not name.startswith("HE-")}
         if not found and not named and not NOT_APPLICABLE_PROOF.search(line):
-            raise ValueError(
+            missing_lines.append(
                 "Acceptance + steps line needs a `path::test name` reference, "
                 f"a requirement ID or N/A — reason:{line[:80]}"
             )
         requirements |= named
+    if missing_lines:
+        raise ValueError("; ".join(missing_lines))
     return acceptance_references(sections), requirements
 
 
@@ -799,6 +798,7 @@ def validate_plans(
     root: Path, base: str | None = None, stage: str | None = None
 ) -> str:
     from change_size import (
+        dependency_bot_needs_no_plan,
         judged_plans,
         judged_point,
         plan_not_needed,
@@ -815,8 +815,10 @@ def validate_plans(
         raise ValueError("Cannot verify plan scope; fetch or supply a valid Git --base")
     if stage is None:
         stage = "Draft" if planning_only(root, changed) else "Complete"
-    # Unrelated open plans must not block a verified Hard Eng update branch.
-    if update_needs_no_plan(root, base, changed, explicit_stage):
+    # Unrelated open plans must not block a verified Hard Eng update branch or dependency bot PR.
+    if update_needs_no_plan(
+        root, base, changed, explicit_stage
+    ) or dependency_bot_needs_no_plan(changed, explicit_stage):
         return stage
     changed, paths, applicable = judged_plans(root, base, changed)
     unchanged_plan_test_problem(

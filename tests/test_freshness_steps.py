@@ -248,3 +248,154 @@ def test_the_poetry_floor_is_never_below_the_declared_lower_bound(
     (tmp_path / "poetry.lock").write_text(NUMPY_LOCK)
     step = poetry_steps(tmp_path, [("numpy", "2.1.0", "2.3.0")])
     assert entry in added_entries(step)
+
+
+def test_behind_deduplicates_and_fetches_in_parallel_and_caches_registry_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import json
+    import threading
+    from contextlib import nullcontext
+
+    import freshness
+    import https_open
+    from project_files import keeping
+
+    barrier = threading.Barrier(2, timeout=2)
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def eligible(name: str) -> str:
+        with lock:
+            seen.append(name)
+        barrier.wait()
+        return "2.0.0"
+
+    stale = freshness.behind([("a", "1.0.0"), ("b", "1.0.0"), ("a", "1.5.0")], eligible)
+    assert stale == [
+        ("a", "1.0.0", "2.0.0"),
+        ("b", "1.0.0", "2.0.0"),
+        ("a", "1.5.0", "2.0.0"),
+    ]
+    assert sorted(seen) == ["a", "b"]
+
+    hits = 0
+
+    def fake_open(_req: object, timeout: int = 60) -> object:
+        nonlocal hits
+        hits += 1
+        return nullcontext(io.BytesIO(json.dumps({"ok": True}).encode()))
+
+    monkeypatch.setattr(https_open, "open_https", fake_open)
+    with keeping("freshness"):
+        assert freshness.fetch_json("https://pypi.org/pypi/demo/json") == {"ok": True}
+        assert freshness.fetch_json("https://pypi.org/pypi/demo/json") == {"ok": True}
+    assert hits == 1
+
+
+def test_run_gates_caches_shared_registry_fetch_across_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import json
+    import sys
+    from contextlib import nullcontext
+
+    import gate_runner
+    import https_open
+    from conftest import init
+    from gate_config import Group
+
+    root = tmp_path / "repo"
+    init(root)
+    payload = {
+        "releases": {
+            "2.0.0": [{"upload_time_iso_8601": "2020-01-01T00:00:00Z", "yanked": False}]
+        }
+    }
+    tree_out = "app v0.1.0\n└── demo v2.0.0 (latest: v2.0.0)\n"
+    groups: list[Group] = []
+    for name in ("pkg_a", "pkg_b"):
+        (root / name).mkdir()
+        groups.append(
+            {
+                "name": name,
+                "path": name,
+                "language": "python",
+                "sources": ["."],
+                "depends_on": [],
+                "checks": [
+                    {
+                        "name": "freshness",
+                        "role": "freshness",
+                        "parallel": True,
+                        "command": [
+                            sys.executable,
+                            "-c",
+                            f"print({tree_out!r}, end='')",
+                        ],
+                        "report": {
+                            "type": "freshness",
+                            "path": "coverage/freshness.txt",
+                            "stdout": True,
+                        },
+                    }
+                ],
+            }
+        )
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "packages": groups, "shared": []})
+    )
+    hits = 0
+
+    def fake_open(_req: object, timeout: int = 60) -> object:
+        nonlocal hits
+        hits += 1
+        return nullcontext(io.BytesIO(json.dumps(payload).encode()))
+
+    monkeypatch.setattr(https_open, "open_https", fake_open)
+    monkeypatch.setattr(gate_runner, "ROOT", root)
+    assert gate_runner.run_gates(groups, 60, None) is False
+    assert hits == 1
+
+
+def test_fetch_json_caches_failures_across_concurrent_callers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import freshness
+    import https_open
+    from project_files import keeping
+
+    entered = threading.Event()
+    release = threading.Event()
+    hits = 0
+
+    def slow_timeout(_req: object, timeout: int = 60) -> object:
+        nonlocal hits
+        hits += 1
+        entered.set()
+        release.wait(timeout=2)
+        raise TimeoutError("registry timed out")
+
+    monkeypatch.setattr(https_open, "open_https", slow_timeout)
+    url = "https://pypi.org/pypi/slow-fail/json"
+
+    def call() -> BaseException | None:
+        try:
+            freshness.fetch_json(url)
+        except TimeoutError as err:
+            return err
+        return None
+
+    with keeping("freshness"), ThreadPoolExecutor(max_workers=4) as pool:
+        first = pool.submit(call)
+        assert entered.wait(timeout=2)
+        others = [pool.submit(call) for _ in range(3)]
+        release.set()
+        results = [first.result(), *(f.result() for f in others)]
+    assert hits == 1
+    assert all(isinstance(err, TimeoutError) for err in results)

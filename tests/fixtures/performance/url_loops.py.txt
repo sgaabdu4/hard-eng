@@ -1,0 +1,61 @@
+from urllib.parse import urlparse, urlsplit
+
+
+def check_urls(links, rows, pairs, triples, groups, base):
+    outside = urlparse(base).netloc
+    outside_split = urlsplit(base).netloc
+    found = [outside, outside_split]
+
+    for seg in urlparse(base).path.split("/"):
+        found.append(seg)
+    found.extend([seg for seg in urlsplit(base).path.split("/")])
+
+    for link in links:
+        trimmed = link.strip()
+        found.append(urlparse(trimmed).netloc)
+        found.append(urlsplit(trimmed).netloc)
+        if link:
+            cleaned = link.lower()
+            found.append(urlparse(cleaned).netloc)
+            _prefix, rel = link.split("/", 1)
+            found.append(urlparse(rel).netloc)
+        # ruleid: url-parse-in-loop-python
+        found.append(urlparse(base).netloc)
+        copy = base
+        # ruleid: url-parse-in-loop-python
+        found.append(urlparse(copy).netloc)
+        # ruleid: url-parse-in-loop-python
+        found.append(urlsplit(copy).netloc)
+
+    for i in range(len(rows)):
+        row = rows[i]
+        href = row["href"]
+        found.append(urlparse(href).netloc)
+        found.append(urlsplit(href).netloc)
+        copy = base
+        # ruleid: url-parse-in-loop-python
+        found.append(urlparse(copy).netloc)
+
+    for key, value in pairs:
+        trimmed = value.strip()
+        found.append(urlparse(trimmed).netloc + key)
+        # ruleid: url-parse-in-loop-python
+        found.append(urlparse(base).netloc + key)
+
+    for first, second, third in triples:
+        found.append(urlparse(third).netloc + first + second)
+        # ruleid: url-parse-in-loop-python
+        found.append(urlsplit(base).netloc + first)
+
+    # ruleid: url-parse-in-loop-python
+    found.extend([urlsplit(base).netloc for link in links])
+
+    for group in groups:
+        for link in group.links:
+            trimmed = link.strip()
+            found.append(urlparse(link).netloc)
+            found.append(urlparse(trimmed).netloc)
+            # ruleid: url-parse-in-loop-python
+            found.append(urlparse(base).netloc)
+
+    return found

@@ -127,16 +127,30 @@ def _segment_glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(out)
 
 
-def deno_workspace_matches(relative: str, members: list[str]) -> bool:
-    """Match workspace patterns sequentially in Deno's declaration order (last match wins)."""
-    clean = relative.removeprefix("./").rstrip("/")
-    matched = False
+def _compile_workspace_rules(members: list[str]) -> list[tuple[bool, re.Pattern[str]]]:
+    rules: list[tuple[bool, re.Pattern[str]]] = []
     for raw in members:
         neg = raw.startswith("!")
         pattern = _normalize_member(raw[1:] if neg else raw)
-        if pattern and _segment_glob_regex(pattern).fullmatch(clean):
+        if pattern:
+            rules.append((neg, _segment_glob_regex(pattern)))
+    return rules
+
+
+def _matches_workspace_rules(
+    relative: str, rules: list[tuple[bool, re.Pattern[str]]]
+) -> bool:
+    clean = relative.removeprefix("./").rstrip("/")
+    matched = False
+    for neg, regex in rules:
+        if regex.fullmatch(clean):
             matched = not neg
     return matched
+
+
+def deno_workspace_matches(relative: str, members: list[str]) -> bool:
+    """Match workspace patterns sequentially in Deno's declaration order (last match wins)."""
+    return _matches_workspace_rules(relative, _compile_workspace_rules(members))
 
 
 def deno_workspace_members(directory: Path) -> list[str]:
@@ -158,6 +172,7 @@ def _workspace_member_manifests(directory: Path) -> list[Path]:
     members = deno_workspace_members(directory)
     if not members:
         return []
+    rules = _compile_workspace_rules(members)
     found: list[Path] = []
     seen: set[Path] = set()
     for pattern in members:
@@ -167,7 +182,7 @@ def _workspace_member_manifests(directory: Path) -> list[Path]:
             if not candidate.is_dir():
                 continue
             relative = candidate.relative_to(directory).as_posix()
-            if not deno_workspace_matches(relative, members):
+            if not _matches_workspace_rules(relative, rules):
                 continue
             manifest = deno_manifest(candidate)
             if manifest is not None and manifest.resolve() not in seen:
@@ -203,10 +218,11 @@ def filter_deno_manifests(
         members = deno_workspace_members(owner_dir)
         if not members:
             continue
+        rules = _compile_workspace_rules(members)
         for candidate_dir in deno_by_dir:
             if candidate_dir != owner_dir and candidate_dir.is_relative_to(owner_dir):
                 relative = candidate_dir.relative_to(owner_dir).as_posix()
-                if deno_workspace_matches(relative, members):
+                if _matches_workspace_rules(relative, rules):
                     owned.add(candidate_dir)
     kept_deno = {path for folder, path in deno_by_dir.items() if folder not in owned}
     return [
@@ -841,14 +857,9 @@ def deno_stale(
                 seen_pairs.add((spec, current))
                 ceilings.setdefault(spec, None)
                 pairs.append((spec, current))
-    cache: dict[str, str | None] = {}
-
-    def lookup(spec: str) -> str | None:
-        if spec not in cache:
-            cache[spec] = deno_eligible(spec, fetch, cutoff, ceilings[spec])
-        return cache[spec]
-
-    return behind(pairs, lookup)
+    return behind(
+        pairs, lambda spec: deno_eligible(spec, fetch, cutoff, ceilings[spec])
+    )
 
 
 def deno_freshness_step(
@@ -860,18 +871,11 @@ def deno_freshness_step(
     return deno_freshness_step_text(directory, command, stale)
 
 
-def _resolve_file_url(base: Path, spec: str) -> Path | None:
-    base_uri = base.resolve().as_uri().rstrip("/") + "/"
-    joined = urllib.parse.urljoin(base_uri, spec)
-    parsed = urllib.parse.urlparse(joined)
-    if parsed.scheme != "file":
-        return None
-    return Path(urllib.parse.unquote(parsed.path)).resolve()
-
-
 def _resolve_map_path(base: Path, spec: str) -> Path | None:
+    from project_files import resolve_file_url
+
     if spec.startswith(("file:", "./", "../", "/")):
-        return _resolve_file_url(base, spec)
+        return resolve_file_url(base, spec)
     return None
 
 
@@ -902,7 +906,9 @@ def _mapping_remaps_target(base: Path, mapping: object, target: Path) -> str | N
 
 def resolve_deno_import_map(directory: Path, imp_map: str) -> Path | None:
     """Resolve a relative, absolute, percent-encoded, or file: importMap URL to a local Path."""
-    return _resolve_file_url(directory, imp_map)
+    from project_files import resolve_file_url
+
+    return resolve_file_url(directory, imp_map)
 
 
 def _config_import_maps(
@@ -928,7 +934,9 @@ def _config_import_maps(
 
 
 def _scope_applies_to(base: Path, prefix: str, referrer: Path) -> bool:
-    scope_path = _resolve_file_url(base, prefix)
+    from project_files import resolve_file_url
+
+    scope_path = resolve_file_url(base, prefix)
     if scope_path is None:
         return False
     return referrer == scope_path or (
