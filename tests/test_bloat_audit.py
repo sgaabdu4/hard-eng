@@ -588,15 +588,39 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
     monkeypatch.setattr(builtins, "__import__", no_host_yaml)
     monkeypatch.setattr(os, "execvp", fail_execvp)
 
+    sentinel = tmp_path / "poisoned_yaml_ran"
+    (dart_root / "yaml.py").write_text(
+        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('pwned')\n"
+        "raise AssertionError('poisoned checkout yaml.py must never be imported')\n"
+    )
+    monkeypatch.chdir(dart_root)
+    monkeypatch.setenv("PYTHONPATH", str(dart_root))
     _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
+    assert not sentinel.exists()
     assert bloat_audit.bloat_audit_command(dart_root, as_json=True) == 0
+    assert not sentinel.exists()
     cli_report: bloat_audit.AuditReport = json.loads(capsys.readouterr().out)
     _assert_dart_resolution(cli_report)
 
-    no_uv_bin = tmp_path / "no_uv_bin"
-    no_uv_bin.mkdir()
+    failing_bin = tmp_path / "failing_uv_bin"
+    failing_bin.mkdir()
     git_bin = shutil.which("git")
     assert git_bin is not None
+    (failing_bin / "git").symlink_to(git_bin)
+    fake_uv = failing_bin / "uv"
+    fake_uv.write_text(
+        "#!/bin/sh\necho 'offline: failed to resolve pyyaml' >&2\nexit 2\n"
+    )
+    fake_uv.chmod(0o755)
+    monkeypatch.setenv("PATH", str(failing_bin))
+    with pytest.raises(
+        RuntimeError,
+        match=r"uv PyYAML worker: offline: failed to resolve pyyaml",
+    ):
+        bloat_audit.audit_repository(dart_root)
+
+    no_uv_bin = tmp_path / "no_uv_bin"
+    no_uv_bin.mkdir()
     (no_uv_bin / "git").symlink_to(git_bin)
 
     monkeypatch.setenv("PATH", str(no_uv_bin))
