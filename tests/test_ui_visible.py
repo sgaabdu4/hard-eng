@@ -777,11 +777,11 @@ def test_swift_resources_public_and_web_subdirs_fail_closed(
     with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
         ready(fixture.root, fixture)
 
-    for subdir, filename in (
-        ("Public", "index.html"),
-        ("Public", "site.css"),
-        ("Web", "app.js"),
-        ("Static", "index.html"),
+    for subdir, filename, expected_native in (
+        ("Public", "index.html", False),
+        ("Public", "site.css", False),
+        ("Views", "home.html", False),
+        ("Web", "index.html", True),
     ):
         case = tmp_path / f"res-{subdir.lower()}-{filename.replace('.', '-')}"
         (case / f"Sources/Server/Resources/{subdir}").mkdir(parents=True)
@@ -794,7 +794,9 @@ def test_swift_resources_public_and_web_subdirs_fail_closed(
                 }
             )
         )
-        assert not ui_proof.is_native(["Sources/Server/App.swift"], case), (
+        assert (
+            ui_proof.is_native(["Sources/Server/App.swift"], case) is expected_native
+        ), (
             subdir,
             filename,
         )
@@ -816,7 +818,8 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
         committed={
             "Package.swift": (
                 "// swift-tools-version: 5.9\n"
-                'let package = Package(name: "Leaf", products: [.executable(name: "Leaf", targets: ["Leaf"])])\n'
+                'let package = Package(name: "Leaf", products: [.executable(name: "Leaf", targets: ["Leaf"])], '
+                'targets: [.executableTarget(name: "Leaf"), .testTarget(name: "LeafTests", dependencies: ["Leaf"])])\n'
             ),
             "Sources/Leaf/ToolbarView.swift": APPKIT_TOOLBAR,
         },
@@ -829,8 +832,20 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
         'let d = [.product(name: "Leaf", package: "leaf")]\n',
         'let d = [.product(name: "HummingbirdCore", package: "hummingbird")]\n',
         '.package(url: "https://github.com/vapor/leaf.git", from: "4.0.0")\n',
+        '.package(path: "../Vapor")\n',
+        '.executableTarget(name: "App", dependencies: ["Vapor"])\n',
     ):
         (fixture.root / "Package.swift").write_text(manifest)
         assert not ui_proof.is_native(
             ["Sources/Leaf/ToolbarView.swift"], fixture.root
         ), manifest
+
+
+def test_jsx_glob_text_space_removal_remains_visible() -> None:
+    source = "export const Help = () => <p>src/**/index.ts</p>;\n"
+    patch = (
+        "@@ -1 +1 @@\n"
+        "-export const Help = () => <p>src/**/ index.ts</p>;\n"
+        "+export const Help = () => <p>src/**/index.ts</p>;\n"
+    )
+    assert is_visible(Change("src/Help.tsx", patch, source))

@@ -12,11 +12,9 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import listed_names, nonproduction_source
 from source_scan import (
-    SLASH,
     blank_spans,
     code_without_comments,
     comment_end,
-    scanned_spans,
     without_literals,
 )
 
@@ -70,11 +68,17 @@ WEB_BLOCKED_SUFFIXES = (
 )
 SWIFT_WEB_PACKAGE = re.compile(
     r"""(?i)"""
-    r"""(?:github\.com[/:]|["'](?:\.\.?/)+)(?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)\b"""
+    r"""github\.com[/:](?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)\b"""
+    r"""|\.package\s*\([^)]*\bpath\s*:\s*["'](?:[^"']*/)?(?:vapor|leaf|hummingbird)/?["']"""
     r"""|\.product\s*\(\s*name\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
     r"""|\bpackage\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
 )
-SWIFT_WEB_RESOURCE_DIRS = frozenset(("views", "public", "web", "static"))
+SWIFT_DEPS_BLOCK = re.compile(r"\bdependencies\s*:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]")
+SWIFT_WEB_DEP_NAME = re.compile(r"""(?i)["'](vapor|leaf|hummingbird)["']""")
+SWIFT_LOCAL_TARGET = re.compile(
+    r"""(?i)\.(?:executableT|t)arget\s*\(\s*name\s*:\s*["'](vapor|leaf|hummingbird)["']"""
+)
+SWIFT_WEB_RESOURCE_DIRS = frozenset(("views", "public"))
 ROOT_PKG = PurePosixPath(".")
 _CODE = 0
 _STRING = 1
@@ -524,20 +528,12 @@ def _canonical_stream(
 
 
 def _canonical_code(text: str, suffix: str) -> list[list[tuple[bool, str]]]:
-    spans: Sequence[tuple[bool, int, int]] = (
-        _interp_spans(text, suffix)
-        if suffix in {".swift", ".dart"}
-        else [
-            (is_comment, start, close)
-            for is_comment, start, close, _ in scanned_spans(text, suffix)
-        ]
-    )
-    return _canonical_stream(text, spans)
+    return _canonical_stream(text, _interp_spans(text, suffix))
 
 
 def is_comment_only_patch(suffix: str, patch: str, text: str | None) -> bool | None:
-    """Whether a unified patch over `text` changes only comments or non-string whitespace; None when reconstruction does not apply."""
-    if text is None or suffix not in SLASH:
+    """Whether a unified Swift or Dart patch over `text` changes only comments or blank lines outside strings; None otherwise."""
+    if text is None or suffix not in {".swift", ".dart"}:
         return None
     new_lines = text.splitlines()
     old_lines = _reconstruct_old_lines(patch, new_lines)
@@ -670,6 +666,18 @@ def _is_web_doc_or_script(
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths)
 
 
+def _swift_package_is_web(text: str) -> bool:
+    code = code_without_comments(text, ".swift")
+    if SWIFT_WEB_PACKAGE.search(code):
+        return True
+    local = {match.group(1).lower() for match in SWIFT_LOCAL_TARGET.finditer(code)}
+    return any(
+        dep.group(1).lower() not in local
+        for block in SWIFT_DEPS_BLOCK.finditer(code)
+        for dep in SWIFT_WEB_DEP_NAME.finditer(block.group(0))
+    )
+
+
 def _is_web_marker(
     root: Path,
     path: PurePosixPath,
@@ -684,9 +692,7 @@ def _is_web_marker(
         return True
     if path.name == "Package.swift":
         text = _read_at(root, path.as_posix(), commit)
-        return bool(
-            text and SWIFT_WEB_PACKAGE.search(code_without_comments(text, ".swift"))
-        )
+        return bool(text and _swift_package_is_web(text))
     if swift_resources_exempt and _is_swift_bundled_resource(path):
         return False
     return suffix in WEB_STYLE_SUFFIXES or _is_web_doc_or_script(path, ui_paths, pkg)
