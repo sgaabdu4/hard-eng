@@ -15,8 +15,11 @@ from gate_config import JsonValue
 from native_ui import (
     ASSETS,
     NATIVE,
+    backing_record_head,
     guideline_problem,
+    native_heads,
     native_visible_set,
+    retry_native_heads,
 )
 from plans import _is_test as is_test_path
 from ui_rules import COMMENT_LINE, is_theme_path
@@ -664,13 +667,26 @@ def evidence_problem(
     plan_rel: str = "",
     plan_digest: str = "",
     full_read: str | None = None,
-    native_head: str | Sequence[str] | None = None,
 ) -> str | None:
-    if not is_native(visible, root, native_head or head) and (
+    if not is_native(visible, root, native_heads(head)) and (
         problem := measured_problem(root, head, after, routes)
     ):
         return problem
-    return look_problem(root, head, body, after, plan_rel, plan_digest, full_read)
+    if problem := look_problem(
+        root, head, body, after, plan_rel, plan_digest, full_read
+    ):
+        return problem
+    rec_head = backing_record_head(
+        root,
+        head,
+        lambda rec: (
+            look_record_problem(rec, head, body, after, root, plan_rel, plan_digest)
+            is None
+        ),
+    )
+    if rec_head and rec_head != head and not is_native(visible, root, rec_head):
+        return measured_problem(root, head, after, routes)
+    return None
 
 
 def ship_problem(
@@ -687,7 +703,6 @@ def ship_problem(
     plan_rel: str = "",
     plan_digest: str = "",
     full_read: bool = False,
-    native_head: str | Sequence[str] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `full_read` also needs one look run on this branch, after it left the base, that read every After image with no reuse."""
     from gate_config import generated_sources
@@ -729,7 +744,7 @@ def ship_problem(
         videos
         and not after_urls
         and visible
-        and not is_native(visible, root, native_head or head)
+        and not is_native(visible, root, native_heads(head))
     ):
         return "the After is a video only; a web change also needs a measured After image, which `browser capture` writes at every width"
     after = [download(root, url) for url in after_urls]
@@ -747,7 +762,6 @@ def ship_problem(
         plan_rel,
         verified_digest,
         merge_base(root, base_ref, head=head, base_sha=base_sha) if full_read else None,
-        native_head=native_head,
     )
 
 
@@ -954,31 +968,27 @@ def ui_evidence(
 
     def judged_at(commit: str) -> str | None:
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
-        try:
-            return ship_problem(
-                root,
-                commit,
-                pull.body,
-                cast(list[dict[str, object]], files),
-                patterns,
-                plan_text,
-                after,
-                pull.base_ref,
-                videos,
-                base_sha=getattr(pull, "base_sha", None),
-                plan_rel=plan_rel,
-                plan_digest=plan_digest,
-                full_read=merged is None,
-                native_head=(
-                    commit
-                    if commit == pull.head_sha
-                    else tuple(ref for ref in (commit, merged, pull.head_sha) if ref)
-                ),
-            )
-        except ValueError as error:
-            if merged is None:
-                raise
-            return str(error)
+        with retry_native_heads(commit, pull.head_sha, merged):
+            try:
+                return ship_problem(
+                    root,
+                    commit,
+                    pull.body,
+                    cast(list[dict[str, object]], files),
+                    patterns,
+                    plan_text,
+                    after,
+                    pull.base_ref,
+                    videos,
+                    base_sha=getattr(pull, "base_sha", None),
+                    plan_rel=plan_rel,
+                    plan_digest=plan_digest,
+                    full_read=merged is None,
+                )
+            except ValueError as error:
+                if merged is None:
+                    raise
+                return str(error)
 
     problem = judged_at(pull.head_sha)
     if problem and merged:
