@@ -1,6 +1,6 @@
 ---
 name: visual-artifact
-description: Craft interactive HTML explainers, custom SVG architecture diagrams, visual infographics, or general PDF explainers. Skip product UI screens and status reports.
+description: Craft standalone HTML explainers, custom SVG architecture diagrams, visual infographics, and general printable guides explaining systems or concepts.
 ---
 
 # Visual Artifact
