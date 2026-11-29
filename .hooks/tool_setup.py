@@ -45,6 +45,7 @@ PACKAGES = {
     "trivy": "aqua:aquasecurity/trivy",
     "biome": "npm:@biomejs/biome",
     "tsc": "npm:typescript",
+    "tsgo": "npm:@typescript/native-preview",
     "fallow": "npm:fallow",
     "dart-decimate": "npm:dart-decimate",
     "react-doctor": "npm:react-doctor",

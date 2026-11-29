@@ -13,9 +13,6 @@ if TYPE_CHECKING:
 JS_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun"})
 TYPECHECK_PROJECT_FLAGS = frozenset({"-p", "--project", "-b", "--build"})
 WORKSPACE_SERVICE_ROLES = frozenset({"lockfiles", "vulnerabilities", "freshness"})
-UVX_STANDALONE_SCANNERS = frozenset(
-    {"ruff", "pyrefly", "vulture", "semgrep", "zizmor", "deptry"}
-)
 OSV_VALUE_FLAGS = frozenset(
     {
         "--format",
@@ -48,7 +45,7 @@ def _unwrap_js_runner(command: Sequence[str]) -> list[str]:
     args = list(command)
     if (
         len(args) >= 2
-        and Path(args[0]).name in {"bunx", "npx"}
+        and Path(args[0]).name in {"bunx", "npx", "pnpx"}
         and not args[1].startswith("-")
     ):
         return args[1:]
@@ -200,33 +197,44 @@ def _expand_script_step(
     return ([*expanded, *tail], cwd, True) if expanded else (args, cwd, False)
 
 
+def _normalize_launcher(args: list[str]) -> list[str]:
+    if not args:
+        return args
+    head = Path(args[0]).name
+    if head == "uv" and args[1:3] == ["tool", "run"] and len(args) > 3:
+        return ["uvx", *args[3:]]
+    if head == "bun" and len(args) > 2 and args[1] == "x":
+        return ["bunx", *args[2:]]
+    if head == "pnpm" and len(args) > 2 and args[1] == "dlx":
+        return ["pnpx", *args[2:]]
+    if head == "npm" and len(args) > 2 and args[1] == "exec":
+        rest = args[3:] if args[2] == "--" else args[2:]
+        if rest and not rest[0].startswith("-"):
+            return ["npx", *rest]
+    return args
+
+
 def normalize_gate_command(
     command: Sequence[str],
     directory: Path,
     scripts_cache: dict[Path, dict[str, object]],
 ) -> tuple[Path, tuple[str, ...]]:
-    """Resolve `(resolved_cwd, normalized_command)` for standalone uvx scanners and hook-free JS scripts."""
+    """Resolve `(resolved_cwd, normalized_command)` for equivalent launchers and hook-free JS scripts."""
     args = list(command)
     cwd = directory.resolve()
     seen_scripts: set[tuple[Path, str]] = set()
     while args:
         head = Path(args[0]).name
-        if (
-            head == "uvx"
-            and len(args) >= 2
-            and not args[1].startswith("-")
-            and args[1].endswith("@latest")
-            and (tool := args[1].removesuffix("@latest")) in UVX_STANDALONE_SCANNERS
-        ):
-            args = [tool, *args[2:]]
-            continue
-        if head not in JS_MANAGERS:
+        if head in JS_MANAGERS:
+            args, cwd, expanded = _expand_script_step(
+                args, cwd, scripts_cache, seen_scripts
+            )
+            if expanded:
+                continue
+        normalized = _normalize_launcher(args)
+        if normalized == args:
             break
-        args, cwd, expanded = _expand_script_step(
-            args, cwd, scripts_cache, seen_scripts
-        )
-        if not expanded:
-            break
+        args = normalized
     return cwd, tuple(args)
 
 
@@ -358,14 +366,35 @@ def _parse_osv_lockfile_spec(spec: str, cwd: Path) -> Path:
     return (cwd / spec).resolve()
 
 
-def _osv_targets(command: Sequence[str], cwd: Path) -> tuple[set[Path], set[Path]]:
+def _parse_osv_recursive(command: Sequence[str], index: int) -> tuple[bool | None, int]:
+    lower = command[index].lower()
+    if lower in {"-r", "--recursive=true"}:
+        return True, 1
+    if lower == "--recursive=false":
+        return False, 1
+    if lower == "--recursive":
+        if index + 1 < len(command) and command[index + 1].lower() in {"true", "false"}:
+            return command[index + 1].lower() == "true", 2
+        return True, 1
+    return None, 0
+
+
+def _osv_targets(
+    command: Sequence[str], cwd: Path
+) -> tuple[set[Path], set[Path], bool]:
     lockfiles: set[Path] = set()
     scan_dirs: set[Path] = set()
+    recursive = False
     index = 1
     while index < len(command) and command[index] in {"scan", "source"}:
         index += 1
     while index < len(command):
         arg = command[index]
+        rec_val, step = _parse_osv_recursive(command, index)
+        if step:
+            recursive = bool(rec_val)
+            index += step
+            continue
         if arg in {"--lockfile", "-L"} and index + 1 < len(command):
             lockfiles.add(_parse_osv_lockfile_spec(command[index + 1], cwd))
             index += 2
@@ -380,7 +409,7 @@ def _osv_targets(command: Sequence[str], cwd: Path) -> tuple[set[Path], set[Path
         elif not arg.startswith("-"):
             scan_dirs.add((cwd / arg).resolve())
         index += 1
-    return lockfiles, scan_dirs
+    return lockfiles, scan_dirs, recursive
 
 
 def _osv_parent_covers_child(
@@ -392,17 +421,30 @@ def _osv_parent_covers_child(
     child_dir: Path,
     lockfiles: tuple[str, ...],
 ) -> bool:
-    p_locks, p_dirs = _osv_targets(parent_cmd, parent_cwd)
-    c_locks, c_dirs = _osv_targets(child_cmd, child_cwd)
+    p_locks, p_dirs, p_recursive = _osv_targets(parent_cmd, parent_cwd)
+    c_locks, c_dirs, c_recursive = _osv_targets(child_cmd, child_cwd)
     ancestor_locks = {(owner_dir / name).resolve() for name in lockfiles}
+
+    def dir_covers_lock(directory: Path, target: Path) -> bool:
+        return target.parent == directory or (
+            p_recursive and target.is_relative_to(directory)
+        )
+
+    def dir_covers_dir(parent_d: Path, child_d: Path) -> bool:
+        return (
+            child_d.is_relative_to(parent_d)
+            if p_recursive
+            else (not c_recursive and child_d == parent_d)
+        )
+
     parent_has_ecosystem = bool(p_locks & ancestor_locks) or any(
-        lock.is_relative_to(directory)
+        dir_covers_lock(directory, lock)
         for lock in ancestor_locks
         for directory in p_dirs
     )
 
     def covers_lock(target: Path) -> bool:
-        if target in p_locks or any(target.is_relative_to(d) for d in p_dirs):
+        if target in p_locks or any(dir_covers_lock(d, target) for d in p_dirs):
             return True
         return (
             target.parent == child_dir
@@ -413,13 +455,13 @@ def _osv_parent_covers_child(
 
     if c_locks:
         return all(covers_lock(lock) for lock in c_locks) and all(
-            any(directory.is_relative_to(pd) for pd in p_dirs) for directory in c_dirs
+            any(dir_covers_dir(pd, directory) for pd in p_dirs) for directory in c_dirs
         )
     if not c_dirs:
         return False
-    if all(any(directory.is_relative_to(pd) for pd in p_dirs) for directory in c_dirs):
+    if all(any(dir_covers_dir(pd, directory) for pd in p_dirs) for directory in c_dirs):
         return True
-    return c_dirs == {child_dir} and parent_has_ecosystem
+    return not c_recursive and c_dirs == {child_dir} and parent_has_ecosystem
 
 
 def _parent_gate_covers_child(
