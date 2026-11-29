@@ -18,6 +18,7 @@ from supabase_sql_exec import executed_sql_bodies
 
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 SQL_COMMENT_STOP = re.compile(r"--|/\*|['\"$]")
+SQL_DIALECT_STOP = re.compile(r"--|/\*|['\"`$]|\[")
 SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DO_OR_EXEC = re.compile(r"\b(?:do|execute)\b", re.IGNORECASE)
 RLS_AUTH_FUNCTIONS = frozenset({"uid", "jwt", "role"})
@@ -197,28 +198,39 @@ def _advance_sql_literal(text: str, at: int, tok: str) -> int:
     return at + 1
 
 
+def _strip_sql_span_end(
+    text: str, at: int, tok: str, strip_strings: bool
+) -> int | None:
+    if tok == "--":
+        nl = text.find("\n", at + 2)
+        return len(text) if nl < 0 else nl
+    if tok == "/*":
+        return _skip_block_comment(text, at)[0]
+    if not strip_strings:
+        return None
+    if tok in ("'", '"', "`"):
+        bs = tok == "'" and at > 0 and text[at - 1] in "eE"
+        return _skip_quoted(text, at, tok, backslash=bs)[0]
+    if tok == "[":
+        close = text.find("]", at + 1)
+        nl = text.find("\n", at + 1)
+        if close >= 0 and (nl < 0 or close < nl):
+            return close + 1
+    return None
+
+
 def sql_without_comments(text: str, *, strip_strings: bool = False) -> str:
-    """Strip SQL -- and nested /* */ comments (and optionally single-quoted literals) in O(N) time."""
-    if "--" not in text and "/*" not in text and (not strip_strings or "'" not in text):
+    """Strip SQL -- and nested /* */ comments (and optionally quoted literals/identifiers) in O(N) time."""
+    if not strip_strings and "--" not in text and "/*" not in text:
         return text
+    stop = SQL_DIALECT_STOP if strip_strings else SQL_COMMENT_STOP
     out: list[str] = []
     pos, last = 0, 0
-    while match := SQL_COMMENT_STOP.search(text, pos):
+    while match := stop.search(text, pos):
         at, tok = match.start(), match[0]
-        if tok == "--":
+        if (end := _strip_sql_span_end(text, at, tok, strip_strings)) is not None:
             out.extend((text[last:at], " "))
-            nl = text.find("\n", at + 2)
-            pos = len(text) if nl < 0 else nl
-            last = pos
-        elif tok == "/*":
-            out.extend((text[last:at], " "))
-            pos, _ = _skip_block_comment(text, at)
-            last = pos
-        elif strip_strings and tok == "'":
-            out.extend((text[last:at], " "))
-            bs = at > 0 and text[at - 1] in "eE"
-            pos, _ = _skip_quoted(text, at, "'", backslash=bs)
-            last = pos
+            pos = last = end
         else:
             pos = _advance_sql_literal(text, at, tok)
     out.append(text[last:])

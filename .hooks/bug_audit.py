@@ -41,6 +41,9 @@ REL_IMPORT_RE = re.compile(
 )
 JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""")
 JS_REQUIRE_STR_RE = re.compile(r"""\brequire\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)""")
+TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
+TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
+TS_TYPE_ITEM_RE = re.compile(r"^\s*type\s+[A-Za-z_$]")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
@@ -470,8 +473,17 @@ def _py_rust_module_segments(line: str) -> list[tuple[str, ...]]:
     return []
 
 
+def _is_ts_type_only_import(line: str) -> bool:
+    if TS_TYPE_ONLY_STMT_RE.match(line):
+        return True
+    if match := TS_NAMED_ONLY_RE.match(line):
+        items = [part.strip() for part in match[1].split(",") if part.strip()]
+        return bool(items) and all(TS_TYPE_ITEM_RE.match(item) for item in items)
+    return False
+
+
 def _js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
-    if REL_IMPORT_RE.search(line):
+    if REL_IMPORT_RE.search(line) or _is_ts_type_only_import(line):
         return []
     out = [(m[1], "import") for m in JS_IMPORT_STR_RE.finditer(line)]
     out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(line))
@@ -514,6 +526,8 @@ def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     js_pkg_imports: list[tuple[str, str]] = []
     resolved_rel: set[str] = set()
     for line in _import_statements(name, text):
+        if lang == "js" and _is_ts_type_only_import(line):
+            continue
         imported_words.update(
             word.lower()
             for word in IDENT_RE.findall(line)
@@ -567,12 +581,13 @@ def _target_keys(path: str) -> tuple[str, set[str], set[str]]:
     return stem, ({stem} if len(stem) >= 3 else set()), {no_ext}
 
 
-def _strip_src_prefix(parts: tuple[str, ...]) -> tuple[str, ...]:
-    return parts[1:] if len(parts) >= 2 and parts[0] in {"src", "lib", "app"} else parts
+def _strip_src_prefix(parts: tuple[str, ...], lang: str = "") -> tuple[str, ...]:
+    roots = {"src"} if lang in {"py", "js"} else {"src", "lib"}
+    return parts[1:] if len(parts) >= 2 and parts[0] in roots else parts
 
 
 def _target_module_parts(
-    path: str, prod_pkg: str
+    path: str, prod_pkg: str, lang: str
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     pkg_segs = tuple(
         s.lower() for s in IDENT_RE.findall(PurePosixPath(prod_pkg).name.lower())
@@ -583,7 +598,7 @@ def _target_module_parts(
     rel[-1] = PurePosixPath(rel[-1]).stem
     if rel[-1] in GENERIC_STEMS and len(rel) >= 2:
         rel.pop()
-    mod = _strip_src_prefix(tuple(rel))
+    mod = _strip_src_prefix(tuple(rel), lang)
     if pkg_segs and len(mod) > len(pkg_segs) and mod[: len(pkg_segs)] == pkg_segs:
         mod = mod[len(pkg_segs) :]
     return pkg_segs, mod
@@ -632,10 +647,41 @@ def _resolve_export_cond(value: object, cond: str) -> list[str]:
     if isinstance(value, list):
         return [item for sub in value for item in _resolve_export_cond(sub, cond)]
     if isinstance(value, dict):
-        for key in (cond, "node", "bun", "default"):
-            if key in value and (hits := _resolve_export_cond(value[key], cond)):
+        active = {cond, "node", "bun", "default"}
+        for key, subval in value.items():
+            if key in active and (hits := _resolve_export_cond(subval, cond)):
                 return hits
     return []
+
+
+def _match_wildcard_key(pat: str, export_key: str) -> tuple[int, int, str] | None:
+    if pat.count("*") != 1:
+        return None
+    pre, suf = pat.split("*", 1)
+    if (
+        len(export_key) < len(pre) + len(suf)
+        or not export_key.startswith(pre)
+        or not export_key.endswith(suf)
+    ):
+        return None
+    end = len(export_key) - len(suf) if suf else len(export_key)
+    return len(pre), len(suf), export_key[len(pre) : end]
+
+
+def _resolve_exports_entry(
+    export_key: str, exports: dict[str, object], cond: str
+) -> list[str] | None:
+    if export_key in exports:
+        return _resolve_export_cond(exports[export_key], cond)
+    best: tuple[int, int, str, object] | None = None
+    for pat, val in exports.items():
+        if matched := _match_wildcard_key(pat, export_key):
+            rank = (matched[0], matched[1])
+            if best is None or rank > (best[0], best[1]):
+                best = (rank[0], rank[1], matched[2], val)
+    if best is None:
+        return None
+    return [raw.replace("*", best[2]) for raw in _resolve_export_cond(best[3], cond)]
 
 
 def _export_target_matches(prod_pkg: str, raw: str, target: "ProdTarget") -> bool:
@@ -686,19 +732,22 @@ def _js_pkg_import_matches(
     if not _js_pkg_name_matches(spec_pkg, target.pkg, target.manifest):
         return False
     export_key = "." if not raw_subpath else f"./{raw_subpath}"
-    if export_key in target.manifest.exports:
-        resolved = _resolve_export_cond(target.manifest.exports[export_key], cond)
+    resolved = _resolve_exports_entry(export_key, target.manifest.exports, cond)
+    if resolved is not None:
         return any(_export_target_matches(target.pkg, raw, target) for raw in resolved)
     if not raw_subpath:
         return False
     sub_parts = _strip_src_prefix(
-        tuple(p for p in raw_subpath.removesuffix("/index").split("/") if p)
+        tuple(p for p in raw_subpath.removesuffix("/index").split("/") if p), "js"
     )
     return sub_parts == mod_parts
 
 
 def _py_rs_module_matches(
-    segs: tuple[str, ...], pkg_segs: tuple[str, ...], mod_parts: tuple[str, ...]
+    segs: tuple[str, ...],
+    pkg_segs: tuple[str, ...],
+    mod_parts: tuple[str, ...],
+    lang: str,
 ) -> bool:
     plen = len(pkg_segs)
     if not (plen and mod_parts):
@@ -706,7 +755,7 @@ def _py_rs_module_matches(
     for idx in range(len(segs) - plen + 1):
         if segs[idx : idx + plen] != pkg_segs:
             continue
-        tail = _strip_src_prefix(segs[idx + plen :])
+        tail = _strip_src_prefix(segs[idx + plen :], lang)
         if tail == mod_parts or tail[:-1] == mod_parts:
             return True
     return False
@@ -723,14 +772,15 @@ def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
         )
     if target.pkg is None:
         return False
-    pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg)
+    pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
     if target.lang == "js":
         return any(
             _js_pkg_import_matches(spec, cond, mod_parts, target)
             for spec, cond in meta.js_pkg_imports
         )
     return any(
-        _py_rs_module_matches(segs, pkg_segs, mod_parts) for segs in meta.pkg_mod_paths
+        _py_rs_module_matches(segs, pkg_segs, mod_parts, target.lang)
+        for segs in meta.pkg_mod_paths
     )
 
 
