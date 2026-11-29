@@ -613,8 +613,8 @@ def completion_notice(agent: str | None, output: str) -> JsonObject:
 
 
 def integrated_services(root: Path) -> list[str]:
-    from forge import detect_forge
     import supabase_setup as sb
+    from forge import detect_forge
     from source_scan import JAVASCRIPT
 
     patterns = {
