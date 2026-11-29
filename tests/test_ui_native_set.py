@@ -134,14 +134,33 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
     swiftpm.mkdir()
     (swiftpm / "Package.swift").write_text("// swift-tools-version: 5.9\n")
     (swiftpm / "Sources/App").mkdir(parents=True)
-    (swiftpm / "Sources/App/Helper.swift").write_text("struct Helper {}\n")
+    (swiftpm / "Sources/App/Panel.swift").write_text(
+        "import SwiftUI\nstruct Panel: View { var body: some View { EmptyView() } }\n"
+    )
+    (swiftpm / "Resources").mkdir()
+    (swiftpm / "Resources/ThirdPartyNotices.html").write_text("<html>Notices</html>\n")
     (swiftpm / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
     assert ui_proof.is_native(["Resources/example.svg"], swiftpm)
     assert ui_proof.is_native(["Resources/AppIcon.icns"], swiftpm)
+    assert ui_proof.is_native(
+        ["Sources/App/Panel.swift", "Resources/example.svg"], swiftpm
+    )
+
+    swift_server = tmp_path / "swiftpm-vapor"
+    (swift_server / "Resources/Views").mkdir(parents=True)
+    (swift_server / "Sources/App").mkdir(parents=True)
+    (swift_server / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swift_server / "Sources/App/routes.swift").write_text("func routes() {}\n")
+    (swift_server / "Resources/Views/home.leaf").write_text("<h1>Hi</h1>\n")
+    (swift_server / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert not ui_proof.is_native(["Public/images/brand.svg"], swift_server)
 
     swift_with_py = tmp_path / "swiftpm-python"
-    swift_with_py.mkdir()
+    (swift_with_py / "Sources/App").mkdir(parents=True)
     (swift_with_py / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swift_with_py / "Sources/App/Icon.swift").write_text(
+        "import SwiftUI\nstruct Icon: View { var body: some View { EmptyView() } }\n"
+    )
     (swift_with_py / "hard-eng.gates.json").write_text(
         json.dumps(
             {"packages": [{"path": "scripts", "language": "python", "checks": []}]}
@@ -154,8 +173,11 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
     assert not ui_proof.is_native(["scripts/chart.svg"], swift_with_py)
 
     mixed_basic = tmp_path / "mixed-basic"
-    mixed_basic.mkdir()
+    (mixed_basic / "Sources/App").mkdir(parents=True)
     (mixed_basic / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (mixed_basic / "Sources/App/Icon.swift").write_text(
+        "import SwiftUI\nstruct Icon: View { var body: some View { EmptyView() } }\n"
+    )
     (mixed_basic / "web").mkdir()
     (mixed_basic / "web/index.html").write_text("<html></html>\n")
     (mixed_basic / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
@@ -166,7 +188,8 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
 
     xcode = tmp_path / "xcode-only"
     (xcode / "App.xcodeproj").mkdir(parents=True)
-    (xcode / "App.xcodeproj/project.pbxproj").write_text("// !$*UTF8*$!\n")
+    (xcode / "App").mkdir()
+    (xcode / "App/AppDelegate.swift").write_text("import UIKit\n")
     (xcode / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
     assert ui_proof.is_native(["App/Assets.xcassets/logo.png"], xcode)
 

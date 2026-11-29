@@ -20,12 +20,29 @@ CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
 NATIVE_LANGUAGES = frozenset(("dart", "swift"))
 WEB_LANGUAGES = frozenset(("javascript", "deno"))
-WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
+WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc", "index.html"))
 WEB_UI_SUFFIXES = frozenset(
-    (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
+    (
+        ".tsx",
+        ".jsx",
+        ".vue",
+        ".svelte",
+        ".astro",
+        ".css",
+        ".scss",
+        ".less",
+        ".leaf",
+        ".erb",
+        ".ejs",
+        ".hbs",
+        ".pug",
+        ".jinja",
+        ".jinja2",
+    )
 )
-NATIVE_MARKERS = frozenset(("Package.swift", "pubspec.yaml"))
-NATIVE_PROJECT_SUFFIXES = (".xcodeproj", ".xcworkspace")
+SWIFT_UI_MARKER = re.compile(
+    r"\bimport\s+(?:SwiftUI|UIKit|AppKit)\b|:\s*(?:[A-Za-z_]\w*\.)*View\b"
+)
 SKIP_DIRS = frozenset(
     (
         ".agents",
@@ -95,18 +112,26 @@ def _repo_paths(root: Path) -> list[PurePosixPath]:
     return found
 
 
-def _is_native_marker(path: PurePosixPath, native_suffixes: tuple[str, ...]) -> bool:
-    return (
-        path.name in NATIVE_MARKERS
-        or path.as_posix().endswith(native_suffixes)
-        or any(part.endswith(NATIVE_PROJECT_SUFFIXES) for part in path.parts)
-    )
+def _is_native_marker(root: Path, path: PurePosixPath) -> bool:
+    suffix = path.suffix.lower()
+    if path.name == "pubspec.yaml" or suffix in {".dart", ".arb"}:
+        return True
+    if suffix != ".swift":
+        return False
+    try:
+        text = (root / path).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return bool(SWIFT_UI_MARKER.search(text))
 
 
 def _is_web_marker(
     path: PurePosixPath, packages: list[tuple[PurePosixPath, str]]
 ) -> bool:
-    if path.name not in WEB_MANIFESTS and path.suffix.lower() not in WEB_UI_SUFFIXES:
+    if (
+        path.name.lower() not in WEB_MANIFESTS
+        and path.suffix.lower() not in WEB_UI_SUFFIXES
+    ):
         return False
     return _asset_is_native(path.as_posix(), packages) is not True
 
@@ -114,14 +139,10 @@ def _is_web_marker(
 def _repo_is_native_only(
     root: Path,
     packages: list[tuple[PurePosixPath, str]],
-    visible: list[str],
-    native_suffixes: tuple[str, ...],
 ) -> bool:
     if any(language in WEB_LANGUAGES for _, language in packages):
         return False
-    has_native = any(language in NATIVE_LANGUAGES for _, language in packages) or any(
-        name.endswith(native_suffixes) for name in visible
-    )
+    has_native = any(language in NATIVE_LANGUAGES for _, language in packages)
     for path in _repo_paths(root):
         if path.parts and path.parts[0] in SKIP_DIRS:
             continue
@@ -129,7 +150,7 @@ def _repo_is_native_only(
             continue
         if _is_web_marker(path, packages):
             return False
-        if _is_native_marker(path, native_suffixes):
+        if not has_native and _is_native_marker(root, path):
             has_native = True
     return has_native
 
@@ -156,7 +177,7 @@ def native_visible_set(
         return False
     if all(flag is True for flag in flags):
         return True
-    return _repo_is_native_only(root, packages, visible, native_suffixes)
+    return _repo_is_native_only(root, packages)
 
 
 def _read_record(path: Path) -> dict[str, object] | None:
