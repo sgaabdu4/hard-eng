@@ -72,7 +72,7 @@ GITHUB_ENV_TARGETS = frozenset({"$GITHUB_ENV", "${GITHUB_ENV}"})
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
 GITHUB_ENV_MISE_TOKEN = re.compile(
-    r"\b(GITHUB_TOKEN|MISE_GITHUB_TOKEN|MISE_GITHUB_CREDENTIAL_COMMAND)=([^\s\"';&|]+)"
+    r"\b(GITHUB_TOKEN|MISE_GITHUB_TOKEN|MISE_GITHUB_CREDENTIAL_COMMAND)=([^\s\"';&|]*)"
 )
 PLAYWRIGHT_INSTALL_WITH_DEPS = re.compile(
     r"\bplaywright\s+install\b[^\n]*--with-deps\b"
@@ -378,7 +378,11 @@ def _split_shell_segments(line: str) -> list[tuple[str, list[str]]]:
             if segment:
                 segments.append((preceding_op, segment))
                 segment = []
-            preceding_op = op
+            if op in {"(", ")"}:
+                segments.append((op, []))
+                preceding_op = ""
+            else:
+                preceding_op = op
             index += len(op)
             continue
         else:
@@ -620,6 +624,28 @@ def _update_shell_token_state(
     return False, allexport
 
 
+def _apply_subshell_boundary(
+    op: str,
+    assigned_vars: set[str],
+    exported_vars: set[str],
+    scope_added: list[set[str]],
+    allexport: bool,
+    subshell_stack: list[tuple[set[str], set[str], list[set[str]], bool]],
+) -> tuple[set[str], set[str], list[set[str]], bool]:
+    if op == "(":
+        subshell_stack.append(
+            (
+                set(assigned_vars),
+                set(exported_vars),
+                [set(scope) for scope in scope_added],
+                allexport,
+            )
+        )
+    elif op == ")" and subshell_stack:
+        return subshell_stack.pop()
+    return assigned_vars, exported_vars, scope_added, allexport
+
+
 def _first_unauthenticated_mise(
     script: str, base_tokens: set[str]
 ) -> tuple[int, str] | None:
@@ -629,12 +655,25 @@ def _first_unauthenticated_mise(
     assigned_vars = set(base_tokens)
     exported_vars = set(base_tokens)
     scope_added: list[set[str]] = []
+    subshell_stack: list[tuple[set[str], set[str], list[set[str]], bool]] = []
     allexport = False
     for offset, logical, _ in _logical_shell_lines(script):
         if match := MISE_ARRAY_ASSIGN.match(logical):
             mise_vars.add(match[1])
             continue
         for op, raw_segment in _split_shell_segments(logical):
+            if not raw_segment:
+                assigned_vars, exported_vars, scope_added, allexport = (
+                    _apply_subshell_boundary(
+                        op,
+                        assigned_vars,
+                        exported_vars,
+                        scope_added,
+                        allexport,
+                        subshell_stack,
+                    )
+                )
+                continue
             segment = _consume_control_keywords(
                 raw_segment, assigned_vars, exported_vars, scope_added
             )
@@ -723,13 +762,22 @@ def _segment_stdout_payloads(segment: list[str]) -> list[str]:
     return payloads
 
 
-def _extract_tokens_from_texts(texts: list[str]) -> set[str]:
-    return {
-        match[1]
-        for text in texts
-        for match in GITHUB_ENV_MISE_TOKEN.finditer(text)
-        if match[2].strip() != ""
-    }
+def _apply_github_env_texts(
+    texts: list[str],
+    added: set[str],
+    cleared: set[str],
+    *,
+    unconditional: bool,
+) -> None:
+    for text in texts:
+        for match in GITHUB_ENV_MISE_TOKEN.finditer(text):
+            var, val = match[1], match[2].strip()
+            if val in {"", "\\n", "\\r\\n"}:
+                added.discard(var)
+                cleared.add(var)
+            elif unconditional:
+                cleared.discard(var)
+                added.add(var)
 
 
 def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
@@ -750,50 +798,94 @@ def _collect_github_env_segment(
     heredoc_body: list[str],
     *,
     unconditional: bool,
-    brace_payloads: list[str] | None,
-    found: set[str],
-) -> list[str] | None:
+    brace_state: tuple[bool, list[tuple[list[str], bool]]] | None,
+    added: set[str],
+    cleared: set[str],
+) -> tuple[bool, list[tuple[list[str], bool]]] | None:
     if segment[0] == "{":
-        brace_payloads = [] if unconditional else None
+        brace_state = (unconditional, [])
         segment = segment[1:]
     if segment and segment[0] == "}":
-        if (
-            brace_payloads is not None
-            and unconditional
-            and _segment_redirects_to_github_env(segment)
-        ):
-            found.update(_extract_tokens_from_texts(brace_payloads))
+        if brace_state is not None and _segment_redirects_to_github_env(segment):
+            brace_uncond, entries = brace_state
+            for entry_payloads, entry_uncond in entries:
+                _apply_github_env_texts(
+                    entry_payloads,
+                    added,
+                    cleared,
+                    unconditional=brace_uncond and entry_uncond,
+                )
         return None
     if not segment:
-        return brace_payloads
+        return brace_state
     payloads = _segment_stdout_payloads(segment)
-    if brace_payloads is not None:
-        brace_payloads.extend(payloads)
-    elif unconditional and _segment_redirects_to_github_env(segment):
+    if brace_state is not None:
+        brace_state[1].append((payloads, unconditional))
+    elif _segment_redirects_to_github_env(segment):
         extra = heredoc_body if any("<<" in token for token in segment) else []
-        found.update(_extract_tokens_from_texts([*payloads, *extra]))
-    return brace_payloads
+        _apply_github_env_texts(
+            [*payloads, *extra], added, cleared, unconditional=unconditional
+        )
+    return brace_state
 
 
-def _script_github_env_tokens(script: str) -> set[str]:
+def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
     if "GITHUB_ENV" not in script:
-        return set()
-    found: set[str] = set()
+        return set(), set()
+    added: set[str] = set()
+    cleared: set[str] = set()
     depth = 0
-    brace_payloads: list[str] | None = None
+    brace_state: tuple[bool, list[tuple[list[str], bool]]] | None = None
     for _, logical, heredoc_body in _logical_shell_lines(script):
         for op, raw_segment in _split_shell_segments(logical):
             segment, depth = _update_control_depth(raw_segment, depth)
             if not segment:
                 continue
-            brace_payloads = _collect_github_env_segment(
+            brace_state = _collect_github_env_segment(
                 segment,
                 heredoc_body,
                 unconditional=depth == 0 and op not in {"&&", "||"},
-                brace_payloads=brace_payloads,
-                found=found,
+                brace_state=brace_state,
+                added=added,
+                cleared=cleared,
             )
-    return found
+    return added, cleared
+
+
+def _inherited_github_env(
+    added: dict[str, set[str | None]],
+    cleared: dict[str, set[str | None]],
+    cond: str | None,
+) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for var, conds in added.items():
+        if None in conds or (cond is not None and cond in conds):
+            env[var] = "<github_env>"
+    for var, conds in cleared.items():
+        if None in conds or cond is None or cond in conds:
+            env[var] = ""
+    return env
+
+
+def _record_step_github_env(
+    run_text: str,
+    cond: str | None,
+    added_by_var: dict[str, set[str | None]],
+    cleared_by_var: dict[str, set[str | None]],
+) -> None:
+    step_added, step_cleared = _script_github_env_tokens(run_text)
+    for var in step_cleared:
+        if cond is None:
+            added_by_var.pop(var, None)
+        elif var in added_by_var:
+            added_by_var[var].discard(cond)
+        cleared_by_var.setdefault(var, set()).add(cond)
+    for var in step_added:
+        if cond is None:
+            cleared_by_var.pop(var, None)
+        elif var in cleared_by_var:
+            cleared_by_var[var].discard(cond)
+        added_by_var.setdefault(var, set()).add(cond)
 
 
 def _step_line_number(text: str, needle: str, fallback: str) -> int:
@@ -814,17 +906,14 @@ def _job_mise_token_hits(
     if not isinstance(steps, list):
         return []
     hits: list[str] = []
-    github_env_vars: dict[str, set[str | None]] = {}
+    added_by_var: dict[str, set[str | None]] = {}
+    cleared_by_var: dict[str, set[str | None]] = {}
     for index, step in enumerate(steps, 1):
         if not isinstance(step, dict) or not isinstance(step.get("run"), str):
             continue
         run_text = step["run"]
         cond = _step_condition(step)
-        inherited_github_env = {
-            var: "<github_env>"
-            for var, conds in github_env_vars.items()
-            if None in conds or (cond is not None and cond in conds)
-        }
+        inherited_github_env = _inherited_github_env(added_by_var, cleared_by_var, cond)
         merged = _merged_env(
             workflow_env, job.get("env"), inherited_github_env, step.get("env")
         )
@@ -839,8 +928,7 @@ def _job_mise_token_hits(
                 f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
                 "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
             )
-        for exported_var in _script_github_env_tokens(run_text):
-            github_env_vars.setdefault(exported_var, set()).add(cond)
+        _record_step_github_env(run_text, cond, added_by_var, cleared_by_var)
     return hits
 
 

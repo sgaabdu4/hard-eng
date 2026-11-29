@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from ci_cache import mise_token_hits
 from ci_setup import configure_ci
 from conftest import SOURCE
 
@@ -133,3 +134,60 @@ def test_a_playwright_cache_that_can_exist_is_not_reported(
         tmp_path, capsys, workflow(runs_on, PLAYWRIGHT_CACHE, job_env)
     )
     assert "CI browser cache" not in errors
+
+
+def test_grouped_github_env_redirect_only_credits_unconditional_token_writes() -> None:
+    conditional_group = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { echo MISE_DATA_DIR=/tmp; if [ "$EVENT" = "push" ]; then '
+        'echo GITHUB_TOKEN=x; fi; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    unconditional_group = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { echo MISE_DATA_DIR=/tmp; echo GITHUB_TOKEN=x; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", conditional_group)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", unconditional_group) == []
+
+
+def test_subshell_export_does_not_leak_mise_token_outside_parentheses() -> None:
+    leaked_newline = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          (export GITHUB_TOKEN="$TOKEN"; mise install)\n'
+        "          mise exec -- pytest\n",
+    )
+    leaked_and = workflow(
+        "ubuntu-latest",
+        '      - run: (export GITHUB_TOKEN="$TOKEN"; mise install) && mise exec -- pytest\n',
+    )
+    contained = workflow(
+        "ubuntu-latest",
+        '      - run: (export GITHUB_TOKEN="$TOKEN"; mise install)\n',
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", leaked_newline)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", leaked_and)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", contained) == []
+
+
+def test_empty_github_env_token_write_clears_inherited_job_token() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    cleared = workflow(
+        "ubuntu-latest",
+        '      - run: echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    restored = workflow(
+        "ubuntu-latest",
+        '      - run: echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '      - run: echo "GITHUB_TOKEN=$NEW_TOKEN" >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", cleared)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", restored) == []

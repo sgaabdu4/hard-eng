@@ -201,8 +201,6 @@ def _normalize_launcher(args: list[str]) -> list[str]:
     if not args:
         return args
     head = Path(args[0]).name
-    if head == "uv" and args[1:3] == ["tool", "run"] and len(args) > 3:
-        return ["uvx", *args[3:]]
     if head == "bun" and len(args) > 2 and args[1] == "x":
         return ["bunx", *args[2:]]
     if head == "pnpm" and len(args) > 2 and args[1] == "dlx":
@@ -379,17 +377,30 @@ def _parse_osv_recursive(command: Sequence[str], index: int) -> tuple[bool | Non
     return None, 0
 
 
+def _osv_filter_flag(arg: str) -> tuple[bool, bool]:
+    flag, has_eq, _ = arg.lower().partition("=")
+    if flag in {"-c", "--config"} or (flag.startswith("--") and "exclude" in flag):
+        return True, not has_eq
+    return False, False
+
+
 def _osv_targets(
     command: Sequence[str], cwd: Path
-) -> tuple[set[Path], set[Path], bool]:
+) -> tuple[set[Path], set[Path], bool, bool]:
     lockfiles: set[Path] = set()
     scan_dirs: set[Path] = set()
     recursive = False
+    filtered = False
     index = 1
     while index < len(command) and command[index] in {"scan", "source"}:
         index += 1
     while index < len(command):
         arg = command[index]
+        is_filter, takes_value = _osv_filter_flag(arg)
+        if is_filter:
+            filtered = True
+            index += 2 if takes_value else 1
+            continue
         rec_val, step = _parse_osv_recursive(command, index)
         if step:
             recursive = bool(rec_val)
@@ -409,7 +420,7 @@ def _osv_targets(
         elif not arg.startswith("-"):
             scan_dirs.add((cwd / arg).resolve())
         index += 1
-    return lockfiles, scan_dirs, recursive
+    return lockfiles, scan_dirs, recursive, filtered
 
 
 def _osv_parent_covers_child(
@@ -421,8 +432,10 @@ def _osv_parent_covers_child(
     child_dir: Path,
     lockfiles: tuple[str, ...],
 ) -> bool:
-    p_locks, p_dirs, p_recursive = _osv_targets(parent_cmd, parent_cwd)
-    c_locks, c_dirs, c_recursive = _osv_targets(child_cmd, child_cwd)
+    p_locks, p_dirs, p_recursive, p_filtered = _osv_targets(parent_cmd, parent_cwd)
+    c_locks, c_dirs, c_recursive, _ = _osv_targets(child_cmd, child_cwd)
+    if p_filtered:
+        p_dirs = set()
     ancestor_locks = {(owner_dir / name).resolve() for name in lockfiles}
 
     def dir_covers_lock(directory: Path, target: Path) -> bool:

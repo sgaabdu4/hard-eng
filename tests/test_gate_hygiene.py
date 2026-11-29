@@ -163,10 +163,6 @@ def test_duplicate_gate_commands_including_uvx_and_script_expansion_are_refused(
         validate_gate_hygiene(tmp_path, direct_dup, set())
 
     launcher_dups: list[tuple[list[str], list[str]]] = [
-        (
-            ["uvx", "ruff@latest", "check", "."],
-            ["uv", "tool", "run", "ruff@latest", "check", "."],
-        ),
         (["bun", "x", "biome", "ci", "."], ["bunx", "biome", "ci", "."]),
         (["npm", "exec", "--", "biome", "ci", "."], ["npx", "biome", "ci", "."]),
         (["pnpm", "dlx", "biome", "ci", "."], ["pnpx", "biome", "ci", "."]),
@@ -226,6 +222,10 @@ def test_distinct_cwds_and_pinned_uvx_versions_are_not_duplicate_commands(
                     _gate("lint", ["biome", "ci", "."]),
                     _gate("ruff-pinned", ["uvx", "ruff@0.9.0", "check", "."]),
                     _gate("ruff-plain", ["ruff", "check", "."]),
+                    _gate("ruff-uvx", ["uvx", "ruff@latest", "check", "."]),
+                    _gate(
+                        "ruff-tool", ["uv", "tool", "run", "ruff@latest", "check", "."]
+                    ),
                     _gate("deptry-local", ["deptry", "."]),
                     _gate("deptry-uvx", ["uvx", "deptry@latest", "."]),
                     _gate("pytest-venv", ["pytest", "tests"]),
@@ -822,6 +822,14 @@ def test_workspace_child_vulnerabilities_compares_actual_scan_targets(
     check(dir_root, child_nested_lock)
     check(
         ["osv-scanner", "scan", "source", "--recursive=false", "."], child_nested_lock
+    )
+    check(
+        ["osv-scanner", "scan", "source", "--recursive", "--x-exclude=g:**/tools", "."],
+        child_nested_lock,
+    )
+    check(
+        ["osv-scanner", "scan", "source", "-r", "--config", "osv.toml", "."],
+        child_nested_lock,
     )
     with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
         check(bun_root, child_parent_lock)
