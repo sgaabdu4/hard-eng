@@ -672,3 +672,165 @@ def test_swift_public_site_css_fails_closed_while_bundled_resources_and_carried_
         )
         is None
     )
+
+
+def test_swift_regex_literal_spacing_remains_visible_while_trailing_comment_stays_nonvisual() -> (
+    None
+):
+    regex_source = (
+        "import AppKit\n"
+        "final class ZoneView: NSStackView {\n"
+        "  let zone = #/North America/#\n"
+        "}\n"
+    )
+    regex_patch = (
+        "@@ -2,3 +2,3 @@\n"
+        " final class ZoneView: NSStackView {\n"
+        "-  let zone = #/North  America/#\n"
+        "+  let zone = #/North America/#\n"
+        " }\n"
+    )
+    assert is_visible(Change("Sources/App/ZoneView.swift", regex_patch, regex_source))
+
+    comment_source = (
+        "import AppKit\n"
+        "final class ZoneView: NSStackView {\n"
+        "  let zone = #/North  America/# // updated note\n"
+        "}\n"
+    )
+    comment_patch = (
+        "@@ -2,3 +2,3 @@\n"
+        " final class ZoneView: NSStackView {\n"
+        "-  let zone = #/North  America/# // old\n"
+        "+  let zone = #/North  America/# // updated note\n"
+        " }\n"
+    )
+    assert not is_visible(
+        Change("Sources/App/ZoneView.swift", comment_patch, comment_source)
+    )
+
+
+def test_dart_interpolation_comment_edit_is_nonvisual_while_code_or_raw_string_stays_visible() -> (
+    None
+):
+    comment_source = (
+        "import 'package:flutter/widgets.dart';\n"
+        "Widget clock(DateTime time) {\n"
+        "  return Text('${formatHours(time /* UTC */)}');\n"
+        "}\n"
+    )
+    comment_patch = (
+        "@@ -2,3 +2,3 @@\n"
+        " Widget clock(DateTime time) {\n"
+        "-  return Text('${formatHours(time /* PST */)}');\n"
+        "+  return Text('${formatHours(time /* UTC */)}');\n"
+        " }\n"
+    )
+    assert not is_visible(Change("app/lib/clock.dart", comment_patch, comment_source))
+
+    code_patch = (
+        "@@ -2,3 +2,3 @@\n"
+        " Widget clock(DateTime time) {\n"
+        "-  return Text('${formatMins(time /* UTC */)}');\n"
+        "+  return Text('${formatHours(time /* UTC */)}');\n"
+        " }\n"
+    )
+    assert is_visible(Change("app/lib/clock.dart", code_patch, comment_source))
+
+    raw_source = (
+        "import 'package:flutter/widgets.dart';\n"
+        "Widget rawClock() => Text(r'${/* UTC */}');\n"
+    )
+    raw_patch = (
+        "@@ -1,2 +1,2 @@\n"
+        " import 'package:flutter/widgets.dart';\n"
+        "-Widget rawClock() => Text(r'${/* PST */}');\n"
+        "+Widget rawClock() => Text(r'${/* UTC */}');\n"
+    )
+    assert is_visible(Change("app/lib/clock.dart", raw_patch, raw_source))
+
+
+def test_swift_resources_public_and_web_subdirs_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import shipping
+    import ui_proof
+    from test_ui_quality import NO_UX, file_change, native_ready, ready, ship_setup
+
+    server_dir = tmp_path / "server-resources-public"
+    server_dir.mkdir()
+    fixture, fake = ship_setup(
+        server_dir,
+        monkeypatch,
+        ux=NO_UX,
+        files=[file_change("Sources/Server/App.swift", '+let html = "<p>Hi</p>"')],
+        committed={
+            "Sources/Server/App.swift": 'let html = "<p>Hi</p>"\n',
+            "Sources/Server/Resources/Public/index.html": "<html><body>Hi</body></html>\n",
+            "Sources/Server/Resources/Public/site.css": "body { margin: 0; }\n",
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(fixture, fake, monkeypatch)
+    with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
+        ready(fixture.root, fixture)
+
+    for subdir, filename in (
+        ("Public", "index.html"),
+        ("Public", "site.css"),
+        ("Web", "app.js"),
+        ("Static", "index.html"),
+    ):
+        case = tmp_path / f"res-{subdir.lower()}-{filename.replace('.', '-')}"
+        (case / f"Sources/Server/Resources/{subdir}").mkdir(parents=True)
+        (case / f"Sources/Server/Resources/{subdir}/{filename}").write_text("x\n")
+        (case / "hard-eng.gates.json").write_text(
+            json.dumps(
+                {
+                    "packages": [{"path": ".", "language": "swift", "checks": []}],
+                    "shipping": {"ui_paths": ["Sources/**"]},
+                }
+            )
+        )
+        assert not ui_proof.is_native(["Sources/Server/App.swift"], case), (
+            subdir,
+            filename,
+        )
+
+
+def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_proof
+    from test_ui_native_set import APPKIT_TOOLBAR
+    from test_ui_quality import file_change, native_ready, ready, ship_setup
+
+    app_dir = tmp_path / "leaf-native-app"
+    app_dir.mkdir()
+    fixture, fake = ship_setup(
+        app_dir,
+        monkeypatch,
+        files=[file_change("Sources/Leaf/ToolbarView.swift", "+  let updated = true")],
+        committed={
+            "Package.swift": (
+                "// swift-tools-version: 5.9\n"
+                'let package = Package(name: "Leaf", products: [.executable(name: "Leaf", targets: ["Leaf"])])\n'
+            ),
+            "Sources/Leaf/ToolbarView.swift": APPKIT_TOOLBAR,
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(fixture, fake, monkeypatch)
+    ready(fixture.root, fixture)
+
+    for manifest in (
+        'let d = [.product(name: "Leaf", package: "leaf")]\n',
+        'let d = [.product(name: "HummingbirdCore", package: "hummingbird")]\n',
+        '.package(url: "https://github.com/vapor/leaf.git", from: "4.0.0")\n',
+    ):
+        (fixture.root / "Package.swift").write_text(manifest)
+        assert not ui_proof.is_native(
+            ["Sources/Leaf/ToolbarView.swift"], fixture.root
+        ), manifest
