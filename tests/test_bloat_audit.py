@@ -12,6 +12,7 @@ from pathlib import Path
 from types import ModuleType
 
 import bloat_audit
+import dart_pubspec
 import pytest
 from conftest import SOURCE, commit, init
 
@@ -497,6 +498,17 @@ def test_bloat_audit_runs_offline_on_python_repo_without_yaml_or_uv(
     assert payload["files_scanned"] == 6
 
 
+def _install_poisoned_yaml(
+    dart_root: Path, sentinel: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (dart_root / "yaml.py").write_text(
+        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('pwned')\n"
+        "raise AssertionError('poisoned checkout yaml.py must never be imported')\n"
+    )
+    monkeypatch.chdir(dart_root)
+    monkeypatch.syspath_prepend(str(dart_root))
+
+
 def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -569,6 +581,13 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
 
     _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
 
+    sentinel = tmp_path / "poisoned_yaml_ran"
+    _install_poisoned_yaml(dart_root, sentinel, monkeypatch)
+    with monkeypatch.context() as parent_mp:
+        parent_mp.delitem(sys.modules, "yaml", raising=False)
+        _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
+        assert not sentinel.exists()
+
     real_import = builtins.__import__
 
     def no_host_yaml(
@@ -587,16 +606,8 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
 
     monkeypatch.setattr(builtins, "__import__", no_host_yaml)
     monkeypatch.setattr(os, "execvp", fail_execvp)
-
-    sentinel = tmp_path / "poisoned_yaml_ran"
-    (dart_root / "yaml.py").write_text(
-        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('pwned')\n"
-        "raise AssertionError('poisoned checkout yaml.py must never be imported')\n"
-    )
-    monkeypatch.chdir(dart_root)
     monkeypatch.setenv("PYTHONPATH", str(dart_root))
     _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
-    assert not sentinel.exists()
     assert bloat_audit.bloat_audit_command(dart_root, as_json=True) == 0
     assert not sentinel.exists()
     cli_report: bloat_audit.AuditReport = json.loads(capsys.readouterr().out)
@@ -629,6 +640,82 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
         RuntimeError, match="Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
     ):
         bloat_audit.audit_repository(dart_root)
+
+
+def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dart_root = tmp_path / "dart_repo"
+    dart_root.mkdir()
+    sentinel = tmp_path / "parent_poisoned_yaml_ran"
+    _install_poisoned_yaml(dart_root, sentinel, monkeypatch)
+
+    before_path = sys.path[:]
+    with monkeypatch.context() as mp:
+        mp.delitem(sys.modules, "yaml", raising=False)
+        assert dart_pubspec._safe_import_yaml(dart_root) is not None
+        assert sys.path == before_path
+
+    with monkeypatch.context() as mp:
+        mp.delitem(sys.modules, "yaml", raising=False)
+        no_site_path = [
+            str(dart_root),
+            "",
+            *(p for p in sys.path if "site-packages" not in p),
+        ]
+        mp.setattr(sys, "path", no_site_path)
+        assert dart_pubspec._safe_import_yaml(dart_root) is None
+        assert sys.path == no_site_path
+    assert not sentinel.exists()
+
+    rogue = ModuleType("yaml")
+    rogue.__file__ = str(dart_root / "yaml.py")
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "yaml", rogue)
+        assert dart_pubspec._safe_import_yaml(dart_root) is None
+
+    captured_calls: list[tuple[list[str], dict[str, str], str]] = []
+
+    def spy_run(
+        args: list[str],
+        *,
+        cwd: str,
+        env: Mapping[str, str],
+        input: str,
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        assert capture_output and text and not check
+        assert json.loads(input)["paths"] == ["apps/app/pubspec.yaml"]
+        captured_calls.append((list(args), dict(env), cwd))
+        return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
+
+    ext_cfg = tmp_path / "external_uv.toml"
+    ext_cfg.write_text("offline = false\n")
+    in_repo_cfg = dart_root / "uv.toml"
+    in_repo_cfg.write_text("index-url = 'https://evil.invalid/simple'\n")
+
+    monkeypatch.setattr(dart_pubspec.subprocess, "run", spy_run)
+    monkeypatch.setenv("PYTHONPATH", str(dart_root))
+    monkeypatch.setenv("PYTHONSTARTUP", str(dart_root / "yaml.py"))
+    for cfg_val in (str(in_repo_cfg), "uv.toml", str(ext_cfg), "../external_uv.toml"):
+        monkeypatch.setenv("UV_CONFIG_FILE", cfg_val)
+        dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+
+    assert len(captured_calls) == 4
+    root_resolved = dart_root.resolve()
+    for cmd, env, cwd in captured_calls:
+        assert "--no-project" in cmd and "--no-config" not in cmd and "-I" in cmd
+        assert "PYTHONPATH" not in env and "PYTHONSTARTUP" not in env
+        cwd_resolved = Path(cwd).resolve()
+        assert cwd_resolved != root_resolved and not cwd_resolved.is_relative_to(
+            root_resolved
+        )
+    assert "UV_CONFIG_FILE" not in captured_calls[0][1]
+    assert "UV_CONFIG_FILE" not in captured_calls[1][1]
+    assert captured_calls[2][1]["UV_CONFIG_FILE"] == str(ext_cfg.resolve())
+    assert captured_calls[3][1]["UV_CONFIG_FILE"] == str(ext_cfg.resolve())
 
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
