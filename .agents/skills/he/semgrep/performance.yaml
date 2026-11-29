@@ -10255,6 +10255,8 @@ rules:
       - pattern-not-inside:
           pattern-regex: |-
             (?s)"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*
+      - pattern-not-inside:
+          pattern-regex: /\*(?:[^*]|\*(?!/))*\*/
       - pattern-not:
           patterns:
             - pattern-either:
