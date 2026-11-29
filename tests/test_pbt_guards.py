@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import comments
+import formal_gates
 import pbt_guards
 import plan_tests
 import pytest
@@ -464,7 +465,7 @@ def test_hard_eng_self_check_has_zero_pbt_or_formal_findings() -> None:
         for hit in pbt_guards.pbt_file_hits(name, texts[name], "holds")
     ]
     assert pbt_hits == []
-    assert pbt_guards.formal_prover_gate_hits(SOURCE, texts) == []
+    assert formal_gates.formal_prover_gate_hits(SOURCE, texts) == []
 
 
 def test_tla_gate_rejects_sany_and_unrelated_cfg_files(tmp_path: Path) -> None:
@@ -484,12 +485,24 @@ def test_tla_gate_rejects_sany_and_unrelated_cfg_files(tmp_path: Path) -> None:
     )
     whole_project.validate_whole_project(unrelated_cfg)
 
+    stem_subdir = _repo(
+        tmp_path,
+        "tla-stem-subdir",
+        {
+            "specs/Lock.tla": "---- MODULE Lock ----\n====\n",
+            "specs/configs/Lock.cfg": "SYMMETRY Perms\n",
+            "hard-eng.gates.json": base_gates,
+        },
+    )
+    with pytest.raises(ValueError, match="tlc"):
+        whole_project.validate_whole_project(stem_subdir)
+
     tla_repo = _repo(
         tmp_path,
         "tla-checkers",
         {
             "specs/Lock.tla": "---- MODULE Lock ----\n====\n",
-            "specs/MC_Lock.cfg": "SPECIFICATION Spec\n",
+            "specs/configs/MC_Lock.cfg": "SPECIFICATION Spec\n",
             "hard-eng.gates.json": json.dumps(
                 {
                     "version": 1,
@@ -561,8 +574,10 @@ def test_deletion_only_pbt_weakening_caught_without_flagging_untouched_legacy(
         comments.validate_suppressions(root, "HEAD", screens=False, full=False)
 
 
-def test_proptest_test_runner_config_and_fast_check_options_by_reference() -> None:
-    """Catch proptest::test_runner::Config variants and fast-check options passed via variables."""
+def test_proptest_test_runner_config_and_fast_check_options_by_reference(
+    tmp_path: Path,
+) -> None:
+    """Catch proptest::test_runner::Config, local and 1-hop imported fast-check options, without flagging unused fixtures."""
     for rel, bad in (
         (
             "tests/props.rs",
@@ -586,21 +601,53 @@ def test_proptest_test_runner_config_and_fast_check_options_by_reference() -> No
         ),
         (
             "src/calc.test.ts",
-            'const fc = require("fast-check");\nconst opts = { endOnFailure: true, maxCommands: 1 };\n',
+            'import fc from "fast-check";\nconst cfg = { opts: { endOnFailure: true } };\nfc.assert(prop, cfg.opts);\n',
+        ),
+        (
+            "src/calc.test.ts",
+            'const fc = require("fast-check");\nconst opts = { maxCommands: 1 };\nfc.commands([cmd], opts);\n',
         ),
     ):
         assert pbt_guards.pbt_file_hits(rel, bad, "holds"), f"Expected hit for {bad!r}"
 
-    assert (
-        pbt_guards.pbt_file_hits(
-            "src/unrelated.ts", "export const opts = { numRuns: 2 };\n", "holds"
-        )
-        == []
+    for rel, ok in (
+        ("src/unrelated.ts", "export const opts = { numRuns: 2 };\n"),
+        (
+            "src/calc.test.ts",
+            'import fc from "fast-check";\nconst fixture = { numRuns: 1 };\nfc.assert(fc.property(fc.integer(), () => true));\n',
+        ),
+    ):
+        assert pbt_guards.pbt_file_hits(rel, ok, "holds") == []
+
+    cross = _repo(
+        tmp_path,
+        "fc-1hop",
+        {
+            "src/helper.ts": "export const weakOpts = { numRuns: 2 };\n",
+            "src/cjs_helper.js": "module.exports = { opts: { maxCommands: 1 } };\n",
+            "src/calc.test.ts": (
+                'import fc from "fast-check";\n'
+                'import { weakOpts } from "./helper";\n'
+                "fc.assert(fc.property(fc.integer(), () => true), weakOpts);\n"
+            ),
+        },
     )
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        whole_project.validate_whole_project(cross)
+
+    (cross / "src/cjs.test.js").write_text(
+        'const fc = require("fast-check");\n'
+        'const { opts } = require("./cjs_helper");\n'
+        "fc.commands([cmd], opts);\n"
+    )
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        comments.validate_suppressions(cross, "HEAD", screens=False, full=False)
 
 
-def test_cfg_not_kani_and_quint_flags_are_scoped_to_prover_code() -> None:
-    """Do not flag Rust unit-test modules under #[cfg(not(kani))] or non-quint --max-steps scripts."""
+def test_cfg_not_kani_and_quint_flags_are_scoped_to_prover_code(
+    tmp_path: Path,
+) -> None:
+    """Scope #[cfg(not(kani))] and quint flags to prover segments, and honor generated .sh/.yml marks."""
     for rel, ok in (
         (
             "src/lib.rs",
@@ -618,6 +665,7 @@ def test_cfg_not_kani_and_quint_flags_are_scoped_to_prover_code() -> None:
                         "train": "python train.py --max-steps=1",
                         "bench": "bench --max-samples=1",
                         "spec": "quint verify specs/ledger.qnt",
+                        "both": "quint run specs/ledger.qnt && python train.py --max-steps=1",
                     }
                 }
             )
@@ -625,7 +673,10 @@ def test_cfg_not_kani_and_quint_flags_are_scoped_to_prover_code() -> None:
         ),
         (
             ".github/workflows/ci.yml",
-            "run: python train.py --max-steps=1\nrun: quint verify specs/ledger.qnt\n",
+            (
+                "run: python train.py --max-steps=1\n"
+                "run: quint verify specs/ledger.qnt && python train.py --max-steps=1\n"
+            ),
         ),
     ):
         assert pbt_guards.pbt_file_hits(rel, ok, "holds") == [], (
@@ -641,6 +692,10 @@ def test_cfg_not_kani_and_quint_flags_are_scoped_to_prover_code() -> None:
             "package.json",
             json.dumps({"scripts": {"spec": "quint run --max-steps=1 spec.qnt"}})
             + "\n",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "run: quint run --max-steps=1 spec.qnt && python train.py\n",
         ),
         (
             "hard-eng.gates.json",
@@ -664,6 +719,29 @@ def test_cfg_not_kani_and_quint_flags_are_scoped_to_prover_code() -> None:
         ),
     ):
         assert pbt_guards.pbt_file_hits(rel, bad, "holds"), f"Expected hit for {rel}"
+
+    gen_repo = _repo(
+        tmp_path,
+        "gen-sh-yml",
+        {
+            ".gitattributes": (
+                "scripts/gen.sh linguist-generated=true\n"
+                ".github/workflows/gen.yml linguist-generated=true\n"
+            ),
+        },
+    )
+    (gen_repo / "scripts").mkdir()
+    (gen_repo / ".github/workflows").mkdir(parents=True)
+    (gen_repo / "scripts/gen.sh").write_text("quint run --max-steps=1 spec.qnt\n")
+    (gen_repo / ".github/workflows/gen.yml").write_text(
+        "env:\n  HYPOTHESIS_MAX_EXAMPLES: 1\n"
+    )
+    comments.validate_suppressions(gen_repo, "HEAD", screens=False, full=False)
+    whole_project.validate_whole_project(gen_repo)
+
+    (gen_repo / "scripts/run.sh").write_text("quint run --max-steps=1 spec.qnt\n")
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        comments.validate_suppressions(gen_repo, "HEAD", screens=False, full=False)
 
 
 def test_requirement_registry_excludes_rust_helpers_and_matches_multiline_prop(
@@ -780,4 +858,54 @@ def test_requirement_registry_excludes_rust_helpers_and_matches_multiline_prop(
             root, "test/multi_test.dart", 2, f'  "{req}-DART-01 multi",'
         )
         == f"{req}-DART-01 multi"
+    )
+
+    long_fields = "".join(f"    f{i}: fc.integer(),\n" for i in range(16))
+    comment_root = _repo(
+        tmp_path,
+        "reg-comments-long",
+        {
+            "src/long.test.ts": (
+                "/*\n"
+                f'test.prop([fc.integer()])("{req}-CMT-01", (n) => expect(n).toBe(n));\n'
+                "*/\n"
+                f'// test("{req}-CMT-02", () => {{}});\n'
+                "test.prop([\n"
+                "  fc.record({\n" + long_fields + "  }),\n"
+                "])(\n"
+                f'  "{req}-LONG-01",\n'
+                "  (x) => expect(x).toBeDefined(),\n"
+                ");\n"
+            ),
+            "tests/block.rs": (
+                f"/*\n/// {req}-CMT-03\n#[test]\nfn commented_out() {{}}\n*/\n"
+            ),
+        },
+    )
+    assert (
+        requirement_registry.covering_test(
+            comment_root,
+            "src/long.test.ts",
+            2,
+            f'test.prop([fc.integer()])("{req}-CMT-01", (n) => expect(n).toBe(n));',
+        )
+        is None
+    )
+    assert (
+        requirement_registry.covering_test(
+            comment_root, "src/long.test.ts", 4, f'// test("{req}-CMT-02", () => {{}});'
+        )
+        is None
+    )
+    assert (
+        requirement_registry.covering_test(
+            comment_root, "src/long.test.ts", 25, f'  "{req}-LONG-01",'
+        )
+        == f"{req}-LONG-01"
+    )
+    assert (
+        requirement_registry.covering_test(
+            comment_root, "tests/block.rs", 2, f"/// {req}-CMT-03"
+        )
+        is None
     )

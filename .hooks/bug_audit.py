@@ -1,6 +1,7 @@
 """Rank surviving bug-fix production files that lack property-based tests."""
 
 import json
+import posixpath
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -34,6 +35,21 @@ PBT_ANY_RE = re.compile(
 HASH_COMMENT_RE = re.compile(r"(?m)#[^\n]*")
 IMPORT_LINE_RE = re.compile(
     r"^\s*(?:import|from|export|use)\b|\brequire\s*\(", re.MULTILINE
+)
+REL_IMPORT_RE = re.compile(
+    r"""(?:from\s+|require\s*\(\s*|import\s+)['"](\.[^'"]+)['"]"""
+)
+MONOREPO_ROOT_DIRS = frozenset(
+    {
+        "apps",
+        "packages",
+        "services",
+        "libs",
+        "crates",
+        "modules",
+        "workspaces",
+        "plugins",
+    }
 )
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 LOGIC_KEYWORD_RE = re.compile(
@@ -360,10 +376,63 @@ def _has_pbt_construct(name: str, text: str) -> bool:
     return PBT_ANY_RE.search(text) is not None
 
 
-def _scan_pbt_tests(
-    root: Path, head_files: set[str]
-) -> dict[str, tuple[str, set[str]]]:
-    pbt_links: dict[str, tuple[str, set[str]]] = {}
+@dataclass
+class PbtTestMeta:
+    stem: str
+    pkg_root: str | None
+    imported_words: set[str]
+    import_lines: list[set[str]]
+    resolved_rel_paths: set[str]
+
+
+def _package_root(path: str) -> str | None:
+    parts = PurePosixPath(path).parts
+    if len(parts) >= 3 and parts[0].lower() in MONOREPO_ROOT_DIRS:
+        return f"{parts[0]}/{parts[1]}".lower()
+    return None
+
+
+def _resolve_rel_import(test_path: str, spec: str) -> str | None:
+    parent = PurePosixPath(test_path).parent.as_posix()
+    joined = spec if parent in {"", "."} else f"{parent}/{spec}"
+    norm = posixpath.normpath(joined)
+    if norm.startswith(".."):
+        return None
+    pure = PurePosixPath(norm)
+    if pure.suffix.lower() in CODE_SUFFIXES:
+        return pure.with_suffix("").as_posix().lower()
+    return norm.lower()
+
+
+def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
+    imported_words: set[str] = set()
+    import_lines: list[set[str]] = []
+    resolved_rel: set[str] = set()
+    for line in text.splitlines():
+        if not IMPORT_LINE_RE.search(line):
+            continue
+        words = {
+            word.lower()
+            for word in IDENT_RE.findall(line)
+            if len(word) >= 3 and word.lower() not in IMPORT_STOPWORDS
+        }
+        if words:
+            imported_words.update(words)
+            import_lines.append(words)
+        for rel_match in REL_IMPORT_RE.finditer(line):
+            if resolved := _resolve_rel_import(name, rel_match[1]):
+                resolved_rel.add(resolved)
+    return PbtTestMeta(
+        stem=_normalized_test_stem(name),
+        pkg_root=_package_root(name),
+        imported_words=imported_words,
+        import_lines=import_lines,
+        resolved_rel_paths=resolved_rel,
+    )
+
+
+def _scan_pbt_tests(root: Path, head_files: set[str]) -> dict[str, PbtTestMeta]:
+    pbt_links: dict[str, PbtTestMeta] = {}
     for name in sorted(head_files):
         pure = PurePosixPath(name)
         if (
@@ -376,41 +445,53 @@ def _scan_pbt_tests(
         if not path.is_file() or path.is_symlink():
             continue
         text = path.read_text(errors="replace")
-        if not _has_pbt_construct(name, text):
-            continue
-        stem = _normalized_test_stem(name)
-        imported: set[str] = set()
-        for line in text.splitlines():
-            if IMPORT_LINE_RE.search(line):
-                imported.update(
-                    word.lower()
-                    for word in IDENT_RE.findall(line)
-                    if len(word) >= 3 and word.lower() not in IMPORT_STOPWORDS
-                )
-        pbt_links[name] = (stem, imported)
+        if _has_pbt_construct(name, text):
+            pbt_links[name] = _parse_pbt_test_meta(name, text)
     return pbt_links
 
 
-def _target_keys(path: str) -> tuple[str, set[str]]:
+def _target_keys(path: str) -> tuple[str, set[str], set[str]]:
     pure = PurePosixPath(path)
     stem = pure.stem.lower()
+    no_ext = pure.with_suffix("").as_posix().lower()
     if stem in GENERIC_STEMS and len(pure.parts) >= 2:
         parent = pure.parts[-2].lower()
-        return parent, {parent} if len(parent) >= 3 else set()
-    return stem, {stem} if len(stem) >= 3 else set()
+        target_paths = {no_ext, pure.parent.as_posix().lower()}
+        return parent, ({parent} if len(parent) >= 3 else set()), target_paths
+    return stem, ({stem} if len(stem) >= 3 else set()), {no_ext}
+
+
+def _test_links_target(
+    meta: PbtTestMeta,
+    prod_pkg: str | None,
+    exact_stem: str,
+    import_keys: set[str],
+    target_paths: set[str],
+) -> bool:
+    if meta.resolved_rel_paths & target_paths:
+        return True
+    if prod_pkg == meta.pkg_root:
+        return meta.stem == exact_stem or bool(import_keys & meta.imported_words)
+    if prod_pkg is not None:
+        pkg_name = PurePosixPath(prod_pkg).name.lower()
+        return any(
+            pkg_name in words and exact_stem in words for words in meta.import_lines
+        )
+    return False
 
 
 def _file_pbt_coverage(
     root: Path,
     path: str,
     stats: FileBugStats,
-    pbt_links: dict[str, tuple[str, set[str]]],
+    pbt_links: dict[str, PbtTestMeta],
 ) -> tuple[bool, list[str]]:
-    exact_stem, import_keys = _target_keys(path)
+    exact_stem, import_keys, target_paths = _target_keys(path)
+    prod_pkg = _package_root(path)
     linked = {
         name
-        for name, (test_stem, imported) in pbt_links.items()
-        if test_stem == exact_stem or bool(import_keys & imported)
+        for name, meta in pbt_links.items()
+        if _test_links_target(meta, prod_pkg, exact_stem, import_keys, target_paths)
     }
     has_pbt = bool(linked)
     if not has_pbt and path.endswith(".rs"):

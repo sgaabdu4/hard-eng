@@ -289,7 +289,7 @@ def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
             found += security_hits(root, name, lines, "holds", entries)
         found += pattern_switch_offs(root, name, lines, "holds")
         found += config_switch_offs(root, name, base, text)
-        found += pbt_file_hits(name, text, "holds")
+        found += pbt_file_hits(name, text, "holds", root=root, texts=texts)
     return found
 
 
@@ -437,7 +437,7 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
 
 
 def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
-    from pbt_guards import FORMAL_HEADER, formal_prover_gate_hits
+    from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
     from sql_invariants import SQL_INVARIANT_HEADER, sql_project_checks
     from supabase_setup import RLS_AUTH_HEADER
