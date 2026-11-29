@@ -39,6 +39,13 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
         "role": "security",
         "parallel": True,
         "command": ["semgrep", "scan", "."],
+        "report": {"type": "semgrep", "path": "coverage/semgrep.json"},
+    }
+    workflows: Gate = {
+        "name": "actionlint",
+        "role": "workflows",
+        "parallel": True,
+        "command": ["actionlint"],
     }
     jscpd: Gate = {
         "name": "duplicates",
@@ -79,9 +86,15 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     assert not gate_schedule.waits((app, tests), (shared, deployment), {})
     assert not gate_schedule.waits((app, tests), (shared, container), {})
     ordered_root_js = gate_schedule.gate_order(
-        [(root_js, tests), (shared, deployment), (shared, security)]
+        [
+            (root_js, tests),
+            (shared, deployment),
+            (shared, security),
+            (shared, workflows),
+        ]
     )
     assert [gate["name"] for _, gate in ordered_root_js] == [
+        "actionlint",
         "tests",
         "security",
         "deployment",

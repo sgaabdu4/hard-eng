@@ -180,6 +180,8 @@ def gate_order(checks: list[Check]) -> list[Check]:
     then scans; then the other readers."""
     setup = [item for item in checks if item[1].get("role") == "lockfiles"]
     scans = [item for item in checks if early_scan(item[1])]
+    early = [item for item in scans if "report" not in item[1]]
+    reported = [item for item in scans if "report" in item[1]]
     order: list[Check] = []
     for item in checks:
         if item[1].get("role") == "lockfiles" or early_scan(item[1]):
@@ -190,6 +192,10 @@ def gate_order(checks: list[Check]) -> list[Check]:
         else:
             order.append(item)
     cut = max(
+        (i + 1 for i, (_, gate) in enumerate(order) if writes(gate) or timed(gate)),
+        default=0,
+    )
+    report_cut = max(
         (
             i + 1
             for i, (group, gate) in enumerate(order)
@@ -197,7 +203,14 @@ def gate_order(checks: list[Check]) -> list[Check]:
         ),
         default=0,
     )
-    return setup + order[:cut] + scans + order[cut:]
+    return (
+        setup
+        + order[:cut]
+        + early
+        + order[cut:report_cut]
+        + reported
+        + order[report_cut:]
+    )
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
