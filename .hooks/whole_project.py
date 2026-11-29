@@ -22,6 +22,7 @@ from comments import (
     pattern_switch_offs,
     security_hits,
 )
+from dependency_graph import is_workflow
 from fallow_settings import SETTINGS_FILES, settings_switch_offs
 from flutter_screens import flutter_packages
 from generated_marks import copy_findings, generated_sources
@@ -436,6 +437,25 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
+def workflow_mise_token_hits(root: Path, texts: dict[str, str]) -> list[str]:
+    workflows = [
+        name
+        for name in texts
+        if is_workflow(name) and not name.startswith(UNOWNED) and "mise" in texts[name]
+    ]
+    if not workflows:
+        return []
+    from ci_cache import mise_token_hits
+
+    skipped = generated_sources(root, workflows)
+    return [
+        hit
+        for name in sorted(workflows)
+        if name not in skipped
+        for hit in mise_token_hits(name, texts[name])
+    ]
+
+
 def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
@@ -471,6 +491,10 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
     ]
+    if mise_hits := workflow_mise_token_hits(root, texts):
+        from ci_cache import MISE_TOKEN_HEADER
+
+        kinds.append((MISE_TOKEN_HEADER, mise_hits))
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])
         for header, found in kinds

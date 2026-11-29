@@ -47,8 +47,8 @@ def test_a_base_run_judges_the_changed_group_against_every_group(
     for path in ("first", "second"):
         (tmp_path / path).mkdir(parents=True, exist_ok=True)
     extra = [
-        gate("lock", "pass", role="lockfiles"),
-        gate("osv", "pass", role="vulnerabilities"),
+        gate("lock", "_ = 'lock'", role="lockfiles"),
+        gate("osv", "_ = 'osv'", role="vulnerabilities"),
     ]
     shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
     secrets = [g for g in shared if g["role"] in {"secrets-files", "secrets-history"}]

@@ -268,20 +268,9 @@ def package_script_invocation(
 
 def native_typecheck(scripts: JsonObject, checks: list[Gate]) -> bool:
     """A plain `tsc --noEmit` script repeats the native strict check on the same tsconfig."""
-    selects = {"-p", "--project", "-b", "--build"}
-    plain = str(scripts.get("typecheck", "")).split() == ["tsc", "--noEmit"]
-    return (
-        plain
-        and not {"pretypecheck", "posttypecheck"} & scripts.keys()
-        and any(
-            gate.get("role") == "types"
-            and gate["command"][0] == "tsc"
-            and not any(
-                argument.split("=")[0] in selects for argument in gate["command"]
-            )
-            for gate in checks
-        )
-    )
+    from gate_hygiene import native_typecheck_subsumed
+
+    return native_typecheck_subsumed(scripts, checks)
 
 
 def javascript_manager(directory: Path) -> tuple[str, list[str], str]:

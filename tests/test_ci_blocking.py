@@ -12,7 +12,10 @@ ON = "on:\n  push:\n  pull_request:\n  workflow_call:\n"
 CHECK = 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"'
 IMPACT = 'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" >> "$GITHUB_OUTPUT" || echo docs_only=false >> "$GITHUB_OUTPUT"'
 MISE = 'bun x --package="$MISE_PACKAGE" mise --no-config exec uv@latest -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"'
-ENV = f"        env:\n          BASE_SHA: {BASE}\n"
+ENV = (
+    f"        env:\n          BASE_SHA: {BASE}\n"
+    "          GITHUB_TOKEN: ${{ github.token }}\n"
+)
 
 
 def launcher(name: str = "PROJECT_MISE_BINARY", second: str | None = None) -> str:
