@@ -206,11 +206,48 @@ def test_performance_xcode_findings_report_failures_and_skips(
     )
     assert capsys.readouterr().out.splitlines() == [
         "perf: RunnerPerformanceTests testDecodeBudget: Exceeded 10 ms budget",
-        "perf: skipped tests: 2",
+        "perf: HE-PERFORMANCE-SUITE: Performance tests must not be skipped: 2 skipped",
     ]
     assert reports.FINDING_READERS["performance-xcode"](tmp_path / "absent.json") == []
     odd = write_json(tmp_path / "odd.json", {"results": 7})
     assert reports.FINDING_READERS["performance-xcode"](odd) == []
+
+
+def test_performance_xcode_reports_schema_errors_and_test_failures_in_one_pass(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = xcode_summary(
+        result="Failed",
+        failedTests=1,
+        skippedTests="0",
+        testFailures=[
+            {
+                "targetName": "RunnerPerformanceTests",
+                "testName": "testDecodeBudget",
+                "failureText": "Exceeded 10 ms budget",
+                "testIdentifier": 1,
+                "testIdentifierString": "RunnerPerformanceTests/testDecodeBudget",
+            }
+        ],
+    )
+    path = write_json(tmp_path / "xcode-mixed.json", summary)
+    gate: Gate = {"name": "perf", "command": ["xcodebuild", "test"]}
+    expected_lines = [
+        "perf: RunnerPerformanceTests testDecodeBudget: Exceeded 10 ms budget",
+        "perf: Xcode performance report skippedTests must be an integer",
+    ]
+    with pytest.raises(
+        ValueError, match="testDecodeBudget.*skippedTests must be an integer"
+    ):
+        reports.scanner_result(
+            0, "performance-xcode", gate, path, ["xcodebuild", "test"], tmp_path, 5
+        )
+    assert capsys.readouterr().out.splitlines() == expected_lines
+
+    reports.scanner_result(
+        1, "performance-xcode", gate, path, ["xcodebuild", "test"], tmp_path, 5
+    )
+    assert capsys.readouterr().out.splitlines() == expected_lines
 
 
 def test_performance_budget_accepts_all_units_and_boundary_values(
@@ -538,21 +575,61 @@ def test_importing_reports_and_gate_config_loads_no_performance_reports_module()
 
 
 @pytest.mark.parametrize(
-    "command",
+    ("command", "pattern"),
     [
-        ["xcodebuild", "test", "-skip-testing", "RunnerTests/testSlow"],
-        ["xcodebuild", "test", "-only-testing", "RunnerTests/testFast"],
-        ["xcodebuild", "test", "-skip-testing:RunnerTests/testSlow"],
-        ["xcodebuild", "test", "-only-testing:RunnerTests/testFast"],
-        ["sh", "-c", "xcodebuild test -skip-testing:RunnerTests/testSlow"],
+        (
+            ["xcodebuild", "test", "-skip-testing", "RunnerTests/testSlow"],
+            "Focused test selection is not allowed",
+        ),
+        (
+            ["xcodebuild", "test", "-only-testing", "RunnerTests/testFast"],
+            "Focused test selection is not allowed",
+        ),
+        (
+            ["xcodebuild", "test", "-skip-testing:RunnerTests/testSlow"],
+            "Focused test selection is not allowed",
+        ),
+        (
+            ["xcodebuild", "test", "-only-testing:RunnerTests/testFast"],
+            "Focused test selection is not allowed",
+        ),
+        (
+            ["sh", "-c", "xcodebuild test -skip-testing:RunnerTests/testSlow"],
+            "Focused test selection is not allowed",
+        ),
+        (
+            ["sh", "-c", "xcodebuild test '-skip''-testing:RunnerTests/testSlow'"],
+            "Focused test selection is not allowed",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                "xcodebuild test -scheme Perf; xcodebuild test -skip-testing:RunnerTests/testSlow",
+            ],
+            "Focused test selection is not allowed",
+        ),
+        (["./scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
+        (["bash", "scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
+        (["sh", "scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
+        (["zsh", "-c", "xcodebuild test"], "HE-NO-SWITCH-OFF"),
+        (["python3", "scripts/perf.py"], "HE-NO-SWITCH-OFF"),
+        (["sh", "-c", "./scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
+        (["sh", "-c", "xcodebuild test -scheme Perf && ./hide.sh"], "HE-NO-SWITCH-OFF"),
+        (["sh", "-c", "F=-skip-testing; xcodebuild test $F"], "HE-NO-SWITCH-OFF"),
+        (
+            ["sh", "-c", "xcodebuild test -scheme Perf", "_", "-skip-testing"],
+            "HE-NO-SWITCH-OFF",
+        ),
     ],
 )
 @pytest.mark.parametrize("language", ["swift", None])
-def test_performance_xcode_rejects_focused_test_filters(
+def test_performance_xcode_rejects_focused_test_filters_and_wrapper_scripts(
     runner: ModuleType,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     command: list[str],
+    pattern: str,
     language: str | None,
 ) -> None:
     gate: Gate = {
@@ -565,8 +642,33 @@ def test_performance_xcode_rejects_focused_test_filters(
     if language is not None:
         group["language"] = language
     assert runner.run_gate(group, gate, 5, threading.Lock()) is True
-    assert "Focused test selection is not allowed" in capsys.readouterr().out
+    assert pattern in capsys.readouterr().out
     assert not (tmp_path / "coverage/perf.json").exists()
+
+
+def test_performance_xcode_allows_direct_and_inline_xcodebuild_commands(
+    tmp_path: Path,
+) -> None:
+    import gate_runner
+    import performance_reports
+
+    inline_script = (
+        "set -e; mkdir -p coverage; rm -rf coverage/perf.xcresult; "
+        "xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult; "
+        "xcrun xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json"
+    )
+    for command in (
+        ["xcodebuild", "test", "-scheme", "Perf"],
+        ["xcrun", "xcodebuild", "test", "-scheme", "Perf"],
+        ["sh", "-c", inline_script],
+    ):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            command,
+            tmp_path,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
 
 
 def test_skipped_performance_tests_are_never_recorded_or_forgiven_as_debt(
@@ -652,4 +754,33 @@ def test_skipped_performance_tests_are_never_recorded_or_forgiven_as_debt(
             budget_fail,
         )
         is True
+    )
+
+    custom_role_gate: Gate = {
+        "name": "extra-perf",
+        "role": "benchmarks",
+        "command": ["pytest", "tests/benchmarks"],
+        "report": {"type": "performance-junit", "path": "perf.xml"},
+    }
+    custom_group: Group = {"path": ".", "checks": [custom_role_gate]}
+    (tmp_path / debt.DEBT_FILE).unlink()
+    assert (
+        debt.record(
+            tmp_path, [custom_group], {"./extra-perf"}, {"./extra-perf": skip_error}
+        )
+        == 1
+    )
+    assert not (tmp_path / debt.DEBT_FILE).exists()
+    assert (
+        debt.record(
+            tmp_path, [custom_group], {"./extra-perf"}, {"./extra-perf": budget_fail}
+        )
+        == 1
+    )
+    assert not (tmp_path / debt.DEBT_FILE).exists()
+    (tmp_path / debt.DEBT_FILE).write_text(
+        json.dumps({"version": 1, "gates": {"./extra-perf": {budget_fail.strip(): 1}}})
+    )
+    assert (
+        debt.judge(tmp_path, custom_group, custom_role_gate, True, budget_fail) is True
     )

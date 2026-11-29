@@ -2,6 +2,7 @@
 
 import json
 import math
+import shlex
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from decimal import Decimal
@@ -25,6 +26,133 @@ PERFORMANCE_TEST_REPORTS = {
     "performance-dart": "dart-tests",
     "performance-xcode": "xcode-tests",
 }
+XCODE_SUMMARY_KEYS = frozenset(
+    {
+        "result",
+        "passedTests",
+        "failedTests",
+        "skippedTests",
+        "expectedFailures",
+        "testFailures",
+    }
+)
+XCODE_SHELL_FORBIDDEN = ("$", "`", "\n", "\r", "(", ")", "{", "}", "|", "<")
+XCODE_SHELL_ALLOWED_TOOLS = frozenset({"set", "mkdir", "rm", "xcodebuild", "xcrun"})
+
+
+def _xcode_command_error(reason: str) -> ValueError:
+    return ValueError(
+        "HE-NO-SWITCH-OFF: performance-xcode must run xcodebuild directly "
+        f"(or inline `sh -c` with xcodebuild and xcrun xcresulttool): {reason}"
+    )
+
+
+def _unquoted_positions(text: str, targets: str) -> list[int]:
+    positions: list[int] = []
+    quote, index, length = "", 0, len(text)
+    while index < length:
+        char = text[index]
+        if quote:
+            if char == "\\" and quote == '"' and index + 1 < length:
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+        elif char in {"'", '"'}:
+            quote = char
+        elif char == "\\" and index + 1 < length:
+            index += 2
+            continue
+        elif char in targets:
+            positions.append(index)
+        index += 1
+    if quote:
+        raise _xcode_command_error("unclosed quote")
+    return positions
+
+
+def _split_shell_segments(script: str) -> list[str]:
+    if any(char in script for char in XCODE_SHELL_FORBIDDEN):
+        raise _xcode_command_error(
+            "shell variables, subshells, and pipes are forbidden"
+        )
+    parts: list[str] = []
+    start, skip_until = 0, -1
+    for pos in _unquoted_positions(script, ";&"):
+        if pos < skip_until:
+            continue
+        if script[pos] == "&":
+            if script[pos : pos + 2] != "&&":
+                raise _xcode_command_error("unsupported shell operator '&'")
+            skip_until = pos + 2
+        else:
+            skip_until = pos + 1
+        parts.append(script[start:pos])
+        start = skip_until
+    parts.append(script[start:])
+    return parts
+
+
+def _split_redirect(chunk: str) -> tuple[list[str], bool]:
+    positions = _unquoted_positions(chunk, ">")
+    if not positions:
+        return shlex.split(chunk), False
+    if len(positions) != 1:
+        raise _xcode_command_error("invalid output redirection")
+    before, after = chunk[: positions[0]], chunk[positions[0] + 1 :]
+    if len(shlex.split(after)) != 1:
+        raise _xcode_command_error("invalid output redirection")
+    return shlex.split(before), True
+
+
+def _validate_xcode_shell_segment(
+    chunk: str,
+    reject_filters: Callable[[list[str], Path, str | None], None],
+    directory: Path,
+) -> bool:
+    segment, redirected = _split_redirect(chunk)
+    if not segment:
+        raise _xcode_command_error("empty shell command")
+    tool = Path(segment[0]).name
+    if tool not in XCODE_SHELL_ALLOWED_TOOLS or tool != segment[0]:
+        raise _xcode_command_error(f"unsupported command {segment[0]!r}")
+    if tool == "set" and (redirected or segment != ["set", "-e"]):
+        raise _xcode_command_error("only `set -e` is allowed")
+    if tool == "xcodebuild":
+        reject_filters(segment, directory, "swift")
+        return True
+    if tool == "xcrun":
+        if segment[1:2] == ["xcodebuild"]:
+            reject_filters(segment, directory, "swift")
+            return True
+        if segment[1:5] != ["xcresulttool", "get", "test-results", "summary"]:
+            raise _xcode_command_error(
+                "xcrun may only run xcodebuild or xcresulttool summary"
+            )
+    return False
+
+
+def validate_xcode_performance_command(
+    command: list[str],
+    directory: Path,
+    reject_filters: Callable[[list[str], Path, str | None], None],
+) -> None:
+    if not command:
+        raise _xcode_command_error("command is empty")
+    exe = Path(command[0]).name
+    if exe == "xcodebuild" or (exe == "xcrun" and command[1:2] == ["xcodebuild"]):
+        reject_filters(command, directory, "swift")
+        return
+    if exe == "sh" and len(command) == 3 and command[1] == "-c":
+        ran_xcodebuild = False
+        for chunk in _split_shell_segments(command[2]):
+            ran_xcodebuild |= _validate_xcode_shell_segment(
+                chunk, reject_filters, directory
+            )
+        if not ran_xcodebuild:
+            raise _xcode_command_error("inline sh -c must invoke xcodebuild")
+        return
+    raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
 
 
 def prepare_performance_gate(
@@ -34,10 +162,10 @@ def prepare_performance_gate(
     language: str | None,
     reject_filters: Callable[[list[str], Path, str | None], None],
 ) -> None:
-    target_language = "swift" if scanner == "performance-xcode" else language
-    reject_filters(command, directory, target_language)
     if scanner == "performance-xcode":
+        validate_xcode_performance_command(command, directory, reject_filters)
         return
+    reject_filters(command, directory, language)
     from gate_config import performance_suites
 
     for suite in performance_suites(command):
@@ -94,22 +222,97 @@ def validate_performance_dart(path: Path) -> None:
     _validate_test_performance(path, "dart-tests")
 
 
-def _require_xcode_int(summary: dict[str, object], field: str) -> int:
-    if field not in summary:
-        raise ValueError(f"Xcode performance report is missing required {field}")
-    value = summary[field]
-    if type(value) is not int:
-        raise TypeError(f"Xcode performance report {field} must be an integer")
-    return value
+def _xcode_failure_line(item: object) -> str | None:
+    if not isinstance(item, dict):
+        return None
+    name = str(item.get("testName") or item.get("testIdentifierString") or "").strip()
+    target = str(item.get("targetName") or "").strip()
+    text = " ".join(str(item.get("failureText") or "").split())
+    label = f"{target} {name}".strip() or "XCTest failure"
+    return f"{label}: {text}" if text else label
+
+
+def _collect_xcode_result_issues(
+    summary: dict[str, object], has_failure_lines: bool
+) -> list[str]:
+    issues: list[str] = []
+    passed = summary.get("passedTests")
+    if type(passed) is not int or passed < 0:
+        issues.append(
+            "Xcode performance report passedTests must be a non-negative integer (not a successful completed run)"
+        )
+    elif passed == 0 and not has_failure_lines:
+        issues.append("No performance tests ran")
+    failed = summary.get("failedTests")
+    if type(failed) is not int or failed < 0:
+        issues.append(
+            "Xcode performance report failedTests must be a non-negative integer (not a successful completed run)"
+        )
+    elif failed > 0 and not has_failure_lines:
+        issues.append(f"failed tests: {failed} (not a successful completed run)")
+    if summary.get("result") != "Passed" and not has_failure_lines and failed == 0:
+        issues.append("Test report does not contain a successful completed run")
+    return issues
+
+
+def _collect_xcode_count_issues(summary: dict[str, object]) -> list[str]:
+    issues: list[str] = []
+    if "skippedTests" not in summary:
+        issues.append("Xcode performance report is missing required skippedTests")
+    else:
+        skipped = summary["skippedTests"]
+        if type(skipped) is not int:
+            issues.append("Xcode performance report skippedTests must be an integer")
+        elif skipped < 0:
+            issues.append("Xcode performance report has invalid skippedTests count")
+        elif skipped > 0:
+            issues.append(
+                f"HE-PERFORMANCE-SUITE: Performance tests must not be skipped: {skipped} skipped"
+            )
+    if "expectedFailures" not in summary:
+        issues.append("Xcode performance report is missing required expectedFailures")
+    else:
+        expected = summary["expectedFailures"]
+        if type(expected) is not int:
+            issues.append(
+                "Xcode performance report expectedFailures must be an integer"
+            )
+        elif expected != 0:
+            issues.append("Xcode performance report must not contain expected failures")
+    return issues
+
+
+def _collect_xcode_issues(summary: dict[str, object]) -> list[str]:
+    issues: list[str] = []
+    failures = summary.get("testFailures")
+    failure_lines: list[str] = []
+    if failures is not None:
+        if isinstance(failures, list):
+            failure_lines = [
+                line for item in failures if (line := _xcode_failure_line(item))
+            ]
+            issues.extend(failure_lines)
+        else:
+            issues.append("Xcode performance report testFailures must be a list")
+    issues.extend(_collect_xcode_result_issues(summary, bool(failure_lines)))
+    issues.extend(_collect_xcode_count_issues(summary))
+    return issues
 
 
 def validate_performance_xcode(path: Path) -> None:
     summary = _load_json_object(path, "Xcode performance report")
-    if _require_xcode_int(summary, "skippedTests") < 0:
-        raise ValueError("Xcode performance report has invalid skippedTests count")
-    if _require_xcode_int(summary, "expectedFailures") != 0:
-        raise ValueError("Xcode performance report must not contain expected failures")
-    _validate_test_performance(path, "xcode-tests")
+    if issues := _collect_xcode_issues(summary):
+        raise ValueError("Xcode performance report failed: " + "; ".join(issues))
+
+
+def performance_xcode_findings(path: Path) -> list[str]:
+    try:
+        summary = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(summary, dict) or not (XCODE_SUMMARY_KEYS & summary.keys()):
+        return []
+    return _collect_xcode_issues(summary)
 
 
 def _parse_number(
@@ -262,33 +465,3 @@ def performance_budget_findings(path: Path) -> list[str]:
         return []
     metrics = report.get("metrics")
     return _collect_budget_issues(metrics) if isinstance(metrics, list) else []
-
-
-def _xcode_failure_line(item: object) -> str | None:
-    if not isinstance(item, dict):
-        return None
-    name = str(item.get("testName") or item.get("testIdentifierString") or "").strip()
-    target = str(item.get("targetName") or "").strip()
-    text = " ".join(str(item.get("failureText") or "").split())
-    label = f"{target} {name}".strip() or "XCTest failure"
-    return f"{label}: {text}" if text else label
-
-
-def performance_xcode_findings(path: Path) -> list[str]:
-    try:
-        summary = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return []
-    if not isinstance(summary, dict):
-        return []
-    lines: list[str] = []
-    failures = summary.get("testFailures")
-    if isinstance(failures, list):
-        lines.extend(line for item in failures if (line := _xcode_failure_line(item)))
-    skipped = summary.get("skippedTests", 0)
-    if type(skipped) is int and skipped > 0:
-        lines.append(f"skipped tests: {skipped}")
-    failed = summary.get("failedTests", 0)
-    if not lines and type(failed) is int and failed > 0:
-        lines.append(f"failed tests: {failed}")
-    return lines

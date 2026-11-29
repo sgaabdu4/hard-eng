@@ -34,6 +34,14 @@ NEVER_FINDINGS = re.compile(
 )
 MISSING_SUITE = "HE-PERFORMANCE-SUITE"
 SKIPPED_PERFORMANCE = "Performance tests must not be skipped"
+PERFORMANCE_REPORTS = frozenset(
+    {
+        "performance-junit",
+        "performance-dart",
+        "performance-xcode",
+        "performance-budget",
+    }
+)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 RUNNER_LINES = re.compile(
     r"^(warning: (The `UV_|`VIRTUAL_ENV=)|mise |(Downloading|Downloaded|Installed|Uninstalled"
@@ -98,12 +106,12 @@ def remember(group: Group, gate: Gate, text: str) -> str:
 
 
 def unrecordable_performance(root: Path, group: Group, gate: Gate, output: str) -> bool:
-    if gate.get("role") != "performance":
+    report = gate.get("report", {})
+    report_type = report.get("type")
+    if gate.get("role") != "performance" and report_type not in PERFORMANCE_REPORTS:
         return False
     if MISSING_SUITE in output or SKIPPED_PERFORMANCE in output:
         return True
-    report = gate.get("report", {})
-    report_type = report.get("type")
     if not isinstance(report_type, str) or not (relative := report.get("path", "")):
         return False
     from performance_reports import has_skipped_performance_tests
