@@ -11,6 +11,7 @@ from conftest import SOURCE, commit, init
 
 
 def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     root = tmp_path / "repo"
     init(root)
     for rel, content in files.items():
@@ -316,6 +317,79 @@ def test_bloat_audit_ignores_untracked_pubspec_and_resolves_duplicate_dart_packa
         "apps/a/lib/shared.dart",
     ):
         assert live not in test_only
+
+
+def test_bloat_audit_resolves_dart_path_deps_and_skips_untracked_pubspec_in_git(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path / "path_deps",
+        {
+            "apps/app/pubspec.yaml": (
+                "name: my_app\n"
+                "dependencies:\n"
+                "  remote_git:\n"
+                "    git:\n"
+                "      url: https://example.com/repo.git\n"
+                "      path: packages/widgets\n"
+                "  widgets:\n"
+                "    path: ../../plugins/experimental/widgets\n"
+            ),
+            "apps/app/lib/main.dart": (
+                "import 'package:widgets/button.dart';\nvoid main() { button(); }\n"
+            ),
+            "packages/widgets/pubspec.yaml": "name: widgets\n",
+            "packages/widgets/lib/button.dart": "int button() => 1;\n",
+            "packages/widgets/test/button_test.dart": (
+                "import 'package:widgets/button.dart';\nvoid main() { button(); }\n"
+            ),
+            "plugins/experimental/widgets/pubspec.yaml": "name: widgets\n",
+            "plugins/experimental/widgets/lib/button.dart": "int button() => 2;\n",
+            "plugins/experimental/widgets/test/button_test.dart": (
+                "import 'package:widgets/button.dart';\nvoid main() { button(); }\n"
+            ),
+        },
+    )
+    report = bloat_audit.audit_repository(root)
+    test_only = [item["path"] for item in report["test_only_modules"]]
+    assert "packages/widgets/lib/button.dart" in test_only
+    assert "plugins/experimental/widgets/lib/button.dart" not in test_only
+
+    no_tracked = _repo(
+        tmp_path / "no_tracked_pubspec",
+        {
+            "lib/foo.dart": "int foo() => 1;\n",
+            "lib/main.dart": (
+                "import 'package:ghost/foo.dart';\nvoid main() { foo(); }\n"
+            ),
+            "test/foo_test.dart": (
+                "import '../lib/foo.dart';\nvoid main() { foo(); }\n"
+            ),
+        },
+    )
+    (no_tracked / "pubspec.yaml").write_text("name: ghost\n")
+    no_tracked_report = bloat_audit.audit_repository(no_tracked)
+    no_tracked_only = [item["path"] for item in no_tracked_report["test_only_modules"]]
+    assert "lib/foo.dart" in no_tracked_only
+
+    plain = tmp_path / "non_git_dart"
+    for rel, text in {
+        "pubspec.yaml": "name: plain_app\n",
+        "lib/foo.dart": "int foo() => 1;\n",
+        "lib/main.dart": (
+            "import 'package:plain_app/foo.dart';\nvoid main() { foo(); }\n"
+        ),
+        "test/foo_test.dart": (
+            "import 'package:plain_app/foo.dart';\nvoid main() { foo(); }\n"
+        ),
+    }.items():
+        path = plain / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    plain_report = bloat_audit.audit_repository(plain)
+    assert "lib/foo.dart" not in [
+        item["path"] for item in plain_report["test_only_modules"]
+    ]
 
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(

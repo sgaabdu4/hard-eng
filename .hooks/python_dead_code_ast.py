@@ -1,6 +1,7 @@
 """Module-qualified O(N) Python AST dead-code attribution and entry-point resolution."""
 
 import ast
+import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -12,9 +13,29 @@ from plans import _is_test as is_test_path
 DEAD_CODE_HEADER = "Dead Python code: delete private helpers used only by tests and empty Python source files."
 DYNAMIC_ATTR_CALLS = frozenset({"getattr", "hasattr", "setattr", "delattr"})
 SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+BRANCH_NODES = (
+    ast.If,
+    ast.Try,
+    ast.TryStar,
+    ast.Match,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+)
+PY_MANIFEST_NAMES = frozenset({"pyproject.toml", "setup.py", "setup.cfg"})
 
 
-def python_module_names(rel: str) -> list[str]:
+def _join_rel_dir(manifest_dir: str, rel_dir: str) -> str:
+    base = PurePosixPath(manifest_dir) if manifest_dir else PurePosixPath(".")
+    joined = os.path.normpath((base / rel_dir).as_posix())
+    return "" if joined == "." else joined
+
+
+def python_module_names(
+    rel: str,
+    manifest_dirs: set[str] | None = None,
+    extra_roots: tuple[str, ...] = (),
+) -> list[str]:
     """Candidate importable dotted module names for a repository-relative Python path."""
     posix = PurePosixPath(rel)
     parts = list(posix.parts)
@@ -29,72 +50,206 @@ def python_module_names(rel: str) -> list[str]:
         names.append(".".join(parts[1:]))
     if "src" in parts[1:-1]:
         src_at = parts.index("src")
-        names.append(".".join(parts[src_at + 1 :]))
+        owner = "/".join(parts[:src_at])
+        if manifest_dirs is None or owner in manifest_dirs:
+            names.append(".".join(parts[src_at + 1 :]))
+    for root_dir in extra_roots:
+        if not root_dir:
+            continue
+        root_parts = list(PurePosixPath(root_dir).parts)
+        if len(parts) > len(root_parts) and parts[: len(root_parts)] == root_parts:
+            names.append(".".join(parts[len(root_parts) :]))
     return list(dict.fromkeys(names))
 
 
-def _module_root(rel: str) -> str:
-    parts = PurePosixPath(rel).parts[:-1]
-    if "src" in parts:
-        return "/".join(parts[: parts.index("src")])
-    return ""
+@dataclass(frozen=True)
+class PyLayout:
+    index: dict[str, list[str]]
+    file_set: set[str]
+    manifest_dirs: tuple[str, ...]
+    configured_roots: dict[str, tuple[str, ...]]
 
 
-def python_module_index(files: list[str]) -> dict[str, list[str]]:
-    """Map dotted Python module names to tracked file paths, shallowest first."""
+def _setuptools_roots(tool: dict[str, object]) -> list[str]:
+    setuptools = tool.get("setuptools")
+    if not isinstance(setuptools, dict):
+        return []
+    roots: list[str] = []
+    packages = setuptools.get("packages")
+    find = packages.get("find") if isinstance(packages, dict) else None
+    where = find.get("where") if isinstance(find, dict) else None
+    if isinstance(where, str):
+        roots.append(where)
+    elif isinstance(where, list):
+        roots.extend(item for item in where if isinstance(item, str))
+    pkg_dir = setuptools.get("package-dir")
+    if isinstance(pkg_dir, dict) and isinstance(root_pkg := pkg_dir.get(""), str):
+        roots.append(root_pkg)
+    return roots
+
+
+def _hatch_poetry_roots(tool: dict[str, object]) -> list[str]:
+    roots: list[str] = []
+    hatch = tool.get("hatch")
+    build = hatch.get("build") if isinstance(hatch, dict) else None
+    targets = build.get("targets") if isinstance(build, dict) else None
+    wheel = targets.get("wheel") if isinstance(targets, dict) else None
+    if isinstance(wheel, dict):
+        pkgs = wheel.get("packages")
+        if isinstance(pkgs, list):
+            for item in pkgs:
+                if isinstance(item, str) and item.strip("/"):
+                    roots.append(PurePosixPath(item.strip("/")).parent.as_posix())
+        sources = wheel.get("sources")
+        if isinstance(sources, dict):
+            roots.extend(
+                k for k, v in sources.items() if isinstance(k, str) and v == ""
+            )
+    poetry = tool.get("poetry")
+    poetry_pkgs = poetry.get("packages") if isinstance(poetry, dict) else None
+    if isinstance(poetry_pkgs, list):
+        for item in poetry_pkgs:
+            if isinstance(item, dict):
+                src = item.get("from", ".")
+                if isinstance(src, str):
+                    roots.append(src)
+    return roots
+
+
+def _configured_source_roots(
+    data: dict[str, object], manifest_dir: str
+) -> tuple[str, ...]:
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return ()
+    raw = [*_setuptools_roots(tool), *_hatch_poetry_roots(tool)]
+    return tuple(dict.fromkeys(_join_rel_dir(manifest_dir, item) for item in raw))
+
+
+def _manifest_dir_of(rel: str) -> str:
+    parent = PurePosixPath(rel).parent.as_posix()
+    return "" if parent == "." else parent
+
+
+def _discover_manifests(
+    root: Path, texts: dict[str, str] | None, repo_paths: list[str] | None
+) -> tuple[set[str], list[tuple[str, str]]]:
+    manifest_dirs: set[str] = {""}
+    pyprojects: list[tuple[str, str]] = []
+    if texts is not None:
+        for name, content in texts.items():
+            if name.startswith(UNOWNED):
+                continue
+            fname = PurePosixPath(name).name
+            if fname in PY_MANIFEST_NAMES:
+                manifest_dirs.add(_manifest_dir_of(name))
+            if fname == "pyproject.toml":
+                pyprojects.append((name, content))
+        return manifest_dirs, pyprojects
+    candidates = repo_paths if repo_paths is not None else list(PY_MANIFEST_NAMES)
+    for name in candidates:
+        if name.startswith(UNOWNED):
+            continue
+        fname = PurePosixPath(name).name
+        if fname not in PY_MANIFEST_NAMES or not (root / name).is_file():
+            continue
+        manifest_dirs.add(_manifest_dir_of(name))
+        if fname == "pyproject.toml":
+            pyprojects.append((name, (root / name).read_text(errors="replace")))
+    return manifest_dirs, pyprojects
+
+
+def build_py_layout(
+    root: Path,
+    files: list[str],
+    texts: dict[str, str] | None = None,
+    repo_paths: list[str] | None = None,
+) -> PyLayout:
+    """Index Python modules with manifest-backed package roots and configured source dirs."""
+    manifest_dirs, pyprojects = _discover_manifests(root, texts, repo_paths)
+    configured_roots: dict[str, tuple[str, ...]] = {}
+    all_configured: list[str] = []
+    for manifest_rel, content in pyprojects:
+        try:
+            data = tomllib.loads(content)
+        except tomllib.TOMLDecodeError:
+            continue
+        m_dir = _manifest_dir_of(manifest_rel)
+        if roots := _configured_source_roots(data, m_dir):
+            configured_roots[m_dir] = roots
+            all_configured.extend(roots)
+    extra = tuple(dict.fromkeys(all_configured))
     index: dict[str, list[str]] = {}
     ordered = sorted(
         (rel for rel in files if rel.endswith(".py")),
         key=lambda rel: (len(PurePosixPath(rel).parts), rel),
     )
     for rel in ordered:
-        for mod in python_module_names(rel):
+        for mod in python_module_names(rel, manifest_dirs, extra):
             bucket = index.setdefault(mod, [])
             if rel not in bucket:
                 bucket.append(rel)
-    return index
+    sorted_dirs = tuple(sorted(manifest_dirs, key=lambda d: (-len(d), d)))
+    return PyLayout(
+        index=index,
+        file_set=set(ordered),
+        manifest_dirs=sorted_dirs,
+        configured_roots=configured_roots,
+    )
+
+
+def _lookup_in_roots(
+    roots: tuple[str, ...] | list[str], mod_name: str, file_set: set[str]
+) -> list[str]:
+    rel_sub = PurePosixPath(*mod_name.split("."))
+    hits: list[str] = []
+    for base in roots:
+        stem = (
+            (PurePosixPath(base) / rel_sub).as_posix() if base else rel_sub.as_posix()
+        )
+        for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
+            if candidate in file_set and candidate not in hits:
+                hits.append(candidate)
+    return hits
+
+
+def _enclosing_manifest_dir(caller_rel: str, manifest_dirs: tuple[str, ...]) -> str:
+    for m_dir in manifest_dirs:
+        if not m_dir or caller_rel.startswith(f"{m_dir}/"):
+            return m_dir
+    return ""
 
 
 def resolve_py_targets(
-    caller_rel: str, mod_name: str, py_index: dict[str, list[str]]
+    caller_rel: str, mod_name: str, layout: PyLayout
 ) -> tuple[str, ...]:
-    """Resolve a dotted Python module name against the caller's package root, else all matches."""
-    candidates = py_index.get(mod_name)
-    if not candidates:
-        return ()
-    if len(candidates) == 1:
-        return (candidates[0],)
-    rooted = [(c, _module_root(c)) for c in candidates]
-    enclosed = [(c, r) for c, r in rooted if r and caller_rel.startswith(f"{r}/")]
-    if enclosed:
-        deepest = max(len(r) for _, r in enclosed)
-        return tuple(c for c, r in enclosed if len(r) == deepest)
-    top_level = tuple(c for c, r in rooted if not r)
-    return top_level if top_level else tuple(candidates)
+    """Resolve a dotted Python module against the caller's manifest source roots first."""
+    m_dir = _enclosing_manifest_dir(caller_rel, layout.manifest_dirs)
+    if (configured := layout.configured_roots.get(m_dir)) and (
+        hits := _lookup_in_roots(configured, mod_name, layout.file_set)
+    ):
+        return tuple(hits)
+    sub_dirs = (".", "src", "lib", ".hooks") if not m_dir else (".", "src", "lib")
+    defaults = [_join_rel_dir(m_dir, sub) for sub in sub_dirs]
+    if hits := _lookup_in_roots(defaults, mod_name, layout.file_set):
+        return tuple(hits)
+    return tuple(layout.index.get(mod_name, ()))
 
 
 def _match_relative_parts(
-    rel: str,
-    target_parts: list[str],
-    py_index: dict[str, list[str]],
-    file_set: set[str] | None,
+    rel: str, target_parts: list[str], layout: PyLayout
 ) -> tuple[str, ...]:
     if not target_parts:
         return ()
-    if file_set is not None:
-        prefix = "/".join(target_parts)
-        for hit in (f"{prefix}.py", f"{prefix}/__init__.py"):
-            if hit in file_set:
-                return (hit,)
-    return resolve_py_targets(rel, ".".join(target_parts), py_index)
+    prefix = "/".join(target_parts)
+    for hit in (f"{prefix}.py", f"{prefix}/__init__.py"):
+        if hit in layout.file_set:
+            return (hit,)
+    return resolve_py_targets(rel, ".".join(target_parts), layout)
 
 
 def resolve_python_relative(
-    rel: str,
-    level: int,
-    module: str | None,
-    py_index: dict[str, list[str]],
-    file_set: set[str] | None = None,
+    rel: str, level: int, module: str | None, layout: PyLayout
 ) -> tuple[str, ...]:
     """Resolve a relative Python import (`level > 0`) to tracked file path(s)."""
     parts = list(PurePosixPath(rel).parts[:-1])
@@ -102,13 +257,13 @@ def resolve_python_relative(
     up = level - 1
     if up <= len(parts):
         base = parts[: len(parts) - up] if up else parts
-        if hits := _match_relative_parts(rel, [*base, *suffix], py_index, file_set):
+        if hits := _match_relative_parts(rel, [*base, *suffix], layout):
             return hits
     stripped = parts[1:] if parts and parts[0] in {"src", "lib", ".hooks"} else parts
     if up > len(stripped):
         return ()
     base = stripped[: len(stripped) - up] if up else stripped
-    return resolve_py_targets(rel, ".".join([*base, *suffix]), py_index)
+    return resolve_py_targets(rel, ".".join([*base, *suffix]), layout)
 
 
 def _extract_spec_strings(table: object) -> list[str]:
@@ -141,36 +296,18 @@ def _manifest_entry_specs(data: dict[str, object]) -> list[str]:
     return specs
 
 
-def _setuptools_where_dirs(data: dict[str, object]) -> list[str]:
-    tool = data.get("tool")
-    setuptools = tool.get("setuptools") if isinstance(tool, dict) else None
-    packages = setuptools.get("packages") if isinstance(setuptools, dict) else None
-    find = packages.get("find") if isinstance(packages, dict) else None
-    where = find.get("where") if isinstance(find, dict) else None
-    if isinstance(where, str):
-        return [where]
-    if isinstance(where, list):
-        return [item for item in where if isinstance(item, str)]
-    return []
-
-
 def _resolve_manifest_module(
     manifest_rel: str,
     mod_name: str,
-    where_dirs: list[str],
-    file_set: set[str],
-    py_index: dict[str, list[str]],
+    configured: tuple[str, ...],
+    layout: PyLayout,
 ) -> str | None:
-    parent = PurePosixPath(manifest_rel).parent
-    rel_sub = PurePosixPath(*mod_name.split("."))
-    roots = [*(parent / w for w in where_dirs), parent, parent / "src"]
-    for base in roots:
-        stem = (base / rel_sub).as_posix().removeprefix("./")
-        for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
-            if candidate in file_set:
-                return candidate
-    hits = resolve_py_targets(manifest_rel, mod_name, py_index)
-    return hits[0] if hits else None
+    m_dir = _manifest_dir_of(manifest_rel)
+    roots = [*configured, m_dir, _join_rel_dir(m_dir, "src")]
+    if hits := _lookup_in_roots(roots, mod_name, layout.file_set):
+        return hits[0]
+    hits_fallback = resolve_py_targets(manifest_rel, mod_name, layout)
+    return hits_fallback[0] if hits_fallback else None
 
 
 def _load_manifest_texts(
@@ -198,8 +335,7 @@ def _load_manifest_texts(
 def _collect_manifest_entries(
     manifest_rel: str,
     content: str,
-    file_set: set[str],
-    py_index: dict[str, list[str]],
+    layout: PyLayout,
     pairs: set[tuple[str, str]],
     modules: set[str],
 ) -> None:
@@ -207,16 +343,14 @@ def _collect_manifest_entries(
         data = tomllib.loads(content)
     except tomllib.TOMLDecodeError:
         return
-    where_dirs = _setuptools_where_dirs(data)
+    configured = _configured_source_roots(data, _manifest_dir_of(manifest_rel))
     for spec in _manifest_entry_specs(data):
         clean = spec.split("[", 1)[0].strip()
         mod_name, has_colon, attr = clean.partition(":")
         mod_name = mod_name.strip()
         if not mod_name:
             continue
-        target = _resolve_manifest_module(
-            manifest_rel, mod_name, where_dirs, file_set, py_index
-        )
+        target = _resolve_manifest_module(manifest_rel, mod_name, configured, layout)
         if not target:
             continue
         modules.add(target)
@@ -228,19 +362,15 @@ def _collect_manifest_entries(
 
 def declared_entry_points(
     root: Path,
-    py_index: dict[str, list[str]],
-    files: list[str],
+    layout: PyLayout,
     texts: dict[str, str] | None = None,
     manifest_paths: list[str] | None = None,
 ) -> tuple[set[tuple[str, str]], set[str]]:
     """Return `(callable_pairs, entry_modules)` declared in tracked `pyproject.toml` files."""
-    file_set = set(files)
     pairs: set[tuple[str, str]] = set()
     modules: set[str] = set()
     for manifest_rel, content in _load_manifest_texts(root, texts, manifest_paths):
-        _collect_manifest_entries(
-            manifest_rel, content, file_set, py_index, pairs, modules
-        )
+        _collect_manifest_entries(manifest_rel, content, layout, pairs, modules)
     return pairs, modules
 
 
@@ -274,25 +404,33 @@ class _FileContext:
     is_test: bool
     own_defs: dict[int, str]
     own_names: set[str]
-    py_index: dict[str, list[str]]
-    file_set: set[str]
+    layout: PyLayout
     bucket: set[tuple[str, str]]
 
 
 @dataclass(frozen=True)
 class _ScopeEnv:
-    mods: dict[str, tuple[str, ...]]
-    syms: dict[str, tuple[tuple[str, str], ...]]
+    mods: dict[str, set[str]]
+    syms: dict[str, set[tuple[str, str]]]
     current_def: str | None = None
 
 
-def _bind_import_from(fctx: _FileContext, node: ast.ImportFrom, env: _ScopeEnv) -> None:
+def _store_binding[T](
+    table: dict[str, set[T]], key: str, values: tuple[T, ...], merge: bool
+) -> None:
+    if merge:
+        table.setdefault(key, set()).update(values)
+    else:
+        table[key] = set(values)
+
+
+def _bind_import_from(
+    fctx: _FileContext, node: ast.ImportFrom, env: _ScopeEnv, merge: bool
+) -> None:
     base_targets = (
-        resolve_python_relative(
-            fctx.caller_rel, node.level, node.module, fctx.py_index, fctx.file_set
-        )
+        resolve_python_relative(fctx.caller_rel, node.level, node.module, fctx.layout)
         if node.level > 0
-        else resolve_py_targets(fctx.caller_rel, node.module, fctx.py_index)
+        else resolve_py_targets(fctx.caller_rel, node.module, fctx.layout)
         if node.module
         else ()
     )
@@ -302,49 +440,53 @@ def _bind_import_from(fctx: _FileContext, node: ast.ImportFrom, env: _ScopeEnv) 
         local = alias.asname or alias.name
         sub_name = f"{node.module}.{alias.name}" if node.module else alias.name
         sub_targets = (
-            resolve_python_relative(
-                fctx.caller_rel, node.level, sub_name, fctx.py_index, fctx.file_set
-            )
+            resolve_python_relative(fctx.caller_rel, node.level, sub_name, fctx.layout)
             if node.level > 0
-            else resolve_py_targets(fctx.caller_rel, sub_name, fctx.py_index)
+            else resolve_py_targets(fctx.caller_rel, sub_name, fctx.layout)
         )
         if sub_targets:
-            env.mods[local] = sub_targets
+            _store_binding(env.mods, local, sub_targets, merge)
         if base_targets:
             pairs = tuple((target, alias.name) for target in base_targets)
-            env.syms[local] = pairs
+            _store_binding(env.syms, local, pairs, merge)
             fctx.bucket.update(pairs)
 
 
 def _bind_import_node(
-    node: ast.Import | ast.ImportFrom, fctx: _FileContext, env: _ScopeEnv
+    node: ast.Import | ast.ImportFrom,
+    fctx: _FileContext,
+    env: _ScopeEnv,
+    merge: bool,
 ) -> None:
     if isinstance(node, ast.Import):
         for alias in node.names:
-            if targets := resolve_py_targets(
-                fctx.caller_rel, alias.name, fctx.py_index
-            ):
-                env.mods[alias.asname or alias.name] = targets
+            if targets := resolve_py_targets(fctx.caller_rel, alias.name, fctx.layout):
+                _store_binding(env.mods, alias.asname or alias.name, targets, merge)
         return
-    _bind_import_from(fctx, node, env)
+    _bind_import_from(fctx, node, env, merge)
 
 
 def _prebind_scope_imports(
     stmts: list[ast.stmt], fctx: _FileContext, env: _ScopeEnv
 ) -> None:
+    local_env = _ScopeEnv(mods={}, syms={}, current_def=env.current_def)
     stack: list[ast.AST] = list(reversed(stmts))
     while stack:
         node = stack.pop()
         if isinstance(node, SCOPE_NODES):
             continue
         if isinstance(node, ast.Import | ast.ImportFrom):
-            _bind_import_node(node, fctx, env)
+            _bind_import_node(node, fctx, local_env, merge=True)
             continue
         stack.extend(reversed(list(ast.iter_child_nodes(node))))
+    for name, targets in local_env.mods.items():
+        env.mods[name] = targets
+    for name, pairs in local_env.syms.items():
+        env.syms[name] = pairs
 
 
 def _dynamic_attr_ref(
-    node: ast.Call, imported_modules: dict[str, tuple[str, ...]]
+    node: ast.Call, imported_modules: dict[str, set[str]]
 ) -> list[tuple[str, str]]:
     if (
         isinstance(node.func, ast.Name)
@@ -393,12 +535,14 @@ def _walk_scope_body(
     if prebind:
         _prebind_scope_imports(stmts, fctx, env)
     for stmt in stmts:
-        _walk_node(stmt, fctx, env)
+        _walk_node(stmt, fctx, env, in_branch=False)
 
 
-def _walk_node(node: ast.AST, fctx: _FileContext, env: _ScopeEnv) -> None:
+def _walk_node(
+    node: ast.AST, fctx: _FileContext, env: _ScopeEnv, in_branch: bool
+) -> None:
     if isinstance(node, ast.Import | ast.ImportFrom):
-        _bind_import_node(node, fctx, env)
+        _bind_import_node(node, fctx, env, merge=in_branch)
         return
     if isinstance(node, SCOPE_NODES):
         for field, value in ast.iter_fields(node):
@@ -406,10 +550,10 @@ def _walk_node(node: ast.AST, fctx: _FileContext, env: _ScopeEnv) -> None:
                 continue
             for item in value if isinstance(value, list) else [value]:
                 if isinstance(item, ast.AST):
-                    _walk_node(item, fctx, env)
+                    _walk_node(item, fctx, env, in_branch)
         nested_env = _ScopeEnv(
-            mods=dict(env.mods),
-            syms=dict(env.syms),
+            mods={k: set(v) for k, v in env.mods.items()},
+            syms={k: set(v) for k, v in env.syms.items()},
             current_def=fctx.own_defs.get(id(node), env.current_def),
         )
         _walk_scope_body(
@@ -420,8 +564,9 @@ def _walk_node(node: ast.AST, fctx: _FileContext, env: _ScopeEnv) -> None:
         )
         return
     _record_node_ref(node, fctx, env)
+    child_branch = in_branch or isinstance(node, BRANCH_NODES)
     for child in ast.iter_child_nodes(node):
-        _walk_node(child, fctx, env)
+        _walk_node(child, fctx, env, child_branch)
 
 
 def _collect_candidates(
@@ -483,9 +628,8 @@ def dead_code_hits(root: Path, texts: dict[str, str]) -> list[str]:
             parsed[name] = ast.parse(texts[name])
         except SyntaxError:
             continue
-    py_index = python_module_index(active)
-    file_set = set(active)
-    entry_points, _ = declared_entry_points(root, py_index, active, texts)
+    layout = build_py_layout(root, active, texts=texts)
+    entry_points, _ = declared_entry_points(root, layout, texts=texts)
     candidates, own_defs_by_file, own_names_by_file, empty_hits = _collect_candidates(
         parsed, entry_points
     )
@@ -498,8 +642,7 @@ def dead_code_hits(root: Path, texts: dict[str, str]) -> list[str]:
             is_test=is_test,
             own_defs=own_defs_by_file.get(name, {}),
             own_names=own_names_by_file.get(name, set()),
-            py_index=py_index,
-            file_set=file_set,
+            layout=layout,
             bucket=test_called if is_test else prod_called,
         )
         _walk_scope_body(tree.body, fctx, _ScopeEnv(mods={}, syms={}), prebind=True)
