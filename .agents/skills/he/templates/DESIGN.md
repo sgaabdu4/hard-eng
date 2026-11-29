@@ -8,6 +8,11 @@ Add YAML tokens only when actual token values are established in the project. Fr
 
 [TODO: The actual interface, its audience and its established design principles.]
 
+<!-- Optional for visual projects; omit for CLI/backend-only repositories: -->
+## References
+
+[TODO: Real niche sites studied (URL + what layout, typography, color or spacing decision was adopted from each).]
+
 ## Colors
 
 [TODO: Existing semantic colors, exact values and the theme or token files that own them (the only files that may hold a colour literal).]
@@ -48,3 +53,9 @@ Atomic Design does not apply. Do not create components just to fill a level.]
 ## Do's and Don'ts
 
 [TODO: Established interaction, accessibility and consistency rules.]
+
+<!-- Starter defaults for visual projects (keep unless the user or brand explicitly asks otherwise; omit for CLI/backend-only repositories): -->
+- Do not use `Inter` font.
+- Do not use purple gradients or glowing buttons.
+- Do not use a serif headline with one italic word.
+- Do not place four equal stat cards in a row.
