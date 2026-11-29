@@ -134,7 +134,7 @@ Proof: check
 
 ## HE-REAL-SERVICE-RUN
 
-An outside service is a system that the project's code does not contain and that runs as a separate program. Examples are a hosted database, a payment provider, a message service and a public data API. The project's own hosted backend is an outside service. The code reaches the service over a network, or through a client program of that service, such as the command-line tool of a vendor. A tool that works only on local files, such as a compiler, a test runner or Git on a local repository, is not an outside service. A database server that the tests start on this machine is a test copy, not the real service: the real run uses the test or staging project of the deployed app. A fake of the service can hold the same wrong assumption as the code. Then each test passes and the real service fails.
+An outside service is a separate program outside the project's code, such as a hosted database, payment provider, message service, public data API or the project's own hosted backend, reached over a network or vendor CLI. Local file tools (compiler, test runner, local Git) and local test-started database servers are not outside services: run against the deployed app's test or staging project. Fakes can share the code's wrong assumption, so tests pass while the real service fails.
 
 A change can add or change a call to an outside service, or the code that builds its request or reads its reply. Before the plan is Complete, run the journey through each changed call one time against the real service. Do the run with a one-time command or by hand. Do not add it to the test suite. Run a write as the code runs it: the same order, and the same transaction if the code uses one. Compare the reply with the fake, for each field that the project's code reads. A field also counts as read when other code of the project reads it after the reply is passed on. If the project's code stores the reply whole, or sends it whole to a place outside the project, each field counts as read. Among the fields that are read, find the ones that the service sets by itself, the ones that are empty in the reply, and the ones that the fake has and the reply lacks. If the reply differs from the fake in a field that is read, correct the fake in the same change. A field that no code of the project reads can stay out of the fake.
 
@@ -156,10 +156,16 @@ Proof: check
 
 ## HE-SEND-LIMIT
 
-Unattended code is code that can run again when no person starts each run: a timed job, a queue worker, a webhook handler, an alarm, or a retry that goes on after the request of the person ends. A send is a message to a person (an email, an SMS, a chat message, a push notification, a page or a new issue) or a call that the provider bills or counts against a quota.
+Unattended code runs again without a person starting each run: timed jobs, queue workers, webhook handlers, alarms or retries continuing after a person's request ends. A send is a message to a person (email, SMS, chat, push, page or new issue) or a billed/quota-counted provider call.
 
 Unattended code that can send has a limit: a maximum number of sends for each period. A send that answers one outside event, such as one receipt for each payment, can use one send for each event ID instead of the maximum. This is allowed only when the ID stays the same each time the code runs again for the same event. The count lives outside the run, so the limit holds also when each run fails. An alarm sends one time for a fault, not one time for each failed run. It sends again only after the fault clears or after a set wait, and never more than the maximum for each period. For a change to unattended code or to what starts it, follow the failure path to each send, also to a send in code that the change did not touch.
 
 Test data and staging data cause no real send through an account that a production app uses. They never reach a real person whom the user or the project's rules did not name as a test recipient. Use the capture mode or the sandbox mode of the provider, or an account that no production app shares. A message to a made-up address still counts against the limit of the account that sends it.
+
+Proof: guidance
+
+## HE-SLOWNESS-BUG
+
+Slowness is a bug. Stop a dragging build, test, check or script instead of waiting it out. Inspect logs and timings, isolate the bottleneck and fix it before rerunning. Record reusable findings in the existing plan, ADR or rule owner, never a new notes file.
 
 Proof: guidance
