@@ -1,6 +1,6 @@
 ---
 name: visual-artifact
-description: Craft a standalone HTML or PDF explainer, custom SVG diagram, visual infographic, or printable one-page guide explaining a system or concept.
+description: Make a standalone HTML or PDF explainer, custom SVG diagram, architecture map, infographic, or printable guide for a system or concept.
 ---
 
 # Visual Artifact

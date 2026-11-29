@@ -323,6 +323,13 @@ def test_visual_artifact_boundary_against_client_report_and_he_plan() -> None:
     assert (
         ranked(
             index,
+            "Create a one-page PDF with screenshots of the new release for the customer",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(
+            index,
             "Create a standalone PDF file explaining our deployment pipeline",
         )[0]
         == "visual-artifact"
@@ -338,6 +345,13 @@ def test_visual_artifact_boundary_against_client_report_and_he_plan() -> None:
         ranked(
             index,
             "Make a one-page PDF explainer about how database backups work",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Create an architecture map of our backend services",
         )[0]
         == "visual-artifact"
     )
