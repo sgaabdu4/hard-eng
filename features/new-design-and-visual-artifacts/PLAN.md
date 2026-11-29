@@ -21,7 +21,7 @@ Single source: `new-design.md` is the single owner of the 5-step new-project des
 
 Blockers: None.
 Handoff: Approval
-Authority: Autonomous — implementing PR C (`feat/new-design-and-visual-artifacts`) in an isolated git worktree; commit locally without pushing or opening a PR.
+Authority: Autonomous — push PR #778, verify checks and independent review, and merge into develop for release to main per user request.
 
 ## Acceptance + steps
 
@@ -40,7 +40,8 @@ Execution: Single builder in isolated worktree + fresh `research` subagent as Sk
 ## Risks + recovery
 
 Low risk: `look --critique` is strictly opt-in and does not touch `.hard-eng/look/` PR gate records or `plans.py` required headings; AI-Look Ban defaults live only in `templates/DESIGN.md` and the `--critique` prompt so brownfield repos are unaffected. Undo is reverting the branch commits.
-Review declined: features/new-design-and-visual-artifacts/PLAN.md:54 Live Claude CLI critique run :: User explicitly approved shipping PR #778 without a live Claude CLI critique run in this session under HE-REAL-SERVICE-RUN (`N/A — user, this session: local Claude account hit its external 7-day usage cap rateLimitType="seven_day"`). Live end-to-end critique passed against real `codex` CLI (`Look critique by codex: 1/10`), live `--host codex` fallback passed cleanly when `claude` returned `seven_day` rejection, and `look_reviewer.claude_proof` stream parsing passed against recorded real Claude streams in `tests/test_look_critique.py::test_critique_proves_both_ref_and_target_images_were_opened[claude]`.
+Review declined: features/new-design-and-visual-artifacts/PLAN.md:55 Live Claude CLI critique run :: User explicitly approved shipping PR #778 without a live Claude CLI critique run in this session under HE-REAL-SERVICE-RUN (`N/A — user, this session: local Claude account hit its external 7-day usage cap rateLimitType="seven_day"`). Live end-to-end critique passed against real `codex` CLI (`Look critique by codex: 1/10`), live `--host codex` fallback passed cleanly when `claude` returned `seven_day` rejection, and `look_reviewer.claude_proof` stream parsing passed against recorded real Claude streams in `tests/test_look_critique.py::test_critique_proves_both_ref_and_target_images_were_opened[claude]`.
+Review declined: .agents/skills/visual-artifact/SKILL.md:3 "Draw the architecture of our backend" ranks building-flutter-apps first in unigram TF-IDF :: Documented limitation of the unigram bag-of-words approximation (`tests/test_skill_routing.py:1`: "Word overlap between sample requests and skill descriptions approximates, but does not prove, how a model picks a skill"). That prompt shares only the single word "architecture" (present in `building-flutter-apps`) and "backend" (present in `appwrite-backend`); adding "architecture" to `visual-artifact/SKILL.md:3` causes "Design the architecture and public API for our billing system" to misroute away from `codebase-design` (which does not contain the word "architecture"). A real model routes drawing/diagramming requests via `custom SVG diagram, visual map` without needing `"architecture"` in frontmatter.
 
 ## ux_reference
 
