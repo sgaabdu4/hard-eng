@@ -182,10 +182,12 @@ def test_vulture_config_resolution_matches_cli_over_toml_precedence(
             "per_rule_ignores",
         ),
         (["deptry", ".", "-pri", "DEP002=pkg"], "per_rule_ignores"),
+        (["deptry", ".", "-pri=DEP001=foo"], "per_rule_ignores"),
         (["deptry", ".", "--exclude", "^src/"], "deptry exclude"),
         (["deptry", ".", "-e", "src"], "deptry exclude"),
         (["deptry", ".", "-esrc"], "deptry exclude"),
         (["deptry", ".", "-ve^src/"], "deptry exclude"),
+        (["deptry", ".", "-ee=^src/"], "deptry extend_exclude"),
         (
             ["deptry", ".", "--extend-exclude", "^src/app\\.py$"],
             "deptry extend_exclude",
@@ -468,6 +470,53 @@ def test_private_helpers_respect_entry_points_and_module_qualified_attribution(
         "_local_only",
     ):
         assert allowed not in message
+
+
+def test_scoped_import_aliases_and_nested_src_entry_points(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path / "scoped",
+        {
+            "src/pkg/__init__.py": "",
+            "src/pkg/alpha.py": "def _parse(x: str) -> str:\n    return x.strip()\n",
+            "src/pkg/beta.py": "def _parse(x: str) -> str:\n    return x.upper()\n",
+            "src/pkg/gamma.py": "def _parse(x: str) -> str:\n    return x.lower()\n",
+            "src/pkg/dispatch.py": (
+                "def first(x: str) -> str:\n"
+                "    import pkg.alpha as parser\n"
+                "    return parser._parse(x)\n\n"
+                "def second(x: str) -> str:\n"
+                "    import pkg.beta as parser\n"
+                "    return parser._parse(x)\n"
+            ),
+            "apps/demo/pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[project.scripts]\ndemo = "nested_pkg.cli:_main"\n'
+            ),
+            "apps/demo/src/nested_pkg/__init__.py": "",
+            "apps/demo/src/nested_pkg/cli.py": "def _main() -> int:\n    return 0\n",
+            "apps/demo/tests/test_cli.py": (
+                "from nested_pkg.cli import _main\n\n"
+                "def test_cli() -> None:\n"
+                "    assert _main() == 0\n"
+            ),
+            "tests/test_dispatch.py": (
+                "import pkg.alpha as a\n"
+                "import pkg.beta as b\n"
+                "import pkg.gamma as g\n\n"
+                "def test_parsers() -> None:\n"
+                "    assert a._parse('x') == 'x'\n"
+                "    assert b._parse('x') == 'X'\n"
+                "    assert g._parse('X') == 'x'\n"
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match="Dead Python code") as caught:
+        whole_project.validate_whole_project(root)
+    message = str(caught.value)
+    assert "src/pkg/gamma.py:1 defines private _parse" in message
+    assert "src/pkg/alpha.py" not in message
+    assert "src/pkg/beta.py" not in message
+    assert "apps/demo/src/nested_pkg/cli.py" not in message
 
 
 def test_hard_eng_self_check_has_zero_dead_code_or_switch_off_findings() -> None:
