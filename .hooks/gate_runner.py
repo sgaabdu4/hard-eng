@@ -913,6 +913,7 @@ def main() -> int:
 DELIVER_COMMANDS = frozenset(
     {
         "adopt",
+        "bloat-audit",
         "challenge",
         "ship",
         "gap-issue",

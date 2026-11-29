@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, ci-usage, hot-paths, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, ci-usage, hot-paths, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
@@ -74,6 +74,10 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
 def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
     if args.command == "adopt":
         return adopt()
+    if args.command == "bloat-audit":
+        from bloat_audit import bloat_audit_command
+
+        return bloat_audit_command(root, args.paths, args.limit, args.as_json)
     if args.command == "ci-usage":
         from ci_usage import ci_usage
 

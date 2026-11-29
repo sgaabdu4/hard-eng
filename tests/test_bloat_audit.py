@@ -1,0 +1,199 @@
+"""Deterministic O(N) read-only `bloat-audit` CLI tests."""
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import bloat_audit
+from conftest import SOURCE, commit, init
+
+
+def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
+    root = tmp_path / "repo"
+    init(root)
+    for rel, content in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    commit(root, "seed")
+    return root
+
+
+def test_bloat_audit_cli_help_lists_options() -> None:
+    result = subprocess.run(
+        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), "bloat-audit", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--limit" in result.stdout
+    assert "--json" in result.stdout
+    assert "paths" in result.stdout
+
+
+def test_bloat_audit_ranks_test_only_thin_wrappers_and_passthroughs_and_excludes_entries(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[project.scripts]\ndemo = "pkg.runner:go"\n'
+            ),
+            "src/pkg/__init__.py": "",
+            "src/pkg/runner.py": "def go() -> int:\n    return 1\n",
+            "src/pkg/main.py": (
+                "from pkg.core import compute\n\n"
+                "def run() -> int:\n"
+                "    return compute(1)\n"
+            ),
+            "src/pkg/entry_script.py": (
+                "def work() -> int:\n    return 1\n\n"
+                'if __name__ == "__main__":\n    work()\n'
+            ),
+            "src/pkg/core.py": (
+                "from pkg.thin_one import helper_a\n"
+                "from pkg.reexport import helper_b\n"
+                "from pkg.shared import heavy\n\n"
+                "def compute(x: int) -> int:\n"
+                "    return helper_a(x) + helper_b(x) + heavy(x)\n\n"
+                "def forward_compute(x: int) -> int:\n"
+                "    return compute(x)\n\n"
+                "async def async_forward(x: int) -> int:\n"
+                "    return await async_impl(x)\n\n"
+                "async def async_impl(x: int) -> int:\n"
+                "    total = x + 1\n"
+                "    return total * 2\n\n"
+                "def non_trivial(items: list[int]) -> list[int]:\n"
+                "    return sorted([i + 1 for i in items])\n"
+            ),
+            "src/pkg/thin_one.py": "def helper_a(x: int) -> int:\n    return x + 1\n",
+            "src/pkg/reexport.py": "from pkg.shared import helper_b\n__all__ = ['helper_b']\n",
+            "src/pkg/shared.py": (
+                "def helper_b(x: int) -> int:\n    return x + 2\n\n"
+                "def heavy(x: int) -> int:\n"
+                + "".join(f"    x += {i}\n" for i in range(45))
+                + "    return x\n"
+            ),
+            "src/pkg/only_tested.py": (
+                "def orphan_logic(x: int) -> int:\n"
+                "    total = x * 2\n"
+                "    return total + 1\n"
+            ),
+            "web/page.tsx": "export function Page() { return 1; }\n",
+            "web/ts_only_tested.ts": "export function orphanTs(x: number): number { return x + 1; }\n",
+            "web/ts_wrap.ts": "export const wrapTs = (x: number): number => innerTs(x);\n",
+            "tests/test_pkg.py": (
+                "from pkg.core import compute\n"
+                "from pkg.only_tested import orphan_logic\n"
+                "from pkg.runner import go\n"
+                "from pkg.main import run\n"
+                "from pkg.entry_script import work\n"
+                "def test_all() -> None:\n"
+                "    assert compute(1) > 0\n"
+                "    assert orphan_logic(1) == 3\n"
+                "    assert go() + run() + work() == 3\n"
+            ),
+            "tests/web.test.ts": (
+                'import { orphanTs } from "../web/ts_only_tested";\n'
+                'import { Page } from "../web/page";\n'
+                "console.log(orphanTs(1), Page);\n"
+            ),
+        },
+    )
+
+    report = bloat_audit.audit_repository(root)
+    test_only_paths = [item["path"] for item in report["test_only_modules"]]
+    assert test_only_paths == ["src/pkg/only_tested.py", "web/ts_only_tested.ts"]
+
+    thin_paths = [item["path"] for item in report["thin_wrapper_modules"]]
+    assert "src/pkg/reexport.py" in thin_paths
+    assert "src/pkg/thin_one.py" in thin_paths
+    assert "src/pkg/shared.py" not in thin_paths
+
+    pt_names = [
+        (item["path"], item["name"], item["callee"], item["review_candidate"])
+        for item in report["pass_through_functions"]
+    ]
+    assert ("src/pkg/core.py", "forward_compute", "compute", True) in pt_names
+    assert ("src/pkg/core.py", "async_forward", "async_impl", True) in pt_names
+    assert ("web/ts_wrap.ts", "wrapTs", "innerTs", True) in pt_names
+    assert all(name != "non_trivial" for _, name, _, _ in pt_names)
+
+    scoped = bloat_audit.audit_repository(root, paths=["src/pkg/only_tested.py"])
+    assert scoped["counts"] == {
+        "test_only_modules": 1,
+        "thin_wrapper_modules": 1,
+        "pass_through_functions": 0,
+    }
+
+    limited = bloat_audit.audit_repository(root, limit=1)
+    assert len(limited["pass_through_functions"]) == 1
+    assert limited["counts"]["pass_through_functions"] >= 3
+
+
+def test_bloat_audit_cli_json_and_text_exit_zero_on_hard_eng() -> None:
+    start = time.perf_counter()
+    json_run = subprocess.run(
+        [
+            sys.executable,
+            str(SOURCE / ".hooks/hard-eng.py"),
+            "bloat-audit",
+            "--limit",
+            "5",
+            "--json",
+        ],
+        cwd=SOURCE,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    elapsed = time.perf_counter() - start
+    assert json_run.returncode == 0, json_run.stderr
+    assert elapsed < 3.0, f"bloat-audit took {elapsed:.2f}s"
+    payload = json.loads(json_run.stdout)
+    assert payload["files_scanned"] > 100
+    assert payload["limit"] == 5
+    assert set(payload["counts"]) == {
+        "test_only_modules",
+        "thin_wrapper_modules",
+        "pass_through_functions",
+    }
+    assert len(payload["pass_through_functions"]) <= 5
+
+    text_run = subprocess.run(
+        [
+            sys.executable,
+            str(SOURCE / ".hooks/hard-eng.py"),
+            "bloat-audit",
+            "--limit",
+            "5",
+        ],
+        cwd=SOURCE,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert text_run.returncode == 0, text_run.stderr
+    assert "Bloat audit (" in text_run.stdout
+
+
+def test_bloat_audit_linear_performance_on_synthetic_repo(tmp_path: Path) -> None:
+    files: dict[str, str] = {"src/pkg/__init__.py": ""}
+    for idx in range(120):
+        nxt = f"from pkg.mod_{idx + 1} import f_{idx + 1}\n" if idx < 119 else ""
+        files[f"src/pkg/mod_{idx}.py"] = (
+            f"{nxt}def f_{idx}(x: int) -> int:\n    return x + {idx}\n"
+        )
+    files["src/pkg/main.py"] = "from pkg.mod_0 import f_0\nVALUE = f_0(1)\n"
+    root = _repo(tmp_path, files)
+    start = time.perf_counter()
+    report = bloat_audit.audit_repository(root, limit=10)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 1.5, f"synthetic 120-module audit took {elapsed:.2f}s"
+    assert report["counts"]["test_only_modules"] == 0
+    assert report["counts"]["thin_wrapper_modules"] == 120

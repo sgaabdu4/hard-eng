@@ -78,6 +78,13 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "--body-file", help="Check a local PR body file without GitHub"
     )
     pr_text.add_argument("--base", help="Git comparison base for --body-file")
+    bloat = add_parser(
+        "bloat-audit",
+        help="List ranked test-only modules, thin wrappers and pass-through review candidates",
+    )
+    bloat.add_argument("paths", nargs="*")
+    bloat.add_argument("--limit", type=int, default=25)
+    bloat.add_argument("--json", action="store_true", dest="as_json")
 
 
 def add_scope_options(checks: ArgumentParser) -> None:
