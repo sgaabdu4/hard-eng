@@ -269,7 +269,7 @@ def test_the_dispute_prompt_of_one_item_holds_only_the_item_the_image_and_the_ci
         "nothing. Reply with exactly three lines: `Premise: <the premise in one line, or "
         "none>`, then `DISPUTE: stands` or `DISPUTE: disproved`, then `Relies on: cite "
         "<n> line <k>`, `Relies on: measured` or `Relies on: none`."
-        f"\n\nFail items:\nDesign system:\n{item}\n\nCited lines (the repository at HEAD):\n"
+        f"\n\nFail items:\n{item}\n\nCited lines (the repository at HEAD):\n"
         "[cite 1] src/form.ts lines 2-3\n2:   email: (value: string) => value.length >= 0,\n3: };"
         "\n\nMeasured facts of Chip in image-1.png:\n- radius: corner radius 6 px"
     )
