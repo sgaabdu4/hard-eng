@@ -137,7 +137,7 @@ RUST_USE_RE = re.compile(
     re.MULTILINE,
 )
 SWIFT_PASSTHROUGH = re.compile(
-    r"(?m)^\s*(?:public\s+|internal\s+|private\s+|fileprivate\s+)?func\s+([A-Za-z_]\w*)\s*\([^)]*\)(?:\s*async)?(?:\s*throws)?(?:\s*->\s*[^{]+)?\s*\{\s*(?:return\s+)?(?:try\s+)?(?:await\s+)?([A-Za-z_][\w.]*)\s*\(([^;{}]*)\)\s*\}$"
+    r"(?m)^[ \t]*(?:public\s+|internal\s+|private\s+|fileprivate\s+)?func\s+([A-Za-z_]\w*)\s*\([^)]*\)(?:\s*async)?(?:\s*throws)?(?:\s*->\s*[^{]+)?\s*\{\s*(?:return\s+)?(?:try\s+)?(?:await\s+)?([A-Za-z_][\w.]*)\s*\(([^;{}]*)\)\s*\}$"
 )
 
 
@@ -204,7 +204,7 @@ AuditReport = TypedDict(
 )
 
 
-def _tracked_sources(root: Path) -> list[str]:
+def _tracked_repo_files(root: Path) -> tuple[list[str], bool]:
     result = subprocess.run(
         [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=root,
@@ -212,78 +212,77 @@ def _tracked_sources(root: Path) -> list[str]:
         text=True,
         check=False,
     )
-    if result.returncode == 0:
+    in_git = result.returncode == 0
+    if in_git:
         raw = [
             name
             for name in result.stdout.split("\0")
-            if name
-            and PurePosixPath(name).suffix in SOURCE_SUFFIXES
-            and (root / name).is_file()
-            and not (root / name).is_symlink()
+            if name and (root / name).is_file() and not (root / name).is_symlink()
         ]
     else:
         raw = [
             path.relative_to(root).as_posix()
             for path in root.rglob("*")
-            if path.is_file()
-            and not path.is_symlink()
-            and path.suffix in SOURCE_SUFFIXES
+            if path.is_file() and not path.is_symlink()
         ]
     own = installed_files(root)
-    candidates = [
+    kept = [
         name
         for name in sorted(set(raw))
         if name not in own
         and not (SOURCE_FOLDERS & set(PurePosixPath(name).parts))
         and PurePosixPath(name).parts[0] not in SKIP_TOP_FOLDERS
+    ]
+    return kept, in_git
+
+
+def _source_files_from(root: Path, tracked: list[str], in_git: bool) -> list[str]:
+    candidates = [
+        name
+        for name in tracked
+        if PurePosixPath(name).suffix in SOURCE_SUFFIXES
         and not name.endswith((".d.ts", ".d.mts", ".d.cts"))
     ]
     if not candidates:
         return []
-    generated = generated_sources(root, candidates) if result.returncode == 0 else set()
+    generated = generated_sources(root, candidates) if in_git else set()
     return [name for name in candidates if name not in generated]
 
 
-def _package_json_entry_modules(root: Path) -> set[str]:
-    package_json = root / "package.json"
-    if not package_json.is_file():
-        return set()
-    try:
-        pkg = json.loads(package_json.read_text(errors="replace"))
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(pkg, dict):
-        return set()
+def _package_json_entry_modules(root: Path, package_jsons: list[str]) -> set[str]:
     entries: set[str] = set()
-    for key in ("main", "module", "bin"):
-        val = pkg.get(key)
-        values = (
-            [val]
-            if isinstance(val, str)
-            else list(val.values())
-            if isinstance(val, dict)
-            else []
-        )
-        entries.update(
-            PurePosixPath(item).as_posix().lstrip("./")
-            for item in values
-            if isinstance(item, str)
-        )
+    for rel in package_jsons:
+        path = root / rel
+        try:
+            pkg = json.loads(path.read_text(errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(pkg, dict):
+            continue
+        parent = PurePosixPath(rel).parent
+        for key in ("main", "module", "bin"):
+            val = pkg.get(key)
+            values = (
+                [val]
+                if isinstance(val, str)
+                else list(val.values())
+                if isinstance(val, dict)
+                else []
+            )
+            for item in values:
+                if isinstance(item, str):
+                    joined = (parent / item.lstrip("./")).as_posix().removeprefix("./")
+                    entries.add(joined)
     return entries
 
 
-def _dart_packages(root: Path) -> dict[str, str]:
-    """Map each owned Dart package name from `pubspec.yaml` to its repository-relative prefix."""
+def _dart_packages(root: Path, pubspecs: list[str]) -> dict[str, str]:
+    """Map each tracked Dart package name from `pubspec.yaml` to its repository-relative prefix."""
     packages: dict[str, str] = {}
-    for manifest in sorted(root.rglob("pubspec.yaml")):
-        rel = manifest.relative_to(root)
-        if SOURCE_FOLDERS & set(rel.parts) or rel.parts[0] in SKIP_TOP_FOLDERS | {
-            ".hooks"
-        }:
-            continue
-        match = PUBSPEC_NAME_RE.search(manifest.read_text(errors="replace"))
+    for rel in pubspecs:
+        match = PUBSPEC_NAME_RE.search((root / rel).read_text(errors="replace"))
         if match:
-            parent = rel.parent.as_posix()
+            parent = PurePosixPath(rel).parent.as_posix()
             packages[match[1]] = "" if parent == "." else f"{parent}/"
     return packages
 
@@ -481,10 +480,11 @@ def _is_reexport_js(text: str) -> bool:
 def _iter_matches_with_lines(
     text: str, pattern: re.Pattern[str]
 ) -> Iterator[tuple[re.Match[str], int]]:
-    """Yield `(match, 1-based line)` in O(N) time with a single monotonic cursor."""
+    """Yield `(match, 1-based declaration line)` in O(N) time with a single monotonic cursor."""
     line, pos = 1, 0
     for match in pattern.finditer(text):
-        start = match.start()
+        raw = match.group(0)
+        start = match.start() + len(raw) - len(raw.lstrip())
         line += text.count("\n", pos, start)
         pos = start
         yield match, line
@@ -621,6 +621,23 @@ class _RepoIndex:
     dart_packages: dict[str, str]
 
 
+def _analyze_python_file(
+    rel: str, text: str, is_test: bool, index: _RepoIndex
+) -> tuple[bool, bool, set[str], list[PassThrough]]:
+    if is_test:
+        return False, False, _python_test_imports(rel, text, index.py_index), []
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False, False, set(), []
+    return (
+        any(_is_main_guard(stmt) for stmt in tree.body),
+        _is_reexport_python(tree),
+        _python_imports(rel, tree, index.py_index),
+        _python_passthroughs(rel, tree, index.entry_points),
+    )
+
+
 def _analyze_file(
     root: Path, rel: str, index: _RepoIndex
 ) -> tuple[ModuleInfo, set[str], list[PassThrough]]:
@@ -635,18 +652,9 @@ def _analyze_file(
     passthroughs: list[PassThrough] = []
     has_graph = suffix != ".swift"
     if suffix == ".py":
-        if is_test:
-            imports = _python_test_imports(rel, text, index.py_index)
-        else:
-            try:
-                tree = ast.parse(text)
-            except SyntaxError:
-                tree = None
-            if tree is not None:
-                has_main = any(_is_main_guard(stmt) for stmt in tree.body)
-                reexport_only = _is_reexport_python(tree)
-                imports = _python_imports(rel, tree, index.py_index)
-                passthroughs = _python_passthroughs(rel, tree, index.entry_points)
+        has_main, reexport_only, imports, passthroughs = _analyze_python_file(
+            rel, text, is_test, index
+        )
     elif suffix in JS_SUFFIXES:
         imports = _js_imports(rel, text, index.all_files)
         reexport_only = _is_reexport_js(text)
@@ -658,10 +666,13 @@ def _analyze_file(
         imports = _rust_imports(rel, text, index.all_files)
     elif suffix == ".swift" and not is_test:
         passthroughs = _swift_passthroughs(rel, text)
+    is_entry = _is_entry_path(rel, index.manifest_entries, has_main)
+    if is_entry:
+        passthroughs = []
     info = ModuleInfo(
         path=rel,
         is_test=is_test,
-        is_entry=_is_entry_path(rel, index.manifest_entries, has_main),
+        is_entry=is_entry,
         is_barrel=posix.name in PACKAGE_BARRELS or posix.stem == "index",
         code_lines=code_lines,
         reexport_only=reexport_only,
@@ -674,18 +685,23 @@ def audit_repository(
     root: Path, paths: list[str] | None = None, limit: int = 25
 ) -> AuditReport:
     """Scan tracked source files in O(N) time and rank deletion/simplification candidates."""
-    files = _tracked_sources(root)
+    tracked, in_git = _tracked_repo_files(root)
+    files = _source_files_from(root, tracked, in_git)
     py_index = python_module_index(files)
-    entry_points = declared_entry_points(root, py_index)
-    manifest_entries = _package_json_entry_modules(root) | {
-        rel for rel, _ in entry_points
-    }
+    non_hook = [name for name in tracked if PurePosixPath(name).parts[0] != ".hooks"]
+    pyprojects = [n for n in non_hook if PurePosixPath(n).name == "pyproject.toml"]
+    pkg_jsons = [n for n in non_hook if PurePosixPath(n).name == "package.json"]
+    pubspecs = [n for n in non_hook if PurePosixPath(n).name == "pubspec.yaml"]
+    entry_points, entry_modules = declared_entry_points(
+        root, py_index, files, manifest_paths=pyprojects
+    )
+    manifest_entries = _package_json_entry_modules(root, pkg_jsons) | entry_modules
     repo_index = _RepoIndex(
         py_index=py_index,
         all_files=set(files),
         manifest_entries=manifest_entries,
         entry_points=entry_points,
-        dart_packages=_dart_packages(root),
+        dart_packages=_dart_packages(root, pubspecs),
     )
     prefixes = _scope_filter(root, paths)
     infos: dict[str, ModuleInfo] = {}

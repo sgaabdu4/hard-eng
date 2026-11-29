@@ -188,18 +188,26 @@ def test_bloat_audit_excludes_entry_points_resolves_owned_dart_and_parses_spaced
     root = _repo(
         tmp_path,
         {
+            ".gitignore": "build/\n",
             "pyproject.toml": (
                 '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
                 '[project.scripts]\ndemo = "pkg.runner:launch"\n\n'
-                '[project.entry-points."demo.ext"]\next = "pkg.runner:plugin_entry"\n'
+                '[project.entry-points."pytest11"]\nplug = "pkg.plugin"\n'
             ),
+            "package.json": json.dumps({"bin": {"demo": "./src/command.js"}}) + "\n",
             "src/pkg/__init__.py": "",
             "src/pkg/runner.py": (
                 "def _impl() -> int:\n    total = 1\n    return total + 1\n\n"
-                "def launch() -> int:\n    return _impl()\n\n"
-                "def plugin_entry() -> int:\n    return _impl()\n\n"
+                "def launch() -> int:\n    return _impl()\n"
+            ),
+            "src/pkg/plugin.py": (
+                "def register() -> int:\n    total = 1\n    return total + 1\n"
+            ),
+            "src/pkg/helpers.py": (
+                "def _impl() -> int:\n    total = 1\n    return total + 1\n\n"
                 "def extra_wrap() -> int:\n    return _impl()\n"
             ),
+            "src/command.js": "export function runCli(x) { return mainImpl(x); }\n",
             "pubspec.yaml": "name: my_app\n",
             "lib/foo.dart": "int foo() => 1;\n",
             "lib/other.dart": "int other() => 2;\n",
@@ -209,29 +217,45 @@ def test_bloat_audit_excludes_entry_points_resolves_owned_dart_and_parses_spaced
                 "void main() { foo(); }\n"
             ),
             "test/other_test.dart": (
-                "import 'package:my_app/other.dart';\nvoid main() { other(); }\n"
+                "import 'package:my_app/other.dart';\n"
+                "import 'package:my_app/foo.dart';\n"
+                "void main() { other(); foo(); }\n"
+            ),
+            "tests/test_plugin.py": (
+                "from pkg.plugin import register\n"
+                "def test_plug() -> None:\n"
+                "    assert register() == 2\n"
             ),
             "web/spaced.js": (
+                "// comment\n\n"
                 "function wrapNoType(x) { return run(x); }\n"
                 "export async function asyncWrap(x) { return await run(x); }\n"
             ),
-            "ios/Wrap.swift": "func swiftWrap(x: Int) { return run(x) }\n",
+            "ios/Wrap.swift": (
+                "// header comment\n\nfunc swiftWrap(x: Int) { return run(x) }\n"
+            ),
         },
     )
+    ignored_pubspec = root / "build/snapshot/pubspec.yaml"
+    ignored_pubspec.parent.mkdir(parents=True)
+    ignored_pubspec.write_text("name: my_app\n")
+
     report = bloat_audit.audit_repository(root)
     pt_entries = [
         (item["path"], item["line"], item["name"], item["callee"])
         for item in report["pass_through_functions"]
     ]
-    assert ("src/pkg/runner.py", 11, "extra_wrap", "_impl") in pt_entries
-    assert all(name not in {"launch", "plugin_entry"} for _, _, name, _ in pt_entries)
-    assert ("web/spaced.js", 1, "wrapNoType", "run") in pt_entries
-    assert ("web/spaced.js", 2, "asyncWrap", "run") in pt_entries
-    assert ("ios/Wrap.swift", 1, "swiftWrap", "run") in pt_entries
+    assert ("src/pkg/helpers.py", 5, "extra_wrap", "_impl") in pt_entries
+    assert all(path != "src/pkg/runner.py" for path, _, _, _ in pt_entries)
+    assert all(path != "src/command.js" for path, _, _, _ in pt_entries)
+    assert ("web/spaced.js", 3, "wrapNoType", "run") in pt_entries
+    assert ("web/spaced.js", 4, "asyncWrap", "run") in pt_entries
+    assert ("ios/Wrap.swift", 3, "swiftWrap", "run") in pt_entries
 
     test_only = [item["path"] for item in report["test_only_modules"]]
     assert "lib/other.dart" in test_only
     assert "lib/foo.dart" not in test_only
+    assert "src/pkg/plugin.py" not in test_only
 
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(

@@ -536,10 +536,9 @@ def _split_deptry_option(argv: list[str], index: int) -> tuple[str, str | None, 
         if index + 1 < len(argv):
             return word, argv[index + 1], index + 2
         return word, "", index + 1
-    if word.startswith("--"):
-        flag, equals, value = word.partition("=")
-        if equals and flag in DEPTRY_VALUE_FLAGS:
-            return flag, value, index + 1
+    flag, equals, value = word.partition("=")
+    if equals and len(flag) > 2 and flag in DEPTRY_VALUE_FLAGS:
+        return flag, value, index + 1
     return word, None, index + 1
 
 
