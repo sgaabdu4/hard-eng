@@ -1,0 +1,72 @@
+# Judge one dispute for each element, on its premise
+
+Status: Complete
+
+## Outcome + scope
+
+`look --dispute` now judges every Fail item of the same element in one call. The group is the named item plus each judged item with the same element key under the same rules, in any image of the head's record. The reviewer gets every image and every item of the group, states the premise the Fails rest on, and judges that premise against the cited lines, the measured facts and the images. One verdict applies to the whole group. A symptom alone ("wraps", "looks off") is not a premise. When no item states a premise, the answer is `stands`, so no rule is lowered. A `disproved` answer that names no premise is refused. Items that code decided (` — code:`) stay refused when named and never join a group. A head allows one dispute for each element: a second dispute that names any item of a decided group is refused. Non-goals: a change to which Fails `look` gives, a lowered rule, and a change to the cite checks.
+
+## Sources + coverage
+
+Sources: the maintainer's brief of 2026-11-29, read in full, and the replay study of the fault (the same prompt bytes, 5 runs each, same cites). The fault: the same false item stood or fell with the reviewer's own words for each width. The item that stated the DESIGN.md premise was disproved 5 of 5 at two widths. The item that stated only the symptom was disproved 1 of 5 at one width and 4 of 5 at another. A third item, "still wraps at desktop width", was disproved 0 of 5. One element therefore got split verdicts, and a project paid one dispute for each width.
+Reviewer: N/A — one fault with a stated fix and stated near misses.
+Deliverables: None
+
+- One call clears every width when disproved: In scope — One dispute clears the same element at every width
+- One call keeps every width when it stands: In scope — One dispute leaves the same element at every width when it stands
+- The prompt shows every frame and asks for the premise: In scope — The dispute prompt holds every frame's item and image and asks for the premise
+- A disproved answer without a premise is refused: In scope — A disproved answer that names no premise changes nothing
+- Other elements and other rules are not judged: In scope — Another element in the line and the same element under another rule stay
+- A second dispute of the element is refused: In scope — A second dispute of the same element at the same head is refused
+- Code-decided items stay refused and stay: In scope — A code-decided item is refused when named and stays when its element is disproved
+
+## Repository context
+
+Owners: `.hooks/look_dispute.py` owns the dispute: `locate` (the group), `PROMPT`, `ask`, `decided` and `already_decided`. `.hooks/look.py` owns the findings note; one sentence is added.
+Same cause: The dispute judged one item, whose wording the reviewer chose for each frame. The element is the same across frames, so it is the unit of the dispute. The element key and the rule label already exist in the stored line; the group needs no new field except `items` in the dispute entry.
+Single source: `locate` is the only place that builds a group, and `already_decided` reads the stored `items`. The `item` field stays for the named item.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the coordinator merges through ship; the builder does not ship or merge.
+Decision: the old prompt said to answer `stands` when unsure. That sentence is dropped. `disproved` needs a cited line or the measured fact that contradicts the premise, and the code already refuses a `disproved` answer that relies on a line outside the cites. `stands` stays for a premise that holds and for items that state none.
+Decision: the `Premise:` line is asked first so the reviewer decides the premise before the verdict, but it is not required. Only `Premise: none` with `disproved` is refused. Scripted two-line answers in other tests stay valid.
+Decision: measured facts are shown for each image that has any; none in all of them is a refusal, as before.
+
+## Acceptance + steps
+
+- [x] One dispute clears the same element at every width → `tests/test_look_dispute.py::test_one_dispute_clears_the_same_element_at_every_width_when_it_is_disproved`
+- [x] One dispute leaves the same element at every width when it stands → `tests/test_look_dispute.py::test_one_dispute_leaves_the_same_element_at_every_width_when_it_stands`
+- [x] The prompt holds every frame and asks for the premise → `tests/test_look_dispute.py::test_the_dispute_prompt_holds_every_frame_and_asks_for_the_premise`, `tests/test_look_dispute.py::test_the_dispute_prompt_of_one_item_holds_only_the_item_the_image_and_the_cited_bytes`
+- [x] A disproved answer that names no premise changes nothing → `tests/test_look_dispute.py::test_a_disproved_answer_with_no_premise_changes_nothing`
+- [x] Another element and the same element under another rule stay → `tests/test_look_dispute.py::test_a_dispute_judges_each_frame_that_the_item_names_and_no_other_element`, `tests/test_look_part_claims.py::test_a_dispute_clears_the_same_element_in_every_image_and_no_other_element`
+- [x] A second dispute of the same element at the same head is refused → `tests/test_look_dispute.py::test_a_second_dispute_of_the_same_element_at_the_same_head_is_refused`
+- [x] A code-decided item is refused when named and stays when its element is disproved → `tests/test_look_dispute.py::test_a_dispute_on_a_code_item_or_an_owner_line_is_refused`, `tests/test_look_dispute.py::test_a_code_decided_item_of_the_same_element_stays_when_the_others_are_disproved`, `tests/test_look_align_lock.py::test_size_tap_and_far_stay_decided_by_code_and_refused_by_the_dispute`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On the unchanged code, the existing look tests passed. Of the 7 new cases, 6 failed for the stated reason (one item cleared, no `items` field, one image in the prompt, no premise check, a second sibling dispute allowed). The code-decided sibling case passed, as a guard of behaviour that already held. The log is kept in the builder's scratch folder.
+Execution: One builder, test first. The tests went in the first commit; the code followed. One old test said a dispute clears no other image of the same element; it now says the opposite, on purpose.
+
+## Risks + recovery
+
+A group can judge a sibling that the maintainer did not name. This is the intent: the siblings are the same element under the same rule, and the reviewer sees all of their text and images. Elements with an empty key group nothing, and an item that names the element in other words is a separate element, so it keeps its own dispute. A verdict that a group stands is one dispute for the head, so a project that wants to dispute one sibling alone must fix the screen or wait for the next head. Undo is a revert of the change; the stored record keeps `item` and gains `items`, and a record without `items` is still read.
+Not checked: a real reviewer through the new path (reported in the pull request after the gate); a reviewer on Codex.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Passed
+Evidence: Red first (see Baseline). After the last code change the focused look files (dispute, facts, cite, align lock, part claims, findings cover) passed, and the static gates (format, lint, complexity, annotations, types, dead code, duplicates, declarations) were clean.
+E2E: N/A — the proof is the real look code with a fake reviewer; the real reviewer runs are reported in the pull request.
+Real service: N/A — no outside service is called by the tests.
+Retro: Escaped bug on the base branch, one element got split dispute verdicts and one dispute for each width → `tests/test_look_dispute.py::test_one_dispute_clears_the_same_element_at_every_width_when_it_is_disproved`, the dispute of `look`, red before this change.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
