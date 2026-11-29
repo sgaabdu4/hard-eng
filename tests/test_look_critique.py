@@ -178,7 +178,15 @@ def test_critique_proves_both_ref_and_target_images_were_opened(
             "AI-made tells",
         ),
         (
+            "Score: 8/10\nAI-made tells (worst first):\n**Reference comparison**\n- Note under another heading\nTop 3 changes:\n1. One\n2. Two\n3. Three",
+            "AI-made tells",
+        ),
+        (
             "Score: 8/10\nAI-made tells (worst first):\n- image-1.png: weak contrast\nTop 3 changes:\n1. Fix contrast\n2. Tighten spacing",
+            "3 numbered items",
+        ),
+        (
+            "Score: 8/10\nAI-made tells (worst first):\n- image-1.png: weak contrast\nTop 3 changes:\n1. Fix contrast\n2. Tighten spacing\n**Findings**\n3. Unrelated finding",
             "3 numbered items",
         ),
         (

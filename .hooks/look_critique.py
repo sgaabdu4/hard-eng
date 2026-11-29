@@ -15,7 +15,9 @@ REQUIRED_CHANGE_NUMBERS = frozenset(range(1, 4))
 SCORE_LINE = re.compile(r"(?im)^(?:[-*#]+\s*)?score\s*:\s*(10|[1-9])\s*/\s*10\b")
 TELLS_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?ai-made tells(?:\s*\([^)]*\))?\s*:(.*)$")
 CHANGES_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?top\s+3\s+changes\s*:(.*)$")
-HEADING_LINE = re.compile(r"^#{1,6}\s+\S")
+HEADING_LINE = re.compile(
+    r"\s*(?:#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?|[A-Z][A-Za-z0-9 /_-]*:)\s*"
+)
 WORD_CHAR = re.compile(r"[A-Za-z0-9]")
 NUMBERED_CHANGE = re.compile(r"^(?:[-*]\s*)?([1-3])[.)]\s+(.*)$")
 PROMPT = (
@@ -78,42 +80,46 @@ def prompt_for(ref_names: list[str], target_names: list[str]) -> str:
     )
 
 
-def _cleaned_lines(answer: str) -> list[str]:
-    return [
-        line.replace("**", "").replace("`", "").strip() for line in answer.splitlines()
-    ]
+def _clean(line: str) -> str:
+    return line.replace("**", "").replace("`", "").strip()
+
+
+def _is_heading(line: str) -> bool:
+    return bool(HEADING_LINE.fullmatch(line))
 
 
 def parse_score(answer: str) -> int | None:
-    found = SCORE_LINE.search("\n".join(_cleaned_lines(answer)))
+    found = SCORE_LINE.search("\n".join(_clean(line) for line in answer.splitlines()))
     return int(found[1]) if found else None
 
 
 def _has_tells_section(lines: list[str]) -> bool:
-    for index, line in enumerate(lines):
-        if match := TELLS_HEAD.match(line):
+    for index, raw in enumerate(lines):
+        if match := TELLS_HEAD.match(_clean(raw)):
             if WORD_CHAR.search(match[1]):
                 return True
             for body in lines[index + 1 :]:
-                if CHANGES_HEAD.match(body) or HEADING_LINE.match(body):
+                cleaned = _clean(body)
+                if CHANGES_HEAD.match(cleaned) or _is_heading(body):
                     return False
-                if WORD_CHAR.search(body):
+                if WORD_CHAR.search(cleaned):
                     return True
             return False
     return False
 
 
 def _has_three_changes(lines: list[str]) -> bool:
-    for index, line in enumerate(lines):
-        if CHANGES_HEAD.match(line):
+    for index, raw in enumerate(lines):
+        if CHANGES_HEAD.match(_clean(raw)):
             seen: set[int] = set()
             seen_blank = False
             for body in lines[index + 1 :]:
-                if not body:
+                cleaned = _clean(body)
+                if not cleaned:
                     seen_blank = True
-                elif HEADING_LINE.match(body):
+                elif _is_heading(body):
                     break
-                elif item := NUMBERED_CHANGE.match(body):
+                elif item := NUMBERED_CHANGE.match(cleaned):
                     if WORD_CHAR.search(item[2]):
                         seen.add(int(item[1]))
                     seen_blank = False
@@ -124,7 +130,7 @@ def _has_three_changes(lines: list[str]) -> bool:
 
 
 def answer_problem(answer: str) -> str | None:
-    lines = _cleaned_lines(answer)
+    lines = answer.splitlines()
     if parse_score(answer) is None:
         return "not done: the reviewer gave no Score: <1-10>/10 line"
     if not _has_tells_section(lines):
