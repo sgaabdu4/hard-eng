@@ -385,3 +385,111 @@ def test_inline_sh_rejects_unquoted_home_tilde_when_home_unset(
             "swift",
             gate_runner.reject_test_filters,
         )
+
+
+@pytest.mark.parametrize(
+    "bad_target",
+    [
+        ".",
+        "coverage",
+        "/tmp",
+        "coverage/.xcresult",
+        "coverage/..xcresult",
+        "__PARENT__",
+    ],
+)
+def test_rejects_unsafe_result_bundle_paths_without_deleting_checkout(
+    tmp_path: Path, bad_target: str
+) -> None:
+    work = tmp_path / "repo"
+    (work / "coverage").mkdir(parents=True)
+    sentinel = work / "README.md"
+    sentinel.write_text("keep")
+    target = str(work.parent) if bad_target == "__PARENT__" else bad_target
+
+    direct = ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target]
+    inline = [
+        "sh",
+        "-c",
+        f"rm -rf {target} && xcodebuild test -scheme Perf -resultBundlePath {target}",
+    ]
+    for command in (direct, inline):
+        with pytest.raises(ValueError, match="dedicated \\.xcresult bundle"):
+            performance_reports.prepare_performance_gate(
+                "performance-xcode",
+                command,
+                work,
+                "swift",
+                gate_runner.reject_test_filters,
+            )
+    assert sentinel.read_text() == "keep"
+    assert (work / "coverage").is_dir()
+
+
+def test_rejects_project_ancestor_and_git_dirs_even_when_named_xcresult(
+    tmp_path: Path,
+) -> None:
+    ancestor = tmp_path / "checkout.xcresult"
+    work = ancestor / "pkg"
+    work.mkdir(parents=True)
+    sentinel = work / "Package.swift"
+    sentinel.write_text("// swift")
+    other_repo = tmp_path / "other.xcresult"
+    (other_repo / ".git").mkdir(parents=True)
+
+    for target_dir, target_arg in (
+        (ancestor, "."),
+        (work, str(ancestor)),
+        (work, str(other_repo)),
+    ):
+        for command in (
+            ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target_arg],
+            [
+                "sh",
+                "-c",
+                f"rm -rf {target_arg} && xcodebuild test -scheme Perf -resultBundlePath {target_arg}",
+            ],
+        ):
+            with pytest.raises(
+                ValueError, match="must not point to the project, home, or an ancestor"
+            ):
+                performance_reports.prepare_performance_gate(
+                    "performance-xcode",
+                    command,
+                    target_dir,
+                    "swift",
+                    gate_runner.reject_test_filters,
+                )
+    with pytest.raises(
+        ValueError, match="must not point to the project, home, or an ancestor"
+    ):
+        performance_reports._clean_xcode_bundles({str(ancestor.resolve())}, work)
+    assert sentinel.read_text() == "// swift"
+    assert (other_repo / ".git").is_dir()
+
+    stale = work / "coverage/Perf.xcresult"
+    stale.mkdir(parents=True)
+    (stale / "Info.plist").write_text("stale")
+    prepared = performance_reports.prepare_performance_gate(
+        "performance-xcode",
+        [
+            "xcodebuild",
+            "test",
+            "-scheme",
+            "Perf",
+            "-resultBundlePath",
+            "coverage/Perf.xcresult",
+        ],
+        work,
+        "swift",
+        gate_runner.reject_test_filters,
+    )
+    assert prepared[1:] == [
+        "test",
+        "-scheme",
+        "Perf",
+        "-resultBundlePath",
+        "coverage/Perf.xcresult",
+    ]
+    assert not stale.exists()
+    assert sentinel.read_text() == "// swift"
