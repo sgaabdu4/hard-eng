@@ -89,7 +89,8 @@ ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 # Vulture cannot see a route or a model field that a framework calls; uvx installs this scanner, which fails on a finding only with its flag.
 OTHER_ROLE_TOOLS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
-    ("python", "dead-code"): (("uvx", "skylos"), "--strict")
+    ("python", "dead-code"): (("uvx", "skylos"), "--strict"),
+    ("javascript", "types"): (("tsgo",), ""),
 }
 SCANNER_VERSIONS: dict[str, str] = {}
 # The platform package installs without the npm-only preinstall of @jdxcode/mise.
@@ -159,7 +160,7 @@ def require_role_tool(language: str, gate: Gate, command: list[str]) -> None:
     other, flag = OTHER_ROLE_TOOLS.get((language, role), (tool, ""))
     if not any(
         tuple(words[at : at + len(accepted)]) == accepted
-        for accepted in (tool, *([other] if flag in words else []))
+        for accepted in (tool, *([other] if not flag or flag in words else []))
         for at in range(len(words))
     ):
         raise ValueError(

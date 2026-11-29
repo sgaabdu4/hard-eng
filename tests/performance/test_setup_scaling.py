@@ -75,7 +75,7 @@ def test_baseline_validation_does_not_rescan_siblings(
                     "language": "python",
                     "sources": [],
                     "checks": [
-                        {"name": role, "role": role, "command": ["true"]}
+                        {"name": role, "role": role, "command": ["true", role]}
                         for role in (
                             "lockfiles",
                             "vulnerabilities",
@@ -90,7 +90,7 @@ def test_baseline_validation_does_not_rescan_siblings(
             {
                 "packages": packages,
                 "shared": [
-                    {"name": role, "role": role, "command": ["true"]}
+                    {"name": role, "role": role, "command": ["true", role]}
                     for role in ("secrets-files", "secrets-history")
                 ],
             },

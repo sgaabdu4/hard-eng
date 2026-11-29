@@ -816,9 +816,10 @@ def validate_required_checks(
             config["packages"],
             deno_shared_roles,
         )
-    from gate_hygiene import validate_gate_hygiene
+    if not starting:
+        from gate_hygiene import validate_gate_hygiene
 
-    validate_gate_hygiene(root, config, manifests)
+        validate_gate_hygiene(root, config, manifests)
 
 
 def _inherited_workspace_roles(

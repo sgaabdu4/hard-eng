@@ -13,6 +13,24 @@ if TYPE_CHECKING:
 JS_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun"})
 TYPECHECK_PROJECT_FLAGS = frozenset({"-p", "--project", "-b", "--build"})
 WORKSPACE_SERVICE_ROLES = frozenset({"lockfiles", "vulnerabilities", "freshness"})
+UVX_STANDALONE_SCANNERS = frozenset(
+    {"ruff", "pyrefly", "vulture", "semgrep", "zizmor", "deptry"}
+)
+OSV_VALUE_FLAGS = frozenset(
+    {
+        "--format",
+        "--output-file",
+        "--output",
+        "--config",
+        "--call-analysis",
+        "--verbosity",
+        "--sbom",
+        "--docker",
+        "--oci",
+        "--ignore-file",
+        "--gitter",
+    }
+)
 
 
 def _cached_scripts(
@@ -26,7 +44,7 @@ def _cached_scripts(
     return cache[resolved]
 
 
-def _unwrap_js_exec(command: Sequence[str]) -> list[str]:
+def _unwrap_js_runner(command: Sequence[str]) -> list[str]:
     args = list(command)
     if (
         len(args) >= 2
@@ -44,30 +62,70 @@ def _unwrap_js_exec(command: Sequence[str]) -> list[str]:
     return args
 
 
+def _has_enabled_flag(args: Sequence[str], flag: str) -> bool:
+    lower = flag.lower()
+    for index, arg in enumerate(args[1:], 1):
+        item = arg.lower()
+        if item == f"{lower}=true":
+            return True
+        if item == lower and (
+            index + 1 >= len(args) or args[index + 1].lower() != "false"
+        ):
+            return True
+    return False
+
+
+def _without_skip_lib_check(args: Sequence[str]) -> list[str]:
+    kept: list[str] = []
+    index = 0
+    while index < len(args):
+        lower = args[index].lower()
+        if lower == "--skiplibcheck=true":
+            index += 1
+            continue
+        if lower == "--skiplibcheck":
+            if index + 1 < len(args) and args[index + 1].lower() == "true":
+                index += 2
+                continue
+            if index + 1 < len(args) and args[index + 1].lower() == "false":
+                kept.extend(args[index : index + 2])
+                index += 2
+                continue
+            index += 1
+            continue
+        kept.append(args[index])
+        index += 1
+    return kept
+
+
 def is_default_strict_typecheck(command: Sequence[str]) -> bool:
     """True when command runs strict tsc/tsgo against the package's default tsconfig."""
-    args = _unwrap_js_exec(command)
+    args = _unwrap_js_runner(command)
     if not args or Path(args[0]).name.split("@", 1)[0] not in {"tsc", "tsgo"}:
         return False
     if any(arg.split("=", 1)[0] in TYPECHECK_PROJECT_FLAGS for arg in args[1:]):
         return False
-    return any(
-        (
-            arg == "--strict"
-            and (index + 1 >= len(args) or args[index + 1].lower() != "false")
-        )
-        or arg.lower() == "--strict=true"
-        for index, arg in enumerate(args[1:], 1)
-    )
+    return _has_enabled_flag(args, "--strict")
 
 
 def is_plain_tsc_no_emit(command: Sequence[str]) -> bool:
-    """True when command is plain `tsc --noEmit` with no project flags or extras."""
-    args = _unwrap_js_exec(command)
-    return (
-        len(args) == 2
-        and Path(args[0]).name.split("@", 1)[0] == "tsc"
-        and args[1] == "--noEmit"
+    """True when command is plain `tsc --noEmit` (optionally with `--skipLibCheck`)."""
+    args = _unwrap_js_runner(command)
+    if not args or Path(args[0]).name.split("@", 1)[0] != "tsc":
+        return False
+    return _without_skip_lib_check(args[1:]) == ["--noEmit"]
+
+
+def typecheck_subsumed(types_cmd: Sequence[str], project_cmd: Sequence[str]) -> bool:
+    """True when a strict default-tsconfig `types` gate fully covers a plain `project-typecheck` gate."""
+    if not (
+        is_default_strict_typecheck(types_cmd) and is_plain_tsc_no_emit(project_cmd)
+    ):
+        return False
+    types_args = _unwrap_js_runner(types_cmd)
+    project_args = _unwrap_js_runner(project_cmd)
+    return not _has_enabled_flag(types_args, "--skipLibCheck") or _has_enabled_flag(
+        project_args, "--skipLibCheck"
     )
 
 
@@ -80,13 +138,9 @@ def native_typecheck_subsumed(scripts: JsonObject, checks: list[Gate]) -> bool:
         words = shlex.split(raw)
     except ValueError:
         return False
-    return (
-        is_plain_tsc_no_emit(words)
-        and not {"pretypecheck", "posttypecheck"} & scripts.keys()
-        and any(
-            gate.get("role") == "types" and is_default_strict_typecheck(gate["command"])
-            for gate in checks
-        )
+    return not {"pretypecheck", "posttypecheck"} & scripts.keys() and any(
+        gate.get("role") == "types" and typecheck_subsumed(gate["command"], words)
+        for gate in checks
     )
 
 
@@ -151,7 +205,7 @@ def normalize_gate_command(
     directory: Path,
     scripts_cache: dict[Path, dict[str, object]],
 ) -> tuple[Path, tuple[str, ...]]:
-    """Resolve `(resolved_cwd, normalized_command)` expanding `uvx <tool>@latest` and hook-free JS scripts."""
+    """Resolve `(resolved_cwd, normalized_command)` for standalone uvx scanners and hook-free JS scripts."""
     args = list(command)
     cwd = directory.resolve()
     seen_scripts: set[tuple[Path, str]] = set()
@@ -162,7 +216,7 @@ def normalize_gate_command(
             and len(args) >= 2
             and not args[1].startswith("-")
             and args[1].endswith("@latest")
-            and (tool := args[1].removesuffix("@latest"))
+            and (tool := args[1].removesuffix("@latest")) in UVX_STANDALONE_SCANNERS
         ):
             args = [tool, *args[2:]]
             continue
@@ -220,28 +274,28 @@ def _check_group_subsumed_typecheck(
     group: Group,
     normalized_by_gate: dict[tuple[int, int], tuple[Path, tuple[str, ...]]],
 ) -> None:
-    strict_types: dict[Path, str] = {}
+    strict_types: dict[Path, list[tuple[str, tuple[str, ...]]]] = {}
     for gate_idx, gate in enumerate(group["checks"]):
         if gate.get("role") != "types":
             continue
         resolved = normalized_by_gate.get((group_idx, gate_idx))
         if resolved and is_default_strict_typecheck(resolved[1]):
-            strict_types.setdefault(resolved[0], gate.get("name", "types"))
+            strict_types.setdefault(resolved[0], []).append(
+                (gate.get("name", "types"), resolved[1])
+            )
     if not strict_types:
         return
     for gate_idx, gate in enumerate(group["checks"]):
         if gate.get("role") != "project-typecheck":
             continue
         resolved = normalized_by_gate.get((group_idx, gate_idx))
-        if (
-            resolved
-            and resolved[0] in strict_types
-            and is_plain_tsc_no_emit(resolved[1])
-        ):
-            types_name = strict_types[resolved[0]]
-            raise ValueError(
-                f"{group['path']}: gate `{gate['name']}` runs plain `tsc --noEmit`, which is already subsumed by strict `{types_name}`; remove `{gate['name']}`"
-            )
+        if resolved is None or resolved[0] not in strict_types:
+            continue
+        for types_name, types_cmd in strict_types[resolved[0]]:
+            if typecheck_subsumed(types_cmd, resolved[1]):
+                raise ValueError(
+                    f"{group['path']}: gate `{gate['name']}` runs plain `tsc --noEmit`, which is already subsumed by strict `{types_name}`; remove `{gate['name']}`"
+                )
 
 
 def _check_subsumed_typecheck(
@@ -296,70 +350,155 @@ def _standard_service_tool(language: str, role: str, command: Sequence[str]) -> 
     return False
 
 
-def _shared_covers_role(
-    shared: Sequence[Gate], language: str, role: str, lockfiles: tuple[str, ...]
+def _parse_osv_lockfile_spec(spec: str, cwd: Path) -> Path:
+    if ":" in spec:
+        left, right = spec.split(":", 1)
+        if len(left) > 1 and "/" not in left and "\\" not in left:
+            spec = right
+    return (cwd / spec).resolve()
+
+
+def _osv_targets(command: Sequence[str], cwd: Path) -> tuple[set[Path], set[Path]]:
+    lockfiles: set[Path] = set()
+    scan_dirs: set[Path] = set()
+    index = 1
+    while index < len(command) and command[index] in {"scan", "source"}:
+        index += 1
+    while index < len(command):
+        arg = command[index]
+        if arg in {"--lockfile", "-L"} and index + 1 < len(command):
+            lockfiles.add(_parse_osv_lockfile_spec(command[index + 1], cwd))
+            index += 2
+            continue
+        if arg.startswith("--lockfile="):
+            lockfiles.add(_parse_osv_lockfile_spec(arg.split("=", 1)[1], cwd))
+        elif arg.startswith("-L") and len(arg) > 2:
+            lockfiles.add(_parse_osv_lockfile_spec(arg[2:].lstrip("="), cwd))
+        elif arg in OSV_VALUE_FLAGS:
+            index += 2
+            continue
+        elif not arg.startswith("-"):
+            scan_dirs.add((cwd / arg).resolve())
+        index += 1
+    return lockfiles, scan_dirs
+
+
+def _osv_parent_covers_child(
+    parent_cmd: Sequence[str],
+    parent_cwd: Path,
+    owner_dir: Path,
+    child_cmd: Sequence[str],
+    child_cwd: Path,
+    child_dir: Path,
+    lockfiles: tuple[str, ...],
 ) -> bool:
-    for gate in shared:
-        if gate.get("role") != role:
-            continue
-        command = gate.get("command")
-        if not isinstance(command, list) or not _standard_service_tool(
-            language, role, command
-        ):
-            continue
-        if (
-            role == "freshness"
-            and language in {"javascript", "deno"}
-            and "-r" not in command
-            and "--recursive" not in command
-        ):
-            continue
-        if role == "vulnerabilities" and Path(command[0]).name == "osv-scanner":
-            lock_args = [arg for arg in command if arg.startswith("--lockfile")]
-            if lock_args and not any(
-                lock in arg for arg in lock_args for lock in lockfiles
-            ):
-                continue
+    p_locks, p_dirs = _osv_targets(parent_cmd, parent_cwd)
+    c_locks, c_dirs = _osv_targets(child_cmd, child_cwd)
+    ancestor_locks = {(owner_dir / name).resolve() for name in lockfiles}
+    parent_has_ecosystem = bool(p_locks & ancestor_locks) or any(
+        lock.is_relative_to(directory)
+        for lock in ancestor_locks
+        for directory in p_dirs
+    )
+
+    def covers_lock(target: Path) -> bool:
+        if target in p_locks or any(target.is_relative_to(d) for d in p_dirs):
+            return True
+        return (
+            target.parent == child_dir
+            and target.name in lockfiles
+            and not target.exists()
+            and parent_has_ecosystem
+        )
+
+    if c_locks:
+        return all(covers_lock(lock) for lock in c_locks) and all(
+            any(directory.is_relative_to(pd) for pd in p_dirs) for directory in c_dirs
+        )
+    if not c_dirs:
+        return False
+    if all(any(directory.is_relative_to(pd) for pd in p_dirs) for directory in c_dirs):
         return True
-    return False
+    return c_dirs == {child_dir} and parent_has_ecosystem
 
 
-def _parent_covers_role(
-    parent: Group,
-    shared: Sequence[Gate],
-    is_root: bool,
+def _parent_gate_covers_child(
+    parent_cmd: Sequence[str],
+    parent_cwd: Path,
+    owner_dir: Path,
+    child_cmd: Sequence[str],
+    child_cwd: Path,
+    child_dir: Path,
     language: str,
     role: str,
     lockfiles: tuple[str, ...],
 ) -> bool:
-    parent_gates = [gate for gate in parent["checks"] if gate.get("role") == role]
-    if role == "freshness" and language in {"javascript", "deno"}:
-        if any(
-            "-r" in gate["command"] or "--recursive" in gate["command"]
-            for gate in parent_gates
-        ):
-            return True
-    elif parent_gates:
+    if not _standard_service_tool(language, role, parent_cmd):
+        return False
+    if role == "lockfiles":
+        return child_dir.is_relative_to(parent_cwd)
+    if role == "freshness":
+        if not child_dir.is_relative_to(parent_cwd):
+            return False
+        if language in {"javascript", "deno"}:
+            return "-r" in parent_cmd or "--recursive" in parent_cmd
         return True
-    return is_root and _shared_covers_role(shared, language, role, lockfiles)
+    p_head = Path(parent_cmd[0]).name.split("@", 1)[0]
+    c_head = Path(child_cmd[0]).name.split("@", 1)[0]
+    if p_head == "deno" and c_head == "deno":
+        return child_dir.is_relative_to(parent_cwd)
+    if p_head == "osv-scanner" and c_head == "osv-scanner":
+        return _osv_parent_covers_child(
+            parent_cmd,
+            parent_cwd,
+            owner_dir,
+            child_cmd,
+            child_cwd,
+            child_dir,
+            lockfiles,
+        )
+    return False
+
+
+def _ancestor_gates_for_role(
+    parent_idx: int,
+    parent: Group,
+    shared_idx: int,
+    shared: Sequence[Gate],
+    is_root: bool,
+    role: str,
+    normalized_by_gate: dict[tuple[int, int], tuple[Path, tuple[str, ...]]],
+    owner_dir: Path,
+) -> list[tuple[Path, tuple[str, ...]]]:
+    gates: list[tuple[Path, tuple[str, ...]]] = []
+    for gate_idx, gate in enumerate(parent["checks"]):
+        if gate.get("role") == role:
+            resolved = normalized_by_gate.get((parent_idx, gate_idx))
+            gates.append(resolved or (owner_dir, tuple(gate["command"])))
+    if is_root:
+        for gate_idx, gate in enumerate(shared):
+            if gate.get("role") == role:
+                resolved = normalized_by_gate.get((shared_idx, gate_idx))
+                gates.append(resolved or (owner_dir, tuple(gate["command"])))
+    return gates
 
 
 def _workspace_index(
     root: Path, config: GateConfig, manifests: set[tuple[str, str]]
-) -> dict[tuple[Path, str], Group]:
-    by_directory: dict[tuple[Path, str], Group] = {}
-    for group in config["packages"]:
+) -> dict[tuple[Path, str], tuple[int, Group]]:
+    by_directory: dict[tuple[Path, str], tuple[int, Group]] = {}
+    for group_idx, group in enumerate(config["packages"]):
         directory = (root / group["path"]).resolve()
         if language := group.get("language"):
-            by_directory[(directory, language)] = group
-    for group in config["packages"]:
+            by_directory[(directory, language)] = (group_idx, group)
+    for group_idx, group in enumerate(config["packages"]):
         if group.get("language"):
             continue
         directory = (root / group["path"]).resolve()
         rel = str(Path(group["path"]))
         for manifest_path, manifest_lang in manifests:
             if manifest_path == rel:
-                by_directory.setdefault((directory, manifest_lang), group)
+                by_directory.setdefault((directory, manifest_lang), (group_idx, group))
     return by_directory
 
 
@@ -367,9 +506,9 @@ def _matching_workspace_ancestors(
     root: Path,
     directory: Path,
     language: str,
-    by_directory: dict[tuple[Path, str], Group],
+    by_directory: dict[tuple[Path, str], tuple[int, Group]],
     members_cache: dict[tuple[Path, str], list[str]],
-) -> list[tuple[Path, Group]]:
+) -> list[tuple[Path, int, Group]]:
     from project_setup import workspace_matches, workspace_members
 
     if language == "deno":
@@ -379,12 +518,12 @@ def _matching_workspace_ancestors(
     else:
         matcher = workspace_matches
     root_resolved = root.resolve()
-    ancestors: list[tuple[Path, Group]] = []
+    ancestors: list[tuple[Path, int, Group]] = []
     for owner in directory.parents:
         if not owner.is_relative_to(root_resolved):
             break
-        parent = by_directory.get((owner, language))
-        if parent is None:
+        entry = by_directory.get((owner, language))
+        if entry is None:
             continue
         cache_key = (owner, language)
         if cache_key not in members_cache:
@@ -398,7 +537,7 @@ def _matching_workspace_ancestors(
             else str(directory.relative_to(owner))
         )
         if matcher(relative, members):
-            ancestors.append((owner, parent))
+            ancestors.append((owner, entry[0], entry[1]))
     return ancestors
 
 
@@ -408,23 +547,47 @@ def _check_group_workspace_services(
     group: Group,
     language: str,
     lockfiles: tuple[str, ...],
-    ancestors: list[tuple[Path, Group]],
-    shared: Sequence[Gate],
+    ancestors: list[tuple[Path, int, Group]],
+    config: GateConfig,
     normalized_by_gate: dict[tuple[int, int], tuple[Path, tuple[str, ...]]],
 ) -> None:
     label = group["path"]
+    child_dir = (root / label).resolve()
     root_resolved = root.resolve()
+    shared_idx = len(config["packages"])
     for gate_idx, gate in enumerate(group["checks"]):
         role = gate.get("role", "")
         if role not in WORKSPACE_SERVICE_ROLES:
             continue
-        resolved = normalized_by_gate.get((group_idx, gate_idx))
-        command = resolved[1] if resolved else tuple(gate["command"])
-        if not _standard_service_tool(language, role, command):
+        child_cwd, child_cmd = normalized_by_gate.get(
+            (group_idx, gate_idx), (child_dir, tuple(gate["command"]))
+        )
+        if not _standard_service_tool(language, role, child_cmd):
             continue
-        for owner, parent in ancestors:
-            if _parent_covers_role(
-                parent, shared, owner == root_resolved, language, role, lockfiles
+        for owner, parent_idx, parent in ancestors:
+            parent_gates = _ancestor_gates_for_role(
+                parent_idx,
+                parent,
+                shared_idx,
+                config["shared"],
+                owner == root_resolved,
+                role,
+                normalized_by_gate,
+                owner,
+            )
+            if any(
+                _parent_gate_covers_child(
+                    parent_cmd,
+                    parent_cwd,
+                    owner,
+                    child_cmd,
+                    child_cwd,
+                    child_dir,
+                    language,
+                    role,
+                    lockfiles,
+                )
+                for parent_cwd, parent_cmd in parent_gates
             ):
                 raise ValueError(
                     f"{label}: redundant {role} gate `{gate['name']}`; workspace root `{parent['path']}` already runs {role} for this member without its own lockfile — remove `{gate['name']}` from `{label}`"
@@ -462,7 +625,7 @@ def _check_redundant_workspace_services(
                 language,
                 lockfiles,
                 ancestors,
-                config["shared"],
+                config,
                 normalized_by_gate,
             )
 

@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from collections import deque
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
@@ -63,14 +64,11 @@ MISE_FLAGS_WITH_VALUE = frozenset(
 SHELL_OPERATORS = frozenset({"&&", "||", ";", "|", "&", "(", ")"})
 SHELL_KEYWORDS = frozenset({"if", "then", "elif", "else", "do", "fi", "!", "{"})
 LAUNCHER_VALUE_FLAGS = frozenset({"-p", "--package", "-u", "--unset", "-C", "--cwd"})
+HEREDOC_DELIM_STOPS = frozenset({" ", "\t", ";", "&", "|", "(", ")", "<", ">", "#"})
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
-INLINE_MISE_TOKEN = re.compile(
-    r"(?:^|[\s;&|(])(?:export\s+)?"
-    r"(?:GITHUB_TOKEN|MISE_GITHUB_TOKEN|MISE_GITHUB_CREDENTIAL_COMMAND)=[^\s;&|]+"
-)
 GITHUB_ENV_MISE_TOKEN = re.compile(
-    r"\b(?:GITHUB_TOKEN|MISE_GITHUB_TOKEN|MISE_GITHUB_CREDENTIAL_COMMAND)="
+    r"\b(GITHUB_TOKEN|MISE_GITHUB_TOKEN|MISE_GITHUB_CREDENTIAL_COMMAND)=([^\s\"';&|]+)"
 )
 PLAYWRIGHT_INSTALL_WITH_DEPS = re.compile(
     r"\bplaywright\s+install\b[^\n]*--with-deps\b"
@@ -200,10 +198,11 @@ def _job_playwright_install_messages(
             continue
         messages.append(
             f"CI Playwright install: {relative} job {job_name} runs `playwright install --with-deps` "
-            "unconditionally alongside a Playwright browser cache step, so every run reinstalls "
-            "browsers even on a cache hit. Guard browser installation on "
-            "`steps.<cache-id>.outputs.cache-hit != 'true'` (or an existing browser directory check) "
-            "and run only `playwright install-deps` on a cache hit."
+            "unconditionally alongside a Playwright browser cache step, so every run repeats OS "
+            "package installation even on a cache hit. Key the cache by Playwright version and "
+            "browser set, guard `playwright install --with-deps` on "
+            "`steps.<cache-id>.outputs.cache-hit != 'true'`, or separate `playwright install-deps` "
+            "(omitting `--with-deps` when system libraries are already baked into the runner image)."
         )
     return messages
 
@@ -228,6 +227,96 @@ def playwright_install_messages(relative: str, text: str) -> list[str]:
         if isinstance(job, dict)
         for message in _job_playwright_install_messages(relative, job_name, job)
     ]
+
+
+def _has_line_continuation(line: str) -> bool:
+    stripped = line.lstrip()
+    if not stripped or stripped.startswith("#") or not line.endswith("\\"):
+        return False
+    return (len(line) - len(line.rstrip("\\"))) % 2 == 1
+
+
+def _read_heredoc_delimiter(line: str, index: int) -> tuple[str, int]:
+    delim: list[str] = []
+    while index < len(line) and line[index] not in HEREDOC_DELIM_STOPS:
+        char = line[index]
+        if char in {"'", '"'}:
+            index = _consume_quoted(line, index, char, delim)
+            continue
+        if char == "\\" and index + 1 < len(line):
+            delim.append(line[index + 1])
+            index += 2
+            continue
+        delim.append(char)
+        index += 1
+    return "".join(delim), index
+
+
+def _find_heredocs(line: str) -> list[tuple[str, bool]]:
+    found: list[tuple[str, bool]] = []
+    index = 0
+    word_open = False
+    while index < len(line):
+        char = line[index]
+        if char in {"'", '"'}:
+            index = _consume_quoted(line, index, char, [])
+            word_open = True
+            continue
+        if char == "\\" and index + 1 < len(line):
+            index += 2
+            word_open = True
+            continue
+        if char == "#" and not word_open:
+            break
+        if (
+            char == "<"
+            and line[index : index + 2] == "<<"
+            and line[index : index + 3] != "<<<"
+        ):
+            pos = index + 2
+            strip_tabs = pos < len(line) and line[pos] == "-"
+            pos += int(strip_tabs)
+            while pos < len(line) and line[pos] in {" ", "\t"}:
+                pos += 1
+            delim, index = _read_heredoc_delimiter(line, pos)
+            if delim:
+                found.append((delim, strip_tabs))
+            word_open = False
+            continue
+        word_open = not char.isspace()
+        index += 1
+    return found
+
+
+def _logical_shell_lines(script: str) -> list[tuple[int, str]]:
+    """Join backslash line continuations and skip heredoc bodies and comment lines."""
+    raw_lines = script.splitlines()
+    logical_lines: list[tuple[int, str]] = []
+    pending_heredocs: deque[tuple[str, bool]] = deque()
+    index = 0
+    while index < len(raw_lines):
+        if pending_heredocs:
+            delim, strip_tabs = pending_heredocs[0]
+            candidate = (
+                raw_lines[index].lstrip("\t") if strip_tabs else raw_lines[index]
+            )
+            if candidate == delim:
+                pending_heredocs.popleft()
+            index += 1
+            continue
+        start = index
+        parts = [raw_lines[index]]
+        while _has_line_continuation(parts[-1]) and index + 1 < len(raw_lines):
+            parts[-1] = parts[-1][:-1]
+            index += 1
+            parts.append(raw_lines[index])
+        joined = "".join(parts)
+        stripped = joined.strip()
+        if stripped and not stripped.startswith("#"):
+            pending_heredocs.extend(_find_heredocs(joined))
+            logical_lines.append((start, stripped))
+        index += 1
+    return logical_lines
 
 
 def _flush_word(word: list[str], segment: list[str]) -> None:
@@ -296,10 +385,7 @@ def _skip_launcher_prefix(tokens: list[str]) -> list[str]:
             index += 1
             continue
         base = PurePosixPath(word).name
-        if base in {"env", "command", "exec", "time", "sudo", "nohup"}:
-            index = _skip_flags(tokens, index + 1)
-            continue
-        if base in {"bunx", "npx"}:
+        if base in {"env", "command", "exec", "time", "sudo", "nohup", "bunx", "npx"}:
             index = _skip_flags(tokens, index + 1)
             continue
         if index + 1 < len(tokens) and (base, tokens[index + 1]) in {
@@ -320,6 +406,26 @@ def _is_mise_head(word: str, mise_vars: set[str]) -> bool:
     )
 
 
+def _segment_inline_token(segment: list[str]) -> bool:
+    index = 0
+    while index < len(segment):
+        word = segment[index]
+        if word in SHELL_KEYWORDS:
+            index += 1
+            continue
+        if ENV_ASSIGN.match(word):
+            var, val = word.split("=", 1)
+            if var in MISE_TOKEN_VARS and val.strip() != "":
+                return True
+            index += 1
+            continue
+        if PurePosixPath(word).name == "env":
+            index = _skip_flags(segment, index + 1)
+            continue
+        break
+    return False
+
+
 def _segment_invokes_mise(segment: list[str], mise_vars: set[str]) -> bool:
     args = _skip_launcher_prefix(segment)
     if not args:
@@ -327,7 +433,7 @@ def _segment_invokes_mise(segment: list[str], mise_vars: set[str]) -> bool:
     if PurePosixPath(args[0]).name in {"sh", "bash"} and "-c" in args[1:]:
         pos = args.index("-c")
         if pos + 1 < len(args):
-            return _line_invokes_mise(args[pos + 1], mise_vars)
+            return _first_unauthenticated_mise(args[pos + 1], False) is not None
     if not _is_mise_head(args[0], mise_vars):
         return False
     index = 1
@@ -337,24 +443,93 @@ def _segment_invokes_mise(segment: list[str], mise_vars: set[str]) -> bool:
     return index < len(args) and args[index] in MISE_SUBCOMMANDS
 
 
-def _line_invokes_mise(line: str, mise_vars: set[str]) -> bool:
-    return any(
-        _segment_invokes_mise(segment, mise_vars)
-        for segment in _split_shell_segments(line)
-    )
+def _record_token_assignment(
+    var: str,
+    val: str,
+    assigned_vars: set[str],
+    exported_vars: set[str],
+    *,
+    export: bool,
+) -> None:
+    if var not in MISE_TOKEN_VARS:
+        return
+    if val.strip() != "":
+        assigned_vars.add(var)
+        if export:
+            exported_vars.add(var)
+    else:
+        assigned_vars.discard(var)
+        exported_vars.discard(var)
 
 
-def _first_mise_line(script: str) -> tuple[int, str] | None:
-    mise_vars: set[str] = set()
-    for offset, raw in enumerate(script.splitlines()):
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
+def _apply_export_segment(
+    args: list[str], assigned_vars: set[str], exported_vars: set[str]
+) -> None:
+    for arg in args:
+        if arg.startswith("-"):
             continue
-        if match := MISE_ARRAY_ASSIGN.match(stripped):
+        if "=" in arg:
+            var, val = arg.split("=", 1)
+            _record_token_assignment(
+                var, val, assigned_vars, exported_vars, export=True
+            )
+        elif arg in assigned_vars:
+            exported_vars.add(arg)
+
+
+def _update_shell_token_state(
+    segment: list[str],
+    assigned_vars: set[str],
+    exported_vars: set[str],
+    allexport: bool,
+) -> tuple[bool, bool]:
+    """Track export/unset/set -a state; returns `(handled_as_state_only, new_allexport)`."""
+    if segment[0] == "set":
+        if "-a" in segment[1:] or segment[1:3] == ["-o", "allexport"]:
+            return True, True
+        if "+a" in segment[1:] or segment[1:3] == ["+o", "allexport"]:
+            return True, False
+        return True, allexport
+    if segment[0] == "unset":
+        assigned_vars.difference_update(segment[1:])
+        exported_vars.difference_update(segment[1:])
+        return True, allexport
+    if segment[0] == "export":
+        _apply_export_segment(segment[1:], assigned_vars, exported_vars)
+        return True, allexport
+    if all(ENV_ASSIGN.match(word) for word in segment):
+        for word in segment:
+            var, val = word.split("=", 1)
+            _record_token_assignment(
+                var, val, assigned_vars, exported_vars, export=allexport
+            )
+        return True, allexport
+    return False, allexport
+
+
+def _first_unauthenticated_mise(
+    script: str, base_has_token: bool
+) -> tuple[int, str] | None:
+    if base_has_token:
+        return None
+    mise_vars: set[str] = set()
+    assigned_vars: set[str] = set()
+    exported_vars: set[str] = set()
+    allexport = False
+    for offset, logical in _logical_shell_lines(script):
+        if match := MISE_ARRAY_ASSIGN.match(logical):
             mise_vars.add(match[1])
             continue
-        if _line_invokes_mise(stripped, mise_vars):
-            return offset, stripped
+        for segment in _split_shell_segments(logical):
+            handled, allexport = _update_shell_token_state(
+                segment, assigned_vars, exported_vars, allexport
+            )
+            if handled:
+                continue
+            if _segment_invokes_mise(segment, mise_vars) and not (
+                exported_vars or _segment_inline_token(segment)
+            ):
+                return offset, logical
     return None
 
 
@@ -375,25 +550,24 @@ def _env_has_mise_token(env: Mapping[str, object]) -> bool:
     )
 
 
-def _script_sets_mise_token(script: str, up_to_offset: int) -> bool:
-    for offset, raw in enumerate(script.splitlines()):
-        if offset > up_to_offset:
-            break
-        stripped = raw.strip()
-        if (
-            stripped
-            and not stripped.startswith("#")
-            and INLINE_MISE_TOKEN.search(stripped)
-        ):
-            return True
-    return False
+def _step_condition(step: dict[str, object]) -> str | None:
+    raw = step.get("if")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
 
 
-def _script_exports_to_github_env(script: str) -> bool:
-    lines = _non_comment_lines(script)
+def _script_github_env_tokens(script: str) -> set[str]:
+    lines = [logical for _, logical in _logical_shell_lines(script)]
     if not any("GITHUB_ENV" in line for line in lines):
-        return False
-    return any(GITHUB_ENV_MISE_TOKEN.search(line) for line in lines)
+        return set()
+    return {
+        match[1]
+        for line in lines
+        for match in GITHUB_ENV_MISE_TOKEN.finditer(line)
+        if match[2].strip() != ""
+    }
 
 
 def _step_line_number(text: str, needle: str, fallback: str) -> int:
@@ -414,28 +588,33 @@ def _job_mise_token_hits(
     if not isinstance(steps, list):
         return []
     hits: list[str] = []
-    github_env_token = False
+    github_env_vars: dict[str, set[str | None]] = {}
     for index, step in enumerate(steps, 1):
         if not isinstance(step, dict) or not isinstance(step.get("run"), str):
             continue
         run_text = step["run"]
-        if found := _first_mise_line(run_text):
+        cond = _step_condition(step)
+        inherited_github_env = {
+            var: "<github_env>"
+            for var, conds in github_env_vars.items()
+            if None in conds or (cond is not None and cond in conds)
+        }
+        merged = _merged_env(
+            workflow_env, job.get("env"), inherited_github_env, step.get("env")
+        )
+        if found := _first_unauthenticated_mise(run_text, _env_has_mise_token(merged)):
             offset, hit_line = found
-            merged = _merged_env(workflow_env, job.get("env"), step.get("env"))
-            if not (
-                _env_has_mise_token(merged)
-                or github_env_token
-                or _script_sets_mise_token(run_text, offset)
-            ):
-                first_line = next(iter(_non_comment_lines(run_text)), "")
-                line_no = _step_line_number(text, hit_line, first_line)
-                label = step.get("name") or f"#{index}"
-                hits.append(
-                    f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
-                    "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
-                )
-        if _script_exports_to_github_env(run_text):
-            github_env_token = True
+            raw_lines = run_text.splitlines()
+            raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
+            first_line = next(iter(_non_comment_lines(run_text)), "")
+            line_no = _step_line_number(text, raw_hit, first_line)
+            label = step.get("name") or f"#{index}"
+            hits.append(
+                f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
+                "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
+            )
+        for exported_var in _script_github_env_tokens(run_text):
+            github_env_vars.setdefault(exported_var, set()).add(cond)
     return hits
 
 
