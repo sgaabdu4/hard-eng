@@ -498,6 +498,15 @@ def test_backing_record_is_web_resolves_legacy_carried_from_chains(
         repo, reused_head, visible, {"d3"}, lambda _: True
     )
 
+    (look_dir / f"{middle}-direct-read.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "outcome": "clean",
+                "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
+            }
+        )
+    )
     for suffix, outcome, digest, stamp, target in (
         ("direct", "clean", "d4", "T4", "e" * 40),
         ("notdone", "not done", "d5", "T5", "f" * 40),
