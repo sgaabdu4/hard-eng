@@ -503,24 +503,38 @@ def test_updating_base_matrix_workflow_adds_shard_flag_to_impact(
 
 
 @pytest.mark.parametrize(
-    ("pattern", "plain_rel", "dart_rel", "helper_rel"),
+    ("pattern", "plain_rel", "dart_rel", "helper_rel", "dart_body"),
     [
         (
             "tests/*",
             "tests/test_line_coverage.py",
             "tests/dart_suite/test_uses_dart.py",
             "tests/switch_off_forms.py",
+            "import pytest\n\n@pytest.mark.dart\ndef test_dart() -> None:\n    assert True\n",
         ),
         (
             "tests/integration/*_scenario.py",
             "tests/integration/plain_scenario.py",
             "tests/integration/dart_scenario.py",
             "tests/integration/helper_scenario.py",
+            "import pytest\n\n@pytest.mark.dart\ndef test_dart() -> None:\n    assert True\n",
+        ),
+        (
+            "tests/integration/*_scenario.py",
+            "tests/integration/plain_scenario.py",
+            "tests/integration/inherited_scenario.py",
+            "tests/integration/helper_scenario.py",
+            "import pytest\n\n@pytest.mark.dart\nclass TestInheritedDart(BaseSuite):\n    pass\n",
         ),
     ],
 )
 def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
-    tmp_path: Path, pattern: str, plain_rel: str, dart_rel: str, helper_rel: str
+    tmp_path: Path,
+    pattern: str,
+    plain_rel: str,
+    dart_rel: str,
+    helper_rel: str,
+    dart_body: str,
 ) -> None:
     import ci_setup
     import shards
@@ -537,11 +551,10 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
     for path in (plain, dart, helper):
         path.parent.mkdir(parents=True, exist_ok=True)
     plain.write_text("def test_ok() -> None:\n    assert True\n")
-    dart.write_text(
-        "import pytest\n\n@pytest.mark.dart\ndef test_dart() -> None:\n    assert True\n"
-    )
+    dart.write_text(dart_body)
     helper.write_text(
         'SAMPLE = """\ndef test_inside_string() -> None:\n    pass\n"""\n'
+        "class TestEmpty:\n    pass\n"
     )
     group: Group = {
         "path": ".",
