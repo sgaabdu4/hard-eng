@@ -1,7 +1,6 @@
 """Deterministic O(N) read-only `bloat-audit` CLI tests."""
 
 import builtins
-import importlib.util
 import json
 import os
 import shutil
@@ -14,7 +13,6 @@ from types import ModuleType
 
 import bloat_audit
 import pytest
-import tool_setup
 from conftest import SOURCE, commit, init
 
 
@@ -499,18 +497,18 @@ def test_bloat_audit_runs_offline_on_python_repo_without_yaml_or_uv(
     assert payload["files_scanned"] == 6
 
 
-def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
+def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     dart_root = _repo(
-        tmp_path / "dart_lazy_yaml",
+        tmp_path / "dart_yaml_loader",
         {
             "apps/app/pubspec.yaml": (
                 "name: on\n"
-                "description: >\n"
-                "  A toggle package whose\n"
+                "description: |\n"
+                "  options: {\n"
                 "  name: fake_pkg\n"
                 "dependencies:\n"
                 "  remote_git: {\n"
@@ -519,9 +517,8 @@ def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
                 "      path: ../../packages/ui_kit,\n"
                 "    },\n"
                 "  }\n"
-                "  ui_kit: {\n"
-                "    path: ../../vendor/ui_kit, # multiline flow path\n"
-                "  }\n"
+                "  ui_kit:\n"
+                "    { path: ../../vendor/ui_kit }\n"
                 "  overridden:\n"
                 "    path: ../../vendor/overridden\n"
                 "dependency_overrides:\n"
@@ -558,7 +555,7 @@ def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
         },
     )
     py_root = _repo(
-        tmp_path / "py_no_bootstrap",
+        tmp_path / "py_no_uv",
         {"src/app.py": "VALUE = 1\n"},
     )
 
@@ -573,42 +570,28 @@ def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
     _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
 
     real_import = builtins.__import__
-    bootstrapped = False
-    calls = 0
 
-    def guarded_import(
+    def no_host_yaml(
         name: str,
         globals_: Mapping[str, object] | None = None,
         locals_: Mapping[str, object] | None = None,
         fromlist: Sequence[str] = (),
         level: int = 0,
     ) -> ModuleType:
-        if name == "yaml" and not bootstrapped:
+        if name == "yaml":
             raise ModuleNotFoundError("No module named 'yaml'")
         return real_import(name, globals_, locals_, fromlist, level)
 
-    def fake_bootstrap() -> None:
-        nonlocal bootstrapped, calls
-        calls += 1
-        bootstrapped = True
+    def fail_execvp(*_args: object) -> None:
+        raise AssertionError("bloat-audit must never call os.execvp")
 
-    monkeypatch.setattr(builtins, "__import__", guarded_import)
-    monkeypatch.setattr(tool_setup, "ensure_python_runtime", fake_bootstrap)
+    monkeypatch.setattr(builtins, "__import__", no_host_yaml)
+    monkeypatch.setattr(os, "execvp", fail_execvp)
 
     _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
-    assert calls == 0
-
-    assert bloat_audit.bloat_audit_command(py_root, as_json=True) == 0
-    capsys.readouterr()
-    assert calls == 0
-
     assert bloat_audit.bloat_audit_command(dart_root, as_json=True) == 0
-    assert calls == 1
     cli_report: bloat_audit.AuditReport = json.loads(capsys.readouterr().out)
     _assert_dart_resolution(cli_report)
-
-    def no_spec(_name: str) -> None:
-        return None
 
     no_uv_bin = tmp_path / "no_uv_bin"
     no_uv_bin.mkdir()
@@ -616,13 +599,12 @@ def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
     assert git_bin is not None
     (no_uv_bin / "git").symlink_to(git_bin)
 
-    bootstrapped = False
-    monkeypatch.undo()
-    monkeypatch.setattr(builtins, "__import__", guarded_import)
-    monkeypatch.setattr(importlib.util, "find_spec", no_spec)
     monkeypatch.setenv("PATH", str(no_uv_bin))
-    with pytest.raises(FileNotFoundError, match="uv is not on PATH"):
-        bloat_audit.bloat_audit_command(dart_root, as_json=True)
+    assert bloat_audit.audit_repository(py_root)["files_scanned"] == 1
+    with pytest.raises(
+        RuntimeError, match="Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
+    ):
+        bloat_audit.audit_repository(dart_root)
 
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(

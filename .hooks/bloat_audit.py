@@ -672,13 +672,10 @@ def _analyze_file(
     return info, imports, passthroughs
 
 
-def _audit_repository(
-    root: Path,
-    paths: list[str] | None = None,
-    limit: int = 25,
-    *,
-    bootstrap_yaml: bool = False,
+def audit_repository(
+    root: Path, paths: list[str] | None = None, limit: int = 25
 ) -> AuditReport:
+    """Scan tracked source files in O(N) time and rank deletion/simplification candidates."""
     all_repo, cached_repo = _tracked_repo_files(root)
     in_git = cached_repo is not None
     files = _source_files_from(root, all_repo, in_git)
@@ -701,7 +698,7 @@ def _audit_repository(
         all_files=set(files),
         manifest_entries=manifest_entries,
         entry_points=entry_points,
-        dart_index=_dart_packages(root, pubspecs, bootstrap_yaml=bootstrap_yaml),
+        dart_index=_dart_packages(root, pubspecs),
     )
     prefixes = _scope_filter(root, paths)
     infos: dict[str, ModuleInfo] = {}
@@ -837,17 +834,10 @@ def _format_report(report: AuditReport) -> str:
     return "\n".join(lines)
 
 
-def audit_repository(
-    root: Path, paths: list[str] | None = None, limit: int = 25
-) -> AuditReport:
-    """Scan tracked source files in O(N) time and rank deletion/simplification candidates."""
-    return _audit_repository(root, paths=paths, limit=limit, bootstrap_yaml=False)
-
-
 def bloat_audit_command(
     root: Path, paths: list[str] | None = None, limit: int = 25, as_json: bool = False
 ) -> int:
     """Run the read-only bloat audit and print text or JSON; always exits 0."""
-    report = _audit_repository(root, paths=paths, limit=limit, bootstrap_yaml=True)
+    report = audit_repository(root, paths=paths, limit=limit)
     print(json.dumps(report, indent=2) if as_json else _format_report(report))
     return 0
