@@ -112,6 +112,12 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
         )
     )
     assert ui_proof.is_native(["app/lib/card.dart", "app/assets/icon.svg"], mono)
+    (mono / "app/web").mkdir(parents=True)
+    (mono / "app/web/index.html").write_text("<html></html>\n")
+    assert not ui_proof.is_native(["app/web/icons/brand.svg"], mono)
+    assert not ui_proof.is_native(
+        ["app/lib/card.dart", "app/web/icons/brand.svg"], mono
+    )
     assert not ui_proof.is_native(["app/lib/card.dart", "web/public/logo.svg"], mono)
     assert not ui_proof.is_native(["app/lib/card.dart", "shared/logo.svg"], mono)
     assert not ui_proof.is_native(["web/public/logo.svg"], mono)
