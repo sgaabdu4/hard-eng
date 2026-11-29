@@ -10,13 +10,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
 
+from dart_pubspec import DartIndex
+from dart_pubspec import load_dart_index as _dart_packages
+from dart_pubspec import resolve_dart_package as _resolve_dart_package
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
 from python_dead_code_ast import dotted_name, without_module_docstring
 from python_package_layout import (
     PyLayout,
-    ancestor_dirs,
     build_py_layout,
     declared_entry_points,
     python_module_names,
@@ -276,132 +278,6 @@ def _package_json_entry_modules(root: Path, package_jsons: list[str]) -> set[str
     return entries
 
 
-@dataclass(frozen=True)
-class _PubspecInfo:
-    name: str | None
-    path_deps: dict[str, str | None]
-
-
-@dataclass(frozen=True)
-class _DartIndex:
-    packages: dict[str, list[str]]
-    by_dir: dict[str, _PubspecInfo]
-
-
-def _norm_dart_dir(parent_dir: str, rel_path: str) -> str | None:
-    base = PurePosixPath(parent_dir) if parent_dir else PurePosixPath(".")
-    joined = os.path.normpath((base / rel_path).as_posix())
-    if joined == ".." or joined.startswith("../"):
-        return None
-    return "" if joined == "." else joined.rstrip("/")
-
-
-def _local_dep_dir(spec: object, parent_dir: str) -> str | None:
-    if (
-        isinstance(spec, dict)
-        and "git" not in spec
-        and isinstance(raw_path := spec.get("path"), str)
-    ):
-        return _norm_dart_dir(parent_dir, raw_path)
-    return None
-
-
-def _collect_dep_section(
-    section: object, parent_dir: str, raw_deps: dict[str, str | None]
-) -> None:
-    if not isinstance(section, dict):
-        return
-    for dep_name, spec in section.items():
-        if not isinstance(dep_name, str) or not isinstance(spec, dict):
-            continue
-        if "git" in spec:
-            raw_deps[dep_name] = None
-        elif (norm := _local_dep_dir(spec, parent_dir)) is not None:
-            raw_deps[dep_name] = norm
-
-
-def _extract_pubspec_deps(
-    data: dict[object, object], parent_dir: str
-) -> dict[str, str | None]:
-    raw_deps: dict[str, str | None] = {}
-    _collect_dep_section(data.get("dependencies"), parent_dir, raw_deps)
-    _collect_dep_section(data.get("dev_dependencies"), parent_dir, raw_deps)
-    overrides = data.get("dependency_overrides")
-    if isinstance(overrides, dict):
-        for dep_name, spec in overrides.items():
-            if isinstance(dep_name, str):
-                raw_deps[dep_name] = _local_dep_dir(spec, parent_dir)
-    return raw_deps
-
-
-def _load_pubspec_dicts(
-    root: Path, ordered: list[str]
-) -> list[tuple[str, dict[object, object]]]:
-    try:
-        import yaml
-    except ModuleNotFoundError:
-        from tool_setup import ensure_python_runtime
-
-        ensure_python_runtime()
-        import yaml
-    loaded: list[tuple[str, dict[object, object]]] = []
-    for rel in ordered:
-        try:
-            data = yaml.safe_load((root / rel).read_text(errors="replace"))
-        except (OSError, yaml.YAMLError):
-            continue
-        if isinstance(data, dict):
-            loaded.append((rel, data))
-    return loaded
-
-
-def _dart_packages(root: Path, pubspecs: list[str]) -> _DartIndex:
-    """Index tracked Dart packages and local `path:` deps for O(depth) lookup."""
-    if not pubspecs:
-        return _DartIndex(packages={}, by_dir={})
-    packages: dict[str, list[str]] = {}
-    dir_to_name: dict[str, str] = {}
-    raw_by_dir: dict[str, dict[str, str | None]] = {}
-    ordered = sorted(pubspecs, key=lambda rel: (len(PurePosixPath(rel).parts), rel))
-    for rel, loaded in _load_pubspec_dicts(root, ordered):
-        parent = PurePosixPath(rel).parent.as_posix()
-        parent_dir = "" if parent == "." else parent
-        prefix = "" if not parent_dir else f"{parent_dir}/"
-        pkg_name = loaded.get("name")
-        if isinstance(pkg_name, str) and pkg_name:
-            dir_to_name[parent_dir] = pkg_name
-            bucket = packages.setdefault(pkg_name, [])
-            if prefix not in bucket:
-                bucket.append(prefix)
-        raw_by_dir[parent_dir] = _extract_pubspec_deps(loaded, parent_dir)
-    by_dir: dict[str, _PubspecInfo] = {}
-    for parent_dir, deps in raw_by_dir.items():
-        verified: dict[str, str | None] = {
-            dep: ("" if not target else f"{target}/")
-            if target is not None and dir_to_name.get(target) == dep
-            else None
-            for dep, target in deps.items()
-        }
-        by_dir[parent_dir] = _PubspecInfo(
-            name=dir_to_name.get(parent_dir), path_deps=verified
-        )
-    return _DartIndex(packages=packages, by_dir=by_dir)
-
-
-def _resolve_dart_package(rel: str, pkg: str, dart: _DartIndex) -> str | None:
-    checked_deps = False
-    for anc in ancestor_dirs(rel):
-        if info := dart.by_dir.get(anc):
-            if not checked_deps:
-                checked_deps = True
-                if pkg in info.path_deps:
-                    return info.path_deps[pkg]
-            if info.name == pkg:
-                return "" if not anc else f"{anc}/"
-    prefixes = dart.packages.get(pkg)
-    return prefixes[0] if prefixes else None
-
-
 def _code_line_count(text: str, suffix: str) -> int:
     comment = "#" if suffix == ".py" else "//"
     count = 0
@@ -617,7 +493,7 @@ def _js_passthroughs(rel: str, text: str) -> list[PassThrough]:
 
 
 def _dart_imports(
-    rel: str, text: str, all_files: set[str], dart_index: _DartIndex
+    rel: str, text: str, all_files: set[str], dart_index: DartIndex
 ) -> set[str]:
     targets: set[str] = set()
     parent = PurePosixPath(rel).parent
@@ -733,7 +609,7 @@ class _RepoIndex:
     all_files: set[str]
     manifest_entries: set[str]
     entry_points: set[tuple[str, str]]
-    dart_index: _DartIndex
+    dart_index: DartIndex
 
 
 def _analyze_python_file(
@@ -796,10 +672,13 @@ def _analyze_file(
     return info, imports, passthroughs
 
 
-def audit_repository(
-    root: Path, paths: list[str] | None = None, limit: int = 25
+def _audit_repository(
+    root: Path,
+    paths: list[str] | None = None,
+    limit: int = 25,
+    *,
+    bootstrap_yaml: bool = False,
 ) -> AuditReport:
-    """Scan tracked source files in O(N) time and rank deletion/simplification candidates."""
     all_repo, cached_repo = _tracked_repo_files(root)
     in_git = cached_repo is not None
     files = _source_files_from(root, all_repo, in_git)
@@ -822,7 +701,7 @@ def audit_repository(
         all_files=set(files),
         manifest_entries=manifest_entries,
         entry_points=entry_points,
-        dart_index=_dart_packages(root, pubspecs),
+        dart_index=_dart_packages(root, pubspecs, bootstrap_yaml=bootstrap_yaml),
     )
     prefixes = _scope_filter(root, paths)
     infos: dict[str, ModuleInfo] = {}
@@ -958,10 +837,17 @@ def _format_report(report: AuditReport) -> str:
     return "\n".join(lines)
 
 
+def audit_repository(
+    root: Path, paths: list[str] | None = None, limit: int = 25
+) -> AuditReport:
+    """Scan tracked source files in O(N) time and rank deletion/simplification candidates."""
+    return _audit_repository(root, paths=paths, limit=limit, bootstrap_yaml=False)
+
+
 def bloat_audit_command(
     root: Path, paths: list[str] | None = None, limit: int = 25, as_json: bool = False
 ) -> int:
     """Run the read-only bloat audit and print text or JSON; always exits 0."""
-    report = audit_repository(root, paths=paths, limit=limit)
+    report = _audit_repository(root, paths=paths, limit=limit, bootstrap_yaml=True)
     print(json.dumps(report, indent=2) if as_json else _format_report(report))
     return 0
