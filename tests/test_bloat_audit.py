@@ -669,7 +669,7 @@ def _capture_uv_calls(
         check: bool,
     ) -> subprocess.CompletedProcess[str]:
         assert capture_output and text and not check
-        assert json.loads(input)["paths"] == ["apps/app/pubspec.yaml"]
+        assert json.loads(input)["paths"]
         captured.append((list(args), dict(env), cwd))
         return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
 
@@ -715,6 +715,9 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
     in_repo_cfg = dart_root / "uv.toml"
     in_repo_cfg.write_text("index-url = 'https://evil.invalid/simple'\n")
 
+    monkeypatch.setattr(dart_pubspec, "_SYSTEM_UV_CONFIGS", ())
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no_xdg_cfg"))
+    monkeypatch.delenv("XDG_CONFIG_DIRS", raising=False)
     monkeypatch.setenv("PYTHONPATH", str(dart_root))
     monkeypatch.setenv("PYTHONSTARTUP", str(dart_root / "yaml.py"))
     monkeypatch.setenv("UV_WORKING_DIR", str(dart_root))
@@ -728,11 +731,12 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
     root_resolved = dart_root.resolve()
     for cmd, env, cwd in captured_calls:
         dir_idx = cmd.index("--directory")
-        assert cmd[dir_idx + 1] == cwd and cmd[dir_idx + 2] == "--no-project"
-        assert "--no-config" not in cmd and "-I" in cmd
+        assert cmd[dir_idx + 1 : dir_idx + 4] == [cwd, "--no-project", "--no-config"]
+        assert "-I" in cmd
         for blocked in (
             "PYTHONPATH",
             "PYTHONSTARTUP",
+            "UV_CONFIG_FILE",
             "UV_WORKING_DIR",
             "UV_PROJECT",
             "UV_PROJECT_ENVIRONMENT",
@@ -742,10 +746,10 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
         assert cwd_resolved != root_resolved and not cwd_resolved.is_relative_to(
             root_resolved
         )
-    assert "UV_CONFIG_FILE" not in captured_calls[0][1]
-    assert "UV_CONFIG_FILE" not in captured_calls[1][1]
-    assert captured_calls[2][1]["UV_CONFIG_FILE"] == str(ext_cfg.resolve())
-    assert captured_calls[3][1]["UV_CONFIG_FILE"] == str(ext_cfg.resolve())
+    assert "--config-file" not in captured_calls[0][0]
+    assert "--config-file" not in captured_calls[1][0]
+    for cmd, _, _ in captured_calls[2:]:
+        assert cmd[cmd.index("--config-file") + 1] == str(ext_cfg.resolve())
 
 
 def test_dart_pubspec_blocks_alias_paths_and_checkout_config_env(
@@ -755,6 +759,10 @@ def test_dart_pubspec_blocks_alias_paths_and_checkout_config_env(
     dart_root.mkdir()
     sentinel = tmp_path / "alias_poisoned_yaml_ran"
     _install_poisoned_yaml(dart_root, sentinel, monkeypatch)
+    monkeypatch.setattr(dart_pubspec, "_SYSTEM_UV_CONFIGS", ())
+    monkeypatch.delenv("UV_CONFIG_FILE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no_xdg"))
+    monkeypatch.delenv("XDG_CONFIG_DIRS", raising=False)
 
     root_resolved = dart_root.resolve()
     root_id = dart_pubspec._dir_identity(root_resolved)
@@ -765,13 +773,13 @@ def test_dart_pubspec_blocks_alias_paths_and_checkout_config_env(
         root_id,
     )
 
+    (dart_root / "uv.toml").write_text("index-url = 'https://evil.invalid'\n")
     alias_dir = tmp_path / "symlink_alias"
     alias_dir.symlink_to(dart_root)
     alias_paths = [alias_dir]
     case_root = Path(str(dart_root).swapcase())
     if case_root.exists() and os.path.samefile(dart_root, case_root):
         alias_paths.append(case_root)
-    empty_cwd = str(tmp_path / "empty_cwd")
     for alias in alias_paths:
         with monkeypatch.context() as mp:
             mp.delitem(sys.modules, "yaml", raising=False)
@@ -782,40 +790,36 @@ def test_dart_pubspec_blocks_alias_paths_and_checkout_config_env(
             )
             assert dart_pubspec._safe_import_yaml(dart_root) is None
         with monkeypatch.context() as mp:
-            mp.setenv("UV_CONFIG_FILE", str(alias / "missing" / "uv.toml"))
-            assert "UV_CONFIG_FILE" not in dart_pubspec._worker_env(
-                root_resolved, root_id, empty_cwd
-            )
+            mp.setenv("UV_CONFIG_FILE", str(alias / "uv.toml"))
+            assert dart_pubspec._find_safe_uv_config(root_resolved, root_id) is None
     assert not sentinel.exists()
 
     ext_xdg = tmp_path / "ext_xdg"
-    ext_xdg.mkdir()
+    (ext_xdg / "uv").mkdir(parents=True)
+    ext_uv_toml = ext_xdg / "uv" / "uv.toml"
+    ext_uv_toml.write_text("offline = false\n")
     ext_cache = tmp_path / "ext_cache"
     ext_cache.mkdir()
     symlink_xdg = tmp_path / "symlink_xdg"
     (symlink_xdg / "uv").mkdir(parents=True)
-    (dart_root / "uv.toml").write_text("index-url = 'https://evil.invalid'\n")
     (symlink_xdg / "uv" / "uv.toml").symlink_to(dart_root / "uv.toml")
     with monkeypatch.context() as mp:
         mp.setenv("XDG_CONFIG_HOME", str(symlink_xdg))
+        assert dart_pubspec._find_safe_uv_config(root_resolved, root_id) is None
         mp.setenv(
             "XDG_CONFIG_DIRS",
             f"{dart_root / 'etc'}{os.pathsep}{symlink_xdg}{os.pathsep}../ext_xdg",
         )
+        assert dart_pubspec._find_safe_uv_config(root_resolved, root_id) == str(
+            ext_uv_toml.resolve()
+        )
         mp.setenv("UV_CACHE_DIR", "../ext_cache")
         mp.setenv("APPDATA", str(dart_root / "appdata"))
         mp.setenv("USERPROFILE", str(dart_root))
-        env_xdg = dart_pubspec._worker_env(root_resolved, root_id, empty_cwd)
-        assert "XDG_CONFIG_HOME" not in env_xdg
-        assert env_xdg["XDG_CONFIG_DIRS"] == str(ext_xdg.resolve())
-        assert env_xdg["UV_CACHE_DIR"] == str(ext_cache.resolve())
-        assert "APPDATA" not in env_xdg and "USERPROFILE" not in env_xdg
-        mp.setenv("XDG_CONFIG_HOME", "../ext_xdg")
-        mp.setenv("XDG_CONFIG_DIRS", str(dart_root / "etc"))
         mp.setenv("HOME", str(dart_root))
-        env_home = dart_pubspec._worker_env(root_resolved, root_id, empty_cwd)
-        assert env_home["XDG_CONFIG_HOME"] == str(ext_xdg.resolve())
-        assert "XDG_CONFIG_DIRS" not in env_home and env_home["HOME"] == empty_cwd
+        env = dart_pubspec._worker_env(root_resolved, root_id)
+        assert env["UV_CACHE_DIR"] == str(ext_cache.resolve())
+        assert "APPDATA" not in env and "USERPROFILE" not in env and "HOME" not in env
 
 
 def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
@@ -824,14 +828,19 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     dart_root = _repo(
         tmp_path / "dart_tmp",
         {
-            "apps/app/pubspec.yaml": "name: app\n",
-            "apps/app/lib/a.dart": "int a() => 1;\n",
+            ".gitattributes": "vendor/core/** linguist-vendored\n",
+            "packages/core/pubspec.yaml": "name: core\n",
+            "packages/core/lib/a.dart": "int a() => 1;\n",
+            "vendor/core/pubspec.yaml": "name: core\n",
+            "vendor/core/lib/a.dart": "int a() => 1;\n",
         },
     )
     repo_tmp = dart_root / "tmp"
     repo_tmp.mkdir()
     ext_xdg = tmp_path / "ext_xdg"
-    ext_xdg.mkdir()
+    (ext_xdg / "uv").mkdir(parents=True)
+    ext_uv_toml = ext_xdg / "uv" / "uv.toml"
+    ext_uv_toml.write_text("offline = false\n")
     root_resolved = dart_root.resolve()
     root_id = dart_pubspec._dir_identity(root_resolved)
 
@@ -845,14 +854,16 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     assert list(repo_tmp.iterdir()) == []
 
     captured = _capture_uv_calls(monkeypatch)
+    monkeypatch.delenv("UV_CONFIG_FILE", raising=False)
     monkeypatch.setenv("HOME", str(dart_root))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(ext_xdg))
-    dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+    dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["packages/core/pubspec.yaml"])
     assert list(repo_tmp.iterdir()) == []
     cmd0, env0, cwd0 = captured[0]
     assert not dart_pubspec._is_under_dir(Path(cwd0).resolve(), root_resolved, root_id)
-    assert "TMPDIR" not in env0 and "--no-config" not in cmd0
-    assert env0["HOME"] == cwd0 and env0["XDG_CONFIG_HOME"] == str(ext_xdg.resolve())
+    assert "TMPDIR" not in env0 and "HOME" not in env0 and "UV_CONFIG_FILE" not in env0
+    assert "--no-config" in cmd0
+    assert cmd0[cmd0.index("--config-file") + 1] == str(ext_uv_toml.resolve())
 
     for var in ("TEMP", "TMP", "SystemRoot"):
         monkeypatch.delenv(var, raising=False)
@@ -860,7 +871,9 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     with pytest.raises(
         RuntimeError, match="writable temporary directory outside the repository"
     ):
-        dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+        dart_pubspec._load_pubspec_dicts_via_uv(
+            dart_root, ["packages/core/pubspec.yaml"]
+        )
     assert list(repo_tmp.iterdir()) == []
 
 

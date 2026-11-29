@@ -19,29 +19,23 @@ _STRIP_ENV = frozenset(
     {
         "PYTHONPATH",
         "PYTHONSTARTUP",
+        "UV_CONFIG_FILE",
         "UV_WORKING_DIR",
         "UV_PROJECT",
         "UV_PROJECT_ENVIRONMENT",
     }
 )
 _TEMP_ENV_VARS = ("TMPDIR", "TEMP", "TMP")
-_RESOLVE_PLAIN_ENV = (
-    "UV_CONFIG_FILE",
+_RESOLVE_ENV_VARS = (
     "UV_CACHE_DIR",
     "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "HOME",
+    "APPDATA",
+    "USERPROFILE",
     *_TEMP_ENV_VARS,
 )
-_UV_CONFIG_SUBPATHS = (Path("uv"), Path("uv") / "uv.toml")
-_HOME_CONFIG_SUBPATHS = (
-    Path(".config"),
-    Path(".config") / "uv",
-    Path(".config") / "uv" / "uv.toml",
-)
-_CONFIG_DIR_ENV = (
-    ("XDG_CONFIG_HOME", _UV_CONFIG_SUBPATHS),
-    ("APPDATA", _UV_CONFIG_SUBPATHS),
-    ("USERPROFILE", _HOME_CONFIG_SUBPATHS),
-)
+_SYSTEM_UV_CONFIGS: tuple[str, ...] = ("/etc/uv/uv.toml",)
 _FALLBACK_TEMP_DIRS = ("/tmp", "/var/tmp", "/usr/tmp")
 _NO_SAFE_TEMP_MSG = (
     "Dart pubspec.yaml audit could not find a writable temporary directory "
@@ -265,30 +259,40 @@ def _resolve_env_path(
     return resolved
 
 
-def _safe_config_dir(
-    raw: str,
-    root_resolved: Path,
-    root_id: tuple[int, int] | None,
-    subpaths: tuple[Path, ...],
-) -> Path | None:
-    safe = _resolve_env_path(raw, root_resolved, root_id)
-    if safe is None:
-        return None
-    for sub in subpaths:
-        try:
-            target = (safe / sub).resolve()
-        except OSError:
-            return None
-        if _is_under_dir(target, root_resolved, root_id):
-            return None
-    return safe
-
-
-def _set_or_pop_path(env: dict[str, str], var: str, safe: Path | None) -> None:
-    if safe is None:
-        env.pop(var, None)
+def _uv_config_candidates() -> list[str]:
+    candidates: list[str] = []
+    if raw_cfg := os.environ.get("UV_CONFIG_FILE"):
+        candidates.append(raw_cfg)
+    if raw_xdg := os.environ.get("XDG_CONFIG_HOME"):
+        candidates.append(str(Path(raw_xdg) / "uv" / "uv.toml"))
     else:
-        env[var] = str(safe)
+        raw_home = os.environ.get("HOME")
+        candidates.append(str(Path(raw_home or "~") / ".config" / "uv" / "uv.toml"))
+        if raw_appdata := os.environ.get("APPDATA"):
+            candidates.append(str(Path(raw_appdata) / "uv" / "uv.toml"))
+    if raw_dirs := os.environ.get("XDG_CONFIG_DIRS"):
+        candidates.extend(
+            str(Path(part) / "uv" / "uv.toml")
+            for part in raw_dirs.split(os.pathsep)
+            if part
+        )
+    candidates.extend(_SYSTEM_UV_CONFIGS)
+    return candidates
+
+
+def _find_safe_uv_config(
+    root_resolved: Path, root_id: tuple[int, int] | None
+) -> str | None:
+    for raw in _uv_config_candidates():
+        safe = _resolve_env_path(raw, root_resolved, root_id)
+        if safe is None:
+            continue
+        try:
+            if safe.is_file():
+                return str(safe)
+        except OSError:
+            continue
+    return None
 
 
 def _sanitize_xdg_config_dirs(
@@ -299,9 +303,7 @@ def _sanitize_xdg_config_dirs(
         return
     kept: list[str] = []
     for part in raw_dirs.split(os.pathsep):
-        if part and (
-            safe := _safe_config_dir(part, root_resolved, root_id, _UV_CONFIG_SUBPATHS)
-        ):
+        if part and (safe := _resolve_env_path(part, root_resolved, root_id)):
             kept.append(str(safe))
     if kept:
         env["XDG_CONFIG_DIRS"] = os.pathsep.join(kept)
@@ -309,27 +311,16 @@ def _sanitize_xdg_config_dirs(
         env.pop("XDG_CONFIG_DIRS", None)
 
 
-def _worker_env(
-    root_resolved: Path, root_id: tuple[int, int] | None, empty_cwd: str
-) -> dict[str, str]:
+def _worker_env(root_resolved: Path, root_id: tuple[int, int] | None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
-    for var in _RESOLVE_PLAIN_ENV:
+    for var in _RESOLVE_ENV_VARS:
         if raw := env.get(var):
-            _set_or_pop_path(env, var, _resolve_env_path(raw, root_resolved, root_id))
-    for var, subpaths in _CONFIG_DIR_ENV:
-        if raw := env.get(var):
-            _set_or_pop_path(
-                env, var, _safe_config_dir(raw, root_resolved, root_id, subpaths)
-            )
+            safe = _resolve_env_path(raw, root_resolved, root_id)
+            if safe is None:
+                env.pop(var, None)
+            else:
+                env[var] = str(safe)
     _sanitize_xdg_config_dirs(env, root_resolved, root_id)
-    raw_home = env.get("HOME")
-    safe_home = _safe_config_dir(
-        raw_home or "~", root_resolved, root_id, _HOME_CONFIG_SUBPATHS
-    )
-    if safe_home is None:
-        env["HOME"] = empty_cwd
-    elif raw_home:
-        env["HOME"] = str(safe_home)
     return env
 
 
@@ -363,16 +354,19 @@ def _load_pubspec_dicts_via_uv(
 ) -> list[tuple[str, dict[object, object]]]:
     root_resolved = root.resolve()
     root_id = _dir_identity(root_resolved)
+    worker_env = _worker_env(root_resolved, root_id)
+    safe_config = _find_safe_uv_config(root_resolved, root_id)
     temp_base = _safe_temp_base(root_resolved, root_id)
     try:
         with tempfile.TemporaryDirectory(dir=temp_base) as empty_cwd:
-            worker_env = _worker_env(root_resolved, root_id, empty_cwd)
             command = [
                 "uv",
                 "run",
                 "--directory",
                 empty_cwd,
                 "--no-project",
+                "--no-config",
+                *(("--config-file", safe_config) if safe_config else ()),
                 "--with",
                 "pyyaml",
                 "--python",
