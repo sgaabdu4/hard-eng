@@ -34,6 +34,8 @@ from scan_findings import (
     deno_audit_findings,
     import_linter_findings,
     jscpd_findings,
+    performance_budget_findings,
+    performance_xcode_findings,
     semgrep_findings,
     trivy_findings,
 )
@@ -180,14 +182,17 @@ def completed_tests(path: Path, kind: str) -> int:
         )
     if kind == "xcode-tests":
         summary = json.loads(path.read_text())
-        passed = summary.get("passedTests")
-        if (
-            summary.get("result") != "Passed"
-            or summary.get("failedTests") != 0
-            or type(passed) is not int
-        ):
-            raise ValueError("Test report does not contain a successful completed run")
-        return passed
+        if isinstance(summary, dict):
+            passed, failed = summary.get("passedTests"), summary.get("failedTests")
+            if (
+                summary.get("result") == "Passed"
+                and type(failed) is int
+                and failed == 0
+                and type(passed) is int
+                and passed >= 0
+            ):
+                return passed
+        raise ValueError("Test report does not contain a successful completed run")
     try:
         tree = junit_root(path)
     except FileNotFoundError:
@@ -218,7 +223,9 @@ def reported_skips(path: Path, kind: str) -> set[str]:
             if event.get("type") == "testDone" and event.get("skipped") is True
         }
     if kind == "xcode-tests":
-        return set()
+        summary = json.loads(path.read_text())
+        skipped = summary.get("skippedTests", 0) if isinstance(summary, dict) else 0
+        return {f"{skipped} skipped"} if type(skipped) is int and skipped > 0 else set()
     tree = junit_root(path)
     return {
         test.get("name", "").split("[", 1)[0]
@@ -862,13 +869,27 @@ def validate_gitleaks(path: Path) -> None:
 
 
 def validate_performance_junit(path: Path) -> None:
-    if not completed_tests(path, "junit"):
-        raise ValueError("No performance tests ran")
+    from performance_reports import validate_performance_junit as validate
+
+    validate(path)
 
 
 def validate_performance_dart(path: Path) -> None:
-    if not completed_tests(path, "dart-tests"):
-        raise ValueError("No performance tests ran")
+    from performance_reports import validate_performance_dart as validate
+
+    validate(path)
+
+
+def validate_performance_xcode(path: Path) -> None:
+    from performance_reports import validate_performance_xcode as validate
+
+    validate(path)
+
+
+def validate_performance_budget(path: Path) -> None:
+    from performance_reports import validate_performance_budget as validate
+
+    validate(path)
 
 
 def validate_lighthouse(path: Path) -> None:
@@ -922,6 +943,8 @@ SCANNERS = {
     "lighthouse-ci": validate_lighthouse,
     "performance-junit": validate_performance_junit,
     "performance-dart": validate_performance_dart,
+    "performance-xcode": validate_performance_xcode,
+    "performance-budget": validate_performance_budget,
     "import-linter": validate_import_linter,
     "deptry": validate_deptry,
     "dart-decimate": validate_dart_decimate,
@@ -946,6 +969,8 @@ FINDING_READERS = {
     "jscpd": jscpd_findings,
     "import-linter": import_linter_findings,
     "performance-dart": dart_performance_findings,
+    "performance-xcode": performance_xcode_findings,
+    "performance-budget": performance_budget_findings,
     "deno-audit": deno_audit_findings,
 }
 SCANNER_LOGS = {"deptry": validate_deptry_log, "trivy": validate_trivy_log}

@@ -634,6 +634,8 @@ def validate_performance(group: Group) -> None:
         if gate.get("report", {}).get("type") not in {
             "performance-junit",
             "performance-dart",
+            "performance-xcode",
+            "performance-budget",
             "lighthouse-ci",
         }:
             raise ValueError("Performance suite requires a supported native report")

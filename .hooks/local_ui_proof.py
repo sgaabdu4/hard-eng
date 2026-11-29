@@ -399,7 +399,7 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
 
 def _local_visible_context(
     root: Path, base: str | None, changed_names: set[str] | None = None
-) -> tuple[str, str, list[str], set[str], list[str]] | None:
+) -> tuple[str, str, list[str], set[str], list[str], list[str]] | None:
     if in_ci():
         return None
     policy = _shipping_ui(root)
@@ -437,7 +437,9 @@ def _local_visible_context(
 
     visible = visible_files(_local_changes(root, point, candidates))
     visible = [name for name in visible if name not in generated_sources(root, visible)]
-    return (head, base_branch, patterns, changed, visible) if visible else None
+    return (
+        (head, base_branch, patterns, changed, visible, candidates) if visible else None
+    )
 
 
 def _unchanged_plans_problem(
@@ -472,7 +474,7 @@ def local_ui_proof_problem(
     context = _local_visible_context(root, base, changed_names)
     if context is None:
         return None
-    head, base_branch, patterns, changed, visible = context
+    head, base_branch, patterns, changed, visible, candidates = context
     plans = _active_plan_texts(root, base, changed)
     if problem := plans_reference_problem(plans, visible):
         return problem
@@ -503,7 +505,7 @@ def local_ui_proof_problem(
             return None
     plan_routes = [tuple(surface_routes(text)) for text in visual_plans]
     groups = [list(group) for group in dict.fromkeys(plan_routes) if group]
-    native = is_native(visible, root)
+    native = is_native(list(dict.fromkeys((*visible, *candidates))), root)
     route_hashes: list[set[str]] = []
     if not native:
         for group in groups or [[]]:

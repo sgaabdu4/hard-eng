@@ -272,7 +272,7 @@ def prepare_reports(
     scanner: str | None,
     command: list[str],
     groups: list[Group] | None = None,
-) -> tuple[Path, Path | None, Path, set[Path]]:
+) -> tuple[Path, Path | None, Path, set[Path], list[str]]:
     coverage_path = None
     expected_sources = set()
     supported = TEST_REPORTS if tests else {scanner}
@@ -296,23 +296,16 @@ def prepare_reports(
         argument.split("=", 1)[0] == "--contract" for argument in command
     ):
         raise ValueError("Import Linter must run all configured contracts")
-    if scanner in {"performance-junit", "performance-dart"}:
-        reject_test_filters(command, directory, group.get("language"))
-        from gate_config import performance_suites
+    if scanner in {"performance-junit", "performance-dart", "performance-xcode"}:
+        from performance_reports import prepare_performance_gate
 
-        for suite in performance_suites(command):
-            if not (directory / suite).is_dir():
-                raise ValueError(
-                    f"HE-PERFORMANCE-SUITE: {suite} does not exist; add a test there "
-                    "with a real workload and a time budget, or, after review, record a "
-                    "performance_exception and remove this check "
-                    "(.agents/skills/he/references/gates.md). "
-                    "A new project starts without one: the first code change adds it"
-                )
+        command = prepare_performance_gate(
+            scanner, command, directory, group.get("language"), reject_test_filters
+        )
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
-    return report_path, coverage_path, directory, expected_sources
+    return report_path, coverage_path, directory, expected_sources, command
 
 
 def run_gate(
@@ -523,8 +516,8 @@ def run_limited_gate(
         tests = gate.get("role") == "tests"
         scanner = gate_scanner(group, gate, kind if kind in SCANNERS else None)
         if tests or scanner:
-            report_path, coverage_path, directory, expected_sources = prepare_reports(
-                group, report, kind, tests, scanner, command, groups
+            report_path, coverage_path, directory, expected_sources, command = (
+                prepare_reports(group, report, kind, tests, scanner, command, groups)
             )
         command = leave_out_copies(
             ROOT,

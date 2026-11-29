@@ -148,3 +148,15 @@ def deno_audit_findings(path: Path) -> list[str]:
     if any("no known vulnerabilities found" in line.lower() for line in lines):
         return []
     return lines[:20]
+
+
+def performance_budget_findings(path: Path) -> list[str]:
+    from performance_reports import performance_budget_findings as read
+
+    return read(path)
+
+
+def performance_xcode_findings(path: Path) -> list[str]:
+    from performance_reports import performance_xcode_findings as read
+
+    return read(path)

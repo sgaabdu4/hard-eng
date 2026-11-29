@@ -33,6 +33,15 @@ NEVER_FINDINGS = re.compile(
     r"next-frame-call-(?:javascript|dart)(?![\w-])|(?<![\w-])avoid_frame_deferral(?![\w-])"
 )
 MISSING_SUITE = "HE-PERFORMANCE-SUITE"
+SKIPPED_PERFORMANCE = "Performance tests must not be skipped"
+PERFORMANCE_REPORTS = frozenset(
+    {
+        "performance-junit",
+        "performance-dart",
+        "performance-xcode",
+        "performance-budget",
+    }
+)
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 RUNNER_LINES = re.compile(
     r"^(warning: (The `UV_|`VIRTUAL_ENV=)|mise |(Downloading|Downloaded|Installed|Uninstalled"
@@ -96,8 +105,18 @@ def remember(group: Group, gate: Gate, text: str) -> str:
     return text
 
 
-def lacks_suite(gate: Gate, output: str) -> bool:
-    return gate.get("role") == "performance" and MISSING_SUITE in output
+def unrecordable_performance(root: Path, group: Group, gate: Gate, output: str) -> bool:
+    report = gate.get("report", {})
+    report_type = report.get("type")
+    if gate.get("role") != "performance" and report_type not in PERFORMANCE_REPORTS:
+        return False
+    if MISSING_SUITE in output or SKIPPED_PERFORMANCE in output:
+        return True
+    if not isinstance(report_type, str) or not (relative := report.get("path", "")):
+        return False
+    from performance_reports import has_skipped_performance_tests
+
+    return has_skipped_performance_tests(root / group["path"] / relative, report_type)
 
 
 def never_recorded(found: Counter[str]) -> int:
@@ -259,7 +278,11 @@ def print_new(
 def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bool:
     """A gate with debt fails only on findings beyond it, or when listed ones are fixed."""
     debt = load(root).get(f"{group['path']}/{gate['name']}")
-    if debt is None or gate.get("role") in NEVER or lacks_suite(gate, output):
+    if (
+        debt is None
+        or gate.get("role") in NEVER
+        or unrecordable_performance(root, group, gate, output)
+    ):
         return failed
     current = fingerprints(root, group, gate, output) if failed else Counter()
     if timers := never_recorded(current):
@@ -328,7 +351,7 @@ def record(
                 not recordable(gate)
                 or not current
                 or UNREADABLE in current
-                or lacks_suite(gate, outputs.get(key, ""))
+                or unrecordable_performance(root, group, gate, outputs.get(key, ""))
             ):
                 refused.append(key)
                 continue
