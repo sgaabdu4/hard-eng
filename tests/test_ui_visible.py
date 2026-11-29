@@ -1,5 +1,7 @@
 """Which changes count as visible, with the whole file (ship) and with a patch only (CI)."""
 
+from pathlib import Path
+
 import pytest
 from ui_proof import Change, is_visible
 
@@ -232,3 +234,261 @@ def test_multiline_block_comment_interior_edit_in_appkit_view_is_not_visible() -
         " }\n"
     )
     assert is_visible(Change("Sources/App/ToolbarView.swift", code_patch, source))
+
+
+def test_removing_last_swift_ui_symbol_remains_visible_in_ui_proof_and_pr_text() -> (
+    None
+):
+    import pr_text
+    from test_ui_quality import NO_UX
+
+    new_source = (
+        "import Foundation\n"
+        "\n"
+        "final class ConfirmHelper: NSObject {\n"
+        "  func ask() {}\n"
+        "}\n"
+    )
+    remove_alert_patch = (
+        "@@ -1,5 +1,5 @@\n"
+        "-import AppKit\n"
+        "+import Foundation\n"
+        " \n"
+        " final class ConfirmHelper: NSObject {\n"
+        "-  func ask() { let alert = NSAlert(); alert.runModal() }\n"
+        "+  func ask() {}\n"
+        " }\n"
+    )
+    assert is_visible(
+        Change("Sources/App/ConfirmHelper.swift", remove_alert_patch, new_source)
+    )
+    assert is_visible(
+        Change(
+            "Sources/App/ConfirmHelper.swift",
+            "-  let alert = NSAlert()",
+            new_source,
+        )
+    )
+
+    plan_text = f"## ux_reference\n{NO_UX}\n"
+    contents = {
+        "Sources/App/ConfirmHelper.swift": new_source,
+        "features/x/PLAN.md": plan_text,
+    }
+    problems = pr_text._ui_form_problems(
+        [
+            {
+                "filename": "Sources/App/ConfirmHelper.swift",
+                "status": "modified",
+                "patch": remove_alert_patch,
+            },
+            {"filename": "features/x/PLAN.md", "status": "modified"},
+        ],
+        "UI appearance: unchanged — removed unused helper.",
+        ["Sources/**"],
+        contents.__getitem__,
+    )
+    assert any("ux_reference says N/A" in item for item in problems)
+
+    log_removed = "import Foundation\nfunc reconnect() {}\n"
+    log_patch = (
+        "@@ -1,2 +1,2 @@\n"
+        " import Foundation\n"
+        '-func reconnect() { logger.info("NSMenu reconnected") }\n'
+        "+func reconnect() {}\n"
+    )
+    assert not is_visible(Change("Sources/App/LogHelper.swift", log_patch, log_removed))
+
+
+def test_multiline_string_indentation_edit_in_swiftui_view_remains_visible() -> None:
+    source = (
+        "import SwiftUI\n"
+        "struct HelpView: View {\n"
+        "  var body: some View {\n"
+        '    Text(verbatim: """\n'
+        "      Line one\n"
+        "      Indented line\n"
+        '      """)\n'
+        "  }\n"
+        "}\n"
+    )
+    indent_patch = (
+        "@@ -5,3 +5,3 @@\n"
+        "       Line one\n"
+        "-        Indented line\n"
+        "+      Indented line\n"
+        '       """)\n'
+    )
+    assert is_visible(Change("Sources/App/HelpView.swift", indent_patch, source))
+
+
+def test_xcode_asset_catalog_and_apple_resources_stay_native_while_web_files_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import local_ui_proof
+    import ui_proof
+    from conftest import commit, git, init
+    from test_local_ui_proof import clear_ci
+    from test_ui_native_set import APPKIT_TOOLBAR
+    from test_ui_quality import (
+        REAL_UX,
+        file_change,
+        native_ready,
+        ready,
+        ship_setup,
+        write_look,
+    )
+
+    ship_dir = tmp_path / "ship"
+    ship_dir.mkdir()
+    fixture, fake = ship_setup(
+        ship_dir,
+        monkeypatch,
+        files=[
+            file_change("Sources/App/ToolbarView.swift", "+  let updated = true"),
+            file_change(
+                "Sources/App/Assets.xcassets/Accent.colorset/Contents.json",
+                '-"alpha": "1.0"\n+"alpha": "0.9"',
+            ),
+            file_change(
+                "Sources/App/Info.plist",
+                "-<string>1</string>\n+<string>2</string>",
+            ),
+            file_change(
+                "Sources/App/Localizable.xcstrings",
+                '-"Old"\n+"New"',
+            ),
+            file_change(
+                "Sources/App/en.lproj/Localizable.strings",
+                '-"a" = "Old";\n+"a" = "New";',
+            ),
+            {"filename": "Sources/App/logo.pdf"},
+        ],
+        committed={
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Sources/App/Assets.xcassets/Accent.colorset/Contents.json": '{"info":{}}\n',
+            "Sources/App/Info.plist": "<plist></plist>\n",
+            "Sources/App/Localizable.xcstrings": "{}\n",
+            "Sources/App/en.lproj/Localizable.strings": '"a" = "New";\n',
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(fixture, fake, monkeypatch)
+    ready(fixture.root, fixture)
+
+    for web_path in (
+        "Sources/App/Assets.xcassets/page.html",
+        "Sources/App/en.lproj/help.css",
+        "src/locales/en.json",
+        "src/heading.ts",
+        "src/app.mjs",
+        "src/style.sass",
+    ):
+        assert not ui_proof.is_native(
+            ["Sources/App/ToolbarView.swift", web_path], fixture.root
+        ), web_path
+
+    clear_ci(monkeypatch)
+    local_root = tmp_path / "local-xcassets"
+    init(local_root)
+    (local_root / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "packages": [{"path": ".", "language": "swift", "checks": []}],
+                "shared": [],
+                "shipping": {
+                    "base": "main",
+                    "checks": ["hard-eng"],
+                    "ui_paths": ["Sources/**"],
+                    "ci_seconds": 180,
+                    "pre_push_seconds": 180,
+                    "delivery": [],
+                },
+            }
+        )
+    )
+    (local_root / "Sources/App/Assets.xcassets/Accent.colorset").mkdir(parents=True)
+    (local_root / "Sources/App/ToolbarView.swift").write_text(APPKIT_TOOLBAR)
+    (
+        local_root / "Sources/App/Assets.xcassets/Accent.colorset/Contents.json"
+    ).write_text('{"alpha": "1.0"}\n')
+    (local_root / "PLAN.md").write_text(
+        f"# App\n\nStatus: Complete\n\n## ux_reference\n{REAL_UX}\n"
+    )
+    commit(local_root, "base")
+    git(local_root, "branch", "-f", "main", "HEAD")
+    git(
+        local_root,
+        "update-ref",
+        "refs/remotes/origin/main",
+        git(local_root, "rev-parse", "main"),
+    )
+    (local_root / "Sources/App/ToolbarView.swift").write_text(
+        APPKIT_TOOLBAR + "// touch\nfinal class Extra: NSBox {}\n"
+    )
+    (
+        local_root / "Sources/App/Assets.xcassets/Accent.colorset/Contents.json"
+    ).write_text('{"alpha": "0.9"}\n')
+    commit(local_root, "edit appkit view and xcassets")
+    write_look(local_root, git(local_root, "rev-parse", "HEAD").strip(), b"appkit-shot")
+    assert local_ui_proof.local_ui_proof_problem(local_root, "origin/main") is None
+
+
+def test_root_swift_package_allows_untouched_offline_help_css_but_blocks_edited_css_or_vapor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shipping
+    from test_ui_native_set import APPKIT_TOOLBAR
+    from test_ui_quality import NO_UX, file_change, native_ready, ready, ship_setup
+
+    for name in ("untouched-help-css", "edited-help-css", "vapor-package"):
+        (tmp_path / name).mkdir()
+
+    ok_fixture, ok_fake = ship_setup(
+        tmp_path / "untouched-help-css",
+        monkeypatch,
+        files=[file_change("Sources/App/ToolbarView.swift", "+  let updated = true")],
+        committed={
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Resources/Help/help.css": "body { font-family: -apple-system; }\n",
+            "Resources/Help/index.html": "<html><body>Help</body></html>\n",
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(ok_fixture, ok_fake, monkeypatch)
+    ready(ok_fixture.root, ok_fixture)
+
+    css_fixture, css_fake = ship_setup(
+        tmp_path / "edited-help-css",
+        monkeypatch,
+        files=[
+            file_change("Sources/App/ToolbarView.swift", "+  let updated = true"),
+            file_change("Sources/Help/help.css", "-body{}\n+body{color:#111}"),
+        ],
+        committed={
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Sources/Help/help.css": "body{color:#111}\n",
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(css_fixture, css_fake, monkeypatch)
+    with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
+        ready(css_fixture.root, css_fixture)
+
+    vapor_fixture, vapor_fake = ship_setup(
+        tmp_path / "vapor-package",
+        monkeypatch,
+        ux=NO_UX,
+        files=[file_change("Sources/App/routes.swift", "+func routes() {}")],
+        committed={
+            "Package.swift": '.package(url: "https://github.com/vapor/vapor.git", from: "4.0.0")\n',
+            "Sources/App/routes.swift": "func routes() {}\n",
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(vapor_fixture, vapor_fake, monkeypatch)
+    with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
+        ready(vapor_fixture.root, vapor_fixture)
