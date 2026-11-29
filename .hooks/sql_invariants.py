@@ -150,21 +150,65 @@ DRIZZLE_CONFIG_NAMES = (
     "drizzle.config.mts",
     "drizzle.config.cts",
 )
-DRIZZLE_OUT_RE = re.compile(r"""out\s*:\s*["']([^"']+)["']""")
+DRIZZLE_OUT_KEY_RE = re.compile(r"\bout\s*:\s*")
+QUOTED_SEG_RE = re.compile(r"""["']([^"']+)["']""")
+
+
+def _skip_js_quote(text: str, pos: int, quote: str) -> int:
+    pos += 1
+    while pos < len(text):
+        if text[pos] == "\\" and pos + 1 < len(text):
+            pos += 2
+            continue
+        if text[pos] == quote:
+            return pos + 1
+        pos += 1
+    return pos
+
+
+def _drizzle_out_expr(content: str) -> str | None:
+    match = DRIZZLE_OUT_KEY_RE.search(content)
+    if match is None:
+        return None
+    depth = 0
+    pos = match.end()
+    while pos < len(content):
+        ch = content[pos]
+        if ch in ("'", '"', "`"):
+            pos = _skip_js_quote(content, pos, ch)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch in ",;\n" and depth == 0:
+            break
+        pos += 1
+    return content[match.end() : pos].strip()
+
+
+def _scope_matches_dir(scope: str, out_dir: str) -> bool:
+    return (
+        scope == out_dir
+        or scope.startswith(f"{out_dir}/")
+        or out_dir.startswith(f"{scope}/")
+    )
 
 
 def _drizzle_matches_scope(
     anc: PurePosixPath, content: str, scope: str, total_scopes: int
 ) -> bool:
     is_root = anc == PurePosixPath(".")
-    if match := DRIZZLE_OUT_RE.search(content):
-        joined = match[1] if is_root else f"{anc.as_posix()}/{match[1]}"
-        out_dir = posixpath.normpath(joined)
-        return (
-            scope == out_dir
-            or scope.startswith(f"{out_dir}/")
-            or out_dir.startswith(f"{scope}/")
-        )
+    expr = _drizzle_out_expr(content)
+    if expr is not None:
+        segs = QUOTED_SEG_RE.findall(expr)
+        if segs:
+            rel_out = "/".join(segs)
+            joined = rel_out if is_root else f"{anc.as_posix()}/{rel_out}"
+            return _scope_matches_dir(scope, posixpath.normpath(joined))
+        return not is_root or total_scopes == 1
     default_dir = "drizzle" if is_root else f"{anc.as_posix()}/drizzle"
     return (
         scope == default_dir or scope.startswith(f"{default_dir}/") or total_scopes == 1

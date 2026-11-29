@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from command_words import assigns_variables
 from generated_marks import GENERATED_KEYS, generated_sources, hidden_by_exact_marks
+from project_files import GIT_LISTING
 from source_scan import (
     JAVASCRIPT,
     NOT_LINE_BREAK,
@@ -36,8 +37,7 @@ PBT_FAST_WORDS = (
     + ("max_shrink_iters", "max_shrink_time", "PROPTEST_CASES", "kani")
     + ("no-unwinding-assertions", "no-assertion-reach-checks", "ExploreConfig")
     + ("no-overflow-checks", "no-memory-safety-checks", "maxExamples")
-    + ("maxShrinks", "KiriCheck", "kiri_check", "Glados", "max-samples")
-    + ("max-steps",)
+    + ("maxShrinks", "KiriCheck", "kiri_check", "Glados", "max-samples", "max-steps")
 )
 
 HASH_COMMENT_LINE = re.compile(r"(?m)^[ \t]*#[^\n]*")
@@ -64,7 +64,7 @@ JS_FC_NS_IMPORT = re.compile(
     r"""\bimport\s+(?:\*\s+as\s+)?([A-Za-z_$]\w*)\s+from\s+['"]@?fast-check(?:/[^'"]*)?['"]"""
 )
 JS_FC_NAMED_IMPORT = re.compile(
-    r"""\bimport\s*\{([^}]+)\}\s+from\s+['"]@?fast-check(?:/[^'"]*)?['"]"""
+    r"""\bimport(?:\s+([A-Za-z_$]\w*)\s*,)?\s*\{([^}]+)\}\s+from\s+['"]@?fast-check(?:/[^'"]*)?['"]"""
 )
 JS_FC_REQ_IMPORT = re.compile(
     r"""\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$]\w*))\s*=\s*require\s*\(\s*['"]@?fast-check(?:/[^'"]*)?['"]\s*\)"""
@@ -288,12 +288,8 @@ def _py_phases_hits(
             )
         )
         if bad:
-            hits.append(
-                (
-                    _line_for(offsets, match.start()),
-                    _compact(code[match.start() : val_end]),
-                )
-            )
+            snip = _compact(code[match.start() : val_end])
+            hits.append((_line_for(offsets, match.start()), snip))
     return hits
 
 
@@ -308,8 +304,7 @@ def _python_pbt_hits(text: str, offsets: list[int]) -> list[tuple[int, str]]:
     for call in PY_SETTINGS_CALL.finditer(code):
         close = _balanced_end(code, call.end() - 1, "(", ")")
         _record(found, PY_MAX_EXAMPLES, code, offsets, call.end(), close)
-        for entry in _py_phases_hits(code, call.end(), close, offsets):
-            found[entry] = None
+        found.update(dict.fromkeys(_py_phases_hits(code, call.end(), close, offsets)))
     if "hypothesis" in text:
         _record(found, PY_MAX_EXAMPLES, code, offsets)
     return list(found)
@@ -317,8 +312,7 @@ def _python_pbt_hits(text: str, offsets: list[int]) -> list[tuple[int, str]]:
 
 def _js_top_arg_spans(code: str, start: int, end: int) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
-    cur = start
-    depth = 0
+    cur, depth = start, 0
     for idx in range(start, end):
         ch = code[idx]
         if ch in "([{":
@@ -328,20 +322,17 @@ def _js_top_arg_spans(code: str, start: int, end: int) -> list[tuple[int, int]]:
         elif ch == "," and depth == 0:
             spans.append((cur, idx))
             cur = idx + 1
-    spans.append((cur, end))
+    if code[cur:end].strip():
+        spans.append((cur, end))
     return spans
 
 
 def _js_options_span(kind: str, args: list[tuple[int, int]]) -> tuple[int, int] | None:
     if kind == "configureGlobal":
         return args[0] if args else None
-    if kind in {"assert", "commands"}:
+    if kind in {"assert", "commands"} or len(args) == 2:
         return args[1] if len(args) >= 2 else None
-    if len(args) == 2:
-        return args[1]
-    if len(args) >= 4:
-        return args[3]
-    return None
+    return args[3] if len(args) >= 4 else None
 
 
 def _js_opt_refs(arg: str) -> list[tuple[str, str | None]]:
@@ -362,7 +353,9 @@ def _js_fc_bindings(uncommented: str) -> tuple[set[str], dict[str, str]]:
     namespaces = {"fc", *(m[1] for m in JS_FC_NS_IMPORT.finditer(uncommented))}
     direct: dict[str, str] = {}
     for match in JS_FC_NAMED_IMPORT.finditer(uncommented):
-        _add_fc_direct(direct, match[1])
+        if match[1]:
+            namespaces.add(match[1])
+        _add_fc_direct(direct, match[2])
     for match in JS_FC_REQ_IMPORT.finditer(uncommented):
         if match[1]:
             _add_fc_direct(direct, match[1])
@@ -445,9 +438,7 @@ def _load_js_candidate(
     if base is not None:
         return _git_base_text(root, base, cand)
     disk = root / cand
-    if disk.is_file() and not disk.is_symlink():
-        return disk.read_text(errors="replace")
-    return None
+    return _read_norm(disk) if disk.is_file() and not disk.is_symlink() else None
 
 
 def _resolve_js_helper(
@@ -607,9 +598,7 @@ def _rust_qc_hits(
         return
     for hit in RS_QC_TESTS.finditer(code):
         line = _line_for(offsets, hit.start())
-        if not any(
-            prev_line == line and "tests(" in text_hit for prev_line, text_hit in found
-        ):
+        if not any(ln == line and "tests(" in txt for ln, txt in found):
             found[(line, _compact(hit[0]))] = None
 
 
@@ -647,8 +636,7 @@ def _rust_pbt_hits(name: str, text: str, offsets: list[int]) -> list[tuple[int, 
     ):
         _record(found, pattern, code, offsets)
     _rust_proptest_and_qc_hits(code, offsets, found)
-    for entry in _rust_cfg_not_kani_hits(code, offsets):
-        found[entry] = None
+    found.update(dict.fromkeys(_rust_cfg_not_kani_hits(code, offsets)))
     return list(found)
 
 
@@ -696,22 +684,18 @@ def _crosshair_toml_hits(text: str, offsets: list[int]) -> list[tuple[int, str]]
 
 
 def _json_quint_commands(value: object) -> list[str]:
-    commands: list[str] = []
     if isinstance(value, str):
-        if QUINT_CMD_WORD.search(value):
-            commands.append(value)
-    elif isinstance(value, list):
+        return [value] if QUINT_CMD_WORD.search(value) else []
+    if isinstance(value, list):
         if all(isinstance(item, str) for item in value):
             joined = " ".join(value)
-            if QUINT_CMD_WORD.search(joined):
-                commands.append(joined)
-        else:
-            for item in value:
-                commands.extend(_json_quint_commands(item))
-    elif isinstance(value, dict):
-        for nested in value.values():
-            commands.extend(_json_quint_commands(nested))
-    return commands
+            return [joined] if QUINT_CMD_WORD.search(joined) else []
+        return [cmd for item in value for cmd in _json_quint_commands(item)]
+    if isinstance(value, dict):
+        return [
+            cmd for nested in value.values() for cmd in _json_quint_commands(nested)
+        ]
+    return []
 
 
 def _quint_segment_hits(command: str) -> list[str]:
@@ -768,11 +752,9 @@ def _config_pbt_hits(name: str, text: str, offsets: list[int]) -> list[tuple[int
     uncommented = HASH_COMMENT_LINE.sub(lambda m: " " * len(m[0]), text)
     found: dict[tuple[int, str], None] = {}
     _record(found, CONFIG_WEAK, uncommented, offsets)
-    for entry in _quint_cli_hits(name, uncommented, offsets):
-        found[entry] = None
+    found.update(dict.fromkeys(_quint_cli_hits(name, uncommented, offsets)))
     if PurePosixPath(name).name == "pyproject.toml" and "crosshair" in text:
-        for entry in _crosshair_toml_hits(text, offsets):
-            found[entry] = None
+        found.update(dict.fromkeys(_crosshair_toml_hits(text, offsets)))
     return list(found)
 
 
@@ -872,50 +854,66 @@ def _is_weak_exported_js_helper(name: str, text: str) -> bool:
     return JS_FC_WEAK.search(code) is not None
 
 
-def _helper_import_token(name: str) -> str:
+def _helper_import_tokens(name: str) -> tuple[str, ...]:
     pure = PurePosixPath(name)
-    return pure.parent.name if pure.stem == "index" and pure.parent.name else pure.stem
+    if pure.stem == "index":
+        return (pure.parent.name, "index") if pure.parent.name else ("index",)
+    return (pure.stem,) if pure.stem else ()
+
+
+def _js_candidate_paths(root: Path) -> list[str]:
+    cmd = [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    listed = subprocess.run(
+        cmd, cwd=root, capture_output=True, text=True, errors="replace", check=False
+    )
+    if listed.returncode == 0:
+        return [
+            p for p in listed.stdout.split("\0") if p and Path(p).suffix in JAVASCRIPT
+        ]
+    paths: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in WALK_SKIP_DIRS)
+        paths.extend(
+            (Path(dirpath) / f).relative_to(root).as_posix()
+            for f in sorted(filenames)
+            if Path(f).suffix in JAVASCRIPT
+        )
+    return paths
+
+
+def _read_norm(path: Path) -> str:
+    return path.read_text(errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _walk_js_consumers(
     root: Path, tokens: tuple[str, ...], seen: set[str]
 ) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in WALK_SKIP_DIRS)
-        for fname in sorted(filenames):
-            if Path(fname).suffix not in JAVASCRIPT:
-                continue
-            full = Path(dirpath) / fname
-            if full.is_symlink():
-                continue
-            rel = full.relative_to(root).as_posix()
-            if rel in seen or rel.startswith(UNOWNED):
-                continue
-            ctext = (
-                full.read_text(errors="replace")
-                .replace("\r\n", "\n")
-                .replace("\r", "\n")
-            )
-            if any(tok in ctext for tok in tokens) and (
-                "fast-check" in ctext or "fc." in ctext or ".prop" in ctext
-            ):
-                found.append((rel, ctext))
+    for rel in _js_candidate_paths(root):
+        full = root / rel
+        if (
+            rel in seen
+            or rel.startswith(UNOWNED)
+            or not full.is_file()
+            or full.is_symlink()
+        ):
+            continue
+        ctext = _read_norm(full)
+        if any(tok in ctext for tok in tokens) and (
+            "fast-check" in ctext or "fc." in ctext or ".prop" in ctext
+        ):
+            found.append((rel, ctext))
     return found
 
 
 def _helper_consumer_hits(
-    root: Path,
-    helpers: list[str],
-    already_seen: set[str],
-    base: str | None,
+    root: Path, helpers: list[str], already_seen: set[str], base: str | None
 ) -> list[str]:
     marked_h = [h for h in helpers if hidden_by_exact_marks(root, h, GENERATED_KEYS)]
     skip_h = generated_sources(root, marked_h) if marked_h else set()
-    active = [h for h in helpers if h not in skip_h]
-    if not active:
-        return []
-    tokens = tuple({_helper_import_token(h) for h in active if _helper_import_token(h)})
+    tokens = tuple(
+        {tok for h in helpers if h not in skip_h for tok in _helper_import_tokens(h)}
+    )
     if not tokens:
         return []
     found: list[str] = []
@@ -959,9 +957,7 @@ def pbt_added_hits(
         path = root / name
         if not path.is_file() or path.is_symlink():
             continue
-        text = (
-            path.read_text(errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-        )
+        text = _read_norm(path)
         if not _has_fast_keyword(text):
             continue
         if current := _pbt_raw_hits(name, text, root):
@@ -971,19 +967,14 @@ def pbt_added_hits(
     found: list[str] = []
     if with_hits:
         marked = [
-            name
-            for name, _ in with_hits
-            if hidden_by_exact_marks(root, name, GENERATED_KEYS)
+            n for n, _ in with_hits if hidden_by_exact_marks(root, n, GENERATED_KEYS)
         ]
-        extra_skipped = generated_sources(root, marked) if marked else set()
+        extra = generated_sources(root, marked) if marked else set()
         for name, current in with_hits:
-            if name in extra_skipped:
-                continue
-            added_lines = {line for line, _ in added.get(name, [])}
-            removed_lines = {line for line, _ in removed_map.get(name, [])}
-            found.extend(
-                _new_file_hits(root, name, current, added_lines, removed_lines, base)
-            )
+            if name not in extra:
+                add_l = {line for line, _ in added.get(name, [])}
+                rem_l = {line for line, _ in removed_map.get(name, [])}
+                found.extend(_new_file_hits(root, name, current, add_l, rem_l, base))
     if weak_helpers:
         seen = {name for name, _ in with_hits} | set(weak_helpers)
         found.extend(_helper_consumer_hits(root, weak_helpers, seen, base))

@@ -9,12 +9,12 @@ from supabase_sql_ddl import (
     SchemaState,
     TableKey,
     apply_ddl_statement,
-    executed_sql_bodies,
     paren_pairs,
     record_active_policy,
     rename_active_policy,
     resolve_table_key,
 )
+from supabase_sql_exec import executed_sql_bodies
 
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

@@ -42,7 +42,9 @@ REL_IMPORT_RE = re.compile(
 PKG_STRING_IMPORT_RE = re.compile(
     r"""(?:from\s+|require\s*\(\s*|import\s+)['"]([^.'" ][^'"]*)['"]"""
 )
+PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+(.+)")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
+RS_USE_GROUP_RE = re.compile(r"^\s*use\s+([A-Za-z_][\w:]*)::\s*\{([^}]+)\}")
 RS_MOD_IMPORT_RE = re.compile(r"^\s*use\s+([A-Za-z_][\w:]*)")
 MONOREPO_ROOT_DIRS = frozenset(
     {
@@ -384,10 +386,20 @@ def _has_pbt_construct(name: str, text: str) -> bool:
 @dataclass
 class PbtTestMeta:
     stem: str
+    lang: str
     pkg_root: str | None
     imported_words: set[str]
     pkg_mod_paths: list[tuple[str, ...]]
     resolved_rel_paths: set[str]
+
+
+def _lang_family(path: str) -> str:
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix in JAVASCRIPT:
+        return "js"
+    if suffix in {".py", ".pyi"}:
+        return "py"
+    return suffix
 
 
 def _package_root(path: str) -> str | None:
@@ -409,6 +421,28 @@ def _resolve_rel_import(test_path: str, spec: str) -> str | None:
     return norm.lower()
 
 
+def _py_rust_module_segments(line: str) -> list[tuple[str, ...]]:
+    if match := PY_FROM_IMPORT_RE.match(line):
+        base = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
+        out = [base] if base else []
+        for item in match[2].split(","):
+            if words := IDENT_RE.findall(item.split(" as ", 1)[0]):
+                out.append((*base, words[0].lower()))
+        return out
+    if match := RS_USE_GROUP_RE.match(line):
+        base = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
+        return [
+            (*base, *(s.lower() for s in IDENT_RE.findall(item.split(" as ", 1)[0])))
+            for item in match[2].split(",")
+            if IDENT_RE.findall(item.split(" as ", 1)[0])
+        ]
+    for pat in (PY_MOD_IMPORT_RE, RS_MOD_IMPORT_RE):
+        if match := pat.match(line):
+            segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
+            return [segs] if segs else []
+    return []
+
+
 def _non_rel_module_segments(line: str) -> list[tuple[str, ...]]:
     if REL_IMPORT_RE.search(line):
         return []
@@ -417,13 +451,7 @@ def _non_rel_module_segments(line: str) -> list[tuple[str, ...]]:
         segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
         if segs:
             out.append(segs)
-    if not out:
-        for pat in (PY_MOD_IMPORT_RE, RS_MOD_IMPORT_RE):
-            if match := pat.match(line):
-                segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
-                if segs:
-                    out.append(segs)
-    return out
+    return out or _py_rust_module_segments(line)
 
 
 def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
@@ -444,6 +472,7 @@ def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
         pkg_mod_paths.extend(_non_rel_module_segments(line))
     return PbtTestMeta(
         stem=_normalized_test_stem(name),
+        lang=_lang_family(name),
         pkg_root=_package_root(name),
         imported_words=imported_words,
         pkg_mod_paths=pkg_mod_paths,
@@ -490,11 +519,14 @@ def _module_path_matches(segs: tuple[str, ...], pkg_name: str, stem: str) -> boo
 
 def _test_links_target(
     meta: PbtTestMeta,
+    prod_lang: str,
     prod_pkg: str | None,
     exact_stem: str,
     import_keys: set[str],
     target_paths: set[str],
 ) -> bool:
+    if meta.lang != prod_lang:
+        return False
     if meta.resolved_rel_paths & target_paths:
         return True
     if prod_pkg == meta.pkg_root:
@@ -515,11 +547,14 @@ def _file_pbt_coverage(
     pbt_links: dict[str, PbtTestMeta],
 ) -> tuple[bool, list[str]]:
     exact_stem, import_keys, target_paths = _target_keys(path)
+    prod_lang = _lang_family(path)
     prod_pkg = _package_root(path)
     linked = {
         name
         for name, meta in pbt_links.items()
-        if _test_links_target(meta, prod_pkg, exact_stem, import_keys, target_paths)
+        if _test_links_target(
+            meta, prod_lang, prod_pkg, exact_stem, import_keys, target_paths
+        )
     }
     has_pbt = bool(linked)
     if not has_pbt and path.endswith(".rs"):

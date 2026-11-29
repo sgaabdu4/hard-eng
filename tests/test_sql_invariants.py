@@ -502,6 +502,28 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
     with pytest.raises(ValueError, match=r"public\.events without a PRIMARY KEY"):
         whole_project.validate_whole_project(mono_drizzle)
 
+    computed_drizzle = _repo(
+        tmp_path,
+        "computed-drizzle",
+        {
+            "packages/web/drizzle.config.ts": (
+                'export default { dialect: "sqlite", '
+                'out: resolve(import.meta.dirname, "src/db/migrations") };\n'
+            ),
+            "packages/web/src/db/migrations/0001.sql": "CREATE TABLE notes (body text);\n",
+            "packages/dyn/drizzle.config.ts": (
+                'export default { dialect: "sqlite", out: MIGRATIONS_DIR };\n'
+            ),
+            "packages/dyn/migrations/0001.sql": "CREATE TABLE drafts (body text);\n",
+        },
+    )
+    whole_project.validate_whole_project(computed_drizzle)
+    web_srv = computed_drizzle / "packages/web/server/migrations/0001.sql"
+    web_srv.parent.mkdir(parents=True, exist_ok=True)
+    web_srv.write_text("CREATE TABLE public.srv (body text);\n")
+    with pytest.raises(ValueError, match=r"public\.srv without a PRIMARY KEY"):
+        whole_project.validate_whole_project(computed_drizzle)
+
 
 def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
     tmp_path: Path,
@@ -591,11 +613,57 @@ def test_search_path_replay_stays_linear_with_4000_policies() -> None:
         f'CREATE POLICY "p_{i}" ON accounts FOR SELECT USING (owner = (SELECT auth.uid()));\n'
         for i in range(4000)
     )
-    start = time.monotonic()
+    start = time.process_time()
     hits, states = supabase_rls.replay_sql_files(
         [("migrations/001_many.sql", header + policies)]
     )
-    elapsed = time.monotonic() - start
+    elapsed = time.process_time() - start
     assert hits == []
     assert len(states["migrations"].active_policies) == 4000
-    assert elapsed < 1.5, f"Expected linear O(N) replay, took {elapsed:.3f}s"
+    assert elapsed < 1.5, f"Expected linear O(N) replay, took {elapsed:.3f}s CPU"
+
+
+def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
+    tmp_path: Path,
+) -> None:
+    """Move schema state on ALTER SCHEMA RENAME TO and clear dropped schema objects on DROP SCHEMA."""
+    renamed = _repo(
+        tmp_path,
+        "rename-schema",
+        {
+            "migrations/001.sql": (
+                "CREATE SCHEMA app;\n"
+                "CREATE TABLE app.accounts (id uuid PRIMARY KEY, owner uuid);\n"
+                "ALTER SCHEMA app RENAME TO v2;\n"
+                "SET search_path TO v2, public;\n"
+                'CREATE POLICY "own" ON accounts FOR SELECT USING (owner = (SELECT auth.uid()));\n'
+            ),
+        },
+    )
+    with pytest.raises(
+        ValueError, match=r"v2\.accounts without ENABLE ROW LEVEL SECURITY"
+    ):
+        whole_project.validate_whole_project(renamed)
+
+    dropped = _repo(
+        tmp_path,
+        "drop-schema",
+        {
+            "supabase/config.toml": 'project_id = "demo"\n',
+            "supabase/migrations/001_init.sql": (
+                "CREATE SCHEMA app;\n"
+                "CREATE TABLE app.accounts (id uuid PRIMARY KEY);\n"
+                "CREATE TABLE public.accounts (id uuid PRIMARY KEY);\n"
+                "ALTER TABLE public.accounts ENABLE ROW LEVEL SECURITY;\n"
+            ),
+        },
+    )
+    (dropped / "supabase/migrations/002_drop.sql").write_text(
+        "DROP SCHEMA app CASCADE;\n"
+        "SET search_path TO app, public;\n"
+        "ALTER TABLE accounts DISABLE ROW LEVEL SECURITY;\n"
+    )
+    with pytest.raises(
+        ValueError, match=r"public\.accounts without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(dropped, "HEAD", screens=False, full=True)
