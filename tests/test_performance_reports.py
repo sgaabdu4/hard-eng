@@ -3,8 +3,10 @@
 import json
 import subprocess
 import sys
+import threading
 from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 import debt
 import gate_config
@@ -119,9 +121,26 @@ def test_performance_xcode_accepts_passing_reports(tmp_path: Path) -> None:
 
     minimal = write_json(
         tmp_path / "minimal.json",
-        {"result": "Passed", "passedTests": 1, "failedTests": 0},
+        {
+            "result": "Passed",
+            "passedTests": 1,
+            "failedTests": 0,
+            "skippedTests": 0,
+            "expectedFailures": 0,
+        },
     )
     reports.SCANNERS["performance-xcode"](minimal)
+
+
+@pytest.mark.parametrize("missing_field", ["skippedTests", "expectedFailures"])
+def test_performance_xcode_requires_skipped_and_expected_failure_fields(
+    tmp_path: Path, missing_field: str
+) -> None:
+    summary = xcode_summary()
+    del summary[missing_field]
+    path = write_json(tmp_path / "missing-field.json", summary)
+    with pytest.raises(ValueError, match=f"missing required {missing_field}"):
+        reports.SCANNERS["performance-xcode"](path)
 
 
 @pytest.mark.parametrize(
@@ -135,16 +154,18 @@ def test_performance_xcode_accepts_passing_reports(tmp_path: Path) -> None:
         ({"failedTests": False}, "successful completed run"),
         ({"skippedTests": 1}, "must not be skipped: 1 skipped"),
         ({"skippedTests": -1}, "invalid skippedTests"),
-        ({"skippedTests": True}, "invalid skippedTests"),
+        ({"skippedTests": True}, "skippedTests must be an integer"),
+        ({"skippedTests": "0"}, "skippedTests must be an integer"),
         ({"expectedFailures": 1}, "expected failures"),
-        ({"expectedFailures": True}, "expected failures"),
+        ({"expectedFailures": True}, "expectedFailures must be an integer"),
+        ({"expectedFailures": 0.0}, "expectedFailures must be an integer"),
     ],
 )
 def test_performance_xcode_rejects_failures_skips_and_invalid_counts(
     tmp_path: Path, overrides: dict[str, object], pattern: str
 ) -> None:
     path = write_json(tmp_path / "xcode.json", xcode_summary(**overrides))
-    with pytest.raises(ValueError, match=pattern):
+    with pytest.raises((ValueError, TypeError), match=pattern):
         reports.SCANNERS["performance-xcode"](path)
 
 
@@ -298,6 +319,94 @@ def test_performance_budget_scaling_passes_and_handles_zero_baselines(
         reports.SCANNERS["performance-budget"](too_tight)
 
 
+def test_performance_budget_scaling_uses_exact_decimal_comparison(
+    tmp_path: Path,
+) -> None:
+    exact = write_json(
+        tmp_path / "exact.json",
+        {
+            "version": 1,
+            "metrics": [
+                budget_metric(
+                    name="exact_ratio",
+                    unit="cpu_ms",
+                    actual=4.2,
+                    budget=5.0,
+                    scale_small={"n": 10, "actual": 3},
+                    scale_large={"n": 100, "actual": 4.2, "max_ratio": 1.4},
+                )
+            ],
+        },
+    )
+    reports.SCANNERS["performance-budget"](exact)
+
+    over = write_json(
+        tmp_path / "over.json",
+        {
+            "version": 1,
+            "metrics": [
+                budget_metric(
+                    name="barely_over",
+                    unit="cpu_ms",
+                    actual=4.2001,
+                    budget=5.0,
+                    scale_small={"n": 10, "actual": 3},
+                    scale_large={"n": 100, "actual": 4.2001, "max_ratio": 1.4},
+                )
+            ],
+        },
+    )
+    with pytest.raises(ValueError, match="ratio 1.40003x exceeds max_ratio 1.4x"):
+        reports.SCANNERS["performance-budget"](over)
+
+
+def test_performance_budget_reports_schema_errors_and_budget_failures_in_one_pass(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mixed = write_json(
+        tmp_path / "mixed.json",
+        {
+            "version": 1,
+            "metrics": [
+                budget_metric(
+                    name="malformed_metric",
+                    actual="5",
+                    budget=10,
+                    scale_small={"n": 10, "actual": 2},
+                    scale_large={"n": 100, "actual": 10, "max_ratio": 2.0},
+                ),
+                budget_metric(name="over_budget", actual=12, budget=5),
+                budget_metric(
+                    name="bad_scaling",
+                    actual=3,
+                    budget=50,
+                    scale_small={"n": 10, "actual": 2},
+                    scale_large={"n": 100, "actual": 20, "max_ratio": 1.5},
+                ),
+            ],
+        },
+    )
+    gate: Gate = {"name": "perf", "command": ["pytest"]}
+    expected_lines = [
+        "perf: malformed_metric.actual must be a finite number",
+        "perf: malformed_metric: scaling N=10->100 ratio 5.00x exceeds max_ratio 2.0x (2 -> 10 queries)",
+        "perf: over_budget: 12 queries exceeds budget 5 queries",
+        "perf: bad_scaling: scaling N=10->100 ratio 10.00x exceeds max_ratio 1.5x (2 -> 20 queries)",
+    ]
+    with pytest.raises(
+        ValueError, match="malformed_metric.actual.*over_budget.*bad_scaling"
+    ):
+        reports.scanner_result(
+            0, "performance-budget", gate, mixed, ["pytest"], tmp_path, 5
+        )
+    assert capsys.readouterr().out.splitlines() == expected_lines
+
+    reports.scanner_result(
+        1, "performance-budget", gate, mixed, ["pytest"], tmp_path, 5
+    )
+    assert capsys.readouterr().out.splitlines() == expected_lines
+
+
 @pytest.mark.parametrize(
     ("payload", "pattern"),
     [
@@ -426,3 +535,121 @@ def test_importing_reports_and_gate_config_loads_no_performance_reports_module()
         check=True,
     )
     assert run.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["xcodebuild", "test", "-skip-testing", "RunnerTests/testSlow"],
+        ["xcodebuild", "test", "-only-testing", "RunnerTests/testFast"],
+        ["xcodebuild", "test", "-skip-testing:RunnerTests/testSlow"],
+        ["xcodebuild", "test", "-only-testing:RunnerTests/testFast"],
+        ["sh", "-c", "xcodebuild test -skip-testing:RunnerTests/testSlow"],
+    ],
+)
+@pytest.mark.parametrize("language", ["swift", None])
+def test_performance_xcode_rejects_focused_test_filters(
+    runner: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+    language: str | None,
+) -> None:
+    gate: Gate = {
+        "name": "performance",
+        "role": "performance",
+        "command": command,
+        "report": {"type": "performance-xcode", "path": "coverage/perf.json"},
+    }
+    group: Group = {"path": ".", "checks": [gate]}
+    if language is not None:
+        group["language"] = language
+    assert runner.run_gate(group, gate, 5, threading.Lock()) is True
+    assert "Focused test selection is not allowed" in capsys.readouterr().out
+    assert not (tmp_path / "coverage/perf.json").exists()
+
+
+def test_skipped_performance_tests_are_never_recorded_or_forgiven_as_debt(
+    tmp_path: Path,
+) -> None:
+    junit_gate: Gate = {
+        "name": "performance",
+        "role": "performance",
+        "command": ["pytest", "tests/performance"],
+        "report": {"type": "performance-junit", "path": "perf.xml"},
+    }
+    group: Group = {"path": ".", "checks": [junit_gate]}
+    skip_error = (
+        "HE-PERFORMANCE-SUITE: Performance tests must not be skipped: test_slow\n"
+    )
+    assert (
+        debt.record(tmp_path, [group], {"./performance"}, {"./performance": skip_error})
+        == 1
+    )
+    assert not (tmp_path / debt.DEBT_FILE).exists()
+
+    (tmp_path / debt.DEBT_FILE).write_text(
+        json.dumps({"version": 1, "gates": {"./performance": {skip_error.strip(): 1}}})
+    )
+    assert debt.judge(tmp_path, group, junit_gate, True, skip_error) is True
+    (tmp_path / debt.DEBT_FILE).unlink()
+
+    (tmp_path / "perf.xml").write_text(
+        '<testsuite><testcase name="test_budget"><failure/></testcase>'
+        '<testcase name="test_slow"><skipped/></testcase></testsuite>'
+    )
+    budget_fail = "FAILED tests/performance/test_budget.py - over budget\n"
+    assert (
+        debt.record(
+            tmp_path, [group], {"./performance"}, {"./performance": budget_fail}
+        )
+        == 1
+    )
+    assert not (tmp_path / debt.DEBT_FILE).exists()
+
+    (tmp_path / debt.DEBT_FILE).write_text(
+        json.dumps({"version": 1, "gates": {"./performance": {budget_fail.strip(): 1}}})
+    )
+    assert debt.judge(tmp_path, group, junit_gate, True, budget_fail) is True
+
+    xcode_path = write_json(tmp_path / "xcode.json", xcode_summary(skippedTests=1))
+    xcode_gate: Gate = {
+        "name": "performance",
+        "role": "performance",
+        "command": ["xcodebuild", "test"],
+        "report": {"type": "performance-xcode", "path": xcode_path.name},
+    }
+    assert (
+        debt.judge(
+            tmp_path,
+            {"path": ".", "checks": [xcode_gate]},
+            xcode_gate,
+            True,
+            budget_fail,
+        )
+        is True
+    )
+    dart_path = dart_report(
+        tmp_path / "dart.jsonl",
+        [
+            {"type": "testStart", "test": {"id": 1, "name": "skipped bench"}},
+            {"type": "testDone", "testID": 1, "skipped": True, "hidden": False},
+            {"type": "done", "success": True},
+        ],
+    )
+    dart_gate: Gate = {
+        "name": "performance",
+        "role": "performance",
+        "command": ["flutter", "test"],
+        "report": {"type": "performance-dart", "path": dart_path.name},
+    }
+    assert (
+        debt.judge(
+            tmp_path,
+            {"path": ".", "checks": [dart_gate]},
+            dart_gate,
+            True,
+            budget_fail,
+        )
+        is True
+    )

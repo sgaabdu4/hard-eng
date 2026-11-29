@@ -296,19 +296,12 @@ def prepare_reports(
         argument.split("=", 1)[0] == "--contract" for argument in command
     ):
         raise ValueError("Import Linter must run all configured contracts")
-    if scanner in {"performance-junit", "performance-dart"}:
-        reject_test_filters(command, directory, group.get("language"))
-        from gate_config import performance_suites
+    if scanner in {"performance-junit", "performance-dart", "performance-xcode"}:
+        from performance_reports import prepare_performance_gate
 
-        for suite in performance_suites(command):
-            if not (directory / suite).is_dir():
-                raise ValueError(
-                    f"HE-PERFORMANCE-SUITE: {suite} does not exist; add a test there "
-                    "with a real workload and a time budget, or, after review, record a "
-                    "performance_exception and remove this check "
-                    "(.agents/skills/he/references/gates.md). "
-                    "A new project starts without one: the first code change adds it"
-                )
+        prepare_performance_gate(
+            scanner, command, directory, group.get("language"), reject_test_filters
+        )
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
