@@ -47,7 +47,7 @@ Execution: Single builder in isolated worktree plus fresh `research` subagents a
 
 ## Risks + recovery
 
-Low risk: all new checks are deterministic, O(V + E)/O(N)/O(1) with zero extra git subprocesses, lazy-imported off the Stop-hook and SessionStart critical paths, and verified with zero false positives against Hard Eng, language templates, starters, and existing test suites. Synthetic duplicate dummy commands in `tests/test_change_filtered_judges.py` and `tests/performance/test_setup_scaling.py` and missing `GITHUB_TOKEN` in `tests/test_ci_blocking.py` test fixture `ENV` were updated to match real configurations. Undo is reverting the branch commits.
+Low risk: all new checks are deterministic, O(V + E)/O(N)/O(1) with zero extra git subprocesses, lazy-imported off the Stop-hook and SessionStart critical paths, and verified with zero false positives against Hard Eng, language templates, starters, and existing test suites. Static workflow `if:` analysis fails closed on arbitrary compound GitHub Actions expressions beyond simple equality/inequality disjointness. Synthetic duplicate dummy commands in `tests/test_change_filtered_judges.py` and `tests/performance/test_setup_scaling.py` and missing `GITHUB_TOKEN` in `tests/test_ci_blocking.py` test fixture `ENV` were updated to match real configurations. Undo is reverting the branch commits.
 
 ## ux_reference
 
