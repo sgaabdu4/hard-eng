@@ -1,11 +1,11 @@
 ---
 name: visual-artifact
-description: Build standalone HTML explainers, interactive SVG diagrams, visual infographics, or general printable PDF documents. Skip recurring client change-status reports and production app screens.
+description: Build standalone HTML explainers, interactive SVG diagrams, visual infographics, or general PDF briefs. Skip all client change reports and product UI screens.
 ---
 
 # Visual Artifact
 
-Output = one standalone HTML explainer, custom visual diagram, or general printable PDF that reads cleanly at a glance. Skip recurring client change reports (use [client-report](../client-report/SKILL.md)) and product app screens (use [he-plan](../he-plan/SKILL.md) + [ux.md](../he-plan/references/ux.md)).
+Output = one standalone HTML explainer, custom visual diagram, or general printable PDF that reads cleanly at a glance. Skip all client change reports (one-off or recurring; use [client-report](../client-report/SKILL.md)) and product app screens (use [he-plan](../he-plan/SKILL.md) + [ux.md](../he-plan/references/ux.md)).
 
 ## Flow
 
