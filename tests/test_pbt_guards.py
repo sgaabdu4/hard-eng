@@ -465,3 +465,319 @@ def test_hard_eng_self_check_has_zero_pbt_or_formal_findings() -> None:
     ]
     assert pbt_hits == []
     assert pbt_guards.formal_prover_gate_hits(SOURCE, texts) == []
+
+
+def test_tla_gate_rejects_sany_and_unrelated_cfg_files(tmp_path: Path) -> None:
+    """Reject SANY syntax-only gates and ignore unrelated .cfg files such as setup.cfg."""
+    base_gates = json.dumps({"version": 1, "packages": [], "shared": []}) + "\n"
+
+    unrelated_cfg = _repo(
+        tmp_path,
+        "unrelated-cfg",
+        {
+            "specs/Lock.tla": "---- MODULE Lock ----\n====\n",
+            "setup.cfg": "[metadata]\nname = demo\n",
+            "specs/setup.cfg": "[flake8]\nmax-line-length = 100\n",
+            "specs/other.cfg": "foo = bar\n",
+            "hard-eng.gates.json": base_gates,
+        },
+    )
+    whole_project.validate_whole_project(unrelated_cfg)
+
+    tla_repo = _repo(
+        tmp_path,
+        "tla-checkers",
+        {
+            "specs/Lock.tla": "---- MODULE Lock ----\n====\n",
+            "specs/MC_Lock.cfg": "SPECIFICATION Spec\n",
+            "hard-eng.gates.json": json.dumps(
+                {
+                    "version": 1,
+                    "packages": [],
+                    "shared": [
+                        {
+                            "name": "sany",
+                            "command": [
+                                "java",
+                                "-cp",
+                                "tla2tools.jar",
+                                "tla2sany.SANY",
+                                "specs/Lock.tla",
+                            ],
+                        }
+                    ],
+                }
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match="tlc"):
+        whole_project.validate_whole_project(tla_repo)
+
+    for cmd in (
+        ["java", "-cp", "tla2tools.jar", "tlc2.TLC", "specs/Lock.tla"],
+        ["tlc", "specs/Lock.tla"],
+        ["apalache-mc", "check", "specs/Lock.tla"],
+        ["sh", "-c", "java -cp /opt/tla2tools.jar tlc2.TLC specs/Lock.tla"],
+    ):
+        (tla_repo / "hard-eng.gates.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "packages": [],
+                    "shared": [{"name": "tla", "command": cmd}],
+                }
+            )
+        )
+        whole_project.validate_whole_project(tla_repo)
+
+
+def test_deletion_only_pbt_weakening_caught_without_flagging_untouched_legacy(
+    tmp_path: Path,
+) -> None:
+    """Catch deletion-only weakening like dropping Phase.shrink while ignoring untouched legacy violations."""
+    initial = (
+        "from hypothesis import Phase, settings\n"
+        "@settings(max_examples=2)\n"
+        "def test_legacy() -> None:\n"
+        "    assert True\n\n"
+        "@settings(\n"
+        "    phases=[\n"
+        "        Phase.explicit,\n"
+        "        Phase.generate,\n"
+        "        Phase.shrink,\n"
+        "    ]\n"
+        ")\n"
+        "def test_active() -> None:\n"
+        "    assert True\n"
+    )
+    root = _repo(tmp_path, "del-weak", {"tests/test_props.py": initial})
+    target = root / "tests/test_props.py"
+
+    target.write_text(initial + "\ndef helper() -> int:\n    return 1\n")
+    comments.validate_suppressions(root, "HEAD", screens=False, full=False)
+
+    target.write_text(initial.replace("        Phase.shrink,\n", ""))
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=False)
+
+
+def test_proptest_test_runner_config_and_fast_check_options_by_reference() -> None:
+    """Catch proptest::test_runner::Config variants and fast-check options passed via variables."""
+    for rel, bad in (
+        (
+            "tests/props.rs",
+            "let c = proptest::test_runner::Config { cases: 2, ..Default::default() };\n",
+        ),
+        (
+            "tests/props.rs",
+            "let c = test_runner::Config::with_cases(3);\n",
+        ),
+        (
+            "tests/props.rs",
+            "use proptest::test_runner::Config;\nlet c = Config { cases: 1, ..Config::default() };\n",
+        ),
+        (
+            "tests/props.rs",
+            "use proptest::test_runner::Config;\nlet mut c = Config::default();\nc.cases = 2;\n",
+        ),
+        (
+            "src/calc.test.ts",
+            'import fc from "fast-check";\nconst opts = { numRuns: 2 };\nfc.assert(prop, opts);\n',
+        ),
+        (
+            "src/calc.test.ts",
+            'const fc = require("fast-check");\nconst opts = { endOnFailure: true, maxCommands: 1 };\n',
+        ),
+    ):
+        assert pbt_guards.pbt_file_hits(rel, bad, "holds"), f"Expected hit for {bad!r}"
+
+    assert (
+        pbt_guards.pbt_file_hits(
+            "src/unrelated.ts", "export const opts = { numRuns: 2 };\n", "holds"
+        )
+        == []
+    )
+
+
+def test_cfg_not_kani_and_quint_flags_are_scoped_to_prover_code() -> None:
+    """Do not flag Rust unit-test modules under #[cfg(not(kani))] or non-quint --max-steps scripts."""
+    for rel, ok in (
+        (
+            "src/lib.rs",
+            "#[cfg(not(kani))]\nmod tests {\n  #[test]\n  fn ok() { assert!(true); }\n}\n",
+        ),
+        (
+            "src/lib.rs",
+            "#[cfg(not(kani))]\n#[test]\nfn ok() { assert!(true); }\n",
+        ),
+        (
+            "package.json",
+            json.dumps(
+                {
+                    "scripts": {
+                        "train": "python train.py --max-steps=1",
+                        "bench": "bench --max-samples=1",
+                        "spec": "quint verify specs/ledger.qnt",
+                    }
+                }
+            )
+            + "\n",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "run: python train.py --max-steps=1\nrun: quint verify specs/ledger.qnt\n",
+        ),
+    ):
+        assert pbt_guards.pbt_file_hits(rel, ok, "holds") == [], (
+            f"Unexpected hit for {rel}"
+        )
+
+    for rel, bad in (
+        (
+            "src/lib.rs",
+            "#[kani::proof]\nfn p(x: u32) {\n  #[cfg(not(kani))]\n  if x > 0 { assert!(x < 10); }\n}\n",
+        ),
+        (
+            "package.json",
+            json.dumps({"scripts": {"spec": "quint run --max-steps=1 spec.qnt"}})
+            + "\n",
+        ),
+        (
+            "hard-eng.gates.json",
+            json.dumps(
+                {
+                    "shared": [
+                        {
+                            "name": "quint",
+                            "command": [
+                                "quint",
+                                "run",
+                                "--max-samples",
+                                "1",
+                                "spec.qnt",
+                            ],
+                        }
+                    ]
+                }
+            )
+            + "\n",
+        ),
+    ):
+        assert pbt_guards.pbt_file_hits(rel, bad, "holds"), f"Expected hit for {rel}"
+
+
+def test_requirement_registry_excludes_rust_helpers_and_matches_multiline_prop(
+    tmp_path: Path,
+) -> None:
+    """Require a Rust test attribute for /// REQ docs and match multiline test.prop / it.prop / Glados calls."""
+    req = "REQ"
+    root = _repo(
+        tmp_path,
+        "reg-edge",
+        {
+            "tests/props.rs": (
+                f"/// {req}-RUST-01 helper\n"
+                "fn helper() -> i32 { 1 }\n\n"
+                f"/// {req}-RUST-02 helper2\n"
+                "#[inline]\n"
+                "fn helper2() -> i32 { 2 }\n\n"
+                "#[test]\n"
+                f"/// {req}-RUST-03 attr first\n"
+                "fn attr_first() {}\n\n"
+                f"/// {req}-RUST-04 async\n"
+                "#[tokio::test]\n"
+                "async fn async_test() {}\n\n"
+                f"/// {req}-RUST-05 kani\n"
+                "#[kani::proof]\n"
+                "fn kani_test() {}\n"
+            ),
+            "src/multi.test.ts": (
+                "test.prop(\n"
+                "  [fc.integer()],\n"
+                f'  "{req}-JS-01 direct",\n'
+                "  (n) => expect(n).toBe(n),\n"
+                ");\n"
+                "it.concurrent.prop(\n"
+                "  [fc.record({ a: fc.integer() })],\n"
+                "  { numRuns: 50 },\n"
+                ")(\n"
+                f'  "{req}-JS-02 curried",\n'
+                "  (x) => expect(x).toBe(x),\n"
+                ");\n"
+                'test.prop([fc.integer()])("other", (n) => {\n'
+                f'  const note = "{req}-JS-03 body";\n'
+                "});\n"
+                "test.prop(\n"
+                f'  [fc.constant("{req}-JS-04 arb")],\n'
+                '  "other",\n'
+                "  (s) => expect(s).toBe(s),\n"
+                ");\n"
+            ),
+            "test/multi_test.dart": (
+                "Glados<int>().test(\n"
+                f'  "{req}-DART-01 multi",\n'
+                "  (n) { expect(n, n); },\n"
+                ");\n"
+            ),
+        },
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "tests/props.rs", 1, f"/// {req}-RUST-01 helper"
+        )
+        is None
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "tests/props.rs", 4, f"/// {req}-RUST-02 helper2"
+        )
+        is None
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "tests/props.rs", 9, f"/// {req}-RUST-03 attr first"
+        )
+        == "attr_first"
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "tests/props.rs", 12, f"/// {req}-RUST-04 async"
+        )
+        == "async_test"
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "tests/props.rs", 16, f"/// {req}-RUST-05 kani"
+        )
+        == "kani_test"
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "src/multi.test.ts", 3, f'  "{req}-JS-01 direct",'
+        )
+        == f"{req}-JS-01 direct"
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "src/multi.test.ts", 10, f'  "{req}-JS-02 curried",'
+        )
+        == f"{req}-JS-02 curried"
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "src/multi.test.ts", 14, f'  const note = "{req}-JS-03 body";'
+        )
+        is None
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "src/multi.test.ts", 17, f'  [fc.constant("{req}-JS-04 arb")],'
+        )
+        is None
+    )
+    assert (
+        requirement_registry.covering_test(
+            root, "test/multi_test.dart", 2, f'  "{req}-DART-01 multi",'
+        )
+        == f"{req}-DART-01 multi"
+    )

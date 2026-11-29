@@ -270,9 +270,64 @@ def _git_bug_commits(
     return selected
 
 
+GENERIC_STEMS = frozenset({"index", "__init__", "mod", "main", "lib", "app", "init"})
+IMPORT_STOPWORDS = frozenset(
+    {
+        "import",
+        "from",
+        "export",
+        "require",
+        "use",
+        "pub",
+        "crate",
+        "super",
+        "self",
+        "package",
+        "dart",
+        "src",
+        "lib",
+        "app",
+        "tests",
+        "test",
+        "const",
+        "let",
+        "var",
+        "default",
+        "type",
+        "types",
+        "hypothesis",
+        "strategies",
+        "given",
+        "settings",
+        "fast",
+        "check",
+        "proptest",
+        "quickcheck",
+        "glados",
+        "pytest",
+        "vitest",
+        "jest",
+    }
+)
+TEST_STEM_SUFFIXES = (
+    ".test",
+    ".spec",
+    "_test",
+    "_spec",
+    ".prop",
+    ".props",
+    ".pbt",
+    ".properties",
+    "_prop",
+    "_props",
+    "_pbt",
+    "_properties",
+)
+
+
 def _normalized_test_stem(path: str) -> str:
-    stem = PurePosixPath(path).stem
-    for suffix in (".test", ".spec", "_test", "_spec", "_pbt", "_props", "_properties"):
+    stem = PurePosixPath(path).stem.lower()
+    for suffix in TEST_STEM_SUFFIXES:
         if stem.endswith(suffix):
             stem = stem.removesuffix(suffix)
     if stem.startswith("test_"):
@@ -305,9 +360,10 @@ def _has_pbt_construct(name: str, text: str) -> bool:
     return PBT_ANY_RE.search(text) is not None
 
 
-def _scan_pbt_tests(root: Path, head_files: set[str]) -> tuple[set[str], set[str]]:
-    pbt_files: set[str] = set()
-    covered_stems: set[str] = set()
+def _scan_pbt_tests(
+    root: Path, head_files: set[str]
+) -> dict[str, tuple[str, set[str]]]:
+    pbt_links: dict[str, tuple[str, set[str]]] = {}
     for name in sorted(head_files):
         pure = PurePosixPath(name)
         if (
@@ -322,35 +378,49 @@ def _scan_pbt_tests(root: Path, head_files: set[str]) -> tuple[set[str], set[str
         text = path.read_text(errors="replace")
         if not _has_pbt_construct(name, text):
             continue
-        pbt_files.add(name)
         stem = _normalized_test_stem(name)
-        if len(stem) >= 3:
-            covered_stems.add(stem)
+        imported: set[str] = set()
         for line in text.splitlines():
             if IMPORT_LINE_RE.search(line):
-                covered_stems.update(
-                    word for word in IDENT_RE.findall(line) if len(word) >= 3
+                imported.update(
+                    word.lower()
+                    for word in IDENT_RE.findall(line)
+                    if len(word) >= 3 and word.lower() not in IMPORT_STOPWORDS
                 )
-    return pbt_files, covered_stems
+        pbt_links[name] = (stem, imported)
+    return pbt_links
 
 
-def _file_has_pbt(
+def _target_keys(path: str) -> tuple[str, set[str]]:
+    pure = PurePosixPath(path)
+    stem = pure.stem.lower()
+    if stem in GENERIC_STEMS and len(pure.parts) >= 2:
+        parent = pure.parts[-2].lower()
+        return parent, {parent} if len(parent) >= 3 else set()
+    return stem, {stem} if len(stem) >= 3 else set()
+
+
+def _file_pbt_coverage(
     root: Path,
     path: str,
     stats: FileBugStats,
-    pbt_files: set[str],
-    covered_stems: set[str],
-) -> bool:
-    if stats.co_tests & pbt_files:
-        return True
-    stem = PurePosixPath(path).stem
-    if len(stem) >= 3 and stem in covered_stems:
-        return True
-    if path.endswith(".rs"):
+    pbt_links: dict[str, tuple[str, set[str]]],
+) -> tuple[bool, list[str]]:
+    exact_stem, import_keys = _target_keys(path)
+    linked = {
+        name
+        for name, (test_stem, imported) in pbt_links.items()
+        if test_stem == exact_stem or bool(import_keys & imported)
+    }
+    has_pbt = bool(linked)
+    if not has_pbt and path.endswith(".rs"):
         disk = root / path
         if disk.is_file() and not disk.is_symlink():
-            return _has_pbt_construct(path, disk.read_text(errors="replace"))
-    return False
+            has_pbt = _has_pbt_construct(path, disk.read_text(errors="replace"))
+    cochanged_hints = sorted(
+        name for name in (stats.co_tests & pbt_links.keys()) if name not in linked
+    )
+    return has_pbt, cochanged_hints
 
 
 def audit_bugs(
@@ -377,11 +447,11 @@ def audit_bugs(
                 stats.latest_commit = sha[:12]
                 stats.latest_subject = subject
             stats.co_tests.update(commit_tests)
-    pbt_files, covered_stems = _scan_pbt_tests(root, head_files)
+    pbt_links = _scan_pbt_tests(root, head_files)
     rows: list[tuple[tuple[object, ...], dict[str, object]]] = []
     for path, stats in by_file.items():
         priority, logic_score = _priority_and_score(path, stats.latest_subject)
-        has_pbt = _file_has_pbt(root, path, stats, pbt_files, covered_stems)
+        has_pbt, cochanged_hints = _file_pbt_coverage(root, path, stats, pbt_links)
         row: dict[str, object] = {
             "path": path,
             "priority": priority,
@@ -389,6 +459,7 @@ def audit_bugs(
             "commits_with_tests": stats.commits_with_tests,
             "commits_without_tests": stats.commits_without_tests,
             "has_pbt": has_pbt,
+            "cochanged_pbt_hints": cochanged_hints,
             "latest_commit": stats.latest_commit,
             "latest_subject": stats.latest_subject,
         }
@@ -434,10 +505,16 @@ def format_report(report: dict[str, object]) -> str:
     for item in candidates:
         assert isinstance(item, dict)
         pbt_tag = "pbt=yes" if item["has_pbt"] else "pbt=no"
+        hints = item.get("cochanged_pbt_hints")
+        hint_suffix = (
+            f" [co-changed PBT hint: {', '.join(hints)}]"
+            if isinstance(hints, list) and hints
+            else ""
+        )
         lines.append(
             f"  [{item['priority']}] {pbt_tag} fixes={item['bug_commits']} "
             f"tested={item['commits_with_tests']}/{item['bug_commits']} "
-            f"{item['path']} ({item['latest_commit']}: {item['latest_subject']})"
+            f"{item['path']} ({item['latest_commit']}: {item['latest_subject']}){hint_suffix}"
         )
     return "\n".join(lines)
 
