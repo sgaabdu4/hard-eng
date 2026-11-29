@@ -688,6 +688,30 @@ def test_importing_reports_and_gate_config_loads_no_performance_reports_module()
             ],
             "must match a prior xcodebuild -resultBundlePath",
         ),
+        (
+            [
+                "sh",
+                "-c",
+                (
+                    "set -e; rm -rf coverage/perf.xcresult && "
+                    "xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult; "
+                    "xcrun xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json"
+                ),
+            ],
+            "must not mix",
+        ),
+        (
+            ["xcodebuild", "test", "-resultBundlePath=coverage/perf.xcresult"],
+            "use space-separated",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                "rm -rf coverage/perf.xcresult && xcodebuild test -scheme Perf -resultBundlePath=coverage/perf.xcresult",
+            ],
+            "use space-separated",
+        ),
     ],
 )
 @pytest.mark.parametrize("language", ["swift", None])
@@ -726,7 +750,7 @@ def test_performance_xcode_allows_direct_and_inline_xcodebuild_commands(
     )
     inline_and_system = (
         "/bin/mkdir -p coverage && /bin/rm -rf ./coverage/perf.xcresult/ && "
-        "/usr/bin/xcodebuild test -scheme Perf -resultBundlePath=coverage/perf.xcresult && "
+        "/usr/bin/xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult && "
         "/usr/bin/xcrun xcresulttool get test-results summary --path=coverage/perf.xcresult > coverage/perf.json"
     )
     for command in (
@@ -741,6 +765,68 @@ def test_performance_xcode_allows_direct_and_inline_xcodebuild_commands(
             "performance-xcode",
             command,
             tmp_path,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+
+
+def test_performance_xcode_rejects_repo_local_path_shadowing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    import gate_runner
+    import performance_reports
+
+    (tmp_path / "hard-eng.gates.json").write_text("{}")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    package = tmp_path / "ios"
+    package.mkdir()
+    for name in ("xcodebuild", "xcrun"):
+        wrapper = fake_bin / name
+        wrapper.write_text("#!/bin/sh\nexit 0\n")
+        wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    with pytest.raises(ValueError, match="resolves inside the repository"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            ["xcodebuild", "test"],
+            package,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+    with pytest.raises(ValueError, match="resolves inside the repository"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            [
+                "sh",
+                "-c",
+                "rm -rf p.xcresult && xcodebuild test -resultBundlePath p.xcresult",
+            ],
+            package,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+    with pytest.raises(ValueError, match="resolves inside the repository"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            ["xcrun", "xcodebuild", "test"],
+            package,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+
+    cwd_wrapper = package / "xcodebuild"
+    cwd_wrapper.write_text("#!/bin/sh\nexit 0\n")
+    cwd_wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f".{os.pathsep}/usr/bin{os.pathsep}/bin")
+    with pytest.raises(ValueError, match="resolves inside the repository"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            ["xcodebuild", "test"],
+            package,
             "swift",
             gate_runner.reject_test_filters,
         )
