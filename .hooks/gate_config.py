@@ -66,6 +66,7 @@ Gate = TypedDict(
         "command": list[str],
         "role": NotRequired[str],
         "parallel": NotRequired[bool],
+        "writes": NotRequired[bool],
         "report": NotRequired[Report],
         "holds": NotRequired[list[JsonObject]],
         "shards": NotRequired[int],
@@ -266,6 +267,8 @@ def validate_file_sizes(
 
 
 def validate_shards(gate: Gate) -> None:
+    if type(gate.get("writes", False)) is not bool:
+        raise ValueError("writes must be true or false")
     count = gate.get("shards", 2)
     if "shards" in gate and not (
         gate.get("role") == "tests" and type(count) is int and 2 <= count <= 16

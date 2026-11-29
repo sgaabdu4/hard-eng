@@ -9,6 +9,7 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -860,29 +861,37 @@ def _ready_state(
         raise ShippingError("local task branch or HEAD does not match PR")
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
-    threads = _complete_nodes(
-        _graphql_pull(root, *identity, _THREADS_QUERY)[1].get("reviewThreads")
-    )
-    if threads is None or any(node.get("isResolved") is not True for node in threads):
-        raise ShippingError("a review conversation is unresolved or uncounted")
     from change_size import commits_problem
     from pr_text import body_problem, ready_problem
     from ship_actions import rebase_problem
     from ship_record import route
 
     found = route(root, pull, policy["base"])
-    if problem := (
-        ready_problem(pull, root, identity[2])
-        or body_problem(pull.body)
-        or (None if found in ("release", "join") else commits_problem(pull.commits))
-        or (
-            rebase_problem(root, "/".join(identity[:2]), pull.base_ref, pull.head_sha)
-            if pull.rebaseable is False and found is None
-            else None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        compare_job = pool.submit(
+            _current_with_base, root, identity, pull, policy["base"]
         )
-    ):
-        raise ShippingError(problem)
-    _current_with_base(root, identity, pull, policy["base"])
+        threads = _complete_nodes(
+            _graphql_pull(root, *identity, _THREADS_QUERY)[1].get("reviewThreads")
+        )
+        if threads is None or any(
+            node.get("isResolved") is not True for node in threads
+        ):
+            raise ShippingError("a review conversation is unresolved or uncounted")
+        if problem := (
+            ready_problem(pull, root, identity[2])
+            or body_problem(pull.body)
+            or (None if found in ("release", "join") else commits_problem(pull.commits))
+            or (
+                rebase_problem(
+                    root, "/".join(identity[:2]), pull.base_ref, pull.head_sha
+                )
+                if pull.rebaseable is False and found is None
+                else None
+            )
+        ):
+            raise ShippingError(problem)
+        compare_job.result()
     if pull.mergeable is not True or pull.mergeable_state != "clean":
         _checks(root, "/".join(identity[:2]), pull.head_sha, policy, True)
     bypass = pull.mergeable is True and pull.mergeable_state == "blocked"
@@ -928,7 +937,11 @@ def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
 
 def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:
     from ship_record import base_matches, merge_method
-    from ship_scope import delivered_files, plan_scope, target_problem
+    from ship_scope import (
+        plan_scope,
+        target_problem,
+        verify_stage_files_and_checks,
+    )
 
     if stage not in {"ready", "delivered"}:
         raise ShippingError("shipping stage must be ready or delivered")
@@ -969,12 +982,18 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         else:
             revision = _delivered(resolved_root, pull, pull.base_ref, origin_url)
             merged_sha = revision
-        files = delivered_files(
-            resolved_root, pull, identity, policy, resolved_plan, stage
+
+        verify_stage_files_and_checks(
+            resolved_root,
+            pull,
+            identity,
+            policy,
+            resolved_plan,
+            stage,
+            repository,
+            revision,
+            merged_sha,
         )
-        if policy["ui_paths"]:
-            _ui_evidence(resolved_root, pull, files, policy, resolved_plan, merged_sha)
-        _stage_checks(resolved_root, repository, revision, policy, stage, pull.base_ref)
         if stage == "delivered" and target == "Deploy":
             _delivery(resolved_root, policy, revision, url)
         current = _pull(resolved_root, owner, name, number)
@@ -982,18 +1001,18 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
             raise ShippingError("PR changed during shipping verification")
     method = merge_method(resolved_root, repository, pull, policy["base"])
     return Shipment(
-        root=resolved_root,
-        plan=resolved_plan,
-        pr_url=url,
-        repository=f"{owner}/{name}",
-        remote="origin",
-        remote_url=origin_url,
-        branch=pull.head_ref,
-        head_sha=pull.head_sha,
-        base=policy["base"],
-        merged_sha=merged_sha,
-        delivery_target=target,
-        review_bypass=review_bypass,
-        rule_note=rule_note,
-        method=method,
+        resolved_root,
+        resolved_plan,
+        url,
+        f"{owner}/{name}",
+        "origin",
+        origin_url,
+        pull.head_ref,
+        pull.head_sha,
+        policy["base"],
+        merged_sha,
+        target,
+        review_bypass,
+        rule_note,
+        method,
     )

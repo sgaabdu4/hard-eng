@@ -415,10 +415,31 @@ def installed_paths(root: Path) -> list[str]:
     ]
 
 
+def semgrep_jobs() -> int:
+    """Scale Semgrep's default worker count with CPU cores while capping memory."""
+    return max(2, min(os.cpu_count() or 2, 6))
+
+
+def scaled_semgrep_jobs(command: list[str]) -> list[str]:
+    """Upgrade the template default `--jobs 2` without overriding custom job counts."""
+    jobs = str(semgrep_jobs())
+    scaled: list[str] = []
+    index = 0
+    while index < len(command):
+        part = command[index]
+        if part == "--jobs" and index + 1 < len(command) and command[index + 1] == "2":
+            scaled.extend(["--jobs", jobs])
+            index += 2
+            continue
+        scaled.append(f"--jobs={jobs}" if part == "--jobs=2" else part)
+        index += 1
+    return scaled
+
+
 def semgrep_options(
     root: Path, group: Group, gate: Gate, command: list[str]
 ) -> list[str]:
-    """Add Hard Eng's rules to security scans, skip generated files, give each rule no clock of its own."""
+    """Add Hard Eng's rules to security scans, skip generated files, scale default jobs, give each rule no clock of its own."""
     directory = root / group["path"]
     if gate.get("role") == "security" and "p/python" in command:
         index = command.index("p/python") + 1
@@ -455,4 +476,4 @@ def semgrep_options(
             RULE_CLOCK,
             *command[index + 1 :],
         ]
-    return command
+    return scaled_semgrep_jobs(command)
