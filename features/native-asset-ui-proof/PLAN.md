@@ -17,9 +17,9 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/look_records.py` (`NATIVE_LANGUAGES`, `_package_languages`, `_asset_is_native`, `native_visible_set`), `.hooks/ui_proof.py` (`is_native`, `evidence_problem`, `ship_problem`), `.hooks/local_ui_proof.py` (`local_ui_proof_problem`), `tests/test_ui_native_set.py`.
+Owners: `.hooks/native_ui.py` (`NATIVE_LANGUAGES`, `_gate_ui_context`, `_asset_is_native`, `native_visible_set`), `.hooks/ui_proof.py` (`is_native`, `evidence_problem`, `ship_problem`), `.hooks/local_ui_proof.py` (`local_ui_proof_problem`), `tests/test_ui_native_set.py`.
 Same cause: Escaped bug on base branch — `ui_proof.is_native()` only checked `all(name.endswith((".dart", ".swift", ".arb")))`, so adding any asset matching `ASSETS` (such as `.svg` or `.png`) or binary `.icns` under `ui_paths` in a Swift or Dart app returned `False` and demanded browser captures.
-Single source: `.hooks/look_records.py:native_visible_set` called exclusively through `.hooks/ui_proof.py:is_native`. Searched `.hooks/` for every `is_native` caller (`ui_proof.py` lines 695 and 749, `local_ui_proof.py` line 513) and passed `root` at all three sites.
+Single source: `.hooks/native_ui.py:native_visible_set` called exclusively through `.hooks/ui_proof.py:is_native`. Searched `.hooks/` for every `is_native` caller (`ui_proof.py` lines 697 and 751, `local_ui_proof.py` line 513) and passed `root` (and `head` in `ui_proof.py`) at all three sites.
 
 ## Decisions + authorization
 
@@ -45,6 +45,7 @@ A monorepo containing both web (`javascript`/`deno`) and native (`dart`/`swift`)
 Review declined: Bundled offline HTML placed inside shipping.ui_paths in a basic-mode repository blocks native proof :: Documented fail-closed heuristic boundary — static path inspection cannot distinguish a served web page from an offline WKWebView page when a basic-mode repository explicitly includes that `.html` file inside `shipping.ui_paths` without declaring a `swift` package; excluding offline HTML from `shipping.ui_paths` or declaring a `swift` package resolves it.
 Review declined: A public HTML page excluded from shipping.ui_paths can bypass measured browser proof :: Documented heuristic boundary — Hard Eng treats `shipping.ui_paths` as the repository's declared UI surface (matching `ui_proof.py:matches`); excluding a web app's own `.html` pages from `shipping.ui_paths` while leaving only its images there is an unsupported misconfiguration outside static scope.
 Review declined: Recognizing Cocoa lets a published Jekyll site with Markdown and _config.yml skip browser proof :: Outside documented heuristic scope — Hard Eng (`gate_config.py`, `basic_mode.py`, `ui_proof.py`) has no Jekyll/static-site-generator detector and does not classify `.md` or `_config.yml` as web UI; mixing a native app with a Markdown site under `ui_paths` requires declaring the web surface explicitly.
+Review declined: A mobile-only Flutter app that bundles help images inside <dart_pkg>/web/ without web/index.html requires browser proof :: Documented fail-closed heuristic boundary — static checks cannot distinguish a public static web page (`web/privacy.html` + logo without `web/index.html`) from bundled offline help inside a Dart package's `web/` folder, so `<dart_pkg>/web/` always fails closed to browser proof; native Flutter mobile assets belong under `assets/`.
 
 ## ux_reference
 

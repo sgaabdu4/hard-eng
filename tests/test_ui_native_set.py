@@ -288,7 +288,7 @@ def test_local_complete_check_treats_swift_with_svg_asset_as_native(
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
 
 
-def test_flutter_web_classification_reads_judged_commit_and_requires_web_target(
+def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
     tmp_path: Path,
 ) -> None:
     import json
@@ -300,10 +300,10 @@ def test_flutter_web_classification_reads_judged_commit_and_requires_web_target(
     (mobile / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
     )
-    (mobile / "web/help.html").write_text("<html>Help</html>\n")
+    (mobile / "web/privacy.html").write_text("<html>Privacy</html>\n")
     (mobile / "web/icons/brand.svg").write_text("<svg></svg>\n")
-    assert ui_proof.is_native(["web/icons/brand.svg"], mobile)
-    assert not ui_proof.is_native(["web/help.html"], mobile)
+    assert not ui_proof.is_native(["web/icons/brand.svg"], mobile)
+    assert not ui_proof.is_native(["web/privacy.html"], mobile)
 
     moved = tmp_path / "moved-flutter-web"
     init(moved)
@@ -323,3 +323,4 @@ def test_flutter_web_classification_reads_judged_commit_and_requires_web_target(
     commit(moved, "later move of flutter package to root")
 
     assert not ui_proof.is_native(["app/web/icons/brand.svg"], moved, pr_head)
+    assert not ui_proof.is_native(["app/assets/icon.svg"], moved, "a" * 40)
