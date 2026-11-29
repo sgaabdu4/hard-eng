@@ -40,7 +40,9 @@ Execution: One builder, this session; independent `challenge` review if required
 
 ## Risks + recovery
 
-A monorepo containing both web (`javascript`/`deno`) and native (`dart`/`swift`) packages keeps `all_native = False`, so any asset inside a web package or outside a native package still requires browser capture (fail-closed). Revert the commit to undo. No gate becomes stricter, so no new-project flow in `release_canary.py` is refused.
+A monorepo containing both web (`javascript`/`deno`) and native (`dart`/`swift`) packages keeps `all_native = False`, so any asset inside a web package or outside a native package still requires browser capture (fail-closed). In basic mode (`packages: []`), a repository is treated as native only when it holds native UI framework evidence (SwiftUI/UIKit/AppKit/Cocoa/storyboards or Dart/Flutter) and holds no web manifests, web templates/styles, or `.html` files inside `shipping.ui_paths`. Offline HTML bundled outside `shipping.ui_paths` is ignored; offline HTML placed inside `shipping.ui_paths` in a basic-mode repo fails closed. Revert the commit to undo. No gate becomes stricter, so no new-project flow in `release_canary.py` is refused.
+
+Review declined: Bundled offline HTML placed inside shipping.ui_paths in a basic-mode repository blocks native proof :: Documented fail-closed heuristic boundary — static path inspection cannot distinguish a served web page from an offline WKWebView page when a basic-mode repository explicitly includes that `.html` file inside `shipping.ui_paths` without declaring a `swift` package; excluding offline HTML from `shipping.ui_paths` or declaring a `swift` package resolves it.
 
 ## ux_reference
 
