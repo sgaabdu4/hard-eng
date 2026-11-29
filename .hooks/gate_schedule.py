@@ -189,21 +189,37 @@ def gate_order(checks: list[Check]) -> list[Check]:
             order.insert(max(after, default=0), item)
         else:
             order.append(item)
-    scan_dirs = {PurePosixPath(group["path"]) for group, _ in scans}
+    clear_dirs = {
+        PurePosixPath(group["path"])
+        for group, gate in order
+        if clears_reports(group, gate)
+    }
+    free_scans = [
+        item for item in scans if PurePosixPath(item[0]["path"]) not in clear_dirs
+    ]
+    after_clear = [
+        item for item in scans if PurePosixPath(item[0]["path"]) in clear_dirs
+    ]
     cut = max(
+        (i + 1 for i, (_, gate) in enumerate(order) if writes(gate) or timed(gate)),
+        default=0,
+    )
+    clear_cut = max(
         (
             i + 1
             for i, (group, gate) in enumerate(order)
-            if writes(gate)
-            or timed(gate)
-            or (
-                clears_reports(group, gate)
-                and PurePosixPath(group["path"]) in scan_dirs
-            )
+            if writes(gate) or timed(gate) or clears_reports(group, gate)
         ),
-        default=0,
+        default=cut,
     )
-    return setup + order[:cut] + scans + order[cut:]
+    return (
+        setup
+        + order[:cut]
+        + free_scans
+        + order[cut:clear_cut]
+        + after_clear
+        + order[clear_cut:]
+    )
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
