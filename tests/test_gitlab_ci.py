@@ -487,6 +487,88 @@ def test_gitlab_review_fixes_detection_regeneration_and_valid_edge_cases(
     assert forge.glab_repo_arg("gitlab.corp:8443", "team/app") == "team/app"
 
 
+def test_gitlab_top_level_reference_and_nested_rule_arrays() -> None:
+    check_job = (
+        "hard-eng:\n"
+        "  script:\n"
+        '    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+    )
+    # Valid pipeline-level variables: !reference must NOT be falsely rejected.
+    valid_vars_ref = (
+        ".shared:\n  variables:\n    NODE_ENV: test\n"
+        "variables: !reference [.shared, variables]\n" + check_job
+    )
+    assert workflow_blocking.workflow_hits(".gitlab-ci.yml", valid_vars_ref) == []
+
+    bad_cases = {
+        "workflow_ref_base_override": (
+            ".tpl:\n  workflow:\n    rules:\n"
+            "      - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n"
+            "        variables:\n          CI_MERGE_REQUEST_DIFF_BASE_SHA: HEAD\n"
+            "workflow: !reference [.tpl, workflow]\n" + check_job
+        ),
+        "workflow_ref_skip_mr": (
+            ".tpl:\n  workflow:\n    rules:\n"
+            "      - if: '$CI_COMMIT_BRANCH == \"main\"'\n"
+            "workflow: !reference [.tpl, workflow]\n" + check_job
+        ),
+        "workflow_ref_unresolved": (
+            "workflow: !reference [.missing, workflow]\n" + check_job
+        ),
+        "default_ref_shadow": (
+            ".tpl:\n  default:\n    before_script:\n      - alias python3=true\n"
+            "default: !reference [.tpl, default]\n" + check_job
+        ),
+        "default_ref_unresolved": (
+            "default: !reference [.missing, default]\n" + check_job
+        ),
+        "pipeline_vars_ref_tamper": (
+            ".shared:\n  bad:\n    CI_MERGE_REQUEST_DIFF_BASE_SHA: HEAD\n"
+            "variables: !reference [.shared, bad]\n" + check_job
+        ),
+        "pipeline_vars_ref_unresolved": (
+            "variables: !reference [.missing, vars]\n" + check_job
+        ),
+        "nested_anchor_rule_skip_mr": (
+            ".skip_mr: &skip_mr\n"
+            "  - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n"
+            "    when: never\n"
+            "hard-eng:\n"
+            "  rules:\n"
+            "    - *skip_mr\n"
+            "    - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n"
+            '  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+        ),
+        "nested_anchor_workflow_var_override": (
+            ".base_rule: &base_rule\n"
+            "  - if: '$CI_COMMIT_BRANCH == \"main\"'\n"
+            "    variables:\n      CI_COMMIT_BEFORE_SHA: HEAD\n"
+            "workflow:\n"
+            "  rules:\n"
+            "    - *base_rule\n"
+            "    - if: '$CI_PIPELINE_SOURCE == \"merge_request_event\"'\n" + check_job
+        ),
+        "unresolved_rule_entry_ref": (
+            "hard-eng:\n"
+            "  rules:\n"
+            "    - !reference [.missing, rules]\n"
+            '  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+        ),
+        "unresolved_job_rules_ref": (
+            "hard-eng:\n"
+            "  rules: !reference [.missing, rules]\n"
+            '  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+        ),
+        "cyclic_workflow_ref": (
+            ".a:\n  workflow: !reference [.b, workflow]\n"
+            ".b:\n  workflow: !reference [.a, workflow]\n"
+            "workflow: !reference [.a, workflow]\n" + check_job
+        ),
+    }
+    for label, yaml_text in bad_cases.items():
+        assert workflow_blocking.workflow_hits(".gitlab-ci.yml", yaml_text), label
+
+
 def test_gitlab_paths_protected_and_hooks_stay_under_limits(tmp_path: Path) -> None:
     assert change_size._is_protected(PurePosixPath(".gitlab-ci.yml")) is True
     assert (
