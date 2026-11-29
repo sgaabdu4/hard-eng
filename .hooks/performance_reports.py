@@ -184,10 +184,41 @@ def _reject_shadowed_executable(exe: str, directory: Path) -> None:
             )
 
 
-def _split_redirect(chunk: str) -> tuple[list[str], tuple[str, str, bool] | None]:
+def _tilde_prefix(raw: str) -> str:
+    if not raw.startswith("~"):
+        return ""
+    slash = raw.find("/")
+    head = raw if slash < 0 else raw[:slash]
+    if not all(ch.isalnum() or ch in {"_", "-", "."} for ch in head[1:]):
+        return ""
+    return head if slash < 0 else f"{head}/"
+
+
+def _split_shell_words(text: str) -> list[tuple[str, str]]:
+    words: list[tuple[str, str]] = []
+    start = 0
+    for pos in (*_unquoted_positions(text, " \t"), len(text)):
+        if raw := text[start:pos]:
+            prefix = _tilde_prefix(raw)
+            for token in shlex.split(raw):
+                words.append((token, prefix if token.startswith(prefix) else ""))
+        start = pos + 1
+    return words
+
+
+def _quote_shell_token(token: str, tilde_prefix: str) -> str:
+    if not tilde_prefix:
+        return shlex.quote(token)
+    rest = token[len(tilde_prefix) :]
+    return tilde_prefix if not rest else f"{tilde_prefix}{shlex.quote(rest)}"
+
+
+def _split_redirect(
+    chunk: str,
+) -> tuple[list[tuple[str, str]], tuple[str, str, str] | None]:
     positions = _unquoted_positions(chunk, ">")
     if not positions:
-        return shlex.split(chunk), None
+        return _split_shell_words(chunk), None
     if len(positions) != 1:
         raise _xcode_command_error("invalid output redirection")
     pos = positions[0]
@@ -198,24 +229,17 @@ def _split_redirect(chunk: str) -> tuple[list[str], tuple[str, str, bool] | None
         start = pos
     fd = chunk[start:pos]
     before, after = chunk[:start], chunk[pos + 1 :]
-    targets = shlex.split(after)
+    targets = _split_shell_words(after)
     if len(targets) != 1:
         raise _xcode_command_error("invalid output redirection")
-    home_relative = (
-        after.lstrip(" \t").startswith("~/")
-        and targets[0].startswith("~/")
-        and bool(targets[0][2:])
-    )
-    return shlex.split(before), (fd, targets[0], home_relative)
+    target, tilde_prefix = targets[0]
+    return _split_shell_words(before), (fd, target, tilde_prefix)
 
 
-def _format_redirect(redirect: tuple[str, str, bool]) -> str:
-    fd, target, home_relative = redirect
-    target_expr = (
-        f"~/{shlex.quote(target[2:])}" if home_relative else shlex.quote(target)
-    )
+def _format_redirect(redirect: tuple[str, str, str]) -> str:
+    fd, target, tilde_prefix = redirect
     spacer = "" if fd else " "
-    return f"{fd}>{spacer}{target_expr}"
+    return f"{fd}>{spacer}{_quote_shell_token(target, tilde_prefix)}"
 
 
 def _flag_value(
@@ -329,13 +353,15 @@ def _validate_xcode_shell_script(
 ) -> str:
     chunks, used_semicolon = _split_shell_segments(script)
     parsed = [_split_redirect(chunk) for chunk in chunks]
-    if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], None)):
+    first_tokens = [token for token, _ in parsed[0][0]] if parsed else []
+    if used_semicolon and (not parsed or first_tokens != ["set", "-e"] or parsed[0][1]):
         raise _xcode_command_error("inline sh -c using `;` must start with `set -e`")
     removed_bundles: set[str] = set()
     produced_bundles: set[str] = set()
     ran_xcodebuild = False
     pinned_parts: list[str] = []
-    for segment, redirect in parsed:
+    for words, redirect in parsed:
+        segment = [token for token, _ in words]
         ran_xcodebuild |= _validate_xcode_shell_segment(
             segment,
             redirect is not None,
@@ -344,7 +370,11 @@ def _validate_xcode_shell_script(
             removed_bundles,
             produced_bundles,
         )
-        part = shlex.join([_pin_executable(segment[0]), *segment[1:]])
+        quoted = [
+            _quote_shell_token(_pin_executable(segment[0]), ""),
+            *(_quote_shell_token(token, prefix) for token, prefix in words[1:]),
+        ]
+        part = " ".join(quoted)
         if redirect is not None:
             part = f"{part} {_format_redirect(redirect)}"
         pinned_parts.append(part)
