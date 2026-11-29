@@ -102,6 +102,9 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     assert gate_schedule.waits((root_js, tests), (shared, deployment), {})
     assert gate_schedule.waits((root_js_slash, tests), (shared, deployment), {})
     assert gate_schedule.waits((root_js_slash, tests), (shared, security), {})
+    nested_js: Group = {"path": "apps/web", "language": "javascript", "checks": []}
+    ordered_nested = gate_schedule.gate_order([(nested_js, tests), (shared, security)])
+    assert [gate["name"] for _, gate in ordered_nested] == ["security", "tests"]
     ordered = gate_schedule.gate_order(
         [(app, tests), (shared, custom_ro), (shared, deployment), (shared, security)]
     )
