@@ -1,0 +1,108 @@
+export function checkUrls(
+  ids: string[],
+  rows: { url: string; href: string; data: { href: string } }[],
+  entries: [string, string][],
+  groups: { links: string[] }[],
+  base: string,
+): number {
+  const outside = new URL(base);
+  const outsideParse = URL.parse(base);
+  let count = outside.host.length + (outsideParse?.host.length ?? 0);
+
+  for (const part of new URL(base).pathname.split("/")) {
+    count += part.length;
+  }
+  for (const part of (URL.parse(base)?.pathname ?? "").split("/")) {
+    count += part.length;
+  }
+  new URL(base).searchParams.forEach((value) => {
+    count += value.length;
+  });
+
+  for (const id of ids) {
+    const trimmed = id.trim();
+    count += new URL(trimmed).host.length;
+    count += URL.parse(trimmed)?.host.length ?? 0;
+    count += new URL("/api", id).host.length;
+    count += URL.parse("/api", id)?.host.length ?? 0;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(base).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+    const copy = base;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(copy).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(copy)?.host.length ?? 0;
+  }
+
+  for (let id of ids) {
+    let target = id.trim();
+    count += new URL(target).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+  }
+
+  for (const key in rows) {
+    count += new URL(rows[Number(key)].url).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(base).host.length;
+  }
+
+  for (let i = 0; i < rows.length; i++) {
+    const rowUrl = rows[i].url;
+    count += new URL(rowUrl).host.length;
+    count += URL.parse(rowUrl)?.host.length ?? 0;
+    const row = rows[i];
+    const href = row.href;
+    count += new URL(href).host.length;
+    count += URL.parse(href)?.host.length ?? 0;
+    const copy = base;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(copy).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+  }
+
+  for (const row of rows) {
+    const data = row.data;
+    const href = data.href;
+    count += new URL(href).host.length;
+    const { url } = row;
+    count += new URL(url).host.length;
+    const [, suffix] = row.url.split("/");
+    count += new URL(suffix, base).host.length;
+  }
+
+  for (const [key, value] of entries) {
+    count += new URL(value).host.length + key.length;
+  }
+
+  // ruleid: url-parse-in-loop-javascript
+  const viaParse = ids.map((id) => URL.parse(base)?.host === id);
+  const viaDestruct = rows.map(({ href }) => URL.parse(href)?.host);
+  ids.forEach((id) => {
+    const trimmed = id.trim();
+    count += new URL(trimmed).host.length;
+    // ruleid: url-parse-in-loop-javascript
+    count += new URL(base).host.length;
+  });
+  ids.forEach(function (id) {
+    const trimmed = id.trim();
+    count += URL.parse(trimmed)?.host.length ?? 0;
+    // ruleid: url-parse-in-loop-javascript
+    count += URL.parse(base)?.host.length ?? 0;
+  });
+
+  for (const group of groups) {
+    for (const link of group.links) {
+      const cleaned = link.trim();
+      count += new URL(cleaned).host.length;
+      count += new URL(link).host.length;
+      // ruleid: url-parse-in-loop-javascript
+      count += new URL(base).host.length;
+    }
+  }
+
+  return count + viaParse.length + viaDestruct.length;
+}
