@@ -56,7 +56,6 @@ XCODE_SHELL_TOOLS = {
     **{name: name for name in XCODE_SYSTEM_BINARIES if name != "sh"},
     **{path: name for name, path in XCODE_SYSTEM_BINARIES.items() if name != "sh"},
 }
-GIT_ENV_STRIP = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
 XCODE_TEST_ACTIONS = frozenset({"test", "test-without-building"})
 XCODE_NON_TEST_FLAGS = frozenset(
     {
@@ -608,7 +607,7 @@ def _reject_tracked_bundle(path: Path) -> None:
     import subprocess
 
     spec = f":(literal,icase){path.relative_to(git_root).as_posix()}"
-    git_env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_STRIP}
+    git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     git_prefix = ("git", "-c", "core.fsmonitor=", "-C")
     cmd = [*git_prefix, str(git_root), "ls-files", "-z", "--", spec]
     try:

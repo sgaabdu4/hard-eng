@@ -754,3 +754,26 @@ def test_prepare_refuses_extra_rm_rf_operand_with_tracked_files(tmp_path: Path) 
             )
     assert base_json.read_text() == '{"fixture": true}'
     assert (untracked / "Info.plist").read_text() == "stale-untracked"
+
+
+def test_prepare_refuses_tracked_bundle_when_git_literal_pathspecs_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, fixture, _, _, _ = _init_tracked_fixture_repo(tmp_path)
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            [
+                "xcodebuild",
+                "test",
+                "-scheme",
+                "Perf",
+                "-resultBundlePath",
+                "Tests/Fixtures/Passing.xcresult",
+            ],
+            repo,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+    assert (fixture / "Info.plist").read_text() == "tracked-fixture"
