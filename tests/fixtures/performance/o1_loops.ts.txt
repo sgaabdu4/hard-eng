@@ -26,5 +26,10 @@ export function checkMembership(
     const fromLocal = new Set(localTags);
     count += fromLocal.size;
   }
+  for (let i = 0; i < items.length; i++) {
+    const rowTags = items[i].tags;
+    const fromIndexed = new Set(rowTags);
+    count += fromIndexed.size;
+  }
   return count;
 }

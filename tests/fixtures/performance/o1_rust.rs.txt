@@ -1,16 +1,31 @@
 use std::collections::{BTreeSet, HashSet};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use regex::Regex;
 
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+").unwrap());
+static SHARED_ONCE: OnceLock<Regex> = OnceLock::new();
 
 pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &str) -> usize {
     static LOCAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").unwrap());
+    let shared = SHARED_ONCE.get_or_init(|| Regex::new(r"[a-z]+").unwrap());
+    // ruleid: regex-built-in-function-rust
+    let bad_lazy = LazyLock::new(|| Regex::new(r"x+y").unwrap());
+    let local_once: OnceLock<Regex> = OnceLock::new();
+    // ruleid: regex-built-in-function-rust
+    let bad_once = local_once.get_or_init(|| Regex::new(r"y+z").unwrap());
     // ruleid: regex-built-in-function-rust
     let bad = Regex::new(r"a+b").unwrap();
     let dynamic = Regex::new(pattern).unwrap();
     let fast: HashSet<&str> = allowed.iter().copied().collect();
-    let mut count = usize::from(WORD.is_match(pattern) && LOCAL.is_match(pattern) && bad.is_match(pattern) && dynamic.is_match(pattern));
+    let mut count = usize::from(
+        WORD.is_match(pattern)
+            && LOCAL.is_match(pattern)
+            && shared.is_match(pattern)
+            && bad_lazy.is_match(pattern)
+            && bad_once.is_match(pattern)
+            && bad.is_match(pattern)
+            && dynamic.is_match(pattern),
+    );
     for item in items {
         if fast.contains(item) {
             count += 1;
@@ -21,6 +36,11 @@ pub fn scan(items: &[&str], allowed: [&str; 2], groups: &[Vec<&str>], pattern: &
         }
         // ruleid: set-built-in-loop-rust
         if allowed.iter().collect::<BTreeSet<_>>().contains(&item) {
+            count += 1;
+        }
+        // ruleid: set-built-in-loop-rust
+        let inferred: HashSet<_> = allowed.iter().copied().collect();
+        if inferred.contains(item) {
             count += 1;
         }
     }

@@ -34,4 +34,10 @@ def check_membership(items, allowed, pairs):
         found.append(nested)
     for path, _, text in ((p, 0, v) for p, v in pairs):
         found.append(set(text))
+    for group in items:
+        group_allowed = group.allowed_ids
+        for row in group.rows:
+            # ruleid: set-built-in-loop-python
+            if row.id in set(group_allowed):
+                found.append(row)
     return found
