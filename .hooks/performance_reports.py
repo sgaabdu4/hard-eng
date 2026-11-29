@@ -9,6 +9,9 @@ from collections.abc import Callable, Mapping
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 
+type Env = Mapping[str, str] | None
+type FilterGuard = Callable[[list[str], Path, str | None], None]
+
 BUDGET_UNITS = frozenset(
     {
         "queries",
@@ -38,17 +41,6 @@ XCODE_SUMMARY_KEYS = frozenset(
     }
 )
 XCODE_SHELL_FORBIDDEN = ("$", "`", "\n", "\r", "(", ")", "{", "}", "|", "<")
-XCODE_SHELL_TOOLS = {
-    "set": "set",
-    "mkdir": "mkdir",
-    "/bin/mkdir": "mkdir",
-    "rm": "rm",
-    "/bin/rm": "rm",
-    "xcodebuild": "xcodebuild",
-    "/usr/bin/xcodebuild": "xcodebuild",
-    "xcrun": "xcrun",
-    "/usr/bin/xcrun": "xcrun",
-}
 XCODE_DIRECT_XCODEBUILD = frozenset({"xcodebuild", "/usr/bin/xcodebuild"})
 XCODE_DIRECT_XCRUN = frozenset({"xcrun", "/usr/bin/xcrun"})
 XCODE_DIRECT_SH = frozenset({"sh", "/bin/sh"})
@@ -59,6 +51,12 @@ XCODE_SYSTEM_BINARIES = {
     "rm": "/bin/rm",
     "mkdir": "/bin/mkdir",
 }
+XCODE_SHELL_TOOLS = {
+    "set": "set",
+    **{name: name for name in XCODE_SYSTEM_BINARIES if name != "sh"},
+    **{path: name for name, path in XCODE_SYSTEM_BINARIES.items() if name != "sh"},
+}
+GIT_ENV_STRIP = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
 XCODE_TEST_ACTIONS = frozenset({"test", "test-without-building"})
 XCODE_NON_TEST_FLAGS = frozenset(
     {
@@ -190,8 +188,7 @@ def _expand_path_entry(entry: str, directory: Path) -> Path:
         base = Path(oldpwd)
         return base / entry[3:] if entry.startswith("~-/") else base
     if entry.startswith("~"):
-        expanded = os.path.expanduser(entry)
-        return Path(expanded) if os.path.isabs(expanded) else directory / expanded
+        entry = os.path.expanduser(entry)
     return Path(entry) if os.path.isabs(entry) else directory / entry
 
 
@@ -213,9 +210,7 @@ def _reject_shadowed_executable(exe: str, directory: Path) -> None:
         return
     repo_root = _repo_root(directory)
     resolved = found.resolve()
-    if resolved.is_relative_to(repo_root) or found.parent.resolve().is_relative_to(
-        repo_root
-    ):
+    if any(p.is_relative_to(repo_root) for p in (resolved, found.parent.resolve())):
         raise _xcode_command_error(
             f"{exe!r} resolves inside the repository ({found}); use the system binary"
         )
@@ -240,11 +235,7 @@ def _tilde_prefix(raw: str) -> str:
 
 
 def _expand_unquoted_tilde(
-    token: str,
-    *,
-    tilde_prefix: str,
-    directory: Path,
-    env: Mapping[str, str] | None = None,
+    token: str, tilde_prefix: str, directory: Path, env: Env = None
 ) -> str:
     if not tilde_prefix:
         return token
@@ -254,25 +245,22 @@ def _expand_unquoted_tilde(
     if head == "~-":
         raise _xcode_command_error("ambiguous unquoted `~-` is not allowed")
     if head == "~":
-        home = (os.environ if env is None else env).get("HOME", "")
-        if not home:
+        base = (os.environ if env is None else env).get("HOME", "")
+        if not base:
             raise _xcode_command_error("HOME must be set to expand unquoted `~`")
-        base = home.rstrip("/") or "/"
     elif head == "~+":
-        base = str(directory.resolve()).rstrip("/") or "/"
+        base = str(directory.resolve())
     else:
-        expanded = os.path.expanduser(head)
-        if expanded == head or not os.path.isabs(expanded):
+        base = os.path.expanduser(head)
+        if base == head or not os.path.isabs(base):
             return token
-        base = expanded.rstrip("/") or "/"
+    base = base.rstrip("/") or "/"
     if not trailing:
         return base
     return f"/{rest}" if base == "/" else f"{base}/{rest}"
 
 
-def _split_shell_words(
-    text: str, directory: Path, env: Mapping[str, str] | None = None
-) -> list[str]:
+def _split_shell_words(text: str, directory: Path, env: Env = None) -> list[str]:
     words: list[str] = []
     start = 0
     for pos in (*_unquoted_positions(text, " \t"), len(text)):
@@ -280,31 +268,25 @@ def _split_shell_words(
             prefix = _tilde_prefix(raw)
             for token in shlex.split(raw):
                 active = prefix if token.startswith(prefix) else ""
-                words.append(
-                    _expand_unquoted_tilde(
-                        token, tilde_prefix=active, directory=directory, env=env
-                    )
-                )
+                words.append(_expand_unquoted_tilde(token, active, directory, env))
         start = pos + 1
     return words
 
 
 def _split_redirect(
-    chunk: str, directory: Path, env: Mapping[str, str] | None = None
+    chunk: str, directory: Path, env: Env = None
 ) -> tuple[list[str], tuple[str, str] | None]:
     positions = _unquoted_positions(chunk, ">")
     if not positions:
         return _split_shell_words(chunk, directory, env), None
     if len(positions) != 1:
         raise _xcode_command_error("invalid output redirection")
-    pos = positions[0]
-    start = pos
+    pos = start = positions[0]
     while start > 0 and chunk[start - 1].isdigit():
         start -= 1
     if start == pos or (start > 0 and not chunk[start - 1].isspace()):
         start = pos
-    fd = chunk[start:pos]
-    before, after = chunk[:start], chunk[pos + 1 :]
+    fd, before, after = chunk[start:pos], chunk[:start], chunk[pos + 1 :]
     targets = _split_shell_words(after, directory, env)
     if len(targets) != 1:
         raise _xcode_command_error("invalid output redirection")
@@ -313,8 +295,7 @@ def _split_redirect(
 
 def _format_redirect(redirect: tuple[str, str]) -> str:
     fd, target = redirect
-    spacer = "" if fd else " "
-    return f"{fd}>{spacer}{shlex.quote(target)}"
+    return f"{fd}>{'' if fd else ' '}{shlex.quote(target)}"
 
 
 def _check_no_symlinks_under(base: Path, parts: tuple[str, ...], raw: str) -> Path:
@@ -330,7 +311,7 @@ def _check_no_symlinks_under(base: Path, parts: tuple[str, ...], raw: str) -> Pa
     return current
 
 
-def _safe_home(env: Mapping[str, str] | None = None) -> Path | None:
+def _safe_home(env: Env = None) -> Path | None:
     raw_home = (os.environ if env is None else env).get("HOME", "")
     if raw_home and os.path.isabs(raw_home):
         return Path(raw_home).resolve()
@@ -355,20 +336,31 @@ def _is_protected_path(bundle: Path, protected: set[Path]) -> bool:
 
 
 def _assert_safe_bundle_path(
-    bundle: Path, raw: str, base_dir: Path, env: Mapping[str, str] | None = None
+    bundle: Path,
+    raw: str,
+    base_dir: Path,
+    env: Env = None,
+    *,
+    require_xcresult: bool = True,
 ) -> None:
     if ".." in bundle.parts:
         raise _xcode_command_error(f"bundle path {raw!r} must not contain '..'")
-    if bundle.suffix != ".xcresult" or not bundle.stem.strip("."):
+    if require_xcresult and (
+        bundle.suffix != ".xcresult" or not bundle.stem.strip(".")
+    ):
         raise _xcode_command_error(
             f"bundle path {raw!r} must point to a dedicated .xcresult bundle"
         )
-    protected = {base_dir, *base_dir.parents}
+    protected = {base_dir, *base_dir.parents, Path("/tmp").resolve()}
+    protected.add(Path("/var").resolve())
     home = _safe_home(env)
     if home is not None:
         protected.update({home, *home.parents})
-    if _is_protected_path(bundle, protected) or (
-        bundle.is_dir() and (bundle / ".git").exists()
+    if (
+        len(bundle.parts) <= 2
+        or ".git" in bundle.parts
+        or _is_protected_path(bundle, protected)
+        or (bundle.is_dir() and (bundle / ".git").exists())
     ):
         raise _xcode_command_error(
             f"bundle path {raw!r} must not point to the project, home, or an ancestor directory"
@@ -400,7 +392,7 @@ def _resolve_absolute_bundle(raw: str, candidate: Path, base_dir: Path) -> Path:
 
 
 def _resolve_bundle_path(
-    value: str, directory: Path, env: Mapping[str, str] | None = None
+    value: str, directory: Path, env: Env = None, *, require_xcresult: bool = True
 ) -> str:
     posix = PurePosixPath(value)
     if ".." in posix.parts:
@@ -415,7 +407,9 @@ def _resolve_bundle_path(
             resolved = _check_no_symlinks_under(base_dir, rel.parts, value)
         else:
             resolved = _resolve_absolute_bundle(value, candidate, base_dir)
-    _assert_safe_bundle_path(resolved, value, base_dir, env)
+    _assert_safe_bundle_path(
+        resolved, value, base_dir, env, require_xcresult=require_xcresult
+    )
     return str(resolved)
 
 
@@ -443,10 +437,10 @@ def _require_xcode_test_action(segment: list[str]) -> None:
 def _flag_value(
     segment: list[str],
     flag: str,
+    directory: Path,
+    env: Env = None,
     *,
     allow_equals: bool = True,
-    directory: Path,
-    env: Mapping[str, str] | None = None,
 ) -> str | None:
     found: str | None = None
     index, length = 1, len(segment)
@@ -485,7 +479,7 @@ def _rm_flag_modes(argument: str) -> tuple[bool, bool]:
 
 
 def _rm_recursive_targets(
-    segment: list[str], directory: Path, env: Mapping[str, str] | None = None
+    segment: list[str], directory: Path, env: Env = None
 ) -> set[str]:
     recursive, force, options = False, False, True
     raw_targets: list[str] = []
@@ -500,22 +494,25 @@ def _rm_recursive_targets(
             raw_targets.append(argument)
     if not recursive:
         return set()
-    resolved = {_resolve_bundle_path(target, directory, env) for target in raw_targets}
+    resolved = {
+        _resolve_bundle_path(target, directory, env, require_xcresult=False)
+        for target in raw_targets
+    }
     return resolved if force else set()
 
 
 def _validate_xcode_invocation(
     segment: list[str],
     directory: Path,
-    reject_filters: Callable[[list[str], Path, str | None], None],
+    reject_filters: FilterGuard,
     removed_bundles: set[str],
     produced_bundles: set[str],
-    env: Mapping[str, str] | None = None,
+    env: Env = None,
 ) -> None:
     _require_xcode_test_action(segment)
     reject_filters(segment, directory, "swift")
     bundle = _flag_value(
-        segment, "-resultBundlePath", allow_equals=False, directory=directory, env=env
+        segment, "-resultBundlePath", directory, env, allow_equals=False
     )
     if bundle is not None:
         if bundle not in removed_bundles:
@@ -535,11 +532,11 @@ def _validate_xcode_invocation(
 def _validate_xcode_shell_segment(
     segment: list[str],
     redirected: bool,
-    reject_filters: Callable[[list[str], Path, str | None], None],
+    reject_filters: FilterGuard,
     directory: Path,
     removed_bundles: set[str],
     produced_bundles: set[str],
-    env: Mapping[str, str] | None = None,
+    env: Env = None,
 ) -> bool:
     if not segment:
         raise _xcode_command_error("empty shell command")
@@ -552,27 +549,17 @@ def _validate_xcode_shell_segment(
     if tool == "rm":
         removed_bundles.update(_rm_recursive_targets(segment, directory, env))
         return False
-    if tool == "xcodebuild":
+    if tool == "xcodebuild" or (tool == "xcrun" and segment[1:2] == ["xcodebuild"]):
         _validate_xcode_invocation(
             segment, directory, reject_filters, removed_bundles, produced_bundles, env
         )
         return True
     if tool == "xcrun":
-        if segment[1:2] == ["xcodebuild"]:
-            _validate_xcode_invocation(
-                segment,
-                directory,
-                reject_filters,
-                removed_bundles,
-                produced_bundles,
-                env,
-            )
-            return True
         if segment[1:5] != ["xcresulttool", "get", "test-results", "summary"]:
             raise _xcode_command_error(
                 "xcrun may only run xcodebuild or xcresulttool summary"
             )
-        summary_path = _flag_value(segment, "--path", directory=directory, env=env)
+        summary_path = _flag_value(segment, "--path", directory, env)
         if summary_path is None or summary_path not in produced_bundles:
             raise _xcode_command_error(
                 "xcresulttool --path must match a prior xcodebuild -resultBundlePath"
@@ -581,10 +568,7 @@ def _validate_xcode_shell_segment(
 
 
 def _validate_xcode_shell_script(
-    script: str,
-    directory: Path,
-    reject_filters: Callable[[list[str], Path, str | None], None],
-    env: Mapping[str, str] | None = None,
+    script: str, directory: Path, reject_filters: FilterGuard, env: Env = None
 ) -> tuple[str, set[str]]:
     chunks, used_semicolon = _split_shell_segments(script)
     parsed = [_split_redirect(chunk, directory, env) for chunk in chunks]
@@ -613,14 +597,43 @@ def _validate_xcode_shell_script(
     return ("; " if used_semicolon else " && ").join(pinned_parts), produced_bundles
 
 
-def _clean_xcode_bundles(
-    bundles: set[str], directory: Path, env: Mapping[str, str] | None = None
-) -> None:
+def _reject_tracked_bundle(path: Path) -> None:
+    if not any((parent / ".git").exists() for parent in path.parents):
+        return
+    import subprocess
+
+    git_env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_STRIP}
+    cmd = [
+        "git",
+        "-c",
+        "core.fsmonitor=",
+        "--literal-pathspecs",
+        "-C",
+        str(path.parent),
+        "ls-files",
+        "-z",
+        "--",
+        path.name,
+    ]
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, check=False, env=git_env
+        )
+    except OSError as error:
+        raise _xcode_command_error(
+            f"cannot verify whether bundle {path} is git-tracked: {error}"
+        ) from None
+    if result.returncode != 0 or result.stdout:
+        raise _xcode_command_error(f"refusing to delete git-tracked bundle {path}")
+
+
+def _clean_xcode_bundles(bundles: set[str], directory: Path, env: Env = None) -> None:
     if not bundles:
         return
     import shutil
 
     base_dir = directory.resolve()
+    targets: list[Path] = []
     for bundle in sorted(bundles):
         path = Path(bundle)
         if not path.is_absolute() or path.is_symlink():
@@ -628,17 +641,19 @@ def _clean_xcode_bundles(
                 f"bundle path {bundle!r} must be an absolute non-symlink .xcresult bundle"
             )
         _assert_safe_bundle_path(path, bundle, base_dir, env)
+        if not path.exists():
+            continue
+        _reject_tracked_bundle(path)
+        targets.append(path)
+    for path in targets:
         if path.is_dir():
             shutil.rmtree(path)
-        elif path.exists():
+        else:
             path.unlink()
 
 
 def _validate_xcode_with_bundles(
-    command: list[str],
-    directory: Path,
-    reject_filters: Callable[[list[str], Path, str | None], None],
-    env: Mapping[str, str] | None = None,
+    command: list[str], directory: Path, reject_filters: FilterGuard, env: Env = None
 ) -> tuple[list[str], set[str]]:
     if not command:
         raise _xcode_command_error("command is empty")
@@ -650,11 +665,7 @@ def _validate_xcode_with_bundles(
         _require_xcode_test_action(command)
         reject_filters(command, directory, "swift")
         bundle = _flag_value(
-            command,
-            "-resultBundlePath",
-            allow_equals=False,
-            directory=directory,
-            env=env,
+            command, "-resultBundlePath", directory, env, allow_equals=False
         )
         return [_pin_executable(exe), *command[1:]], (
             {bundle} if bundle is not None else set()
@@ -669,10 +680,7 @@ def _validate_xcode_with_bundles(
 
 
 def validate_xcode_performance_command(
-    command: list[str],
-    directory: Path,
-    reject_filters: Callable[[list[str], Path, str | None], None],
-    env: Mapping[str, str] | None = None,
+    command: list[str], directory: Path, reject_filters: FilterGuard, env: Env = None
 ) -> list[str]:
     pinned, _ = _validate_xcode_with_bundles(command, directory, reject_filters, env)
     return pinned
@@ -683,8 +691,8 @@ def prepare_performance_gate(
     command: list[str],
     directory: Path,
     language: str | None,
-    reject_filters: Callable[[list[str], Path, str | None], None],
-    env: Mapping[str, str] | None = None,
+    reject_filters: FilterGuard,
+    env: Env = None,
     *,
     clean_bundles: bool = True,
 ) -> list[str]:
@@ -790,26 +798,20 @@ def _collect_xcode_count_issues(summary: dict[str, object]) -> list[str]:
     issues: list[str] = []
     if "skippedTests" not in summary:
         issues.append("Xcode performance report is missing required skippedTests")
-    else:
-        skipped = summary["skippedTests"]
-        if type(skipped) is not int:
-            issues.append("Xcode performance report skippedTests must be an integer")
-        elif skipped < 0:
-            issues.append("Xcode performance report has invalid skippedTests count")
-        elif skipped > 0:
-            issues.append(
-                f"HE-PERFORMANCE-SUITE: Performance tests must not be skipped: {skipped} skipped"
-            )
+    elif type(skipped := summary["skippedTests"]) is not int:
+        issues.append("Xcode performance report skippedTests must be an integer")
+    elif skipped < 0:
+        issues.append("Xcode performance report has invalid skippedTests count")
+    elif skipped > 0:
+        issues.append(
+            f"HE-PERFORMANCE-SUITE: Performance tests must not be skipped: {skipped} skipped"
+        )
     if "expectedFailures" not in summary:
         issues.append("Xcode performance report is missing required expectedFailures")
-    else:
-        expected = summary["expectedFailures"]
-        if type(expected) is not int:
-            issues.append(
-                "Xcode performance report expectedFailures must be an integer"
-            )
-        elif expected != 0:
-            issues.append("Xcode performance report must not contain expected failures")
+    elif type(expected := summary["expectedFailures"]) is not int:
+        issues.append("Xcode performance report expectedFailures must be an integer")
+    elif expected != 0:
+        issues.append("Xcode performance report must not contain expected failures")
     return issues
 
 
@@ -912,8 +914,7 @@ def _collect_scale_issues(name: str, unit: str, entry: dict[str, object]) -> lis
             large.get("max_ratio"), f"{name}.scale_large.max_ratio", positive=True
         ),
     )
-    errors = [error for _, error in parsed if error is not None]
-    if errors:
+    if errors := [error for _, error in parsed if error is not None]:
         return errors
     small_n, small_actual, large_n, large_actual, max_ratio = (
         value for value, _ in parsed if value is not None
@@ -951,10 +952,7 @@ def _collect_metric_issues(entry: object, index: int, seen: set[str]) -> list[st
         unit_text = "units"
     actual, actual_error = _parse_number(entry.get("actual"), f"{name}.actual")
     budget, budget_error = _parse_number(entry.get("budget"), f"{name}.budget")
-    if actual_error is not None:
-        issues.append(actual_error)
-    if budget_error is not None:
-        issues.append(budget_error)
+    issues.extend(err for err in (actual_error, budget_error) if err is not None)
     if actual is not None and budget is not None and actual > budget:
         issues.append(
             f"{name}: {actual:g} {unit_text} exceeds budget {budget:g} {unit_text}"
@@ -965,10 +963,11 @@ def _collect_metric_issues(entry: object, index: int, seen: set[str]) -> list[st
 
 def _collect_budget_issues(metrics: list[object]) -> list[str]:
     seen: set[str] = set()
-    issues: list[str] = []
-    for index, entry in enumerate(metrics):
-        issues.extend(_collect_metric_issues(entry, index, seen))
-    return issues
+    return [
+        issue
+        for index, entry in enumerate(metrics)
+        for issue in _collect_metric_issues(entry, index, seen)
+    ]
 
 
 def validate_performance_budget(path: Path) -> None:
@@ -988,11 +987,7 @@ def performance_budget_findings(path: Path) -> list[str]:
         report = json.loads(path.read_text())
     except (OSError, ValueError):
         return []
-    if (
-        not isinstance(report, dict)
-        or type(report.get("version")) is not int
-        or report["version"] != 1
-    ):
+    if not isinstance(report, dict) or type(report.get("version")) is not int:
         return []
-    metrics = report.get("metrics")
+    metrics = report.get("metrics") if report["version"] == 1 else None
     return _collect_budget_issues(metrics) if isinstance(metrics, list) else []
