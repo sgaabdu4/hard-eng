@@ -11,6 +11,7 @@ from ui_measure import NO_REACH_CONTROLS
 WORD = re.compile(r"\w")
 FIX_PART = re.compile(r"(?i)\bfix:\s*\S")
 ITEM_START = re.compile(r"image-\d+\.png\s*:")
+ITEM_SPLIT = re.compile(r";(?=\s*(?:image-\d+\.png\s*:|$))")
 KIND_TAG = re.compile(r"\[([A-Za-z-]+)\]")
 CLAIM = re.compile(
     r"(?i)\d+(?:\.\d+)?\s*(?:px|pt|rem|em)\b|\d+(?:\.\d+)?\s*:\s*1\b|#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})\b|#(?=\d*[a-f])[0-9a-f]{4}\b|\b(?:rgb|hsl)a?\("
@@ -103,11 +104,11 @@ class Item(NamedTuple):
 
 
 def fail_parts(line: str) -> tuple[list[str], str]:
-    """The parts of a Fail line before its last `Fix:`, and the Fix part. A part is a `;` piece; the opening sentence may come before the first item, and nothing inside a piece is cut."""
+    """The parts of a Fail line before its last `Fix:`, and the Fix part. A part ends only at a `;` that the next `image-N.png:` item or the `Fix:` follows, so a `;` inside a quoted DESIGN.md line or an item's own words cuts nothing, whatever the quote marks; the opening sentence may come before the first item."""
     text = split_rule_line(line)[2]
     fixes = list(FIX_PART.finditer(text))
     cut = fixes[-1].start() if fixes else len(text)
-    return [part for part in text[:cut].split(";") if part.strip()], text[cut:]
+    return [part for part in ITEM_SPLIT.split(text[:cut]) if part.strip()], text[cut:]
 
 
 def image_problem(rule_lines: list[str], keys: "Keys | None" = None) -> str | None:
@@ -199,11 +200,15 @@ def _uncited(text: str, design: str) -> str:
 
 
 def cite_problem(rule_lines: list[str], design: str) -> str | None:
-    """Why a Design system Fail line cannot stand: an item that code does not decide and quotes no DESIGN.md words and names no token or component of the design text, in double quotes."""
+    """Why a Design system Fail line cannot stand: an item that code does not decide and quotes no DESIGN.md words and names no token or component of the design text, in double quotes, in its own part or in the opening sentence of its line."""
     for line in rule_lines:
         if split_rule_line(line)[:2] != ("Design system", "Fail"):
             continue
-        for part in fail_parts(line)[0]:
+        parts = fail_parts(line)[0]
+        opening, first = part_item(parts[0]) if parts else ("", None)
+        if first is not None and _uncited(opening, design) != opening:
+            continue
+        for part in parts:
             item = part_item(part)[1]
             if (
                 item
