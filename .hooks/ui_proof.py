@@ -12,7 +12,12 @@ from typing import Protocol, cast
 from urllib.parse import urlparse
 
 from gate_config import JsonValue
-from native_ui import native_visible_set
+from native_ui import (
+    ASSETS,
+    NATIVE,
+    guideline_problem,
+    native_visible_set,
+)
 from plans import _is_test as is_test_path
 from ui_rules import COMMENT_LINE, is_theme_path
 
@@ -21,10 +26,6 @@ CONTENT_TYPE_HEADER = re.compile(r"(?im)^content-type:\s*([^\r\n]+)")
 CONTENT_LENGTH_HEADER = re.compile(r"(?im)^content-length:\s*([^\r\n]+)")
 MARKUP = frozenset(
     (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".css", ".scss", ".less")
-)
-ASSETS = frozenset(
-    (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".svg")
-    + (".woff", ".woff2", ".ttf", ".otf")
 )
 CATALOG_FOLDERS = frozenset(("l10n", "locales", "i18n", "messages"))
 PAGE_WRITE = re.compile(
@@ -49,7 +50,6 @@ UNCHANGED_LINE = re.compile(
     r"N/A — unchanged: !\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — \S"
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
-NATIVE = (".dart", ".swift", ".arb")
 MERGE_ROUTE = (
     "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
@@ -214,38 +214,6 @@ def browser_record_files(root: Path) -> list[tuple[Path, dict[str, object]]]:
         if isinstance(record, dict) and "sha256" in record and "image" in record:
             found.append((path, record))
     return found
-
-
-GUIDELINES = (
-    "textContrastGuideline",
-    "labeledTapTargetGuideline",
-    "iOSTapTargetGuideline",
-    "androidTapTargetGuideline",
-)
-
-
-def guideline_problem(root: Path, visible: list[str]) -> str | None:
-    """Each changed Flutter screen file has a widget test that imports it and checks the four accessibility guidelines."""
-    from flutter_screens import flutter_packages, screen_files
-
-    screens = [name for name in screen_files(root, visible) if name.endswith(".dart")]
-    packages = flutter_packages(root)
-    for screen in screens:
-        base = next(item for item in packages if screen.startswith(f"{item}lib/"))
-        inside = screen.removeprefix(f"{base}lib/")
-        tests = [
-            path.read_text(errors="replace")
-            for path in sorted((root / base / "test").rglob("*_test.dart"))
-        ]
-        covering = [
-            text for text in tests if inside in text and "meetsGuideline" in text
-        ]
-        if not covering:
-            return f"the Flutter screen {screen} changed, but no widget test imports it and calls meetsGuideline; add one"
-        for guideline in GUIDELINES:
-            if not any(guideline in text for text in covering):
-                return f"the widget test for {screen} does not check {guideline}; add it with meetsGuideline"
-    return None
 
 
 def merge_base(
@@ -673,7 +641,9 @@ def look_problem(
 
 
 def is_native(
-    visible: list[str], root: Path | None = None, head: str | None = None
+    visible: list[str],
+    root: Path | None = None,
+    head: str | Sequence[str] | None = None,
 ) -> bool:
     return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
 
@@ -694,8 +664,9 @@ def evidence_problem(
     plan_rel: str = "",
     plan_digest: str = "",
     full_read: str | None = None,
+    native_head: str | Sequence[str] | None = None,
 ) -> str | None:
-    if not is_native(visible, root, head) and (
+    if not is_native(visible, root, native_head or head) and (
         problem := measured_problem(root, head, after, routes)
     ):
         return problem
@@ -716,20 +687,25 @@ def ship_problem(
     plan_rel: str = "",
     plan_digest: str = "",
     full_read: bool = False,
+    native_head: str | Sequence[str] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `full_read` also needs one look run on this branch, after it left the base, that read every After image with no reuse."""
     from gate_config import generated_sources
     from ship_evidence import UI_APPEARANCE_UNCHANGED
 
-    changes = []
-    for item in files:
-        for name, is_new in ui_names(item, patterns):
-            patch = item.get("patch") if is_new else None
-            local = root / name
-            text = local.read_text(errors="replace") if local.is_file() else None
-            changes.append(
-                Change(name, patch if isinstance(patch, str) else None, text)
-            )
+    changes = [
+        Change(
+            name,
+            patch
+            if isinstance(patch := item.get("patch") if is_new else None, str)
+            else None,
+            (root / name).read_text(errors="replace")
+            if (root / name).is_file()
+            else None,
+        )
+        for item in files
+        for name, is_new in ui_names(item, patterns)
+    ]
     visible = visible_files(changes)
     visible = [name for name in visible if name not in generated_sources(root, visible)]
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
@@ -749,7 +725,12 @@ def ship_problem(
         root, [name for name in visible if (root / name).is_file()]
     ):
         return problem
-    if videos and not after_urls and visible and not is_native(visible, root, head):
+    if (
+        videos
+        and not after_urls
+        and visible
+        and not is_native(visible, root, native_head or head)
+    ):
         return "the After is a video only; a web change also needs a measured After image, which `browser capture` writes at every width"
     after = [download(root, url) for url in after_urls]
     if not after:
@@ -766,6 +747,7 @@ def ship_problem(
         plan_rel,
         verified_digest,
         merge_base(root, base_ref, head=head, base_sha=base_sha) if full_read else None,
+        native_head=native_head,
     )
 
 
@@ -987,6 +969,7 @@ def ui_evidence(
                 plan_rel=plan_rel,
                 plan_digest=plan_digest,
                 full_read=merged is None,
+                native_head=(commit, pull.head_sha),
             )
         except ValueError as error:
             if merged is None:

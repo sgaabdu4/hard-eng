@@ -5,11 +5,23 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 from gate_config import listed_names, nonproduction_source
 
 NATIVE_LANGUAGES = frozenset(("dart", "swift"))
+ASSETS = frozenset(
+    (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".svg")
+    + (".woff", ".woff2", ".ttf", ".otf")
+)
+NATIVE = (".dart", ".swift", ".arb")
+GUIDELINES = (
+    "textContrastGuideline",
+    "labeledTapTargetGuideline",
+    "iOSTapTargetGuideline",
+    "androidTapTargetGuideline",
+)
 WEB_LANGUAGES = frozenset(("javascript", "deno"))
 WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
 WEB_UI_SUFFIXES = frozenset(
@@ -63,25 +75,43 @@ def _commit_if_present(root: Path, head: str | None) -> str | None:
     return head if probe.returncode == 0 else None
 
 
+def _is_sparse_omitted(root: Path, rel_path: str) -> bool:
+    if not (root / ".git").exists():
+        return False
+    probe = subprocess.run(
+        ["git", "ls-files", "-v", "--", rel_path],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    return probe.returncode == 0 and probe.stdout.startswith(b"S ")
+
+
+def _git_show(root: Path, commit: str, rel_path: str) -> str | None:
+    spec = f"{commit}:{rel_path}"
+    result = subprocess.run(
+        ["git", "show", spec],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode("utf-8", errors="ignore")
+
+
 def _read_at(root: Path, rel_path: str, commit: str | None) -> str | None:
     if commit is not None:
-        spec = f"{commit}:{rel_path}"
-        result = subprocess.run(
-            ["git", "show", spec],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            return None
-        return result.stdout.decode("utf-8", errors="ignore")
+        return _git_show(root, commit, rel_path)
     path = root / rel_path
-    if not path.is_file():
-        return None
-    try:
-        return path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return None
+    if path.is_file():
+        try:
+            return path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return None
+    if _is_sparse_omitted(root, rel_path):
+        return _git_show(root, "HEAD", rel_path)
+    return None
 
 
 def _gate_ui_context(
@@ -231,7 +261,7 @@ def native_visible_set(
     root: Path | None,
     native_suffixes: tuple[str, ...],
     asset_suffixes: frozenset[str],
-    head: str | None = None,
+    head: str | Sequence[str] | None = None,
 ) -> bool:
     """True when visible changes are native Dart/Swift files or assets owned by native packages."""
     if not visible:
@@ -243,6 +273,12 @@ def native_visible_set(
         return False
     if root is None:
         return any(name.endswith(native_suffixes) for name in visible)
+    if head is not None and not isinstance(head, str):
+        heads = list(dict.fromkeys(head))
+        return bool(heads) and all(
+            native_visible_set(visible, root, native_suffixes, asset_suffixes, item)
+            for item in heads
+        )
     commit = _commit_if_present(root, head)
     if head is not None and (root / ".git").exists() and commit is None:
         return False
@@ -253,3 +289,27 @@ def native_visible_set(
     if all(flag is True for flag in flags):
         return True
     return _repo_is_native_only(root, packages, ui_paths, commit)
+
+
+def guideline_problem(root: Path, visible: list[str]) -> str | None:
+    """Each changed Flutter screen file has a widget test that imports it and checks the four accessibility guidelines."""
+    from flutter_screens import flutter_packages, screen_files
+
+    screens = [name for name in screen_files(root, visible) if name.endswith(".dart")]
+    packages = flutter_packages(root)
+    for screen in screens:
+        base = next(item for item in packages if screen.startswith(f"{item}lib/"))
+        inside = screen.removeprefix(f"{base}lib/")
+        tests = [
+            path.read_text(errors="replace")
+            for path in sorted((root / base / "test").rglob("*_test.dart"))
+        ]
+        covering = [
+            text for text in tests if inside in text and "meetsGuideline" in text
+        ]
+        if not covering:
+            return f"the Flutter screen {screen} changed, but no widget test imports it and calls meetsGuideline; add one"
+        for guideline in GUIDELINES:
+            if not any(guideline in text for text in covering):
+                return f"the widget test for {screen} does not check {guideline}; add it with meetsGuideline"
+    return None

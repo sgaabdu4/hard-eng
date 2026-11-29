@@ -323,4 +323,20 @@ def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
     commit(moved, "later move of flutter package to root")
 
     assert not ui_proof.is_native(["app/web/icons/brand.svg"], moved, pr_head)
+    later_head = git(moved, "rev-parse", "HEAD").strip()
+    assert not ui_proof.is_native(
+        ["app/web/icons/brand.svg"], moved, (later_head, pr_head)
+    )
     assert not ui_proof.is_native(["app/assets/icon.svg"], moved, "a" * 40)
+
+    sparse = tmp_path / "sparse-swift"
+    init(sparse)
+    (sparse / "Sources/App").mkdir(parents=True)
+    (sparse / "Resources").mkdir()
+    (sparse / "Sources/App/View.swift").write_text("import SwiftUI\n")
+    (sparse / "Resources/example.svg").write_text("<svg></svg>\n")
+    (sparse / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    commit(sparse, "swift app")
+    git(sparse, "update-index", "--skip-worktree", "Sources/App/View.swift")
+    (sparse / "Sources/App/View.swift").unlink()
+    assert ui_proof.is_native(["Resources/example.svg"], sparse)
