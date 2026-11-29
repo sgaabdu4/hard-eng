@@ -1,5 +1,6 @@
 """Split a pytest tests gate over CI shards; only a shard run or a full check loads this."""
 
+import ast
 import json
 import os
 import re
@@ -55,9 +56,12 @@ MOVED_VARIABLES = {
 SHORT_CONFIG = re.compile(r"-c(?!-)")
 CHECK_LINE = re.compile(r'(\.hooks/hard-eng\.py check --base "\$BASE_SHA")')
 IMPACT_LINE = re.compile(
-    r'(\.hooks/hard-eng\.py impact --base "\$BASE_SHA"(?: --(?:only|skip)-language \w+)?)'
+    r'(\.hooks/hard-eng\.py[ \t]+impact[ \t]+--base[ \t]+"\$BASE_SHA"'
+    r"(?:[ \t]+--(?:only|skip)-language[ \t]+\w+)?)"
     r"(?=[ \t]*(?:[>|&;\n]|$))"
 )
+SHARD_REST_FLAG = re.compile(r"--shard[ \t]+rest\b")
+SHARD_VAR_FLAG = re.compile(r'--shard[ \t]+"\$SHARD"')
 JOB_NAME = re.compile(r"(?m)^  ([\w-]+):\n")
 SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
@@ -182,7 +186,9 @@ def _string_list(value: object, default: list[str]) -> list[str]:
     return default
 
 
-def _pytest_discovery(directory: Path) -> tuple[Path, list[str], list[str]]:
+def _pytest_discovery(
+    directory: Path,
+) -> tuple[Path, list[str], list[str], list[str], list[str]]:
     folder = directory.resolve()
     for base in (folder, *folder.parents):
         for name in PYTEST_FILES:
@@ -197,8 +203,10 @@ def _pytest_discovery(directory: Path) -> tuple[Path, list[str], list[str]]:
                 base,
                 _string_list(table.get("testpaths"), ["."]),
                 _string_list(table.get("python_files"), ["test_*.py", "*_test.py"]),
+                _string_list(table.get("python_functions"), ["test"]),
+                _string_list(table.get("python_classes"), ["Test"]),
             )
-    return folder, ["."], ["test_*.py", "*_test.py"]
+    return folder, ["."], ["test_*.py", "*_test.py"], ["test"], ["Test"]
 
 
 def _testpath_starts(base: Path, entry: str) -> list[Path]:
@@ -214,13 +222,60 @@ def _testpath_starts(base: Path, entry: str) -> list[Path]:
     ]
 
 
-def _testpath_files(start: Path, patterns: list[str]) -> list[Path]:
+def _pytest_name_match(name: str, patterns: list[str]) -> bool:
+    return any(
+        name.startswith(pattern) or fnmatchcase(name, pattern) for pattern in patterns
+    )
+
+
+def _is_test_class(node: ast.ClassDef, cls_patterns: list[str]) -> bool:
+    if _pytest_name_match(node.name, cls_patterns):
+        return True
+    return any(
+        (isinstance(base, ast.Name) and base.id == "TestCase")
+        or (isinstance(base, ast.Attribute) and base.attr == "TestCase")
+        for base in node.bases
+    )
+
+
+def _defines_pytest_tests(
+    path: Path, fn_patterns: list[str], cls_patterns: list[str]
+) -> bool:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError):
+        return False
+    for node in tree.body:
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ) and _pytest_name_match(node.name, fn_patterns):
+            return True
+        if (
+            isinstance(node, ast.ClassDef)
+            and _is_test_class(node, cls_patterns)
+            and any(
+                isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and _pytest_name_match(child.name, fn_patterns)
+                for child in node.body
+            )
+        ):
+            return True
+    return False
+
+
+def _testpath_files(
+    start: Path,
+    patterns: list[str],
+    fn_patterns: list[str],
+    cls_patterns: list[str],
+) -> list[Path]:
     if start.is_file():
+        if start.suffix != ".py" or start.name in {"conftest.py", "__init__.py"}:
+            return []
+        if any(fnmatchcase(start.name, pattern) for pattern in patterns):
+            return [start]
         return (
-            [start]
-            if start.suffix == ".py"
-            and start.name not in {"conftest.py", "__init__.py"}
-            else []
+            [start] if _defines_pytest_tests(start, fn_patterns, cls_patterns) else []
         )
     return [
         path
@@ -235,7 +290,7 @@ def discover_test_files(
 ) -> tuple[Path, dict[str, int]]:
     """List pytest test files and byte sizes using only stdlib before pytest exists."""
     directory = (root / group["path"]).resolve()
-    base, testpaths, patterns = _pytest_discovery(directory)
+    base, testpaths, patterns, fn_patterns, cls_patterns = _pytest_discovery(directory)
     children = [
         (root / child["path"]).resolve()
         for child in (every or [])
@@ -245,7 +300,7 @@ def discover_test_files(
     sizes: dict[str, int] = {}
     for entry in testpaths:
         for start in _testpath_starts(base, entry):
-            for path in _testpath_files(start, patterns):
+            for path in _testpath_files(start, patterns, fn_patterns, cls_patterns):
                 rel = path.relative_to(base)
                 if SKIP_TEST_DIRS & set(rel.parts) or any(
                     path.is_relative_to(child) for child in children
@@ -810,9 +865,9 @@ def _migrate_split_impact(content: str) -> str:
         return content
     checks, sep, tail = rest.partition("\n  tests:\n")
     tests, gate_sep, gate_job = tail.partition("\n  hard-eng:\n")
-    if " --shard rest" in checks:
+    if SHARD_REST_FLAG.search(checks):
         checks = IMPACT_LINE.sub(r"\1 --shard rest", checks)
-    if ' --shard "$SHARD"' in tests:
+    if SHARD_VAR_FLAG.search(tests):
         tests = IMPACT_LINE.sub(r'\1 --shard "$SHARD"', tests)
     return head + found + checks + sep + tests + gate_sep + gate_job
 

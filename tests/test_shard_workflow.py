@@ -451,7 +451,9 @@ def test_proven_guard_requires_a_valid_impact_step_in_job_covers() -> None:
     assert not ci_jobs.runs_whole_check(fake_impact_wf)
 
 
-@pytest.mark.parametrize("lang_flag", ["", " --only-language python"])
+@pytest.mark.parametrize(
+    "lang_flag", ["", " --only-language python", " --only-language  python"]
+)
 def test_updating_base_matrix_workflow_adds_shard_flag_to_impact(
     tmp_path: Path, lang_flag: str
 ) -> None:
@@ -501,18 +503,24 @@ def test_updating_base_matrix_workflow_adds_shard_flag_to_impact(
 
 
 @pytest.mark.parametrize(
-    ("pattern", "plain_rel", "dart_rel"),
+    ("pattern", "plain_rel", "dart_rel", "helper_rel"),
     [
-        ("tests/*", "tests/unit/test_plain.py", "tests/dart_suite/test_uses_dart.py"),
+        (
+            "tests/*",
+            "tests/test_line_coverage.py",
+            "tests/dart_suite/test_uses_dart.py",
+            "tests/switch_off_forms.py",
+        ),
         (
             "tests/integration/*_scenario.py",
             "tests/integration/plain_scenario.py",
             "tests/integration/dart_scenario.py",
+            "tests/integration/helper_scenario.py",
         ),
     ],
 )
 def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
-    tmp_path: Path, pattern: str, plain_rel: str, dart_rel: str
+    tmp_path: Path, pattern: str, plain_rel: str, dart_rel: str, helper_rel: str
 ) -> None:
     import ci_setup
     import shards
@@ -525,11 +533,15 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
     )
     plain = tmp_path / plain_rel
     dart = tmp_path / dart_rel
-    plain.parent.mkdir(parents=True, exist_ok=True)
-    dart.parent.mkdir(parents=True, exist_ok=True)
+    helper = tmp_path / helper_rel
+    for path in (plain, dart, helper):
+        path.parent.mkdir(parents=True, exist_ok=True)
     plain.write_text("def test_ok() -> None:\n    assert True\n")
     dart.write_text(
         "import pytest\n\n@pytest.mark.dart\ndef test_dart() -> None:\n    assert True\n"
+    )
+    helper.write_text(
+        'SAMPLE = """\ndef test_inside_string() -> None:\n    pass\n"""\n'
     )
     group: Group = {
         "path": ".",
