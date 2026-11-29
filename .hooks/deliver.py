@@ -76,7 +76,9 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
         return adopt()
     if args.command == "bloat-audit":
         from bloat_audit import bloat_audit_command
+        from tool_setup import ensure_python_runtime
 
+        ensure_python_runtime()
         return bloat_audit_command(root, args.paths, args.limit, args.as_json)
     if args.command == "ci-usage":
         from ci_usage import ci_usage

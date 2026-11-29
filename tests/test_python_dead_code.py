@@ -1,12 +1,14 @@
 """HE-NO-SWITCH-OFF: Vulture/Deptry switch-off refusal, tool-config parity, test-only private helpers and empty Python files."""
 
 import json
+import time
 import tomllib
 from pathlib import Path
 
 import gate_config
 import pytest
 import python_dead_code as pdc
+import python_dead_code_ast as pdc_ast
 import whole_project
 from conftest import SOURCE, commit, init
 
@@ -633,6 +635,135 @@ def test_unmanifested_snapshot_where_dot_and_conditional_closure_imports(
         "pkg/unused_backend.py:1 defines private _compute used only in tests; delete it or move it to tests",
         "src/pkg/lexer.py:1 defines private _normalize used only in tests; delete it or move it to tests",
     ]
+
+
+def test_hatch_setuptools_packages_tool_only_pyproject_and_branch_closure_envs(
+    tmp_path: Path,
+) -> None:
+    hatch_root = _repo(
+        tmp_path / "hatch_multi",
+        {
+            "pyproject.toml": (
+                '[project]\nname = "multi"\nversion = "0.1.0"\n\n'
+                "[tool.hatch.build.targets.wheel]\n"
+                'packages = ["lib/shared", "src/tools"]\n'
+            ),
+            "lib/shared/__init__.py": "",
+            "lib/shared/util.py": "def _fmt(v: str) -> str:\n    return v.strip()\n",
+            "src/tools/__init__.py": "",
+            "src/tools/launcher.py": "def _launch() -> int:\n    return 1\n",
+            "src/tools/app.py": (
+                "from shared.util import _fmt\n"
+                "from tools.launcher import _launch\n\n"
+                "def main() -> tuple[str, int]:\n"
+                "    return _fmt(' ok '), _launch()\n"
+            ),
+            "lib/tools/__init__.py": "",
+            "lib/tools/launcher.py": "def _launch() -> int:\n    return 9\n",
+            "tests/test_hatch.py": (
+                "from lib.tools.launcher import _launch as legacy_launch\n"
+                "from shared.util import _fmt\n"
+                "from tools.launcher import _launch\n\n"
+                "def test_all() -> None:\n"
+                "    assert _fmt('a') == 'a'\n"
+                "    assert _launch() + legacy_launch() == 10\n"
+            ),
+        },
+    )
+    assert _dead_code_lines(hatch_root) == [
+        "lib/tools/launcher.py:1 defines private _launch used only in tests; delete it or move it to tests",
+    ]
+
+    flow_root = _repo(
+        tmp_path / "flow_and_setuptools",
+        {
+            "pyproject.toml": (
+                '[project]\nname = "flow"\nversion = "0.1.0"\n\n'
+                '[tool.setuptools]\npackages = ["pkg"]\n'
+            ),
+            "examples/tutorial/pyproject.toml": "[tool.ruff]\nline-length = 100\n",
+            "examples/tutorial/src/pkg/__init__.py": "",
+            "examples/tutorial/src/pkg/lexer.py": (
+                "def _normalize(x: str) -> str:\n    return x.lower()\n"
+            ),
+            "examples/tutorial/run.py": (
+                "from pkg.lexer import _normalize\n\n"
+                "def main() -> str:\n"
+                "    return _normalize(' hi ')\n"
+            ),
+            "pkg/__init__.py": "",
+            "pkg/lexer.py": "def _normalize(x: str) -> str:\n    return x.strip()\n",
+            "src/pkg/__init__.py": "",
+            "src/pkg/lexer.py": "def _normalize(x: str) -> str:\n    return x.upper()\n",
+            "pkg/default_be.py": "def _run() -> int:\n    return 1\n",
+            "pkg/alt_be.py": "def _run() -> int:\n    return 2\n",
+            "pkg/fast_be.py": "def _compute() -> int:\n    return 3\n",
+            "pkg/slow_be.py": (
+                "def _compute() -> int:\n    return 4\n\n"
+                "def compute() -> int:\n    return 5\n"
+            ),
+            "pkg/runner.py": (
+                "def execute(cond: bool) -> int:\n"
+                "    import pkg.default_be as backend\n\n"
+                "    def cb() -> int:\n"
+                "        return backend._run()\n\n"
+                "    if cond:\n"
+                "        import pkg.alt_be as backend\n"
+                "    return cb()\n\n"
+                "def pick(cond: bool) -> int:\n"
+                "    if cond:\n"
+                "        import pkg.fast_be as backend\n"
+                "        return backend._compute()\n"
+                "    else:\n"
+                "        import pkg.slow_be as backend\n"
+                "        return backend.compute()\n"
+            ),
+            "tests/test_flow.py": (
+                "from pkg.alt_be import _run as alt_run\n"
+                "from pkg.default_be import _run as default_run\n"
+                "from pkg.fast_be import _compute as fast_compute\n"
+                "from pkg.lexer import _normalize\n"
+                "from pkg.slow_be import _compute as slow_compute\n"
+                "from src.pkg.lexer import _normalize as legacy_normalize\n\n"
+                "def test_all() -> None:\n"
+                "    assert _normalize(' x ') == 'x'\n"
+                "    assert legacy_normalize('x') == 'X'\n"
+                "    assert default_run() + alt_run() + fast_compute() + slow_compute() == 10\n"
+            ),
+        },
+    )
+    assert _dead_code_lines(flow_root) == [
+        "pkg/slow_be.py:1 defines private _compute used only in tests; delete it or move it to tests",
+        "src/pkg/lexer.py:1 defines private _normalize used only in tests; delete it or move it to tests",
+    ]
+
+
+def test_python_layout_indexing_scales_linearly_with_200_packages(
+    tmp_path: Path,
+) -> None:
+    texts: dict[str, str] = {}
+    py_files: list[str] = []
+    for idx in range(200):
+        base = f"packages/p_{idx:03d}"
+        texts[f"{base}/pyproject.toml"] = (
+            f'[project]\nname = "p-{idx:03d}"\nversion = "0.1.0"\n\n'
+            '[tool.setuptools.packages.find]\nwhere = ["src"]\n'
+        )
+        for mod in ("a", "b"):
+            rel = f"{base}/src/mod_{idx:03d}/{mod}.py"
+            texts[rel] = "VALUE = 1\n"
+            py_files.append(rel)
+    start = time.perf_counter()
+    layout = pdc_ast.build_py_layout(tmp_path, py_files, texts=texts)
+    for idx in range(200):
+        hits = pdc_ast.resolve_py_targets(
+            f"packages/p_{idx:03d}/src/mod_{idx:03d}/a.py",
+            f"mod_{idx:03d}.b",
+            layout,
+        )
+        assert hits == (f"packages/p_{idx:03d}/src/mod_{idx:03d}/b.py",)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 0.5, f"200-package layout indexing took {elapsed:.3f}s"
 
 
 def test_hard_eng_self_check_has_zero_dead_code_or_switch_off_findings() -> None:

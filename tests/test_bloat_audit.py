@@ -391,6 +391,60 @@ def test_bloat_audit_resolves_dart_path_deps_and_skips_untracked_pubspec_in_git(
         item["path"] for item in plain_report["test_only_modules"]
     ]
 
+    override_root = _repo(
+        tmp_path / "dart_yaml_overrides",
+        {
+            "apps/app/pubspec.yaml": (
+                "name: override_app\n"
+                "dependencies:\n"
+                "  remote_git: { git: { url: https://example.com/r.git, path: ../../packages/widgets } }\n"
+                "  widgets: { path: ../../plugins/experimental/widgets }\n"
+                "dependency_overrides:\n"
+                "  widgets: 1.2.3\n"
+            ),
+            "apps/app/lib/main.dart": (
+                "import 'package:widgets/button.dart';\n"
+                "import 'package:remote_git/button.dart';\n"
+                "void main() { button(); }\n"
+            ),
+            "packages/widgets/pubspec.yaml": "name: widgets\n",
+            "packages/widgets/lib/button.dart": "int button() => 1;\n",
+            "packages/widgets/test/button_test.dart": (
+                "import 'package:widgets/button.dart';\nvoid main() { button(); }\n"
+            ),
+            "plugins/experimental/widgets/pubspec.yaml": "name: widgets\n",
+            "plugins/experimental/widgets/lib/button.dart": "int button() => 2;\n",
+            "plugins/experimental/widgets/test/button_test.dart": (
+                "import 'package:widgets/button.dart';\nvoid main() { button(); }\n"
+            ),
+        },
+    )
+    override_only = [
+        item["path"]
+        for item in bloat_audit.audit_repository(override_root)["test_only_modules"]
+    ]
+    assert "packages/widgets/lib/button.dart" in override_only
+    assert "plugins/experimental/widgets/lib/button.dart" in override_only
+
+
+def test_dart_package_lookup_scales_linearly_with_200_packages(tmp_path: Path) -> None:
+    pubspecs: list[str] = []
+    for idx in range(200):
+        rel = f"packages/d_{idx:03d}/pubspec.yaml"
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"name: d_{idx:03d}\n")
+        pubspecs.append(rel)
+    start = time.perf_counter()
+    dart_index = bloat_audit._dart_packages(tmp_path, pubspecs)
+    for idx in range(200):
+        resolved = bloat_audit._resolve_dart_package(
+            f"packages/d_{idx:03d}/lib/main.dart", f"d_{idx:03d}", dart_index
+        )
+        assert resolved == f"packages/d_{idx:03d}/"
+    elapsed = time.perf_counter() - start
+    assert elapsed < 1.0, f"200-package Dart lookup took {elapsed:.3f}s"
+
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
     tmp_path: Path,
