@@ -748,7 +748,7 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
     assert captured_calls[3][1]["UV_CONFIG_FILE"] == str(ext_cfg.resolve())
 
 
-def test_dart_pubspec_blocks_alias_paths_and_checkout_tmpdir(
+def test_dart_pubspec_blocks_alias_paths_and_checkout_config_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dart_root = tmp_path / "DartAliasRepo"
@@ -782,24 +782,64 @@ def test_dart_pubspec_blocks_alias_paths_and_checkout_tmpdir(
             assert dart_pubspec._safe_import_yaml(dart_root) is None
         with monkeypatch.context() as mp:
             mp.setenv("UV_CONFIG_FILE", str(alias / "missing" / "uv.toml"))
-            assert "UV_CONFIG_FILE" not in dart_pubspec._worker_env(
-                root_resolved, root_id
-            )
+            env_alias, _ = dart_pubspec._worker_env(root_resolved, root_id)
+            assert "UV_CONFIG_FILE" not in env_alias
     assert not sentinel.exists()
 
-    repo_tmp = dart_root / "tmp"
-    repo_tmp.mkdir()
-    captured = _capture_uv_calls(monkeypatch)
+    ext_xdg = tmp_path / "ext_xdg"
+    ext_xdg.mkdir()
     with monkeypatch.context() as mp:
-        mp.setenv("TMPDIR", str(repo_tmp))
-        mp.setattr(tempfile, "tempdir", None)
-        dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
-        mp.setattr(dart_pubspec, "_FALLBACK_TEMP_DIRS", ())
-        dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+        mp.setenv("XDG_CONFIG_HOME", str(dart_root / ".config"))
+        mp.setenv("XDG_CONFIG_DIRS", f"{dart_root / 'etc'}{os.pathsep}{ext_xdg}")
+        mp.setenv("APPDATA", str(dart_root / "appdata"))
+        mp.setenv("USERPROFILE", str(dart_root))
+        env_xdg, no_cfg = dart_pubspec._worker_env(root_resolved, root_id)
+        assert not no_cfg and "XDG_CONFIG_HOME" not in env_xdg
+        assert env_xdg["XDG_CONFIG_DIRS"] == str(ext_xdg)
+        assert "APPDATA" not in env_xdg and "USERPROFILE" not in env_xdg
+        mp.setenv("XDG_CONFIG_HOME", str(ext_xdg))
+        mp.setenv("XDG_CONFIG_DIRS", str(dart_root / "etc"))
+        mp.setenv("HOME", str(dart_root))
+        env_home, no_cfg_home = dart_pubspec._worker_env(root_resolved, root_id)
+        assert env_home["XDG_CONFIG_HOME"] == str(ext_xdg)
+        assert "XDG_CONFIG_DIRS" not in env_home and "HOME" not in env_home
+        assert no_cfg_home
+
+
+def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dart_root = tmp_path / "DartTmpRepo"
+    repo_tmp = dart_root / "tmp"
+    repo_tmp.mkdir(parents=True)
+    root_resolved = dart_root.resolve()
+    root_id = dart_pubspec._dir_identity(root_resolved)
+    captured = _capture_uv_calls(monkeypatch)
+
+    def fail_gettempdir() -> str:
+        raise AssertionError("tempfile.gettempdir must not probe checkout TMPDIR")
+
+    monkeypatch.setattr(tempfile, "gettempdir", fail_gettempdir)
+    monkeypatch.setenv("TMPDIR", str(repo_tmp))
+    dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+    monkeypatch.setenv("HOME", str(dart_root))
+    dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+    assert list(repo_tmp.iterdir()) == []
+
     cmd0, env0, cwd0 = captured[0]
     assert not dart_pubspec._is_under_dir(Path(cwd0).resolve(), root_resolved, root_id)
     assert "TMPDIR" not in env0 and "--no-config" not in cmd0
-    assert "--no-config" in captured[1][0]
+    cmd1, env1, _ = captured[1]
+    assert "HOME" not in env1 and "--no-config" in cmd1
+
+    for var in ("TEMP", "TMP", "SystemRoot"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(dart_pubspec, "_FALLBACK_TEMP_DIRS", ())
+    with pytest.raises(
+        RuntimeError, match="writable temporary directory outside the repository"
+    ):
+        dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+    assert list(repo_tmp.iterdir()) == []
 
 
 def test_dart_pubspec_safe_import_yaml_is_thread_safe(
