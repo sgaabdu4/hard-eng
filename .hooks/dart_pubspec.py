@@ -6,6 +6,7 @@ import site
 import subprocess
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import ModuleType
@@ -14,7 +15,18 @@ from python_package_layout import ancestor_dirs
 
 _PUBSPEC_KEYS = ("name", "dependencies", "dev_dependencies", "dependency_overrides")
 _MISSING_YAML_MSG = "Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
-_STRIP_ENV = frozenset({"PYTHONPATH", "PYTHONSTARTUP"})
+_STRIP_ENV = frozenset(
+    {
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "UV_WORKING_DIR",
+        "UV_PROJECT",
+        "UV_PROJECT_ENVIRONMENT",
+    }
+)
+_TEMP_ENV_VARS = ("TMPDIR", "TEMP", "TMP")
+_FALLBACK_TEMP_DIRS = ("/tmp", "/var/tmp")
+_YAML_IMPORT_LOCK = threading.Lock()
 _PUBSPEC_LOADER_SCRIPT = (
     "import json, pathlib, sys, yaml\n"
     "payload = json.loads(sys.stdin.read())\n"
@@ -109,44 +121,79 @@ def _parse_worker_json(stdout: str) -> list[tuple[str, dict[object, object]]]:
     ]
 
 
-def _trusted_site_dirs() -> tuple[Path, ...]:
-    dirs: list[Path] = []
+def _dir_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _is_under_dir(
+    candidate: Path,
+    target_resolved: Path,
+    target_id: tuple[int, int] | None,
+) -> bool:
+    if candidate == target_resolved or candidate.is_relative_to(target_resolved):
+        return True
+    if target_id is None:
+        return False
+    cur = candidate
+    while True:
+        if _dir_identity(cur) == target_id:
+            return True
+        parent = cur.parent
+        if parent == cur:
+            return False
+        cur = parent
+
+
+def _trusted_site_dirs() -> tuple[tuple[Path, tuple[int, int] | None], ...]:
+    dirs: list[tuple[Path, tuple[int, int] | None]] = []
     for entry in site.getsitepackages():
         try:
-            dirs.append(Path(entry).resolve())
+            resolved = Path(entry).resolve()
         except OSError:
             continue
+        dirs.append((resolved, _dir_identity(resolved)))
     return tuple(dirs)
 
 
 def _is_untrusted_checkout_path(
-    path: Path, root_resolved: Path, site_dirs: tuple[Path, ...]
+    path: Path,
+    root_resolved: Path,
+    root_id: tuple[int, int] | None,
+    site_dirs: tuple[tuple[Path, tuple[int, int] | None], ...],
 ) -> bool:
     try:
         resolved = path.resolve()
     except OSError:
         return True
-    if resolved != root_resolved and not resolved.is_relative_to(root_resolved):
+    if not _is_under_dir(resolved, root_resolved, root_id):
         return False
     return not any(
-        resolved == site_dir or resolved.is_relative_to(site_dir)
-        for site_dir in site_dirs
+        _is_under_dir(resolved, site_dir, site_id) for site_dir, site_id in site_dirs
     )
 
 
 def _module_is_untrusted(
-    mod: ModuleType, root_resolved: Path, site_dirs: tuple[Path, ...]
+    mod: ModuleType,
+    root_resolved: Path,
+    root_id: tuple[int, int] | None,
+    site_dirs: tuple[tuple[Path, tuple[int, int] | None], ...],
 ) -> bool:
     mod_file = getattr(mod, "__file__", None)
     if isinstance(mod_file, str) and _is_untrusted_checkout_path(
-        Path(mod_file), root_resolved, site_dirs
+        Path(mod_file), root_resolved, root_id, site_dirs
     ):
         return True
     mod_paths = getattr(mod, "__path__", None)
     if mod_paths is not None:
         return any(
             isinstance(entry, str)
-            and _is_untrusted_checkout_path(Path(entry), root_resolved, site_dirs)
+            and _is_untrusted_checkout_path(
+                Path(entry), root_resolved, root_id, site_dirs
+            )
             for entry in mod_paths
         )
     return False
@@ -154,65 +201,112 @@ def _module_is_untrusted(
 
 def _safe_import_yaml(root: Path) -> ModuleType | None:
     root_resolved = root.resolve()
+    root_id = _dir_identity(root_resolved)
     site_dirs = _trusted_site_dirs()
-    existing = sys.modules.get("yaml")
-    if existing is not None and _module_is_untrusted(
-        existing, root_resolved, site_dirs
+    with _YAML_IMPORT_LOCK:
+        existing = sys.modules.get("yaml")
+        if existing is not None and _module_is_untrusted(
+            existing, root_resolved, root_id, site_dirs
+        ):
+            return None
+        saved = sys.path[:]
+        sys.path[:] = [
+            entry
+            for entry in saved
+            if not _is_untrusted_checkout_path(
+                Path(entry or "."), root_resolved, root_id, site_dirs
+            )
+        ]
+        try:
+            import yaml
+        except ModuleNotFoundError:
+            return None
+        finally:
+            sys.path[:] = saved
+        if _module_is_untrusted(yaml, root_resolved, root_id, site_dirs):
+            return None
+        return yaml
+
+
+def _resolve_env_path(
+    raw: str, root_resolved: Path, root_id: tuple[int, int] | None
+) -> Path | None:
+    expanded = Path(raw).expanduser()
+    try:
+        lexical = Path(os.path.abspath(expanded))
+        resolved = expanded.resolve()
+    except OSError:
+        return None
+    if _is_under_dir(lexical, root_resolved, root_id) or _is_under_dir(
+        resolved, root_resolved, root_id
     ):
         return None
-    saved = sys.path[:]
-    sys.path[:] = [
-        entry
-        for entry in saved
-        if not _is_untrusted_checkout_path(Path(entry or "."), root_resolved, site_dirs)
-    ]
-    try:
-        import yaml
-    except ModuleNotFoundError:
-        return None
-    finally:
-        sys.path[:] = saved
-    if _module_is_untrusted(yaml, root_resolved, site_dirs):
-        return None
-    return yaml
+    return resolved
 
 
-def _worker_env(root_resolved: Path) -> dict[str, str]:
+def _worker_env(root_resolved: Path, root_id: tuple[int, int] | None) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
-    raw_cfg = env.get("UV_CONFIG_FILE")
-    if raw_cfg:
-        try:
-            cfg_path = Path(raw_cfg).expanduser().resolve()
-        except OSError:
+    if raw_cfg := env.get("UV_CONFIG_FILE"):
+        safe_cfg = _resolve_env_path(raw_cfg, root_resolved, root_id)
+        if safe_cfg is None:
             env.pop("UV_CONFIG_FILE", None)
         else:
-            if cfg_path == root_resolved or cfg_path.is_relative_to(root_resolved):
-                env.pop("UV_CONFIG_FILE", None)
-            else:
-                env["UV_CONFIG_FILE"] = str(cfg_path)
+            env["UV_CONFIG_FILE"] = str(safe_cfg)
+    for tmp_var in _TEMP_ENV_VARS:
+        if (raw_tmp := env.get(tmp_var)) and _resolve_env_path(
+            raw_tmp, root_resolved, root_id
+        ) is None:
+            env.pop(tmp_var, None)
     return env
+
+
+def _safe_temp_base(
+    root_resolved: Path, root_id: tuple[int, int] | None
+) -> tuple[str | None, bool]:
+    try:
+        default_tmp = Path(tempfile.gettempdir()).resolve()
+    except OSError:
+        default_tmp = root_resolved
+    if not _is_under_dir(default_tmp, root_resolved, root_id):
+        return (None, False)
+    for candidate in _FALLBACK_TEMP_DIRS:
+        cand_path = Path(candidate)
+        if not (cand_path.is_dir() and os.access(cand_path, os.W_OK | os.X_OK)):
+            continue
+        try:
+            cand_resolved = cand_path.resolve()
+        except OSError:
+            continue
+        if not _is_under_dir(cand_resolved, root_resolved, root_id):
+            return (str(cand_resolved), False)
+    return (None, True)
 
 
 def _load_pubspec_dicts_via_uv(
     root: Path, ordered: list[str]
 ) -> list[tuple[str, dict[object, object]]]:
     root_resolved = root.resolve()
-    command = [
-        "uv",
-        "run",
-        "--no-project",
-        "--with",
-        "pyyaml",
-        "--python",
-        sys.executable,
-        "python",
-        "-I",
-        "-c",
-        _PUBSPEC_LOADER_SCRIPT,
-    ]
-    worker_env = _worker_env(root_resolved)
+    root_id = _dir_identity(root_resolved)
+    worker_env = _worker_env(root_resolved, root_id)
+    temp_base, force_no_config = _safe_temp_base(root_resolved, root_id)
     try:
-        with tempfile.TemporaryDirectory() as empty_cwd:
+        with tempfile.TemporaryDirectory(dir=temp_base) as empty_cwd:
+            command = [
+                "uv",
+                "run",
+                "--directory",
+                empty_cwd,
+                "--no-project",
+                *(("--no-config",) if force_no_config else ()),
+                "--with",
+                "pyyaml",
+                "--python",
+                sys.executable,
+                "python",
+                "-I",
+                "-c",
+                _PUBSPEC_LOADER_SCRIPT,
+            ]
             done = subprocess.run(
                 command,
                 cwd=empty_cwd,
