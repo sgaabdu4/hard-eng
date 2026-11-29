@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE, regular_file
 from plans import _git_output, _is_test
 from project_files import GIT_LISTING
+from source_scan import blank_spans, code_without_comments, comment_spans
 
 RETIRED_STATUS = re.compile(r"(?m)^Status: Retired\b")
 PROOF_KIND = re.compile(r"(?m)^Proof: (check|guidance) *$")
@@ -116,51 +117,76 @@ def _skip_string(text: str, pos: int) -> int:
     return pos
 
 
-def _curried_title(window: str, pos: int, line_start: int) -> str | None:
-    opened = CURRIED_OPEN.match(window, pos)
+def _curried_title(code: str, pos: int, line_start: int, line_end: int) -> str | None:
+    opened = CURRIED_OPEN.match(code, pos, line_end)
     if not opened:
         return None
-    found = QUOTED_TITLE.match(window, opened.end())
-    return found[2] if found and found.start(2) >= line_start else None
+    found = QUOTED_TITLE.match(code, opened.end(), line_end)
+    return found[2] if found and line_start <= found.start(2) < line_end else None
 
 
-def _scan_prop_title(window: str, pos: int, line_start: int) -> str | None:
+def _scan_prop_title(code: str, pos: int, line_start: int, line_end: int) -> str | None:
     depth = 1
-    while pos < len(window):
-        char = window[pos]
+    while pos < line_end:
+        char = code[pos]
         if char in "'\"`":
-            pos = _skip_string(window, pos)
+            pos = _skip_string(code, pos)
             continue
         depth += DELIM_DELTA.get(char, 0)
         if depth == 0:
-            return _curried_title(window, pos + 1, line_start)
+            return _curried_title(code, pos + 1, line_start, line_end)
         if (
             depth == 1
             and char == ","
-            and (found := QUOTED_TITLE.match(window, pos + 1))
+            and (found := QUOTED_TITLE.match(code, pos + 1, line_end))
         ):
-            return found[2] if found.start(2) >= line_start else None
+            return found[2] if line_start <= found.start(2) < line_end else None
         pos += 1
     return None
 
 
-def _call_covering_test(window: str, line_start: int) -> str | None:
-    for match in PROP_CALL_HEAD.finditer(window):
-        if title := _scan_prop_title(window, match.end(), line_start):
+def _call_covering_test(code: str, line_start: int, line_end: int) -> str | None:
+    for match in PROP_CALL_HEAD.finditer(code, 0, line_end):
+        if title := _scan_prop_title(code, match.end(), line_start, line_end):
             return title
-    for match in TEST_CALL.finditer(window):
-        if match.start(2) >= line_start:
+    for match in TEST_CALL.finditer(code, 0, line_end):
+        if line_start <= match.start(2) < line_end:
             return match[2]
     return None
 
 
-def _multiline_call_covering_test(root: Path, path: str, line: int) -> str | None:
-    lines = (root / path).read_text(errors="replace").splitlines()
-    if line < 1 or line > len(lines):
+def _line_span(text: str, line: int) -> tuple[int, int] | None:
+    if line < 1:
         return None
-    window = "\n".join(lines[max(0, line - 12) : line])
-    line_start = len(window) - len(lines[line - 1])
-    return _call_covering_test(window, line_start)
+    start = 0
+    for _ in range(line - 1):
+        nl = text.find("\n", start)
+        if nl == -1:
+            return None
+        start = nl + 1
+    end = text.find("\n", start)
+    return start, (len(text) if end == -1 else end)
+
+
+def _source_call_covering_test(
+    root: Path, path: str, suffix: str, line: int
+) -> str | None:
+    raw = (root / path).read_text(errors="replace").replace("\r\n", "\n")
+    code = code_without_comments(raw, suffix)
+    span = _line_span(code, line)
+    if span is None or QUOTED_TITLE.search(code, span[0], span[1]) is None:
+        return None
+    return _call_covering_test(code, span[0], span[1])
+
+
+def _rust_unblocked_lines(root: Path, path: str) -> list[str]:
+    raw = (root / path).read_text(errors="replace").replace("\r\n", "\n")
+    blocks = (
+        (start, close)
+        for start, close, _ in comment_spans(raw, ".rs")
+        if raw.startswith("/*", start)
+    )
+    return blank_spans(raw, blocks).splitlines()
 
 
 def _has_preceding_rust_test_attr(lines: list[str], line: int) -> bool:
@@ -203,15 +229,17 @@ def covering_test(root: Path, path: str, line: int, text: str) -> str | None:
     pure = PurePosixPath(path)
     if not _is_test(pure):
         return None
-    if called := _call_covering_test(text, 0):
+    suffix = pure.suffix.lower()
+    if suffix in CALL_TEST_SUFFIXES:
+        return _source_call_covering_test(root, path, suffix, line)
+    if suffix == ".rs":
+        lines = _rust_unblocked_lines(root, path)
+        if 1 <= line <= len(lines) and lines[line - 1].strip().startswith("///"):
+            return _rust_covering_test(lines, line)
+        return None
+    if called := _call_covering_test(text, 0, len(text)):
         return called
-    if pure.suffix.lower() in CALL_TEST_SUFFIXES and QUOTED_TITLE.search(text):
-        return _multiline_call_covering_test(root, path, line)
-    stripped = text.strip()
-    if path.endswith(".rs") and stripped.startswith("///"):
-        lines = (root / path).read_text(errors="replace").splitlines()
-        return _rust_covering_test(lines, line)
-    if not stripped.startswith(('"""', 'r"""')):
+    if not text.strip().startswith(('"""', 'r"""')):
         return None
     lines = (root / path).read_text(errors="replace").splitlines()
     return _python_covering_test(lines, line)

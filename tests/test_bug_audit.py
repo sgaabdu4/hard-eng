@@ -199,6 +199,15 @@ def test_bug_audit_uses_single_git_log_and_ls_files_subprocesses(
     assert "log" in calls[1]
 
 
+def _candidates_by_path(
+    report: dict[str, object],
+) -> tuple[list[dict[str, object]], dict[str, dict[str, object]]]:
+    raw = report["candidates"]
+    assert isinstance(raw, list)
+    items = [row for row in raw if isinstance(row, dict)]
+    return items, {str(row["path"]): row for row in items}
+
+
 def test_bug_audit_keeps_unrelated_cochanged_pbt_as_hint_only(tmp_path: Path) -> None:
     """Do not mark an uncovered file as has_pbt solely because an unrelated PBT test changed in the same commit."""
     root = tmp_path / "cochange"
@@ -242,9 +251,7 @@ def test_bug_audit_keeps_unrelated_cochanged_pbt_as_hint_only(tmp_path: Path) ->
     commit(root, "fix: db ping check")
 
     report = bug_audit.audit_bugs(root, since=base_sha, limit=20)
-    candidates = report["candidates"]
-    assert isinstance(candidates, list)
-    by_path = {row["path"]: row for row in candidates if isinstance(row, dict)}
+    candidates, by_path = _candidates_by_path(report)
 
     assert by_path["src/auth.py"]["has_pbt"] is False
     assert by_path["src/auth.py"]["priority"] == "HIGH"
@@ -258,3 +265,63 @@ def test_bug_audit_keeps_unrelated_cochanged_pbt_as_hint_only(tmp_path: Path) ->
     rendered = bug_audit.format_report(report)
     assert "[HIGH] pbt=no" in rendered
     assert "[co-changed PBT hint: tests/test_billing_props.py]" in rendered
+
+
+def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
+    tmp_path: Path,
+) -> None:
+    """Do not link generic index.ts by parent dir name across different monorepo packages without an explicit import."""
+    root = tmp_path / "monorepo-audit"
+    init(root)
+    for rel, text in {
+        "apps/api/src/auth/index.ts": "export const verify = (t: string) => t.length > 0;\n",
+        "apps/api/src/billing/index.ts": "export const total = (n: number) => n;\n",
+        "apps/api/src/tokens/index.ts": "export const sign = (s: string) => s;\n",
+        "apps/web/tests/auth.test.ts": (
+            'import fc from "fast-check";\n'
+            'import { login } from "../src/auth";\n'
+            "fc.assert(fc.property(fc.string(), (s) => login(s)));\n"
+        ),
+        "apps/api/tests/billing.test.ts": (
+            'import fc from "fast-check";\n'
+            'import { total } from "../src/billing";\n'
+            "fc.assert(fc.property(fc.integer(), (n) => total(n) === n));\n"
+        ),
+        "apps/web/tests/tokens_integration.test.ts": (
+            'import fc from "fast-check";\n'
+            'import { sign } from "../../api/src/tokens";\n'
+            "fc.assert(fc.property(fc.string(), (s) => sign(s) === s));\n"
+        ),
+    }.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    base_sha = commit(root, "seed monorepo")
+
+    (root / "apps/api/src/auth/index.ts").write_text(
+        "export const verify = (t: string) => t.trim().length > 0;\n"
+    )
+    (root / "apps/web/tests/auth.test.ts").write_text(
+        'import fc from "fast-check";\n'
+        'import { login } from "../src/auth";\n'
+        "fc.assert(fc.property(fc.string(), (s) => Boolean(login(s))));\n"
+    )
+    commit(root, "fix: reject blank auth tokens and update web auth test")
+
+    (root / "apps/api/src/billing/index.ts").write_text(
+        "export const total = (n: number) => Math.max(0, n);\n"
+    )
+    (root / "apps/api/src/tokens/index.ts").write_text(
+        "export const sign = (s: string) => s.trim();\n"
+    )
+    commit(root, "fix: clamp billing and trim tokens")
+
+    _, by_path = _candidates_by_path(
+        bug_audit.audit_bugs(root, since=base_sha, limit=20)
+    )
+    auth = by_path["apps/api/src/auth/index.ts"]
+    assert auth["has_pbt"] is False
+    assert auth["priority"] == "HIGH"
+    assert auth["cochanged_pbt_hints"] == ["apps/web/tests/auth.test.ts"]
+    assert by_path["apps/api/src/billing/index.ts"]["has_pbt"] is True
+    assert by_path["apps/api/src/tokens/index.ts"]["has_pbt"] is True

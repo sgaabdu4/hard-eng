@@ -2,6 +2,7 @@
 
 import io
 import json
+import posixpath
 import re
 import subprocess
 import tokenize
@@ -11,7 +12,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from command_words import assigns_variables
-from generated_marks import generated_sources
+from generated_marks import GENERATED_KEYS, generated_sources, hidden_by_exact_marks
 from source_scan import (
     JAVASCRIPT,
     NOT_LINE_BREAK,
@@ -21,52 +22,20 @@ from source_scan import (
 )
 
 UNOWNED = (".hooks/", ".agents/", ".claude/")
-FORMAL_HEADER = (
-    "Formal prover gate required: tracked formal proofs or specifications must have a "
-    "matching gate command in hard-eng.gates.json."
-)
 
 PBT_FAST_WORDS = (
-    "max_examples",
-    "stateful_step_count",
-    "phases",
-    "suppress_health_check",
-    "HealthCheck",
-    "HYPOTHESIS_MAX_EXAMPLES",
-    "crosshair",
-    "per_condition_timeout",
-    "per_path_timeout",
-    "per-condition-timeout",
-    "per-path-timeout",
-    "max_iterations",
-    "max-iterations",
-    "fast-check",
-    "numRuns",
-    "endOnFailure",
-    "interruptAfterTimeLimit",
-    "skipAllAfterTimeLimit",
-    "maxCommands",
-    "ProptestConfig",
-    "proptest",
-    "test_runner",
-    "with_cases",
-    "max_shrink_iters",
-    "max_shrink_time",
-    "PROPTEST_CASES",
-    "QuickCheck",
-    "kani",
-    "no-unwinding-assertions",
-    "no-assertion-reach-checks",
-    "no-overflow-checks",
-    "no-memory-safety-checks",
-    "ExploreConfig",
-    "maxExamples",
-    "maxShrinks",
-    "KiriCheck",
-    "kiri_check",
-    "Glados",
-    "max-samples",
-    "max-steps",
+    ("max_examples", "stateful_step_count", "phases", "suppress_health_check")
+    + ("HealthCheck", "HYPOTHESIS_MAX_EXAMPLES", "crosshair", "max_iterations")
+    + ("per_condition_timeout", "per_path_timeout", "per-condition-timeout")
+    + ("per-path-timeout", "max-iterations", "fast-check", "fc.assert")
+    + ("fc.configureGlobal", "fc.commands", "numRuns", "endOnFailure")
+    + ("interruptAfterTimeLimit", "skipAllAfterTimeLimit", "maxCommands")
+    + ("ProptestConfig", "proptest", "test_runner", "with_cases", "QuickCheck")
+    + ("max_shrink_iters", "max_shrink_time", "PROPTEST_CASES", "kani")
+    + ("no-unwinding-assertions", "no-assertion-reach-checks", "ExploreConfig")
+    + ("no-overflow-checks", "no-memory-safety-checks", "maxExamples")
+    + ("maxShrinks", "KiriCheck", "kiri_check", "Glados", "max-samples")
+    + ("max-steps",)
 )
 
 HASH_COMMENT_LINE = re.compile(r"(?m)^[ \t]*#[^\n]*")
@@ -89,9 +58,6 @@ PY_SUPPRESS_ALL_HC = re.compile(
 )
 PY_CROSSHAIR_OFF = re.compile(r"#\s*crosshair\s*:\s*off\b", re.IGNORECASE)
 
-JS_FC_IMPORT = re.compile(
-    r"""(?:from\s+['"]@?fast-check(?:/[^'"]*)?['"]|require\s*\(\s*['"]@?fast-check(?:/[^'"]*)?['"]\s*\))"""
-)
 JS_FC_CALL = re.compile(
     r"\bfc\s*\.\s*(?:assert|configureGlobal|commands)\s*\("
     r"|\b(?:test|it)(?:\.\w+)*\.prop\s*\("
@@ -102,6 +68,34 @@ JS_FC_WEAK = re.compile(
     r"|\binterruptAfterTimeLimit\s*:\s*0+(?![\d.])"
     r"|\bskipAllAfterTimeLimit\s*:\s*0+(?![\d.])"
     r"|\bmaxCommands\s*:\s*0*[01](?![\d.])"
+)
+JS_REF_EXPR = re.compile(
+    r"^\s*([A-Za-z_$]\w*)(?:\s*\.\s*([A-Za-z_$]\w*))?(?:\s+(?:as|satisfies)\b.*)?\s*$",
+    re.DOTALL,
+)
+JS_SPREAD_REF = re.compile(r"\.\.\.\s*([A-Za-z_$]\w*)(?:\s*\.\s*([A-Za-z_$]\w*))?")
+JS_BINDING_OBJ = re.compile(
+    r"\b(?:const|let|var)\s+([A-Za-z_$]\w*)(?:\s*:[^=]+?)?\s*=\s*\{"
+)
+JS_PROP_OBJ = re.compile(r"\b([A-Za-z_$]\w*)\s*:\s*\{")
+JS_DEFAULT_OBJ = re.compile(r"(?:\bexport\s+default|\bmodule\s*\.\s*exports\s*=)\s*\{")
+JS_DEFAULT_REF = re.compile(
+    r"(?:\bexport\s+default|\bmodule\s*\.\s*exports\s*=)\s*([A-Za-z_$]\w*)\b"
+)
+JS_EXPORTS_PROP = re.compile(r"\bexports\s*\.\s*([A-Za-z_$]\w*)\s*=\s*\{")
+JS_NAMED_IMPORT = re.compile(r"""\bimport\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]+)['"]""")
+JS_DEF_NS_IMPORT = re.compile(
+    r"""\bimport\s+(?:(\*\s+as\s+)?([A-Za-z_$]\w*))\s+from\s*['"](\.[^'"]+)['"]"""
+)
+JS_REQ_IMPORT = re.compile(
+    r"""\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$]\w*))\s*=\s*require\s*\(\s*['"](\.[^'"]+)['"]\s*\)"""
+)
+JS_IMPORT_ALIAS = re.compile(r"([A-Za-z_$]\w*)(?:\s*(?:as|:)\s*([A-Za-z_$]\w*))?")
+JS_RESOLVE_EXTS = ("", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs") + (
+    "/index.ts",
+    "/index.tsx",
+    "/index.js",
+    "/index.jsx",
 )
 
 RS_WITH_CASES = re.compile(
@@ -159,31 +153,16 @@ CONFIG_WEAK = re.compile(
     r"|--per[_-](?:condition|path)[_-]timeout(?:\s*=\s*|\s+|[\"']\s*,\s*[\"'])0+(?:\.0+)?(?![\d.])"
     r"|--max[_-]iterations(?:\s*=\s*|\s+|[\"']\s*,\s*[\"'])0*[01](?![\d.])"
 )
+SHELL_SEG_SPLIT = re.compile(r"(?:&&|\|\||[;|\n])")
 QUINT_CLI_OFF = re.compile(
     r"--max-(?:samples|steps)(?:\s*=\s*|\s+|[\"']\s*,\s*[\"'])0*[01](?![\d.])"
 )
-QUINT_CMD_WORD = re.compile(r"\bquint\b", re.IGNORECASE)
-CROSSHAIR_DEP = re.compile(r"^\s*crosshair[-_]tool\b", re.IGNORECASE)
-CROSSHAIR_KEY_LINE = re.compile(
-    r"(?m)^\s*(per_condition_timeout|per_path_timeout|max_iterations)\s*="
-)
-TLC_CFG_DIRECTIVE = re.compile(
-    r"(?m)^\s*(?:SPECIFICATION|INIT|NEXT|INVARIANT|INVARIANTS|PROPERTY|PROPERTIES|CONSTANTS?)\b"
-)
-TLA_GATE_CMD = re.compile(
-    r"(?:\btlc2\.tlc\b|\bapalache-mc\s+check\b|(?:^|[;&|(\s])(?:\S*/)?tlc(?:\s|$)|-jar\s+\S*tla2tools\S*)",
+QUINT_CMD_WORD = re.compile(
+    r"(?:^|[\s\"'(=])(?:\S*/)?quint(?=\s+(?:run|verify|typecheck|test|compile)\b|\s+-)",
     re.IGNORECASE,
 )
-NON_TLA_CFG_NAMES = frozenset(
-    {
-        "setup.cfg",
-        "tox.cfg",
-        "mypy.cfg",
-        "pytest.cfg",
-        "flake8.cfg",
-        "pylint.cfg",
-        "coverage.cfg",
-    }
+CROSSHAIR_KEY_LINE = re.compile(
+    r"(?m)^\s*(per_condition_timeout|per_path_timeout|max_iterations)\s*="
 )
 CONFIG_EXTRA_SUFFIXES = (".zsh", ".jsonc", ".cfg", ".ini")
 WHITESPACE_RUN = re.compile(r"\s+")
@@ -204,6 +183,19 @@ def _newline_offsets(text: str) -> list[int]:
 
 def _line_for(offsets: list[int], index: int) -> int:
     return bisect_left(offsets, index) + 1
+
+
+def _record(
+    found: dict[tuple[int, str], None],
+    pattern: re.Pattern[str],
+    code: str,
+    offsets: list[int],
+    start: int = 0,
+    end: int | None = None,
+) -> None:
+    limit = len(code) if end is None else end
+    for hit in pattern.finditer(code, start, limit):
+        found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
 
 
 def _balanced_end(text: str, open_idx: int, opener: str, closer: str) -> int:
@@ -279,19 +271,15 @@ def _py_phases_hits(
     for match in PY_PHASES_ARG.finditer(code, start, end):
         val_end = _arg_value_end(code, match.end(), end)
         expr = code[match.end() : val_end].strip()
-        if PY_EMPTY_PHASES.match(expr):
-            hits.append(
-                (
-                    _line_for(offsets, match.start()),
-                    _compact(code[match.start() : val_end]),
-                )
+        bad = PY_EMPTY_PHASES.match(expr) or (
+            "Phase." in expr
+            and (
+                not PY_PHASE_GENERATE.search(expr)
+                or not PY_PHASE_SHRINK.search(expr)
+                or PY_PHASE_EXCLUDE.search(expr)
             )
-            continue
-        if "Phase." in expr and (
-            not PY_PHASE_GENERATE.search(expr)
-            or not PY_PHASE_SHRINK.search(expr)
-            or PY_PHASE_EXCLUDE.search(expr)
-        ):
+        )
+        if bad:
             hits.append(
                 (
                     _line_for(offsets, match.start()),
@@ -308,33 +296,197 @@ def _python_pbt_hits(text: str, offsets: list[int]) -> list[tuple[int, str]]:
         if hit := PY_CROSSHAIR_OFF.search(comment):
             found[(line, _compact(hit[0]))] = None
     for pattern in (PY_STATEFUL_STEPS, PY_SUPPRESS_ALL_HC):
-        for hit in pattern.finditer(code):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
-    in_hypothesis = "hypothesis" in text
+        _record(found, pattern, code, offsets)
     for call in PY_SETTINGS_CALL.finditer(code):
         close = _balanced_end(code, call.end() - 1, "(", ")")
-        for hit in PY_MAX_EXAMPLES.finditer(code, call.end(), close):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+        _record(found, PY_MAX_EXAMPLES, code, offsets, call.end(), close)
         for entry in _py_phases_hits(code, call.end(), close, offsets):
             found[entry] = None
-    if in_hypothesis:
-        for hit in PY_MAX_EXAMPLES.finditer(code):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+    if "hypothesis" in text:
+        _record(found, PY_MAX_EXAMPLES, code, offsets)
     return list(found)
 
 
-def _js_pbt_hits(name: str, text: str, offsets: list[int]) -> list[tuple[int, str]]:
+def _js_top_args(code: str, start: int, end: int) -> list[str]:
+    args: list[str] = []
+    cur = start
+    depth = 0
+    for idx in range(start, end):
+        ch = code[idx]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            args.append(code[cur:idx])
+            cur = idx + 1
+    args.append(code[cur:end])
+    return args
+
+
+def _js_opt_refs(call_text: str, args: list[str]) -> list[tuple[str, str | None]]:
+    idx = 0 if "configureGlobal" in call_text else 1
+    if idx >= len(args):
+        return []
+    arg = args[idx]
+    if ref := JS_REF_EXPR.match(arg):
+        return [(ref[1], ref[2])]
+    if arg.lstrip().startswith("{"):
+        return [(m[1], m[2]) for m in JS_SPREAD_REF.finditer(arg)]
+    return []
+
+
+def _js_object_bindings(code: str) -> dict[str, tuple[int, int]]:
+    out: dict[str, tuple[int, int]] = {}
+    for pat in (JS_BINDING_OBJ, JS_EXPORTS_PROP):
+        for match in pat.finditer(code):
+            brace = match.end() - 1
+            out[match[1]] = (brace, _balanced_end(code, brace, "{", "}"))
+    if match := JS_DEFAULT_OBJ.search(code):
+        brace = match.end() - 1
+        out["default"] = (brace, _balanced_end(code, brace, "{", "}"))
+    elif (match := JS_DEFAULT_REF.search(code)) and match[1] in out:
+        out["default"] = out[match[1]]
+    return out
+
+
+def _js_prop_span(
+    code: str, span: tuple[int, int] | None, prop: str | None
+) -> tuple[int, int] | None:
+    if span is None or prop is None:
+        return span
+    for match in JS_PROP_OBJ.finditer(code, span[0] + 1, span[1]):
+        if match[1] == prop:
+            brace = match.end() - 1
+            return brace, _balanced_end(code, brace, "{", "}")
+    return None
+
+
+def _add_js_aliases(imports: dict[str, tuple[str, str]], body: str, spec: str) -> None:
+    for item in body.split(","):
+        if alias := JS_IMPORT_ALIAS.search(item):
+            imports[alias[2] or alias[1]] = (spec, alias[1])
+
+
+def _js_relative_imports(uncommented: str) -> dict[str, tuple[str, str]]:
+    imports: dict[str, tuple[str, str]] = {}
+    for match in JS_NAMED_IMPORT.finditer(uncommented):
+        _add_js_aliases(imports, match[1], match[2])
+    for match in JS_DEF_NS_IMPORT.finditer(uncommented):
+        imports[match[2]] = (match[3], "*" if match[1] else "default")
+    for match in JS_REQ_IMPORT.finditer(uncommented):
+        if match[1]:
+            _add_js_aliases(imports, match[1], match[3])
+        elif match[2]:
+            imports[match[2]] = (match[3], "*")
+    return imports
+
+
+def _load_js_candidate(
+    cand: str, root: Path | None, texts: dict[str, str] | None, base: str | None
+) -> str | None:
+    if texts is not None and cand in texts:
+        return texts[cand]
+    if root is None:
+        return None
+    if base is not None:
+        return _git_base_text(root, base, cand)
+    disk = root / cand
+    if disk.is_file() and not disk.is_symlink():
+        return disk.read_text(errors="replace")
+    return None
+
+
+def _resolve_js_helper(
+    name: str,
+    spec: str,
+    root: Path | None,
+    texts: dict[str, str] | None,
+    base: str | None = None,
+) -> tuple[str, str] | None:
+    parent = PurePosixPath(name).parent.as_posix()
+    base_rel = posixpath.normpath(spec if parent in {"", "."} else f"{parent}/{spec}")
+    if base_rel.startswith(".."):
+        return None
+    stems = [base_rel] + [
+        base_rel[: -len(ext)]
+        for ext in (".js", ".mjs", ".cjs")
+        if base_rel.endswith(ext)
+    ]
+    for stem in stems:
+        for ext in JS_RESOLVE_EXTS:
+            cand = stem + ext
+            if (loaded := _load_js_candidate(cand, root, texts, base)) is not None:
+                return cand, loaded
+    return None
+
+
+def _js_imported_hits(
+    name: str,
+    ident: str,
+    prop: str | None,
+    imports: dict[str, tuple[str, str]],
+    root: Path | None,
+    texts: dict[str, str] | None,
+    base: str | None = None,
+) -> list[str]:
+    entry = imports.get(ident)
+    resolved = _resolve_js_helper(name, entry[0], root, texts, base) if entry else None
+    if entry is None or resolved is None:
+        return []
+    hname, htext = resolved
+    hcode = without_literals(hname, code_without_comments(htext, Path(hname).suffix))
+    bindings = _js_object_bindings(hcode)
+    exported = entry[1]
+    if exported == "*":
+        span = (
+            bindings.get(prop) or _js_prop_span(hcode, bindings.get("default"), prop)
+            if prop
+            else bindings.get("default")
+        )
+    else:
+        raw = bindings.get(exported) or _js_prop_span(
+            hcode, bindings.get("default"), exported
+        )
+        span = _js_prop_span(hcode, raw, prop)
+    if span is None:
+        return []
+    return [_compact(hit[0]) for hit in JS_FC_WEAK.finditer(hcode, span[0], span[1])]
+
+
+def _js_pbt_hits(
+    name: str,
+    text: str,
+    offsets: list[int],
+    root: Path | None = None,
+    texts: dict[str, str] | None = None,
+    base: str | None = None,
+) -> list[tuple[int, str]]:
     uncommented = code_without_comments(text, Path(name).suffix)
     code = without_literals(name, uncommented)
     found: dict[tuple[int, str], None] = {}
-    if JS_FC_IMPORT.search(uncommented):
-        for hit in JS_FC_WEAK.finditer(code):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
-        return list(found)
+    bindings: dict[str, tuple[int, int]] | None = None
+    imports: dict[str, tuple[str, str]] | None = None
     for call in JS_FC_CALL.finditer(code):
         close = _balanced_end(code, call.end() - 1, "(", ")")
-        for hit in JS_FC_WEAK.finditer(code, call.end(), close):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+        _record(found, JS_FC_WEAK, code, offsets, call.end(), close)
+        refs = _js_opt_refs(call[0], _js_top_args(code, call.end(), close))
+        if not refs:
+            continue
+        if bindings is None:
+            bindings, imports = (
+                _js_object_bindings(code),
+                _js_relative_imports(uncommented),
+            )
+        call_line = _line_for(offsets, call.start())
+        for ident, prop in refs:
+            if span := _js_prop_span(code, bindings.get(ident), prop):
+                _record(found, JS_FC_WEAK, code, offsets, span[0], span[1])
+            elif imports:
+                for snippet in _js_imported_hits(
+                    name, ident, prop, imports, root, texts, base
+                ):
+                    found[(call_line, snippet)] = None
     return list(found)
 
 
@@ -418,14 +570,11 @@ def _rust_proptest_and_qc_hits(
     for struct_pattern in struct_patterns:
         for struct_hit in struct_pattern.finditer(code):
             close = _balanced_end(code, struct_hit.end() - 1, "{", "}")
-            for hit in RS_STRUCT_WEAK.finditer(code, struct_hit.end(), close):
-                found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+            _record(found, RS_STRUCT_WEAK, code, offsets, struct_hit.end(), close)
     if "proptest" in code:
-        for hit in RS_BARE_WITH_CASES.finditer(code):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+        _record(found, RS_BARE_WITH_CASES, code, offsets)
     if has_proptest:
-        for hit in RS_CASES_ASSIGN.finditer(code):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+        _record(found, RS_CASES_ASSIGN, code, offsets)
     _rust_qc_hits(code, offsets, found)
 
 
@@ -439,8 +588,7 @@ def _rust_pbt_hits(name: str, text: str, offsets: list[int]) -> list[tuple[int, 
         RS_KANI_UNWIND,
         RS_KANI_ASSUME_FALSE,
     ):
-        for hit in pattern.finditer(code):
-            found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+        _record(found, pattern, code, offsets)
     _rust_proptest_and_qc_hits(code, offsets, found)
     for entry in _rust_cfg_not_kani_hits(code, offsets):
         found[entry] = None
@@ -459,10 +607,8 @@ def _dart_pbt_hits(name: str, text: str, offsets: list[int]) -> list[tuple[int, 
     for call_pattern in call_patterns:
         for call in call_pattern.finditer(code):
             close = _balanced_end(code, call.end() - 1, "(", ")")
-            for hit in DART_WEAK.finditer(code, call.end(), close):
-                found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
-    for hit in DART_KIRI_SETTER.finditer(code):
-        found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+            _record(found, DART_WEAK, code, offsets, call.end(), close)
+    _record(found, DART_KIRI_SETTER, code, offsets)
     return list(found)
 
 
@@ -511,6 +657,14 @@ def _json_quint_commands(value: object) -> list[str]:
     return commands
 
 
+def _quint_segment_hits(command: str) -> list[str]:
+    found: list[str] = []
+    for seg in SHELL_SEG_SPLIT.split(command):
+        if QUINT_CMD_WORD.search(seg):
+            found.extend(_compact(hit[0]) for hit in QUINT_CLI_OFF.finditer(seg))
+    return found
+
+
 def _json_quint_hits(
     uncommented: str, offsets: list[int]
 ) -> list[tuple[int, str]] | None:
@@ -520,11 +674,10 @@ def _json_quint_hits(
         return None
     hits: list[tuple[int, str]] = []
     for command in _json_quint_commands(parsed):
-        for hit in QUINT_CLI_OFF.finditer(command):
-            snippet = _compact(hit[0])
-            pos = uncommented.find(hit[0])
+        for snippet in _quint_segment_hits(command):
+            pos = uncommented.find(snippet)
             if pos < 0:
-                pos = uncommented.find(hit[0].split()[0])
+                pos = uncommented.find(snippet.split()[0])
             line = _line_for(offsets, pos) if pos >= 0 else 1
             hits.append((line, snippet))
     return hits
@@ -548,9 +701,8 @@ def _quint_cli_hits(
         while chunk.rstrip().endswith("\\") and idx + 1 < len(lines):
             idx += 1
             chunk = chunk.rstrip()[:-1] + " " + lines[idx]
-        if QUINT_CMD_WORD.search(chunk):
-            for hit in QUINT_CLI_OFF.finditer(chunk):
-                hits.append((start_line, _compact(hit[0])))
+        for snippet in _quint_segment_hits(chunk):
+            hits.append((start_line, snippet))
         idx += 1
     return hits
 
@@ -558,8 +710,7 @@ def _quint_cli_hits(
 def _config_pbt_hits(name: str, text: str, offsets: list[int]) -> list[tuple[int, str]]:
     uncommented = HASH_COMMENT_LINE.sub(lambda m: " " * len(m[0]), text)
     found: dict[tuple[int, str], None] = {}
-    for hit in CONFIG_WEAK.finditer(uncommented):
-        found[(_line_for(offsets, hit.start()), _compact(hit[0]))] = None
+    _record(found, CONFIG_WEAK, uncommented, offsets)
     for entry in _quint_cli_hits(name, uncommented, offsets):
         found[entry] = None
     if PurePosixPath(name).name == "pyproject.toml" and "crosshair" in text:
@@ -568,7 +719,13 @@ def _config_pbt_hits(name: str, text: str, offsets: list[int]) -> list[tuple[int
     return list(found)
 
 
-def _pbt_raw_hits(name: str, text: str) -> list[tuple[int, str]]:
+def _pbt_raw_hits(
+    name: str,
+    text: str,
+    root: Path | None = None,
+    texts: dict[str, str] | None = None,
+    base: str | None = None,
+) -> list[tuple[int, str]]:
     if not _has_fast_keyword(text):
         return []
     suffix = Path(name).suffix
@@ -577,7 +734,7 @@ def _pbt_raw_hits(name: str, text: str) -> list[tuple[int, str]]:
     if suffix in {".py", ".pyi"}:
         raw.extend(_python_pbt_hits(text, offsets))
     elif suffix in JAVASCRIPT:
-        raw.extend(_js_pbt_hits(name, text, offsets))
+        raw.extend(_js_pbt_hits(name, text, offsets, root, texts, base))
     elif suffix == ".rs":
         raw.extend(_rust_pbt_hits(name, text, offsets))
     elif suffix == ".dart":
@@ -588,19 +745,26 @@ def _pbt_raw_hits(name: str, text: str) -> list[tuple[int, str]]:
 
 
 def pbt_file_hits(
-    name: str, text: str, verb: str = "holds", wanted: set[int] | None = None
+    name: str,
+    text: str,
+    verb: str = "holds",
+    wanted: set[int] | None = None,
+    *,
+    root: Path | None = None,
+    texts: dict[str, str] | None = None,
 ) -> list[str]:
     """Return anti-weakening findings for one file in linear time; fast-path skips unrelated files."""
     return [
         f"{name}:{line} {verb} {snippet!r}"
-        for line, snippet in _pbt_raw_hits(name, text)
+        for line, snippet in _pbt_raw_hits(name, text, root, texts)
         if wanted is None or line in wanted
     ]
 
 
 def _git_base_text(root: Path, base: str, name: str) -> str | None:
+    spec = f"{base}:{name}"
     shown = subprocess.run(
-        ["git", "show", f"{base}:{name}"],
+        ["git", "show", spec],
         cwd=root,
         capture_output=True,
         text=True,
@@ -615,14 +779,11 @@ def _git_base_text(root: Path, base: str, name: str) -> str | None:
 def _new_file_hits(
     root: Path,
     name: str,
-    text: str,
+    current: list[tuple[int, str]],
     added_lines: set[int],
     removed_lines: set[int],
     base: str | None,
 ) -> list[str]:
-    current = _pbt_raw_hits(name, text)
-    if not current:
-        return []
     if base is None:
         return [
             f"{name}:{line} adds {snippet!r}"
@@ -632,7 +793,9 @@ def _new_file_hits(
     base_text = _git_base_text(root, base, name)
     if base_text is None:
         return [f"{name}:{line} adds {snippet!r}" for line, snippet in current]
-    base_counts = Counter(snippet for _, snippet in _pbt_raw_hits(name, base_text))
+    base_counts = Counter(
+        snippet for _, snippet in _pbt_raw_hits(name, base_text, root, base=base)
+    )
     found: list[tuple[int, str]] = []
     for line, snippet in current:
         if line in added_lines:
@@ -656,219 +819,33 @@ def pbt_added_hits(
     candidates = sorted(
         name
         for name in (added.keys() | removed_map.keys())
-        if not name.startswith(UNOWNED)
+        if not name.startswith(UNOWNED) and (skipped is None or name not in skipped)
     )
-    matched: list[tuple[str, str]] = []
+    with_hits: list[tuple[str, list[tuple[int, str]]]] = []
     for name in candidates:
-        if skipped is not None and name in skipped:
-            continue
         path = root / name
         if not path.is_file() or path.is_symlink():
             continue
         text = (
             path.read_text(errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         )
-        if _has_fast_keyword(text):
-            matched.append((name, text))
-    if not matched:
+        if _has_fast_keyword(text) and (current := _pbt_raw_hits(name, text, root)):
+            with_hits.append((name, current))
+    if not with_hits:
         return []
-    ignored = (
-        skipped
-        if skipped is not None
-        else generated_sources(root, [name for name, _ in matched])
-    )
+    marked = [
+        name
+        for name, _ in with_hits
+        if hidden_by_exact_marks(root, name, GENERATED_KEYS)
+    ]
+    extra_skipped = generated_sources(root, marked) if marked else set()
     found: list[str] = []
-    for name, text in matched:
-        if name in ignored:
+    for name, current in with_hits:
+        if name in extra_skipped:
             continue
         added_lines = {line for line, _ in added.get(name, [])}
         removed_lines = {line for line, _ in removed_map.get(name, [])}
-        found.extend(_new_file_hits(root, name, text, added_lines, removed_lines, base))
-    return found
-
-
-def _iter_dep_strings(value: object) -> list[str]:
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, list):
-        return [item for sub in value for item in _iter_dep_strings(sub)]
-    if isinstance(value, dict):
-        keys = [key for key in value if isinstance(key, str)]
-        nested = [item for sub in value.values() for item in _iter_dep_strings(sub)]
-        return keys + nested
-    return []
-
-
-def _pyproject_uses_crosshair(text: str) -> bool:
-    if "crosshair" not in text.lower():
-        return False
-    try:
-        parsed = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
-        return False
-    tool = parsed.get("tool")
-    if isinstance(tool, dict) and "crosshair" in tool:
-        return True
-    project = parsed.get("project")
-    dep_sources: list[object] = [parsed.get("dependency-groups")]
-    if isinstance(project, dict):
-        dep_sources.extend(
-            [project.get("dependencies"), project.get("optional-dependencies")]
-        )
-    if isinstance(tool, dict) and isinstance(poetry := tool.get("poetry"), dict):
-        dep_sources.extend([poetry.get("dependencies"), poetry.get("group")])
-    return any(CROSSHAIR_DEP.match(dep) for dep in _iter_dep_strings(dep_sources))
-
-
-def _gate_commands(texts: dict[str, str]) -> list[list[str]]:
-    raw = texts.get("hard-eng.gates.json")
-    if not raw:
-        return []
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return []
-    if not isinstance(parsed, dict):
-        return []
-    commands: list[list[str]] = []
-    for gate in parsed.get("shared", []):
-        if isinstance(gate, dict) and isinstance(cmd := gate.get("command"), list):
-            commands.append([str(part) for part in cmd])
-    for group in parsed.get("packages", []):
-        if not isinstance(group, dict):
-            continue
-        for gate in group.get("checks", []):
-            if isinstance(gate, dict) and isinstance(cmd := gate.get("command"), list):
-                commands.append([str(part) for part in cmd])
-    return commands
-
-
-def _has_kani_gate(commands: list[list[str]]) -> bool:
-    for cmd in commands:
-        for idx, part in enumerate(cmd):
-            if PurePosixPath(part).name == "cargo" and "kani" in cmd[idx + 1 : idx + 3]:
-                return True
-        if "cargo kani" in " ".join(cmd):
-            return True
-    return False
-
-
-def _has_crosshair_gate(commands: list[list[str]]) -> bool:
-    for cmd in commands:
-        names = [PurePosixPath(part).name.split("@", 1)[0] for part in cmd]
-        if any(n in {"crosshair", "crosshair-tool"} for n in names) and "check" in cmd:
-            return True
-        if "crosshair check" in " ".join(cmd):
-            return True
-    return False
-
-
-def _has_quint_gate(commands: list[list[str]]) -> bool:
-    for cmd in commands:
-        has_quint = any("quint" in PurePosixPath(part).name for part in cmd)
-        if has_quint and any(action in cmd for action in ("verify", "run")):
-            return True
-        joined = " ".join(cmd)
-        if "quint verify" in joined or "quint run" in joined:
-            return True
-    return False
-
-
-def _has_tla_gate(commands: list[list[str]]) -> bool:
-    for cmd in commands:
-        if TLA_GATE_CMD.search(" ".join(cmd)):
-            return True
-    return False
-
-
-def _is_formal_candidate(name: str) -> bool:
-    return not name.startswith((*UNOWNED, "tests/fixtures/"))
-
-
-def _matching_tla_pair(
-    tla_files: list[str], cfg_files: list[str], texts: dict[str, str]
-) -> tuple[str, str] | None:
-    for tla in tla_files:
-        tla_path = PurePosixPath(tla)
-        for cfg in cfg_files:
-            cfg_path = PurePosixPath(cfg)
-            if (
-                cfg_path.parent != tla_path.parent
-                or cfg_path.name.lower() in NON_TLA_CFG_NAMES
-            ):
-                continue
-            if cfg_path.stem == tla_path.stem or TLC_CFG_DIRECTIVE.search(texts[cfg]):
-                return tla, cfg
-    return None
-
-
-def _detect_formal_triggers(
-    root: Path, texts: dict[str, str]
-) -> tuple[str | None, str | None, str | None, tuple[str, str] | None]:
-    owned = [name for name in sorted(texts) if _is_formal_candidate(name)]
-    kani_cands = [n for n in owned if n.endswith(".rs") and "kani" in texts[n]]
-    crosshair_cands = [
-        n
-        for n in owned
-        if PurePosixPath(n).name == "pyproject.toml" and "crosshair" in texts[n].lower()
-    ]
-    qnt_cands = [n for n in owned if n.endswith(".qnt")]
-    tla_cands = [n for n in owned if n.endswith(".tla")]
-    cfg_cands = [n for n in owned if n.endswith(".cfg")] if tla_cands else []
-    relevant = [*kani_cands, *crosshair_cands, *qnt_cands, *tla_cands, *cfg_cands]
-    if not relevant:
-        return None, None, None, None
-    skipped = generated_sources(root, relevant)
-    kani_file = next(
-        (
-            n
-            for n in kani_cands
-            if n not in skipped
-            and RS_KANI_PROOF.search(
-                without_literals(n, code_without_comments(texts[n], ".rs"))
-            )
-        ),
-        None,
-    )
-    crosshair_file = next(
-        (
-            n
-            for n in crosshair_cands
-            if n not in skipped and _pyproject_uses_crosshair(texts[n])
-        ),
-        None,
-    )
-    qnt_file = next((n for n in qnt_cands if n not in skipped), None)
-    tla_pair = _matching_tla_pair(
-        [n for n in tla_cands if n not in skipped],
-        [n for n in cfg_cands if n not in skipped],
-        texts,
-    )
-    return kani_file, crosshair_file, qnt_file, tla_pair
-
-
-def formal_prover_gate_hits(root: Path, texts: dict[str, str]) -> list[str]:
-    """Require matching hard-eng.gates.json gates when formal proofs or specs are tracked."""
-    kani_file, crosshair_file, qnt_file, tla_pair = _detect_formal_triggers(root, texts)
-    if not any((kani_file, crosshair_file, qnt_file, tla_pair)):
-        return []
-    commands = _gate_commands(texts)
-    found: list[str] = []
-    if kani_file and not _has_kani_gate(commands):
-        found.append(
-            f"{kani_file}:1 defines #[kani::proof] without a `cargo kani` gate in hard-eng.gates.json"
-        )
-    if crosshair_file and not _has_crosshair_gate(commands):
-        found.append(
-            f"{crosshair_file}:1 configures CrossHair without a `crosshair check` gate in hard-eng.gates.json"
-        )
-    if qnt_file and not _has_quint_gate(commands):
-        found.append(
-            f"{qnt_file}:1 is a Quint spec without a `quint verify` or `quint run` gate in hard-eng.gates.json"
-        )
-    if tla_pair and not _has_tla_gate(commands):
-        tla_file, cfg_file = tla_pair
-        found.append(
-            f"{tla_file}:1 with {cfg_file} is a TLA+ spec without a `tlc` or `tlc2.TLC` gate in hard-eng.gates.json"
+        found.extend(
+            _new_file_hits(root, name, current, added_lines, removed_lines, base)
         )
     return found

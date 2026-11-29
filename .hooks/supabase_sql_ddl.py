@@ -52,7 +52,7 @@ class SchemaState:
     disabled_rls: set[TableKey] = field(default_factory=set)
     disabled_rls_locs: dict[TableKey, tuple[str, int]] = field(default_factory=dict)
     active_policies: dict[PolicyKey, tuple[str, int]] = field(default_factory=dict)
-    default_schema: str = "public"
+    search_path: tuple[str, ...] = ("public",)
 
 
 def paren_pairs(tokens: list[SqlToken]) -> dict[int, int]:
@@ -98,29 +98,85 @@ def split_top_level(
     return parts
 
 
-def _parse_qualified_table(
-    stmt: list[SqlToken], idx: int, default_schema: str = "public"
-) -> tuple[TableKey, int] | None:
+def _parse_table_ref(
+    stmt: list[SqlToken], idx: int
+) -> tuple[str | None, str, int] | None:
     if idx >= len(stmt) or stmt[idx][0] not in {"WORD", "IDENT"}:
         return None
-    schema, table = default_schema, stmt[idx][1]
-    idx += 1
+    first = stmt[idx][1]
     if (
-        idx + 1 < len(stmt)
-        and stmt[idx][:2] == ("PUNCT", ".")
-        and stmt[idx + 1][0] in {"WORD", "IDENT"}
+        idx + 2 < len(stmt)
+        and stmt[idx + 1][:2] == ("PUNCT", ".")
+        and stmt[idx + 2][0] in {"WORD", "IDENT"}
     ):
-        schema, table = table, stmt[idx + 1][1]
-        idx += 2
-    return (schema, table), idx
+        return first, stmt[idx + 2][1], idx + 3
+    return None, first, idx + 1
 
 
-def _first_search_path_schema(candidates: list[str]) -> str:
+def _table_exists_in_state(
+    cand: TableKey,
+    state: SchemaState | None,
+    known: dict[TableKey, set[str]] | None,
+    policies: PolicyState | None,
+) -> bool:
+    if known is not None and cand in known:
+        return True
+    if policies is not None and any(tk == cand for tk, _ in policies):
+        return True
+    if state is None:
+        return False
+    return (
+        cand in state.tables
+        or cand in state.rls_enabled_tables
+        or cand in state.disabled_rls
+        or any(tk == cand for tk, _ in state.active_policies)
+    )
+
+
+def resolve_table_key(
+    schema: str | None,
+    table: str,
+    state: SchemaState | None,
+    known: dict[TableKey, set[str]] | None = None,
+    policies: PolicyState | None = None,
+    *,
+    create: bool = False,
+) -> TableKey:
+    """Resolve an explicit or unqualified table reference using PostgreSQL search_path lookup order."""
+    if schema is not None:
+        return schema, table
+    path = state.search_path if state is not None else ("public",)
+    if not create:
+        for sch in path:
+            cand = (sch, table)
+            if _table_exists_in_state(cand, state, known, policies):
+                return cand
+    return path[0], table
+
+
+def _resolve_view_key(
+    schema: str | None, view: str, state: SchemaState, *, create: bool = False
+) -> TableKey:
+    if schema is not None:
+        return schema, view
+    if not create:
+        for sch in state.search_path:
+            if (sch, view) in state.views:
+                return sch, view
+    return state.search_path[0], view
+
+
+def _normalize_search_path(candidates: list[str]) -> tuple[str, ...]:
+    ordered: list[str] = []
     for raw in candidates:
         cleaned = raw.strip().strip('"').strip()
-        if cleaned and cleaned.lower() not in NON_DEFAULT_SCHEMAS:
-            return cleaned
-    return "public"
+        if (
+            cleaned
+            and cleaned.lower() not in NON_DEFAULT_SCHEMAS
+            and cleaned not in ordered
+        ):
+            ordered.append(cleaned)
+    return tuple(ordered) if ordered else ("public",)
 
 
 def _apply_select_search_path(stmt: list[SqlToken], state: SchemaState) -> None:
@@ -140,14 +196,14 @@ def _apply_select_search_path(stmt: list[SqlToken], state: SchemaState) -> None:
         and stmt[idx + 3][:2] == ("PUNCT", ",")
         and stmt[idx + 4][0] == "LIT"
     ):
-        state.default_schema = _first_search_path_schema(stmt[idx + 4][1].split(","))
+        state.search_path = _normalize_search_path(stmt[idx + 4][1].split(","))
 
 
 def _apply_search_path(stmt: list[SqlToken], state: SchemaState) -> None:
     head = stmt[0][1]
     if head == "reset":
         if len(stmt) >= 2 and stmt[1][:2] in {("WORD", "search_path"), ("WORD", "all")}:
-            state.default_schema = "public"
+            state.search_path = ("public",)
         return
     if head == "select":
         _apply_select_search_path(stmt, state)
@@ -167,7 +223,7 @@ def _apply_search_path(stmt: list[SqlToken], state: SchemaState) -> None:
         return
     rest = stmt[idx + 2 :]
     if rest and rest[0][:2] == ("WORD", "default"):
-        state.default_schema = "public"
+        state.search_path = ("public",)
         return
     candidates: list[str] = []
     for kind, value, _ in rest:
@@ -175,7 +231,7 @@ def _apply_search_path(stmt: list[SqlToken], state: SchemaState) -> None:
             candidates.extend(value.split(","))
         elif kind in {"WORD", "IDENT"}:
             candidates.append(value)
-    state.default_schema = _first_search_path_schema(candidates)
+    state.search_path = _normalize_search_path(candidates)
 
 
 def _pk_constraint_name(tokens: list[SqlToken], table_name: str) -> str | None:
@@ -193,6 +249,13 @@ def _pk_constraint_name(tokens: list[SqlToken], table_name: str) -> str | None:
                 and tokens[idx - 1][0] in {"WORD", "IDENT"}
             ):
                 return tokens[idx - 1][1]
+            if (
+                idx + 4 < len(tokens)
+                and tokens[idx + 2][:2] == ("WORD", "using")
+                and tokens[idx + 3][:2] == ("WORD", "index")
+                and tokens[idx + 4][0] in {"WORD", "IDENT"}
+            ):
+                return tokens[idx + 4][1]
             return f"{table_name}_pkey"
         depth = step_depth(tok, depth)
     return None
@@ -265,11 +328,11 @@ def _apply_create_table(
     ]
     if if_not_exists:
         idx += 3
-    default_schema = state.default_schema if state is not None else "public"
-    parsed = _parse_qualified_table(stmt, idx, default_schema)
-    if parsed is None:
+    ref = _parse_table_ref(stmt, idx)
+    if ref is None:
         return
-    key, idx = parsed
+    key = resolve_table_key(ref[0], ref[1], state, create=True)
+    idx = ref[2]
     line = stmt[0][2] + line_offset
     if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "partition"), ("WORD", "of")]:
         _record_table(
@@ -582,11 +645,11 @@ def _apply_alter_table(
         return
     if idx < len(stmt) and stmt[idx][:2] == ("WORD", "only"):
         idx += 1
-    default_schema = state.default_schema if state is not None else "public"
-    parsed = _parse_qualified_table(stmt, idx, default_schema)
-    if parsed is None:
+    ref = _parse_table_ref(stmt, idx)
+    if ref is None:
         return
-    key, idx = parsed
+    key = resolve_table_key(ref[0], ref[1], state, out, policies)
+    idx = ref[2]
     line = stmt[0][2] + line_offset
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
         key = _apply_alter_action(key, part, out, policies, state, file_name, line)
@@ -601,11 +664,11 @@ def _apply_drop_table(
     idx = _table_stmt_start(stmt, 3)
     if idx is None:
         return
-    default_schema = state.default_schema if state is not None else "public"
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
-        if parsed := _parse_qualified_table(part, 0, default_schema):
-            out.pop(parsed[0], None)
-            _drop_policy_table(policies, state, parsed[0])
+        if ref := _parse_table_ref(part, 0):
+            key = resolve_table_key(ref[0], ref[1], state, out, policies)
+            out.pop(key, None)
+            _drop_policy_table(policies, state, key)
 
 
 def _apply_drop_policy(
@@ -627,12 +690,12 @@ def _apply_drop_policy(
     pname = stmt[idx][1]
     if stmt[idx + 1][:2] != ("WORD", "on"):
         return
-    default_schema = state.default_schema if state is not None else "public"
-    if parsed := _parse_qualified_table(stmt, idx + 2, default_schema):
+    if ref := _parse_table_ref(stmt, idx + 2):
+        key = resolve_table_key(ref[0], ref[1], state, None, policies)
         if policies is not None:
-            policies.pop((parsed[0], pname), None)
+            policies.pop((key, pname), None)
         if state is not None:
-            state.active_policies.pop((parsed[0], pname), None)
+            state.active_policies.pop((key, pname), None)
 
 
 def _parse_security_invoker_options(tokens: list[SqlToken]) -> bool | None:
@@ -669,10 +732,10 @@ def _apply_create_view(
         idx += 1
     if idx >= len(stmt) or stmt[idx][:2] != ("WORD", "view") or temporary:
         return
-    parsed = _parse_qualified_table(stmt, idx + 1, state.default_schema)
-    if parsed is None:
+    ref = _parse_table_ref(stmt, idx + 1)
+    if ref is None:
         return
-    key, pos = parsed
+    key, pos = _resolve_view_key(ref[0], ref[1], state, create=True), ref[2]
     pairs = paren_pairs(stmt)
     invoker = False
     depth = 0
@@ -740,10 +803,10 @@ def _apply_alter_view(
     if len(stmt) < 5 or stmt[1][:2] != ("WORD", "view"):
         return
     idx = 4 if [t[:2] for t in stmt[2:4]] == [("WORD", "if"), ("WORD", "exists")] else 2
-    parsed = _parse_qualified_table(stmt, idx, state.default_schema)
-    if parsed is None:
+    ref = _parse_table_ref(stmt, idx)
+    if ref is None:
         return
-    key, idx = parsed
+    key, idx = _resolve_view_key(ref[0], ref[1], state), ref[2]
     if idx >= len(stmt) or stmt[idx][0] != "WORD":
         return
     action = stmt[idx][1]
@@ -781,8 +844,8 @@ def _apply_drop_view(stmt: list[SqlToken], state: SchemaState) -> None:
     if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
         idx += 2
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
-        if parsed := _parse_qualified_table(part, 0, state.default_schema):
-            state.views.pop(parsed[0], None)
+        if ref := _parse_table_ref(part, 0):
+            state.views.pop(_resolve_view_key(ref[0], ref[1], state), None)
 
 
 def apply_ddl_statement(

@@ -141,23 +141,58 @@ def _scope_is_supabase(scope: str, supabase_scopes: set[str]) -> bool:
     )
 
 
+DRIZZLE_CONFIG_NAMES = (
+    "drizzle.config.ts",
+    "drizzle.config.js",
+    "drizzle.config.mjs",
+    "drizzle.config.cjs",
+    "drizzle.config.mts",
+    "drizzle.config.cts",
+)
+DRIZZLE_OUT_RE = re.compile(r"""out\s*:\s*["']([^"']+)["']""")
+
+
+def _root_drizzle_matches_scope(content: str, scope: str) -> bool:
+    if scope == "drizzle" or scope.startswith("drizzle/"):
+        return True
+    if match := DRIZZLE_OUT_RE.search(content):
+        out_dir = PurePosixPath(match[1].lstrip("./")).as_posix()
+        return (
+            scope == out_dir
+            or scope.startswith(f"{out_dir}/")
+            or out_dir.startswith(f"{scope}/")
+        )
+    return False
+
+
+def _ancestor_sqlite_decision(
+    anc: PurePosixPath, scope: str, texts: dict[str, str], total_scopes: int
+) -> bool | None:
+    is_root = anc == PurePosixPath(".")
+    prefix = "" if is_root else f"{anc.as_posix()}/"
+    for rel in (f"{prefix}schema.prisma", f"{prefix}prisma/schema.prisma"):
+        if (content := texts.get(rel)) is not None and (
+            not is_root or total_scopes == 1 or scope.startswith("prisma")
+        ):
+            return PRISMA_SQLITE_RE.search(content) is not None
+    for cfg in DRIZZLE_CONFIG_NAMES:
+        if (content := texts.get(f"{prefix}{cfg}")) is not None and (
+            not is_root
+            or total_scopes == 1
+            or _root_drizzle_matches_scope(content, scope)
+        ):
+            return DRIZZLE_SQLITE_RE.search(content) is not None
+    return None
+
+
 def _sqlite_config_for_scope(
     scope: str, texts: dict[str, str], total_scopes: int
 ) -> bool:
     scope_path = PurePosixPath(scope)
-    parents = {scope_path, scope_path.parent}
-    if total_scopes == 1:
-        parents.add(PurePosixPath("."))
-    for name, content in texts.items():
-        pure = PurePosixPath(name)
-        if pure.parent not in parents:
-            continue
-        if pure.name == "schema.prisma" and PRISMA_SQLITE_RE.search(content):
-            return True
-        if pure.name.startswith("drizzle.config.") and DRIZZLE_SQLITE_RE.search(
-            content
-        ):
-            return True
+    for anc in (scope_path, *scope_path.parents):
+        decision = _ancestor_sqlite_decision(anc, scope, texts, total_scopes)
+        if decision is not None:
+            return decision
     return False
 
 

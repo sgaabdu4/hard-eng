@@ -451,3 +451,97 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
         },
     )
     whole_project.validate_whole_project(sqlite_drizzle)
+
+    mono_drizzle = _repo(
+        tmp_path,
+        "mono-drizzle",
+        {
+            "packages/app/drizzle.config.ts": 'export default { dialect: "sqlite", out: "./src/db/migrations" };\n',
+            "packages/app/src/db/migrations/0001.sql": "CREATE TABLE notes (body text);\n",
+            "packages/mobile/prisma/schema.prisma": 'datasource db {\n  provider = "sqlite"\n}\n',
+            "packages/mobile/db/migrations/0001.sql": "CREATE TABLE drafts (body text);\n",
+            "packages/api/migrations/0001.sql": "CREATE TABLE public.orders (id uuid PRIMARY KEY);\n",
+        },
+    )
+    whole_project.validate_whole_project(mono_drizzle)
+    (mono_drizzle / "packages/api/migrations/0002.sql").write_text(
+        "CREATE TABLE public.events (body text);\n"
+    )
+    with pytest.raises(ValueError, match=r"public\.events without a PRIMARY KEY"):
+        whole_project.validate_whole_project(mono_drizzle)
+
+
+def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
+    tmp_path: Path,
+) -> None:
+    """Resolve unqualified ALTER/POLICY/VIEW across ordered search_path schemas and track USING INDEX PK names."""
+    root = _repo(
+        tmp_path,
+        "sp-walk",
+        {
+            "supabase/config.toml": 'project_id = "demo"\n',
+            "supabase/migrations/001_init.sql": (
+                "CREATE TABLE public.accounts (id uuid PRIMARY KEY, owner uuid);\n"
+                "ALTER TABLE public.accounts ENABLE ROW LEVEL SECURITY;\n"
+                "CREATE VIEW public.account_v WITH (security_invoker = true) AS SELECT id FROM public.accounts;\n"
+            ),
+        },
+    )
+    disable_mig = root / "supabase/migrations/002_disable.sql"
+    disable_mig.write_text(
+        "SET search_path TO app, public;\n"
+        "ALTER TABLE accounts DISABLE ROW LEVEL SECURITY;\n"
+    )
+    with pytest.raises(
+        ValueError, match=r"public\.accounts without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    disable_mig.write_text(
+        "SET search_path TO app, public;\n"
+        "ALTER VIEW account_v RESET (security_invoker);\n"
+    )
+    with pytest.raises(
+        ValueError, match=r"public\.account_v without security_invoker = true"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    disable_mig.write_text(
+        "SET search_path TO app, public;\n"
+        "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
+        "ALTER TABLE accounts DISABLE ROW LEVEL SECURITY;\n"
+    )
+    comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    policy_root = _repo(
+        tmp_path,
+        "sp-policy",
+        {
+            "migrations/001.sql": "CREATE TABLE public.accounts (id uuid PRIMARY KEY, owner uuid);\n",
+            "migrations/002.sql": (
+                "SET search_path TO app, public;\n"
+                'CREATE POLICY "own" ON accounts FOR SELECT USING (owner = (SELECT auth.uid()));\n'
+            ),
+        },
+    )
+    with pytest.raises(
+        ValueError, match=r"public\.accounts without ENABLE ROW LEVEL SECURITY"
+    ):
+        whole_project.validate_whole_project(policy_root)
+
+    idx_pk = _repo(
+        tmp_path,
+        "using-index-pk",
+        {
+            "migrations/001.sql": (
+                "CREATE TABLE public.accounts (id uuid);\n"
+                "ALTER TABLE public.accounts ADD PRIMARY KEY USING INDEX accounts_id_idx;\n"
+            ),
+        },
+    )
+    whole_project.validate_whole_project(idx_pk)
+    (idx_pk / "migrations/002.sql").write_text(
+        "ALTER TABLE public.accounts DROP CONSTRAINT accounts_id_idx;\n"
+    )
+    with pytest.raises(ValueError, match=r"public\.accounts without a PRIMARY KEY"):
+        whole_project.validate_whole_project(idx_pk)
