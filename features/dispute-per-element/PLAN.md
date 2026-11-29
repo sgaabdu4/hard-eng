@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-`look --dispute` now judges every Fail item of the same element in one call. The group is the named item plus each judged item with the same element key under the same rules, in any image of the head's record. The reviewer gets every image and every item of the group, states the premise the Fails rest on, and judges that premise against the cited lines, the measured facts and the images. One verdict applies to the whole group. A symptom alone ("wraps", "looks off") is not a premise. When no item states a premise, the answer is `stands`, so no rule is lowered. A `disproved` answer that names no premise is refused. Items that code decided (` — code:`) stay refused when named and never join a group. A head allows one dispute for each element: a second dispute that names any item of a decided group is refused. Non-goals: a change to which Fails `look` gives, a lowered rule, and a change to the cite checks.
+`look --dispute` now judges every Fail item of the same element in one call. The group is the named item plus each judged item with the same element key under the same rules, in any image of the head's record. The reviewer gets every image and every item of the group, states the premise the Fails rest on, and judges that premise against the cited lines, the measured facts and the images. One verdict applies to the whole group. A symptom alone ("wraps", "looks off") is not a premise. When no item states a premise, the answer is `stands`, so no rule is lowered. A `disproved` answer that names no premise, or an omitted `Premise:` line, is refused. Items that code decided (` — code:`) stay refused when named and never join a group. A head allows one dispute for each element: a second dispute that names any item of a decided group is refused. Non-goals: a change to which Fails `look` gives, a lowered rule, and a change to the cite checks.
 
 ## Sources + coverage
 
@@ -33,7 +33,7 @@ Handoff: Approval
 Authority: Autonomous — the coordinator merges through ship; the builder does not ship or merge.
 Decision: the old prompt said to answer `stands` when unsure. That sentence is dropped. `disproved` needs a cited line or the measured fact that contradicts the premise, and the code already refuses a `disproved` answer that relies on a line outside the cites. `stands` stays for a premise that holds and for items that state none.
 Decision: items of one element can rest on different premises. The prompt says to judge each premise and to answer `disproved` only when the cites or the measured fact contradict every premise, so a true Fail that rests on a premise that holds is never cleared with a false one.
-Decision: the `Premise:` line is asked first so the reviewer decides the premise before the verdict, but it is not required. Only `Premise: none` with `disproved` is refused. Scripted two-line answers in other tests stay valid.
+Decision: the `Premise:` line is asked first so the reviewer decides the premise before the verdict. A `disproved` answer with no `Premise:` line, or with `none`, is refused (bullets, bold and backticks are ignored). A `stands` answer needs no premise line.
 Decision: measured facts are shown for each image that has any; none in all of them is a refusal, as before.
 
 ## Acceptance + steps
@@ -55,7 +55,7 @@ Execution: One builder, test first. The tests went in the first commit; the code
 ## Risks + recovery
 
 A group can judge a sibling that the maintainer did not name. This is the intent: the siblings are the same element under the same rule, and the reviewer sees all of their text and images. Elements with an empty key group nothing, and an item that names the element in other words is a separate element, so it keeps its own dispute. A verdict that a group stands is one dispute for the head, so a project that wants to dispute one sibling alone must fix the screen or wait for the next head. Undo is a revert of the change; the stored record keeps `item` and gains `items`, and a record without `items` is still read.
-Not checked: a real reviewer through the new path (reported in the pull request after the gate); a reviewer on Codex.
+Not checked: a reviewer on Codex; a replay on a project record made by `look` itself (the replay record was built by hand with the same fields).
 
 ## ux_reference
 
@@ -66,7 +66,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 Result: Passed
 Evidence: Red first (see Baseline). After the last code change the focused look files (dispute, facts, cite, align lock, part claims, findings cover) passed, and the static gates (format, lint, complexity, annotations, types, dead code, duplicates, declarations) were clean.
 E2E: N/A — the proof is the real look code with a fake reviewer; the real reviewer runs are reported in the pull request.
-Real service: N/A — no outside service is called by the tests.
+Real service: Passed — the Claude reviewer CLI through the real `look --dispute` command on a three-image record, 5 runs: all 5 disproved the whole element (3 items), each citing the DESIGN.md line. A first prompt wording gave 3 of 5, because it asked whether the premise holds, which reviewers read as whether the rule exists; the final wording asks whether a cite contradicts the claim that the premise is broken.
 Retro: Escaped bug on the base branch, one element got split dispute verdicts and one dispute for each width → `tests/test_look_dispute.py::test_one_dispute_clears_the_same_element_at_every_width_when_it_is_disproved`, the dispute of `look`, red before this change.
 
 Delivery target: Merge
