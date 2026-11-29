@@ -562,27 +562,36 @@ def _validate_xcode_shell_script(
     return joined, produced_bundles, rm_targets
 
 
-def _disk_entry_name(parent: Path, key: tuple[int, int], fallback: str) -> str:
+def _disk_entry_names(parent: Path, key: tuple[int, int], fallback: str) -> list[str]:
+    matches: list[str] = []
     with os.scandir(parent) as entries:
         for entry in entries:
             try:
                 if (entry.stat(follow_symlinks=False).st_dev, entry.inode()) == key:
-                    return entry.name
+                    matches.append(entry.name)
             except OSError:
                 continue
-    return fallback
+    if not matches:
+        return [fallback]
+    if fallback in matches:
+        matches.remove(fallback)
+        matches.insert(0, fallback)
+    return matches
 
 
-def _canonical_disk_path(path: Path, anchor: Path) -> Path:
+def _canonical_disk_paths(path: Path, anchor: Path) -> list[Path]:
     current = anchor
     parts = path.relative_to(anchor).parts
     for index, part in enumerate(parts):
         try:
             stat = os.lstat(current / part)
         except (FileNotFoundError, NotADirectoryError):
-            return current.joinpath(*parts[index:])
-        current = current / _disk_entry_name(current, (stat.st_dev, stat.st_ino), part)
-    return current
+            return [current.joinpath(*parts[index:])]
+        names = _disk_entry_names(current, (stat.st_dev, stat.st_ino), part)
+        if index == len(parts) - 1:
+            return [current / name for name in names]
+        current = current / names[0]
+    return [current]
 
 
 def _reject_tracked_bundle(path: Path) -> None:
@@ -592,19 +601,24 @@ def _reject_tracked_bundle(path: Path) -> None:
     import subprocess
 
     try:
-        canonical = _canonical_disk_path(path, git_root)
+        candidates = _canonical_disk_paths(path, git_root)
     except OSError as error:
         raise _xcode_command_error(
             f"cannot verify whether bundle {path} is git-tracked: {error}"
         ) from None
-    if any(part.lower() == ".git" for part in canonical.parts):
+    if any(
+        part.lower() == ".git" for candidate in candidates for part in candidate.parts
+    ):
         raise _xcode_command_error(
             f"bundle path {str(path)!r} must not point to the project, home, or an ancestor directory"
         )
-    spec = f":(literal,icase){canonical.relative_to(git_root).as_posix()}"
+    specs = [
+        f":(literal,icase){candidate.relative_to(git_root).as_posix()}"
+        for candidate in candidates
+    ]
     git_env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_STRIP}
     git_prefix = ("git", "-c", "core.fsmonitor=", "-C")
-    cmd = [*git_prefix, str(git_root), "ls-files", "-z", "--", spec]
+    cmd = [*git_prefix, str(git_root), "ls-files", "-z", "--", *specs]
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, check=False, env=git_env
