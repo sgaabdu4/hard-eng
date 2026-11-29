@@ -294,14 +294,6 @@ def expected_coverage(
     return {file: files[file] for file in expected}
 
 
-def line_coverage(
-    path: Path, kind: str, directory: Path, expected: set[Path]
-) -> tuple[int, int]:
-    return coverage_totals(
-        path, kind, directory, expected_coverage(path, kind, directory, expected)
-    )
-
-
 def coverage_totals(
     path: Path, kind: str, directory: Path, files: dict[Path, tuple[int, int]]
 ) -> tuple[int, int]:

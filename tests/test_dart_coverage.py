@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import line_coverage
 from dart_coverage import erased_dart
 from gate_config import Group
 from project_setup import (
@@ -13,7 +14,7 @@ from project_setup import (
     browser_test_coverage,
     outside_lib_coverage,
 )
-from reports import completed_tests, lcov_coverage, line_coverage
+from reports import completed_tests, lcov_coverage
 
 FLUTTER_PUBSPEC = (
     "name: app\ndependencies:\n  flutter:\n    sdk: flutter\ndev_dependencies:\n"

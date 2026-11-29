@@ -12,6 +12,7 @@ from types import ModuleType
 
 import pytest
 import reports
+from conftest import line_coverage
 from gate_config import (
     Gate,
     Group,
@@ -626,11 +627,11 @@ def test_lcov_allows_erased_typescript_without_inventing_coverage(
     path.write_text("SF:used.js\nDA:1,1\nDA:2,0\nend_of_record\n")
     types = tmp_path / "types.ts"
     types.write_text(source)
-    assert reports.line_coverage(
+    assert line_coverage(
         path, "lcov-tests", tmp_path, {tmp_path / "used.js", types}
     ) == (1, 2)
     with pytest.raises(ValueError, match="no executable lines"):
-        reports.line_coverage(path, "lcov-tests", tmp_path, {types})
+        line_coverage(path, "lcov-tests", tmp_path, {types})
 
 
 @pytest.mark.parametrize(
@@ -657,7 +658,7 @@ def test_lcov_keeps_unproven_typescript_in_required_coverage(
     omitted = tmp_path / "omitted.ts"
     omitted.write_text(source)
     with pytest.raises(ValueError, match="omits production files: omitted.ts"):
-        reports.line_coverage(path, "lcov-tests", tmp_path, {omitted})
+        line_coverage(path, "lcov-tests", tmp_path, {omitted})
 
 
 @pytest.mark.parametrize(
@@ -910,9 +911,10 @@ def test_bun_lcov_gets_an_istanbul_map_fallow_can_match(
         monkeypatch,
         [{"path": "src/grade.ts", "name": "grade", "line": 1, "line_count": 4}],
     )
-    assert reports.line_coverage(
-        lcov, "lcov-tests", tmp_path, {tmp_path / "src/grade.ts"}
-    ) == (2, 3)
+    assert line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/grade.ts"}) == (
+        2,
+        3,
+    )
     coverage = json.loads((tmp_path / "coverage/coverage-final.json").read_text())
     entry = coverage[str((tmp_path / "src/grade.ts").resolve())]
     assert entry["fnMap"]["0"]["name"] == "grade"
@@ -922,7 +924,7 @@ def test_bun_lcov_gets_an_istanbul_map_fallow_can_match(
     assert sorted(entry["s"].values()) == [0, 3, 3]
     fallow.write_text('#!/bin/sh\necho \'{"error":"bad"}\'\nexit 2\n')
     lcov.write_text(lcov.read_text())
-    reports.line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/grade.ts"})
+    line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/grade.ts"})
     assert not (tmp_path / "coverage/coverage-final.json").exists()
 
 
@@ -937,7 +939,7 @@ def test_bun_lcov_keeps_a_map_the_test_run_wrote_when_fallow_is_unavailable(
     written = tmp_path / "coverage/coverage-final.json"
     written.write_text('{"project": "map"}')
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    reports.line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/a.ts"})
+    line_coverage(lcov, "lcov-tests", tmp_path, {tmp_path / "src/a.ts"})
     assert written.read_text() == '{"project": "map"}'
 
 
@@ -975,7 +977,7 @@ def test_bun_lcov_marks_a_function_with_a_hit_body_line_but_no_call_uncalled(
 
 
 def function_calls(root: Path, lcov: Path) -> dict[str, int]:
-    reports.line_coverage(lcov, "lcov-tests", root, {root / "src/unused.ts"})
+    line_coverage(lcov, "lcov-tests", root, {root / "src/unused.ts"})
     coverage = json.loads((root / "coverage/coverage-final.json").read_text())
     return coverage[str((root / "src/unused.ts").resolve())]["f"]
 
