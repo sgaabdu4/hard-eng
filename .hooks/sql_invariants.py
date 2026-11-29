@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
-from supabase_rls import replay_sql_files, sql_project_scope
+from supabase_rls import replay_sql_files, sql_project_scope, sql_without_comments
 from supabase_setup import is_supabase_config
 from supabase_sql_ddl import SchemaState, TableInfo, TableKey
 
@@ -16,10 +16,8 @@ SQL_INVARIANT_HEADER = (
     "ENABLE ROW LEVEL SECURITY, or view without security_invoker = true in migrations."
 )
 POSTGRES_ONLY_RE = re.compile(
-    r"(?i)(?:\b(?:CREATE\s+POLICY|ENABLE\s+ROW\s+LEVEL\s+SECURITY|CREATE\s+SCHEMA"
+    r"(?i)\b(?:CREATE\s+POLICY|ENABLE\s+ROW\s+LEVEL\s+SECURITY|CREATE\s+SCHEMA"
     r"|BIGSERIAL|SMALLSERIAL|SERIAL|TIMESTAMPTZ|JSON[B])\b"
-    r"|\b[A-Za-z_]\w*\s+UUID\b(?!\s+(?:TEXT|INTEGER|INT|BLOB|REAL|NUMERIC)\b)"
-    r"|::\s*UUID\b)"
 )
 SQLITE_DDL_RE = re.compile(
     r"(?i)\b(?:PRAGMA\s+[A-Za-z_]\w*|AUTOINCREMENT|WITHOUT\s+ROWID)\b"
@@ -214,9 +212,7 @@ def _scope_matches_dir(scope: str, out_dir: str) -> bool:
     )
 
 
-def _drizzle_matches_scope(
-    anc: PurePosixPath, content: str, scope: str, total_scopes: int
-) -> bool:
+def _drizzle_matches_scope(anc: PurePosixPath, content: str, scope: str) -> bool:
     is_root = anc == PurePosixPath(".")
     expr = _drizzle_out_expr(content)
     if expr is not None and (segs := QUOTED_SEG_RE.findall(expr)):
@@ -228,12 +224,7 @@ def _drizzle_matches_scope(
         joined = rel_out if is_root else f"{anc.as_posix()}/{rel_out}"
         return _scope_matches_dir(scope, posixpath.normpath(joined))
     default_dir = "drizzle" if is_root else f"{anc.as_posix()}/drizzle"
-    return (
-        scope == default_dir
-        or scope.startswith(f"{default_dir}/")
-        or "drizzle" in scope.lower()
-        or total_scopes == 1
-    )
+    return scope == default_dir or scope.startswith(f"{default_dir}/")
 
 
 def _ancestor_sqlite_decision(
@@ -248,7 +239,7 @@ def _ancestor_sqlite_decision(
             return PRISMA_SQLITE_RE.search(content) is not None
     for cfg in DRIZZLE_CONFIG_NAMES:
         if (content := texts.get(f"{prefix}{cfg}")) is not None and (
-            _drizzle_matches_scope(anc, content, scope, total_scopes)
+            _drizzle_matches_scope(anc, content, scope)
         ):
             return DRIZZLE_SQLITE_RE.search(content) is not None
     return None
@@ -275,13 +266,14 @@ def _scope_is_sqlite(
 ) -> bool:
     if is_supabase:
         return False
-    if any(POSTGRES_ONLY_RE.search(text) for _, text in scope_files):
+    cleaned = [sql_without_comments(text) for _, text in scope_files]
+    if any(POSTGRES_ONLY_RE.search(sql) for sql in cleaned):
         return False
     if "sqlite" in scope.lower() or any(
         "sqlite" in name.lower() for name, _ in scope_files
     ):
         return True
-    if any(SQLITE_DDL_RE.search(text) for _, text in scope_files):
+    if any(SQLITE_DDL_RE.search(sql) for sql in cleaned):
         return True
     return _sqlite_config_for_scope(scope, texts, total_scopes)
 

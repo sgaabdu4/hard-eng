@@ -44,10 +44,7 @@ PKG_STRING_IMPORT_RE = re.compile(
 )
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
-RS_USE_GROUP_RE = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([A-Za-z_][\w:]*)::\s*\{([^}]+)\}"
-)
-RS_MOD_IMPORT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([A-Za-z_][\w:]*)")
+RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
 MONOREPO_ROOT_DIRS = frozenset(
     {
         "apps",
@@ -423,13 +420,37 @@ def _resolve_rel_import(test_path: str, spec: str) -> str | None:
     return norm.lower()
 
 
-def _rs_group_paths(base: tuple[str, ...], body: str) -> list[tuple[str, ...]]:
-    out: list[tuple[str, ...]] = []
-    for item in body.split(","):
-        words = [s.lower() for s in IDENT_RE.findall(item.split(" as ", 1)[0])]
+def _split_top_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    depth, start = 0, 0
+    for idx, ch in enumerate(text):
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append(text[start:idx])
+            start = idx + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _expand_rs_use_tree(base: tuple[str, ...], expr: str) -> list[tuple[str, ...]]:
+    text = expr.strip()
+    if not text:
+        return []
+    if "{" not in text:
+        words = [s.lower() for s in IDENT_RE.findall(text.split(" as ", 1)[0])]
         if not words:
-            continue
-        out.append(base if words == ["self"] else (*base, *words))
+            return []
+        return [base] if words == ["self"] and base else [(*base, *words)]
+    open_idx, close_idx = text.find("{"), text.rfind("}")
+    if close_idx <= open_idx:
+        return []
+    prefix = (*base, *(s.lower() for s in IDENT_RE.findall(text[:open_idx])))
+    out: list[tuple[str, ...]] = []
+    for item in _split_top_commas(text[open_idx + 1 : close_idx]):
+        out.extend(_expand_rs_use_tree(prefix, item))
     return out
 
 
@@ -441,13 +462,11 @@ def _py_rust_module_segments(line: str) -> list[tuple[str, ...]]:
             if words := IDENT_RE.findall(item.split(" as ", 1)[0]):
                 out.append((*base, words[0].lower()))
         return out
-    if match := RS_USE_GROUP_RE.match(line):
-        base = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
-        return _rs_group_paths(base, match[2])
-    for pat in (PY_MOD_IMPORT_RE, RS_MOD_IMPORT_RE):
-        if match := pat.match(line):
-            segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
-            return [segs] if segs else []
+    if match := RS_USE_STMT_RE.match(line):
+        return _expand_rs_use_tree((), match[1])
+    if match := PY_MOD_IMPORT_RE.match(line):
+        segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
+        return [segs] if segs else []
     return []
 
 
@@ -567,43 +586,137 @@ def _target_module_parts(
     return pkg_segs, mod
 
 
+def _collect_export_targets(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [
+            item
+            for key, nested in value.items()
+            if key != "types"
+            for item in _collect_export_targets(nested)
+        ]
+    return []
+
+
+def _norm_export_target(prod_pkg: str, raw: str) -> str | None:
+    if raw.endswith(".d.ts") or "*" in raw:
+        return None
+    norm = posixpath.normpath(f"{prod_pkg}/{raw}")
+    if norm.startswith(".."):
+        return None
+    pure = PurePosixPath(norm)
+    if pure.suffix.lower() in CODE_SUFFIXES:
+        norm = pure.with_suffix("").as_posix()
+    return norm.lower().removesuffix("/index")
+
+
+def _load_pkg_exports(root: Path, prod_pkg: str) -> dict[str, set[str]]:
+    pkg_json = root / prod_pkg / "package.json"
+    if not pkg_json.is_file() or pkg_json.is_symlink():
+        return {}
+    try:
+        data = json.loads(pkg_json.read_text(errors="replace"))
+    except ValueError:
+        return {}
+    exports = data.get("exports") if isinstance(data, dict) else None
+    if not isinstance(exports, dict):
+        return {}
+    mapped: dict[str, set[str]] = {}
+    for key, val in exports.items():
+        if not isinstance(key, str) or not key.startswith("./"):
+            continue
+        targets = {
+            norm
+            for raw in _collect_export_targets(val)
+            if (norm := _norm_export_target(prod_pkg, raw))
+        }
+        if targets:
+            mapped[key.lower()] = targets
+    return mapped
+
+
+@dataclass
+class ProdTarget:
+    path: str
+    lang: str
+    pkg: str | None
+    exact_stem: str
+    import_keys: set[str]
+    target_paths: set[str]
+    pkg_exports: dict[str, set[str]]
+
+
+def _export_match(
+    raw_tail: tuple[str, ...],
+    prod_pkg: str,
+    target_paths: set[str],
+    pkg_exports: dict[str, set[str]],
+) -> bool | None:
+    if not (pkg_exports and raw_tail):
+        return None
+    mapped = pkg_exports.get(f"./{'/'.join(raw_tail)}")
+    if not mapped:
+        return None
+    if mapped & target_paths:
+        return True
+    return False if any(p.startswith(f"{prod_pkg}/src/") for p in mapped) else None
+
+
+def _tail_matches(
+    tail: tuple[str, ...], mod_parts: tuple[str, ...], prod_lang: str
+) -> bool:
+    if not tail:
+        return False
+    if len(mod_parts) >= len(tail) and mod_parts[-len(tail) :] == tail:
+        return True
+    return (
+        prod_lang in {"py", ".rs"}
+        and len(tail) >= 2
+        and len(mod_parts) >= len(tail) - 1
+        and mod_parts[-(len(tail) - 1) :] == tail[:-1]
+    )
+
+
 def _module_path_matches(
     segs: tuple[str, ...],
     pkg_segs: tuple[str, ...],
     mod_parts: tuple[str, ...],
-    prod_lang: str,
+    target: ProdTarget,
 ) -> bool:
     plen = len(pkg_segs)
-    if not (plen and mod_parts):
+    if not (plen and mod_parts and target.pkg):
         return False
     for idx in range(len(segs) - plen + 1):
         if segs[idx : idx + plen] != pkg_segs:
             continue
-        tail = _strip_src_prefix(segs[idx + plen :])
-        if tail == mod_parts or (prod_lang in {"py", ".rs"} and tail[:-1] == mod_parts):
+        raw_tail = segs[idx + plen :]
+        if target.lang == "js":
+            decision = _export_match(
+                raw_tail, target.pkg, target.target_paths, target.pkg_exports
+            )
+            if decision is not None:
+                if decision:
+                    return True
+                continue
+        if _tail_matches(_strip_src_prefix(raw_tail), mod_parts, target.lang):
             return True
     return False
 
 
-def _test_links_target(
-    meta: PbtTestMeta,
-    path: str,
-    prod_lang: str,
-    prod_pkg: str | None,
-    exact_stem: str,
-    import_keys: set[str],
-    target_paths: set[str],
-) -> bool:
-    if meta.lang != prod_lang:
+def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
+    if meta.lang != target.lang:
         return False
-    if meta.resolved_rel_paths & target_paths:
+    if meta.resolved_rel_paths & target.target_paths:
         return True
-    if prod_pkg == meta.pkg_root:
-        return meta.stem == exact_stem or bool(import_keys & meta.imported_words)
-    if prod_pkg is not None:
-        pkg_segs, mod_parts = _target_module_parts(path, prod_pkg)
+    if target.pkg == meta.pkg_root:
+        return meta.stem == target.exact_stem or bool(
+            target.import_keys & meta.imported_words
+        )
+    if target.pkg is not None:
+        pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg)
         return any(
-            _module_path_matches(segs, pkg_segs, mod_parts, prod_lang)
+            _module_path_matches(segs, pkg_segs, mod_parts, target)
             for segs in meta.pkg_mod_paths
         )
     return False
@@ -614,16 +727,27 @@ def _file_pbt_coverage(
     path: str,
     stats: FileBugStats,
     pbt_links: dict[str, PbtTestMeta],
+    exports_cache: dict[str, dict[str, set[str]]],
 ) -> tuple[bool, list[str]]:
     exact_stem, import_keys, target_paths = _target_keys(path)
     prod_lang = _lang_family(path)
     prod_pkg = _package_root(path)
+    pkg_exports: dict[str, set[str]] = {}
+    if prod_lang == "js" and prod_pkg is not None:
+        if prod_pkg not in exports_cache:
+            exports_cache[prod_pkg] = _load_pkg_exports(root, prod_pkg)
+        pkg_exports = exports_cache[prod_pkg]
+    target = ProdTarget(
+        path=path,
+        lang=prod_lang,
+        pkg=prod_pkg,
+        exact_stem=exact_stem,
+        import_keys=import_keys,
+        target_paths=target_paths,
+        pkg_exports=pkg_exports,
+    )
     linked = {
-        name
-        for name, meta in pbt_links.items()
-        if _test_links_target(
-            meta, path, prod_lang, prod_pkg, exact_stem, import_keys, target_paths
-        )
+        name for name, meta in pbt_links.items() if _test_links_target(meta, target)
     }
     has_pbt = bool(linked)
     if not has_pbt and path.endswith(".rs"):
@@ -661,10 +785,13 @@ def audit_bugs(
                 stats.latest_subject = subject
             stats.co_tests.update(commit_tests)
     pbt_links = _scan_pbt_tests(root, head_files)
+    exports_cache: dict[str, dict[str, set[str]]] = {}
     rows: list[tuple[tuple[object, ...], dict[str, object]]] = []
     for path, stats in by_file.items():
         priority, logic_score = _priority_and_score(path, stats.latest_subject)
-        has_pbt, cochanged_hints = _file_pbt_coverage(root, path, stats, pbt_links)
+        has_pbt, cochanged_hints = _file_pbt_coverage(
+            root, path, stats, pbt_links, exports_cache
+        )
         row: dict[str, object] = {
             "path": path,
             "priority": priority,

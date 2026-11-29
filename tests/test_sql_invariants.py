@@ -519,7 +519,9 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
             "packages/unk/drizzle.config.ts": (
                 'export default { dialect: "sqlite", out: getDynamicOutDir() };\n'
             ),
-            "packages/unk/drizzle/0001.sql": "CREATE TABLE local_cache (body text);\n",
+            "packages/unk/drizzle/0001.sql": (
+                "-- uses JSONB later\nCREATE TABLE local_cache (id UUID, body text);\n"
+            ),
         },
     )
     whole_project.validate_whole_project(computed_drizzle)
@@ -548,6 +550,19 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
         ):
             whole_project.validate_whole_project(computed_drizzle)
         bad_file.unlink()
+
+    nested_drizzle = _repo(
+        tmp_path,
+        "nested-drizzle-default",
+        {
+            "packages/web/drizzle.config.ts": 'export default { dialect: "sqlite" };\n',
+            "packages/web/server/drizzle/0001_init.sql": (
+                "CREATE TABLE public.pg_items (body text);\n"
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match=r"public\.pg_items without a PRIMARY KEY"):
+        whole_project.validate_whole_project(nested_drizzle)
 
 
 def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
@@ -699,19 +714,25 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
         {
             "supabase/config.toml": 'project_id = "demo"\n',
             "supabase/migrations/001_init.sql": (
-                "CREATE SCHEMA staging;\n"
-                "CREATE TABLE staging.secrets (id uuid PRIMARY KEY);\n"
+                "CREATE SCHEMA reporting;\n"
+                "CREATE TABLE reporting.secrets (id uuid PRIMARY KEY);\n"
+                "CREATE VIEW reporting.summary AS SELECT id FROM reporting.secrets;\n"
             ),
         },
     )
     (promoted / "supabase/migrations/002_promote.sql").write_text(
-        "ALTER SCHEMA staging RENAME TO public;\n"
+        "ALTER SCHEMA reporting RENAME TO internal_reporting;\n"
     )
-    with pytest.raises(
-        ValueError,
-        match=r"moves public\.secrets into public without ENABLE ROW LEVEL SECURITY",
-    ):
+    comments.validate_suppressions(promoted, "HEAD", screens=False, full=True)
+
+    (promoted / "supabase/migrations/002_promote.sql").write_text(
+        "ALTER SCHEMA reporting RENAME TO public;\n"
+    )
+    with pytest.raises(ValueError) as exc_info:
         comments.validate_suppressions(promoted, "HEAD", screens=False, full=True)
+    msg = str(exc_info.value)
+    assert "moves public.secrets into public without ENABLE ROW LEVEL SECURITY" in msg
+    assert "defines view public.summary without security_invoker = true" in msg
 
     bulk_parts = ["CREATE SCHEMA staging;\n"]
     for idx in range(500):
