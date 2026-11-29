@@ -25,7 +25,19 @@ _STRIP_ENV = frozenset(
     }
 )
 _TEMP_ENV_VARS = ("TMPDIR", "TEMP", "TMP")
-_FALLBACK_TEMP_DIRS = ("/tmp", "/var/tmp")
+_CHECKOUT_GUARDED_ENV = (
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "UV_CACHE_DIR",
+    "APPDATA",
+    "USERPROFILE",
+    *_TEMP_ENV_VARS,
+)
+_FALLBACK_TEMP_DIRS = ("/tmp", "/var/tmp", "/usr/tmp")
+_NO_SAFE_TEMP_MSG = (
+    "Dart pubspec.yaml audit could not find a writable temporary directory "
+    "outside the repository"
+)
 _YAML_IMPORT_LOCK = threading.Lock()
 _PUBSPEC_LOADER_SCRIPT = (
     "import json, pathlib, sys, yaml\n"
@@ -231,11 +243,11 @@ def _safe_import_yaml(root: Path) -> ModuleType | None:
 def _resolve_env_path(
     raw: str, root_resolved: Path, root_id: tuple[int, int] | None
 ) -> Path | None:
-    expanded = Path(raw).expanduser()
     try:
+        expanded = Path(raw).expanduser()
         lexical = Path(os.path.abspath(expanded))
         resolved = expanded.resolve()
-    except OSError:
+    except (OSError, RuntimeError):
         return None
     if _is_under_dir(lexical, root_resolved, root_id) or _is_under_dir(
         resolved, root_resolved, root_id
@@ -244,7 +256,26 @@ def _resolve_env_path(
     return resolved
 
 
-def _worker_env(root_resolved: Path, root_id: tuple[int, int] | None) -> dict[str, str]:
+def _sanitize_xdg_config_dirs(
+    env: dict[str, str], root_resolved: Path, root_id: tuple[int, int] | None
+) -> None:
+    raw_dirs = env.get("XDG_CONFIG_DIRS")
+    if not raw_dirs:
+        return
+    kept = [
+        part
+        for part in raw_dirs.split(os.pathsep)
+        if part and _resolve_env_path(part, root_resolved, root_id) is not None
+    ]
+    if kept:
+        env["XDG_CONFIG_DIRS"] = os.pathsep.join(kept)
+    else:
+        env.pop("XDG_CONFIG_DIRS", None)
+
+
+def _worker_env(
+    root_resolved: Path, root_id: tuple[int, int] | None
+) -> tuple[dict[str, str], bool]:
     env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
     if raw_cfg := env.get("UV_CONFIG_FILE"):
         safe_cfg = _resolve_env_path(raw_cfg, root_resolved, root_id)
@@ -252,34 +283,38 @@ def _worker_env(root_resolved: Path, root_id: tuple[int, int] | None) -> dict[st
             env.pop("UV_CONFIG_FILE", None)
         else:
             env["UV_CONFIG_FILE"] = str(safe_cfg)
-    for tmp_var in _TEMP_ENV_VARS:
-        if (raw_tmp := env.get(tmp_var)) and _resolve_env_path(
-            raw_tmp, root_resolved, root_id
+    for var in _CHECKOUT_GUARDED_ENV:
+        if (raw := env.get(var)) and _resolve_env_path(
+            raw, root_resolved, root_id
         ) is None:
-            env.pop(tmp_var, None)
-    return env
+            env.pop(var, None)
+    _sanitize_xdg_config_dirs(env, root_resolved, root_id)
+    raw_home = env.get("HOME")
+    home_in_checkout = (
+        _resolve_env_path(raw_home or "~", root_resolved, root_id) is None
+    )
+    if home_in_checkout:
+        env.pop("HOME", None)
+    return env, home_in_checkout
 
 
-def _safe_temp_base(
-    root_resolved: Path, root_id: tuple[int, int] | None
-) -> tuple[str | None, bool]:
-    try:
-        default_tmp = Path(tempfile.gettempdir()).resolve()
-    except OSError:
-        default_tmp = root_resolved
-    if not _is_under_dir(default_tmp, root_resolved, root_id):
-        return (None, False)
-    for candidate in _FALLBACK_TEMP_DIRS:
-        cand_path = Path(candidate)
-        if not (cand_path.is_dir() and os.access(cand_path, os.W_OK | os.X_OK)):
+def _safe_temp_base(root_resolved: Path, root_id: tuple[int, int] | None) -> str:
+    candidates: list[str] = [
+        raw for var in _TEMP_ENV_VARS if (raw := os.environ.get(var))
+    ]
+    candidates.extend(_FALLBACK_TEMP_DIRS)
+    if sys_root := os.environ.get("SystemRoot"):
+        candidates.append(str(Path(sys_root) / "Temp"))
+    for raw in candidates:
+        safe = _resolve_env_path(raw, root_resolved, root_id)
+        if safe is None:
             continue
         try:
-            cand_resolved = cand_path.resolve()
+            if safe.is_dir() and os.access(safe, os.W_OK | os.X_OK):
+                return str(safe)
         except OSError:
             continue
-        if not _is_under_dir(cand_resolved, root_resolved, root_id):
-            return (str(cand_resolved), False)
-    return (None, True)
+    raise RuntimeError(_NO_SAFE_TEMP_MSG)
 
 
 def _load_pubspec_dicts_via_uv(
@@ -287,8 +322,8 @@ def _load_pubspec_dicts_via_uv(
 ) -> list[tuple[str, dict[object, object]]]:
     root_resolved = root.resolve()
     root_id = _dir_identity(root_resolved)
-    worker_env = _worker_env(root_resolved, root_id)
-    temp_base, force_no_config = _safe_temp_base(root_resolved, root_id)
+    worker_env, force_no_config = _worker_env(root_resolved, root_id)
+    temp_base = _safe_temp_base(root_resolved, root_id)
     try:
         with tempfile.TemporaryDirectory(dir=temp_base) as empty_cwd:
             command = [
