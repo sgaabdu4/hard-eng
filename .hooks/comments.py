@@ -11,11 +11,7 @@ import subprocess
 import tokenize
 from pathlib import Path, PurePosixPath
 
-from gate_config import (
-    ALL_ZERO_OBJECT_ID,
-    changed_files,
-    initial_point,
-)
+from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from plans import default_branch_point
@@ -589,7 +585,9 @@ def assertion_lines(name: str, lines: list[tuple[int, str]]) -> list[tuple[int, 
 WORD = re.compile(r"[A-Za-z_]\w*")
 LITERAL = re.compile(r"\"(\\.|[^\"\\\n])*\"|'(\\.|[^'\\\n])*'|`(\\.|[^`\\\n])*`")
 TEST_START = re.compile(
-    r"^\s*((async\s+)?def\s|class\s|(Deno\.test|it|test|testWidgets|describe|group)(\.\w+)?\()"
+    r"^\s*((async\s+)?def\s|class\s|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s"
+    r"|(Deno\.test|it|test|testWidgets|describe|group)(?:\.\w+)*\("
+    r"|Glados\d*(?:<[^>]*>)?\((?:[^()]|\([^()]*\))*\)\.test\()"
 )
 PYTHON_FUNCTION = re.compile(r"^\s*(?:async\s+)?def\s")
 PYTHON_BLOCK = re.compile(r"^\s*(?:(?:async\s+)?def|class)\s")
@@ -683,8 +681,9 @@ REMOVAL = re.compile(
 
 
 TEST_NAME = re.compile(
-    r"\s*(?:async\s+)?(?:def|class)\s+(\w+)"
-    r"|\s*[\w.]+(?:\.each\b.*?\)\s*)?\(\s*(['\"`])(.*?)\2",
+    r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|class|fn)\s+(\w+)"
+    r"|\s*(?:[\w.]+|Glados\d*(?:<[^>]*>)?\((?:[^()]|\([^()]*\))*\)\.test)"
+    r"(?:\.(?:each|prop)\b.*?\)\s*)?\(\s*(['\"`])(.*?)\2",
     re.DOTALL,
 )
 
@@ -917,18 +916,20 @@ def added_switch_offs(
     names: list[str],
     skipped: set[str],
 ) -> list[str]:
-    found = security_switch_offs(root, added)
+    from pbt_guards import pbt_added_hits
+
+    found = security_switch_offs(root, added) + pbt_added_hits(root, added)
     for name in names:
         if name not in skipped:
             found += pattern_switch_offs(root, name, added.get(name, []), "adds")
     return found
 
 
-def whole_refusals(root: Path) -> list[str]:
+def whole_refusals(root: Path, changed: set[str] | None = None) -> list[str]:
     from whole_project import validate_whole_project
 
     try:
-        validate_whole_project(root)
+        validate_whole_project(root, changed=changed)
     except ValueError as error:
         return [str(error)]
     return []
@@ -988,7 +989,7 @@ def validate_suppressions(
             "must stay or get an equal check"
         )
     refusals = [switch_off_refusal(found)] if found else []
-    refusals += whole_refusals(root) if full else []
+    refusals += whole_refusals(root, files | added.keys()) if full else []
     if refusals:
         raise ValueError("\n".join(refusals))
     if not empty:

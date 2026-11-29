@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from supabase_sql_ddl import (
     PolicyHit,
     PolicyState,
+    SchemaState,
     TableKey,
     apply_ddl_statement,
     executed_sql_bodies,
@@ -617,13 +618,13 @@ def _policy_outer_columns(
 
 def _policy_start_index(tokens: list[tuple[str, str, int]]) -> int | None:
     if (
-        len(tokens) >= 7
+        len(tokens) >= 5
         and tokens[0][0] == "WORD"
         and tokens[0][1] in {"create", "alter"}
         and tokens[1][:2] == ("WORD", "policy")
     ):
         return 0
-    for idx in range(1, len(tokens) - 6):
+    for idx in range(1, len(tokens) - 4):
         if (
             tokens[idx - 1][0] == "WORD"
             and tokens[idx - 1][1] in PLPGSQL_STMT_STARTS
@@ -715,6 +716,7 @@ def _apply_policy_statement(
     untracked: list[PolicyHit],
     file_name: str,
     line_offset: int,
+    state: SchemaState | None = None,
 ) -> None:
     start = _policy_start_index(tokens)
     if start is None:
@@ -735,7 +737,13 @@ def _apply_policy_statement(
     ):
         if old := policies.pop(tracked_key, None):
             policies[(policy_table, new_name)] = old
+        if state is not None and (
+            old_pos := state.active_policies.pop(tracked_key, None)
+        ):
+            state.active_policies[(policy_table, new_name)] = old_pos
         return
+    if verb == "create" and tracked_key is not None and state is not None:
+        state.active_policies[tracked_key] = (file_name, tokens[start][2] + line_offset)
     pairs = paren_pairs(tokens)
     outer_cols = set(table_columns.get(policy_table, set())) if policy_table else set()
     outer_cols |= _policy_outer_columns(tokens, start, pairs, policy_table)
@@ -789,20 +797,21 @@ def _scan_sql_in_place(
     known: dict[TableKey, set[str]],
     policies: PolicyState,
     untracked: list[PolicyHit],
+    state: SchemaState | None = None,
 ) -> None:
     lowered = text.lower()
     has_policy = "policy" in lowered
-    has_table = "table" in lowered and (
-        "create" in lowered or "alter" in lowered or "drop" in lowered
-    )
+    has_ddl_verb = "create" in lowered or "alter" in lowered or "drop" in lowered
+    has_table = "table" in lowered and has_ddl_verb
+    has_view = state is not None and "view" in lowered and has_ddl_verb
     has_exec = DO_OR_EXEC.search(text) is not None
-    if not (has_table or has_policy or has_exec):
+    if not (has_table or has_policy or has_view or has_exec):
         return
     for stmt in _sql_statements(text):
-        apply_ddl_statement(stmt, known, policies)
+        apply_ddl_statement(stmt, known, policies, state, file_name, line_offset)
         if has_policy:
             _apply_policy_statement(
-                stmt, known, policies, untracked, file_name, line_offset
+                stmt, known, policies, untracked, file_name, line_offset, state
             )
         if has_exec:
             for body, body_line in executed_sql_bodies(stmt):
@@ -813,6 +822,7 @@ def _scan_sql_in_place(
                     known,
                     policies,
                     untracked,
+                    state,
                 )
 
 
@@ -847,22 +857,33 @@ def _natural_sql_key(item: tuple[str, str]) -> list[tuple[int, int, str]]:
     ]
 
 
-def rls_hits_for_files(
-    files: list[tuple[str, str]], wanted: set[str] | None = None
-) -> list[tuple[str, int, str]]:
-    """Replay SQL files in natural migration order per database scope, returning active uncached RLS auth calls."""
+def replay_sql_files(
+    files: list[tuple[str, str]],
+) -> tuple[list[PolicyHit], dict[str, SchemaState]]:
+    """Replay SQL files once in natural migration order per DB scope, returning active RLS auth hits and schema states."""
     grouped: dict[str, list[tuple[str, str]]] = {}
     for name, text in files:
         grouped.setdefault(_supabase_project_scope(name), []).append((name, text))
     active: list[PolicyHit] = []
-    for scope_files in grouped.values():
+    states: dict[str, SchemaState] = {}
+    for scope, scope_files in grouped.items():
         known: dict[TableKey, set[str]] = {}
         policies: PolicyState = {}
         untracked: list[PolicyHit] = []
+        state = SchemaState()
         for name, text in sorted(scope_files, key=_natural_sql_key):
-            _scan_sql_in_place(text, name, 0, known, policies, untracked)
+            _scan_sql_in_place(text, name, 0, known, policies, untracked, state)
         active.extend(_collect_active_hits(policies, untracked))
+        states[scope] = state
     active.sort(key=lambda item: (item[0], item[1]))
+    return active, states
+
+
+def rls_hits_for_files(
+    files: list[tuple[str, str]], wanted: set[str] | None = None
+) -> list[tuple[str, int, str]]:
+    """Replay SQL files in natural migration order per database scope, returning active uncached RLS auth calls."""
+    active, _ = replay_sql_files(files)
     return [item for item in active if wanted is None or item[0] in wanted]
 
 

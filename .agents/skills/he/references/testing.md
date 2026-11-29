@@ -29,6 +29,25 @@ flowchart LR
 
 Harness failure → repair harness before accepting RED. Changed requirements → update expected behavior before continuing; do not generalize production code merely to satisfy an artificial test.
 
+## Property-based + stateful testing
+
+- When to use: pure logic, parsers, serializers, validators, pricing or date math, canonicalizers, state machines, and escaped bugs in those areas. Skip thin glue, layout, or single-case CRUD.
+- Invariant archetypes:
+  - Round-trip: `decode(encode(x)) == x` across all valid inputs.
+  - Idempotency: `f(f(x)) == f(x)` for normalizers, formatters, and upserts.
+  - Conservation: totals, balances, and item counts stay preserved across transforms.
+  - Monotonicity + ordering: sorted outputs stay in order; non-decreasing functions never drop on larger inputs (and non-increasing functions never rise).
+  - Oracle equivalence: optimized logic matches a simple reference implementation.
+  - Crash-freedom: valid inputs succeed and malformed untrusted inputs return typed errors, never panics or unhandled exceptions.
+- Pin counterexamples: when a failing run shrinks to a minimal input, record that counterexample as a permanent `@example` or concrete regression test alongside the property test.
+- Stateful model fuzzing: for multi-step workflows, caches, queues, or sync logic, drive random operation sequences against a simple in-memory reference model (`RuleBasedStateMachine`, `fc.modelRun`, or `proptest-state-machine`) and assert state equality after each step.
+- Anti-weakening: keep default search budgets and shrinking active. Checks refuse budgets below the minimum, disabled generation or shrinking, zero time limits, and blanket health-check suppression:
+  - Hypothesis: `max_examples < 5`, `stateful_step_count < 2`, `phases` empty or missing `generate`/`shrink`, or suppressing all health checks (`deadline=None` and `derandomize=True` stay allowed for CI repeatability).
+  - fast-check: `numRuns < 5`, `maxCommands < 2`, `endOnFailure: true`, or zero `interruptAfterTimeLimit`/`skipAllAfterTimeLimit`.
+  - Rust: proptest `cases < 5` or zero `max_shrink_iters`/`max_shrink_time`; QuickCheck `.tests(< 5)`.
+  - Dart: Glados or kiri_check `numRuns < 5`, `maxExamples < 5`, `shrink: false`, or `maxShrinks: 0`.
+- Harvest past bugs: run `python3 .hooks/hard-eng.py bug-audit` to list currently tracked production files touched by past bug-fix commits, ranking files without property-test coverage first. Pass `--since <ref>` to bound history, `--limit N` to cap matched bug-fix commits (default 50), or `--json` for machine-readable output.
+
 ## Completion
 
 - Report behavior + test path + repeatable setup + commands + assertions + actual results + material gaps using existing task evidence; no separate ledger or behavior-ID scheme. State unavailable regression or E2E proof explicitly.

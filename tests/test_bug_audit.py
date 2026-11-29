@@ -1,0 +1,199 @@
+"""Tests for the read-only `bug-audit` CLI command."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import bug_audit
+import pytest
+from conftest import SOURCE, commit, git, init
+
+
+def _run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_bug_audit_help_and_invalid_limit(tmp_path: Path) -> None:
+    """Verify CLI --help exposes --since, --limit, and --json and rejects invalid --limit."""
+    shown = _run_cli(SOURCE, "bug-audit", "--help")
+    assert shown.returncode == 0, shown.stderr
+    for flag in ("--since", "--limit", "--json"):
+        assert flag in shown.stdout
+
+    root = tmp_path / "repo"
+    init(root)
+    (root / "src/app.py").parent.mkdir(parents=True)
+    (root / "src/app.py").write_text("x = 1\n")
+    commit(root, "init")
+    with pytest.raises(ValueError, match="--limit"):
+        bug_audit.audit_bugs(root, limit=0)
+
+
+def _seed_audit_repo(tmp_path: Path) -> tuple[Path, str]:
+    root = tmp_path / "app"
+    init(root)
+    for rel, text in {
+        "src/parser.py": "def parse(s: str) -> str:\n    return s\n",
+        "src/billing.py": "def total(x: int) -> int:\n    return x\n",
+        "src/pricing.ts": "export const price = (n: number) => n;\n",
+        "src/engine.rs": "pub fn step(x: i32) -> i32 { x }\n",
+        "src/styles.css": "body { color: black; }\n",
+        "src/Button.tsx": "export const Button = () => <button />;\n",
+        "src/deleted.py": "def gone() -> int:\n    return 0\n",
+        "tests/test_billing.py": (
+            "from hypothesis import given, strategies as st\n"
+            "from billing import total\n"
+            "@given(st.integers())\n"
+            "def test_total(x: int) -> None:\n"
+            "    assert total(x) == x\n"
+        ),
+        "src/pricing.test.ts": (
+            'import fc from "fast-check";\n'
+            'import { price } from "./pricing";\n'
+            "fc.assert(fc.property(fc.integer(), (n) => price(n) === n));\n"
+        ),
+        "tests/engine_test.rs": (
+            "use engine::step;\n"
+            "proptest! {\n"
+            "    #[test]\n"
+            "    fn step_id(x in 0..10i32) { prop_assert_eq!(step(x), x); }\n"
+            "}\n"
+        ),
+    }.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    base_sha = commit(root, "initial scaffold")
+
+    for changes, msg in (
+        (
+            {"src/parser.py": "def parse(s: str) -> str:\n    return s.strip()\n"},
+            "fix: handle whitespace in parser",
+        ),
+        (
+            {
+                "src/parser.py": "def parse(s: str) -> str:\n    return s.strip().lower()\n",
+                "tests/test_parser.py": "def test_parse() -> None:\n    assert True\n",
+            },
+            "Fix regression in parser normalization",
+        ),
+        (
+            {"src/billing.py": "def total(x: int) -> int:\n    return max(0, x)\n"},
+            "fix(billing): clamp negative totals",
+        ),
+        (
+            {"src/pricing.ts": "export const price = (n: number) => Math.max(0, n);\n"},
+            "bug: prevent negative pricing",
+        ),
+        (
+            {"src/engine.rs": "pub fn step(x: i32) -> i32 { x.saturating_add(1) }\n"},
+            "hotfix: prevent overflow in engine",
+        ),
+        (
+            {
+                "src/styles.css": "body { color: navy; }\n",
+                "src/Button.tsx": "export const Button = () => <button type='button' />;\n",
+            },
+            "fix: button styling and type",
+        ),
+        (
+            {"src/deleted.py": "def gone() -> int:\n    return 1\n"},
+            "fix: deleted helper bug",
+        ),
+    ):
+        for rel, text in changes.items():
+            (root / rel).write_text(text)
+        commit(root, msg)
+
+    git(root, "rm", "-q", "src/deleted.py")
+    commit(root, "remove deleted helper")
+    (root / "README.md").write_text("# Fixed typo\n")
+    commit(root, "fix: README typo")
+    (root / ".github/workflows").mkdir(parents=True)
+    (root / ".github/workflows/ci.yml").write_text("name: CI\n")
+    commit(root, "fix: CI workflow")
+    (root / "src/parser.py").write_text(
+        "def parse(s: str) -> str:\n    return s.strip().casefold()\n"
+    )
+    commit(root, "Update Hard Eng to deadbeef")
+    return root, base_sha
+
+
+def test_bug_audit_ranks_logic_files_excludes_docs_ci_updates_and_marks_pbt_coverage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rank surviving logic bug-fix files as HIGH, UI/CSS/config as LOW, mark PBT-covered files, and exclude docs/CI/update commits."""
+    root, base_sha = _seed_audit_repo(tmp_path)
+    report = bug_audit.audit_bugs(root, since=base_sha, limit=50)
+    candidates = report["candidates"]
+    assert isinstance(candidates, list)
+    by_path = {row["path"]: row for row in candidates if isinstance(row, dict)}
+
+    assert "src/deleted.py" not in by_path
+    assert "README.md" not in by_path
+    assert ".github/workflows/ci.yml" not in by_path
+    assert by_path["src/parser.py"]["priority"] == "HIGH"
+    assert by_path["src/parser.py"]["has_pbt"] is False
+    assert by_path["src/parser.py"]["bug_commits"] == 2
+    assert by_path["src/parser.py"]["commits_with_tests"] == 1
+    assert by_path["src/parser.py"]["commits_without_tests"] == 1
+    assert candidates[0]["path"] == "src/parser.py"
+
+    assert by_path["src/styles.css"]["priority"] == "LOW"
+    assert by_path["src/Button.tsx"]["priority"] == "LOW"
+    assert by_path["src/billing.py"]["has_pbt"] is True
+    assert by_path["src/pricing.ts"]["has_pbt"] is True
+    assert by_path["src/engine.rs"]["has_pbt"] is True
+
+    limited = bug_audit.audit_bugs(root, since=base_sha, limit=2)
+    assert limited["commits_scanned"] == 2
+
+    assert bug_audit.bug_audit_command(root, base_sha, 50, True) == 0
+    assert json.loads(capsys.readouterr().out) == report
+
+    cli = _run_cli(SOURCE, "bug-audit", "--limit", "5", "--json")
+    assert cli.returncode == 0, cli.stderr
+    live = json.loads(cli.stdout)
+    assert live["commits_scanned"] == 5
+    assert isinstance(live["candidates"], list)
+
+
+def test_bug_audit_uses_single_git_log_and_ls_files_subprocesses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify O(1) subprocess execution: exactly one git ls-files and one git log regardless of commit count."""
+    root = tmp_path / "perf"
+    init(root)
+    (root / "src").mkdir()
+    (root / "src/logic.py").write_text("x = 0\n")
+    commit(root, "init")
+    for idx in range(1, 15):
+        (root / "src/logic.py").write_text(f"x = {idx}\n")
+        commit(root, f"fix: issue {idx}")
+
+    calls: list[list[str]] = []
+    real_check_output = subprocess.check_output
+
+    def spy(
+        cmd: list[str],
+        *,
+        cwd: Path,
+        text: bool = False,
+        errors: str = "strict",
+    ) -> str:
+        calls.append(list(cmd))
+        return real_check_output(cmd, cwd=cwd, text=text, errors=errors)
+
+    monkeypatch.setattr(bug_audit.subprocess, "check_output", spy)
+    report = bug_audit.audit_bugs(root, limit=50)
+    assert report["commits_scanned"] == 14
+    assert len(calls) == 2
+    assert "ls-files" in calls[0]
+    assert "log" in calls[1]

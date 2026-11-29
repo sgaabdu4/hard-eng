@@ -1,6 +1,7 @@
-"""PostgreSQL DDL schema replay and dynamic SQL (EXECUTE / format / ||) evaluation for RLS checks."""
+"""PostgreSQL DDL schema replay and dynamic SQL (EXECUTE / format / ||) evaluation for RLS and invariant checks."""
 
 import re
+from dataclasses import dataclass, field
 
 TableKey = tuple[str, str]
 PolicyKey = tuple[TableKey, str]
@@ -14,6 +15,36 @@ PG_FORMAT_SPEC = re.compile(
 TABLE_CONSTRAINT_STARTS = frozenset(
     {"constraint", "primary", "unique", "foreign", "check", "exclude", "like"}
 )
+TRUE_OPTIONS = frozenset({"true", "on", "1", "yes"})
+FALSE_OPTIONS = frozenset({"false", "off", "0", "no"})
+
+
+@dataclass
+class TableInfo:
+    file: str
+    line: int
+    temporary: bool = False
+    unlogged: bool = False
+    has_pk: bool = False
+    exempt_pk: bool = False
+    rls_enabled: bool = False
+
+
+@dataclass
+class ViewInfo:
+    file: str
+    line: int
+    security_invoker: bool = False
+    touched_files: set[str] = field(default_factory=set)
+
+
+@dataclass
+class SchemaState:
+    tables: dict[TableKey, TableInfo] = field(default_factory=dict)
+    views: dict[TableKey, ViewInfo] = field(default_factory=dict)
+    rls_enabled_tables: set[TableKey] = field(default_factory=set)
+    disabled_rls: set[TableKey] = field(default_factory=set)
+    active_policies: dict[PolicyKey, tuple[str, int]] = field(default_factory=dict)
 
 
 def paren_pairs(tokens: list[SqlToken]) -> dict[int, int]:
@@ -76,8 +107,51 @@ def _parse_qualified_table(
     return (schema, table), idx
 
 
-def _apply_create_table(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> None:
-    idx = 1
+def _has_top_level_word_pair(tokens: list[SqlToken], first: str, second: str) -> bool:
+    depth = 0
+    for idx, tok in enumerate(tokens):
+        if (
+            depth == 0
+            and idx + 1 < len(tokens)
+            and tok[:2] == ("WORD", first)
+            and tokens[idx + 1][:2] == ("WORD", second)
+        ):
+            return True
+        depth = step_depth(tok, depth)
+    return False
+
+
+def _has_top_level_word(tokens: list[SqlToken], word: str) -> bool:
+    depth = 0
+    for tok in tokens:
+        if depth == 0 and tok[:2] == ("WORD", word):
+            return True
+        depth = step_depth(tok, depth)
+    return False
+
+
+def _record_table(
+    state: SchemaState | None,
+    key: TableKey,
+    info: TableInfo,
+    *,
+    if_not_exists: bool,
+) -> None:
+    if state is None or (if_not_exists and key in state.tables):
+        return
+    state.tables[key] = info
+    state.rls_enabled_tables.discard(key)
+    state.disabled_rls.discard(key)
+
+
+def _apply_create_table(
+    stmt: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    state: SchemaState | None = None,
+    file_name: str = "",
+    line_offset: int = 0,
+) -> None:
+    idx, temporary, unlogged = 1, False, False
     while idx < len(stmt) and stmt[idx][:2] in {
         ("WORD", "temp"),
         ("WORD", "temporary"),
@@ -85,6 +159,9 @@ def _apply_create_table(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> 
         ("WORD", "global"),
         ("WORD", "local"),
     }:
+        word = stmt[idx][1]
+        temporary = temporary or word in {"temp", "temporary"}
+        unlogged = unlogged or word == "unlogged"
         idx += 1
     if idx >= len(stmt) or stmt[idx][:2] != ("WORD", "table"):
         return
@@ -100,22 +177,57 @@ def _apply_create_table(stmt: list[SqlToken], out: dict[TableKey, set[str]]) -> 
     if parsed is None:
         return
     key, idx = parsed
+    line = stmt[0][2] + line_offset
+    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "partition"), ("WORD", "of")]:
+        _record_table(
+            state,
+            key,
+            TableInfo(file_name, line, temporary, unlogged, exempt_pk=True),
+            if_not_exists=if_not_exists,
+        )
+        return
+    if idx < len(stmt) and stmt[idx][:2] == ("WORD", "as"):
+        _record_table(
+            state,
+            key,
+            TableInfo(file_name, line, temporary, unlogged),
+            if_not_exists=if_not_exists,
+        )
+        return
     if idx >= len(stmt) or stmt[idx][:2] != ("PUNCT", "("):
         return
     close = paren_pairs(stmt).get(idx)
     if close is None:
         return
+    items = split_top_level(stmt[idx + 1 : close], (("PUNCT", ","),), drop_empty=True)
+    has_pk = any(_has_top_level_word_pair(item, "primary", "key") for item in items)
+    like_all = any(
+        item[0][:2] == ("WORD", "like")
+        and _has_top_level_word_pair(item, "including", "all")
+        for item in items
+    )
+    inherits = _has_top_level_word(stmt[close + 1 :], "inherits")
+    _record_table(
+        state,
+        key,
+        TableInfo(
+            file_name,
+            line,
+            temporary,
+            unlogged,
+            has_pk=has_pk,
+            exempt_pk=like_all or inherits,
+        ),
+        if_not_exists=if_not_exists,
+    )
     if if_not_exists and key in out:
         return
-    cols = {
+    out[key] = {
         item[0][1]
-        for item in split_top_level(
-            stmt[idx + 1 : close], (("PUNCT", ","),), drop_empty=True
-        )
+        for item in items
         if item[0][0] in {"WORD", "IDENT"}
         and not (item[0][0] == "WORD" and item[0][1] in TABLE_CONSTRAINT_STARTS)
     }
-    out[key] = cols
 
 
 def _rename_policy_table(
@@ -128,11 +240,88 @@ def _rename_policy_table(
         policies[(new_key, pname)] = val
 
 
-def _drop_policy_table(policies: PolicyState | None, key: TableKey) -> None:
-    if policies is None:
+def _rename_state_table(
+    state: SchemaState | None, old_key: TableKey, new_key: TableKey
+) -> None:
+    if state is None or old_key == new_key:
         return
-    for pkey in [k for k in policies if k[0] == key]:
-        policies.pop(pkey, None)
+    if old_key in state.tables:
+        state.tables[new_key] = state.tables.pop(old_key)
+    for bucket in (state.rls_enabled_tables, state.disabled_rls):
+        if old_key in bucket:
+            bucket.discard(old_key)
+            bucket.add(new_key)
+    moved = [
+        (key, state.active_policies.pop(key))
+        for key in list(state.active_policies)
+        if key[0] == old_key
+    ]
+    for (_, pname), val in moved:
+        state.active_policies[(new_key, pname)] = val
+
+
+def _drop_policy_table(
+    policies: PolicyState | None, state: SchemaState | None, key: TableKey
+) -> None:
+    if policies is not None:
+        for pkey in [k for k in policies if k[0] == key]:
+            policies.pop(pkey, None)
+    if state is not None:
+        state.tables.pop(key, None)
+        state.rls_enabled_tables.discard(key)
+        state.disabled_rls.discard(key)
+        for pkey in [k for k in state.active_policies if k[0] == key]:
+            state.active_policies.pop(pkey, None)
+
+
+def _set_table_rls(state: SchemaState, key: TableKey, enabled: bool) -> None:
+    if enabled:
+        state.rls_enabled_tables.add(key)
+        state.disabled_rls.discard(key)
+    else:
+        state.rls_enabled_tables.discard(key)
+        state.disabled_rls.add(key)
+    if key in state.tables:
+        state.tables[key].rls_enabled = enabled
+
+
+def _apply_alter_rls_or_set(
+    key: TableKey,
+    action: str,
+    part: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None,
+    state: SchemaState | None,
+) -> TableKey:
+    rls_tail = [t[:2] for t in part[1:4]] == [
+        ("WORD", "row"),
+        ("WORD", "level"),
+        ("WORD", "security"),
+    ]
+    if action in {"enable", "disable"} and rls_tail and state is not None:
+        _set_table_rls(state, key, action == "enable")
+        return key
+    if action != "set":
+        return key
+    if (
+        len(part) >= 3
+        and part[1][:2] == ("WORD", "schema")
+        and part[2][0] in {"WORD", "IDENT"}
+    ):
+        new_key = (part[2][1], key[1])
+        if key in out:
+            out[new_key] = out.pop(key)
+        _rename_policy_table(policies, key, new_key)
+        _rename_state_table(state, key, new_key)
+        return new_key
+    if (
+        state is not None
+        and key in state.tables
+        and len(part) >= 2
+        and part[1][:2] in {("WORD", "unlogged"), ("WORD", "logged")}
+    ):
+        state.tables[key].unlogged = part[1][1] == "unlogged"
+    return key
 
 
 def _apply_alter_action(
@@ -140,9 +329,16 @@ def _apply_alter_action(
     part: list[SqlToken],
     out: dict[TableKey, set[str]],
     policies: PolicyState | None = None,
+    state: SchemaState | None = None,
 ) -> TableKey:
     action = part[0][1] if part and part[0][0] == "WORD" else ""
     if action == "add":
+        if (
+            state is not None
+            and key in state.tables
+            and _has_top_level_word_pair(part, "primary", "key")
+        ):
+            state.tables[key].has_pk = True
         pos = 1 + (1 if part[1:2] and part[1][:2] == ("WORD", "column") else 0)
         if [t[:2] for t in part[pos : pos + 3]] == [
             ("WORD", "if"),
@@ -163,18 +359,9 @@ def _apply_alter_action(
         if pos < len(part) and part[pos][0] in {"WORD", "IDENT"} and key in out:
             out[key].discard(part[pos][1])
     elif action == "rename":
-        return _apply_alter_rename(key, part, out, policies)
-    elif (
-        action == "set"
-        and len(part) >= 3
-        and part[1][:2] == ("WORD", "schema")
-        and part[2][0] in {"WORD", "IDENT"}
-    ):
-        new_key = (part[2][1], key[1])
-        if key in out:
-            out[new_key] = out.pop(key)
-        _rename_policy_table(policies, key, new_key)
-        return new_key
+        return _apply_alter_rename(key, part, out, policies, state)
+    else:
+        return _apply_alter_rls_or_set(key, action, part, out, policies, state)
     return key
 
 
@@ -183,6 +370,7 @@ def _apply_alter_rename(
     part: list[SqlToken],
     out: dict[TableKey, set[str]],
     policies: PolicyState | None = None,
+    state: SchemaState | None = None,
 ) -> TableKey:
     if (
         len(part) >= 3
@@ -193,6 +381,7 @@ def _apply_alter_rename(
         if key in out:
             out[new_key] = out.pop(key)
         _rename_policy_table(policies, key, new_key)
+        _rename_state_table(state, key, new_key)
         return new_key
     pos = 1 + (1 if part[1:2] and part[1][:2] == ("WORD", "column") else 0)
     if (
@@ -220,6 +409,7 @@ def _apply_alter_table(
     stmt: list[SqlToken],
     out: dict[TableKey, set[str]],
     policies: PolicyState | None = None,
+    state: SchemaState | None = None,
 ) -> None:
     idx = _table_stmt_start(stmt, 5)
     if idx is None:
@@ -231,13 +421,14 @@ def _apply_alter_table(
         return
     key, idx = parsed
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
-        key = _apply_alter_action(key, part, out, policies)
+        key = _apply_alter_action(key, part, out, policies, state)
 
 
 def _apply_drop_table(
     stmt: list[SqlToken],
     out: dict[TableKey, set[str]],
     policies: PolicyState | None = None,
+    state: SchemaState | None = None,
 ) -> None:
     idx = _table_stmt_start(stmt, 3)
     if idx is None:
@@ -245,11 +436,19 @@ def _apply_drop_table(
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
         if parsed := _parse_qualified_table(part, 0):
             out.pop(parsed[0], None)
-            _drop_policy_table(policies, parsed[0])
+            _drop_policy_table(policies, state, parsed[0])
 
 
-def _apply_drop_policy(stmt: list[SqlToken], policies: PolicyState | None) -> None:
-    if policies is None or len(stmt) < 5 or stmt[1][:2] != ("WORD", "policy"):
+def _apply_drop_policy(
+    stmt: list[SqlToken],
+    policies: PolicyState | None,
+    state: SchemaState | None = None,
+) -> None:
+    if (
+        (policies is None and state is None)
+        or len(stmt) < 5
+        or stmt[1][:2] != ("WORD", "policy")
+    ):
         return
     idx = 2
     if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
@@ -260,25 +459,187 @@ def _apply_drop_policy(stmt: list[SqlToken], policies: PolicyState | None) -> No
     if stmt[idx + 1][:2] != ("WORD", "on"):
         return
     if parsed := _parse_qualified_table(stmt, idx + 2):
-        policies.pop((parsed[0], pname), None)
+        if policies is not None:
+            policies.pop((parsed[0], pname), None)
+        if state is not None:
+            state.active_policies.pop((parsed[0], pname), None)
+
+
+def _parse_security_invoker_options(tokens: list[SqlToken]) -> bool | None:
+    result: bool | None = None
+    for opt in split_top_level(tokens, (("PUNCT", ","),), drop_empty=True):
+        if (
+            opt[0][0] not in {"WORD", "IDENT"}
+            or opt[0][1].lower() != "security_invoker"
+        ):
+            continue
+        if len(opt) == 1:
+            result = True
+        elif len(opt) >= 3 and opt[1][:2] == ("PUNCT", "="):
+            raw = opt[2][1].lower()
+            if raw in TRUE_OPTIONS:
+                result = True
+            elif raw in FALSE_OPTIONS:
+                result = False
+    return result
+
+
+def _apply_create_view(
+    stmt: list[SqlToken], state: SchemaState, file_name: str, line_offset: int
+) -> None:
+    idx, temporary = 1, False
+    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "or"), ("WORD", "replace")]:
+        idx += 2
+    while idx < len(stmt) and stmt[idx][:2] in {
+        ("WORD", "temp"),
+        ("WORD", "temporary"),
+        ("WORD", "recursive"),
+    }:
+        temporary = temporary or stmt[idx][1] in {"temp", "temporary"}
+        idx += 1
+    if idx >= len(stmt) or stmt[idx][:2] != ("WORD", "view") or temporary:
+        return
+    parsed = _parse_qualified_table(stmt, idx + 1)
+    if parsed is None:
+        return
+    key, pos = parsed
+    pairs = paren_pairs(stmt)
+    invoker = False
+    depth = 0
+    while pos < len(stmt):
+        if depth == 0 and stmt[pos][:2] == ("WORD", "as"):
+            break
+        if (
+            depth == 0
+            and stmt[pos][:2] == ("WORD", "with")
+            and pos + 1 < len(stmt)
+            and stmt[pos + 1][:2] == ("PUNCT", "(")
+            and (close := pairs.get(pos + 1)) is not None
+        ):
+            invoker = _parse_security_invoker_options(stmt[pos + 2 : close]) is True
+            pos = close + 1
+            continue
+        depth = step_depth(stmt[pos], depth)
+        pos += 1
+    state.views[key] = ViewInfo(
+        file_name,
+        stmt[0][2] + line_offset,
+        security_invoker=invoker,
+        touched_files={file_name},
+    )
+
+
+def _set_view_invoker(
+    state: SchemaState,
+    key: TableKey,
+    invoker: bool,
+    file_name: str,
+    line: int,
+) -> None:
+    if key not in state.views:
+        state.views[key] = ViewInfo(file_name, line, invoker, {file_name})
+        return
+    info = state.views[key]
+    info.security_invoker = invoker
+    info.touched_files.add(file_name)
+    if not invoker:
+        info.file, info.line = file_name, line
+
+
+def _apply_alter_view_options(
+    action: str,
+    inner: list[SqlToken],
+    state: SchemaState,
+    key: TableKey,
+    file_name: str,
+    line: int,
+) -> None:
+    if action == "set":
+        if (opt := _parse_security_invoker_options(inner)) is not None:
+            _set_view_invoker(state, key, opt, file_name, line)
+    elif key in state.views and any(
+        tok[0] in {"WORD", "IDENT"} and tok[1].lower() == "security_invoker"
+        for tok in inner
+    ):
+        _set_view_invoker(state, key, False, file_name, line)
+
+
+def _apply_alter_view(
+    stmt: list[SqlToken], state: SchemaState, file_name: str, line_offset: int
+) -> None:
+    if len(stmt) < 5 or stmt[1][:2] != ("WORD", "view"):
+        return
+    idx = 4 if [t[:2] for t in stmt[2:4]] == [("WORD", "if"), ("WORD", "exists")] else 2
+    parsed = _parse_qualified_table(stmt, idx)
+    if parsed is None:
+        return
+    key, idx = parsed
+    if idx >= len(stmt) or stmt[idx][0] != "WORD":
+        return
+    action = stmt[idx][1]
+    if (
+        action in {"set", "reset"}
+        and idx + 1 < len(stmt)
+        and stmt[idx + 1][:2] == ("PUNCT", "(")
+    ):
+        if (close := paren_pairs(stmt).get(idx + 1)) is not None:
+            _apply_alter_view_options(
+                action,
+                stmt[idx + 2 : close],
+                state,
+                key,
+                file_name,
+                stmt[0][2] + line_offset,
+            )
+        return
+    if (
+        idx + 2 >= len(stmt)
+        or stmt[idx + 2][0] not in {"WORD", "IDENT"}
+        or key not in state.views
+    ):
+        return
+    if action == "rename" and stmt[idx + 1][:2] == ("WORD", "to"):
+        state.views[(key[0], stmt[idx + 2][1])] = state.views.pop(key)
+    elif action == "set" and stmt[idx + 1][:2] == ("WORD", "schema"):
+        state.views[(stmt[idx + 2][1], key[1])] = state.views.pop(key)
+
+
+def _apply_drop_view(stmt: list[SqlToken], state: SchemaState) -> None:
+    if len(stmt) < 3 or stmt[1][:2] != ("WORD", "view"):
+        return
+    idx = 2
+    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
+        idx += 2
+    for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
+        if parsed := _parse_qualified_table(part, 0):
+            state.views.pop(parsed[0], None)
 
 
 def apply_ddl_statement(
     stmt: list[SqlToken],
     out: dict[TableKey, set[str]],
     policies: PolicyState | None = None,
+    state: SchemaState | None = None,
+    file_name: str = "",
+    line_offset: int = 0,
 ) -> None:
-    """Update known table columns and active policy state chronologically for CREATE/ALTER/DROP DDL."""
+    """Update known table columns, schema invariants and active policy state chronologically for CREATE/ALTER/DROP DDL."""
     if not stmt or stmt[0][0] != "WORD":
         return
     head = stmt[0][1]
     if head == "create":
-        _apply_create_table(stmt, out)
+        _apply_create_table(stmt, out, state, file_name, line_offset)
+        if state is not None:
+            _apply_create_view(stmt, state, file_name, line_offset)
     elif head == "alter":
-        _apply_alter_table(stmt, out, policies)
+        _apply_alter_table(stmt, out, policies, state)
+        if state is not None:
+            _apply_alter_view(stmt, state, file_name, line_offset)
     elif head == "drop":
-        _apply_drop_table(stmt, out, policies)
-        _apply_drop_policy(stmt, policies)
+        _apply_drop_table(stmt, out, policies, state)
+        _apply_drop_policy(stmt, policies, state)
+        if state is not None:
+            _apply_drop_view(stmt, state)
 
 
 def _eval_pg_format(fmt: str, args: list[str | None]) -> str:
