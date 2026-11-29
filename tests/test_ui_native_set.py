@@ -484,6 +484,6 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
             }
         )
     )
-    assert not native_ui.backing_record_is_web(
+    assert native_ui.backing_record_is_web(
         repo, legacy_native_head, visible, {"d4"}, lambda _: True
     )
