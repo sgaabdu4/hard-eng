@@ -21,7 +21,7 @@ Single source: Supabase detection and MCP server resolution live in `.hooks/supa
 
 Blockers: None
 Handoff: Approval
-Authority: Autonomous within user's explicit request to create a PR into `develop` in `sgaabdu4/hard-eng` for conditional Supabase support, run an adversarial review loop with GPT 6.2 Sol, test live against a real hosted Supabase project, get an advisor review from Claude Fable 5.2, and research GitLab support without merging unasked.
+Authority: Autonomous within user's explicit requests to create a PR into `develop` in `sgaabdu4/hard-eng` for conditional Supabase support, run adversarial reviews and live Supabase Cloud testing, and merge into `develop` once verified ("okay if you're 100% happy feel free to merge etc").
 
 ## Acceptance + steps
 
