@@ -1,6 +1,6 @@
 ---
 name: visual-artifact
-description: HTML or PDF explainer, SVG diagram, visual map, infographic, or printable guide explaining how something works.
+description: Draw an SVG diagram, flowchart, or map. HTML or PDF explainer, infographic, or walkthrough explaining how something works.
 ---
 
 # Visual Artifact
