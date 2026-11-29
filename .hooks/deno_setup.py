@@ -870,18 +870,11 @@ def deno_freshness_step(
     return deno_freshness_step_text(directory, command, stale)
 
 
-def _resolve_file_url(base: Path, spec: str) -> Path | None:
-    base_uri = base.resolve().as_uri().rstrip("/") + "/"
-    joined = urllib.parse.urljoin(base_uri, spec)
-    parsed = urllib.parse.urlparse(joined)
-    if parsed.scheme != "file":
-        return None
-    return Path(urllib.parse.unquote(parsed.path)).resolve()
-
-
 def _resolve_map_path(base: Path, spec: str) -> Path | None:
+    from project_files import resolve_file_url
+
     if spec.startswith(("file:", "./", "../", "/")):
-        return _resolve_file_url(base, spec)
+        return resolve_file_url(base, spec)
     return None
 
 
@@ -912,7 +905,9 @@ def _mapping_remaps_target(base: Path, mapping: object, target: Path) -> str | N
 
 def resolve_deno_import_map(directory: Path, imp_map: str) -> Path | None:
     """Resolve a relative, absolute, percent-encoded, or file: importMap URL to a local Path."""
-    return _resolve_file_url(directory, imp_map)
+    from project_files import resolve_file_url
+
+    return resolve_file_url(directory, imp_map)
 
 
 def _config_import_maps(
@@ -938,7 +933,9 @@ def _config_import_maps(
 
 
 def _scope_applies_to(base: Path, prefix: str, referrer: Path) -> bool:
-    scope_path = _resolve_file_url(base, prefix)
+    from project_files import resolve_file_url
+
+    scope_path = resolve_file_url(base, prefix)
     if scope_path is None:
         return False
     return referrer == scope_path or (
