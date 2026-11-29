@@ -949,6 +949,37 @@ def test_empty_visible_swift_server_with_static_resource_html_or_const_vapor_fai
     )
 
 
+def test_mixed_appkit_and_production_niohttp1_pr_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shipping
+    import ui_proof
+    from test_ui_native_set import APPKIT_TOOLBAR
+    from test_ui_quality import file_change, native_ready, ready, ship_setup
+
+    fixture, fake = ship_setup(
+        tmp_path,
+        monkeypatch,
+        files=[
+            file_change("Sources/App/ToolbarView.swift", "+  let updated = true"),
+            file_change("Sources/Server/Handler.swift", '+let html = "<p>New</p>"'),
+        ],
+        committed={
+            "Package.swift": (
+                'let package = Package(targets: [.executableTarget(name: "Server", '
+                'dependencies: [.product(name: "NIOHTTP1", package: "swift-nio")])])\n'
+            ),
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Sources/Server/Handler.swift": 'let html = "<p>New</p>"\n',
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    assert not ui_proof.is_native(["Sources/App/ToolbarView.swift"], fixture.root)
+    native_ready(fixture, fake, monkeypatch)
+    with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
+        ready(fixture.root, fixture)
+
+
 def test_jsx_glob_text_space_removal_remains_visible() -> None:
     source = "export const Help = () => <p>src/**/index.ts</p>;\n"
     patch = (
