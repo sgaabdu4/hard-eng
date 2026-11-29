@@ -23,6 +23,7 @@ POSTGRES_ONLY_RE = re.compile(
     r"(?i)\b(?:CREATE\s+POLICY|ENABLE\s+ROW\s+LEVEL\s+SECURITY|CREATE\s+SCHEMA"
     r"|BIGSERIAL|SMALLSERIAL|SERIAL|TIMESTAMPTZ|JSON[B])\b"
 )
+PG_CATALOG_QUAL_RE = re.compile(r'(?i)(?:"pg_catalog"|\bpg_catalog)\s*\.')
 SQLITE_DDL_RE = re.compile(
     r"(?i)\b(?:PRAGMA\s+[A-Za-z_]\w*|AUTOINCREMENT|WITHOUT\s+ROWID)\b"
 )
@@ -316,8 +317,17 @@ def _scope_is_sqlite(
 ) -> bool:
     if is_supabase:
         return False
+    if any(
+        "pg_catalog" in text.lower()
+        and PG_CATALOG_QUAL_RE.search(
+            sql_without_comments(text, strip_strings=True, strip_idents=False)
+        )
+        for _, text in scope_files
+    ):
+        return False
     cleaned = [
-        sql_without_comments(text, strip_strings=True) for _, text in scope_files
+        sql_without_comments(text, strip_strings=True, strip_idents=True)
+        for _, text in scope_files
     ]
     if any(POSTGRES_ONLY_RE.search(sql) for sql in cleaned):
         return False

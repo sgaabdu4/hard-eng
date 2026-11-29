@@ -28,7 +28,7 @@ Single source: `.hooks/supabase_sql_ddl.py` and `.hooks/supabase_rls.py` remain 
 Blockers: None.
 Handoff: Approval
 Authority: Autonomous — push PR, verify checks and independent review, and merge into develop for release to main per user request.
-- Review declined: .hooks/sql_invariants.py:253 cross-file imported runtime Drizzle out: expressions :: Static Drizzle config parsing resolves literal, `path.join`/`path.resolve`, and same-file constant `out:` paths; cross-file imported runtime `out:` expressions are outside static config scope and fall back only to `<config_dir>/drizzle`.
+- Review declined: .hooks/sql_invariants.py:254 cross-file imported runtime Drizzle out: expressions :: Static Drizzle config parsing resolves literal, `path.join`/`path.resolve`, and same-file constant `out:` paths; cross-file imported runtime `out:` expressions are outside static config scope and fall back only to `<config_dir>/drizzle`.
 
 ## Acceptance + steps
 
