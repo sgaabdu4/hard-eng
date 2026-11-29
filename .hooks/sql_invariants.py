@@ -1,5 +1,6 @@
 """Deterministic PostgreSQL and Supabase DDL invariant checks over replayed migrations."""
 
+import posixpath
 import re
 from pathlib import Path, PurePosixPath
 
@@ -152,17 +153,22 @@ DRIZZLE_CONFIG_NAMES = (
 DRIZZLE_OUT_RE = re.compile(r"""out\s*:\s*["']([^"']+)["']""")
 
 
-def _root_drizzle_matches_scope(content: str, scope: str) -> bool:
-    if scope == "drizzle" or scope.startswith("drizzle/"):
-        return True
+def _drizzle_matches_scope(
+    anc: PurePosixPath, content: str, scope: str, total_scopes: int
+) -> bool:
+    is_root = anc == PurePosixPath(".")
     if match := DRIZZLE_OUT_RE.search(content):
-        out_dir = PurePosixPath(match[1].lstrip("./")).as_posix()
+        joined = match[1] if is_root else f"{anc.as_posix()}/{match[1]}"
+        out_dir = posixpath.normpath(joined)
         return (
             scope == out_dir
             or scope.startswith(f"{out_dir}/")
             or out_dir.startswith(f"{scope}/")
         )
-    return False
+    default_dir = "drizzle" if is_root else f"{anc.as_posix()}/drizzle"
+    return (
+        scope == default_dir or scope.startswith(f"{default_dir}/") or total_scopes == 1
+    )
 
 
 def _ancestor_sqlite_decision(
@@ -177,9 +183,7 @@ def _ancestor_sqlite_decision(
             return PRISMA_SQLITE_RE.search(content) is not None
     for cfg in DRIZZLE_CONFIG_NAMES:
         if (content := texts.get(f"{prefix}{cfg}")) is not None and (
-            not is_root
-            or total_scopes == 1
-            or _root_drizzle_matches_scope(content, scope)
+            _drizzle_matches_scope(anc, content, scope, total_scopes)
         ):
             return DRIZZLE_SQLITE_RE.search(content) is not None
     return None

@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -18,6 +19,7 @@ from source_scan import (
     NOT_LINE_BREAK,
     blank_spans,
     code_without_comments,
+    newline_offsets,
     without_literals,
 )
 
@@ -58,9 +60,24 @@ PY_SUPPRESS_ALL_HC = re.compile(
 )
 PY_CROSSHAIR_OFF = re.compile(r"#\s*crosshair\s*:\s*off\b", re.IGNORECASE)
 
-JS_FC_CALL = re.compile(
-    r"\bfc\s*\.\s*(?:assert|configureGlobal|commands)\s*\("
-    r"|\b(?:test|it)(?:\.\w+)*\.prop\s*\("
+JS_FC_NS_IMPORT = re.compile(
+    r"""\bimport\s+(?:\*\s+as\s+)?([A-Za-z_$]\w*)\s+from\s+['"]@?fast-check(?:/[^'"]*)?['"]"""
+)
+JS_FC_NAMED_IMPORT = re.compile(
+    r"""\bimport\s*\{([^}]+)\}\s+from\s+['"]@?fast-check(?:/[^'"]*)?['"]"""
+)
+JS_FC_REQ_IMPORT = re.compile(
+    r"""\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$]\w*))\s*=\s*require\s*\(\s*['"]@?fast-check(?:/[^'"]*)?['"]\s*\)"""
+)
+JS_MEMBER_CALL = re.compile(
+    r"\b([A-Za-z_$]\w*)\s*\.\s*(assert|configureGlobal|commands)\s*\("
+)
+JS_PROP_CALL = re.compile(r"\b(?:test|it)(?:\.\w+)*\.prop\s*\(")
+JS_BARE_CALL = re.compile(r"(?<![.\w$])([A-Za-z_$]\w*)\s*\(")
+JS_FC_DIRECT_NAMES = frozenset({"assert", "configureGlobal", "commands"})
+WALK_SKIP_DIRS = frozenset(
+    (".git", "node_modules", ".hooks", ".agents", ".claude", ".venv", "venv")
+    + ("dist", "build", "coverage", "__pycache__")
 )
 JS_FC_WEAK = re.compile(
     r"\bnumRuns\s*:\s*0*[0-4](?![\d.])"
@@ -153,7 +170,7 @@ CONFIG_WEAK = re.compile(
     r"|--per[_-](?:condition|path)[_-]timeout(?:\s*=\s*|\s+|[\"']\s*,\s*[\"'])0+(?:\.0+)?(?![\d.])"
     r"|--max[_-]iterations(?:\s*=\s*|\s+|[\"']\s*,\s*[\"'])0*[01](?![\d.])"
 )
-SHELL_SEG_SPLIT = re.compile(r"(?:&&|\|\||[;|\n])")
+SHELL_SEG_SPLIT = re.compile(r"(?:&&|\|\||(?<![<>])&(?![>&])|[;|\n])")
 QUINT_CLI_OFF = re.compile(
     r"--max-(?:samples|steps)(?:\s*=\s*|\s+|[\"']\s*,\s*[\"'])0*[01](?![\d.])"
 )
@@ -170,15 +187,6 @@ WHITESPACE_RUN = re.compile(r"\s+")
 
 def _compact(text: str) -> str:
     return WHITESPACE_RUN.sub(" ", text.strip())
-
-
-def _newline_offsets(text: str) -> list[int]:
-    offsets: list[int] = []
-    pos = text.find("\n")
-    while pos != -1:
-        offsets.append(pos)
-        pos = text.find("\n", pos + 1)
-    return offsets
 
 
 def _line_for(offsets: list[int], index: int) -> int:
@@ -307,8 +315,8 @@ def _python_pbt_hits(text: str, offsets: list[int]) -> list[tuple[int, str]]:
     return list(found)
 
 
-def _js_top_args(code: str, start: int, end: int) -> list[str]:
-    args: list[str] = []
+def _js_top_arg_spans(code: str, start: int, end: int) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
     cur = start
     depth = 0
     for idx in range(start, end):
@@ -318,22 +326,67 @@ def _js_top_args(code: str, start: int, end: int) -> list[str]:
         elif ch in ")]}":
             depth = max(0, depth - 1)
         elif ch == "," and depth == 0:
-            args.append(code[cur:idx])
+            spans.append((cur, idx))
             cur = idx + 1
-    args.append(code[cur:end])
-    return args
+    spans.append((cur, end))
+    return spans
 
 
-def _js_opt_refs(call_text: str, args: list[str]) -> list[tuple[str, str | None]]:
-    idx = 0 if "configureGlobal" in call_text else 1
-    if idx >= len(args):
-        return []
-    arg = args[idx]
+def _js_options_span(kind: str, args: list[tuple[int, int]]) -> tuple[int, int] | None:
+    if kind == "configureGlobal":
+        return args[0] if args else None
+    if kind in {"assert", "commands"}:
+        return args[1] if len(args) >= 2 else None
+    if len(args) == 2:
+        return args[1]
+    if len(args) >= 4:
+        return args[3]
+    return None
+
+
+def _js_opt_refs(arg: str) -> list[tuple[str, str | None]]:
     if ref := JS_REF_EXPR.match(arg):
         return [(ref[1], ref[2])]
     if arg.lstrip().startswith("{"):
         return [(m[1], m[2]) for m in JS_SPREAD_REF.finditer(arg)]
     return []
+
+
+def _add_fc_direct(direct: dict[str, str], body: str) -> None:
+    for item in body.split(","):
+        if (alias := JS_IMPORT_ALIAS.search(item)) and alias[1] in JS_FC_DIRECT_NAMES:
+            direct[alias[2] or alias[1]] = alias[1]
+
+
+def _js_fc_bindings(uncommented: str) -> tuple[set[str], dict[str, str]]:
+    namespaces = {"fc", *(m[1] for m in JS_FC_NS_IMPORT.finditer(uncommented))}
+    direct: dict[str, str] = {}
+    for match in JS_FC_NAMED_IMPORT.finditer(uncommented):
+        _add_fc_direct(direct, match[1])
+    for match in JS_FC_REQ_IMPORT.finditer(uncommented):
+        if match[1]:
+            _add_fc_direct(direct, match[1])
+        elif match[2]:
+            namespaces.add(match[2])
+    return namespaces, direct
+
+
+def _js_fc_calls(
+    code: str, namespaces: set[str], direct: dict[str, str]
+) -> list[tuple[int, int, str]]:
+    calls = [
+        (m.start(), m.end(), m[2])
+        for m in JS_MEMBER_CALL.finditer(code)
+        if m[1] in namespaces
+    ]
+    calls.extend((m.start(), m.end(), "prop") for m in JS_PROP_CALL.finditer(code))
+    if direct:
+        calls.extend(
+            (m.start(), m.end(), direct[m[1]])
+            for m in JS_BARE_CALL.finditer(code)
+            if m[1] in direct
+        )
+    return calls
 
 
 def _js_object_bindings(code: str) -> dict[str, tuple[int, int]]:
@@ -464,13 +517,17 @@ def _js_pbt_hits(
 ) -> list[tuple[int, str]]:
     uncommented = code_without_comments(text, Path(name).suffix)
     code = without_literals(name, uncommented)
+    namespaces, direct = _js_fc_bindings(uncommented)
     found: dict[tuple[int, str], None] = {}
     bindings: dict[str, tuple[int, int]] | None = None
     imports: dict[str, tuple[str, str]] | None = None
-    for call in JS_FC_CALL.finditer(code):
-        close = _balanced_end(code, call.end() - 1, "(", ")")
-        _record(found, JS_FC_WEAK, code, offsets, call.end(), close)
-        refs = _js_opt_refs(call[0], _js_top_args(code, call.end(), close))
+    for call_start, open_end, kind in _js_fc_calls(code, namespaces, direct):
+        close = _balanced_end(code, open_end - 1, "(", ")")
+        opt_span = _js_options_span(kind, _js_top_arg_spans(code, open_end, close))
+        if opt_span is None:
+            continue
+        _record(found, JS_FC_WEAK, code, offsets, opt_span[0], opt_span[1])
+        refs = _js_opt_refs(code[opt_span[0] : opt_span[1]])
         if not refs:
             continue
         if bindings is None:
@@ -478,7 +535,7 @@ def _js_pbt_hits(
                 _js_object_bindings(code),
                 _js_relative_imports(uncommented),
             )
-        call_line = _line_for(offsets, call.start())
+        call_line = _line_for(offsets, call_start)
         for ident, prop in refs:
             if span := _js_prop_span(code, bindings.get(ident), prop):
                 _record(found, JS_FC_WEAK, code, offsets, span[0], span[1])
@@ -729,7 +786,7 @@ def _pbt_raw_hits(
     if not _has_fast_keyword(text):
         return []
     suffix = Path(name).suffix
-    offsets = _newline_offsets(text)
+    offsets = newline_offsets(text)
     raw: list[tuple[int, str]] = []
     if suffix in {".py", ".pyi"}:
         raw.extend(_python_pbt_hits(text, offsets))
@@ -807,6 +864,81 @@ def _new_file_hits(
     return [f"{name}:{line} adds {snippet!r}" for line, snippet in sorted(found)]
 
 
+def _is_weak_exported_js_helper(name: str, text: str) -> bool:
+    suffix = Path(name).suffix
+    if suffix not in JAVASCRIPT or ("export" not in text and "exports" not in text):
+        return False
+    code = without_literals(name, code_without_comments(text, suffix))
+    return JS_FC_WEAK.search(code) is not None
+
+
+def _helper_import_token(name: str) -> str:
+    pure = PurePosixPath(name)
+    return pure.parent.name if pure.stem == "index" and pure.parent.name else pure.stem
+
+
+def _walk_js_consumers(
+    root: Path, tokens: tuple[str, ...], seen: set[str]
+) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in WALK_SKIP_DIRS)
+        for fname in sorted(filenames):
+            if Path(fname).suffix not in JAVASCRIPT:
+                continue
+            full = Path(dirpath) / fname
+            if full.is_symlink():
+                continue
+            rel = full.relative_to(root).as_posix()
+            if rel in seen or rel.startswith(UNOWNED):
+                continue
+            ctext = (
+                full.read_text(errors="replace")
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+            )
+            if any(tok in ctext for tok in tokens) and (
+                "fast-check" in ctext or "fc." in ctext or ".prop" in ctext
+            ):
+                found.append((rel, ctext))
+    return found
+
+
+def _helper_consumer_hits(
+    root: Path,
+    helpers: list[str],
+    already_seen: set[str],
+    base: str | None,
+) -> list[str]:
+    marked_h = [h for h in helpers if hidden_by_exact_marks(root, h, GENERATED_KEYS)]
+    skip_h = generated_sources(root, marked_h) if marked_h else set()
+    active = [h for h in helpers if h not in skip_h]
+    if not active:
+        return []
+    tokens = tuple({_helper_import_token(h) for h in active if _helper_import_token(h)})
+    if not tokens:
+        return []
+    found: list[str] = []
+    for rel, ctext in _walk_js_consumers(root, tokens, already_seen):
+        curr = _pbt_raw_hits(rel, ctext, root)
+        if not curr or (
+            hidden_by_exact_marks(root, rel, GENERATED_KEYS)
+            and rel in generated_sources(root, [rel])
+        ):
+            continue
+        base_counts = (
+            Counter(s for _, s in _pbt_raw_hits(rel, ctext, root, base=base))
+            if base is not None
+            else Counter()
+        )
+        for line, snippet in curr:
+            if base_counts[snippet] > 0:
+                base_counts[snippet] -= 1
+            else:
+                found.append(f"{rel}:{line} adds {snippet!r}")
+    return found
+
+
 def pbt_added_hits(
     root: Path,
     added: dict[str, list[tuple[int, str]]],
@@ -822,6 +954,7 @@ def pbt_added_hits(
         if not name.startswith(UNOWNED) and (skipped is None or name not in skipped)
     )
     with_hits: list[tuple[str, list[tuple[int, str]]]] = []
+    weak_helpers: list[str] = []
     for name in candidates:
         path = root / name
         if not path.is_file() or path.is_symlink():
@@ -829,23 +962,29 @@ def pbt_added_hits(
         text = (
             path.read_text(errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         )
-        if _has_fast_keyword(text) and (current := _pbt_raw_hits(name, text, root)):
-            with_hits.append((name, current))
-    if not with_hits:
-        return []
-    marked = [
-        name
-        for name, _ in with_hits
-        if hidden_by_exact_marks(root, name, GENERATED_KEYS)
-    ]
-    extra_skipped = generated_sources(root, marked) if marked else set()
-    found: list[str] = []
-    for name, current in with_hits:
-        if name in extra_skipped:
+        if not _has_fast_keyword(text):
             continue
-        added_lines = {line for line, _ in added.get(name, [])}
-        removed_lines = {line for line, _ in removed_map.get(name, [])}
-        found.extend(
-            _new_file_hits(root, name, current, added_lines, removed_lines, base)
-        )
+        if current := _pbt_raw_hits(name, text, root):
+            with_hits.append((name, current))
+        elif _is_weak_exported_js_helper(name, text):
+            weak_helpers.append(name)
+    found: list[str] = []
+    if with_hits:
+        marked = [
+            name
+            for name, _ in with_hits
+            if hidden_by_exact_marks(root, name, GENERATED_KEYS)
+        ]
+        extra_skipped = generated_sources(root, marked) if marked else set()
+        for name, current in with_hits:
+            if name in extra_skipped:
+                continue
+            added_lines = {line for line, _ in added.get(name, [])}
+            removed_lines = {line for line, _ in removed_map.get(name, [])}
+            found.extend(
+                _new_file_hits(root, name, current, added_lines, removed_lines, base)
+            )
+    if weak_helpers:
+        seen = {name for name, _ in with_hits} | set(weak_helpers)
+        found.extend(_helper_consumer_hits(root, weak_helpers, seen, base))
     return found

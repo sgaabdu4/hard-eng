@@ -277,10 +277,11 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "apps/api/src/auth/index.ts": "export const verify = (t: string) => t.length > 0;\n",
         "apps/api/src/billing/index.ts": "export const total = (n: number) => n;\n",
         "apps/api/src/tokens/index.ts": "export const sign = (s: string) => s;\n",
+        "apps/api/src/session/index.ts": "export const check = (s: string) => Boolean(s);\n",
         "apps/web/tests/auth.test.ts": (
             'import fc from "fast-check";\n'
-            'import { login } from "../src/auth";\n'
-            "fc.assert(fc.property(fc.string(), (s) => login(s)));\n"
+            'import { api } from "../src/auth";\n'
+            "fc.assert(fc.property(fc.string(), (s) => api(s)));\n"
         ),
         "apps/api/tests/billing.test.ts": (
             'import fc from "fast-check";\n'
@@ -290,7 +291,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "apps/web/tests/tokens_integration.test.ts": (
             'import fc from "fast-check";\n'
             'import { sign } from "../../api/src/tokens";\n'
-            "fc.assert(fc.property(fc.string(), (s) => sign(s) === s));\n"
+            'import { check } from "@repo/api/session";\n'
+            "fc.assert(fc.property(fc.string(), (s) => sign(s) === s && check(s)));\n"
         ),
     }.items():
         target = root / rel
@@ -303,8 +305,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     )
     (root / "apps/web/tests/auth.test.ts").write_text(
         'import fc from "fast-check";\n'
-        'import { login } from "../src/auth";\n'
-        "fc.assert(fc.property(fc.string(), (s) => Boolean(login(s))));\n"
+        'import { api } from "../src/auth";\n'
+        "fc.assert(fc.property(fc.string(), (s) => Boolean(api(s))));\n"
     )
     commit(root, "fix: reject blank auth tokens and update web auth test")
 
@@ -314,7 +316,10 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     (root / "apps/api/src/tokens/index.ts").write_text(
         "export const sign = (s: string) => s.trim();\n"
     )
-    commit(root, "fix: clamp billing and trim tokens")
+    (root / "apps/api/src/session/index.ts").write_text(
+        "export const check = (s: string) => s.trim().length > 0;\n"
+    )
+    commit(root, "fix: clamp billing, trim tokens, and tighten session")
 
     _, by_path = _candidates_by_path(
         bug_audit.audit_bugs(root, since=base_sha, limit=20)
@@ -325,3 +330,4 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert auth["cochanged_pbt_hints"] == ["apps/web/tests/auth.test.ts"]
     assert by_path["apps/api/src/billing/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/tokens/index.ts"]["has_pbt"] is True
+    assert by_path["apps/api/src/session/index.ts"]["has_pbt"] is True

@@ -142,15 +142,18 @@ def _matching_tla_pair(
 ) -> tuple[str, str] | None:
     if not tla_files:
         return None
+    same_dir = {
+        (PurePosixPath(tla).parent, PurePosixPath(tla).stem): tla for tla in tla_files
+    }
     tla_stems = {PurePosixPath(tla).stem: tla for tla in tla_files}
     for cfg in cfg_files:
         cfg_path = PurePosixPath(cfg)
         if cfg_path.name.lower() in NON_TLA_CFG_NAMES:
             continue
-        if cfg_path.stem in tla_stems:
-            return tla_stems[cfg_path.stem], cfg
+        if (same := same_dir.get((cfg_path.parent, cfg_path.stem))) is not None:
+            return same, cfg
         if TLC_CFG_DIRECTIVE.search(texts[cfg]):
-            return tla_files[0], cfg
+            return tla_stems.get(cfg_path.stem, tla_files[0]), cfg
     return None
 
 
