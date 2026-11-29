@@ -213,15 +213,8 @@ def verify_stage_files_and_checks(
     revision: str,
     merged_sha: str | None,
 ) -> None:
-    """Overlap read-only file/UI checks with required CI check queries on ready."""
-
-    def check_files() -> None:
-        files = delivered_files(root, pull, identity, policy, plan, stage)
-        if policy["ui_paths"]:
-            _ui_evidence(root, pull, files, policy, plan, merged_sha)
-
-    run_parallel_when(
-        stage == "ready",
-        lambda: _stage_checks(root, repository, revision, policy, stage, pull.base_ref),
-        check_files,
-    )
+    """Verify delivered files and UI evidence before reading required CI checks."""
+    files = delivered_files(root, pull, identity, policy, plan, stage)
+    if policy["ui_paths"]:
+        _ui_evidence(root, pull, files, policy, plan, merged_sha)
+    _stage_checks(root, repository, revision, policy, stage, pull.base_ref)

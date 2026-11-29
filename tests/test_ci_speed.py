@@ -43,6 +43,13 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     jscpd: Gate = {
         "name": "duplicates",
         "role": "duplicates",
+        "parallel": True,
+        "command": ["jscpd", "src"],
+        "report": {"type": "jscpd", "path": "coverage/jscpd/jscpd-report.json"},
+    }
+    jscpd_default: Gate = {
+        "name": "duplicates",
+        "role": "duplicates",
         "command": ["jscpd", "src"],
         "report": {"type": "jscpd", "path": "coverage/jscpd/jscpd-report.json"},
     }
@@ -64,34 +71,37 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
         "writes": False,
         "command": ["python3", "sync.py"],
     }
+    root_js: Group = {"path": ".", "language": "javascript", "checks": []}
     assert not gate_schedule.writes(deployment)
     assert not gate_schedule.writes(container)
     assert not gate_schedule.writes(custom_ro)
-    assert gate_schedule.early_scan(deployment)
-    assert gate_schedule.early_scan(container)
+    assert not gate_schedule.waits((app, tests), (shared, deployment), {})
+    assert not gate_schedule.waits((app, tests), (shared, container), {})
+    ordered_root_js = gate_schedule.gate_order([(root_js, tests), (shared, deployment)])
+    assert [gate["name"] for _, gate in ordered_root_js] == ["tests", "deployment"]
+    assert gate_schedule.waits((root_js, tests), (shared, deployment), {})
     ordered = gate_schedule.gate_order(
         [(app, tests), (shared, custom_ro), (shared, deployment), (shared, security)]
     )
     assert [gate["name"] for _, gate in ordered] == [
-        "deployment",
         "security",
         "tests",
         "repo-sync",
+        "deployment",
     ]
     assert not gate_schedule.waits((app, tests), (app, jscpd), {})
     assert gate_schedule.waits((app, tests), (app, dart_decimate), {})
     assert gate_schedule.waits((app, tests), (app, fallow), {})
-    jscpd_serial: Gate = {**jscpd, "parallel": False}
     parallel_writer: Gate = {
         "name": "codegen",
         "role": "codegen",
         "parallel": True,
         "command": ["python3", "gen.py"],
     }
-    assert not gate_schedule.parallel_gate(jscpd_serial)
-    assert gate_schedule.waits((app, tests), (app, jscpd_serial), {})
-    assert gate_schedule.waits((app, parallel_writer), (app, jscpd_serial), {})
-    writing_scan: Gate = {**container, "writes": True}
+    assert not gate_schedule.parallel_gate(jscpd_default)
+    assert gate_schedule.waits((app, tests), (app, jscpd_default), {})
+    assert gate_schedule.waits((app, parallel_writer), (app, jscpd_default), {})
+    writing_scan: Gate = {**security, "writes": True}
     perf: Gate = {"name": "performance", "role": "performance", "command": ["pytest"]}
     assert gate_schedule.writes(writing_scan)
     assert not gate_schedule.early_scan(writing_scan)
@@ -100,7 +110,7 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     )
     assert [gate["name"] for _, gate in ordered_writer] == [
         "tests",
-        "containers",
+        "security",
         "performance",
         "security",
     ]
@@ -179,27 +189,19 @@ def test_semgrep_options_scales_default_jobs_with_cpu_count(
 def test_ship_ready_runs_independent_queries_in_parallel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fixture = _fixture(tmp_path, ui_paths=["web/**"])
+    (tmp_path / "no-ui").mkdir()
+    fixture = _fixture(tmp_path / "no-ui", ui_paths=[])
     fake = FakeGitHub(
         _pull(fixture), [_check(fixture.head)], files=[{"filename": "source.txt"}]
     )
     ready_pair = threading.Barrier(2, timeout=5)
-    stage_pair = threading.Barrier(2, timeout=5)
-    files_calls = 0
 
     def synchronized(root: Path, *args: str) -> str:
-        nonlocal files_calls
         endpoint = args[-1]
         if (
             args[:2] == ("api", "graphql") and "reviewThreads" in endpoint
         ) or "/compare/" in endpoint:
             ready_pair.wait()
-        elif "/files?" in endpoint:
-            files_calls += 1
-            if files_calls == 2:
-                stage_pair.wait()
-        elif "/check-runs?" in endpoint:
-            stage_pair.wait()
         return fake(root, *args)
 
     monkeypatch.setattr(shipping, "gh", synchronized)
@@ -207,6 +209,33 @@ def test_ship_ready_runs_independent_queries_in_parallel(
         fixture.root, fixture.plan, "https://github.com/acme/widget/pull/1", "ready"
     )
     assert shipment.head_sha == fixture.head
+
+    (tmp_path / "with-ui").mkdir()
+    ui_fixture = _fixture(tmp_path / "with-ui", ui_paths=["web/**"])
+    ui_fake = FakeGitHub(
+        _pull(ui_fixture), [_check(ui_fixture.head)], files=[{"filename": "source.txt"}]
+    )
+    import ship_scope
+
+    def fail_checks_during_ui(*_args: object, **_kwargs: object) -> None:
+        ui_fake.check_payload = [
+            {
+                "total_count": 1,
+                "check_runs": [_check(ui_fixture.head, conclusion="failure")],
+            }
+        ]
+
+    monkeypatch.setattr(shipping, "gh", ui_fake)
+    monkeypatch.setattr(ship_scope, "_ui_evidence", fail_checks_during_ui)
+    with pytest.raises(
+        shipping.ShippingError, match="required check is not successful"
+    ):
+        shipping.verify(
+            ui_fixture.root,
+            ui_fixture.plan,
+            "https://github.com/acme/widget/pull/1",
+            "ready",
+        )
 
 
 def test_hard_eng_ci_uses_twelve_worksteal_shards() -> None:

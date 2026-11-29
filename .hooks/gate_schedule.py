@@ -23,8 +23,6 @@ SCAN_ROLES = frozenset(
         "workflows",
         "ci-security",
         "shell",
-        "deployment",
-        "container-vulnerabilities",
     }
 )
 QUICK_ROLES = frozenset(
@@ -73,6 +71,8 @@ READ_ONLY_ROLES = (
         "types-lint",
         "react",
         "shipped-format",
+        "deployment",
+        "container-vulnerabilities",
     }
 )
 
@@ -142,10 +142,8 @@ def with_libraries(
 
 
 def parallel_gate(gate: Gate) -> bool:
-    """True when a gate declared itself parallel or is a read-only jscpd scan."""
-    if "parallel" in gate:
-        return gate["parallel"] is True
-    return gate.get("report", {}).get("type") == "jscpd"
+    """True when a gate declared itself safe to run in parallel."""
+    return gate.get("parallel", False) is True
 
 
 def early_scan(gate: Gate) -> bool:
