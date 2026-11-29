@@ -964,3 +964,32 @@ def test_carried_look_from_mixed_origin_commit_fails_closed_for_dart_pr(
         full_read=False,
     )
     assert problem is not None and "matches no measured capture" in problem
+
+
+def test_basic_mode_swift_checks_package_web_markers(tmp_path: Path) -> None:
+    pure = tmp_path / "basic-appkit"
+    (pure / "Sources/App").mkdir(parents=True)
+    (pure / "Sources/App/ToolbarView.swift").write_text(APPKIT_TOOLBAR)
+    (pure / "Package.swift").write_text(
+        '// swift-tools-version: 5.9\nlet package = Package(name: "App")\n'
+    )
+    assert ui_proof.is_native(["Sources/App/ToolbarView.swift"], pure)
+
+    for label, manifest in (
+        (
+            "basic-niohttp1",
+            (
+                'let package = Package(targets: [.executableTarget(name: "Server", '
+                'dependencies: [.product(name: "NIOHTTP1", package: "swift-nio")])])\n'
+            ),
+        ),
+        (
+            "basic-vapor",
+            '.package(url: "https://github.com/vapor/vapor.git", from: "4.0.0")\n',
+        ),
+    ):
+        mixed = tmp_path / label
+        (mixed / "Sources/App").mkdir(parents=True)
+        (mixed / "Sources/App/ToolbarView.swift").write_text(APPKIT_TOOLBAR)
+        (mixed / "Package.swift").write_text(manifest)
+        assert not ui_proof.is_native(["Sources/App/ToolbarView.swift"], mixed), label

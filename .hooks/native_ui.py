@@ -771,6 +771,24 @@ def _resolve_heads(
     return [commit for commit in commits if commit is not None]
 
 
+def _swift_owners(
+    visible: list[str],
+    packages: list[tuple[PurePosixPath, str]],
+) -> set[PurePosixPath]:
+    found = {
+        pkg
+        for name in visible
+        for pkg, lang in _deepest_owners(name, packages)
+        if lang == "swift"
+    }
+    if not found and any(
+        name.endswith(".swift") and not _deepest_owners(name, packages)
+        for name in visible
+    ):
+        return {ROOT_PKG}
+    return found
+
+
 def _commit_is_native(
     visible: list[str],
     others: list[str],
@@ -783,12 +801,7 @@ def _commit_is_native(
     if any(_in_flutter_web(name, packages) for name in visible):
         return False
     exempt = not verify_native
-    swift_pkgs = {
-        pkg
-        for name in visible
-        for pkg, lang in _deepest_owners(name, packages)
-        if lang == "swift"
-    }
+    swift_pkgs = _swift_owners(visible, packages)
     if swift_pkgs and _swift_pkg_has_web_marker(
         root, swift_pkgs, packages, ui_paths, commit, exempt_resources=exempt
     ):
