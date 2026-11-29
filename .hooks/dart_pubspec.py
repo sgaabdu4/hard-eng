@@ -4,12 +4,15 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from python_package_layout import ancestor_dirs
 
 _PUBSPEC_KEYS = ("name", "dependencies", "dev_dependencies", "dependency_overrides")
+_MISSING_YAML_MSG = "Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
+_STRIP_ENV = frozenset({"PYTHONPATH", "PYTHONSTARTUP"})
 _PUBSPEC_LOADER_SCRIPT = (
     "import json, pathlib, sys, yaml\n"
     "payload = json.loads(sys.stdin.read())\n"
@@ -85,40 +88,12 @@ def _extract_pubspec_deps(
     return raw_deps
 
 
-def _load_pubspec_dicts_via_uv(
-    root: Path, ordered: list[str]
-) -> list[tuple[str, dict[object, object]]]:
-    command = [
-        "uv",
-        "run",
-        "--no-project",
-        "--with",
-        "pyyaml",
-        "--python",
-        sys.executable,
-        "python",
-        "-c",
-        _PUBSPEC_LOADER_SCRIPT,
-    ]
+def _parse_worker_json(stdout: str) -> list[tuple[str, dict[object, object]]]:
     try:
-        done = subprocess.run(
-            command,
-            input=json.dumps({"root": str(root), "paths": ordered}),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError(
-            "Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
-        ) from error
-    if done.returncode != 0:
-        raise RuntimeError("Dart pubspec.yaml parsing requires PyYAML or uv on PATH")
-    try:
-        parsed = json.loads(done.stdout)
+        parsed = json.loads(stdout)
     except ValueError as error:
         raise RuntimeError(
-            "Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
+            f"Dart pubspec.yaml audit received invalid JSON from uv PyYAML worker: {error}"
         ) from error
     if not isinstance(parsed, list):
         return []
@@ -130,6 +105,50 @@ def _load_pubspec_dicts_via_uv(
         and isinstance(rel := item[0], str)
         and isinstance(data := item[1], dict)
     ]
+
+
+def _load_pubspec_dicts_via_uv(
+    root: Path, ordered: list[str]
+) -> list[tuple[str, dict[object, object]]]:
+    command = [
+        "uv",
+        "run",
+        "--no-config",
+        "--no-project",
+        "--with",
+        "pyyaml",
+        "--python",
+        sys.executable,
+        "python",
+        "-I",
+        "-c",
+        _PUBSPEC_LOADER_SCRIPT,
+    ]
+    worker_env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
+    try:
+        with tempfile.TemporaryDirectory() as empty_cwd:
+            done = subprocess.run(
+                command,
+                cwd=empty_cwd,
+                env=worker_env,
+                input=json.dumps({"root": str(root.resolve()), "paths": ordered}),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+    except FileNotFoundError as error:
+        raise RuntimeError(_MISSING_YAML_MSG) from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(
+            f"Dart pubspec.yaml audit failed while running uv PyYAML worker: {error}"
+        ) from error
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout).strip()
+        suffix = f": {detail}" if detail else f" (exit {done.returncode})"
+        raise RuntimeError(
+            f"Dart pubspec.yaml audit failed while running uv PyYAML worker{suffix}"
+        )
+    return _parse_worker_json(done.stdout)
 
 
 def _load_pubspec_dicts(
