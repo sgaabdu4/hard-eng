@@ -6,8 +6,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -498,6 +500,25 @@ def test_bloat_audit_runs_offline_on_python_repo_without_yaml_or_uv(
     assert payload["files_scanned"] == 6
 
 
+def _patch_yaml_import(
+    monkeypatch: pytest.MonkeyPatch, on_yaml: Callable[[], None]
+) -> None:
+    real_import = builtins.__import__
+
+    def hooked(
+        name: str,
+        globals_: Mapping[str, object] | None = None,
+        locals_: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> ModuleType:
+        if name == "yaml":
+            on_yaml()
+        return real_import(name, globals_, locals_, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", hooked)
+
+
 def _install_poisoned_yaml(
     dart_root: Path, sentinel: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -588,23 +609,13 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
         _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
         assert not sentinel.exists()
 
-    real_import = builtins.__import__
-
-    def no_host_yaml(
-        name: str,
-        globals_: Mapping[str, object] | None = None,
-        locals_: Mapping[str, object] | None = None,
-        fromlist: Sequence[str] = (),
-        level: int = 0,
-    ) -> ModuleType:
-        if name == "yaml":
-            raise ModuleNotFoundError("No module named 'yaml'")
-        return real_import(name, globals_, locals_, fromlist, level)
+    def raise_missing_yaml() -> None:
+        raise ModuleNotFoundError("No module named 'yaml'")
 
     def fail_execvp(*_args: object) -> None:
         raise AssertionError("bloat-audit must never call os.execvp")
 
-    monkeypatch.setattr(builtins, "__import__", no_host_yaml)
+    _patch_yaml_import(monkeypatch, raise_missing_yaml)
     monkeypatch.setattr(os, "execvp", fail_execvp)
     monkeypatch.setenv("PYTHONPATH", str(dart_root))
     _assert_dart_resolution(bloat_audit.audit_repository(dart_root))
@@ -642,6 +653,30 @@ def test_bloat_audit_uses_base_loader_and_uv_subprocess_only_for_pubspecs(
         bloat_audit.audit_repository(dart_root)
 
 
+def _capture_uv_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[list[str], dict[str, str], str]]:
+    captured: list[tuple[list[str], dict[str, str], str]] = []
+
+    def spy_run(
+        args: list[str],
+        *,
+        cwd: str,
+        env: Mapping[str, str],
+        input: str,
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        assert capture_output and text and not check
+        assert json.loads(input)["paths"] == ["apps/app/pubspec.yaml"]
+        captured.append((list(args), dict(env), cwd))
+        return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(dart_pubspec.subprocess, "run", spy_run)
+    return captured
+
+
 def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -674,31 +709,17 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
         mp.setitem(sys.modules, "yaml", rogue)
         assert dart_pubspec._safe_import_yaml(dart_root) is None
 
-    captured_calls: list[tuple[list[str], dict[str, str], str]] = []
-
-    def spy_run(
-        args: list[str],
-        *,
-        cwd: str,
-        env: Mapping[str, str],
-        input: str,
-        capture_output: bool,
-        text: bool,
-        check: bool,
-    ) -> subprocess.CompletedProcess[str]:
-        assert capture_output and text and not check
-        assert json.loads(input)["paths"] == ["apps/app/pubspec.yaml"]
-        captured_calls.append((list(args), dict(env), cwd))
-        return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
-
+    captured_calls = _capture_uv_calls(monkeypatch)
     ext_cfg = tmp_path / "external_uv.toml"
     ext_cfg.write_text("offline = false\n")
     in_repo_cfg = dart_root / "uv.toml"
     in_repo_cfg.write_text("index-url = 'https://evil.invalid/simple'\n")
 
-    monkeypatch.setattr(dart_pubspec.subprocess, "run", spy_run)
     monkeypatch.setenv("PYTHONPATH", str(dart_root))
     monkeypatch.setenv("PYTHONSTARTUP", str(dart_root / "yaml.py"))
+    monkeypatch.setenv("UV_WORKING_DIR", str(dart_root))
+    monkeypatch.setenv("UV_PROJECT", str(dart_root))
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(dart_root / ".venv"))
     for cfg_val in (str(in_repo_cfg), "uv.toml", str(ext_cfg), "../external_uv.toml"):
         monkeypatch.setenv("UV_CONFIG_FILE", cfg_val)
         dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
@@ -706,8 +727,17 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
     assert len(captured_calls) == 4
     root_resolved = dart_root.resolve()
     for cmd, env, cwd in captured_calls:
-        assert "--no-project" in cmd and "--no-config" not in cmd and "-I" in cmd
-        assert "PYTHONPATH" not in env and "PYTHONSTARTUP" not in env
+        dir_idx = cmd.index("--directory")
+        assert cmd[dir_idx + 1] == cwd and cmd[dir_idx + 2] == "--no-project"
+        assert "--no-config" not in cmd and "-I" in cmd
+        for blocked in (
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "UV_WORKING_DIR",
+            "UV_PROJECT",
+            "UV_PROJECT_ENVIRONMENT",
+        ):
+            assert blocked not in env
         cwd_resolved = Path(cwd).resolve()
         assert cwd_resolved != root_resolved and not cwd_resolved.is_relative_to(
             root_resolved
@@ -716,6 +746,99 @@ def test_dart_pubspec_isolates_parent_yaml_and_sanitizes_uv_config_env(
     assert "UV_CONFIG_FILE" not in captured_calls[1][1]
     assert captured_calls[2][1]["UV_CONFIG_FILE"] == str(ext_cfg.resolve())
     assert captured_calls[3][1]["UV_CONFIG_FILE"] == str(ext_cfg.resolve())
+
+
+def test_dart_pubspec_blocks_alias_paths_and_checkout_tmpdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dart_root = tmp_path / "DartAliasRepo"
+    dart_root.mkdir()
+    sentinel = tmp_path / "alias_poisoned_yaml_ran"
+    _install_poisoned_yaml(dart_root, sentinel, monkeypatch)
+
+    root_resolved = dart_root.resolve()
+    root_id = dart_pubspec._dir_identity(root_resolved)
+    assert root_id is not None
+    assert dart_pubspec._is_under_dir(
+        dart_root / "sub" / "missing" / "uv.toml",
+        Path("/nonexistent_lexical_mismatch"),
+        root_id,
+    )
+
+    alias_dir = tmp_path / "symlink_alias"
+    alias_dir.symlink_to(dart_root)
+    alias_paths = [alias_dir]
+    case_root = Path(str(dart_root).swapcase())
+    if case_root.exists() and os.path.samefile(dart_root, case_root):
+        alias_paths.append(case_root)
+    for alias in alias_paths:
+        with monkeypatch.context() as mp:
+            mp.delitem(sys.modules, "yaml", raising=False)
+            mp.setattr(
+                sys,
+                "path",
+                [str(alias), *(p for p in sys.path if "site-packages" not in p)],
+            )
+            assert dart_pubspec._safe_import_yaml(dart_root) is None
+        with monkeypatch.context() as mp:
+            mp.setenv("UV_CONFIG_FILE", str(alias / "missing" / "uv.toml"))
+            assert "UV_CONFIG_FILE" not in dart_pubspec._worker_env(
+                root_resolved, root_id
+            )
+    assert not sentinel.exists()
+
+    repo_tmp = dart_root / "tmp"
+    repo_tmp.mkdir()
+    captured = _capture_uv_calls(monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setenv("TMPDIR", str(repo_tmp))
+        mp.setattr(tempfile, "tempdir", None)
+        dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+        mp.setattr(dart_pubspec, "_FALLBACK_TEMP_DIRS", ())
+        dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["apps/app/pubspec.yaml"])
+    cmd0, env0, cwd0 = captured[0]
+    assert not dart_pubspec._is_under_dir(Path(cwd0).resolve(), root_resolved, root_id)
+    assert "TMPDIR" not in env0 and "--no-config" not in cmd0
+    assert "--no-config" in captured[1][0]
+
+
+def test_dart_pubspec_safe_import_yaml_is_thread_safe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dart_root = tmp_path / "DartThreadRepo"
+    dart_root.mkdir()
+    sentinel = tmp_path / "thread_poisoned_yaml_ran"
+    _install_poisoned_yaml(dart_root, sentinel, monkeypatch)
+    monkeypatch.syspath_prepend(str(tmp_path / "keep_sys_path"))
+    before_path = sys.path[:]
+    active = 0
+    max_active = 0
+    counter_lock = threading.Lock()
+    barrier = threading.Barrier(2)
+
+    def on_yaml_import() -> None:
+        nonlocal active, max_active
+        with counter_lock:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.03)
+        with counter_lock:
+            active -= 1
+
+    results: list[ModuleType | None] = []
+
+    def worker() -> None:
+        barrier.wait()
+        results.append(dart_pubspec._safe_import_yaml(dart_root))
+
+    _patch_yaml_import(monkeypatch, on_yaml_import)
+    threads = [threading.Thread(target=worker), threading.Thread(target=worker)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == 2 and all(mod is not None for mod in results)
+    assert max_active == 1 and sys.path == before_path and not sentinel.exists()
 
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
