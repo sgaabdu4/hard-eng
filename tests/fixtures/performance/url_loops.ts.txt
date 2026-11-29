@@ -98,6 +98,10 @@ export function checkUrls(
     count += new URL(base).host.length; /* after */
     // ruleid: url-parse-in-loop-javascript-destructuring
     count += "https://docs.example.com".length + (URL.parse(base)?.host.length ?? 0);
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += "image/*".length + (URL.parse(base)?.host.length ?? 0); /* trailing block comment */
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += 10 / (URL.parse(base)?.host.length ?? 1) / 2;
     const tagged = /* note */ value; // TODO: prepend URL.parse(base).pathname
     count += tagged.length + value.replace(/'/g, "").length; /* Node's URL.parse(base) rejects quoted hosts. */
     const href = value.trim();
