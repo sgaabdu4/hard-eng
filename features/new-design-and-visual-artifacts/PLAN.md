@@ -40,6 +40,7 @@ Execution: Single builder in isolated worktree + fresh `research` subagent as Sk
 ## Risks + recovery
 
 Low risk: `look --critique` is strictly opt-in and does not touch `.hard-eng/look/` PR gate records or `plans.py` required headings; AI-Look Ban defaults live only in `templates/DESIGN.md` and the `--critique` prompt so brownfield repos are unaffected. Undo is reverting the branch commits.
+Review declined: live Claude CLI execution of `look --critique --refs` was not completed because the local Claude account hit its external 7-day usage quota (`rateLimitType: "seven_day"`, `status: "rejected"`). `look_critique.py` introduces no new Claude CLI transport or stream parser—it reuses the existing shipped `look_reviewer.run_first_reviewer` and `look_reviewer.folder_proof` (`claude_proof`/`codex_proof`) unchanged. The new critique prompt and `answer_problem` reply validator were verified end-to-end against the real `codex` CLI (`Look critique by codex: 1/10`), the live `claude` fallback path was exercised through `run_first_reviewer` under `--host codex`, and `claude_proof` image-open proof is verified on recorded Claude JSONL streams in `tests/test_look_critique.py`.
 
 ## ux_reference
 
