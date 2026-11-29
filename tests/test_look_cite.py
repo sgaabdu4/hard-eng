@@ -197,3 +197,85 @@ def test_the_file_heading_that_look_adds_is_no_cite() -> None:
         'image-1.png: Add a landlord [judgement] breaks "Search field" Fix: move it'
     )
     assert judged(inside, wrapped)[0] == "findings"
+
+
+def test_a_source_in_the_opening_sentence_covers_each_item_of_its_line() -> None:
+    opening = 'Save draft sits apart from the title, which breaks "an icon inside the field". '
+    items = "image-1.png: Save draft [judgement]; image-2.png: Save draft [judgement]"
+    lines = [
+        f"- {name}: Fail — {opening}{items} {MOVE}"
+        if name == "Design system"
+        else f"- {name}: Pass — looked at it"
+        for name in judged_rule_names()
+    ]
+    names = ["image-1.png", "image-2.png"]
+    answer = "\n".join(
+        [*lines, *(f"Image {name}: a card" for name in names), "VERDICT: findings"]
+    )
+    outcome, rules, _ = look_answer.judge(
+        answer,
+        names,
+        dict.fromkeys(names, True),
+        design=DESIGN,
+        keys={name: {} for name in names},
+    )
+    assert outcome == "findings", outcome
+    assert any(line.startswith("Design system: Fail") for line in rules)
+    assert refused(
+        "Save draft sits apart from the title. "
+        "image-1.png: Save draft [judgement] breaks the field rule "
+        f"{MOVE}"
+    )
+    assert refused(
+        'Save draft breaks "an icon inside the field"; '
+        f"image-1.png: Save draft [judgement] {MOVE}"
+    )
+
+
+def test_a_semicolon_inside_a_quote_does_not_split_an_item() -> None:
+    quoted = "Align the title at the start; keep the icon beside it"
+    line = (
+        f'Design system: Fail — Title row breaks "{quoted}". '
+        f"image-1.png: Title row [judgement]; image-2.png: Title row [judgement] breaks “{quoted}” {MOVE}"
+    )
+    parts, fix = look_answer.fail_parts(line)
+    assert len(parts) == 2, parts
+    assert all(look_answer.part_item(part)[1] for part in parts), parts
+    assert quoted in parts[1]
+    assert fix == MOVE
+
+
+def test_a_lone_inch_mark_does_not_join_two_items() -> None:
+    line = (
+        "Alignment: Fail — image-1.png: Stand [judgement] sits low; "
+        'image-2.png: 24" monitors [judgement] sit apart; '
+        'image-3.png: Desk [judgement] breaks "a quote" Fix: line them up'
+    )
+    parts = look_answer.fail_parts(line)[0]
+    assert len(parts) == 3, parts
+    assert all(look_answer.part_item(part)[1] for part in parts), parts
+
+
+def test_an_inch_mark_before_a_quoted_semicolon_keeps_each_item_whole() -> None:
+    quoted = "Align the title at the start; keep the icon beside it"
+    line = (
+        f'Design system: Fail — Title row breaks "{quoted}". '
+        "image-1.png: Title row [judgement]; "
+        f'image-2.png: 24" monitor row [judgement] breaks "{quoted}" {MOVE}'
+    )
+    parts = look_answer.fail_parts(line)[0]
+    assert len(parts) == 2, parts
+    assert all(look_answer.part_item(part)[1] for part in parts), parts
+
+
+def test_a_semicolon_just_before_the_fix_still_ends_the_last_item() -> None:
+    line = (
+        "Alignment: Fail — image-1.png: Title [align] centred; "
+        f"image-2.png: Title [align] same; {MOVE}"
+    )
+    parts, fix = look_answer.fail_parts(line)
+    assert [part.strip() for part in parts] == [
+        "image-1.png: Title [align] centred",
+        "image-2.png: Title [align] same",
+    ], parts
+    assert fix == MOVE
