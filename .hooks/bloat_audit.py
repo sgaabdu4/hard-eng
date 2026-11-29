@@ -15,6 +15,7 @@ from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
 from python_dead_code_ast import (
     PyLayout,
+    ancestor_dirs,
     build_py_layout,
     declared_entry_points,
     dotted_name,
@@ -128,10 +129,6 @@ JS_PASSTHROUGH_ARROW = re.compile(
 DART_IMPORT_RE = re.compile(
     r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""", re.MULTILINE
 )
-PUBSPEC_NAME_RE = re.compile(
-    r"""(?m)^\s*name\s*:\s*['"]?([A-Za-z_]\w*)['"]?\s*(?:#.*)?$"""
-)
-PUBSPEC_FLOW_PATH_RE = re.compile(r"""\bpath\s*:\s*['"]?([^'",}\s]+)['"]?""")
 RUST_MOD_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;", re.MULTILINE
 )
@@ -289,89 +286,116 @@ def _package_json_entry_modules(root: Path, package_jsons: list[str]) -> set[str
 
 
 @dataclass(frozen=True)
+class _PubspecInfo:
+    name: str | None
+    path_deps: dict[str, str | None]
+
+
+@dataclass(frozen=True)
 class _DartIndex:
     packages: dict[str, list[str]]
-    root_deps: list[tuple[str, dict[str, str]]]
+    by_dir: dict[str, _PubspecInfo]
 
 
-def _norm_dart_prefix(parent_dir: str, rel_path: str) -> str | None:
+def _norm_dart_dir(parent_dir: str, rel_path: str) -> str | None:
     base = PurePosixPath(parent_dir) if parent_dir else PurePosixPath(".")
     joined = os.path.normpath((base / rel_path).as_posix())
     if joined == ".." or joined.startswith("../"):
         return None
-    return "" if joined == "." else f"{joined.rstrip('/')}/"
+    return "" if joined == "." else joined.rstrip("/")
 
 
-def _store_dart_dep(
-    bucket: dict[str, str], dep_name: str, parent_dir: str, raw_path: str
+def _local_dep_dir(spec: object, parent_dir: str) -> str | None:
+    if (
+        isinstance(spec, dict)
+        and "git" not in spec
+        and isinstance(raw_path := spec.get("path"), str)
+    ):
+        return _norm_dart_dir(parent_dir, raw_path)
+    return None
+
+
+def _collect_dep_section(
+    section: object, parent_dir: str, raw_deps: dict[str, str | None]
 ) -> None:
-    if raw_path and (norm := _norm_dart_prefix(parent_dir, raw_path)) is not None:
-        bucket[dep_name] = norm
+    if not isinstance(section, dict):
+        return
+    for dep_name, spec in section.items():
+        if not isinstance(dep_name, str) or not isinstance(spec, dict):
+            continue
+        if "git" in spec:
+            raw_deps[dep_name] = None
+        elif (norm := _local_dep_dir(spec, parent_dir)) is not None:
+            raw_deps[dep_name] = norm
 
 
-def _pubspec_path_deps(text: str, parent_dir: str) -> dict[str, str]:
-    deps: dict[str, str] = {}
-    overrides: dict[str, str] = {}
-    sections = {
-        "dependencies": deps,
-        "dev_dependencies": deps,
-        "dependency_overrides": overrides,
-    }
-    bucket: dict[str, str] | None = None
-    dep_name: str | None = None
-    dep_indent, sub_indent = 0, 0
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].rstrip()
-        key, sep, rest = line.strip().partition(":")
-        if not sep:
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        if indent == 0:
-            bucket, dep_name = sections.get(key.strip()), None
-            continue
-        if bucket is None:
-            continue
-        if dep_name is None or indent <= dep_indent:
-            dep_name, dep_indent, sub_indent = key.strip().strip("'\""), indent, 0
-            if flow := PUBSPEC_FLOW_PATH_RE.search(rest):
-                _store_dart_dep(bucket, dep_name, parent_dir, flow[1])
-            continue
-        sub_indent = sub_indent or indent
-        if indent == sub_indent and key.strip() == "path":
-            _store_dart_dep(bucket, dep_name, parent_dir, rest.strip().strip("'\""))
-    return {**deps, **overrides}
+def _extract_pubspec_deps(
+    data: dict[object, object], parent_dir: str
+) -> dict[str, str | None]:
+    raw_deps: dict[str, str | None] = {}
+    _collect_dep_section(data.get("dependencies"), parent_dir, raw_deps)
+    _collect_dep_section(data.get("dev_dependencies"), parent_dir, raw_deps)
+    overrides = data.get("dependency_overrides")
+    if isinstance(overrides, dict):
+        for dep_name, spec in overrides.items():
+            if isinstance(dep_name, str):
+                raw_deps[dep_name] = _local_dep_dir(spec, parent_dir)
+    return raw_deps
 
 
 def _dart_packages(root: Path, pubspecs: list[str]) -> _DartIndex:
-    """Index tracked Dart packages and each `pubspec.yaml`'s local `path:` dependencies."""
+    """Index tracked Dart packages and local `path:` deps for O(depth) lookup."""
+    if not pubspecs:
+        return _DartIndex(packages={}, by_dir={})
+    import yaml
+
     packages: dict[str, list[str]] = {}
-    root_deps: list[tuple[str, dict[str, str]]] = []
+    dir_to_name: dict[str, str] = {}
+    raw_by_dir: dict[str, dict[str, str | None]] = {}
     ordered = sorted(pubspecs, key=lambda rel: (len(PurePosixPath(rel).parts), rel))
     for rel in ordered:
-        text = (root / rel).read_text(errors="replace")
+        try:
+            loaded = yaml.safe_load((root / rel).read_text(errors="replace"))
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(loaded, dict):
+            continue
         parent = PurePosixPath(rel).parent.as_posix()
         parent_dir = "" if parent == "." else parent
         prefix = "" if not parent_dir else f"{parent_dir}/"
-        if match := PUBSPEC_NAME_RE.search(text):
-            bucket = packages.setdefault(match[1], [])
+        pkg_name = loaded.get("name")
+        if isinstance(pkg_name, str) and pkg_name:
+            dir_to_name[parent_dir] = pkg_name
+            bucket = packages.setdefault(pkg_name, [])
             if prefix not in bucket:
                 bucket.append(prefix)
-        root_deps.append((prefix, _pubspec_path_deps(text, parent_dir)))
-    root_deps.sort(key=lambda item: (-len(item[0]), item[0]))
-    return _DartIndex(packages=packages, root_deps=root_deps)
+        raw_by_dir[parent_dir] = _extract_pubspec_deps(loaded, parent_dir)
+    by_dir: dict[str, _PubspecInfo] = {}
+    for parent_dir, deps in raw_by_dir.items():
+        verified: dict[str, str | None] = {}
+        for dep_name, target_dir in deps.items():
+            if target_dir is not None and dir_to_name.get(target_dir) == dep_name:
+                verified[dep_name] = "" if not target_dir else f"{target_dir}/"
+            else:
+                verified[dep_name] = None
+        by_dir[parent_dir] = _PubspecInfo(
+            name=dir_to_name.get(parent_dir), path_deps=verified
+        )
+    return _DartIndex(packages=packages, by_dir=by_dir)
 
 
 def _resolve_dart_package(rel: str, pkg: str, dart: _DartIndex) -> str | None:
-    for root_prefix, deps in dart.root_deps:
-        if not root_prefix or rel.startswith(root_prefix):
-            if target := deps.get(pkg):
-                return target
-            break
+    checked_deps = False
+    for anc in ancestor_dirs(rel):
+        if info := dart.by_dir.get(anc):
+            if not checked_deps:
+                checked_deps = True
+                if pkg in info.path_deps:
+                    return info.path_deps[pkg]
+            if info.name == pkg:
+                return "" if not anc else f"{anc}/"
     prefixes = dart.packages.get(pkg)
-    if not prefixes:
-        return None
-    enclosed = [p for p in prefixes if not p or rel.startswith(p)]
-    return max(enclosed, key=len) if enclosed else prefixes[0]
+    return prefixes[0] if prefixes else None
 
 
 def _code_line_count(text: str, suffix: str) -> int:
