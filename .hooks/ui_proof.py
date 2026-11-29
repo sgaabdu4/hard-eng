@@ -19,9 +19,9 @@ from native_ui import (
     is_comment_only_patch,
     is_dart_visible,
     is_native,
-    is_swift_visible,
     native_heads,
     retry_native_heads,
+    swift_change_is_visible,
 )
 from plans import _is_test as is_test_path
 from project_files import parallel_map
@@ -120,7 +120,7 @@ def is_visible(change: Change) -> bool:
             or any(STRING_LITERAL.search(line) for line in lines)
         )
     if suffix == ".swift":
-        return is_swift_visible(text)
+        return swift_change_is_visible(change.patch, text)
     return suffix in {".js", ".ts"} and any(
         PAGE_WRITE.search(line) or TEMPLATE_MARKUP.search(line) for line in lines
     )

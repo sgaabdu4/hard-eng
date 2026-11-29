@@ -24,8 +24,18 @@ ASSETS = frozenset(
     (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".svg")
     + (".woff", ".woff2", ".ttf", ".otf")
 )
-NATIVE_NON_SWIFT = (".dart", ".arb", ".storyboard", ".xib")
+NATIVE_NON_SWIFT = (
+    ".dart",
+    ".arb",
+    ".storyboard",
+    ".xib",
+    ".xcstrings",
+    ".strings",
+    ".stringsdict",
+)
 NATIVE = (".swift", *NATIVE_NON_SWIFT)
+NATIVE_ASSET_EXTRAS = frozenset((".icns", ".pdf", ".plist"))
+NATIVE_BUNDLE_DIR_SUFFIXES = (".xcassets", ".lproj")
 GUIDELINES = (
     "textContrastGuideline",
     "labeledTapTargetGuideline",
@@ -34,16 +44,13 @@ GUIDELINES = (
 )
 WEB_LANGUAGES = frozenset(("javascript", "deno"))
 WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
-WEB_UI_SUFFIXES = frozenset(
+SWIFT_WEB_APP_SUFFIXES = frozenset(
     (
         ".tsx",
         ".jsx",
         ".vue",
         ".svelte",
         ".astro",
-        ".css",
-        ".scss",
-        ".less",
         ".leaf",
         ".erb",
         ".ejs",
@@ -52,6 +59,13 @@ WEB_UI_SUFFIXES = frozenset(
         ".jinja",
         ".jinja2",
     )
+)
+WEB_UI_SUFFIXES = SWIFT_WEB_APP_SUFFIXES | frozenset((".css", ".scss", ".less"))
+WEB_BLOCKED_SUFFIXES = WEB_UI_SUFFIXES | frozenset(
+    (".ts", ".js", ".mjs", ".cjs", ".html", ".htm", ".sass")
+)
+SWIFT_WEB_PACKAGE = re.compile(
+    r"""(?i)["'](?:vapor|leaf)["']|github\.com/vapor/(?:vapor|leaf)\b"""
 )
 NATIVE_UI_SUFFIXES = frozenset(NATIVE_NON_SWIFT)
 SWIFT_UI_IMPORT = re.compile(r"\bimport\s+(?:SwiftUI|UIKit|AppKit|Cocoa)\b")
@@ -321,6 +335,20 @@ def is_swift_visible(text: str) -> bool:
     return _swift_code_is_visible(_swift_code_only(text))
 
 
+def swift_change_is_visible(patch: str, text: str) -> bool:
+    if is_swift_visible(text):
+        return True
+    old_lines = _reconstruct_old_lines(patch, text.splitlines())
+    if old_lines is not None:
+        return is_swift_visible("\n".join(old_lines))
+    deleted = "\n".join(
+        line[1:]
+        for line in patch.splitlines()
+        if line.startswith("-") and not line.startswith("---")
+    )
+    return bool(deleted) and is_swift_visible(deleted)
+
+
 def is_dart_visible(text: str) -> bool:
     code = without_literals("a.dart", code_without_comments(text, ".dart"))
     return bool(DART_UI.search(code))
@@ -363,7 +391,7 @@ def _reconstruct_old_lines(patch: str, new_lines: list[str]) -> list[str] | None
 
 def _non_blank_code(text: str, suffix: str) -> list[str]:
     stripped = code_without_comments(text, suffix)
-    return [line.strip() for line in stripped.splitlines() if line.strip()]
+    return [line.rstrip() for line in stripped.splitlines() if line.strip()]
 
 
 def is_comment_only_patch(suffix: str, patch: str, text: str | None) -> bool | None:
@@ -480,6 +508,28 @@ def _is_web_marker(
     return is_manifest or is_web_ui
 
 
+def _is_swift_pkg_web_marker(
+    root: Path,
+    path: PurePosixPath,
+    ui_paths: list[str],
+    commit: str | None,
+) -> bool:
+    name = path.as_posix()
+    suffix = path.suffix.lower()
+    if path.name.lower() in WEB_MANIFESTS or suffix in SWIFT_WEB_APP_SUFFIXES:
+        return True
+    if (
+        suffix == ".html"
+        and ui_paths
+        and any(fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths)
+    ):
+        return True
+    if path.name == "Package.swift":
+        text = _read_at(root, name, commit)
+        return bool(text and SWIFT_WEB_PACKAGE.search(text))
+    return False
+
+
 def _swift_pkg_has_web_marker(
     root: Path,
     swift_pkgs: set[PurePosixPath],
@@ -503,7 +553,7 @@ def _swift_pkg_has_web_marker(
             continue
         if any(
             pkg == PurePosixPath(".") or path.is_relative_to(pkg) for pkg in swift_pkgs
-        ) and _is_web_marker(path, ui_paths):
+        ) and _is_swift_pkg_web_marker(root, path, ui_paths, commit):
             return True
     return False
 
@@ -577,6 +627,18 @@ def _commit_is_native(
     return _repo_is_native_only(root, packages, ui_paths, commit)
 
 
+def _is_native_asset_path(name: str, asset_suffixes: frozenset[str]) -> bool:
+    path = PurePosixPath(name)
+    suffix = path.suffix.lower()
+    if suffix in WEB_BLOCKED_SUFFIXES:
+        return False
+    if suffix in asset_suffixes:
+        return True
+    return any(
+        part.lower().endswith(NATIVE_BUNDLE_DIR_SUFFIXES) for part in path.parts[:-1]
+    )
+
+
 def native_visible_set(
     visible: list[str],
     root: Path | None,
@@ -590,8 +652,7 @@ def native_visible_set(
     if not visible:
         return False
     if not all(
-        name.endswith(native_suffixes)
-        or PurePosixPath(name).suffix.lower() in asset_suffixes
+        name.endswith(native_suffixes) or _is_native_asset_path(name, asset_suffixes)
         for name in visible
     ):
         return False
@@ -669,7 +730,7 @@ def is_native(
         visible,
         root,
         NATIVE,
-        ASSETS | {".icns"},
+        ASSETS | NATIVE_ASSET_EXTRAS,
         head,
         verify_native=verify_native,
     )
