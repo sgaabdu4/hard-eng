@@ -294,9 +294,11 @@ def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
         return None
     body = str(pull.get("body") or "")
     problems = body_problems(body)
-    if policy is not None and policy["ui_paths"]:
-        problems.extend(
-            ui_problems(
+    if (
+        policy is not None
+        and policy["ui_paths"]
+        and (
+            ui := ui_problem(
                 root,
                 str(_at(pull, "base", "repo", "full_name") or ""),
                 (number, str(_at(pull, "head", "sha") or "")),
@@ -304,6 +306,8 @@ def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
                 policy["ui_paths"],
             )
         )
+    ):
+        problems.append(ui)
     if problems:
         joined = "\n".join(problems)
         return f"{joined}. Edit the PR text; this check runs again on each edit."
@@ -354,9 +358,14 @@ def _local_changed_files(root: Path, base: str) -> list[dict[str, JsonValue]]:
         text=True,
         check=False,
     )
+    if diff_out.returncode != 0:
+        detail = diff_out.stderr.strip() or "git diff failed"
+        raise ValueError(
+            f"Cannot compare local changes against --base {base!r}: {detail}"
+        )
     items: list[dict[str, JsonValue]] = []
     seen: set[str] = set()
-    if diff_out.returncode == 0 and diff_out.stdout:
+    if diff_out.stdout:
         tokens = diff_out.stdout.split("\0")
         idx = 0
         while idx < len(tokens) and tokens[idx]:
@@ -390,11 +399,40 @@ def _local_changed_files(root: Path, base: str) -> list[dict[str, JsonValue]]:
     return items
 
 
+def _binary_tracked_paths(root: Path, base: str, names: list[str]) -> set[str]:
+    if not names:
+        return set()
+    done = subprocess.run(
+        ["git", "diff", "--numstat", "--no-renames", "-z", base, "--", *names],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        return set()
+    binary: set[str] = set()
+    for entry in done.stdout.split("\0"):
+        if not entry:
+            continue
+        added, removed, path = entry.split("\t", 2)
+        if added == "-" and removed == "-":
+            binary.add(path)
+    return binary
+
+
 def _attach_local_patches(
     root: Path, base: str, items: list[dict[str, JsonValue]], patterns: list[str]
 ) -> None:
     from ui_proof import matches
 
+    tracked = [
+        str(item["filename"])
+        for item in items
+        if item.get("status") not in {"removed", "added"}
+        and matches(str(item["filename"]), patterns)
+    ]
+    binary = _binary_tracked_paths(root, base, tracked)
     for item in items:
         name = str(item["filename"])
         if item.get("status") == "removed" or not matches(name, patterns):
@@ -402,8 +440,12 @@ def _attach_local_patches(
         if item.get("status") == "added":
             path = root / name
             if path.is_file():
-                text = path.read_text(errors="replace")
-                item["patch"] = "\n".join(f"+{line}" for line in text.splitlines())
+                raw = path.read_bytes()
+                if b"\x00" not in raw[:8192]:
+                    text = raw.decode(errors="replace")
+                    item["patch"] = "\n".join(f"+{line}" for line in text.splitlines())
+            continue
+        if name in binary:
             continue
         done = subprocess.run(
             ["git", "diff", base, "--", name],
@@ -414,6 +456,19 @@ def _attach_local_patches(
         )
         if done.returncode == 0 and done.stdout:
             item["patch"] = done.stdout
+
+
+def _local_gitlab_context(root: Path) -> tuple[str, str | None] | None:
+    from forge import detect_forge, gitlab_origin
+    from shipping import ShippingError, git
+
+    if detect_forge(root) != "gitlab":
+        return None
+    try:
+        origin_url = git(root, "remote", "get-url", "origin").strip()
+        return gitlab_origin(origin_url)
+    except (ShippingError, ValueError):
+        return None
 
 
 def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
@@ -428,16 +483,21 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
         policy = None
     if policy is not None and policy["ui_paths"]:
         ref = base or default_branch_point(root) or "HEAD"
-        files = _local_changed_files(root, ref)
-        _attach_local_patches(root, ref, files, policy["ui_paths"])
-        problems.extend(
-            _ui_form_problems(
-                files,
-                body,
-                policy["ui_paths"],
-                lambda plan: (root / plan).read_text(),
+        try:
+            files = _local_changed_files(root, ref)
+        except ValueError as error:
+            problems.append(str(error))
+        else:
+            _attach_local_patches(root, ref, files, policy["ui_paths"])
+            problems.extend(
+                _ui_form_problems(
+                    files,
+                    body,
+                    policy["ui_paths"],
+                    lambda plan: (root / plan).read_text(),
+                    gitlab=_local_gitlab_context(root),
+                )
             )
-        )
     if problems:
         joined = "\n".join(problems)
         print(f"Hard Eng: {joined}", file=sys.stderr)
@@ -498,6 +558,8 @@ def _ui_form_problems(
     body: str,
     patterns: list[str],
     read_plan: Callable[[str], str],
+    *,
+    gitlab: tuple[str, str | None] | None = None,
 ) -> list[str]:
     from look import block_problem
     from plan_parent import named_parents
@@ -515,7 +577,9 @@ def _ui_form_problems(
     problems: list[str] = []
     urls: list[str] = []
     try:
-        urls = attachment_urls(body, file_names(files, patterns), patterns)
+        urls = attachment_urls(
+            body, file_names(files, patterns), patterns, gitlab=gitlab
+        )
     except ValueError as error:
         problems.append(str(error))
     if urls and (problem := block_problem(body, len(urls) // 2)):

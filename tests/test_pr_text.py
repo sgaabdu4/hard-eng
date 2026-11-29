@@ -965,3 +965,21 @@ def test_remove_claude_footer_skips_gh_api_when_event_body_has_no_footer(
     )
     assert done.returncode == 0
     assert not asked.exists()
+
+
+def test_local_body_file_fails_on_bad_base_and_treats_binary_ui_asset_as_visible(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path, ui_paths=["src/**"])
+    (root / "src").mkdir()
+    asset = root / "src/logo.png"
+    asset.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dold")
+    subprocess.run(["git", "add", "src/logo.png"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "asset"], cwd=root, check=True)
+    asset.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dnew")
+    body = tmp_path / "body.md"
+    body.write_text(_UNCHANGED + _VALID)
+    assert pr_text_command(root, body_file=str(body), base="no-such-ref") == 1
+    assert "no-such-ref" in capsys.readouterr().err
+    assert pr_text_command(root, body_file=str(body), base="HEAD") == 1
+    assert "UI appearance: unchanged" in capsys.readouterr().err
