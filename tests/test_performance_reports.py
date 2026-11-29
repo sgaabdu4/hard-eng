@@ -768,6 +768,16 @@ def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
         f"{pinned_map['xcodebuild']} test -scheme Perf -resultBundlePath coverage/perf.xcresult; "
         f"{pinned_map['xcrun']} xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json"
     )
+    inline_tilde_and_fd = (
+        "rm -rf coverage/perf.xcresult && "
+        "xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult 2>coverage/xcode.log && "
+        "xcrun xcresulttool get test-results summary --path coverage/perf.xcresult > ~/project/coverage/perf.json"
+    )
+    expected_tilde_and_fd = (
+        f"{pinned_map['rm']} -rf coverage/perf.xcresult && "
+        f"{pinned_map['xcodebuild']} test -scheme Perf -resultBundlePath coverage/perf.xcresult 2>coverage/xcode.log && "
+        f"{pinned_map['xcrun']} xcresulttool get test-results summary --path coverage/perf.xcresult > ~/project/coverage/perf.json"
+    )
     cases = [
         (
             ["xcodebuild", "test", "-scheme", "Perf"],
@@ -790,16 +800,34 @@ def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
             [pinned_map["sh"], "-c", expected_semicolon],
         ),
         (["/bin/sh", "-c", inline_and_system], ["/bin/sh", "-c", inline_and_system]),
+        (
+            ["sh", "-c", inline_tilde_and_fd],
+            [pinned_map["sh"], "-c", expected_tilde_and_fd],
+        ),
     ]
+    seen_segments: list[list[str]] = []
+
+    def capture_filters(cmd: list[str], directory: Path, language: str | None) -> None:
+        seen_segments.append(cmd)
+        gate_runner.reject_test_filters(cmd, directory, language)
+
     for command, expected in cases:
         result = performance_reports.prepare_performance_gate(
             "performance-xcode",
             command,
             tmp_path,
             "swift",
-            gate_runner.reject_test_filters,
+            capture_filters,
         )
         assert result == expected
+    assert seen_segments[-1] == [
+        "xcodebuild",
+        "test",
+        "-scheme",
+        "Perf",
+        "-resultBundlePath",
+        "coverage/perf.xcresult",
+    ]
 
 
 def test_performance_xcode_rejects_repo_local_path_shadowing(
