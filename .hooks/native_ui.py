@@ -275,9 +275,21 @@ def native_visible_set(
         return any(name.endswith(native_suffixes) for name in visible)
     if head is not None and not isinstance(head, str):
         heads = list(dict.fromkeys(head))
-        return bool(heads) and all(
+        if not heads:
+            return False
+        primary = heads[0]
+        if (root / ".git").exists() and _commit_if_present(root, primary) is None:
+            return False
+        checked = [
+            item
+            for i, item in enumerate(heads)
+            if i == 0
+            or not (root / ".git").exists()
+            or _commit_if_present(root, item) is not None
+        ]
+        return all(
             native_visible_set(visible, root, native_suffixes, asset_suffixes, item)
-            for item in heads
+            for item in checked
         )
     commit = _commit_if_present(root, head)
     if head is not None and (root / ".git").exists() and commit is None:
