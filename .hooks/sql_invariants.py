@@ -16,7 +16,10 @@ SQL_INVARIANT_HEADER = (
     "ENABLE ROW LEVEL SECURITY, or view without security_invoker = true in migrations."
 )
 POSTGRES_ONLY_RE = re.compile(
-    r"(?i)\b(?:CREATE\s+POLICY|ENABLE\s+ROW\s+LEVEL\s+SECURITY)\b"
+    r"(?i)(?:\b(?:CREATE\s+POLICY|ENABLE\s+ROW\s+LEVEL\s+SECURITY|CREATE\s+SCHEMA"
+    r"|BIGSERIAL|SMALLSERIAL|SERIAL|TIMESTAMPTZ|JSON[B])\b"
+    r"|\b[A-Za-z_]\w*\s+UUID\b(?!\s+(?:TEXT|INTEGER|INT|BLOB|REAL|NUMERIC)\b)"
+    r"|::\s*UUID\b)"
 )
 SQLITE_DDL_RE = re.compile(
     r"(?i)\b(?:PRAGMA\s+[A-Za-z_]\w*|AUTOINCREMENT|WITHOUT\s+ROWID)\b"
@@ -151,6 +154,11 @@ DRIZZLE_CONFIG_NAMES = (
     "drizzle.config.cts",
 )
 DRIZZLE_OUT_KEY_RE = re.compile(r"\bout\s*:\s*")
+DRIZZLE_IDENT_RE = re.compile(r"^[A-Za-z_$]\w*$")
+DRIZZLE_VAR_ASSIGN_RE = re.compile(
+    r"\b(?:const|let|var)\s+([A-Za-z_$]\w*)(?:\s*:[^=\n]+?)?\s*=\s*"
+)
+DRIZZLE_CWD_RE = re.compile(r"\bprocess\s*\.\s*cwd\s*\(\s*\)")
 QUOTED_SEG_RE = re.compile(r"""["']([^"']+)["']""")
 
 
@@ -166,12 +174,9 @@ def _skip_js_quote(text: str, pos: int, quote: str) -> int:
     return pos
 
 
-def _drizzle_out_expr(content: str) -> str | None:
-    match = DRIZZLE_OUT_KEY_RE.search(content)
-    if match is None:
-        return None
+def _read_js_expr(content: str, start: int) -> str:
     depth = 0
-    pos = match.end()
+    pos = start
     while pos < len(content):
         ch = content[pos]
         if ch in ("'", '"', "`"):
@@ -186,7 +191,19 @@ def _drizzle_out_expr(content: str) -> str | None:
         elif ch in ",;\n" and depth == 0:
             break
         pos += 1
-    return content[match.end() : pos].strip()
+    return content[start:pos].strip()
+
+
+def _drizzle_out_expr(content: str) -> str | None:
+    match = DRIZZLE_OUT_KEY_RE.search(content)
+    if match is None:
+        return None
+    expr = _read_js_expr(content, match.end())
+    if DRIZZLE_IDENT_RE.match(expr):
+        for assign in DRIZZLE_VAR_ASSIGN_RE.finditer(content):
+            if assign[1] == expr:
+                return _read_js_expr(content, assign.end())
+    return expr
 
 
 def _scope_matches_dir(scope: str, out_dir: str) -> bool:
@@ -202,16 +219,20 @@ def _drizzle_matches_scope(
 ) -> bool:
     is_root = anc == PurePosixPath(".")
     expr = _drizzle_out_expr(content)
-    if expr is not None:
-        segs = QUOTED_SEG_RE.findall(expr)
-        if segs:
-            rel_out = "/".join(segs)
-            joined = rel_out if is_root else f"{anc.as_posix()}/{rel_out}"
-            return _scope_matches_dir(scope, posixpath.normpath(joined))
-        return not is_root or total_scopes == 1
+    if expr is not None and (segs := QUOTED_SEG_RE.findall(expr)):
+        rel_out = "/".join(segs)
+        if DRIZZLE_CWD_RE.search(expr) and _scope_matches_dir(
+            scope, posixpath.normpath(rel_out)
+        ):
+            return True
+        joined = rel_out if is_root else f"{anc.as_posix()}/{rel_out}"
+        return _scope_matches_dir(scope, posixpath.normpath(joined))
     default_dir = "drizzle" if is_root else f"{anc.as_posix()}/drizzle"
     return (
-        scope == default_dir or scope.startswith(f"{default_dir}/") or total_scopes == 1
+        scope == default_dir
+        or scope.startswith(f"{default_dir}/")
+        or "drizzle" in scope.lower()
+        or total_scopes == 1
     )
 
 

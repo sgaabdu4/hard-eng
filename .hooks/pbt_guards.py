@@ -100,12 +100,14 @@ JS_DEFAULT_REF = re.compile(
     r"(?:\bexport\s+default|\bmodule\s*\.\s*exports\s*=)\s*([A-Za-z_$]\w*)\b"
 )
 JS_EXPORTS_PROP = re.compile(r"\bexports\s*\.\s*([A-Za-z_$]\w*)\s*=\s*\{")
-JS_NAMED_IMPORT = re.compile(r"""\bimport\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]+)['"]""")
+JS_NAMED_IMPORT = re.compile(
+    r"""\bimport(?:\s+([A-Za-z_$]\w*)\s*,)?\s*\{([^}]+)\}\s*from\s*['"](\.[^'"]*)['"]"""
+)
 JS_DEF_NS_IMPORT = re.compile(
-    r"""\bimport\s+(?:(\*\s+as\s+)?([A-Za-z_$]\w*))\s+from\s*['"](\.[^'"]+)['"]"""
+    r"""\bimport\s+(?:(\*\s+as\s+)?([A-Za-z_$]\w*))\s+from\s*['"](\.[^'"]*)['"]"""
 )
 JS_REQ_IMPORT = re.compile(
-    r"""\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$]\w*))\s*=\s*require\s*\(\s*['"](\.[^'"]+)['"]\s*\)"""
+    r"""\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$]\w*))\s*=\s*require\s*\(\s*['"](\.[^'"]*)['"]\s*\)"""
 )
 JS_IMPORT_ALIAS = re.compile(r"([A-Za-z_$]\w*)(?:\s*(?:as|:)\s*([A-Za-z_$]\w*))?")
 JS_RESOLVE_EXTS = ("", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs") + (
@@ -417,7 +419,9 @@ def _add_js_aliases(imports: dict[str, tuple[str, str]], body: str, spec: str) -
 def _js_relative_imports(uncommented: str) -> dict[str, tuple[str, str]]:
     imports: dict[str, tuple[str, str]] = {}
     for match in JS_NAMED_IMPORT.finditer(uncommented):
-        _add_js_aliases(imports, match[1], match[2])
+        if match[1]:
+            imports[match[1]] = (match[3], "default")
+        _add_js_aliases(imports, match[2], match[3])
     for match in JS_DEF_NS_IMPORT.finditer(uncommented):
         imports[match[2]] = (match[3], "*" if match[1] else "default")
     for match in JS_REQ_IMPORT.finditer(uncommented):
@@ -459,7 +463,7 @@ def _resolve_js_helper(
     ]
     for stem in stems:
         for ext in JS_RESOLVE_EXTS:
-            cand = stem + ext
+            cand = posixpath.normpath(stem + ext)
             if (loaded := _load_js_candidate(cand, root, texts, base)) is not None:
                 return cand, loaded
     return None
@@ -857,7 +861,8 @@ def _is_weak_exported_js_helper(name: str, text: str) -> bool:
 def _helper_import_tokens(name: str) -> tuple[str, ...]:
     pure = PurePosixPath(name)
     if pure.stem == "index":
-        return (pure.parent.name, "index") if pure.parent.name else ("index",)
+        base = (pure.parent.name,) if pure.parent.name else ()
+        return (*base, "index", '"./"', "'./'", '"."', "'.'")
     return (pure.stem,) if pure.stem else ()
 
 

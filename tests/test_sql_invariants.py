@@ -508,21 +508,46 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
         {
             "packages/web/drizzle.config.ts": (
                 'export default { dialect: "sqlite", '
-                'out: resolve(import.meta.dirname, "src/db/migrations") };\n'
+                'out: resolve(process.cwd(), "packages/web/src/db/migrations") };\n'
             ),
             "packages/web/src/db/migrations/0001.sql": "CREATE TABLE notes (body text);\n",
             "packages/dyn/drizzle.config.ts": (
+                'const MIGRATIONS_DIR = "./migrations";\n'
                 'export default { dialect: "sqlite", out: MIGRATIONS_DIR };\n'
             ),
             "packages/dyn/migrations/0001.sql": "CREATE TABLE drafts (body text);\n",
+            "packages/unk/drizzle.config.ts": (
+                'export default { dialect: "sqlite", out: getDynamicOutDir() };\n'
+            ),
+            "packages/unk/drizzle/0001.sql": "CREATE TABLE local_cache (body text);\n",
         },
     )
     whole_project.validate_whole_project(computed_drizzle)
-    web_srv = computed_drizzle / "packages/web/server/migrations/0001.sql"
-    web_srv.parent.mkdir(parents=True, exist_ok=True)
-    web_srv.write_text("CREATE TABLE public.srv (body text);\n")
-    with pytest.raises(ValueError, match=r"public\.srv without a PRIMARY KEY"):
-        whole_project.validate_whole_project(computed_drizzle)
+    for bad_rel, bad_sql, table_name in (
+        (
+            "packages/web/server/migrations/0001.sql",
+            "CREATE TABLE public.srv (body text);\n",
+            "srv",
+        ),
+        (
+            "packages/dyn/server/migrations/0001.sql",
+            "CREATE TABLE public.dyn_srv (body text);\n",
+            "dyn_srv",
+        ),
+        (
+            "packages/unk/server/migrations/0001.sql",
+            "CREATE TABLE public.pg_logs (id serial, payload jsonb);\n",
+            "pg_logs",
+        ),
+    ):
+        bad_file = computed_drizzle / bad_rel
+        bad_file.parent.mkdir(parents=True, exist_ok=True)
+        bad_file.write_text(bad_sql)
+        with pytest.raises(
+            ValueError, match=rf"public\.{table_name} without a PRIMARY KEY"
+        ):
+            whole_project.validate_whole_project(computed_drizzle)
+        bad_file.unlink()
 
 
 def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
@@ -667,3 +692,45 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
         ValueError, match=r"public\.accounts without ENABLE ROW LEVEL SECURITY"
     ):
         comments.validate_suppressions(dropped, "HEAD", screens=False, full=True)
+
+    promoted = _repo(
+        tmp_path,
+        "promote-schema",
+        {
+            "supabase/config.toml": 'project_id = "demo"\n',
+            "supabase/migrations/001_init.sql": (
+                "CREATE SCHEMA staging;\n"
+                "CREATE TABLE staging.secrets (id uuid PRIMARY KEY);\n"
+            ),
+        },
+    )
+    (promoted / "supabase/migrations/002_promote.sql").write_text(
+        "ALTER SCHEMA staging RENAME TO public;\n"
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"moves public\.secrets into public without ENABLE ROW LEVEL SECURITY",
+    ):
+        comments.validate_suppressions(promoted, "HEAD", screens=False, full=True)
+
+    bulk_parts = ["CREATE SCHEMA staging;\n"]
+    for idx in range(500):
+        bulk_parts.append(
+            f"CREATE TABLE staging.t_{idx} (id uuid PRIMARY KEY, owner uuid);\n"
+            f"ALTER TABLE staging.t_{idx} ENABLE ROW LEVEL SECURITY;\n"
+        )
+        for p_idx in range(4):
+            bulk_parts.append(
+                f'CREATE POLICY "p_{p_idx}" ON staging.t_{idx} FOR SELECT USING (owner = (SELECT auth.uid()));\n'
+            )
+    bulk_parts.append("ALTER SCHEMA staging RENAME TO live;\n")
+    bulk_parts.append("DROP SCHEMA live CASCADE;\n")
+    start = time.process_time()
+    bulk_hits, bulk_states = supabase_rls.replay_sql_files(
+        [("migrations/001_bulk.sql", "".join(bulk_parts))]
+    )
+    elapsed = time.process_time() - start
+    assert bulk_hits == []
+    assert bulk_states["migrations"].tables == {}
+    assert bulk_states["migrations"].active_policies == {}
+    assert elapsed < 1.5, f"Expected O(T+P) schema rename+drop, took {elapsed:.3f}s CPU"

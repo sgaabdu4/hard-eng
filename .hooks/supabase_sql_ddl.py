@@ -123,7 +123,9 @@ def rename_active_policy(
 ) -> None:
     if old_pos := state.active_policies.pop((key, old_name), None):
         state.active_policies[(key, new_name)] = old_pos
-        names = state.policy_names_by_table.setdefault(key, set())
+    if (
+        names := state.policy_names_by_table.get(key)
+    ) is not None and old_name in names:
         names.discard(old_name)
         names.add(new_name)
 
@@ -396,20 +398,45 @@ def _apply_create_table(
     }
 
 
-def _rename_policy_table(
+def _move_table_policies(
+    policies: PolicyState | None,
+    state: SchemaState,
+    old_key: TableKey,
+    new_key: TableKey,
+) -> None:
+    if not (old_names := state.policy_names_by_table.pop(old_key, None)):
+        return
+    dest = state.policy_names_by_table.setdefault(new_key, set())
+    for pname in old_names:
+        if old_pos := state.active_policies.pop((old_key, pname), None):
+            state.active_policies[(new_key, pname)] = old_pos
+        if (
+            policies is not None
+            and (old_val := policies.pop((old_key, pname), None)) is not None
+        ):
+            policies[(new_key, pname)] = old_val
+        dest.add(pname)
+
+
+def _move_untracked_policies(
     policies: PolicyState | None, old_key: TableKey, new_key: TableKey
 ) -> None:
-    if policies is None or old_key == new_key:
+    if policies is None:
         return
-    moved = [(key, policies.pop(key)) for key in list(policies) if key[0] == old_key]
-    for (_, pname), val in moved:
-        policies[(new_key, pname)] = val
+    for pkey in [k for k in policies if k[0] == old_key]:
+        policies[(new_key, pkey[1])] = policies.pop(pkey)
 
 
 def _rename_state_table(
-    state: SchemaState | None, old_key: TableKey, new_key: TableKey
+    policies: PolicyState | None,
+    state: SchemaState | None,
+    old_key: TableKey,
+    new_key: TableKey,
 ) -> None:
-    if state is None or old_key == new_key:
+    if old_key == new_key:
+        return
+    if state is None:
+        _move_untracked_policies(policies, old_key, new_key)
         return
     if old_key in state.tables:
         state.tables[new_key] = state.tables.pop(old_key)
@@ -419,27 +446,25 @@ def _rename_state_table(
             bucket.add(new_key)
     if old_key in state.disabled_rls_locs:
         state.disabled_rls_locs[new_key] = state.disabled_rls_locs.pop(old_key)
-    if old_names := state.policy_names_by_table.pop(old_key, None):
-        dest = state.policy_names_by_table.setdefault(new_key, set())
-        for pname in old_names:
-            if old_pos := state.active_policies.pop((old_key, pname), None):
-                state.active_policies[(new_key, pname)] = old_pos
-                dest.add(pname)
+    _move_table_policies(policies, state, old_key, new_key)
 
 
 def _drop_policy_table(
     policies: PolicyState | None, state: SchemaState | None, key: TableKey
 ) -> None:
-    if policies is not None:
-        for pkey in [k for k in policies if k[0] == key]:
-            policies.pop(pkey, None)
-    if state is not None:
-        state.tables.pop(key, None)
-        state.rls_enabled_tables.discard(key)
-        state.disabled_rls.discard(key)
-        state.disabled_rls_locs.pop(key, None)
-        for pname in state.policy_names_by_table.pop(key, set()):
-            state.active_policies.pop((key, pname), None)
+    if state is None:
+        if policies is not None:
+            for pkey in [k for k in policies if k[0] == key]:
+                policies.pop(pkey, None)
+        return
+    state.tables.pop(key, None)
+    state.rls_enabled_tables.discard(key)
+    state.disabled_rls.discard(key)
+    state.disabled_rls_locs.pop(key, None)
+    for pname in state.policy_names_by_table.pop(key, set()):
+        state.active_policies.pop((key, pname), None)
+        if policies is not None:
+            policies.pop((key, pname), None)
 
 
 def _set_table_rls(
@@ -484,8 +509,7 @@ def _apply_alter_rls_or_set(
         new_key = (part[2][1], key[1])
         if key in out:
             out[new_key] = out.pop(key)
-        _rename_policy_table(policies, key, new_key)
-        _rename_state_table(state, key, new_key)
+        _rename_state_table(policies, state, key, new_key)
         if state is not None and new_key in state.tables:
             state.tables[new_key].schema_touched_files.add(file_name)
             state.tables[new_key].schema_moved_loc = (file_name, line)
@@ -587,8 +611,7 @@ def _apply_alter_rename(
         new_key = (key[0], part[2][1])
         if key in out:
             out[new_key] = out.pop(key)
-        _rename_policy_table(policies, key, new_key)
-        _rename_state_table(state, key, new_key)
+        _rename_state_table(policies, state, key, new_key)
         return new_key
     if (
         len(part) >= 5
@@ -854,6 +877,8 @@ def _rename_schema_state(
     out: dict[TableKey, set[str]],
     policies: PolicyState | None,
     state: SchemaState,
+    file_name: str,
+    line: int,
 ) -> None:
     if old == new:
         return
@@ -863,10 +888,14 @@ def _rename_schema_state(
         new_key = (new, key[1])
         if key in out:
             out[new_key] = out.pop(key)
-        _rename_policy_table(policies, key, new_key)
-        _rename_state_table(state, key, new_key)
+        _rename_state_table(policies, state, key, new_key)
+        if new_key in state.tables:
+            state.tables[new_key].schema_touched_files.add(file_name)
+            state.tables[new_key].schema_moved_loc = (file_name, line)
     for vkey in [k for k in state.views if k[0] == old]:
-        state.views[(new, vkey[1])] = state.views.pop(vkey)
+        new_vkey = (new, vkey[1])
+        state.views[new_vkey] = state.views.pop(vkey)
+        state.views[new_vkey].touched_files.add(file_name)
 
 
 def _drop_schema_state(
@@ -889,6 +918,8 @@ def _apply_schema_ddl(
     out: dict[TableKey, set[str]],
     policies: PolicyState | None,
     state: SchemaState,
+    file_name: str,
+    line_offset: int,
 ) -> None:
     if len(stmt) < 3 or not _match_words(stmt, 1, ("schema",)):
         return
@@ -906,7 +937,10 @@ def _apply_schema_ddl(
             and _match_words(stmt, 3, ("rename", "to"))
             and stmt[5][0] in {"WORD", "IDENT"}
         ):
-            _rename_schema_state(stmt[2][1], stmt[5][1], out, policies, state)
+            line = stmt[0][2] + line_offset
+            _rename_schema_state(
+                stmt[2][1], stmt[5][1], out, policies, state, file_name, line
+            )
         return
     idx += 2 if _match_words(stmt, idx, ("if", "exists")) else 0
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
@@ -946,7 +980,7 @@ def apply_ddl_statement(
             _apply_search_path(stmt, state)
         return
     if state is not None and head in {"create", "alter", "drop"}:
-        _apply_schema_ddl(head, stmt, out, policies, state)
+        _apply_schema_ddl(head, stmt, out, policies, state, file_name, line_offset)
         _apply_view_ddl(head, stmt, state, file_name, line_offset)
     if head == "create":
         _apply_create_table(stmt, out, state, file_name, line_offset)

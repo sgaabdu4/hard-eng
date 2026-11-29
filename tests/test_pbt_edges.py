@@ -65,6 +65,25 @@ def test_changed_exported_fast_check_helper_caught_in_diff_check(
     with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
         comments.validate_suppressions(idx_root, "HEAD", screens=False, full=False)
 
+    for spec in ('"./"', "'.'"):
+        dot_root = _repo(
+            tmp_path,
+            f"fc-dot-{len(spec)}",
+            {
+                "src/shared/index.ts": "export const opts = { numRuns: 100 };\n",
+                "src/shared/calc.test.ts": (
+                    'import fc from "fast-check";\n'
+                    f"import {{ opts }} from {spec};\n"
+                    "fc.assert(fc.property(fc.integer(), (n) => n === n), opts);\n"
+                ),
+            },
+        )
+        (dot_root / "src/shared/index.ts").write_text(
+            "export const opts = { numRuns: 1 };\n"
+        )
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            comments.validate_suppressions(dot_root, "HEAD", screens=False, full=False)
+
 
 def test_fast_check_named_aliased_imports_and_options_arg_scoping() -> None:
     """Support named/aliased/combined fast-check imports, trailing commas, and options-arg-only scoping."""
