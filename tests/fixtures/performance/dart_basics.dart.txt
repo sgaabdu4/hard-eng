@@ -34,6 +34,12 @@ List<dynamic> queries(dynamic supabase, dynamic other, String cols) {
     supabase.from('users').select('*, profiles(id)'),
     // ruleid: whole-row-query-dart
     supabase.from("users").select("users.*, profiles(id)"),
+    // ruleid: whole-row-query-dart
+    supabase.from('users').select('profiles(id), *'),
+    supabase.from('users').select('*', head: true),
+    supabase.from('users').select('*', FetchOptions(count: CountOption.exact, head: true)),
+    supabase.from('users').select('count(*)'),
+    supabase.from('users').select('id, count(*)'),
     supabase.from('users').select('id, profiles(id)'),
     supabase.from('users').select(cols),
     other.select(),

@@ -218,7 +218,8 @@ rules:
           - pattern: $DB.from($T).select("$COLS", ...)
           - metavariable-regex: &select-star-cols
               metavariable: $COLS
-              regex: (?s)^\s*(?:[a-z_]\w*\.)?\*\s*(?:,|$)
+              regex: (?s)(?:^|.*,)\s*(?:[a-z_]\w*\.)?\*\s*(?:,|$)
+          - pattern-not: "$DB.from($T).select($C, { ..., head: true, ... })"
       - pattern: $DB.select().from($T)
       - patterns:
           - pattern-either:
@@ -241,7 +242,9 @@ rules:
           - pattern: $DB.from($T).select($COLS, ...)
           - metavariable-regex:
               metavariable: $COLS
-              regex: (?s)^r?(?:'''|"""|'|")\s*(?:[a-z_]\w*\.)?\*\s*(?:,|'''$|"""$|'$|"$)
+              regex: (?s)^r?(?:'''|"""|'|")(?:.*?,)?\s*(?:[a-z_]\w*\.)?\*\s*(?:,|'''$|"""$|'$|"$)
+          - pattern-not: "$DB.from($T).select(..., head: true, ...)"
+          - pattern-not-regex: \bhead\s*:\s*true\b
   - id: whole-row-query-swift
     languages: [swift]
     severity: ERROR
@@ -252,6 +255,7 @@ rules:
       - patterns:
           - pattern: $DB.from($T).select("$COLS", ...)
           - metavariable-regex: *select-star-cols
+          - pattern-not: "$DB.from($T).select(..., head: true, ...)"
   - id: in-process-cache-python
     languages: [python]
     severity: ERROR
@@ -11139,7 +11143,10 @@ rules:
       - pattern-not-inside: *rust-not-cfg-test-fn
       - pattern-not-inside: *rust-not-test-fn
       - pattern: '"$SQL"'
-      - metavariable-regex: *json-read
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: (?is)^(?:(?>/\*.*?\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:\s*\)|\s*(?:->|->>|#>|#>>)\s*(?:'[^']*'|\d+))*)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))).)*?(?:(?<!::)\bjsonb\b|->>|#>>)
+      - pattern-not-regex: (?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b[^;$]*?\bRETURNS\s+jsonb?\b
   - id: whole-entity-load-python
     languages: [python]
     severity: ERROR
@@ -11154,6 +11161,8 @@ rules:
                   - pattern: $DB.table($T).select("$COLS", ...)
                   - pattern: $DB.from_($T).select("$COLS", ...)
               - metavariable-regex: *select-star-cols
+              - pattern-not: $DB.table($T).select(..., head=True, ...)
+              - pattern-not: $DB.from_($T).select(..., head=True, ...)
           - patterns:
               - pattern: $M.objects.$F(...)
               - metavariable-regex:
@@ -11614,10 +11623,13 @@ rules:
                   - pattern: regex::Regex::new("...")
                   - pattern: RegexBuilder::new("...")
                   - pattern: regex::RegexBuilder::new("...")
-                  - pattern: 'RegexSet::new(["...", ...])'
-                  - pattern: 'RegexSet::new(&["...", ...])'
-                  - pattern: 'regex::RegexSet::new(["...", ...])'
-                  - pattern: 'regex::RegexSet::new(&["...", ...])'
+                  - patterns:
+                      - pattern-either:
+                          - pattern: RegexSet::new($ARR)
+                          - pattern: regex::RegexSet::new($ARR)
+                      - metavariable-regex:
+                          metavariable: $ARR
+                          regex: (?s)^&?\s*\[\s*(?:(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")\s*(?:,\s*(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")\s*)*,?\s*)\]$
                   - pattern: regex::bytes::Regex::new("...")
                   - pattern: regex::bytes::RegexBuilder::new("...")
           - patterns:

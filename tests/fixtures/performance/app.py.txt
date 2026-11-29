@@ -104,6 +104,12 @@ async def load(api, client, users, orders, ids, links, base, session, config, so
     sb_join = client.from_("users").select("*, profiles(id)", count="exact")
     # ruleid: whole-entity-load-python
     sb_qual = client.table("users").select("users.*, profiles(id)")
+    # ruleid: whole-entity-load-python
+    sb_trailing = client.table("users").select("profiles(id), *")
+    sb_head = client.table("users").select("*", count="exact", head=True)
+    sb_from_head = client.from_("users").select("*", head=True)
+    sb_count = client.table("users").select("count(*)")
+    sb_id_count = client.table("users").select("id, count(*)")
     sb_narrow = client.table("users").select("id, profiles(id)")
     sb_from_narrow = client.from_("users").select("id, name")
     bare_select = config.select("*")
@@ -115,4 +121,4 @@ async def load(api, client, users, orders, ids, links, base, session, config, so
     body = client.response.json()
     kind = "application/json"
     # Stores a jsonb blob.
-    return fourth, user, org, left, right, hosts, paths, named, ordered, known, row, value, sb_empty, sb_from, sb_space, sb_join, sb_qual, sb_narrow, sb_from_narrow, bare_select, settings, payload, key, body, kind, cachetools
+    return fourth, user, org, left, right, hosts, paths, named, ordered, known, row, value, sb_empty, sb_from, sb_space, sb_join, sb_qual, sb_trailing, sb_head, sb_from_head, sb_count, sb_id_count, sb_narrow, sb_from_narrow, bare_select, settings, payload, key, body, kind, cachetools
