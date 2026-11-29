@@ -279,6 +279,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "apps/api/src/tokens/index.ts": "export const sign = (s: string) => s;\n",
         "apps/api/src/session/index.ts": "export const check = (s: string) => Boolean(s);\n",
         "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s)\n",
+        "packages/api/integrations/auth.py": "def sync_auth(s: str) -> bool:\n    return bool(s)\n",
+        "packages/api/billing.py": "def bill_py(n: int) -> int:\n    return n\n",
         "crates/api/src/ledger.rs": "pub fn add(a: i32) -> i32 { a }\n",
         "apps/web/tests/auth.test.ts": (
             'import fc from "fast-check";\n'
@@ -298,13 +300,19 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         ),
         "packages/web/tests/test_py_cross.py": (
             "from hypothesis import given, strategies as st\n"
-            "from api import auth\n"
+            "from api.integrations import auth\n"
+            "from api import (\n"
+            "    billing,\n"
+            ")\n"
             "@given(st.text())\n"
             "def test_py_auth(s: str) -> None:\n"
-            "    assert isinstance(auth.verify_py(s), bool)\n"
+            "    assert isinstance(auth.sync_auth(s), bool) and billing.bill_py(1) == 1\n"
         ),
         "crates/web/tests/rs_cross_test.rs": (
-            "use api::{ledger, other};\n"
+            "use api::{\n"
+            "    ledger,\n"
+            "    other,\n"
+            "};\n"
             "proptest! {\n"
             "    #[test]\n"
             "    fn ledger_id(x in 0..10i32) { prop_assert_eq!(ledger::add(x), x); }\n"
@@ -338,10 +346,19 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     (root / "packages/api/auth.py").write_text(
         "def verify_py(s: str) -> bool:\n    return bool(s.strip())\n"
     )
+    (root / "packages/api/integrations/auth.py").write_text(
+        "def sync_auth(s: str) -> bool:\n    return bool(s.strip())\n"
+    )
+    (root / "packages/api/billing.py").write_text(
+        "def bill_py(n: int) -> int:\n    return max(0, n)\n"
+    )
     (root / "crates/api/src/ledger.rs").write_text(
         "pub fn add(a: i32) -> i32 { a.saturating_add(0) }\n"
     )
-    commit(root, "fix: clamp billing, trim tokens, tighten session, py auth, rs ledger")
+    commit(
+        root,
+        "fix: clamp billing, trim tokens, tighten session, py auth/integrations/billing, rs ledger",
+    )
 
     _, by_path = _candidates_by_path(
         bug_audit.audit_bugs(root, since=base_sha, limit=20)
@@ -353,5 +370,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert by_path["apps/api/src/billing/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/tokens/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/session/index.ts"]["has_pbt"] is True
-    assert by_path["packages/api/auth.py"]["has_pbt"] is True
+    assert by_path["packages/api/auth.py"]["has_pbt"] is False
+    assert by_path["packages/api/integrations/auth.py"]["has_pbt"] is True
+    assert by_path["packages/api/billing.py"]["has_pbt"] is True
     assert by_path["crates/api/src/ledger.rs"]["has_pbt"] is True

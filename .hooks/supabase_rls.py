@@ -796,6 +796,8 @@ def _apply_policy_statement(
     if verb == "create":
         policies[tracked_key] = (using_hits or [], check_hits or [])
         return
+    if state is not None and policy_table is not None and pname is not None:
+        state.policy_names_by_table.setdefault(policy_table, set()).add(pname)
     prev_using, prev_check = policies.get(tracked_key, ([], []))
     policies[tracked_key] = (
         prev_using if using_hits is None else using_hits,

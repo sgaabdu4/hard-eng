@@ -34,18 +34,20 @@ PBT_ANY_RE = re.compile(
 )
 HASH_COMMENT_RE = re.compile(r"(?m)#[^\n]*")
 IMPORT_LINE_RE = re.compile(
-    r"^\s*(?:import|from|export|use)\b|\brequire\s*\(", re.MULTILINE
+    r"^\s*(?:import|from|export|(?:pub(?:\([^)]*\))?\s+)?use)\b|\brequire\s*\("
 )
 REL_IMPORT_RE = re.compile(
-    r"""(?:from\s+|require\s*\(\s*|import\s+)['"](\.[^'"]+)['"]"""
+    r"""(?:from\s+|require\s*\(\s*|import\s+)['"](\.[^'"]*)['"]"""
 )
 PKG_STRING_IMPORT_RE = re.compile(
     r"""(?:from\s+|require\s*\(\s*|import\s+)['"]([^.'" ][^'"]*)['"]"""
 )
-PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+(.+)")
+PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
-RS_USE_GROUP_RE = re.compile(r"^\s*use\s+([A-Za-z_][\w:]*)::\s*\{([^}]+)\}")
-RS_MOD_IMPORT_RE = re.compile(r"^\s*use\s+([A-Za-z_][\w:]*)")
+RS_USE_GROUP_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([A-Za-z_][\w:]*)::\s*\{([^}]+)\}"
+)
+RS_MOD_IMPORT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([A-Za-z_][\w:]*)")
 MONOREPO_ROOT_DIRS = frozenset(
     {
         "apps",
@@ -421,6 +423,16 @@ def _resolve_rel_import(test_path: str, spec: str) -> str | None:
     return norm.lower()
 
 
+def _rs_group_paths(base: tuple[str, ...], body: str) -> list[tuple[str, ...]]:
+    out: list[tuple[str, ...]] = []
+    for item in body.split(","):
+        words = [s.lower() for s in IDENT_RE.findall(item.split(" as ", 1)[0])]
+        if not words:
+            continue
+        out.append(base if words == ["self"] else (*base, *words))
+    return out
+
+
 def _py_rust_module_segments(line: str) -> list[tuple[str, ...]]:
     if match := PY_FROM_IMPORT_RE.match(line):
         base = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
@@ -431,11 +443,7 @@ def _py_rust_module_segments(line: str) -> list[tuple[str, ...]]:
         return out
     if match := RS_USE_GROUP_RE.match(line):
         base = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
-        return [
-            (*base, *(s.lower() for s in IDENT_RE.findall(item.split(" as ", 1)[0])))
-            for item in match[2].split(",")
-            if IDENT_RE.findall(item.split(" as ", 1)[0])
-        ]
+        return _rs_group_paths(base, match[2])
     for pat in (PY_MOD_IMPORT_RE, RS_MOD_IMPORT_RE):
         if match := pat.match(line):
             segs = tuple(s.lower() for s in IDENT_RE.findall(match[1]))
@@ -454,13 +462,40 @@ def _non_rel_module_segments(line: str) -> list[tuple[str, ...]]:
     return out or _py_rust_module_segments(line)
 
 
+def _import_statements(name: str, text: str) -> list[str]:
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix in {".py", ".pyi"}:
+        cleaned = HASH_COMMENT_RE.sub("", text)
+    elif suffix == ".rs" or suffix in JAVASCRIPT:
+        cleaned = code_without_comments(text, suffix)
+    else:
+        cleaned = text
+    lines = cleaned.splitlines()
+    stmts: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        idx += 1
+        if not IMPORT_LINE_RE.search(line):
+            continue
+        buf = [line.rstrip("\\")]
+        depth = line.count("(") - line.count(")") + line.count("{") - line.count("}")
+        cont = line.rstrip().endswith("\\")
+        while (depth > 0 or cont) and idx < len(lines) and len(buf) < 50:
+            nxt = lines[idx]
+            idx += 1
+            buf.append(nxt.rstrip("\\"))
+            depth += nxt.count("(") - nxt.count(")") + nxt.count("{") - nxt.count("}")
+            cont = nxt.rstrip().endswith("\\")
+        stmts.append(" ".join(buf))
+    return stmts
+
+
 def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     imported_words: set[str] = set()
     pkg_mod_paths: list[tuple[str, ...]] = []
     resolved_rel: set[str] = set()
-    for line in text.splitlines():
-        if not IMPORT_LINE_RE.search(line):
-            continue
+    for line in _import_statements(name, text):
         imported_words.update(
             word.lower()
             for word in IDENT_RE.findall(line)
@@ -510,15 +545,49 @@ def _target_keys(path: str) -> tuple[str, set[str], set[str]]:
     return stem, ({stem} if len(stem) >= 3 else set()), {no_ext}
 
 
-def _module_path_matches(segs: tuple[str, ...], pkg_name: str, stem: str) -> bool:
-    for idx, part in enumerate(segs):
-        if part == pkg_name and stem in segs[idx + 1 :]:
+def _strip_src_prefix(parts: tuple[str, ...]) -> tuple[str, ...]:
+    return parts[1:] if len(parts) >= 2 and parts[0] in {"src", "lib"} else parts
+
+
+def _target_module_parts(
+    path: str, prod_pkg: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    pkg_segs = tuple(
+        s.lower() for s in IDENT_RE.findall(PurePosixPath(prod_pkg).name.lower())
+    )
+    rel = [p.lower() for p in PurePosixPath(path).parts[2:]]
+    if not rel:
+        return pkg_segs, ()
+    rel[-1] = PurePosixPath(rel[-1]).stem
+    if rel[-1] in GENERIC_STEMS and len(rel) >= 2:
+        rel.pop()
+    mod = _strip_src_prefix(tuple(rel))
+    if pkg_segs and len(mod) > len(pkg_segs) and mod[: len(pkg_segs)] == pkg_segs:
+        mod = mod[len(pkg_segs) :]
+    return pkg_segs, mod
+
+
+def _module_path_matches(
+    segs: tuple[str, ...],
+    pkg_segs: tuple[str, ...],
+    mod_parts: tuple[str, ...],
+    prod_lang: str,
+) -> bool:
+    plen = len(pkg_segs)
+    if not (plen and mod_parts):
+        return False
+    for idx in range(len(segs) - plen + 1):
+        if segs[idx : idx + plen] != pkg_segs:
+            continue
+        tail = _strip_src_prefix(segs[idx + plen :])
+        if tail == mod_parts or (prod_lang in {"py", ".rs"} and tail[:-1] == mod_parts):
             return True
     return False
 
 
 def _test_links_target(
     meta: PbtTestMeta,
+    path: str,
     prod_lang: str,
     prod_pkg: str | None,
     exact_stem: str,
@@ -532,9 +601,9 @@ def _test_links_target(
     if prod_pkg == meta.pkg_root:
         return meta.stem == exact_stem or bool(import_keys & meta.imported_words)
     if prod_pkg is not None:
-        pkg_name = PurePosixPath(prod_pkg).name.lower()
+        pkg_segs, mod_parts = _target_module_parts(path, prod_pkg)
         return any(
-            _module_path_matches(segs, pkg_name, exact_stem)
+            _module_path_matches(segs, pkg_segs, mod_parts, prod_lang)
             for segs in meta.pkg_mod_paths
         )
     return False
@@ -553,7 +622,7 @@ def _file_pbt_coverage(
         name
         for name, meta in pbt_links.items()
         if _test_links_target(
-            meta, prod_lang, prod_pkg, exact_stem, import_keys, target_paths
+            meta, path, prod_lang, prod_pkg, exact_stem, import_keys, target_paths
         )
     }
     has_pbt = bool(linked)
