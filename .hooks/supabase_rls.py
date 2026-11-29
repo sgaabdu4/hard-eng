@@ -197,9 +197,9 @@ def _advance_sql_literal(text: str, at: int, tok: str) -> int:
     return at + 1
 
 
-def sql_without_comments(text: str) -> str:
-    """Strip SQL -- and nested /* */ comments while preserving quoted literals in O(N) time."""
-    if "--" not in text and "/*" not in text:
+def sql_without_comments(text: str, *, strip_strings: bool = False) -> str:
+    """Strip SQL -- and nested /* */ comments (and optionally single-quoted literals) in O(N) time."""
+    if "--" not in text and "/*" not in text and (not strip_strings or "'" not in text):
         return text
     out: list[str] = []
     pos, last = 0, 0
@@ -213,6 +213,11 @@ def sql_without_comments(text: str) -> str:
         elif tok == "/*":
             out.extend((text[last:at], " "))
             pos, _ = _skip_block_comment(text, at)
+            last = pos
+        elif strip_strings and tok == "'":
+            out.extend((text[last:at], " "))
+            bs = at > 0 and text[at - 1] in "eE"
+            pos, _ = _skip_quoted(text, at, "'", backslash=bs)
             last = pos
         else:
             pos = _advance_sql_literal(text, at, tok)

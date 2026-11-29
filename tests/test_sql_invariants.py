@@ -520,7 +520,8 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
                 'export default { dialect: "sqlite", out: getDynamicOutDir() };\n'
             ),
             "packages/unk/drizzle/0001.sql": (
-                "-- uses JSONB later\nCREATE TABLE local_cache (id UUID, body text);\n"
+                "-- uses JSONB later\n"
+                "CREATE TABLE local_cache (id UUID, name TEXT DEFAULT 'JSONB');\n"
             ),
         },
     )
@@ -563,6 +564,21 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
     )
     with pytest.raises(ValueError, match=r"public\.pg_items without a PRIMARY KEY"):
         whole_project.validate_whole_project(nested_drizzle)
+
+    pg_sqlite_named = _repo(
+        tmp_path,
+        "pg-sqlite-filename",
+        {
+            "drizzle.config.ts": 'export default { dialect: "postgresql", out: "./drizzle" };\n',
+            "drizzle/0001_sqlite_imports.sql": (
+                "CREATE TABLE public.sqlite_imports (id UUID NOT NULL, source TEXT);\n"
+            ),
+        },
+    )
+    with pytest.raises(
+        ValueError, match=r"public\.sqlite_imports without a PRIMARY KEY"
+    ):
+        whole_project.validate_whole_project(pg_sqlite_named)
 
 
 def test_search_path_walks_ordered_schemas_and_using_index_pk_drops(
@@ -712,7 +728,9 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
         tmp_path,
         "promote-schema",
         {
-            "supabase/config.toml": 'project_id = "demo"\n',
+            "supabase/config.toml": (
+                'project_id = "demo"\n[api]\nschemas = ["public", "api"]\n'
+            ),
             "supabase/migrations/001_init.sql": (
                 "CREATE SCHEMA reporting;\n"
                 "CREATE TABLE reporting.secrets (id uuid PRIMARY KEY);\n"
@@ -724,6 +742,16 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
         "ALTER SCHEMA reporting RENAME TO internal_reporting;\n"
     )
     comments.validate_suppressions(promoted, "HEAD", screens=False, full=True)
+
+    (promoted / "supabase/migrations/002_promote.sql").write_text(
+        "ALTER SCHEMA reporting RENAME TO api;\n"
+        "GRANT SELECT ON api.summary TO authenticated;\n"
+    )
+    with pytest.raises(ValueError) as api_exc:
+        comments.validate_suppressions(promoted, "HEAD", screens=False, full=True)
+    api_msg = str(api_exc.value)
+    assert "moves api.secrets into api without ENABLE ROW LEVEL SECURITY" in api_msg
+    assert "defines view api.summary without security_invoker = true" in api_msg
 
     (promoted / "supabase/migrations/002_promote.sql").write_text(
         "ALTER SCHEMA reporting RENAME TO public;\n"
