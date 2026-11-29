@@ -143,14 +143,13 @@ def with_libraries(
 
 def parallel_gate(gate: Gate) -> bool:
     """True when a gate declared itself parallel or is a read-only jscpd scan."""
-    return (
-        gate.get("parallel", False) is True
-        or gate.get("report", {}).get("type") == "jscpd"
-    )
+    if "parallel" in gate:
+        return gate["parallel"] is True
+    return gate.get("report", {}).get("type") == "jscpd"
 
 
 def early_scan(gate: Gate) -> bool:
-    return gate.get("role") in SCAN_ROLES and parallel_gate(gate)
+    return gate.get("role") in SCAN_ROLES and parallel_gate(gate) and not writes(gate)
 
 
 def writes(gate: Gate) -> bool:

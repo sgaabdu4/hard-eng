@@ -81,6 +81,29 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     assert not gate_schedule.waits((app, tests), (app, jscpd), {})
     assert gate_schedule.waits((app, tests), (app, dart_decimate), {})
     assert gate_schedule.waits((app, tests), (app, fallow), {})
+    jscpd_serial: Gate = {**jscpd, "parallel": False}
+    parallel_writer: Gate = {
+        "name": "codegen",
+        "role": "codegen",
+        "parallel": True,
+        "command": ["python3", "gen.py"],
+    }
+    assert not gate_schedule.parallel_gate(jscpd_serial)
+    assert gate_schedule.waits((app, tests), (app, jscpd_serial), {})
+    assert gate_schedule.waits((app, parallel_writer), (app, jscpd_serial), {})
+    writing_scan: Gate = {**container, "writes": True}
+    perf: Gate = {"name": "performance", "role": "performance", "command": ["pytest"]}
+    assert gate_schedule.writes(writing_scan)
+    assert not gate_schedule.early_scan(writing_scan)
+    ordered_writer = gate_schedule.gate_order(
+        [(app, tests), (shared, writing_scan), (app, perf), (shared, security)]
+    )
+    assert [gate["name"] for _, gate in ordered_writer] == [
+        "tests",
+        "containers",
+        "performance",
+        "security",
+    ]
     for name in (
         "hard-eng.gates.json",
         ".agents/skills/he/templates/hard-eng.python.json",
