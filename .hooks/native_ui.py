@@ -373,6 +373,6 @@ def backing_record_head(
 
     for record in records_for(root, head):
         if matches(record):
-            rec_head = record.get("head")
+            rec_head = record.get("carried_from") or record.get("head")
             return rec_head if isinstance(rec_head, str) else None
     return None
