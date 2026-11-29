@@ -248,26 +248,21 @@ def _is_dependency_file(path: PurePosixPath) -> bool:
 def _ci_dependency_bot() -> bool:
     from pr_text import DEPENDENCY_BOTS
 
-    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get(
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get(
         "GITHUB_EVENT_NAME"
-    ) in {"pull_request", "pull_request_target"}:
-        event_path = os.environ.get("GITHUB_EVENT_PATH", "")
-        if not event_path:
-            return False
-        try:
-            event = json.loads(Path(event_path).read_text())
-        except (OSError, ValueError):
-            return False
-        pull = event.get("pull_request") if isinstance(event, dict) else None
-        user = pull.get("user") if isinstance(pull, dict) else None
-        login = user.get("login") if isinstance(user, dict) else None
-        return isinstance(login, str) and login in DEPENDENCY_BOTS
-    if os.environ.get("GITLAB_CI") == "true" and os.environ.get("CI_MERGE_REQUEST_IID"):
-        from gitlab_ship import GITLAB_DEPENDENCY_BOTS
-
-        login = os.environ.get("GITLAB_USER_LOGIN", "")
-        return login in (DEPENDENCY_BOTS | GITLAB_DEPENDENCY_BOTS)
-    return False
+    ) not in {"pull_request", "pull_request_target"}:
+        return False
+    event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+    if not event_path:
+        return False
+    try:
+        event = json.loads(Path(event_path).read_text())
+    except (OSError, ValueError):
+        return False
+    pull = event.get("pull_request") if isinstance(event, dict) else None
+    user = pull.get("user") if isinstance(pull, dict) else None
+    login = user.get("login") if isinstance(user, dict) else None
+    return isinstance(login, str) and login in DEPENDENCY_BOTS
 
 
 def dependency_bot_needs_no_plan(changed: set[str], explicit_stage: bool) -> bool:

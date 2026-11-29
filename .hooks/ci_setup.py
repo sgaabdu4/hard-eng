@@ -12,12 +12,7 @@ from pathlib import Path
 import forge
 import gitlab_ci
 from ci_cache import TOOL_DIRECTORIES, report_cache_problems
-from ci_jobs import (
-    migrate_bun_token,
-    migrate_bun_version,
-    migrate_runner_variable,
-    migrate_swift_runner,
-)
+from ci_jobs import migrate_bun_version, migrate_runner_variable, migrate_swift_runner
 from gate_config import GateConfig, Group, json_file
 from project_files import read_project_file
 from project_setup import dependency_command
@@ -763,9 +758,7 @@ def adapt_ci(
         migrated = migrate_swift_runner(
             config, migrate_runner_variable(migrate_launcher(source, migrated))
         )
-        migrated = migrate_tool_environment(
-            migrate_bun_token(migrate_bun_version(migrated))
-        )
+        migrated = migrate_tool_environment(migrate_bun_version(migrated))
         migrated = split_test_shards(config, migrated)
         if "\n  pull-requests:" not in migrated:
             migrated = migrated.replace(
