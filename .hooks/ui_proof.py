@@ -50,10 +50,14 @@ UNCHANGED_LINE = re.compile(
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
 NATIVE = (".dart", ".swift", ".arb")
 MERGE_ROUTE = (
-    "A PR that was merged outside ship has one more route: in a clean checkout of the base branch at its merge commit ({commit}), "
+    "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
     "(`browser capture` for a web screen, native screenshots for a native one), then run "
-    "`look <After images>`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone with a capture of the base branch from before the merge, then run delivered again"
+    "`look <After images>`; put those After images and the `Look review:` block in the PR body, replace any Before image of the body that is gone with a capture of the base branch from before the merge, then run delivered again. "
+    "When the screen has findings in parts that the PR did not change, fix the screen on the base branch through a normal PR; "
+    "then in a clean checkout of the base branch at or after that fix, run `browser capture` and `look <After images>`, "
+    "put the After images and the `Look review:` block in the merged PR's body, and run delivered again. "
+    "Delivered then judges the whole screen at that later commit, and a finding there still refuses."
 )
 
 
@@ -855,6 +859,34 @@ def download(root: Path, url: str) -> bytes:
     return result.stdout
 
 
+def later_base_commits(
+    root: Path, merged: str, base_ref: str
+) -> tuple[list[str], list[str]]:
+    """The commits of a merged PR's capture and look records that delivered also judges: a later commit that holds the merge commit and is on the remote base branch. The second list says why a commit that is neither older than the merge commit nor such a commit is not judged."""
+    from look_records import on_branch, record_heads
+    from update import COMMIT_ID
+
+    taken = {str(record.get("commit")) for _, record in browser_record_files(root)}
+    judged: list[str] = []
+    refused: list[str] = []
+    for commit in sorted(
+        name for name in taken | record_heads(root) if COMMIT_ID.fullmatch(name)
+    ):
+        if commit == merged or on_branch(root, commit, merged):
+            continue
+        if not on_branch(root, merged, commit):
+            refused.append(
+                f"The capture at {commit[:12]} is not judged: it is not a commit that holds the merge commit ({merged[:12]})."
+            )
+        elif not on_branch(root, commit, f"origin/{base_ref}"):
+            refused.append(
+                f"The capture at {commit[:12]} is not judged: it is not on the remote base branch ({base_ref})."
+            )
+        else:
+            judged.append(commit)
+    return judged, refused
+
+
 class Described(Protocol):
     @property
     def body(self) -> str: ...
@@ -914,12 +946,22 @@ def ui_evidence(
             return str(error)
 
     problem = judged_at(pull.head_sha)
-    if problem and merged and merged != pull.head_sha:
-        at_merge = judged_at(merged)
-        if at_merge is None:
-            return
-        problem = f"{problem}. {MERGE_ROUTE.format(commit=merged[:12])}" + (
-            f" At the merge commit: {at_merge}" if at_merge != problem else ""
+    if problem and merged:
+        notes: list[str] = []
+        if merged != pull.head_sha:
+            at_merge = judged_at(merged)
+            if at_merge is None:
+                return
+            if at_merge != problem:
+                notes.append(f"At the merge commit: {at_merge}")
+        later, refused = later_base_commits(root, merged, pull.base_ref)
+        for commit in later:
+            at_later = judged_at(commit)
+            if at_later is None:
+                return
+            notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
+        problem = " ".join(
+            [f"{problem}. {MERGE_ROUTE.format(commit=merged[:12])}", *notes, *refused]
         )
     if problem:
         raise ValueError(f"UI evidence: {problem}")
