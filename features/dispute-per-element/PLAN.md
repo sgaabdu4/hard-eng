@@ -14,9 +14,9 @@ Deliverables: None
 
 - One call clears every width when disproved: In scope — One dispute clears the same element at every width
 - One call keeps every width when it stands: In scope — One dispute leaves the same element at every width when it stands
-- The prompt shows every frame and asks for the premise: In scope — The dispute prompt holds every frame's item and image and asks for the premise
+- The prompt shows every frame and asks for the premise: In scope — The prompt holds every frame and asks for the premise
 - A disproved answer without a premise is refused: In scope — A disproved answer that names no premise changes nothing
-- Other elements and other rules are not judged: In scope — Another element in the line and the same element under another rule stay
+- Other elements and other rules are not judged: In scope — Another element and the same element under another rule stay
 - A second dispute of the element is refused: In scope — A second dispute of the same element at the same head is refused
 - Code-decided items stay refused and stay: In scope — A code-decided item is refused when named and stays when its element is disproved
 
