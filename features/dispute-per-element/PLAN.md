@@ -32,6 +32,7 @@ Blockers: None.
 Handoff: Approval
 Authority: Autonomous — the coordinator merges through ship; the builder does not ship or merge.
 Decision: the old prompt said to answer `stands` when unsure. That sentence is dropped. `disproved` needs a cited line or the measured fact that contradicts the premise, and the code already refuses a `disproved` answer that relies on a line outside the cites. `stands` stays for a premise that holds and for items that state none.
+Decision: items of one element can rest on different premises. The prompt says to judge each premise and to answer `disproved` only when the cites or the measured fact contradict every premise, so a true Fail that rests on a premise that holds is never cleared with a false one.
 Decision: the `Premise:` line is asked first so the reviewer decides the premise before the verdict, but it is not required. Only `Premise: none` with `disproved` is refused. Scripted two-line answers in other tests stay valid.
 Decision: measured facts are shown for each image that has any; none in all of them is a refusal, as before.
 
