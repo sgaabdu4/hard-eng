@@ -91,21 +91,70 @@ def _split_shell_segments(script: str) -> tuple[list[str], bool]:
             "shell variables, subshells, and pipes are forbidden"
         )
     parts: list[str] = []
-    start, skip_until, used_semicolon = 0, -1, False
+    start, skip_until = 0, -1
+    used_semicolon, used_and = False, False
     for pos in _unquoted_positions(script, ";&"):
         if pos < skip_until:
             continue
         if script[pos] == "&":
             if script[pos : pos + 2] != "&&":
                 raise _xcode_command_error("unsupported shell operator '&'")
+            used_and = True
             skip_until = pos + 2
         else:
             used_semicolon = True
             skip_until = pos + 1
         parts.append(script[start:pos])
         start = skip_until
+    if used_semicolon and used_and:
+        raise _xcode_command_error(
+            "inline sh -c must not mix `;` and `&&`; use `set -e` with `;` only, or `&&` only"
+        )
     parts.append(script[start:])
     return parts, used_semicolon
+
+
+def _repo_root(directory: Path) -> Path:
+    resolved = directory.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / ".git").exists() or (
+            candidate / "hard-eng.gates.json"
+        ).is_file():
+            return candidate
+    return resolved
+
+
+def _reject_shadowed_executable(exe: str, directory: Path) -> None:
+    if "/" in exe or exe == "set":
+        return
+    import shutil
+
+    repo_root = _repo_root(directory)
+    path_env = os.environ.get("PATH", "")
+    for entry in path_env.split(os.pathsep):
+        if entry in {"", "."}:
+            candidate = directory / exe
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                raise _xcode_command_error(
+                    f"{exe!r} resolves inside the repository ({candidate}); use the system binary"
+                )
+    found = shutil.which(exe, path=path_env)
+    if found is None:
+        return
+    found_path = Path(found)
+    resolved = found_path.resolve()
+    if resolved.is_relative_to(repo_root) or found_path.parent.resolve().is_relative_to(
+        repo_root
+    ):
+        raise _xcode_command_error(
+            f"{exe!r} resolves inside the repository ({found}); use the system binary"
+        )
+    if exe in {"xcodebuild", "xcrun"}:
+        system = Path(f"/usr/bin/{exe}")
+        if system.is_file() and resolved != system.resolve():
+            raise _xcode_command_error(
+                f"{exe!r} on PATH resolves to {found}, not {system}"
+            )
 
 
 def _split_redirect(chunk: str) -> tuple[list[str], bool]:
@@ -120,7 +169,9 @@ def _split_redirect(chunk: str) -> tuple[list[str], bool]:
     return shlex.split(before), True
 
 
-def _flag_value(segment: list[str], flag: str) -> str | None:
+def _flag_value(
+    segment: list[str], flag: str, *, allow_equals: bool = True
+) -> str | None:
     found: str | None = None
     index, length = 1, len(segment)
     while index < length:
@@ -131,6 +182,10 @@ def _flag_value(segment: list[str], flag: str) -> str | None:
             value = segment[index + 1]
             index += 2
         elif argument.startswith(f"{flag}="):
+            if not allow_equals:
+                raise _xcode_command_error(
+                    f"use space-separated `{flag} <path>`, not `{flag}=...`"
+                )
             value = argument.split("=", 1)[1]
             index += 1
         else:
@@ -166,7 +221,7 @@ def _validate_xcode_invocation(
     produced_bundles: set[str],
 ) -> None:
     reject_filters(segment, directory, "swift")
-    bundle = _flag_value(segment, "-resultBundlePath")
+    bundle = _flag_value(segment, "-resultBundlePath", allow_equals=False)
     if bundle is not None:
         if bundle not in removed_bundles:
             raise _xcode_command_error(
@@ -189,6 +244,7 @@ def _validate_xcode_shell_segment(
     tool = XCODE_SHELL_TOOLS.get(segment[0])
     if tool is None:
         raise _xcode_command_error(f"unsupported command {segment[0]!r}")
+    _reject_shadowed_executable(segment[0], directory)
     if tool == "set" and (redirected or segment != ["set", "-e"]):
         raise _xcode_command_error("only `set -e` is allowed")
     if tool == "rm":
@@ -253,9 +309,12 @@ def validate_xcode_performance_command(
     if exe in XCODE_DIRECT_XCODEBUILD or (
         exe in XCODE_DIRECT_XCRUN and command[1:2] == ["xcodebuild"]
     ):
+        _reject_shadowed_executable(exe, directory)
         reject_filters(command, directory, "swift")
+        _flag_value(command, "-resultBundlePath", allow_equals=False)
         return
     if exe in XCODE_DIRECT_SH and len(command) == 3 and command[1] == "-c":
+        _reject_shadowed_executable(exe, directory)
         _validate_xcode_shell_script(command[2], directory, reject_filters)
         return
     raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
