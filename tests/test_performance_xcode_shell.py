@@ -4,11 +4,14 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from types import ModuleType
 
 import gate_runner
 import performance_reports
 import pytest
+from gate_config import Gate, Group
 
 
 def test_inline_sh_expands_tildes_once_blocks_globs_and_keeps_fd_redirections(
@@ -229,6 +232,34 @@ def test_inline_sh_rejects_symlinked_bundle_directories_and_targets(
             ["xcodebuild", "-scheme", "Perf", "build"],
             "must include a `test` or `test-without-building` action",
         ),
+        (
+            ["xcodebuild", "test", "-checkFirstLaunchStatus", "-scheme", "Perf"],
+            "non-test flag '-checkFirstLaunchStatus'",
+        ),
+        (
+            ["xcodebuild", "test", "-dry-run", "-scheme", "Perf"],
+            "non-test flag '-dry-run'",
+        ),
+        (
+            ["xcodebuild", "test", "-showdestinations", "-scheme", "Perf"],
+            "non-test flag '-showdestinations'",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                "rm -ri coverage/Perf.xcresult && xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult",
+            ],
+            "unsupported rm flag '-ri'",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                "rm -r coverage/Perf.xcresult && xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult",
+            ],
+            "remove coverage/Perf.xcresult with `rm -rf`",
+        ),
     ],
 )
 def test_xcodebuild_requires_test_action_and_rejects_non_test_flags(
@@ -250,6 +281,96 @@ def test_xcodebuild_requires_test_action_and_rejects_non_test_flags(
         gate_runner.reject_test_filters,
     )
     assert allowed[1:] == ["test-without-building", "-scheme", "Perf"]
+
+
+def test_prepare_cleans_stale_bundle_while_static_validate_preserves_it(
+    tmp_path: Path,
+) -> None:
+    stale = tmp_path / "coverage/Perf.xcresult"
+    stale.mkdir(parents=True)
+    (stale / "summary.json").write_text('{"result":"Passed"}')
+    command = [
+        "sh",
+        "-c",
+        (
+            "rm -rf coverage/Perf.xcresult && "
+            "xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult && "
+            "xcrun xcresulttool get test-results summary --path coverage/Perf.xcresult > coverage/perf.json"
+        ),
+    ]
+    performance_reports.validate_xcode_performance_command(
+        command, tmp_path, gate_runner.reject_test_filters
+    )
+    assert stale.is_dir()
+
+    performance_reports.prepare_performance_gate(
+        "performance-xcode", command, tmp_path, "swift", gate_runner.reject_test_filters
+    )
+    assert not stale.exists()
+
+
+def test_run_gate_cleans_stale_bundle_so_noop_xcodebuild_fails(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stale = tmp_path / "coverage/Perf.xcresult"
+    stale.mkdir(parents=True)
+    (stale / "summary.json").write_text(
+        json.dumps(
+            {
+                "result": "Passed",
+                "passedTests": 1,
+                "failedTests": 0,
+                "skippedTests": 0,
+                "expectedFailures": 0,
+            }
+        )
+    )
+    stub_dir = tmp_path.parent / f"{tmp_path.name}-sysbin"
+    stub_dir.mkdir()
+    noop_xcodebuild = stub_dir / "xcodebuild"
+    noop_xcodebuild.write_text("#!/bin/sh\nexit 0\n")
+    noop_xcodebuild.chmod(0o755)
+    noop_rm = stub_dir / "rm"
+    noop_rm.write_text("#!/bin/sh\nexit 0\n")
+    noop_rm.chmod(0o755)
+    xcrun_stub = stub_dir / "xcrun"
+    xcrun_stub.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "bundle = pathlib.Path(sys.argv[sys.argv.index('--path') + 1])\n"
+        "if not (bundle / 'summary.json').is_file():\n"
+        "    sys.exit(1)\n"
+        "print((bundle / 'summary.json').read_text())\n"
+    )
+    xcrun_stub.chmod(0o755)
+    monkeypatch.setattr(
+        performance_reports,
+        "XCODE_SYSTEM_BINARIES",
+        {
+            "xcodebuild": str(noop_xcodebuild),
+            "xcrun": str(xcrun_stub),
+            "sh": "/bin/sh",
+            "rm": str(noop_rm),
+            "mkdir": "/bin/mkdir",
+        },
+    )
+    gate: Gate = {
+        "name": "performance",
+        "role": "performance",
+        "command": [
+            "sh",
+            "-c",
+            (
+                "rm -rf coverage/Perf.xcresult && "
+                "xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult && "
+                "xcrun xcresulttool get test-results summary --path coverage/Perf.xcresult > coverage/perf.json"
+            ),
+        ],
+        "report": {"type": "performance-xcode", "path": "coverage/perf.json"},
+    }
+    group: Group = {"path": ".", "language": "swift", "checks": [gate]}
+    assert runner.run_gate(group, gate, 5, threading.Lock()) is True
+    assert not stale.exists()
 
 
 def test_inline_sh_rejects_unquoted_home_tilde_when_home_unset(

@@ -60,7 +60,26 @@ XCODE_SYSTEM_BINARIES = {
     "mkdir": "/bin/mkdir",
 }
 XCODE_TEST_ACTIONS = frozenset({"test", "test-without-building"})
-XCODE_NON_TEST_FLAGS = frozenset({"-version", "-help", "-usage", "-list", "-showsdks"})
+XCODE_NON_TEST_FLAGS = frozenset(
+    {
+        "-version",
+        "-help",
+        "-usage",
+        "-list",
+        "-showsdks",
+        "-checkFirstLaunchStatus",
+        "-showBuildSettings",
+        "-showBuildSettingsForIndex",
+        "-showdestinations",
+        "-showTestPlans",
+        "-dry-run",
+        "-n",
+        "-license",
+        "-runFirstLaunch",
+    }
+)
+RM_ALLOWED_SHORT = frozenset({"r", "R", "f", "v"})
+RM_ALLOWED_LONG = frozenset({"--recursive", "--force", "--verbose"})
 XCODE_VALUE_FLAGS = frozenset(
     {
         "-project",
@@ -407,19 +426,25 @@ def _flag_value(
 
 
 def _rm_recursive_targets(segment: list[str], directory: Path) -> set[str]:
-    recursive = False
+    recursive, force, options = False, False, True
     targets: list[str] = []
-    options = True
     for argument in segment[1:]:
         if options and argument == "--":
             options = False
         elif options and argument.startswith("--"):
+            if argument not in RM_ALLOWED_LONG:
+                raise _xcode_command_error(f"unsupported rm flag {argument!r}")
             recursive |= argument == "--recursive"
+            force |= argument == "--force"
         elif options and argument.startswith("-") and len(argument) > 1:
-            recursive |= "r" in argument[1:] or "R" in argument[1:]
+            flags = set(argument[1:])
+            if not flags <= RM_ALLOWED_SHORT:
+                raise _xcode_command_error(f"unsupported rm flag {argument!r}")
+            recursive |= bool(flags & {"r", "R"})
+            force |= "f" in flags
         else:
             targets.append(_resolve_bundle_path(argument, directory))
-    return set(targets) if recursive else set()
+    return set(targets) if recursive and force else set()
 
 
 def _validate_xcode_invocation(
@@ -496,7 +521,7 @@ def _validate_xcode_shell_script(
     directory: Path,
     reject_filters: Callable[[list[str], Path, str | None], None],
     env: Mapping[str, str] | None = None,
-) -> str:
+) -> tuple[str, set[str]]:
     chunks, used_semicolon = _split_shell_segments(script)
     parsed = [_split_redirect(chunk, directory, env) for chunk in chunks]
     if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], None)):
@@ -520,15 +545,30 @@ def _validate_xcode_shell_script(
         pinned_parts.append(part)
     if not ran_xcodebuild:
         raise _xcode_command_error("inline sh -c must invoke xcodebuild")
-    return ("; " if used_semicolon else " && ").join(pinned_parts)
+    return ("; " if used_semicolon else " && ").join(pinned_parts), produced_bundles
 
 
-def validate_xcode_performance_command(
+def _clean_xcode_bundles(bundles: set[str]) -> None:
+    if not bundles:
+        return
+    import shutil
+
+    for bundle in sorted(bundles):
+        path = Path(bundle)
+        if path.is_symlink():
+            raise _xcode_command_error(f"bundle path {bundle!r} must not be a symlink")
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink()
+
+
+def _validate_xcode_with_bundles(
     command: list[str],
     directory: Path,
     reject_filters: Callable[[list[str], Path, str | None], None],
     env: Mapping[str, str] | None = None,
-) -> list[str]:
+) -> tuple[list[str], set[str]]:
     if not command:
         raise _xcode_command_error("command is empty")
     exe = command[0]
@@ -538,17 +578,29 @@ def validate_xcode_performance_command(
         _reject_shadowed_executable(exe, directory)
         _require_xcode_test_action(command)
         reject_filters(command, directory, "swift")
-        _flag_value(
+        bundle = _flag_value(
             command, "-resultBundlePath", allow_equals=False, directory=directory
         )
-        return [_pin_executable(exe), *command[1:]]
+        return [_pin_executable(exe), *command[1:]], (
+            {bundle} if bundle is not None else set()
+        )
     if exe in XCODE_DIRECT_SH and len(command) == 3 and command[1] == "-c":
         _reject_shadowed_executable(exe, directory)
-        pinned_script = _validate_xcode_shell_script(
+        pinned_script, bundles = _validate_xcode_shell_script(
             command[2], directory, reject_filters, env
         )
-        return [_pin_executable(exe), "-c", pinned_script]
+        return [_pin_executable(exe), "-c", pinned_script], bundles
     raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
+
+
+def validate_xcode_performance_command(
+    command: list[str],
+    directory: Path,
+    reject_filters: Callable[[list[str], Path, str | None], None],
+    env: Mapping[str, str] | None = None,
+) -> list[str]:
+    pinned, _ = _validate_xcode_with_bundles(command, directory, reject_filters, env)
+    return pinned
 
 
 def prepare_performance_gate(
@@ -558,11 +610,16 @@ def prepare_performance_gate(
     language: str | None,
     reject_filters: Callable[[list[str], Path, str | None], None],
     env: Mapping[str, str] | None = None,
+    *,
+    clean_bundles: bool = True,
 ) -> list[str]:
     if scanner == "performance-xcode":
-        return validate_xcode_performance_command(
+        pinned, bundles = _validate_xcode_with_bundles(
             command, directory, reject_filters, env
         )
+        if clean_bundles:
+            _clean_xcode_bundles(bundles)
+        return pinned
     reject_filters(command, directory, language)
     from gate_config import performance_suites
 
