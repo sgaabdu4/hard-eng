@@ -983,18 +983,16 @@ def test_supabase_url_validation_parses_each_url_once(
 ) -> None:
     import supabase_setup
 
-    orig = supabase_setup.urlparse
-    calls: list[str] = []
+    orig, calls = supabase_setup.urlparse, list[str]()
 
     def spy(url: str) -> object:
         calls.append(url)
         return orig(url)
 
     monkeypatch.setattr(supabase_setup, "urlparse", spy)
-    assert supabase_setup._is_local_supabase_mcp_url("http://127.0.0.1:54321/mcp")
-    assert len(calls) == 1
-    calls.clear()
-    supabase_setup._validate_url_entry(
-        ".mcp.json", {"type": "http", "url": "http://127.0.0.1:54321/mcp"}
-    )
-    assert len(calls) == 1
+    local, ref = "http://127.0.0.1:54321/mcp", "a" * 20
+    cloud = f"https://mcp.supabase.com/mcp?project_ref={ref}"
+    assert supabase_setup._is_local_supabase_mcp_url(local) and len(calls) == 1
+    supabase_setup._validate_url_entry(".mcp.json", {"type": "http", "url": local})
+    assert supabase_setup._resolve_cloud_url([{"url": cloud}], ref) == cloud
+    assert len(calls) == 3

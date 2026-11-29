@@ -982,3 +982,12 @@ def test_workspace_member_manifests_precompiles_member_globs_once(
     found = deno_setup._workspace_member_manifests(ws)
     assert len(found) == 3
     assert calls == 2
+
+    calls = 0
+    manifests = [
+        ws / "deno.json",
+        *(ws / "packages" / n / "deno.json" for n in ("a", "b", "c", "skip")),
+    ]
+    kept = deno_setup.filter_deno_manifests(manifests, root=ws)
+    assert kept == [ws / "deno.json", ws / "packages/skip/deno.json"]
+    assert calls == 2

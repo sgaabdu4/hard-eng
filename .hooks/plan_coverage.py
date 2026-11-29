@@ -155,11 +155,11 @@ def form_errors(sections: dict[str, str]) -> list[str]:
         ]
     if not rows:
         return [f"needs {ROWS}"]
-    decisions = "\n" + sections["Decisions + authorization"]
+    decisions = "\n" + sections.get("Decisions + authorization", "")
     block = decisions.partition("\nBlockers:")[2].partition("\nHandoff:")[0]
     label = block.partition("\n")[0].strip()
     blockers = "" if not label or plans.no_blockers(label) else block.lower()
-    acceptance = sections["Acceptance + steps"].splitlines()
+    acceptance = sections.get("Acceptance + steps", "").splitlines()
     return [error for row in rows if (error := row_error(row, acceptance, blockers))]
 
 

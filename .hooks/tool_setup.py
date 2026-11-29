@@ -20,7 +20,6 @@ from typing import IO
 
 from fallow_report import native_scanner_command
 from gate_config import Gate, GateConfig, Group, has_workflows, require_roles
-from project_files import replace_file
 from project_setup import (
     is_deployment_file,
     package_script_invocation,
@@ -846,6 +845,37 @@ def bun_node(storage: Path, environment: dict[str, str]) -> None:
         target["PATH"] = os.pathsep.join(
             [str(directory), target.get("PATH", os.defpath)]
         )
+
+
+def replace_file(
+    target: Path,
+    content: bytes | str,
+    mode: int | None = None,
+    *,
+    follow_symlink: bool = False,
+) -> None:
+    """Swap in the whole file atomically via mkstemp so readers never see partial writes."""
+    data = content.encode() if isinstance(content, str) else content
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if follow_symlink and target.is_symlink():
+        target.write_bytes(data)
+        return
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{target.name}-", dir=target.parent
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(data)
+        if mode is not None:
+            os.chmod(temporary, mode)
+        elif target.exists() and not target.is_symlink():
+            shutil.copymode(target, temporary)
+        else:
+            os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def export_tool_paths(output: str, data_directory: Path) -> None:

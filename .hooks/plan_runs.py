@@ -151,3 +151,44 @@ def ux_proof_errors(
         plans._collect(errors, lambda: plans.judged_plan_controls(content, plan, age))
         plans._collect(errors, lambda: plans.judged_rules(content, age))
     return errors
+
+
+def active_plan_errors(
+    path: Path,
+    content: str,
+    sections: dict[str, str],
+    status: str,
+    *,
+    changed: bool,
+) -> list[str]:
+    errors: list[str] = []
+    if decisions := sections.get("Decisions + authorization", "").strip():
+        try:
+            if not plans.no_blockers(plans.field(decisions, "Blockers")):
+                errors.append("ready/complete plan has unresolved Blockers")
+        except ValueError as error:
+            errors.append(str(error))
+    legacy = status == "Complete" and not changed
+    asked: list[bool] = []
+
+    def age() -> bool:
+        asked[:] = asked or [plans.touched_since_update(path)]
+        return asked[0]
+
+    soft = age if status == "Complete" else None
+    errors.extend(
+        plans.readiness_errors(sections, status, legacy=legacy, age=soft, plan=path)
+    )
+    errors.extend(
+        plans.newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
+    )
+    if status == "Complete":
+        if any(
+            marker.lower() != "x" for marker in plans.CHECKBOX_LABEL.findall(content)
+        ):
+            errors.append("complete plan has unchecked requirements")
+        if verification := sections.get("Verification", "").strip():
+            plans._collect(
+                errors, lambda: plans.proof(verification, {"Passed"}), "Verification: "
+            )
+    return errors

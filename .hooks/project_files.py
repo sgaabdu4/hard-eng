@@ -1,20 +1,15 @@
 """Read a project file that a person edits; a syntax error names the file."""
 
 import json
-import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 from collections.abc import Callable, Container, Generator, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from urllib.parse import unquote, urljoin, urlparse
 
 if TYPE_CHECKING:
     from gate_config import Group
@@ -107,6 +102,8 @@ def parallel_map[T, U](
     """Run work across items with a bounded thread pool when there is more than one item."""
     if len(items) <= 1:
         return [work(item) for item in items]
+    from concurrent.futures import ThreadPoolExecutor
+
     with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
         return list(pool.map(work, items))
 
@@ -252,6 +249,8 @@ def refuse_ignored_locks(
 
 def resolve_file_url(base: Path, spec: str) -> Path | None:
     """Resolve a local file path or file: URL relative to base; None for non-file schemes."""
+    from urllib.parse import unquote, urljoin, urlparse
+
     base_uri = base.resolve().as_uri().rstrip("/") + "/"
     parsed = urlparse(urljoin(base_uri, spec))
     if parsed.scheme != "file":
@@ -267,27 +266,9 @@ def replace_file(
     follow_symlink: bool = False,
 ) -> None:
     """Swap in the whole file atomically via mkstemp so readers never see partial writes."""
-    data = content.encode() if isinstance(content, str) else content
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if follow_symlink and target.is_symlink():
-        target.write_bytes(data)
-        return
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=f".{target.name}-", dir=target.parent
-    )
-    try:
-        with os.fdopen(descriptor, "wb") as file:
-            file.write(data)
-        if mode is not None:
-            os.chmod(temporary, mode)
-        elif target.exists() and not target.is_symlink():
-            shutil.copymode(target, temporary)
-        else:
-            os.chmod(temporary, 0o644)
-        os.replace(temporary, target)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    from tool_setup import replace_file as atomic_replace
+
+    atomic_replace(target, content, mode, follow_symlink=follow_symlink)
 
 
 def git_stdout(root: Path, *args: str) -> str | None:
