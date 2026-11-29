@@ -128,6 +128,7 @@ def test_snapshot_dart_analyze_uses_temporary_cache(
     with ship_actions.snapshot(root, revision, environment) as checkout:
         cache = environment.get(tool_setup.DART_CACHE)
         assert cache is not None
+        assert environment.get("ANALYZER_STATE_LOCATION_OVERRIDE") == cache
         assert Path(cache).parent == checkout.parent
         monkeypatch.setenv(tool_setup.DART_CACHE, cache)
         assert tool_setup.managed_command(["dart", "analyze", "--fatal-infos"]) == [
