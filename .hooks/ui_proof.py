@@ -946,20 +946,14 @@ def ui_evidence(
     plan: Path | None,
     check_attachment: Callable[[Path, str], str],
     merged: str | None = None,
-    *,
-    gitlab_host: str | None = None,
-    gitlab_project: str | None = None,
+    gitlab: tuple[str, str | None] | None = None,
 ) -> None:
     """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
     from ship_evidence import attachment_urls
 
     try:
         urls = attachment_urls(
-            pull.body,
-            file_names(files, patterns),
-            patterns,
-            gitlab_host=gitlab_host,
-            gitlab_project=gitlab_project,
+            pull.body, file_names(files, patterns), patterns, gitlab=gitlab
         )
         kinds = {url: check_attachment(root, url) for url in urls}
     except ValueError as error:

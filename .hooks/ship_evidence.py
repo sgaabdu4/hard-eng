@@ -75,7 +75,10 @@ def attachment_urls(
     *,
     gitlab_host: str | None = None,
     gitlab_project: str | None = None,
+    gitlab: tuple[str, str | None] | None = None,
 ) -> list[str]:
+    if gitlab is not None:
+        gitlab_host, gitlab_project = gitlab
     if not any(
         fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns
     ):

@@ -679,8 +679,7 @@ def _verify_gitlab_files(
             resolved_plan,
             lambda r, u: check_gitlab_attachment(r, u, host=host),
             merged_sha,
-            gitlab_host=host,
-            gitlab_project=project,
+            gitlab=(host, project),
         )
     except ValueError as error:
         raise ShippingError(str(error)) from error
