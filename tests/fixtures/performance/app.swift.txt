@@ -1,11 +1,16 @@
 import Foundation
 
 let word = try! NSRegularExpression(pattern: "\\w+")
+let compiled = try! Regex("\\w+")
 
 func words(text: String, size: Int, pattern: String) throws -> Bool {
   // ruleid: regex-built-in-function-swift
   let found = try NSRegularExpression(pattern: "a+b")
   let dynamic = try NSRegularExpression(pattern: pattern)
+  // ruleid: regex-built-in-function-swift
+  let runtimeRegex = try Regex("a+b")
+  let dynamicRegex = try Regex(pattern)
+  let literalRegex = /a+b/
   // ruleid: whole-row-sql-swift
   let query = "SELECT * FROM users"
   let exists = "SELECT 1 WHERE EXISTS (SELECT * FROM users)"
@@ -15,7 +20,24 @@ func words(text: String, size: Int, pattern: String) throws -> Bool {
   let seen = [Bool](repeating: false, count: size)
   // ruleid: in-process-cache-swift
   let cache = NSCache<NSString, NSString>()
-  return query.isEmpty && key.isEmpty && exists.isEmpty && found.pattern.isEmpty && dynamic.pattern.isEmpty && seen.isEmpty && cache.name.isEmpty
+  return query.isEmpty && key.isEmpty && exists.isEmpty && found.pattern.isEmpty && dynamic.pattern.isEmpty && seen.isEmpty && cache.name.isEmpty && text.contains(runtimeRegex) && text.contains(dynamicRegex) && text.contains(literalRegex) && text.contains(compiled)
+}
+
+func queries(supabase: Client, other: Client, cols: String) {
+  // ruleid: whole-row-query-swift
+  _ = supabase.from("users").select()
+  // ruleid: whole-row-query-swift
+  _ = supabase.from("users").select("*")
+  // ruleid: whole-row-query-swift
+  _ = supabase.from("users").select(" * ")
+  // ruleid: whole-row-query-swift
+  _ = supabase.from("users").select("*, profiles(id)", count: .exact)
+  // ruleid: whole-row-query-swift
+  _ = supabase.from("users").select("users.*, profiles(id)")
+  _ = supabase.from("users").select("id, profiles(id)")
+  _ = supabase.from("users").select(cols)
+  _ = other.select()
+  _ = other.select("*")
 }
 
 func load(ids: [String], client: Client) async throws {

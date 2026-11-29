@@ -72,7 +72,9 @@ rules:
     patterns:
       - pattern-inside: |
           func $F(...) { ... }
-      - pattern: 'NSRegularExpression(pattern: "...", ...)'
+      - pattern-either:
+          - pattern: 'NSRegularExpression(pattern: "...", ...)'
+          - pattern: 'Regex("...", ...)'
   - id: bool-array-python
     languages: [python]
     severity: ERROR
@@ -151,6 +153,41 @@ rules:
     patterns:
       - pattern: '"$SQL"'
       - metavariable-regex: *select-all
+  - id: whole-row-sql-rust
+    languages: [rust]
+    options:
+      constant_propagation: false
+    severity: ERROR
+    message: Select only the columns this code reads instead of the whole row.
+    paths: *paths
+    patterns:
+      - pattern-not-inside: &rust-not-cfg-test-mod-m |
+          #[cfg(test)]
+          mod $M {
+            ...
+          }
+      - pattern-not-inside: &rust-not-cfg-test-tests |
+          #[cfg(test)]
+          mod tests {
+            ...
+          }
+      - pattern-not-inside: &rust-not-cfg-test-test |
+          #[cfg(test)]
+          mod test {
+            ...
+          }
+      - pattern-not-inside: &rust-not-cfg-test-fn |
+          #[cfg(test)]
+          fn $F(...) {
+            ...
+          }
+      - pattern-not-inside: &rust-not-test-fn |
+          #[test]
+          fn $F(...) {
+            ...
+          }
+      - pattern: '"$SQL"'
+      - metavariable-regex: *select-all
   - id: whole-row-sql-dart
     languages: [dart]
     severity: ERROR
@@ -177,7 +214,11 @@ rules:
     paths: *paths
     pattern-either:
       - pattern: $DB.from($T).select()
-      - pattern: $DB.from($T).select("*", ...)
+      - patterns:
+          - pattern: $DB.from($T).select("$COLS", ...)
+          - metavariable-regex: &select-star-cols
+              metavariable: $COLS
+              regex: (?s)^\s*(?:[a-z_]\w*\.)?\*\s*(?:,|$)
       - pattern: $DB.select().from($T)
       - patterns:
           - pattern-either:
@@ -189,6 +230,28 @@ rules:
           - pattern-not: "$P.$M.$F({..., select: $S, ...})"
           - pattern-not: "$P.$M.$F({..., omit: $S, ...})"
           - pattern-not: "$P.$M.$F({..., columns: $S, ...})"
+  - id: whole-row-query-dart
+    languages: [dart]
+    severity: ERROR
+    message: Select only the columns this code reads instead of the whole row.
+    paths: *paths
+    pattern-either:
+      - pattern: $DB.from($T).select()
+      - patterns:
+          - pattern: $DB.from($T).select($COLS, ...)
+          - metavariable-regex:
+              metavariable: $COLS
+              regex: (?s)^r?(?:'''|"""|'|")\s*(?:[a-z_]\w*\.)?\*\s*(?:,|'''$|"""$|'$|"$)
+  - id: whole-row-query-swift
+    languages: [swift]
+    severity: ERROR
+    message: Select only the columns this code reads instead of the whole row.
+    paths: *paths
+    pattern-either:
+      - pattern: $DB.from($T).select()
+      - patterns:
+          - pattern: $DB.from($T).select("$COLS", ...)
+          - metavariable-regex: *select-star-cols
   - id: in-process-cache-python
     languages: [python]
     severity: ERROR
@@ -10662,31 +10725,11 @@ rules:
     message: This parses the same URL on every pass. Parse it once before the loop, or compare the strings directly.
     paths: *paths
     patterns:
-      - pattern-not-inside: &rust-not-cfg-test-mod-m |
-          #[cfg(test)]
-          mod $M {
-            ...
-          }
-      - pattern-not-inside: &rust-not-cfg-test-tests |
-          #[cfg(test)]
-          mod tests {
-            ...
-          }
-      - pattern-not-inside: &rust-not-cfg-test-test |
-          #[cfg(test)]
-          mod test {
-            ...
-          }
-      - pattern-not-inside: &rust-not-cfg-test-fn |
-          #[cfg(test)]
-          fn $F(...) {
-            ...
-          }
-      - pattern-not-inside: &rust-not-test-fn |
-          #[test]
-          fn $F(...) {
-            ...
-          }
+      - pattern-not-inside: *rust-not-cfg-test-mod-m
+      - pattern-not-inside: *rust-not-cfg-test-tests
+      - pattern-not-inside: *rust-not-cfg-test-test
+      - pattern-not-inside: *rust-not-cfg-test-fn
+      - pattern-not-inside: *rust-not-test-fn
       - pattern-either:
           - patterns:
               - pattern-inside: for $I in $C { ... }
@@ -10858,6 +10901,21 @@ rules:
     patterns:
       - pattern-regex: (?im)^(?:(?!//)[^\n'"])*(?:(?:'[^'\n]*'|"[^"\n]*")(?:(?!//)[^\n'"])*)*['"][^'"\n]*?(?:\bjsonb\b|->>|#>>)
       - pattern-not-regex: (?s)/\*.*?\*/
+  - id: json-column-rust
+    languages: [rust]
+    options:
+      constant_propagation: false
+    severity: ERROR
+    message: A JSON column, or a read of one key from it. Store each key as a real column, or a list as a child table.
+    paths: *paths
+    patterns:
+      - pattern-not-inside: *rust-not-cfg-test-mod-m
+      - pattern-not-inside: *rust-not-cfg-test-tests
+      - pattern-not-inside: *rust-not-cfg-test-test
+      - pattern-not-inside: *rust-not-cfg-test-fn
+      - pattern-not-inside: *rust-not-test-fn
+      - pattern: '"$SQL"'
+      - metavariable-regex: *json-read
   - id: whole-entity-load-python
     languages: [python]
     severity: ERROR
@@ -10865,6 +10923,13 @@ rules:
     paths: *paths
     patterns:
       - pattern-either:
+          - pattern: $DB.table($T).select()
+          - pattern: $DB.from_($T).select()
+          - patterns:
+              - pattern-either:
+                  - pattern: $DB.table($T).select("$COLS", ...)
+                  - pattern: $DB.from_($T).select("$COLS", ...)
+              - metavariable-regex: *select-star-cols
           - patterns:
               - pattern: $M.objects.$F(...)
               - metavariable-regex:
@@ -11311,20 +11376,26 @@ rules:
           fn $F(...) {
             ...
           }
-      - pattern-not-inside: |
-          #[cfg(test)]
-          mod $M {
-            ...
-          }
+      - pattern-not-inside: *rust-not-cfg-test-mod-m
+      - pattern-not-inside: *rust-not-cfg-test-tests
+      - pattern-not-inside: *rust-not-cfg-test-test
+      - pattern-not-inside: *rust-not-cfg-test-fn
+      - pattern-not-inside: *rust-not-test-fn
       - pattern-either:
           - patterns:
               - pattern-not-inside: "static $S: $T = LazyLock::new(...);"
               - pattern-not-inside: $LOCK.get_or_init(...)
-              - pattern-either:
+              - pattern-either: &rust-regex-new
                   - pattern: Regex::new("...")
                   - pattern: regex::Regex::new("...")
                   - pattern: RegexBuilder::new("...")
                   - pattern: regex::RegexBuilder::new("...")
+                  - pattern: 'RegexSet::new(["...", ...])'
+                  - pattern: 'RegexSet::new(&["...", ...])'
+                  - pattern: 'regex::RegexSet::new(["...", ...])'
+                  - pattern: 'regex::RegexSet::new(&["...", ...])'
+                  - pattern: regex::bytes::Regex::new("...")
+                  - pattern: regex::bytes::RegexBuilder::new("...")
           - patterns:
               - pattern-either:
                   - pattern-inside: |
@@ -11364,11 +11435,7 @@ rules:
                         ...
                       }
               - pattern-inside: $LOCK.get_or_init(...)
-              - pattern-either:
-                  - pattern: Regex::new("...")
-                  - pattern: regex::Regex::new("...")
-                  - pattern: RegexBuilder::new("...")
-                  - pattern: regex::RegexBuilder::new("...")
+              - pattern-either: *rust-regex-new
   - id: set-built-in-loop-python
     languages: [python]
     severity: ERROR
