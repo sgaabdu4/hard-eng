@@ -10229,6 +10229,8 @@ rules:
             - pattern-either: *js-url-uses-loc
   - id: url-parse-in-loop-javascript-destructuring
     languages: [generic]
+    options:
+      generic_ellipsis_max_span: 100
     severity: ERROR
     message: This parses the same URL on every pass. Parse it once before the loop, or compare the strings directly.
     paths:
@@ -10250,11 +10252,16 @@ rules:
       - pattern-either: &js-gen-url-parse
           - pattern: new URL(...)
           - pattern: URL.parse(...)
-      - pattern-not-inside: // ...
-      - pattern-not-inside: "/* ... */"
-      - pattern-not-inside: '"..."'
-      - pattern-not-inside: "'...'"
-      - pattern-not-inside: "`...`"
+      - pattern-not-inside:
+          pattern-regex: //[^\n]*
+      - pattern-not-inside:
+          pattern-regex: /\*(?:[^*]|\*(?!/))*\*/
+      - pattern-not-inside:
+          pattern-regex: '"(?:\\.|[^"\\\n])*"'
+      - pattern-not-inside:
+          pattern-regex: "'(?:\\\\.|[^'\\\\\\n])*'"
+      - pattern-not-inside:
+          pattern-regex: '`(?:\\.|[^`\\])*`'
       - pattern-not:
           patterns:
             - pattern-either:
@@ -11177,7 +11184,7 @@ rules:
       - pattern: '"$SQL"'
       - metavariable-regex:
           metavariable: $SQL
-          regex: (?is)^(?:(?>/\*.*?\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:\s*\)|\s*(?:->|->>|#>|#>>)\s*(?:'[^']*'|\d+))*)|(?>\bRETURNS\s+jsonb?\b)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b)|\bRETURNS\s+jsonb?\b)).)*?(?:(?<!::)\bjsonb\b|->>|#>>)
+          regex: (?is)^(?:(?>/\*(?:[^*]|\*(?!/))*\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:\s*\)|\s*(?:->|->>|#>|#>>)\s*(?:'[^']*'|\d+))*)|(?>\b(?:RETURNS|AS)\s+jsonb?\b)|(?>::\s*jsonb?\b)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b)|\b(?:RETURNS|AS)\s+jsonb?\b|::\s*jsonb?\b)).)*?(?:(?<!::)\bjsonb\b|->>|#>>)
   - id: whole-entity-load-python
     languages: [python]
     severity: ERROR
@@ -11660,7 +11667,7 @@ rules:
                           - pattern: regex::RegexSet::new($ARR)
                       - metavariable-regex:
                           metavariable: $ARR
-                          regex: (?s)^&?(?:\s|//[^\n]*\n|/\*.*?\*/)*\[(?:\s|//[^\n]*\n|/\*.*?\*/)*(?:(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")(?:\s|//[^\n]*\n|/\*.*?\*/)*(?:,(?:\s|//[^\n]*\n|/\*.*?\*/)*(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")(?:\s|//[^\n]*\n|/\*.*?\*/)*)*,?(?:\s|//[^\n]*\n|/\*.*?\*/)*)\]$
+                          regex: (?s)^&?(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*\[(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*(?:(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*(?:,(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*(?:r"[^"]*"|r#"(?:[^"]|"(?!#))*"#|r##"(?:[^"]|"(?!##))*"##|"(?:\\.|[^"\\])*")(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*)*,?(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*)\]$
                   - pattern: regex::bytes::Regex::new("...")
                   - pattern: regex::bytes::RegexBuilder::new("...")
           - patterns:
