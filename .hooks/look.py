@@ -30,7 +30,7 @@ from look_records import (
     with_code_decisions,
     with_earlier_fails,
 )
-from look_reviewer import claude_proof, codex_proof, run_first_reviewer
+from look_reviewer import folder_proof, run_first_reviewer
 from plans import (
     is_plan_path,
     plan_sections,
@@ -578,13 +578,7 @@ def review(
         if result is None:
             record["outcome"] = problem
             return record
-        proof = claude_proof if reviewer == "claude" else codex_proof
-        opened, session, answer = proof(result.stdout)
-        times = {
-            Path(path).name: when
-            for path, when in opened.items()
-            if Path(path).parent.resolve() == folder
-        }
+        times, session, answer = folder_proof(reviewer, result.stdout, folder)
     for item in listed:
         item["read"] = item["name"] in times
         item["read_at"] = times.get(str(item["name"]), "")
@@ -658,16 +652,9 @@ def image_files(names: list[str]) -> list[Path]:
     return images
 
 
-def look_command(root: Path, argv: list[str]) -> int:
+def _parse_look_args(argv: list[str]) -> argparse.Namespace:
+    import look_critique
     import look_dispute
-    from look_records import (
-        combined,
-        covering_record,
-        image_keys,
-        lacks_record,
-        stale_problem,
-        with_owner_lines,
-    )
 
     parser = argparse.ArgumentParser(prog="hard-eng.py look")
     parser.add_argument("images", nargs="+")
@@ -682,9 +669,36 @@ def look_command(root: Path, argv: list[str]) -> int:
         help="Send every image to the reviewer, also the unchanged ones",
     )
     look_dispute.add_arguments(parser)
-    args = parser.parse_args(argv)
+    look_critique.add_arguments(parser)
+    return parser.parse_args(argv)
+
+
+def _submode_result(root: Path, args: argparse.Namespace) -> int | None:
+    import look_critique
+    import look_dispute
+
+    if args.dispute and (args.critique or args.refs):
+        raise ValueError("look: --dispute cannot be combined with --critique or --refs")
     if args.dispute:
         return look_dispute.dispute(root, args)
+    if args.critique or args.refs:
+        return look_critique.critique(root, args)
+    return None
+
+
+def look_command(root: Path, argv: list[str]) -> int:
+    from look_records import (
+        combined,
+        covering_record,
+        image_keys,
+        lacks_record,
+        stale_problem,
+        with_owner_lines,
+    )
+
+    args = _parse_look_args(argv)
+    if (submode := _submode_result(root, args)) is not None:
+        return submode
     images = image_files(args.images)
     head = git_text(root, "rev-parse", "HEAD")
     rel_plan, scope, plan_digest = (

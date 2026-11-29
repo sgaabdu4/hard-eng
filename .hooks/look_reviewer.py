@@ -133,6 +133,20 @@ def codex_proof(stream: str) -> tuple[dict[str, str], str, str]:
     return opened, thread, answer
 
 
+def folder_proof(
+    reviewer: str, stream: str, folder: Path
+) -> tuple[dict[str, str], str, str]:
+    """The image filenames inside `folder` that the reviewer opened, with read times, session id, and final answer."""
+    proof = claude_proof if reviewer == "claude" else codex_proof
+    opened, session, answer = proof(stream)
+    times = {
+        Path(path).name: when
+        for path, when in opened.items()
+        if Path(path).parent.resolve() == folder
+    }
+    return times, session, answer
+
+
 def failure_message(stream: str) -> str:
     """The message of the last `error` object in a JSON stream; Codex writes its limit text there, not to stderr."""
     for row in reversed(rows(stream)):
