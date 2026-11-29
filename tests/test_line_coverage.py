@@ -6,6 +6,7 @@ from types import ModuleType
 
 import pytest
 import reports
+from conftest import line_coverage
 from test_setup import repository
 
 
@@ -14,11 +15,9 @@ def test_coverage_requires_unexecuted_files_and_merges_lcov(tmp_path: Path) -> N
     path.write_text(
         "SF:used.js\nDA:1,1\nDA:2,0\nend_of_record\nSF:used.js\nDA:1,1\nDA:2,1\nend_of_record\n"
     )
-    assert reports.line_coverage(
-        path, "lcov-tests", tmp_path, {tmp_path / "used.js"}
-    ) == (2, 2)
+    assert line_coverage(path, "lcov-tests", tmp_path, {tmp_path / "used.js"}) == (2, 2)
     with pytest.raises(ValueError, match="omits"):
-        reports.line_coverage(
+        line_coverage(
             path, "lcov-tests", tmp_path, {tmp_path / "used.js", tmp_path / "unused.js"}
         )
     path.write_text("SF:used.js\nDA:1,1\n")
@@ -34,13 +33,13 @@ def test_dart_coverage_allows_export_barrels_but_requires_executable_files(
     barrel = tmp_path / "api.dart"
     barrel.write_text("export 'total.dart';\n")
     expected = {tmp_path / "total.dart", barrel}
-    assert reports.line_coverage(path, "dart-tests", tmp_path, expected) == (1, 1)
+    assert line_coverage(path, "dart-tests", tmp_path, expected) == (1, 1)
     barrel.write_text("export 'total.dart';\nint unused() => 1;\n")
     with pytest.raises(
         ValueError,
         match=r"omits production files: api.dart\. .*linguist-generated=true` in \.gitattributes",
     ):
-        reports.line_coverage(path, "dart-tests", tmp_path, expected)
+        line_coverage(path, "dart-tests", tmp_path, expected)
 
 
 def test_branch_coverage_is_reported_separately_from_lines(
@@ -63,16 +62,17 @@ def test_branch_coverage_is_reported_separately_from_lines(
             }
         )
     )
-    assert reports.line_coverage(
-        path, "python-tests", tmp_path, {tmp_path / "app.py"}
-    ) == (7, 10)
+    assert line_coverage(path, "python-tests", tmp_path, {tmp_path / "app.py"}) == (
+        7,
+        10,
+    )
     assert "Branch coverage: 1/4 (25.00%; informational)" in capsys.readouterr().out
 
 
 def test_a_missing_python_coverage_report_names_the_cov_step(tmp_path: Path) -> None:
     report = tmp_path / "coverage.json"
     with pytest.raises(ValueError, match="replace the old name") as refusal:
-        reports.line_coverage(report, "python-tests", tmp_path, {tmp_path / "a.py"})
+        line_coverage(report, "python-tests", tmp_path, {tmp_path / "a.py"})
     text = str(refusal.value)
     assert "`sources` list of the package" in text
     assert "each --cov= value of its tests command in hard-eng.gates.json" in text
@@ -99,11 +99,11 @@ def test_a_python_file_that_an_omit_setting_hides_names_that_setting(
     report.write_text(json.dumps({"files": {"app/main.py": {"summary": summary}}}))
     expected = {tmp_path / "app/main.py", tmp_path / "app/_compat.py"}
     with pytest.raises(ValueError, match="omits production files") as plain:
-        reports.line_coverage(report, "python-tests", tmp_path, expected)
+        line_coverage(report, "python-tests", tmp_path, expected)
     assert "omit" not in str(plain.value).split("omits production files")[1]
     (tmp_path / name).write_text(content)
     with pytest.raises(ValueError, match="omits production files") as refusal:
-        reports.line_coverage(report, "python-tests", tmp_path, expected)
+        line_coverage(report, "python-tests", tmp_path, expected)
     assert (
         f"{name} has a coverage `omit` setting: remove its entries for these files"
         in str(refusal.value)
@@ -133,7 +133,7 @@ def test_an_omit_setting_that_does_not_hide_the_file_adds_no_omit_sentence(
         (tmp_path / name).write_text(content)
     expected = {tmp_path / "app/main.py", tmp_path / "app/_compat.py"}
     with pytest.raises(ValueError, match="omits production files") as refusal:
-        reports.line_coverage(report, "python-tests", tmp_path, expected)
+        line_coverage(report, "python-tests", tmp_path, expected)
     assert "omit" not in str(refusal.value).split("omits production files")[1]
 
 

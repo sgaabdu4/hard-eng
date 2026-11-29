@@ -881,13 +881,6 @@ def add_workflow_checks(config: GateConfig) -> None:
         )
 
 
-def job_repository(root: Path) -> bool:
-    """Whether the check root belongs to the repository that the CI job checked out: the repository of the workspace itself (a package below it included), or a repository inside the workspace whose origin is GITHUB_REPOSITORY (a checkout with `path:`). A repository that a test or the canary creates, and a clone outside the workspace, are other trees."""
-    if forge.is_gitlab_only():
-        return gitlab_ci.ci_job_repository(root, "CI_PROJECT_DIR", "CI_PROJECT_PATH")
-    return gitlab_ci.ci_job_repository(root, "GITHUB_WORKSPACE", "GITHUB_REPOSITORY")
-
-
 def require_ci_base(base: str | None, root: Path) -> None:
     if forge.is_gitlab_only():
         return gitlab_ci.require_gitlab_ci_base(base, root)
