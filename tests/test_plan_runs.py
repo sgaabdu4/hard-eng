@@ -1,6 +1,8 @@
 """The run lines of a plan: how each changed call to an outside service ran against the real service."""
 
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import plans
@@ -209,3 +211,88 @@ def test_an_approval_handoff_waits_for_the_real_service_line(
     notice, stuck = plans.planning_feedback(root, {"PLAN.md"})
     assert stuck is unfinished
     assert ("Real service" in notice) is unfinished
+
+
+def test_validate_plan_reports_all_missing_sections_and_fields_in_one_pass(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    missing_sections = tmp_path / "sections.md"
+    missing_sections.write_text("Status: Complete\nTODO: fill\n")
+    with pytest.raises(ValueError) as refusal:
+        plans.validate_plan(missing_sections)
+    message = str(refusal.value)
+    for expected in (
+        "unfilled template placeholders",
+        "plan needs a title",
+        "## Outcome + scope",
+        "## Verification",
+    ):
+        assert expected in message
+
+    broken = (
+        completed_plan.replace("Blockers: None", "Blockers: open question")
+        .replace("Same cause:", "Removed-same-cause:")
+        .replace("Single source:", "Removed-single-source:")
+        .replace("Retro:", "Removed-retro:")
+        .replace("- [x]", "- [ ]", 1)
+    )
+    broken = re.sub(r"(?m)^E2E:.*\n", "", broken)
+    bad_plan = tmp_path / "fields.md"
+    bad_plan.write_text(broken)
+    with pytest.raises(ValueError) as fields_err:
+        plans.validate_plan(bad_plan)
+    text = str(fields_err.value)
+    for expected in (
+        "unresolved Blockers",
+        "E2E",
+        "Same cause",
+        "Single source",
+        "Retro",
+        "unchecked requirements",
+    ):
+        assert expected in text
+
+
+def test_ux_proof_reports_all_missing_fields_in_one_pass() -> None:
+    with pytest.raises(ValueError) as refusal:
+        plans.ux_proof("Result: Passed\nEvidence: done\n")
+    text = str(refusal.value)
+    for expected in ("Markdown image", "Surface", "Capture", "Review", "UX Rules"):
+        assert expected in text
+
+
+def test_dependency_bot_plan_exemption_in_ci(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n')
+    (root / "uv.lock").write_text("version = 1\n")
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
+    base = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root, text=True
+    ).strip()
+    (root / "uv.lock").write_text("version = 2\n")
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps({"pull_request": {"user": {"login": "dependabot[bot]"}}})
+    )
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root, base=base)
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    assert plans.validate_plans(root, base=base) == "Complete"
+
+    event.write_text(json.dumps({"pull_request": {"user": {"login": "alice"}}}))
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root, base=base)
+
+    event.write_text(json.dumps({"pull_request": {"user": {"login": "renovate[bot]"}}}))
+    (root / "app.py").write_text("x = 1\n")
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root, base=base)

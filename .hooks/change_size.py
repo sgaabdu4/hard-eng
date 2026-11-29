@@ -1,5 +1,7 @@
 """Decide whether a branch change is small enough to need no plan."""
 
+import json
+import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -197,6 +199,89 @@ def update_needs_no_plan(
     ):
         return False
     print("Plan: only files the verified Hard Eng update wrote; no plan needed.")
+    return True
+
+
+DEPENDENCY_MANIFEST_FILES = frozenset(
+    {
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+        "pyproject.toml",
+        "uv.lock",
+        "poetry.lock",
+        "Pipfile",
+        "Pipfile.lock",
+        "setup.cfg",
+        "pubspec.yaml",
+        "pubspec.lock",
+        "deno.json",
+        "deno.jsonc",
+        "deno.lock",
+        "Cargo.toml",
+        "Cargo.lock",
+        "go.mod",
+        "go.sum",
+        "Package.swift",
+        "Package.resolved",
+        "Podfile",
+        "Podfile.lock",
+        "Gemfile",
+        "Gemfile.lock",
+        "composer.json",
+        "composer.lock",
+    }
+)
+
+
+def _is_dependency_file(path: PurePosixPath) -> bool:
+    if PROTECTED_DIRECTORIES.intersection(path.parts[:-1]):
+        return False
+    return path.name in DEPENDENCY_MANIFEST_FILES or (
+        path.suffix == ".txt" and path.name.startswith(("requirements", "constraints"))
+    )
+
+
+def _ci_dependency_bot() -> bool:
+    from pr_text import DEPENDENCY_BOTS
+
+    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get(
+        "GITHUB_EVENT_NAME"
+    ) in {"pull_request", "pull_request_target"}:
+        event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+        if not event_path:
+            return False
+        try:
+            event = json.loads(Path(event_path).read_text())
+        except (OSError, ValueError):
+            return False
+        pull = event.get("pull_request") if isinstance(event, dict) else None
+        user = pull.get("user") if isinstance(pull, dict) else None
+        login = user.get("login") if isinstance(user, dict) else None
+        return isinstance(login, str) and login in DEPENDENCY_BOTS
+    if os.environ.get("GITLAB_CI") == "true" and os.environ.get("CI_MERGE_REQUEST_IID"):
+        from gitlab_ship import GITLAB_DEPENDENCY_BOTS
+
+        login = os.environ.get("GITLAB_USER_LOGIN", "")
+        return login in (DEPENDENCY_BOTS | GITLAB_DEPENDENCY_BOTS)
+    return False
+
+
+def dependency_bot_needs_no_plan(changed: set[str], explicit_stage: bool) -> bool:
+    """Exempt verified dependency bots in CI when every changed file is a dependency manifest or lockfile."""
+    if (
+        explicit_stage
+        or not changed
+        or not _ci_dependency_bot()
+        or not all(_is_dependency_file(PurePosixPath(name)) for name in changed)
+    ):
+        return False
+    print(
+        "Plan: dependency bot changed only dependency manifests/lockfiles; no plan needed."
+    )
     return True
 
 
