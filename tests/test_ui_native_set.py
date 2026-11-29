@@ -351,6 +351,7 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
 ) -> None:
     import json
 
+    import look_records
     import native_ui
     from conftest import init
 
@@ -374,27 +375,33 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     commit(repo, "latest native head")
     head = git(repo, "rev-parse", "HEAD").strip()
 
+    shot1 = tmp_path / "shot1.png"
+    shot2 = tmp_path / "shot2.png"
+    base_old: dict[str, object] = {
+        "head": old_web,
+        "outcome": "clean",
+        "images": [{"sha256": "d1", "read": True}],
+    }
+    mid_record = look_records.combined([shot1], ["d1"], base_old, {"d1"}, None)
+    mid_record["head"] = middle
+    head_record = look_records.combined(
+        [shot1, shot2],
+        ["d1", "d2"],
+        mid_record,
+        {"d1"},
+        {"outcome": "clean", "images": [{"sha256": "d2", "read": True}]},
+    )
+    head_record["head"] = head
+
     look_dir = repo / ".git/hard-eng/look"
     look_dir.mkdir(parents=True)
     (look_dir / f"{middle}-1.json").write_text(
-        json.dumps(
-            {
-                "head": middle,
-                "images": [{"sha256": "d1", "carried_from": old_web}],
-            }
-        )
+        json.dumps({"head": middle, "images": [{"sha256": "d1"}]})
     )
-    (look_dir / f"{head}-1.json").write_text(
-        json.dumps(
-            {
-                "head": head,
-                "images": [
-                    {"sha256": "d1", "carried_from": middle},
-                    {"sha256": "d2"},
-                ],
-            }
-        )
+    (look_dir / f"{old_web}-other.json").write_text(
+        json.dumps({"head": old_web, "images": [{"sha256": "d2"}]})
     )
+    (look_dir / f"{head}-1.json").write_text(json.dumps(head_record))
 
     visible = ["app/web/icons/brand.svg"]
     assert native_ui.backing_record_is_web(repo, head, visible, {"d1"}, lambda _: True)

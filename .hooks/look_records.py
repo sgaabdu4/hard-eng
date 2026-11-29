@@ -311,6 +311,17 @@ def covering_record(
     return (best[1], best[2]) if best else None
 
 
+def _carried_heads(item: dict[str, object], base: dict[str, object]) -> list[str]:
+    prior = item.get("carried_heads")
+    raw = (
+        *(prior if isinstance(prior, list) else ()),
+        item.get("carried_from"),
+        base.get("carried_from"),
+        base.get("head"),
+    )
+    return list(dict.fromkeys(v for v in raw if isinstance(v, str) and v))
+
+
 def combined(
     images: list[Path],
     digests: list[str],
@@ -331,7 +342,11 @@ def combined(
             *({**entry, "carried_from": base.get("head")} for entry in held),
         ]
     kept = {
-        str(item["sha256"]): {**item, "carried_from": base.get("head")}
+        str(item["sha256"]): {
+            **item,
+            "carried_from": base.get("head"),
+            "carried_heads": _carried_heads(item, base),
+        }
         for item in cast(list[dict[str, object]], base.get("images", []))
         if str(item["sha256"]) in covered
     }
