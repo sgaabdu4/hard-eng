@@ -42,7 +42,9 @@ def record_heads(root: Path, digests: set[str]) -> set[str]:
     heads: set[str] = set()
     for path in _record_paths(root):
         record = _read_record(path)
-        images = cast(list[dict[str, object]], record.get("images", [])) if record else []
+        images = (
+            cast(list[dict[str, object]], record.get("images", [])) if record else []
+        )
         if any(item.get("sha256") in digests for item in images):
             heads.add(path.stem.rpartition("-")[0])
     return heads

@@ -69,7 +69,7 @@ def merged(
     _native(root, "commit", "-qm", "merge commit")
     merge = _native(root, "rev-parse", "HEAD")
     _native(root, "update-ref", "refs/remotes/origin/main", merge)
-    small = [{"rule": "text-size", "text": "Small"}]
+    small: list[dict[str, object]] = [{"rule": "text-size", "text": "Small"}]
     after = measured_after(root, findings=findings or (small if hold else None))
     served, remote_base = merge, merge
     if hold:
