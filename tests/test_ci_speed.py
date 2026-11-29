@@ -94,9 +94,9 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
         ]
     )
     assert [gate["name"] for _, gate in ordered_root_js] == [
+        "security",
         "actionlint",
         "tests",
-        "security",
         "deployment",
     ]
     assert gate_schedule.waits((root_js, tests), (shared, deployment), {})

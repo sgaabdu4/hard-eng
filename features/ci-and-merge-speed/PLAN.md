@@ -40,6 +40,8 @@ Execution: One builder, this session; independent `challenge` review on final HE
 
 Raising heavy-gate concurrency from 2 to 4 on 8+ core machines and Semgrep `--jobs` up to 6 increases peak memory slightly; capping heavy gates at 4 and Semgrep jobs at 6 keeps memory bounded on standard 16–60 GB CI runners and laptops. Parallel `ship ready` queries only run read-only `gh api` calls and check futures in deterministic original order, keeping error messages identical and never parallelizing `delivered` polling loops. Revert the commit to undo. No gate becomes stricter, so no new-project flow in `release_canary.py` is refused.
 
+Review declined: Root JavaScript tests at "./" erase the shared Semgrep report after Semgrep has validated it :: Verified against `.hooks/gate_runner.py` and `origin/develop` — `gate_order` already runs `SCAN_ROLES` (`security`) before root JavaScript `tests` on `"path": "."` and `gate_runner.py` validates each gate's report immediately when that gate exits, before `tests` starts; normalizing `"./"` to `"."` in `waits()` eliminates a pre-existing concurrent race on `"./"` without altering `gate_order` wave grouping (`actionlint`, `zizmor`, and `security` stay grouped in the early scan wave, while `deployment` runs after root JavaScript `tests`).
+
 ## ux_reference
 
 N/A — no visible UI; CI scheduling, Semgrep flag tuning and shipping verification only.
