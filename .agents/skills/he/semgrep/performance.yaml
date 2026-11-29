@@ -9684,8 +9684,8 @@ rules:
               - pattern-not: URL.parse($A, <... $I ...>)
               - pattern-not-inside: for (const [...] of $LIST) { ... }
               - pattern-not-inside: for (const {...} of $LIST) { ... }
-              - pattern-not-inside: ([...]) => $BODY
-              - pattern-not-inside: "({...}) => $BODY"
+              - pattern-not-inside: for (let [...] of $LIST) { ... }
+              - pattern-not-inside: for (let {...} of $LIST) { ... }
               - pattern-not:
                   patterns:
                     - pattern-inside: for (const $I of $C) { ... }
@@ -9751,10 +9751,10 @@ rules:
               - pattern-not: new URL($A, <... $I ...>)
               - pattern-not: URL.parse(<... $I ...>, ...)
               - pattern-not: URL.parse($A, <... $I ...>)
+              - pattern-not-inside: for (const [...] of $LIST) { ... }
+              - pattern-not-inside: for (const {...} of $LIST) { ... }
               - pattern-not-inside: for (let [...] of $LIST) { ... }
               - pattern-not-inside: for (let {...} of $LIST) { ... }
-              - pattern-not-inside: ([...]) => $BODY
-              - pattern-not-inside: "({...}) => $BODY"
               - pattern-not:
                   patterns:
                     - pattern-inside: for (let $I of $C) { ... }
@@ -9807,8 +9807,8 @@ rules:
               - pattern-not: URL.parse($A, <... $I ...>)
               - pattern-not-inside: for (const [...] of $LIST) { ... }
               - pattern-not-inside: for (const {...} of $LIST) { ... }
-              - pattern-not-inside: ([...]) => $BODY
-              - pattern-not-inside: "({...}) => $BODY"
+              - pattern-not-inside: for (let [...] of $LIST) { ... }
+              - pattern-not-inside: for (let {...} of $LIST) { ... }
               - pattern-not:
                   patterns:
                     - pattern-inside: for (const $I in $C) { ... }
@@ -9852,8 +9852,8 @@ rules:
               - pattern-not: URL.parse($A, <... $I ...>)
               - pattern-not-inside: for (const [...] of $LIST) { ... }
               - pattern-not-inside: for (const {...} of $LIST) { ... }
-              - pattern-not-inside: ([...]) => $BODY
-              - pattern-not-inside: "({...}) => $BODY"
+              - pattern-not-inside: for (let [...] of $LIST) { ... }
+              - pattern-not-inside: for (let {...} of $LIST) { ... }
               - pattern-not:
                   patterns:
                     - pattern-inside: for (let $I in $C) { ... }
@@ -9895,10 +9895,6 @@ rules:
               - pattern-not: new URL($A, <... $I ...>)
               - pattern-not: URL.parse(<... $I ...>, ...)
               - pattern-not: URL.parse($A, <... $I ...>)
-              - pattern-not-inside: for (const [...] of $LIST) { ... }
-              - pattern-not-inside: for (const {...} of $LIST) { ... }
-              - pattern-not-inside: ([...]) => $BODY
-              - pattern-not-inside: "({...}) => $BODY"
               - pattern-not:
                   patterns:
                     - pattern-inside: for (let $I = $S; $T; $U) { ... }
@@ -9976,19 +9972,60 @@ rules:
                         }
                     - pattern-either: *js-url-uses-loc
           - patterns:
-              - pattern-inside: $XS.$M(($I, ...) => $B)
+              - pattern-either:
+                  - pattern-inside: "$XS.$M(($I, ...) => $B, ...)"
+                  - pattern-inside: "$XS.$M(({...}, ...) => $B, ...)"
+                  - pattern-inside: "$XS.$M(([...], ...) => $B, ...)"
+              - metavariable-regex: &js-iter-method
+                  metavariable: $M
+                  regex: ^(?:map|flatMap|forEach|filter|some|every|find|findIndex|findLast|findLastIndex|reduce|reduceRight)$
               - pattern-either: *js-url-parse
               - pattern-not: new URL(<... $I ...>, ...)
               - pattern-not: new URL($A, <... $I ...>)
               - pattern-not: URL.parse(<... $I ...>, ...)
               - pattern-not: URL.parse($A, <... $I ...>)
-              - pattern-not-inside: for (const [...] of $LIST) { ... }
-              - pattern-not-inside: for (const {...} of $LIST) { ... }
-              - pattern-not-inside: ([...]) => $BODY
-              - pattern-not-inside: "({...}) => $BODY"
               - pattern-not:
                   patterns:
-                    - pattern-inside: $XS.$M(($I, ...) => $B)
+                    - pattern-inside: "$XS.$M(($A, $B2, ...) => $BODY, ...)"
+                    - pattern-either: &js-url-uses-b2
+                        - pattern: new URL(<... $B2 ...>, ...)
+                        - pattern: new URL($A2, <... $B2 ...>)
+                        - pattern: URL.parse(<... $B2 ...>, ...)
+                        - pattern: URL.parse($A2, <... $B2 ...>)
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(([..., $BIND, ...], ...) => $BODY, ...)"
+                    - pattern-either: &js-url-uses-bind
+                        - pattern: new URL(<... $BIND ...>, ...)
+                        - pattern: new URL($A2, <... $BIND ...>)
+                        - pattern: URL.parse(<... $BIND ...>, ...)
+                        - pattern: URL.parse($A2, <... $BIND ...>)
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(({ ..., $BIND, ... }, ...) => $BODY, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(({ ..., $K: $BIND, ... }, ...) => $BODY, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(($A, [..., $BIND, ...], ...) => $BODY, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(($A, { ..., $BIND, ... }, ...) => $BODY, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(($A, { ..., $K: $BIND, ... }, ...) => $BODY, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-either:
+                        - pattern-inside: "$XS.$M(($I, ...) => $B, ...)"
+                        - pattern-inside: "$XS.$M(({...}, ...) => $B, ...)"
+                        - pattern-inside: "$XS.$M(([...], ...) => $B, ...)"
                     - pattern-inside: $XS
                     - pattern-either: *js-url-parse
               - pattern-not:
@@ -9998,7 +10035,7 @@ rules:
                           ...
                           const $LOC = <... $I ...>;
                           ...
-                        })
+                        }, ...)
                     - pattern-either: *js-url-uses-loc
               - pattern-not:
                   patterns:
@@ -10007,7 +10044,25 @@ rules:
                           ...
                           let $LOC = <... $I ...>;
                           ...
-                        })
+                        }, ...)
+                    - pattern-either: *js-url-uses-loc
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: |
+                        $XS.$M(($A, $B2, ...) => {
+                          ...
+                          const $LOC = <... $B2 ...>;
+                          ...
+                        }, ...)
+                    - pattern-either: *js-url-uses-loc
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: |
+                        $XS.$M(($A, $B2, ...) => {
+                          ...
+                          let $LOC = <... $B2 ...>;
+                          ...
+                        }, ...)
                     - pattern-either: *js-url-uses-loc
               - pattern-not:
                   patterns:
@@ -10018,22 +10073,41 @@ rules:
                           ...
                           const $LOC = <... $MID ...>;
                           ...
-                        })
+                        }, ...)
                     - pattern-either: *js-url-uses-loc
           - patterns:
-              - pattern-inside: $XS.$M(function ($I, ...) { ... })
+              - pattern-either:
+                  - pattern-inside: "$XS.$M(function ($I, ...) { ... }, ...)"
+                  - pattern-inside: "$XS.$M(function ({...}, ...) { ... }, ...)"
+                  - pattern-inside: "$XS.$M(function ([...], ...) { ... }, ...)"
+              - metavariable-regex: *js-iter-method
               - pattern-either: *js-url-parse
               - pattern-not: new URL(<... $I ...>, ...)
               - pattern-not: new URL($A, <... $I ...>)
               - pattern-not: URL.parse(<... $I ...>, ...)
               - pattern-not: URL.parse($A, <... $I ...>)
-              - pattern-not-inside: for (const [...] of $LIST) { ... }
-              - pattern-not-inside: for (const {...} of $LIST) { ... }
-              - pattern-not-inside: ([...]) => $BODY
-              - pattern-not-inside: "({...}) => $BODY"
               - pattern-not:
                   patterns:
-                    - pattern-inside: $XS.$M(function ($I, ...) { ... })
+                    - pattern-inside: "$XS.$M(function ($A, $B2, ...) { ... }, ...)"
+                    - pattern-either: *js-url-uses-b2
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(function ([..., $BIND, ...], ...) { ... }, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(function ({ ..., $BIND, ... }, ...) { ... }, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: "$XS.$M(function ({ ..., $K: $BIND, ... }, ...) { ... }, ...)"
+                    - pattern-either: *js-url-uses-bind
+              - pattern-not:
+                  patterns:
+                    - pattern-either:
+                        - pattern-inside: "$XS.$M(function ($I, ...) { ... }, ...)"
+                        - pattern-inside: "$XS.$M(function ({...}, ...) { ... }, ...)"
+                        - pattern-inside: "$XS.$M(function ([...], ...) { ... }, ...)"
                     - pattern-inside: $XS
                     - pattern-either: *js-url-parse
               - pattern-not:
@@ -10043,7 +10117,7 @@ rules:
                           ...
                           const $LOC = <... $I ...>;
                           ...
-                        })
+                        }, ...)
                     - pattern-either: *js-url-uses-loc
               - pattern-not:
                   patterns:
@@ -10052,7 +10126,16 @@ rules:
                           ...
                           let $LOC = <... $I ...>;
                           ...
-                        })
+                        }, ...)
+                    - pattern-either: *js-url-uses-loc
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: |
+                        $XS.$M(function ($A, $B2, ...) {
+                          ...
+                          const $LOC = <... $B2 ...>;
+                          ...
+                        }, ...)
                     - pattern-either: *js-url-uses-loc
               - pattern-not:
                   patterns:
@@ -10063,7 +10146,7 @@ rules:
                           ...
                           const $LOC = <... $MID ...>;
                           ...
-                        })
+                        }, ...)
                     - pattern-either: *js-url-uses-loc
       - pattern-not:
           patterns:
@@ -10140,6 +10223,152 @@ rules:
                   ...
                 }
             - pattern-either: *js-url-uses-loc
+  - id: url-parse-in-loop-javascript-destructuring
+    languages: [generic]
+    severity: ERROR
+    message: This parses the same URL on every pass. Parse it once before the loop, or compare the strings directly.
+    paths:
+      include: ["*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts"]
+      exclude: *excluded
+    patterns:
+      - pattern-either: &js-destruct-loops
+          - pattern-inside: "for (const [$A, $B] of $C) { ... }"
+          - pattern-inside: "for (let [$A, $B] of $C) { ... }"
+          - pattern-inside: "for (const [$A, $B, $C2] of $C) { ... }"
+          - pattern-inside: "for (let [$A, $B, $C2] of $C) { ... }"
+          - pattern-inside: "for (const { $A } of $C) { ... }"
+          - pattern-inside: "for (let { $A } of $C) { ... }"
+          - pattern-inside: "for (const { $A, $B } of $C) { ... }"
+          - pattern-inside: "for (let { $A, $B } of $C) { ... }"
+          - pattern-inside: "for (const { $K: $A } of $C) { ... }"
+          - pattern-inside: "for (let { $K: $A } of $C) { ... }"
+          - pattern-inside: "for (const { $A, $K: $B } of $C) { ... }"
+          - pattern-inside: "for (const { $K: $A, $B } of $C) { ... }"
+          - pattern-inside: "for (const { $A, $B, $C2 } of $C) { ... }"
+      - pattern-either: &js-gen-url-parse
+          - pattern: new URL(...)
+          - pattern: URL.parse(...)
+      - pattern-not-inside: // ...
+      - pattern-not-inside: "/* ... */"
+      - pattern-not-inside: '"..."'
+      - pattern-not-inside: "'...'"
+      - pattern-not-inside: "`...`"
+      - pattern-not:
+          patterns:
+            - pattern-either: *js-destruct-loops
+            - pattern-inside: $C
+            - pattern-either: *js-gen-url-parse
+      - pattern-not:
+          patterns:
+            - pattern-either:
+                - pattern-inside: "for (const [$BIND, $B] of $C) { ... }"
+                - pattern-inside: "for (const [$A, $BIND] of $C) { ... }"
+                - pattern-inside: "for (let [$BIND, $B] of $C) { ... }"
+                - pattern-inside: "for (let [$A, $BIND] of $C) { ... }"
+                - pattern-inside: "for (const [$BIND, $B, $C2] of $C) { ... }"
+                - pattern-inside: "for (const [$A, $BIND, $C2] of $C) { ... }"
+                - pattern-inside: "for (const [$A, $B, $BIND] of $C) { ... }"
+                - pattern-inside: "for (let [$BIND, $B, $C2] of $C) { ... }"
+                - pattern-inside: "for (let [$A, $BIND, $C2] of $C) { ... }"
+                - pattern-inside: "for (let [$A, $B, $BIND] of $C) { ... }"
+                - pattern-inside: "for (const { $BIND } of $C) { ... }"
+                - pattern-inside: "for (let { $BIND } of $C) { ... }"
+                - pattern-inside: "for (const { $BIND, $B } of $C) { ... }"
+                - pattern-inside: "for (const { $A, $BIND } of $C) { ... }"
+                - pattern-inside: "for (let { $BIND, $B } of $C) { ... }"
+                - pattern-inside: "for (let { $A, $BIND } of $C) { ... }"
+                - pattern-inside: "for (const { $K: $BIND } of $C) { ... }"
+                - pattern-inside: "for (let { $K: $BIND } of $C) { ... }"
+                - pattern-inside: "for (const { $BIND, $K: $B } of $C) { ... }"
+                - pattern-inside: "for (const { $A, $K: $BIND } of $C) { ... }"
+                - pattern-inside: "for (const { $K: $BIND, $B } of $C) { ... }"
+                - pattern-inside: "for (const { $K: $A, $BIND } of $C) { ... }"
+                - pattern-inside: "for (const { $BIND, $B, $C2 } of $C) { ... }"
+                - pattern-inside: "for (const { $A, $BIND, $C2 } of $C) { ... }"
+                - pattern-inside: "for (const { $A, $B, $BIND } of $C) { ... }"
+            - pattern-either: &js-gen-url-uses-bind
+                - pattern: new URL($BIND)
+                - pattern: new URL(... $BIND ...)
+                - pattern: URL.parse($BIND)
+                - pattern: URL.parse(... $BIND ...)
+      - pattern-not:
+          patterns:
+            - pattern-either:
+                - pattern-inside: |
+                    for (const [$A, $BIND] of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (const [$BIND, $B] of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (let [$A, $BIND] of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (let [$BIND, $B] of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (const { $BIND } of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (const { $A, $BIND } of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (const { $BIND, $B } of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (const { $K: $BIND } of $C) {
+                      ...
+                      const $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (const [$A, $BIND] of $C) {
+                      ...
+                      let $LOC = ... $BIND ...;
+                      ...
+                    }
+                - pattern-inside: |
+                    for (const { $BIND } of $C) {
+                      ...
+                      let $LOC = ... $BIND ...;
+                      ...
+                    }
+            - pattern-either: &js-gen-url-uses-loc
+                - pattern: new URL($LOC)
+                - pattern: new URL(... $LOC ...)
+                - pattern: URL.parse($LOC)
+                - pattern: URL.parse(... $LOC ...)
+      - pattern-not:
+          patterns:
+            - pattern-either:
+                - pattern-inside: "for (const $INNER of $IC) { ... }"
+                - pattern-inside: "for (let $INNER of $IC) { ... }"
+            - pattern-either:
+                - pattern: new URL($INNER)
+                - pattern: new URL(... $INNER ...)
+                - pattern: URL.parse($INNER)
+                - pattern: URL.parse(... $INNER ...)
   - id: url-parse-in-loop-python
     languages: [python]
     severity: ERROR
@@ -10404,8 +10633,8 @@ rules:
               - pattern-either: &dart-url-parse
                   - pattern: Uri.parse(...)
                   - pattern: Uri.tryParse(...)
-              - pattern-not: Uri.parse(<... $I ...>, ...)
-              - pattern-not: Uri.tryParse(<... $I ...>, ...)
+              - pattern-not: Uri.parse(..., <... $I ...>, ...)
+              - pattern-not: Uri.tryParse(..., <... $I ...>, ...)
               - pattern-not:
                   patterns:
                     - pattern-inside: for (final $I in $C) { ... }
@@ -10420,8 +10649,8 @@ rules:
                           ...
                         }
                     - pattern-either: &dart-url-uses-loc
-                        - pattern: Uri.parse(<... $LOC ...>, ...)
-                        - pattern: Uri.tryParse(<... $LOC ...>, ...)
+                        - pattern: Uri.parse(..., <... $LOC ...>, ...)
+                        - pattern: Uri.tryParse(..., <... $LOC ...>, ...)
               - pattern-not:
                   patterns:
                     - pattern-inside: |
@@ -10463,8 +10692,8 @@ rules:
           - patterns:
               - pattern-inside: for (var $I in $C) { ... }
               - pattern-either: *dart-url-parse
-              - pattern-not: Uri.parse(<... $I ...>, ...)
-              - pattern-not: Uri.tryParse(<... $I ...>, ...)
+              - pattern-not: Uri.parse(..., <... $I ...>, ...)
+              - pattern-not: Uri.tryParse(..., <... $I ...>, ...)
               - pattern-not:
                   patterns:
                     - pattern-inside: for (var $I in $C) { ... }
@@ -10502,8 +10731,8 @@ rules:
           - patterns:
               - pattern-inside: for (var $I = $S; $T; $U) { ... }
               - pattern-either: *dart-url-parse
-              - pattern-not: Uri.parse(<... $I ...>, ...)
-              - pattern-not: Uri.tryParse(<... $I ...>, ...)
+              - pattern-not: Uri.parse(..., <... $I ...>, ...)
+              - pattern-not: Uri.tryParse(..., <... $I ...>, ...)
               - pattern-not:
                   patterns:
                     - pattern-inside: for (var $I = $S; $T; $U) { ... }
@@ -10541,8 +10770,8 @@ rules:
           - patterns:
               - pattern-inside: for (int $I = $S; $T; $U) { ... }
               - pattern-either: *dart-url-parse
-              - pattern-not: Uri.parse(<... $I ...>, ...)
-              - pattern-not: Uri.tryParse(<... $I ...>, ...)
+              - pattern-not: Uri.parse(..., <... $I ...>, ...)
+              - pattern-not: Uri.tryParse(..., <... $I ...>, ...)
               - pattern-not:
                   patterns:
                     - pattern-inside: for (int $I = $S; $T; $U) { ... }
@@ -10581,8 +10810,8 @@ rules:
           patterns:
             - pattern-inside: for (final $INNER in $IC) { ... }
             - pattern-either:
-                - pattern: Uri.parse(<... $INNER ...>, ...)
-                - pattern: Uri.tryParse(<... $INNER ...>, ...)
+                - pattern: Uri.parse(..., <... $INNER ...>, ...)
+                - pattern: Uri.tryParse(..., <... $INNER ...>, ...)
       - pattern-not:
           patterns:
             - pattern-inside: |
@@ -10611,9 +10840,8 @@ rules:
           - patterns:
               - pattern-inside: for $I in $C { ... }
               - pattern: "URL(string: $S, ...)"
-              - pattern-not: "URL(string: <... $I ...>)"
-              - pattern-not: "URL(string: <... $I ...>, relativeTo: $R)"
-              - pattern-not: "URL(string: $A, relativeTo: <... $I ...>)"
+              - pattern-not: "URL(string: <... $I ...>, ...)"
+              - pattern-not: "URL(string: $A, ..., $L: <... $I ...>, ...)"
               - pattern-not-inside: for ($A, $B) in $Z { ... }
               - pattern-not:
                   patterns:
@@ -10629,9 +10857,8 @@ rules:
                           ...
                         }
                     - pattern-either: &swift-url-uses-loc
-                        - pattern: "URL(string: <... $LOC ...>)"
-                        - pattern: "URL(string: <... $LOC ...>, relativeTo: $R)"
-                        - pattern: "URL(string: $A, relativeTo: <... $LOC ...>)"
+                        - pattern: "URL(string: <... $LOC ...>, ...)"
+                        - pattern: "URL(string: $A, ..., $L: <... $LOC ...>, ...)"
               - pattern-not:
                   patterns:
                     - pattern-inside: |
@@ -10674,12 +10901,10 @@ rules:
           - patterns:
               - pattern-inside: for ($K, $V) in $C { ... }
               - pattern: "URL(string: $S, ...)"
-              - pattern-not: "URL(string: <... $K ...>)"
-              - pattern-not: "URL(string: <... $V ...>)"
-              - pattern-not: "URL(string: <... $K ...>, relativeTo: $R)"
-              - pattern-not: "URL(string: <... $V ...>, relativeTo: $R)"
-              - pattern-not: "URL(string: $A, relativeTo: <... $K ...>)"
-              - pattern-not: "URL(string: $A, relativeTo: <... $V ...>)"
+              - pattern-not: "URL(string: <... $K ...>, ...)"
+              - pattern-not: "URL(string: <... $V ...>, ...)"
+              - pattern-not: "URL(string: $A, ..., $L: <... $K ...>, ...)"
+              - pattern-not: "URL(string: $A, ..., $L: <... $V ...>, ...)"
               - pattern-not:
                   patterns:
                     - pattern-inside: for ($K, $V) in $C { ... }
@@ -10707,9 +10932,8 @@ rules:
           patterns:
             - pattern-inside: for $INNER in $IC { ... }
             - pattern-either:
-                - pattern: "URL(string: <... $INNER ...>)"
-                - pattern: "URL(string: <... $INNER ...>, relativeTo: $R)"
-                - pattern: "URL(string: $A, relativeTo: <... $INNER ...>)"
+                - pattern: "URL(string: <... $INNER ...>, ...)"
+                - pattern: "URL(string: $A, ..., $L: <... $INNER ...>, ...)"
       - pattern-not:
           patterns:
             - pattern-inside: |

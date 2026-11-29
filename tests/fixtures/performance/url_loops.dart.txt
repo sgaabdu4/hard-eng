@@ -8,7 +8,13 @@ class Group {
   final List<String> links;
 }
 
-int checkUrls(List<String> items, List<Row> rows, List<Group> groups, String base) {
+class Span {
+  Span(this.start, this.end);
+  final int start;
+  final int end;
+}
+
+int checkUrls(List<String> items, List<Row> rows, List<Group> groups, List<Span> spans, String base) {
   final outside = Uri.parse(base);
   final outsideTry = Uri.tryParse(base);
   var count = outside.host.length + (outsideTry?.host.length ?? 0);
@@ -64,6 +70,13 @@ int checkUrls(List<String> items, List<Row> rows, List<Group> groups, String bas
       // ruleid: url-parse-in-loop-dart
       count += Uri.parse(base).host.length;
     }
+  }
+
+  for (final span in spans) {
+    count += Uri.parse(base, span.start, span.end).host.length;
+    count += Uri.tryParse(base, span.start, span.end)?.host.length ?? 0;
+    // ruleid: url-parse-in-loop-dart
+    count += Uri.parse(base, 0, 10).host.length;
   }
 
   return count;
