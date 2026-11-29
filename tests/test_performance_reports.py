@@ -831,6 +831,24 @@ def test_performance_xcode_rejects_repo_local_path_shadowing(
             gate_runner.reject_test_filters,
         )
 
+    rel_bin = package / "bin"
+    rel_bin.mkdir()
+    rel_wrapper = rel_bin / "xcodebuild"
+    rel_wrapper.write_text("#!/bin/sh\nexit 0\n")
+    rel_wrapper.chmod(0o755)
+    other_cwd = tmp_path / "elsewhere"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
+    monkeypatch.setenv("PATH", f"bin{os.pathsep}/usr/bin{os.pathsep}/bin")
+    with pytest.raises(ValueError, match="resolves inside the repository"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            ["xcodebuild", "test"],
+            package,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+
 
 def test_skipped_performance_tests_are_never_recorded_or_forgiven_as_debt(
     tmp_path: Path,

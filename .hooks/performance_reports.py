@@ -124,26 +124,26 @@ def _repo_root(directory: Path) -> Path:
     return resolved
 
 
+def _first_on_path(exe: str, directory: Path) -> Path | None:
+    path_env = os.environ.get("PATH")
+    entries = (os.defpath if path_env is None else path_env).split(os.pathsep)
+    for entry in entries:
+        base = Path(entry) if os.path.isabs(entry) else (directory / (entry or "."))
+        candidate = base / exe
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
 def _reject_shadowed_executable(exe: str, directory: Path) -> None:
     if "/" in exe or exe == "set":
         return
-    import shutil
-
-    repo_root = _repo_root(directory)
-    path_env = os.environ.get("PATH", "")
-    for entry in path_env.split(os.pathsep):
-        if entry in {"", "."}:
-            candidate = directory / exe
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                raise _xcode_command_error(
-                    f"{exe!r} resolves inside the repository ({candidate}); use the system binary"
-                )
-    found = shutil.which(exe, path=path_env)
+    found = _first_on_path(exe, directory)
     if found is None:
         return
-    found_path = Path(found)
-    resolved = found_path.resolve()
-    if resolved.is_relative_to(repo_root) or found_path.parent.resolve().is_relative_to(
+    repo_root = _repo_root(directory)
+    resolved = found.resolve()
+    if resolved.is_relative_to(repo_root) or found.parent.resolve().is_relative_to(
         repo_root
     ):
         raise _xcode_command_error(
