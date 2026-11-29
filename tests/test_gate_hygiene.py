@@ -1,10 +1,14 @@
 """Deterministic anti-waste gate hygiene, dependency graph and CI workflow checks."""
 
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
+import dependency_graph
 import pytest
+import whole_project
 from ci_cache import mise_token_hits, playwright_install_messages, report_cache_problems
 from conftest import SOURCE, commit, init
 from gate_config import (
@@ -13,6 +17,7 @@ from gate_config import (
     Group,
     parse_config,
     repository_files,
+    validate_group,
     validate_required_checks,
 )
 from gate_hygiene import validate_gate_hygiene
@@ -70,6 +75,16 @@ def _js_workspace_root_group(*, recursive_freshness: bool) -> Group:
             _gate("root-fresh", fresh_cmd, "freshness"),
         ],
     }
+
+
+def _make_js_workspace(tmp_path: Path) -> set[tuple[str, str]]:
+    (tmp_path / "package.json").write_text(
+        json.dumps({"private": True, "workspaces": ["packages/*"]})
+    )
+    (tmp_path / "bun.lock").write_text("{}\n")
+    (tmp_path / "packages/web").mkdir(parents=True)
+    (tmp_path / "packages/web/package.json").write_text(json.dumps({"name": "web"}))
+    return {(".", "javascript"), ("packages/web", "javascript")}
 
 
 def _workflow_repo(tmp_path: Path, name: str, content: str) -> Path:
@@ -196,6 +211,8 @@ def test_distinct_cwds_and_pinned_uvx_versions_are_not_duplicate_commands(
                     _gate("lint", ["biome", "ci", "."]),
                     _gate("ruff-pinned", ["uvx", "ruff@0.9.0", "check", "."]),
                     _gate("ruff-plain", ["ruff", "check", "."]),
+                    _gate("pytest-venv", ["pytest", "tests"]),
+                    _gate("pytest-uvx", ["uvx", "pytest@latest", "tests"]),
                 ],
             },
             {"path": "apps/b", "checks": [_gate("lint", ["biome", "ci", "."])]},
@@ -212,8 +229,23 @@ def test_distinct_cwds_and_pinned_uvx_versions_are_not_duplicate_commands(
         (["tsgo", "--noEmit", "--strict"], ["bun", "run", "typecheck"]),
         (["tsc", "--noEmit", "--strict"], ["tsc", "--noEmit"]),
         (["tsc", "--noEmit", "--strict"], ["bun", "x", "tsc", "--noEmit"]),
+        (
+            ["tsc", "--noEmit", "--strict", "--skipLibCheck"],
+            ["tsc", "--noEmit", "--skipLibCheck"],
+        ),
+        (
+            ["tsc", "--noEmit", "--strict", "--skipLibCheck", "false"],
+            ["tsc", "--noEmit"],
+        ),
     ],
-    ids=["tsc-script", "tsgo-script", "tsc-direct", "tsc-bun-x"],
+    ids=[
+        "tsc-script",
+        "tsgo-script",
+        "tsc-direct",
+        "tsc-bun-x",
+        "both-skip-lib-check",
+        "skip-lib-check-false",
+    ],
 )
 def test_subsumed_plain_tsc_no_emit_project_typecheck_is_refused(
     tmp_path: Path, types_cmd: list[str], pt_cmd: list[str]
@@ -230,7 +262,8 @@ def test_subsumed_plain_tsc_no_emit_project_typecheck_is_refused(
     }
     with pytest.raises(ValueError, match="subsumed by strict `types`"):
         validate_gate_hygiene(tmp_path, config, {(".", "javascript")})
-    assert native_typecheck({"typecheck": "tsc --noEmit"}, checks) is True
+    expected_native = "--skipLibCheck" not in types_cmd or "false" in types_cmd
+    assert native_typecheck({"typecheck": "tsc --noEmit"}, checks) is expected_native
 
 
 @pytest.mark.parametrize(
@@ -266,6 +299,11 @@ def test_subsumed_plain_tsc_no_emit_project_typecheck_is_refused(
             ["tsc", "--noEmit", "--strict"],
             ["bun", "--cwd=sub", "run", "typecheck"],
         ),
+        (
+            {"typecheck": "tsc --noEmit"},
+            ["tsc", "--noEmit", "--strict", "--skipLibCheck"],
+            ["bun", "run", "typecheck"],
+        ),
     ],
     ids=[
         "pretypecheck-hook",
@@ -274,6 +312,7 @@ def test_subsumed_plain_tsc_no_emit_project_typecheck_is_refused(
         "build-flag",
         "types-custom-project",
         "different-cwd",
+        "types-skip-lib-check",
     ],
 )
 def test_distinct_project_typecheck_configurations_are_allowed(
@@ -309,12 +348,7 @@ def test_distinct_project_typecheck_configurations_are_allowed(
 def test_redundant_js_workspace_child_service_gates_are_refused(
     tmp_path: Path, role: str, child_cmd: list[str]
 ) -> None:
-    (tmp_path / "package.json").write_text(
-        json.dumps({"private": True, "workspaces": ["packages/*"]})
-    )
-    (tmp_path / "bun.lock").write_text("{}\n")
-    (tmp_path / "packages/web").mkdir(parents=True)
-    (tmp_path / "packages/web/package.json").write_text(json.dumps({"name": "web"}))
+    manifests = _make_js_workspace(tmp_path)
     config: GateConfig = {
         "packages": [
             _js_workspace_root_group(recursive_freshness=True),
@@ -326,7 +360,6 @@ def test_redundant_js_workspace_child_service_gates_are_refused(
         ],
         "shared": [],
     }
-    manifests = {(".", "javascript"), ("packages/web", "javascript")}
     with pytest.raises(ValueError, match=rf"packages/web: redundant {role} gate"):
         validate_gate_hygiene(tmp_path, config, manifests)
 
@@ -461,105 +494,42 @@ def test_redundant_python_and_deno_workspace_child_services_are_refused(
         validate_gate_hygiene(deno_root, deno_cfg, {(".", "deno"), ("svc", "deno")})
 
 
+def _pkg(path: str, language: str = "", deps: list[str] | None = None) -> Group:
+    group: Group = {"path": path, "checks": [], "depends_on": deps or []}
+    if language:
+        group["language"] = language
+    return group
+
+
 @pytest.mark.parametrize(
     ("packages", "pattern"),
     [
+        ([_pkg("app", "python", ["app"])], r"app: `depends_on` cannot list itself"),
         (
-            [
-                {
-                    "path": "app",
-                    "language": "python",
-                    "checks": [],
-                    "depends_on": ["app"],
-                }
-            ],
-            r"app: `depends_on` cannot list itself",
-        ),
-        (
-            [
-                {"path": "lib", "language": "python", "checks": [], "depends_on": []},
-                {
-                    "path": "app",
-                    "language": "python",
-                    "checks": [],
-                    "depends_on": ["lib", "lib"],
-                },
-            ],
+            [_pkg("lib", "python"), _pkg("app", "python", ["lib", "lib"])],
             r"app: duplicate entries in `depends_on`: `lib`",
         ),
         (
-            [
-                {"path": "lib", "language": "python", "checks": [], "depends_on": []},
-                {
-                    "path": "app",
-                    "language": "python",
-                    "checks": [],
-                    "depends_on": ["ghost"],
-                },
-            ],
+            [_pkg("lib", "python"), _pkg("app", "python", ["ghost"])],
             r"app: unknown `depends_on` target: `ghost`",
         ),
         (
-            [
-                {"path": "a", "language": "python", "checks": [], "depends_on": ["b"]},
-                {"path": "b", "language": "python", "checks": [], "depends_on": ["a"]},
-            ],
+            [_pkg("a", "python", ["b"]), _pkg("b", "python", ["a"])],
             r"Non-JavaScript packages cannot form a `depends_on` cycle: `a`, `b`",
         ),
         (
-            [
-                {
-                    "path": "core",
-                    "language": "dart",
-                    "checks": [],
-                    "depends_on": ["ios"],
-                },
-                {
-                    "path": "ios",
-                    "language": "swift",
-                    "checks": [],
-                    "depends_on": ["core"],
-                },
-            ],
+            [_pkg("core", "dart", ["ios"]), _pkg("ios", "swift", ["core"])],
             r"Non-JavaScript packages cannot form a `depends_on` cycle: `core`, `ios`",
         ),
         (
-            [
-                {
-                    "path": "api",
-                    "language": "deno",
-                    "checks": [],
-                    "depends_on": ["worker"],
-                },
-                {
-                    "path": "worker",
-                    "language": "rust",
-                    "checks": [],
-                    "depends_on": ["api"],
-                },
-            ],
+            [_pkg("api", "deno", ["worker"]), _pkg("worker", "rust", ["api"])],
             r"Non-JavaScript packages cannot form a `depends_on` cycle: `api`, `worker`",
         ),
         (
             [
-                {
-                    "path": "a",
-                    "language": "python",
-                    "checks": [],
-                    "depends_on": ["b"],
-                },
-                {
-                    "path": "b",
-                    "language": "python",
-                    "checks": [],
-                    "depends_on": ["a", "web"],
-                },
-                {
-                    "path": "web",
-                    "language": "javascript",
-                    "checks": [],
-                    "depends_on": ["a"],
-                },
+                _pkg("a", "python", ["b"]),
+                _pkg("b", "python", ["a", "web"]),
+                _pkg("web", "javascript", ["a"]),
             ],
             r"Non-JavaScript packages cannot form a `depends_on` cycle: `a`, `b`",
         ),
@@ -585,37 +555,10 @@ def test_dependency_graph_refuses_invalid_edges_and_non_js_cycles_at_parse_time(
 @pytest.mark.parametrize(
     "packages",
     [
-        [
-            {
-                "path": "web",
-                "language": "javascript",
-                "checks": [],
-                "depends_on": ["api"],
-            },
-            {
-                "path": "api",
-                "language": "javascript",
-                "checks": [],
-                "depends_on": ["web"],
-            },
-        ],
-        [
-            {"path": "web", "checks": [], "depends_on": ["api"]},
-            {"path": "api", "checks": [], "depends_on": ["web"]},
-        ],
-        [
-            {
-                "path": "web",
-                "language": "javascript",
-                "checks": [],
-                "depends_on": ["api"],
-            },
-            {"path": "api", "language": "python", "checks": [], "depends_on": ["web"]},
-        ],
-        [
-            {"path": "lib", "language": "python", "checks": [], "depends_on": []},
-            {"path": "app", "language": "python", "checks": [], "depends_on": ["lib"]},
-        ],
+        [_pkg("web", "javascript", ["api"]), _pkg("api", "javascript", ["web"])],
+        [_pkg("web", deps=["api"]), _pkg("api", deps=["web"])],
+        [_pkg("web", "javascript", ["api"]), _pkg("api", "python", ["web"])],
+        [_pkg("lib", "python"), _pkg("app", "python", ["lib"])],
     ],
     ids=["js-cycle", "unspecified-cycle", "mixed-js-python-cycle", "python-dag"],
 )
@@ -649,6 +592,19 @@ def test_dependency_graph_allows_js_cycles_and_non_js_dags(
             'mise_command=(bun x --package="$MISE_PACKAGE" mise)\n"${mise_command[@]}" --no-config install uv@latest',
             "",
         ),
+        (
+            "GITHUB_TOKEN=abc mise install uv@latest\nmise exec uv@latest -- pytest",
+            "",
+        ),
+        (
+            "GITHUB_TOKEN=abc mise install uv@latest && mise exec uv@latest -- pytest",
+            "",
+        ),
+        ("mise \\\n  install node@22", ""),
+        (
+            'cat <<EOF > doc.txt\necho "GITHUB_TOKEN=fake" >> "$GITHUB_ENV"\nEOF\nmise install',
+            "",
+        ),
     ],
     ids=[
         "install",
@@ -662,6 +618,10 @@ def test_dependency_graph_allows_js_cycles_and_non_js_dags(
         "empty-github-token",
         "commented-token",
         "array-launcher",
+        "inline-token-only-first-line",
+        "inline-token-only-first-and",
+        "backslash-continuation",
+        "heredoc-spoofed-env",
     ],
 )
 def test_workflow_mise_run_step_without_token_is_blocked(
@@ -714,6 +674,27 @@ def test_workflow_mise_run_step_without_token_is_blocked(
             "          rm -rf ~/.local/share/mise\n"
             "          mise --version\n"
         ),
+        (
+            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: |\n"
+            "          export GITHUB_TOKEN=${{ github.token }}\n"
+            "          mise install uv@latest\n"
+            "          mise exec uv@latest -- pytest\n"
+        ),
+        (
+            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: |\n"
+            "          cat <<'EOF' > notes.txt\n"
+            "          mise install node@22\n"
+            "          EOF\n"
+            "          cat <<-END > other.txt\n"
+            "          \tmise exec -- pytest\n"
+            "          \tEND\n"
+        ),
+        (
+            "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: sh -c 'GITHUB_TOKEN=abc mise install'\n"
+        ),
     ],
     ids=[
         "mise-action",
@@ -723,6 +704,9 @@ def test_workflow_mise_run_step_without_token_is_blocked(
         "inline-token",
         "prior-github-env",
         "non-invocation-mentions",
+        "exported-token-multi-mise",
+        "heredoc-body-skipped",
+        "sh-c-inline-token",
     ],
 )
 def test_workflow_mise_with_token_or_non_invocation_passes(
@@ -770,6 +754,9 @@ def test_unconditional_playwright_install_alongside_cache_warns(
     stderr = capsys.readouterr().err
     assert "CI Playwright install: .github/workflows/e2e.yml job e2e" in stderr
     assert "cache-hit" in stderr
+    assert "Playwright version and browser set" in stderr
+    assert "playwright install-deps" in stderr
+    assert "existing browser directory" not in stderr
 
 
 @pytest.mark.parametrize(
@@ -801,3 +788,186 @@ def test_unconditional_playwright_install_alongside_cache_warns(
 def test_guarded_or_uncached_playwright_install_emits_no_warning(steps: str) -> None:
     text = f"on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
     assert playwright_install_messages(".github/workflows/e2e.yml", text) == []
+
+
+def test_workspace_child_vulnerabilities_compares_actual_scan_targets(
+    tmp_path: Path,
+) -> None:
+    manifests = _make_js_workspace(tmp_path)
+
+    def check(root_cmd: list[str], child_cmd: list[str]) -> None:
+        cfg: GateConfig = {
+            "packages": [
+                {
+                    "path": ".",
+                    "language": "javascript",
+                    "checks": [_gate("root-osv", root_cmd, "vulnerabilities")],
+                },
+                {
+                    "path": "packages/web",
+                    "language": "javascript",
+                    "checks": [_gate("web-osv", child_cmd, "vulnerabilities")],
+                },
+            ],
+            "shared": [],
+        }
+        validate_gate_hygiene(tmp_path, cfg, manifests)
+
+    uv_root = ["osv-scanner", "scan", "source", "--lockfile=tools/uv.lock"]
+    bun_root = ["osv-scanner", "scan", "source", "--lockfile=bun.lock"]
+    dir_root = ["osv-scanner", "scan", "source", "."]
+    child_parent_lock = ["osv-scanner", "scan", "source", "--lockfile=../../bun.lock"]
+
+    check(uv_root, child_parent_lock)
+    check(uv_root, ["osv-scanner", "scan", "source", "--lockfile=bun.lock"])
+    check(bun_root, [*child_parent_lock, "--lockfile=extra/custom.lock"])
+    with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
+        check(bun_root, child_parent_lock)
+    with pytest.raises(ValueError, match="packages/web: redundant vulnerabilities"):
+        check(dir_root, child_parent_lock)
+
+
+def test_tsgo_passes_real_group_loader_and_still_refuses_subsumed_project_typecheck(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "js"
+    init(root)
+    (root / "package.json").write_text(
+        json.dumps(
+            {
+                "name": "js-app",
+                "scripts": {
+                    "typecheck": "tsc --noEmit",
+                    "test:performance": "bun test perf",
+                    "test:coverage": "bun test --coverage",
+                },
+            }
+        )
+    )
+    (root / "bun.lock").write_text("{}\n")
+    (root / "tsconfig.json").write_text("{}\n")
+    (root / "src").mkdir()
+    (root / "src/index.ts").write_text("export const value: number = 1;\n")
+    commit(root, "js app")
+
+    raw = json.loads(
+        (SOURCE / ".agents/skills/he/templates/hard-eng.javascript.json").read_text()
+    )
+    for gate in raw["packages"][0]["checks"]:
+        if gate.get("role") == "types":
+            gate["command"][0] = "tsgo"
+    config = parse_config(json.dumps(raw))
+    validate_group(root, config["packages"][0], set())
+    validate_required_checks(root, config, repository_files(root))
+
+    config["packages"][0]["checks"].append(
+        _gate("project-typecheck", ["bun", "run", "typecheck"], "project-typecheck")
+    )
+    validate_group(root, config["packages"][0], set())
+    with pytest.raises(ValueError, match="subsumed by strict `types`"):
+        validate_required_checks(root, config, repository_files(root))
+
+
+def test_workflow_mise_token_respects_prior_step_if_conditions() -> None:
+    base = (
+        "on: [push, pull_request]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - if: github.event_name == 'push'\n"
+        '        run: echo "GITHUB_TOKEN=$TOKEN" >> "$GITHUB_ENV"\n'
+    )
+    unconditional = base + "      - run: mise install\n"
+    different_if = (
+        base
+        + "      - if: github.event_name == 'pull_request'\n"
+        + "        run: mise install\n"
+    )
+    matching_if = (
+        base
+        + "      - if: github.event_name == 'push'\n"
+        + "        run: mise install\n"
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", unconditional)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", different_if)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", matching_if) == []
+
+
+def test_whole_project_reuses_generated_sources_for_mise_token_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain_wf = (
+        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: echo ok\n"
+    )
+    mise_wf = (
+        "on: push\nenv:\n  GITHUB_TOKEN: ${{ github.token }}\njobs:\n  build:\n"
+        "    runs-on: ubuntu-latest\n    steps:\n      - run: mise install\n"
+    )
+    for sub in ("plain", "mise"):
+        (tmp_path / sub).mkdir()
+    plain_root = _workflow_repo(tmp_path / "plain", "ci.yml", plain_wf)
+    mise_root = _workflow_repo(tmp_path / "mise", "ci.yml", mise_wf)
+
+    real_generated = whole_project.generated_sources
+    calls = 0
+
+    def counted_generated(root: Path, names: list[str]) -> set[str]:
+        nonlocal calls
+        calls += 1
+        return real_generated(root, names)
+
+    monkeypatch.setattr(whole_project, "generated_sources", counted_generated)
+    validate_whole_project(plain_root)
+    plain_calls = calls
+    calls = 0
+    validate_whole_project(mise_root)
+    assert plain_calls >= 1
+    assert calls == plain_calls
+
+
+def test_session_start_skips_importing_gate_hygiene_with_packages(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "py"
+    init(root)
+    (root / "pyproject.toml").write_text('[project]\nname = "app"\nversion = "0.1.0"\n')
+    (root / "uv.lock").write_text("version = 1\n")
+    (root / "src").mkdir()
+    (root / "src/app.py").write_text("VALUE = 1\n")
+    (root / "hard-eng.gates.json").write_text(
+        (SOURCE / ".agents/skills/he/templates/hard-eng.python.json").read_text()
+    )
+    commit(root, "py app")
+
+    probe = (
+        "import sys; from pathlib import Path; "
+        f"sys.path.insert(0, {str(SOURCE / '.hooks')!r}); "
+        "import gate_config; "
+        f"root = Path({str(root)!r}); "
+        "cfg = gate_config.parse_config((root / 'hard-eng.gates.json').read_text()); "
+        "gate_config.validate_required_checks(root, cfg, gate_config.repository_files(root), starting=True); "
+        "print('gate_hygiene' in sys.modules)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == "False"
+
+
+def test_dependency_graph_tarjan_scc_scales_linearly_on_long_chains() -> None:
+    size = 1500
+    chain = [
+        _pkg(f"pkg_{i}", "python", [f"pkg_{i - 1}"] if i else []) for i in range(size)
+    ]
+    start = time.perf_counter()
+    assert dependency_graph.dependency_review_guidance(chain) is None
+    elapsed = time.perf_counter() - start
+    assert elapsed < 1.0
+
+    cycle = [_pkg(f"pkg_{i}", "python", [f"pkg_{(i - 1) % size}"]) for i in range(size)]
+    message = dependency_graph.dependency_review_guidance(cycle)
+    assert message is not None
+    assert "Non-JavaScript packages cannot form a `depends_on` cycle" in message
+    assert "`pkg_0`" in message
+    assert f"`pkg_{size - 1}`" in message

@@ -108,13 +108,85 @@ def _validate_declared_depends_on(packages: list[Group]) -> str | None:
     return None
 
 
+def _pop_scc(
+    root: str,
+    stack: list[str],
+    on_stack: set[str],
+    component_id: int,
+    scc_of: dict[str, int],
+) -> list[str]:
+    members: list[str] = []
+    while True:
+        member = stack.pop()
+        on_stack.remove(member)
+        scc_of[member] = component_id
+        members.append(member)
+        if member == root:
+            return members
+
+
+def _tarjan_visit(
+    start: str,
+    edges: dict[str, list[str]],
+    index: dict[str, int],
+    lowlink: dict[str, int],
+    stack: list[str],
+    on_stack: set[str],
+    scc_of: dict[str, int],
+    components: list[list[str]],
+) -> None:
+    index[start] = lowlink[start] = len(index)
+    stack.append(start)
+    on_stack.add(start)
+    frames: list[tuple[str, list[str], int]] = [(start, edges.get(start, []), 0)]
+    while frames:
+        node, neighbors, pos = frames[-1]
+        if pos < len(neighbors):
+            frames[-1] = (node, neighbors, pos + 1)
+            nxt = neighbors[pos]
+            if nxt not in index:
+                index[nxt] = lowlink[nxt] = len(index)
+                stack.append(nxt)
+                on_stack.add(nxt)
+                frames.append((nxt, edges.get(nxt, []), 0))
+            elif nxt in on_stack and index[nxt] < lowlink[node]:
+                lowlink[node] = index[nxt]
+        else:
+            frames.pop()
+            if frames:
+                parent = frames[-1][0]
+                lowlink[parent] = min(lowlink[parent], lowlink[node])
+            if lowlink[node] == index[node]:
+                components.append(
+                    _pop_scc(node, stack, on_stack, len(components), scc_of)
+                )
+
+
+def _tarjan_sccs(
+    edges: dict[str, list[str]],
+) -> tuple[dict[str, int], list[list[str]]]:
+    """Iterative Tarjan strongly connected components in O(V + E) time."""
+    index: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    scc_of: dict[str, int] = {}
+    components: list[list[str]] = []
+    for node in edges:
+        if node not in index:
+            _tarjan_visit(
+                node, edges, index, lowlink, stack, on_stack, scc_of, components
+            )
+    return scc_of, components
+
+
 def _non_js_cycle_guidance(packages: list[Group]) -> str | None:
     languages_by_path: dict[str, set[str | None]] = {}
-    edges: dict[str, set[str]] = {}
+    edges: dict[str, list[str]] = {}
     for group in packages:
         path = group["path"]
         languages_by_path.setdefault(path, set()).add(group.get("language"))
-        edges.setdefault(path, set()).update(group["depends_on"])
+        edges.setdefault(path, []).extend(group["depends_on"])
     non_js = {
         path
         for path, languages in languages_by_path.items()
@@ -123,10 +195,16 @@ def _non_js_cycle_guidance(packages: list[Group]) -> str | None:
     if len(non_js) < 2:
         return None
     non_js_edges = {
-        path: {dep for dep in edges.get(path, ()) if dep in non_js} for path in non_js
+        path: list(dict.fromkeys(dep for dep in edges.get(path, ()) if dep in non_js))
+        for path in non_js
     }
-    reach = _reachable_edges(non_js_edges)
-    cycled = sorted(path for path in non_js if path in reach.get(path, ()))
+    _, components = _tarjan_sccs(non_js_edges)
+    cycled = sorted(
+        member
+        for component in components
+        if len(component) >= 2
+        for member in component
+    )
     if not cycled:
         return None
     return (
@@ -138,13 +216,23 @@ def _non_js_cycle_guidance(packages: list[Group]) -> str | None:
 
 
 def _outside_cycle_guidance(packages: list[Group]) -> str | None:
-    reach = reachable(packages)
+    edges: dict[str, list[str]] = {}
+    for group in packages:
+        edges.setdefault(group["path"], []).extend(group["depends_on"])
+    scc_of, components = _tarjan_sccs(edges)
+    cycled_sccs = {
+        component_id
+        for component_id, component in enumerate(components)
+        if len(component) >= 2
+    }
+    if not cycled_sccs:
+        return None
     entries = [
         f"`{group['path']}` -> `{dependency}`"
         for group in packages
         for dependency in group["depends_on"]
-        if dependency in reach.get(dependency, ())
-        and group["path"] not in reach[dependency]
+        if (dep_scc := scc_of.get(dependency)) in cycled_sccs
+        and scc_of.get(group["path"]) != dep_scc
     ]
     if not entries:
         return None

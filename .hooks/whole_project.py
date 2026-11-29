@@ -268,11 +268,14 @@ def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]
     return found
 
 
-def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
+def switch_offs(
+    root: Path, texts: dict[str, str], skipped: set[str] | None = None
+) -> list[str]:
     from pbt_guards import pbt_file_hits
 
     owned = [name for name in texts if not name.startswith(UNOWNED)]
-    skipped = generated_sources(root, owned)
+    if skipped is None:
+        skipped = generated_sources(root, owned)
     found: list[str] = []
     for name in (name for name in owned if name not in skipped):
         text = texts[name]
@@ -437,22 +440,21 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
-def workflow_mise_token_hits(root: Path, texts: dict[str, str]) -> list[str]:
+def workflow_mise_token_hits(texts: dict[str, str], skipped: set[str]) -> list[str]:
     workflows = [
         name
         for name in texts
-        if is_workflow(name) and not name.startswith(UNOWNED) and "mise" in texts[name]
+        if is_workflow(name)
+        and name not in skipped
+        and not name.startswith(UNOWNED)
+        and "mise" in texts[name]
     ]
     if not workflows:
         return []
     from ci_cache import mise_token_hits
 
-    skipped = generated_sources(root, workflows)
     return [
-        hit
-        for name in sorted(workflows)
-        if name not in skipped
-        for hit in mise_token_hits(name, texts[name])
+        hit for name in sorted(workflows) for hit in mise_token_hits(name, texts[name])
     ]
 
 
@@ -464,13 +466,15 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
 
     names = listed_names(root)
     texts = text_files(root, names)
+    owned = [name for name in texts if not name.startswith(UNOWNED)]
+    skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
     rls_hits, sql_hits = sql_project_checks(root, texts, changed)
     kinds = [
         (
             SWITCH_OFF_HEADER,
             [
-                *switch_offs(root, texts),
+                *switch_offs(root, texts, skipped),
                 *linked_settings(root, names),
                 *copy_findings(root),
             ],
@@ -491,7 +495,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
     ]
-    if mise_hits := workflow_mise_token_hits(root, texts):
+    if mise_hits := workflow_mise_token_hits(texts, skipped):
         from ci_cache import MISE_TOKEN_HEADER
 
         kinds.append((MISE_TOKEN_HEADER, mise_hits))
