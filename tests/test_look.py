@@ -23,7 +23,7 @@ here = Path.cwd()
 Path({log!r}).write_text(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": str(here), "files": sorted(p.name for p in here.iterdir())}}))
 template = Path({template!r}).read_text().splitlines()
 answer = Path({answer!r}).read_text()
-images = sorted(here.glob("image-*.png"))[: {reads}]
+images = [here / n for n in {names!r}] if {names!r} is not None else sorted(here.glob("image-*.png"))[: {reads}]
 for line in template:
     if '"tool_use"' in line or '"tool_result"' in line:
         for number, image in enumerate(images):
@@ -46,7 +46,7 @@ folder = Path(os.environ["CODEX_HOME"]) / "sessions/2026/11/17"
 folder.mkdir(parents=True, exist_ok=True)
 rows = Path({session!r}).read_text().splitlines()
 text = rows[0].replace("{{thread}}", thread).replace("{{time}}", "2026-11-17T10:00:00.000Z") + "\\n"
-for image in sorted(here.glob("image-*.png"))[: {reads}]:
+for image in ([here / n for n in {names!r}] if {names!r} is not None else sorted(here.glob("image-*.png"))[: {reads}]):
     text += rows[1].replace("{{thread}}", thread).replace("{{time}}", "2026-11-17T10:00:01.000Z").replace("{{path}}", str(image)) + "\\n"
 (folder / ("rollout-2026-11-17T10-00-00-" + thread + ".jsonl")).write_text(text)
 """
@@ -71,7 +71,14 @@ def good_answer(images: int) -> str:
     return "\n".join([*rules, *details, "VERDICT: clean"])
 
 
-def install_agent(tmp_path: Path, name: str, reads: int, answer: str) -> Path:
+def install_agent(
+    tmp_path: Path,
+    name: str,
+    reads: int,
+    answer: str,
+    *,
+    read_names: list[str] | None = None,
+) -> Path:
     folder = tmp_path / "bin"
     folder.mkdir(exist_ok=True)
     log = tmp_path / f"{name}.log"
@@ -83,6 +90,7 @@ def install_agent(tmp_path: Path, name: str, reads: int, answer: str) -> Path:
             template=str(FIXTURES / "claude-stream.jsonl"),
             answer=str(answer_file),
             reads=reads,
+            names=read_names,
         )
     else:
         script = CODEX_SCRIPT.format(
@@ -91,6 +99,7 @@ def install_agent(tmp_path: Path, name: str, reads: int, answer: str) -> Path:
             session=str(FIXTURES / "codex-session.jsonl"),
             answer=str(answer_file),
             reads=reads,
+            names=read_names,
         )
     path = folder / name
     path.write_text(script)
