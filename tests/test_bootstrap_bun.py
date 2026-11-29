@@ -133,3 +133,33 @@ def test_a_chosen_version_stays(installer: ModuleType, tmp_path: Path) -> None:
     root, plain, _ = generated(installer, tmp_path)
     chosen = plain.replace(EXPRESSION, "1.2.3")
     assert migrate(root, chosen, installer.gate_config(root)) == {}
+
+
+def test_setup_bun_passes_github_token_in_workflows_and_migration(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    from conftest import SOURCE
+
+    for rel in (
+        ".github/hard-eng.yml",
+        ".github/workflows/hard-eng.yml",
+        ".github/workflows/canary.yml",
+    ):
+        jobs = yaml.safe_load((SOURCE / rel).read_text())["jobs"]
+        steps = [
+            step
+            for job in jobs.values()
+            for step in job["steps"]
+            if str(step.get("uses", "")).startswith("oven-sh/setup-bun@")
+        ]
+        assert steps
+        for step in steps:
+            assert step.get("env", {}).get("GITHUB_TOKEN") == "${{ github.token }}"
+    root, plain, _ = generated(installer, tmp_path)
+    without_token = plain.replace(
+        "        env:\n          GITHUB_TOKEN: ${{ github.token }}\n", ""
+    )
+    assert without_token != plain
+    assert migrate(root, without_token, installer.gate_config(root)) == {
+        WORKFLOW: plain
+    }

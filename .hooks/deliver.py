@@ -27,7 +27,7 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
     if args.command == "pr-text":
         from pr_text import pr_text_command
 
-        return pr_text_command(root, args.pr)
+        return pr_text_command(root, args.pr, args.body_file, args.base)
     if args.command == "gap-issue":
         from gap_issue import file_gap
 
