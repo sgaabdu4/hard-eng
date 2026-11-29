@@ -18,6 +18,7 @@ from python_dead_code_ast import (
     dotted_name,
     python_module_index,
     python_module_names,
+    resolve_py_targets,
     resolve_python_relative,
     without_module_docstring,
 )
@@ -204,36 +205,50 @@ AuditReport = TypedDict(
 )
 
 
-def _tracked_repo_files(root: Path) -> tuple[list[str], bool]:
-    result = subprocess.run(
-        [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    in_git = result.returncode == 0
-    if in_git:
-        raw = [
-            name
-            for name in result.stdout.split("\0")
-            if name and (root / name).is_file() and not (root / name).is_symlink()
-        ]
-    else:
-        raw = [
-            path.relative_to(root).as_posix()
-            for path in root.rglob("*")
-            if path.is_file() and not path.is_symlink()
-        ]
-    own = installed_files(root)
-    kept = [
+def _filter_repo_paths(raw: list[str], own: set[str]) -> list[str]:
+    return [
         name
         for name in sorted(set(raw))
         if name not in own
         and not (SOURCE_FOLDERS & set(PurePosixPath(name).parts))
         and PurePosixPath(name).parts[0] not in SKIP_TOP_FOLDERS
     ]
-    return kept, in_git
+
+
+def _git_ls_files(root: Path, *flags: str) -> list[str] | None:
+    result = subprocess.run(
+        [*GIT_LISTING, "ls-files", "-z", *flags],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return [
+        name
+        for name in result.stdout.split("\0")
+        if name and (root / name).is_file() and not (root / name).is_symlink()
+    ]
+
+
+def _tracked_repo_files(root: Path) -> tuple[list[str], list[str], bool]:
+    own = installed_files(root)
+    all_raw = _git_ls_files(root, "--cached", "--others", "--exclude-standard")
+    if all_raw is not None:
+        cached_raw = _git_ls_files(root, "--cached") or []
+        return (
+            _filter_repo_paths(all_raw, own),
+            _filter_repo_paths(cached_raw, own),
+            True,
+        )
+    raw = [
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file() and not path.is_symlink()
+    ]
+    kept = _filter_repo_paths(raw, own)
+    return kept, kept, False
 
 
 def _source_files_from(root: Path, tracked: list[str], in_git: bool) -> list[str]:
@@ -276,15 +291,26 @@ def _package_json_entry_modules(root: Path, package_jsons: list[str]) -> set[str
     return entries
 
 
-def _dart_packages(root: Path, pubspecs: list[str]) -> dict[str, str]:
-    """Map each tracked Dart package name from `pubspec.yaml` to its repository-relative prefix."""
-    packages: dict[str, str] = {}
-    for rel in pubspecs:
+def _dart_packages(root: Path, pubspecs: list[str]) -> dict[str, list[str]]:
+    """Map each tracked Dart package name to its package-root prefixes, shallowest first."""
+    packages: dict[str, list[str]] = {}
+    ordered = sorted(pubspecs, key=lambda rel: (len(PurePosixPath(rel).parts), rel))
+    for rel in ordered:
         match = PUBSPEC_NAME_RE.search((root / rel).read_text(errors="replace"))
         if match:
             parent = PurePosixPath(rel).parent.as_posix()
-            packages[match[1]] = "" if parent == "." else f"{parent}/"
+            prefix = "" if parent == "." else f"{parent}/"
+            bucket = packages.setdefault(match[1], [])
+            if prefix not in bucket:
+                bucket.append(prefix)
     return packages
+
+
+def _resolve_dart_package(rel: str, prefixes: list[str]) -> str:
+    enclosed = [p for p in prefixes if not p or rel.startswith(p)]
+    if enclosed:
+        return max(enclosed, key=len)
+    return prefixes[0]
 
 
 def _code_line_count(text: str, suffix: str) -> int:
@@ -389,28 +415,28 @@ def _add_from_targets(
     level: int,
     module: str | None,
     names: list[str],
-    py_index: dict[str, str],
+    py_index: dict[str, list[str]],
     targets: set[str],
 ) -> None:
     if level > 0:
-        if hit := resolve_python_relative(rel, level, module, py_index):
-            targets.add(hit)
+        targets.update(resolve_python_relative(rel, level, module, py_index))
         for name in names:
             sub = f"{module}.{name}" if module else name
-            if hit := resolve_python_relative(rel, level, sub, py_index):
-                targets.add(hit)
+            targets.update(resolve_python_relative(rel, level, sub, py_index))
     elif module:
-        _add_py_target(module, py_index, targets)
+        _add_py_target(rel, module, py_index, targets)
         for name in names:
-            _add_py_target(f"{module}.{name}", py_index, targets)
+            _add_py_target(rel, f"{module}.{name}", py_index, targets)
 
 
-def _python_imports(rel: str, tree: ast.Module, py_index: dict[str, str]) -> set[str]:
+def _python_imports(
+    rel: str, tree: ast.Module, py_index: dict[str, list[str]]
+) -> set[str]:
     targets: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                _add_py_target(alias.name, py_index, targets)
+                _add_py_target(rel, alias.name, py_index, targets)
         elif isinstance(node, ast.ImportFrom):
             _add_from_targets(
                 rel,
@@ -424,13 +450,15 @@ def _python_imports(rel: str, tree: ast.Module, py_index: dict[str, str]) -> set
     return targets
 
 
-def _add_py_target(module: str, py_index: dict[str, str], targets: set[str]) -> None:
-    if module in py_index:
-        targets.add(py_index[module])
+def _add_py_target(
+    rel: str, module: str, py_index: dict[str, list[str]], targets: set[str]
+) -> None:
+    if hits := resolve_py_targets(rel, module, py_index):
+        targets.update(hits)
         return
     head = module.rsplit(".", 1)[0]
-    if head != module and head in py_index:
-        targets.add(py_index[head])
+    if head != module:
+        targets.update(resolve_py_targets(rel, head, py_index))
 
 
 def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
@@ -502,7 +530,7 @@ def _js_passthroughs(rel: str, text: str) -> list[PassThrough]:
 
 
 def _dart_imports(
-    rel: str, text: str, all_files: set[str], dart_packages: dict[str, str]
+    rel: str, text: str, all_files: set[str], dart_packages: dict[str, list[str]]
 ) -> set[str]:
     targets: set[str] = set()
     parent = PurePosixPath(rel).parent
@@ -512,7 +540,8 @@ def _dart_imports(
             continue
         if spec.startswith("package:"):
             pkg, _, rest = spec.removeprefix("package:").partition("/")
-            prefix = dart_packages.get(pkg)
+            prefixes = dart_packages.get(pkg)
+            prefix = _resolve_dart_package(rel, prefixes) if prefixes else None
             candidate = f"{prefix}lib/{rest}" if prefix is not None and rest else ""
         else:
             candidate = PurePosixPath(
@@ -590,14 +619,16 @@ def _in_scope(rel: str, prefixes: tuple[str, ...]) -> bool:
     )
 
 
-def _python_test_imports(rel: str, text: str, py_index: dict[str, str]) -> set[str]:
+def _python_test_imports(
+    rel: str, text: str, py_index: dict[str, list[str]]
+) -> set[str]:
     """Fast regex import extraction for test files (avoids full AST parse on large suites)."""
     targets: set[str] = set()
     for match in PY_IMPORT_RE.finditer(text):
         if direct := match[1]:
             for item in direct.split(","):
                 if name := item.strip().split(" as ", 1)[0].strip():
-                    _add_py_target(name, py_index, targets)
+                    _add_py_target(rel, name, py_index, targets)
             continue
         raw_mod, raw_names = match[2] or "", match[3] or ""
         level = len(raw_mod) - len(raw_mod.lstrip("."))
@@ -614,11 +645,11 @@ def _python_test_imports(rel: str, text: str, py_index: dict[str, str]) -> set[s
 
 @dataclass(frozen=True)
 class _RepoIndex:
-    py_index: dict[str, str]
+    py_index: dict[str, list[str]]
     all_files: set[str]
     manifest_entries: set[str]
     entry_points: set[tuple[str, str]]
-    dart_packages: dict[str, str]
+    dart_packages: dict[str, list[str]]
 
 
 def _analyze_python_file(
@@ -685,13 +716,23 @@ def audit_repository(
     root: Path, paths: list[str] | None = None, limit: int = 25
 ) -> AuditReport:
     """Scan tracked source files in O(N) time and rank deletion/simplification candidates."""
-    tracked, in_git = _tracked_repo_files(root)
-    files = _source_files_from(root, tracked, in_git)
+    all_repo, cached_repo, in_git = _tracked_repo_files(root)
+    files = _source_files_from(root, all_repo, in_git)
     py_index = python_module_index(files)
-    non_hook = [name for name in tracked if PurePosixPath(name).parts[0] != ".hooks"]
+    non_hook = [name for name in all_repo if PurePosixPath(name).parts[0] != ".hooks"]
     pyprojects = [n for n in non_hook if PurePosixPath(n).name == "pyproject.toml"]
     pkg_jsons = [n for n in non_hook if PurePosixPath(n).name == "package.json"]
-    pubspecs = [n for n in non_hook if PurePosixPath(n).name == "pubspec.yaml"]
+    cached_pubspecs = [
+        n
+        for n in cached_repo
+        if PurePosixPath(n).parts[0] != ".hooks"
+        and PurePosixPath(n).name == "pubspec.yaml"
+    ]
+    pubspecs = (
+        cached_pubspecs
+        if cached_pubspecs
+        else [n for n in non_hook if PurePosixPath(n).name == "pubspec.yaml"]
+    )
     entry_points, entry_modules = declared_entry_points(
         root, py_index, files, manifest_paths=pyprojects
     )

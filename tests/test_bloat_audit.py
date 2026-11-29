@@ -258,6 +258,66 @@ def test_bloat_audit_excludes_entry_points_resolves_owned_dart_and_parses_spaced
     assert "src/pkg/plugin.py" not in test_only
 
 
+def test_bloat_audit_ignores_untracked_pubspec_and_resolves_duplicate_dart_packages(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "pubspec.yaml": "name: my_app\n",
+            "lib/foo.dart": "int foo() => 1;\n",
+            "lib/other.dart": "int other() => 2;\n",
+            "lib/main.dart": (
+                "import 'package:my_app/foo.dart';\nvoid main() { foo(); }\n"
+            ),
+            "test/app_test.dart": (
+                "import 'package:my_app/foo.dart';\n"
+                "import 'package:my_app/other.dart';\n"
+                "void main() { foo(); other(); }\n"
+            ),
+            "examples/demo/pubspec.yaml": "name: my_app\n",
+            "examples/demo/lib/foo.dart": "int foo() => 3;\n",
+            "examples/demo/lib/demo_unused.dart": "int demoUnused() => 4;\n",
+            "examples/demo/lib/main.dart": (
+                "import 'package:my_app/foo.dart';\nvoid main() { foo(); }\n"
+            ),
+            "examples/demo/test/demo_test.dart": (
+                "import 'package:my_app/foo.dart';\n"
+                "import 'package:my_app/demo_unused.dart';\n"
+                "void main() { foo(); demoUnused(); }\n"
+            ),
+            "apps/a/pubspec.yaml": "name: dup_pkg\n",
+            "apps/a/lib/shared.dart": "int shared() => 5;\n",
+            "apps/a/test/a_test.dart": (
+                "import 'package:dup_pkg/shared.dart';\nvoid main() { shared(); }\n"
+            ),
+            "examples/deep/b/pubspec.yaml": "name: dup_pkg\n",
+            "examples/deep/b/lib/shared.dart": "int shared() => 6;\n",
+            "examples/deep/b/test/b_test.dart": (
+                "import 'package:dup_pkg/shared.dart';\nvoid main() { shared(); }\n"
+            ),
+            "tools/run.dart": (
+                "import 'package:dup_pkg/shared.dart';\nvoid main() { shared(); }\n"
+            ),
+        },
+    )
+    untracked = root / "scratch/demo_copy/pubspec.yaml"
+    untracked.parent.mkdir(parents=True)
+    untracked.write_text("name: my_app\n")
+
+    report = bloat_audit.audit_repository(root)
+    test_only = [item["path"] for item in report["test_only_modules"]]
+    assert "lib/other.dart" in test_only
+    assert "examples/demo/lib/demo_unused.dart" in test_only
+    assert "examples/deep/b/lib/shared.dart" in test_only
+    for live in (
+        "lib/foo.dart",
+        "examples/demo/lib/foo.dart",
+        "apps/a/lib/shared.dart",
+    ):
+        assert live not in test_only
+
+
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
     tmp_path: Path,
 ) -> None:
