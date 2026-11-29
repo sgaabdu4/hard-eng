@@ -605,21 +605,88 @@ def test_importing_reports_and_gate_config_loads_no_performance_reports_module()
             [
                 "sh",
                 "-c",
-                "xcodebuild test -scheme Perf; xcodebuild test -skip-testing:RunnerTests/testSlow",
+                "xcodebuild test -scheme Perf && xcodebuild test -skip-testing:RunnerTests/testSlow",
             ],
             "Focused test selection is not allowed",
         ),
         (["./scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
+        (["./scripts/xcodebuild", "test"], "HE-NO-SWITCH-OFF"),
+        (["bin/xcodebuild", "test"], "HE-NO-SWITCH-OFF"),
+        (["/tmp/xcodebuild", "test"], "HE-NO-SWITCH-OFF"),
+        (["./scripts/xcrun", "xcodebuild", "test"], "HE-NO-SWITCH-OFF"),
         (["bash", "scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
         (["sh", "scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
         (["zsh", "-c", "xcodebuild test"], "HE-NO-SWITCH-OFF"),
         (["python3", "scripts/perf.py"], "HE-NO-SWITCH-OFF"),
         (["sh", "-c", "./scripts/perf.sh"], "HE-NO-SWITCH-OFF"),
+        (["sh", "-c", "./scripts/xcodebuild test"], "HE-NO-SWITCH-OFF"),
+        (["sh", "-c", "/tmp/xcrun xcodebuild test"], "HE-NO-SWITCH-OFF"),
         (["sh", "-c", "xcodebuild test -scheme Perf && ./hide.sh"], "HE-NO-SWITCH-OFF"),
         (["sh", "-c", "F=-skip-testing; xcodebuild test $F"], "HE-NO-SWITCH-OFF"),
         (
             ["sh", "-c", "xcodebuild test -scheme Perf", "_", "-skip-testing"],
             "HE-NO-SWITCH-OFF",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                (
+                    "rm -rf coverage/perf.xcresult; xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult; "
+                    "xcrun xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json"
+                ),
+            ],
+            "must start with `set -e`",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                (
+                    "xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult && "
+                    "xcrun xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json"
+                ),
+            ],
+            "remove coverage/perf.xcresult with `rm -rf`",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                "rm coverage/perf.xcresult && xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult",
+            ],
+            "remove coverage/perf.xcresult with `rm -rf`",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                "rm -rf coverage/other.xcresult && xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult",
+            ],
+            "remove coverage/perf.xcresult with `rm -rf`",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                (
+                    "rm -rf coverage/perf.xcresult && xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult && "
+                    "xcrun xcresulttool get test-results summary --path coverage/stale.xcresult > coverage/perf.json"
+                ),
+            ],
+            "must match a prior xcodebuild -resultBundlePath",
+        ),
+        (
+            [
+                "sh",
+                "-c",
+                (
+                    "rm -rf coverage/perf.xcresult && "
+                    "xcrun xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json && "
+                    "xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult"
+                ),
+            ],
+            "must match a prior xcodebuild -resultBundlePath",
         ),
     ],
 )
@@ -652,15 +719,23 @@ def test_performance_xcode_allows_direct_and_inline_xcodebuild_commands(
     import gate_runner
     import performance_reports
 
-    inline_script = (
+    inline_semicolon = (
         "set -e; mkdir -p coverage; rm -rf coverage/perf.xcresult; "
         "xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult; "
         "xcrun xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json"
     )
+    inline_and_system = (
+        "/bin/mkdir -p coverage && /bin/rm -rf ./coverage/perf.xcresult/ && "
+        "/usr/bin/xcodebuild test -scheme Perf -resultBundlePath=coverage/perf.xcresult && "
+        "/usr/bin/xcrun xcresulttool get test-results summary --path=coverage/perf.xcresult > coverage/perf.json"
+    )
     for command in (
         ["xcodebuild", "test", "-scheme", "Perf"],
+        ["/usr/bin/xcodebuild", "test", "-scheme", "Perf"],
         ["xcrun", "xcodebuild", "test", "-scheme", "Perf"],
-        ["sh", "-c", inline_script],
+        ["/usr/bin/xcrun", "xcodebuild", "test", "-scheme", "Perf"],
+        ["sh", "-c", inline_semicolon],
+        ["/bin/sh", "-c", inline_and_system],
     ):
         performance_reports.prepare_performance_gate(
             "performance-xcode",

@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import shlex
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -37,7 +38,20 @@ XCODE_SUMMARY_KEYS = frozenset(
     }
 )
 XCODE_SHELL_FORBIDDEN = ("$", "`", "\n", "\r", "(", ")", "{", "}", "|", "<")
-XCODE_SHELL_ALLOWED_TOOLS = frozenset({"set", "mkdir", "rm", "xcodebuild", "xcrun"})
+XCODE_SHELL_TOOLS = {
+    "set": "set",
+    "mkdir": "mkdir",
+    "/bin/mkdir": "mkdir",
+    "rm": "rm",
+    "/bin/rm": "rm",
+    "xcodebuild": "xcodebuild",
+    "/usr/bin/xcodebuild": "xcodebuild",
+    "xcrun": "xcrun",
+    "/usr/bin/xcrun": "xcrun",
+}
+XCODE_DIRECT_XCODEBUILD = frozenset({"xcodebuild", "/usr/bin/xcodebuild"})
+XCODE_DIRECT_XCRUN = frozenset({"xcrun", "/usr/bin/xcrun"})
+XCODE_DIRECT_SH = frozenset({"sh", "/bin/sh"})
 
 
 def _xcode_command_error(reason: str) -> ValueError:
@@ -71,13 +85,13 @@ def _unquoted_positions(text: str, targets: str) -> list[int]:
     return positions
 
 
-def _split_shell_segments(script: str) -> list[str]:
+def _split_shell_segments(script: str) -> tuple[list[str], bool]:
     if any(char in script for char in XCODE_SHELL_FORBIDDEN):
         raise _xcode_command_error(
             "shell variables, subshells, and pipes are forbidden"
         )
     parts: list[str] = []
-    start, skip_until = 0, -1
+    start, skip_until, used_semicolon = 0, -1, False
     for pos in _unquoted_positions(script, ";&"):
         if pos < skip_until:
             continue
@@ -86,11 +100,12 @@ def _split_shell_segments(script: str) -> list[str]:
                 raise _xcode_command_error("unsupported shell operator '&'")
             skip_until = pos + 2
         else:
+            used_semicolon = True
             skip_until = pos + 1
         parts.append(script[start:pos])
         start = skip_until
     parts.append(script[start:])
-    return parts
+    return parts, used_semicolon
 
 
 def _split_redirect(chunk: str) -> tuple[list[str], bool]:
@@ -105,31 +120,126 @@ def _split_redirect(chunk: str) -> tuple[list[str], bool]:
     return shlex.split(before), True
 
 
+def _flag_value(segment: list[str], flag: str) -> str | None:
+    found: str | None = None
+    index, length = 1, len(segment)
+    while index < length:
+        argument = segment[index]
+        if argument == flag:
+            if index + 1 >= length:
+                raise _xcode_command_error(f"missing value for {flag}")
+            value = segment[index + 1]
+            index += 2
+        elif argument.startswith(f"{flag}="):
+            value = argument.split("=", 1)[1]
+            index += 1
+        else:
+            index += 1
+            continue
+        if found is not None or not value:
+            raise _xcode_command_error(f"invalid {flag} argument")
+        found = os.path.normpath(value)
+    return found
+
+
+def _rm_recursive_targets(segment: list[str]) -> set[str]:
+    recursive = False
+    targets: list[str] = []
+    options = True
+    for argument in segment[1:]:
+        if options and argument == "--":
+            options = False
+        elif options and argument.startswith("--"):
+            recursive |= argument == "--recursive"
+        elif options and argument.startswith("-") and len(argument) > 1:
+            recursive |= "r" in argument[1:] or "R" in argument[1:]
+        else:
+            targets.append(os.path.normpath(argument))
+    return set(targets) if recursive else set()
+
+
+def _validate_xcode_invocation(
+    segment: list[str],
+    directory: Path,
+    reject_filters: Callable[[list[str], Path, str | None], None],
+    removed_bundles: set[str],
+    produced_bundles: set[str],
+) -> None:
+    reject_filters(segment, directory, "swift")
+    bundle = _flag_value(segment, "-resultBundlePath")
+    if bundle is not None:
+        if bundle not in removed_bundles:
+            raise _xcode_command_error(
+                f"remove {bundle} with `rm -rf` before xcodebuild writes -resultBundlePath"
+            )
+        removed_bundles.discard(bundle)
+        produced_bundles.add(bundle)
+
+
 def _validate_xcode_shell_segment(
-    chunk: str,
+    segment: list[str],
+    redirected: bool,
     reject_filters: Callable[[list[str], Path, str | None], None],
     directory: Path,
+    removed_bundles: set[str],
+    produced_bundles: set[str],
 ) -> bool:
-    segment, redirected = _split_redirect(chunk)
     if not segment:
         raise _xcode_command_error("empty shell command")
-    tool = Path(segment[0]).name
-    if tool not in XCODE_SHELL_ALLOWED_TOOLS or tool != segment[0]:
+    tool = XCODE_SHELL_TOOLS.get(segment[0])
+    if tool is None:
         raise _xcode_command_error(f"unsupported command {segment[0]!r}")
     if tool == "set" and (redirected or segment != ["set", "-e"]):
         raise _xcode_command_error("only `set -e` is allowed")
+    if tool == "rm":
+        removed_bundles.update(_rm_recursive_targets(segment))
+        return False
     if tool == "xcodebuild":
-        reject_filters(segment, directory, "swift")
+        _validate_xcode_invocation(
+            segment, directory, reject_filters, removed_bundles, produced_bundles
+        )
         return True
     if tool == "xcrun":
         if segment[1:2] == ["xcodebuild"]:
-            reject_filters(segment, directory, "swift")
+            _validate_xcode_invocation(
+                segment, directory, reject_filters, removed_bundles, produced_bundles
+            )
             return True
         if segment[1:5] != ["xcresulttool", "get", "test-results", "summary"]:
             raise _xcode_command_error(
                 "xcrun may only run xcodebuild or xcresulttool summary"
             )
+        summary_path = _flag_value(segment, "--path")
+        if summary_path is None or summary_path not in produced_bundles:
+            raise _xcode_command_error(
+                "xcresulttool --path must match a prior xcodebuild -resultBundlePath"
+            )
     return False
+
+
+def _validate_xcode_shell_script(
+    script: str,
+    directory: Path,
+    reject_filters: Callable[[list[str], Path, str | None], None],
+) -> None:
+    chunks, used_semicolon = _split_shell_segments(script)
+    parsed = [_split_redirect(chunk) for chunk in chunks]
+    if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], False)):
+        raise _xcode_command_error("inline sh -c using `;` must start with `set -e`")
+    removed_bundles: set[str] = set()
+    produced_bundles: set[str] = set()
+    ran_xcodebuild = False
+    for segment, redirected in parsed:
+        ran_xcodebuild |= _validate_xcode_shell_segment(
+            segment,
+            redirected,
+            reject_filters,
+            directory,
+            removed_bundles,
+            produced_bundles,
+        )
+    if not ran_xcodebuild:
+        raise _xcode_command_error("inline sh -c must invoke xcodebuild")
 
 
 def validate_xcode_performance_command(
@@ -139,18 +249,14 @@ def validate_xcode_performance_command(
 ) -> None:
     if not command:
         raise _xcode_command_error("command is empty")
-    exe = Path(command[0]).name
-    if exe == "xcodebuild" or (exe == "xcrun" and command[1:2] == ["xcodebuild"]):
+    exe = command[0]
+    if exe in XCODE_DIRECT_XCODEBUILD or (
+        exe in XCODE_DIRECT_XCRUN and command[1:2] == ["xcodebuild"]
+    ):
         reject_filters(command, directory, "swift")
         return
-    if exe == "sh" and len(command) == 3 and command[1] == "-c":
-        ran_xcodebuild = False
-        for chunk in _split_shell_segments(command[2]):
-            ran_xcodebuild |= _validate_xcode_shell_segment(
-                chunk, reject_filters, directory
-            )
-        if not ran_xcodebuild:
-            raise _xcode_command_error("inline sh -c must invoke xcodebuild")
+    if exe in XCODE_DIRECT_SH and len(command) == 3 and command[1] == "-c":
+        _validate_xcode_shell_script(command[2], directory, reject_filters)
         return
     raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
 
