@@ -15,7 +15,7 @@ from gate_config import JsonValue
 from native_ui import (
     ASSETS,
     NATIVE,
-    backing_record_head,
+    backing_record_heads,
     guideline_problem,
     native_heads,
     native_visible_set,
@@ -676,7 +676,7 @@ def evidence_problem(
         root, head, body, after, plan_rel, plan_digest, full_read
     ):
         return problem
-    rec_head = backing_record_head(
+    rec_heads = backing_record_heads(
         root,
         head,
         lambda rec: (
@@ -684,7 +684,10 @@ def evidence_problem(
             is None
         ),
     )
-    if rec_head and rec_head != head and not is_native(visible, root, rec_head):
+    if any(
+        rec_head != head and not is_native(visible, root, rec_head)
+        for rec_head in rec_heads
+    ):
         return measured_problem(root, head, after, routes)
     return None
 
