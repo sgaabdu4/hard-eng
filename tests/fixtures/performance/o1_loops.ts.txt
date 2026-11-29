@@ -1,0 +1,30 @@
+export function checkMembership(
+  items: { id: string; tags: string[] }[],
+  allowed: string[],
+  entries: [string, number][],
+): number {
+  const fast = new Set(allowed);
+  let count = 0;
+  for (const item of items) {
+    if (fast.has(item.id)) {
+      count += 1;
+    }
+    // ruleid: set-built-in-loop-javascript
+    if (new Set(allowed).has(item.id)) {
+      count += 1;
+    }
+    // ruleid: set-built-in-loop-javascript
+    if (new Map(entries).has(item.id)) {
+      count += 1;
+    }
+    const perItem = new Set(item.tags);
+    const empty = new Set<string>();
+    count += perItem.size + empty.size;
+  }
+  for (const item of items) {
+    const localTags = item.tags;
+    const fromLocal = new Set(localTags);
+    count += fromLocal.size;
+  }
+  return count;
+}

@@ -1,0 +1,21 @@
+func checkMembership(items: [String], allowed: [String], groups: [[String]]) -> Int {
+  let fast = Set(allowed)
+  var count = 0
+  for item in items {
+    if fast.contains(item) {
+      count += 1
+    }
+    // ruleid: set-built-in-loop-swift
+    if Set(allowed).contains(item) {
+      count += 1
+    }
+  }
+  for group in groups {
+    let perGroup = Set(group)
+    let local = group
+    let fromLocal = Set(local)
+    let empty = Set<String>()
+    count += perGroup.count + fromLocal.count + empty.count
+  }
+  return count
+}
