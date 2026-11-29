@@ -94,19 +94,13 @@ def _gate_ui_context(
     return packages, ui_paths
 
 
-def _is_flutter_web_asset(
-    target: PurePosixPath, pkg: PurePosixPath, root: Path | None
-) -> bool:
-    if root is None:
-        return False
+def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
     web_root = PurePosixPath("web") if pkg == PurePosixPath(".") else pkg / "web"
-    return (
-        target.is_relative_to(web_root) and (root / web_root / "index.html").is_file()
-    )
+    return target.is_relative_to(web_root)
 
 
 def _asset_is_native(
-    name: str, packages: list[tuple[PurePosixPath, str]], root: Path | None = None
+    name: str, packages: list[tuple[PurePosixPath, str]]
 ) -> bool | None:
     target = PurePosixPath(name)
     owners = [
@@ -119,7 +113,7 @@ def _asset_is_native(
     max_depth = max(depth for depth, _, _ in owners)
     deepest = [(pkg, language) for depth, pkg, language in owners if depth == max_depth]
     if any(
-        language == "dart" and _is_flutter_web_asset(target, pkg, root)
+        language == "dart" and _is_flutter_web_asset(target, pkg)
         for pkg, language in deepest
     ):
         return False
@@ -210,7 +204,7 @@ def native_visible_set(
     if root is None:
         return any(name.endswith(native_suffixes) for name in visible)
     packages, ui_paths = _gate_ui_context(root)
-    flags = [_asset_is_native(name, packages, root) for name in others]
+    flags = [_asset_is_native(name, packages) for name in others]
     if any(flag is False for flag in flags):
         return False
     if all(flag is True for flag in flags):
