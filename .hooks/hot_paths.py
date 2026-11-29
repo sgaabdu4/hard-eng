@@ -460,7 +460,7 @@ SEMGREP_VALUE_OPTIONS = frozenset(
         "--interfile-timeout",
         "--max-lines-per-finding",
         "--max-chars-per-line",
-        "--dataflow-traces",
+        "--exclude-product",
     }
 )
 NARROW_SEMGREP_OPTIONS = frozenset(
@@ -549,7 +549,10 @@ def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
             continue
         flag, has_eq, value = part.partition("=")
         take_next = (
-            not has_eq and flag in SEMGREP_VALUE_OPTIONS and index + 1 < len(args)
+            not has_eq
+            and flag in SEMGREP_VALUE_OPTIONS
+            and index + 1 < len(args)
+            and not args[index + 1].startswith("-")
         )
         value = args[index + 1] if take_next else value
         index += 2 if take_next else 1

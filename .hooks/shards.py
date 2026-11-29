@@ -55,7 +55,8 @@ MOVED_VARIABLES = {
 SHORT_CONFIG = re.compile(r"-c(?!-)")
 CHECK_LINE = re.compile(r'(\.hooks/hard-eng\.py check --base "\$BASE_SHA")')
 IMPACT_LINE = re.compile(
-    r'(\.hooks/hard-eng\.py impact --base "\$BASE_SHA")(?! --shard\b)'
+    r'(\.hooks/hard-eng\.py impact --base "\$BASE_SHA"(?: --(?:only|skip)-language \w+)?)'
+    r"(?=[ \t]*(?:[>|&;\n]|$))"
 )
 JOB_NAME = re.compile(r"(?m)^  ([\w-]+):\n")
 SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
@@ -213,6 +214,22 @@ def _testpath_starts(base: Path, entry: str) -> list[Path]:
     ]
 
 
+def _testpath_files(start: Path, patterns: list[str]) -> list[Path]:
+    if start.is_file():
+        return (
+            [start]
+            if start.suffix == ".py"
+            and start.name not in {"conftest.py", "__init__.py"}
+            else []
+        )
+    return [
+        path
+        for path in sorted(start.rglob("*.py"))
+        if path.is_file()
+        and any(fnmatchcase(path.name, pattern) for pattern in patterns)
+    ]
+
+
 def discover_test_files(
     root: Path, group: Group, every: list[Group] | None = None
 ) -> tuple[Path, dict[str, int]]:
@@ -228,12 +245,7 @@ def discover_test_files(
     sizes: dict[str, int] = {}
     for entry in testpaths:
         for start in _testpath_starts(base, entry):
-            items = [start] if start.is_file() else sorted(start.rglob("*.py"))
-            for path in items:
-                if not path.is_file() or not any(
-                    fnmatchcase(path.name, pattern) for pattern in patterns
-                ):
-                    continue
+            for path in _testpath_files(start, patterns):
                 rel = path.relative_to(base)
                 if SKIP_TEST_DIRS & set(rel.parts) or any(
                     path.is_relative_to(child) for child in children
