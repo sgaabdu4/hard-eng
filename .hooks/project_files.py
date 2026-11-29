@@ -5,7 +5,8 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Container, Generator, Iterable
+from collections.abc import Callable, Container, Generator, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -94,6 +95,16 @@ def background[T](
         return outcome
 
     return answer
+
+
+def parallel_map[T, U](
+    work: Callable[[T], U], items: Sequence[T], max_workers: int = 8
+) -> list[U]:
+    """Run work across items with a bounded thread pool when there is more than one item."""
+    if len(items) <= 1:
+        return [work(item) for item in items]
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
+        return list(pool.map(work, items))
 
 
 def clean_tree(root: Path) -> tuple[str, bool] | None:

@@ -642,3 +642,31 @@ def test_gitlab_review_fixes_pagination_long_body_uploads_and_merged_results(
         mr_clean, mergeable=False, mergeable_state="dirty"
     )
     assert gitlab_ship._pull_changed(mr_clean, mr_conflict) is True
+
+
+def test_collect_gitlab_usage_fetches_pipeline_jobs_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    import gitlab_tools
+
+    barrier = threading.Barrier(2, timeout=2)
+
+    def fake_items(
+        _root: Path, endpoint: str, _label: str, *, hostname: str | None = None
+    ) -> list[dict[str, object]]:
+        barrier.wait()
+        pid = int(endpoint.split("/pipelines/")[1].split("/")[0])
+        return [{"name": f"job-{pid}", "status": "success", "duration": 60.0}]
+
+    monkeypatch.setattr(gitlab_tools, "glab_api_items", fake_items)
+    grouped, minutes, counts = gitlab_tools._collect_gitlab_usage(
+        tmp_path,
+        "gitlab.com",
+        "acme%2Fapp",
+        [{"id": 1, "source": "push"}, {"id": 2, "source": "merge_request_event"}],
+    )
+    assert counts["jobs"] == 2
+    assert minutes["total"] == 2.0
+    assert ("push", "job-1") in grouped and ("merge_request_event", "job-2") in grouped

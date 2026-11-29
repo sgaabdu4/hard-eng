@@ -3,12 +3,14 @@
 import json
 import re
 import subprocess
+import threading
 import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from gate_config import Gate, JsonObject
+from project_files import KEPT, parallel_map
 from tool_setup import RELEASE_AGE_SECONDS
 
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
@@ -26,14 +28,27 @@ Fetch = Callable[[str], object]
 Stale = tuple[str, str, str]
 
 
+_FETCH_LOCK = threading.Lock()
+
+
 def fetch_json(url: str) -> object:
     import urllib.request
 
     import https_open
 
+    key = ("freshness_fetch", url)
+    with _FETCH_LOCK:
+        store = KEPT.get("listings")
+        if store is not None and key in store:
+            return store[key]
     request = urllib.request.Request(url, headers={"User-Agent": "hard-eng-freshness"})
     with https_open.open_https(request, timeout=60) as response:
-        return json.load(response)
+        payload = json.load(response)
+    with _FETCH_LOCK:
+        store = KEPT.get("listings")
+        if store is not None:
+            store[key] = payload
+    return payload
 
 
 def version_key(version: str, *, strict: bool) -> tuple[tuple[int, ...], int] | None:
@@ -118,11 +133,12 @@ def behind(
     rows: list[tuple[str, str]],
     eligible: Callable[[str], str | None],
 ) -> list[Stale]:
-    found = [(name, current, eligible(name)) for name, current in rows]
+    unique = list(dict.fromkeys(name for name, _ in rows))
+    targets = dict(zip(unique, parallel_map(eligible, unique), strict=True))
     return [
         (name, current, target)
-        for name, current, target in found
-        if target and newer(target, current)
+        for name, current in rows
+        if (target := targets[name]) and newer(target, current)
     ]
 
 

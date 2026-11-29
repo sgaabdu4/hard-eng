@@ -2,6 +2,7 @@
 
 import fnmatch
 import re
+from pathlib import Path
 from urllib.parse import urlparse
 
 BEFORE_AFTER_LABEL = re.compile(r"(?m)^\s*(?:Before|After):")
@@ -126,3 +127,38 @@ def attachment_urls(
             + "(he-ship checks: UI evidence in the PR)"
         )
     return urls
+
+
+def later_base_commits(
+    root: Path, merged: str, base_ref: str, head: str, digests: set[str]
+) -> tuple[list[str], list[str]]:
+    """The commits of the capture and look records of the After images (by digest) that delivered also judges."""
+    from look_records import on_branch, record_heads
+    from ui_proof import browser_record_files
+    from update import COMMIT_ID
+
+    taken = {
+        str(record.get("commit"))
+        for _, record in browser_record_files(root)
+        if record.get("sha256") in digests
+    }
+    judged: list[str] = []
+    refused: list[str] = []
+    for commit in sorted(
+        name
+        for name in taken | record_heads(root, digests)
+        if COMMIT_ID.fullmatch(name)
+    ):
+        if commit in (merged, head) or on_branch(root, commit, merged):
+            continue
+        if not on_branch(root, merged, commit):
+            refused.append(
+                f"The capture at {commit[:12]} is not judged: it is not a commit that holds the merge commit ({merged[:12]})."
+            )
+        elif not on_branch(root, commit, f"refs/remotes/origin/{base_ref}"):
+            refused.append(
+                f"The capture at {commit[:12]} is not judged: it is not on the remote base branch ({base_ref})."
+            )
+        else:
+            judged.append(commit)
+    return judged, refused

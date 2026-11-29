@@ -21,6 +21,7 @@ from native_ui import (
     retry_native_heads,
 )
 from plans import _is_test as is_test_path
+from project_files import parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
 
 HTTP_STATUS_LINE = re.compile(r"(?im)^HTTP/\S+\s+(\d{3})\b")
@@ -695,6 +696,7 @@ def ship_problem(
     plan_rel: str = "",
     plan_digest: str = "",
     full_read: bool = False,
+    downloaded: dict[str, bytes] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `full_read` also needs one look run on this branch, after it left the base, that read every After image with no reuse."""
     from gate_config import generated_sources
@@ -739,7 +741,7 @@ def ship_problem(
         and not is_native(visible, root, native_heads(head))
     ):
         return "the After is a video only; a web change also needs a measured After image, which `browser capture` writes at every width"
-    after = [download(root, url) for url in after_urls]
+    after = _download_all(root, after_urls, downloaded)
     if not after:
         return None
     pr_files = {str(item["filename"]) for item in files}
@@ -854,38 +856,14 @@ def download(root: Path, url: str) -> bytes:
     return result.stdout
 
 
-def later_base_commits(
-    root: Path, merged: str, base_ref: str, head: str, digests: set[str]
-) -> tuple[list[str], list[str]]:
-    """The commits of the capture and look records of the After images (by digest) that delivered also judges: a later commit that holds the merge commit and is on the remote base branch. The second list says why a commit that is neither the PR head, nor older than the merge commit, nor such a commit is not judged."""
-    from look_records import on_branch, record_heads
-    from update import COMMIT_ID
-
-    taken = {
-        str(record.get("commit"))
-        for _, record in browser_record_files(root)
-        if record.get("sha256") in digests
-    }
-    judged: list[str] = []
-    refused: list[str] = []
-    for commit in sorted(
-        name
-        for name in taken | record_heads(root, digests)
-        if COMMIT_ID.fullmatch(name)
-    ):
-        if commit in (merged, head) or on_branch(root, commit, merged):
-            continue
-        if not on_branch(root, merged, commit):
-            refused.append(
-                f"The capture at {commit[:12]} is not judged: it is not a commit that holds the merge commit ({merged[:12]})."
-            )
-        elif not on_branch(root, commit, f"refs/remotes/origin/{base_ref}"):
-            refused.append(
-                f"The capture at {commit[:12]} is not judged: it is not on the remote base branch ({base_ref})."
-            )
-        else:
-            judged.append(commit)
-    return judged, refused
+def _download_all(
+    root: Path, urls: list[str], cache: dict[str, bytes] | None = None
+) -> list[bytes]:
+    store = cache if cache is not None else {}
+    missing = [u for u in dict.fromkeys(urls) if u not in store]
+    fetched = parallel_map(lambda u: download(root, u), missing)
+    store.update(zip(missing, fetched, strict=True))
+    return [store[u] for u in urls]
 
 
 class Described(Protocol):
@@ -904,8 +882,11 @@ def merged_problem(
     problem: str,
     judged_at: Callable[[str], str | None],
     after_urls: list[str],
+    downloaded: dict[str, bytes] | None = None,
 ) -> str | None:
-    """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit (see later_base_commits); else the head's problem, the route and what each commit lacked."""
+    """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit; else the head's problem, the route and what each commit lacked."""
+    from ship_evidence import later_base_commits
+
     notes: list[str] = []
     if merged != pull.head_sha:
         at_merge = judged_at(merged)
@@ -914,7 +895,7 @@ def merged_problem(
         if at_merge != problem:
             notes.append(f"At the merge commit: {at_merge}")
     try:
-        digests = {sha256(download(root, url)) for url in after_urls}
+        digests = {sha256(data) for data in _download_all(root, after_urls, downloaded)}
     except ValueError:
         digests = set()
     later, refused = later_base_commits(
@@ -946,7 +927,14 @@ def ui_evidence(
         urls = attachment_urls(
             pull.body, file_names(files, patterns), patterns, gitlab=gitlab
         )
-        kinds = {url: check_attachment(root, url) for url in urls}
+        unique_urls = list(dict.fromkeys(urls))
+        kinds = dict(
+            zip(
+                unique_urls,
+                parallel_map(lambda u: check_attachment(root, u), unique_urls),
+                strict=True,
+            )
+        )
     except ValueError as error:
         if not merged:
             raise
@@ -957,6 +945,7 @@ def ui_evidence(
     after = [url for url in final if kinds[url].startswith("image/")]
     videos = sum(kinds[url].startswith("video/") for url in final)
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
+    downloaded: dict[str, bytes] = {}
 
     def judged_at(commit: str) -> str | None:
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
@@ -976,6 +965,7 @@ def ui_evidence(
                     plan_rel=plan_rel,
                     plan_digest=plan_digest,
                     full_read=merged is None,
+                    downloaded=downloaded,
                 )
             except ValueError as error:
                 if merged is None:
@@ -984,6 +974,8 @@ def ui_evidence(
 
     problem = judged_at(pull.head_sha)
     if problem and merged:
-        problem = merged_problem(root, pull, merged, problem, judged_at, after)
+        problem = merged_problem(
+            root, pull, merged, problem, judged_at, after, downloaded
+        )
     if problem:
         raise ValueError(f"UI evidence: {problem}")

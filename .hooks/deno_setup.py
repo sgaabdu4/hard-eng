@@ -856,14 +856,9 @@ def deno_stale(
                 seen_pairs.add((spec, current))
                 ceilings.setdefault(spec, None)
                 pairs.append((spec, current))
-    cache: dict[str, str | None] = {}
-
-    def lookup(spec: str) -> str | None:
-        if spec not in cache:
-            cache[spec] = deno_eligible(spec, fetch, cutoff, ceilings[spec])
-        return cache[spec]
-
-    return behind(pairs, lookup)
+    return behind(
+        pairs, lambda spec: deno_eligible(spec, fetch, cutoff, ceilings[spec])
+    )
 
 
 def deno_freshness_step(

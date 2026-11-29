@@ -914,3 +914,25 @@ def test_session_start_survives_a_python_without_the_yaml_module(
     status = agent_hooks.gate_status(root)
     assert status.startswith("Gates: not checked at session start")
     assert "PyYAML" in status
+
+
+def test_erased_swift_parses_files_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    import threading
+
+    import coverage_sources
+
+    a, b = tmp_path / "A.swift", tmp_path / "B.swift"
+    a.write_text("protocol A {}\n")
+    b.write_text("func b() {}\n")
+    barrier = threading.Barrier(2, timeout=2)
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        barrier.wait()
+        out = "(brace_stmt)" if cmd[-1].endswith("B.swift") else "(protocol_decl)"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(coverage_sources.subprocess, "run", fake_run)
+    assert coverage_sources.erased_swift({a, b}) == {a}
