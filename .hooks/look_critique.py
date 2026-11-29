@@ -16,8 +16,10 @@ SCORE_LINE = re.compile(r"(?im)^(?:[-*#]+\s*)?score\s*:\s*(10|[1-9])\s*/\s*10\b"
 TELLS_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?ai-made tells(?:\s*\([^)]*\))?\s*:(.*)$")
 CHANGES_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?top\s+3\s+changes\s*:(.*)$")
 HEADING_LINE = re.compile(
-    r"\s*(?:#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?|[A-Z][A-Za-z0-9 /_-]*:)\s*"
+    r"\s*(?:#{1,6}\s+\S.*|\*\*[^*\n]+\*\*:?|\*\*[^*\n]+:\*\*\s*\S.*|\*\*[^*\n]+\*\*\s*:\s*\S.*|[A-Z][A-Za-z0-9 /_-]*:)\s*"
 )
+TELL_ITEM = re.compile(r"^(?:[-*]\s+|\d+[.)]\s+)(.*)$")
+NONE_LINE = re.compile(r"(?i)^(?:[-*]\s+)?none\.?$")
 WORD_CHAR = re.compile(r"[A-Za-z0-9]")
 NUMBERED_CHANGE = re.compile(r"^(?:[-*]\s*)?([1-3])[.)]\s+(.*)$")
 PROMPT = (
@@ -100,10 +102,15 @@ def _has_tells_section(lines: list[str]) -> bool:
                 return True
             for body in lines[index + 1 :]:
                 cleaned = _clean(body)
+                if not cleaned:
+                    continue
                 if CHANGES_HEAD.match(cleaned) or _is_heading(body):
                     return False
-                if WORD_CHAR.search(cleaned):
+                if NONE_LINE.fullmatch(cleaned):
                     return True
+                return bool(
+                    (item := TELL_ITEM.match(cleaned)) and WORD_CHAR.search(item[1])
+                )
             return False
     return False
 
