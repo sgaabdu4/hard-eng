@@ -738,7 +738,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         if pending
         else None
     )
-    record = combined(images, digests, base, covered, fresh)
+    record = combined(images, digests, base, covered, fresh, root)
     record["head"] = head
     if rel_plan:
         record["plan"] = rel_plan

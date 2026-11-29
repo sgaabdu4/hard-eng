@@ -322,9 +322,48 @@ def covering_record(
     return (best[1], best[2]) if best else None
 
 
-def _carried_heads(item: dict[str, object], base: dict[str, object]) -> list[str]:
+def legacy_carried_heads(
+    root: Path, pending: list[tuple[str, str, object]]
+) -> list[str]:
+    """Earlier heads reachable via owned records matching exact `(sha256, read_at)`."""
+    found: list[str] = []
+    seen: set[tuple[str, str, object]] = set()
+    while pending:
+        hop = pending.pop()
+        if hop in seen:
+            continue
+        seen.add(hop)
+        origin, digest, read_at = hop
+        for earlier in owned_records(root, origin):
+            images = earlier.get("images")
+            for item in images if isinstance(images, list) else ():
+                if (
+                    not isinstance(item, dict)
+                    or item.get("sha256") != digest
+                    or item.get("read_at") != read_at
+                ):
+                    continue
+                if isinstance(heads := item.get("carried_heads"), list):
+                    found.extend(v for v in heads if isinstance(v, str) and v)
+                if isinstance(parent := item.get("carried_from"), str) and parent:
+                    found.append(parent)
+                    pending.append((parent, digest, read_at))
+    return list(dict.fromkeys(found))
+
+
+def _carried_heads(
+    item: dict[str, object], base: dict[str, object], root: Path | None = None
+) -> list[str]:
     prior = item.get("carried_heads")
+    legacy: list[str] = []
+    if root is not None and not isinstance(prior, list):
+        parent = item.get("carried_from")
+        if isinstance(parent, str) and parent:
+            legacy = legacy_carried_heads(
+                root, [(parent, str(item["sha256"]), item.get("read_at"))]
+            )
     raw = (
+        *legacy,
         *(prior if isinstance(prior, list) else ()),
         item.get("carried_from"),
         base.get("carried_from"),
@@ -339,6 +378,7 @@ def combined(
     base: dict[str, object],
     covered: set[str],
     fresh: dict[str, object] | None,
+    root: Path | None = None,
 ) -> dict[str, object]:
     """One record for all images: each covered image keeps its entry from the earlier record, the others come from the new review."""
     record = dict(fresh if fresh is not None else base)
@@ -356,7 +396,7 @@ def combined(
         str(item["sha256"]): {
             **item,
             "carried_from": base.get("head"),
-            "carried_heads": _carried_heads(item, base),
+            "carried_heads": _carried_heads(item, base, root),
         }
         for item in cast(list[dict[str, object]], base.get("images", []))
         if str(item["sha256"]) in covered
