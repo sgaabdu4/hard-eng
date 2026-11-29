@@ -17,6 +17,28 @@ from test_ui_quality import (
 SUITE = 11
 
 
+def _commit_after(root: Path, merge: str, kind: str, removes: bool) -> str:
+    """Commit after the merge commit as `kind` says (see `merged`) and return the commit that the remote base branch points to."""
+    if kind == "side":
+        _native(root, "switch", "-q", "-c", "side", f"{merge}~1")
+    name, text = (
+        ("tests/screen.test.ts", "export {};\n")
+        if kind == "neutral"
+        else ("src/App.tsx", "export const App = () => <p>Fixed</p>;\n")
+    )
+    if removes:
+        _native(root, "rm", "-q", name)
+    else:
+        (root / name).parent.mkdir(exist_ok=True)
+        (root / name).write_text(text)
+        _native(root, "add", "--all")
+    _native(root, "commit", "-qm", "later commit")
+    if kind in {"base", "neutral"}:
+        _native(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        return _native(root, "rev-parse", "HEAD")
+    return merge
+
+
 def merged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -45,26 +67,10 @@ def merged(
     )
     served, remote_base = merge, merge
     if later:
-        if later == "side":
-            _native(root, "switch", "-q", "-c", "side", f"{merge}~1")
-        name, text = (
-            ("tests/screen.test.ts", "export {};\n")
-            if later == "neutral"
-            else ("src/App.tsx", "export const App = () => <p>Fixed</p>;\n")
-        )
-        if later_removes:
-            _native(root, "rm", "-q", name)
-        else:
-            (root / name).parent.mkdir(exist_ok=True)
-            (root / name).write_text(text)
-            _native(root, "add", "--all")
-        _native(root, "commit", "-qm", "later commit")
+        remote_base = _commit_after(root, merge, later, later_removes)
         if later != "neutral":
             served = _native(root, "rev-parse", "HEAD")
             after = measured_after(root, findings=later_findings)
-        if later in {"base", "neutral"}:
-            remote_base = _native(root, "rev-parse", "HEAD")
-            _native(root, "update-ref", "refs/remotes/origin/main", remote_base)
     if taken_at:
         for record in (root / ".hard-eng/browser").glob("*.json"):
             data = json.loads(record.read_text())
