@@ -346,7 +346,9 @@ def group_of(record: dict[str, object], item: str) -> tuple[list[Found], list[st
 
 
 def items_text(found: list[Found], items: list[str]) -> str:
-    """The items of the group under the name of each rule and the reason that opens its Fail line."""
+    """The items of the group; under the name of each rule and the reason that opens its Fail line when there are several rules or a reason, else the items alone (a bare rule name moved the verdicts of the reviewer)."""
+    if len(found) == 1 and not found[0].why:
+        return "\n".join(held(part) for part in found[0].parts if held(part) in items)
     return "\n\n".join(
         "\n".join(
             [
