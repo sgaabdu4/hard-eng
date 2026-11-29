@@ -650,11 +650,11 @@ def _without_test_targets(code: str) -> str:
     return "".join(out)
 
 
-def _swift_package_is_web(text: str, *, check_http: bool) -> bool:
+def _swift_package_is_web(text: str) -> bool:
     code = code_without_comments(text, ".swift")
     return bool(
         SWIFT_WEB_PACKAGE.search(code)
-        or (check_http and SWIFT_HTTP_PRODUCT.search(_without_test_targets(code)))
+        or SWIFT_HTTP_PRODUCT.search(_without_test_targets(code))
     )
 
 
@@ -673,7 +673,7 @@ def _is_web_marker(
         return True
     if path.name == "Package.swift":
         text = _read_at(root, path.as_posix(), commit)
-        return bool(text and _swift_package_is_web(text, check_http=strict_html))
+        return bool(text and _swift_package_is_web(text))
     if swift_resources_exempt and _is_swift_bundled_resource(path):
         return False
     return suffix in WEB_STYLE_SUFFIXES or _is_web_doc_or_script(
