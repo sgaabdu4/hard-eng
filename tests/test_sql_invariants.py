@@ -521,7 +521,7 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
             ),
             "packages/unk/drizzle/0001.sql": (
                 "-- uses JSONB later\n"
-                "CREATE TABLE local_cache (id UUID, name TEXT DEFAULT 'JSONB');\n"
+                "CREATE TABLE local_cache (id UUID, \"serial\" TEXT DEFAULT 'JSONB');\n"
             ),
         },
     )
@@ -569,7 +569,13 @@ def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
         tmp_path,
         "pg-sqlite-filename",
         {
-            "drizzle.config.ts": 'export default { dialect: "postgresql", out: "./drizzle" };\n',
+            "drizzle.config.ts": (
+                "export default {\n"
+                '  // dialect: "sqlite",\n'
+                '  dialect: "postgresql",\n'
+                '  out: "./drizzle",\n'
+                "};\n"
+            ),
             "drizzle/0001_sqlite_imports.sql": (
                 "CREATE TABLE public.sqlite_imports (id UUID NOT NULL, source TEXT);\n"
             ),
@@ -729,7 +735,7 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
         "promote-schema",
         {
             "supabase/config.toml": (
-                'project_id = "demo"\n[api]\nschemas = ["public", "api"]\n'
+                'project_id = "demo"\n[api]\nschemas = ["public", "ReportApi"]\n'
             ),
             "supabase/migrations/001_init.sql": (
                 "CREATE SCHEMA reporting;\n"
@@ -744,14 +750,17 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
     comments.validate_suppressions(promoted, "HEAD", screens=False, full=True)
 
     (promoted / "supabase/migrations/002_promote.sql").write_text(
-        "ALTER SCHEMA reporting RENAME TO api;\n"
-        "GRANT SELECT ON api.summary TO authenticated;\n"
+        'ALTER SCHEMA reporting RENAME TO "ReportApi";\n'
+        'GRANT SELECT ON "ReportApi".summary TO authenticated;\n'
     )
     with pytest.raises(ValueError) as api_exc:
         comments.validate_suppressions(promoted, "HEAD", screens=False, full=True)
     api_msg = str(api_exc.value)
-    assert "moves api.secrets into api without ENABLE ROW LEVEL SECURITY" in api_msg
-    assert "defines view api.summary without security_invoker = true" in api_msg
+    assert (
+        "moves ReportApi.secrets into ReportApi without ENABLE ROW LEVEL SECURITY"
+        in api_msg
+    )
+    assert "defines view ReportApi.summary without security_invoker = true" in api_msg
 
     (promoted / "supabase/migrations/002_promote.sql").write_text(
         "ALTER SCHEMA reporting RENAME TO public;\n"

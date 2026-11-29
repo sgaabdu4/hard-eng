@@ -166,9 +166,7 @@ def _supabase_exposed_schemas(name: str, text: str) -> frozenset[str]:
     if raw is None:
         raw = data.get("schemas")
     if isinstance(raw, list):
-        schemas.update(
-            s.strip().lower() for s in raw if isinstance(s, str) and s.strip()
-        )
+        schemas.update(s.strip() for s in raw if isinstance(s, str) and s.strip())
     return frozenset(schemas)
 
 
@@ -267,6 +265,15 @@ def _drizzle_matches_scope(anc: PurePosixPath, content: str, scope: str) -> bool
     return scope == default_dir or scope.startswith(f"{default_dir}/")
 
 
+def _drizzle_sqlite_decision(anc: PurePosixPath, raw: str, scope: str) -> bool | None:
+    content = code_without_comments(raw, ".ts")
+    if not _drizzle_matches_scope(anc, content, scope):
+        return None
+    if DRIZZLE_SQLITE_RE.search(content):
+        return True
+    return False if DRIZZLE_DIALECT_RE.search(content) else None
+
+
 def _ancestor_sqlite_decision(
     anc: PurePosixPath, scope: str, texts: dict[str, str], total_scopes: int
 ) -> bool | None:
@@ -281,13 +288,10 @@ def _ancestor_sqlite_decision(
             if PRISMA_PROVIDER_RE.search(content):
                 return False
     for cfg in DRIZZLE_CONFIG_NAMES:
-        if (content := texts.get(f"{prefix}{cfg}")) is not None and (
-            _drizzle_matches_scope(anc, content, scope)
-        ):
-            if DRIZZLE_SQLITE_RE.search(content):
-                return True
-            if DRIZZLE_DIALECT_RE.search(content):
-                return False
+        if (raw := texts.get(f"{prefix}{cfg}")) is not None and (
+            decision := _drizzle_sqlite_decision(anc, raw, scope)
+        ) is not None:
+            return decision
     return None
 
 
