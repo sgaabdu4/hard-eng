@@ -321,6 +321,66 @@ def test_multiline_string_indentation_edit_in_swiftui_view_remains_visible() -> 
     )
     assert is_visible(Change("Sources/App/HelpView.swift", indent_patch, source))
 
+    blank_line_source = (
+        "import SwiftUI\n"
+        "struct HelpView: View {\n"
+        "  var body: some View {\n"
+        '    Text(verbatim: """\n'
+        "      Line one\n"
+        "\n"
+        "      Line two\n"
+        '      """)\n'
+        "  }\n"
+        "}\n"
+    )
+    blank_line_patch = (
+        '@@ -5,3 +5,4 @@\n       Line one\n+\n       Line two\n       """)\n'
+    )
+    assert is_visible(
+        Change("Sources/App/HelpView.swift", blank_line_patch, blank_line_source)
+    )
+
+    inline_comment_source = (
+        "import AppKit\n"
+        "final class ToolbarView: NSStackView {\n"
+        "  /* much longer comment */ let count = 1\n"
+        "}\n"
+    )
+    inline_comment_patch = (
+        "@@ -2,3 +2,3 @@\n"
+        " final class ToolbarView: NSStackView {\n"
+        "-  /* a */ let count = 1\n"
+        "+  /* much longer comment */ let count = 1\n"
+        " }\n"
+    )
+    assert not is_visible(
+        Change(
+            "Sources/App/ToolbarView.swift", inline_comment_patch, inline_comment_source
+        )
+    )
+
+    return_newline_source = (
+        "import SwiftUI\n"
+        "struct HelpView: View {\n"
+        "  var body: some View {\n"
+        '    return Text("Hi")\n'
+        "  }\n"
+        "}\n"
+    )
+    return_newline_patch = (
+        "@@ -3,4 +3,3 @@\n"
+        "   var body: some View {\n"
+        "-    return\n"
+        '-    Text("Hi")\n'
+        '+    return Text("Hi")\n'
+        "   }\n"
+    )
+    assert is_visible(
+        Change(
+            "Sources/App/HelpView.swift", return_newline_patch, return_newline_source
+        )
+    )
+
 
 def test_xcode_asset_catalog_and_apple_resources_stay_native_while_web_files_fail_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -492,3 +552,123 @@ def test_root_swift_package_allows_untouched_offline_help_css_but_blocks_edited_
     native_ready(vapor_fixture, vapor_fake, monkeypatch)
     with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
         ready(vapor_fixture.root, vapor_fixture)
+
+
+def test_swift_public_site_css_fails_closed_while_bundled_resources_and_carried_look_stay_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import look
+    import native_ui
+    import shipping
+    import ui_proof
+    from conftest import commit, git
+    from test_shipping import _UI_BODY, _UNDO, _check
+    from test_ui_native_set import APPKIT_TOOLBAR, _write_carried_look
+    from test_ui_quality import (
+        NO_UX,
+        file_change,
+        native_ready,
+        ready,
+        serve_attachments,
+        ship_setup,
+        write_look,
+    )
+
+    for folder in ("public-css-server", "bundled-help-in-sources", "carried-help-css"):
+        (tmp_path / folder).mkdir()
+
+    server_fixture, server_fake = ship_setup(
+        tmp_path / "public-css-server",
+        monkeypatch,
+        ux=NO_UX,
+        files=[file_change("Sources/App/HomePage.swift", '+let html = "<h1>Hi</h1>"')],
+        committed={
+            "Sources/App/HomePage.swift": 'let html = "<h1>Hi</h1>"\n',
+            "Public/site.css": "body { color: #111; }\n",
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    gates = json.loads((server_fixture.root / "hard-eng.gates.json").read_text())
+    gates["shipping"]["ui_paths"] = ["Sources/**", "Public/**"]
+    (server_fixture.root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    commit(server_fixture.root, "add public ui_paths")
+    server_head = git(server_fixture.root, "rev-parse", "HEAD").strip()
+    server_head_obj = server_fake.pulls[0]["head"]
+    assert isinstance(server_head_obj, dict)
+    server_fake.pulls[0]["head"] = {**server_head_obj, "sha": server_head}
+    server_fake.check_payload = [
+        {"total_count": 1, "check_runs": [_check(server_head)]}
+    ]
+    after_srv = b"server-shot"
+    srv_record = write_look(server_fixture.root, server_head, after_srv)
+    server_fake.pulls[0]["body"] = f"{_UI_BODY}\n{look.block_text(srv_record)}\n{_UNDO}"
+    serve_attachments(monkeypatch, after_srv)
+    with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
+        ready(server_fixture.root, server_fixture)
+
+    help_fixture, help_fake = ship_setup(
+        tmp_path / "bundled-help-in-sources",
+        monkeypatch,
+        files=[file_change("Sources/App/ToolbarView.swift", "+  let updated = true")],
+        committed={
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Sources/App/Resources/Help/index.html": "<html><body>Help</body></html>\n",
+            "Sources/App/Resources/Help/style.css": "body { font-size: 13px; }\n",
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(help_fixture, help_fake, monkeypatch)
+    ready(help_fixture.root, help_fixture)
+    for resource in (
+        "Sources/App/Resources/Help/index.html",
+        "Sources/App/Resources/Help/style.css",
+    ):
+        assert not ui_proof.is_native(
+            ["Sources/App/ToolbarView.swift", resource],
+            help_fixture.root,
+        )
+
+    carried_fixture, _ = ship_setup(
+        tmp_path / "carried-help-css",
+        monkeypatch,
+        files=[file_change("Sources/App/ToolbarView.swift", "+  let updated = true")],
+        committed={
+            "Sources/App/ToolbarView.swift": APPKIT_TOOLBAR,
+            "Sources/App/Resources/Help/style.css": "body { font-size: 13px; }\n",
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    root = carried_fixture.root
+    after = b"appkit-toolbar-shot"
+    old_record = write_look(root, carried_fixture.head, after)
+    (root / "Tests").mkdir()
+    (root / "Tests/ToolbarTests.swift").write_text("func testToolbar() {}\n")
+    commit(root, "add unit test")
+    later_head = git(root, "rev-parse", "HEAD").strip()
+    carried = _write_carried_look(
+        root, tmp_path / "carried-help-css", old_record, later_head, after
+    )
+    serve_attachments(monkeypatch, after)
+    assert not native_ui.backing_record_is_web(
+        root,
+        later_head,
+        ["Sources/App/ToolbarView.swift"],
+        {ui_proof.sha256(after)},
+        lambda _: True,
+    )
+    assert (
+        ui_proof.ship_problem(
+            root,
+            later_head,
+            f"{_UI_BODY}\n{look.block_text(carried)}\n{_UNDO}",
+            [file_change("Sources/App/ToolbarView.swift", "+  let updated = true")],
+            ["Sources/**"],
+            (root / "PLAN.md").read_text(),
+            ["https://github.com/user-attachments/assets/new-image"],
+            "main",
+            full_read=False,
+        )
+        is None
+    )
