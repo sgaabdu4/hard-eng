@@ -267,6 +267,15 @@ def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     return environment
 
 
+def command_uv_env(
+    command: list[str], base: Mapping[str, str] | None = None
+) -> dict[str, str] | None:
+    """Use Hard Eng's scanner uv cache when a managed command invokes uvx."""
+    if command[:1] == ["uvx"]:
+        return scanner_uv_env(base)
+    return None if base is None else dict(base)
+
+
 def managed_command(
     command: list[str], directory: Path | None = None, now: datetime | None = None
 ) -> list[str]:
@@ -594,33 +603,60 @@ def newest_launcher(launchers: Path) -> Path | None:
     )
 
 
+@contextmanager
+def held_launcher(launchers: Path) -> Generator[Path | None]:
+    """Hold LOCK_SH on the newest installed mise launcher so pruning cannot drop it."""
+    for _ in range(2):
+        launcher = newest_launcher(launchers)
+        if launcher is None:
+            yield None
+            return
+        launchers.mkdir(parents=True, exist_ok=True)
+        with (launchers / f"{launcher.name}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            if (launcher / MISE_BINARY).is_file():
+                yield launcher
+                return
+    yield None
+
+
 def use_installed_tools(
     batch: list[str], storage: Path, environment: dict[str, str], timeout: float
 ) -> bool:
     """Resolve already-installed tool versions without any network request."""
-    launcher = newest_launcher(storage / "mise-launcher")
-    if launcher is None:
-        return False
-    result = subprocess.run(
-        [str(launcher / MISE_BINARY), "--no-config", "env", "--json", *batch],
-        cwd=storage,
-        text=True,
-        timeout=timeout,
-        capture_output=True,
-        check=False,
-        env={**environment, "MISE_OFFLINE": "1", "MISE_NPM_PACKAGE_MANAGER": "bun"},
-    )
-    if result.returncode != 0 or "Failed to resolve tool version" in result.stderr:
-        return False
-    export_tool_paths(result.stdout, Path(environment["MISE_DATA_DIR"]))
-    return not broken_tools(batch, Path(environment["MISE_DATA_DIR"]), timeout)
+    with held_launcher(storage / "mise-launcher") as launcher:
+        if launcher is None:
+            return False
+        storage.mkdir(parents=True, exist_ok=True)
+        with (storage / "install.lock").open("a") as install:
+            fcntl.flock(install, fcntl.LOCK_SH)
+            result = subprocess.run(
+                [str(launcher / MISE_BINARY), "--no-config", "env", "--json", *batch],
+                cwd=storage,
+                text=True,
+                timeout=timeout,
+                capture_output=True,
+                check=False,
+                env={
+                    **environment,
+                    "MISE_OFFLINE": "1",
+                    "MISE_NPM_PACKAGE_MANAGER": "bun",
+                },
+            )
+            if (
+                result.returncode != 0
+                or "Failed to resolve tool version" in result.stderr
+            ):
+                return False
+            data_directory = Path(environment["MISE_DATA_DIR"])
+            export_tool_paths(result.stdout, data_directory)
+            return not broken_tools(batch, data_directory, timeout)
 
 
 def broken_tools(
     batch: list[str], data_directory: Path, timeout: float
-) -> dict[str, str]:
-    """Each installed npm tool that fails `--version`, such as a release published
-    without its platform binary, mapped to the reason."""
+) -> dict[str, tuple[str, str]]:
+    """Each installed npm tool that fails `--version`, mapped to `(version, reason)`."""
     names = {spec: name for name, spec in PACKAGES.items() if spec.startswith("npm:")}
     probes = {}
     for tool in batch:
@@ -657,7 +693,7 @@ def broken_tools(
         )
         # The executable sits in <installs>/<tool>/<version link>/bin.
         version = Path(executable).parents[1].resolve().name
-        broken[tool] = f"tool install broken: {name} {version} {reason}"
+        broken[tool] = (version, f"tool install broken: {name} {version} {reason}")
     return broken
 
 
@@ -738,15 +774,16 @@ def _install_and_export(
         return
     # An age-allowed release can lack its platform binary while a newer one fixes it.
     print(
-        "Reinstall at the newest release: " + "; ".join(broken.values()),
+        "Reinstall at the newest release: "
+        + "; ".join(reason for _, reason in broken.values()),
         file=sys.stderr,
         flush=True,
     )
-    names = [tool_name(tool) for tool in broken]
-    retry = [bun_age(name + "@latest", 0) for name in names]
+    remove = [f"{tool_name(tool)}@{version}" for tool, (version, _) in broken.items()]
+    retry = [bun_age(tool_name(tool) + "@latest", 0) for tool in broken]
     command[4] = "MISE_MINIMUM_RELEASE_AGE=0"
     for arguments in (
-        ["uninstall", "--all", *names],
+        ["uninstall", *remove],
         ["install", *retry],
         ["env", "--json", *retry],
     ):
@@ -756,7 +793,7 @@ def _install_and_export(
     export_tool_paths(result.stdout, data_directory)
     broken = broken_tools(retry, data_directory, timeout)
     if broken:
-        raise ValueError("; ".join(broken.values()))
+        raise ValueError("; ".join(reason for _, reason in broken.values()))
 
 
 def bun_node(storage: Path, environment: dict[str, str]) -> None:
@@ -829,11 +866,12 @@ def export_tool_paths(output: str, data_directory: Path) -> None:
         environment.get("PATH"), str
     ):
         raise TypeError("Native tool setup did not return an executable PATH")
+    resolved_data = data_directory.resolve()
     tool_paths = [
-        path
+        str(resolved)
         for path in environment["PATH"].split(os.pathsep)
-        if Path(path).resolve().is_relative_to(data_directory.resolve())
-        and Path(path).parts[-2:] != ("node_modules", ".bin")
+        if (resolved := Path(path).resolve()).is_relative_to(resolved_data)
+        and resolved.parts[-2:] != ("node_modules", ".bin")
     ]
     os.environ["PATH"] = os.pathsep.join([*tool_paths, os.environ["PATH"]])
 

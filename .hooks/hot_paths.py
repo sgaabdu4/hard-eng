@@ -19,7 +19,7 @@ from gate_config import (
 )
 from generated_marks import generated_sources
 from source_scan import code_step, code_without_comments
-from tool_setup import managed_command
+from tool_setup import command_uv_env, managed_command
 
 Place = TypedDict("Place", {"line": int, "col": int})
 Span = TypedDict("Span", {"path": str, "start": Place, "end": Place})
@@ -102,6 +102,7 @@ def findings(root: Path, targets: list[str], timeout: float) -> list[dict[str, o
         result = subprocess.run(
             [*command, "--quiet", "--json", "--timeout", RULE_CLOCK, *targets],
             cwd=root,
+            env=command_uv_env(command),
             capture_output=True,
             text=True,
             timeout=timeout,

@@ -912,10 +912,10 @@ def outside_lib_coverage(package: Group) -> None:
 
 
 def python_interpreter(directory: Path, timeout: float) -> str:
-    from tool_setup import managed_command
+    from tool_setup import command_uv_env, managed_command
 
     manager, _, _ = dependency_command(directory, "python")
-    command = (
+    command = managed_command(
         ["uv", "run", "--no-sync", "python", "-c", "import sys; print(sys.executable)"]
         if manager == "uv"
         else ["poetry", "env", "info", "--executable"]
@@ -923,11 +923,11 @@ def python_interpreter(directory: Path, timeout: float) -> str:
     environment = dict(os.environ)
     environment.pop("VIRTUAL_ENV", None)
     return subprocess.check_output(
-        managed_command(command),
+        command,
         cwd=directory,
         text=True,
         timeout=timeout,
-        env=environment,
+        env=command_uv_env(command, environment),
     ).strip()
 
 
