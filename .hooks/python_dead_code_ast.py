@@ -102,17 +102,22 @@ def _snapshot_keys[T](
 
 
 def _merge_channel[T](
-    keys: set[str],
     deltas: list[dict[str, set[T] | None]],
+    total_paths: int,
     getter: Callable[[str], set[T] | None],
     setter: Callable[[str, set[T] | None], None],
 ) -> None:
-    for key in keys:
-        merged: set[T] = set()
-        for delta in deltas:
-            val = delta[key] if key in delta else getter(key)
+    unioned: dict[str, set[T]] = {}
+    touched: dict[str, int] = {}
+    for delta in deltas:
+        for key, val in delta.items():
+            touched[key] = touched.get(key, 0) + 1
+            bucket = unioned.setdefault(key, set())
             if val:
-                merged.update(val)
+                bucket.update(val)
+    for key, merged in unioned.items():
+        if touched[key] < total_paths and (pre := getter(key)):
+            merged.update(pre)
         setter(key, merged if merged else None)
 
 
@@ -317,21 +322,17 @@ def _run_branches(
 ) -> None:
     mod_deltas: list[dict[str, set[str] | None]] = []
     sym_deltas: list[dict[str, set[tuple[str, str]] | None]] = []
-    mod_keys: set[str] = set()
-    sym_keys: set[str] = set()
     for runner in runners:
         p_mods, p_syms = _capture_branch(live_env, runner)
-        mod_deltas.append(p_mods)
-        sym_deltas.append(p_syms)
-        mod_keys.update(p_mods)
-        sym_keys.update(p_syms)
-    if not mod_keys and not sym_keys:
-        return
-    if include_fallthrough:
-        mod_deltas.append({})
-        sym_deltas.append({})
-    _merge_channel(mod_keys, mod_deltas, live_env.get_mod, live_env.set_mod)
-    _merge_channel(sym_keys, sym_deltas, live_env.get_sym, live_env.set_sym)
+        if p_mods:
+            mod_deltas.append(p_mods)
+        if p_syms:
+            sym_deltas.append(p_syms)
+    total_paths = len(runners) + (1 if include_fallthrough else 0)
+    if mod_deltas:
+        _merge_channel(mod_deltas, total_paths, live_env.get_mod, live_env.set_mod)
+    if sym_deltas:
+        _merge_channel(sym_deltas, total_paths, live_env.get_sym, live_env.set_sym)
 
 
 def _walk_scope_body(
@@ -357,14 +358,22 @@ def _walk_scope_body(
 def _walk_if(
     node: ast.If, fctx: _FileContext, live_env: _ScopeEnv, closure_env: _ScopeEnv
 ) -> None:
-    _walk_node(node.test, fctx, live_env, closure_env)
-    _run_branches(
-        live_env,
-        [
-            lambda: _walk_stmts(node.body, fctx, live_env, closure_env),
-            lambda: _walk_stmts(node.orelse, fctx, live_env, closure_env),
-        ],
-    )
+    runners: list[Callable[[], None]] = []
+    cur: ast.If | None = node
+    tail: list[ast.stmt] = []
+    while cur is not None:
+        _walk_node(cur.test, fctx, live_env, closure_env)
+        runners.append(
+            lambda body=cur.body: _walk_stmts(body, fctx, live_env, closure_env)
+        )
+        if len(cur.orelse) == 1 and isinstance(cur.orelse[0], ast.If):
+            cur = cur.orelse[0]
+        else:
+            tail = cur.orelse
+            cur = None
+    if tail:
+        runners.append(lambda: _walk_stmts(tail, fctx, live_env, closure_env))
+    _run_branches(live_env, runners, include_fallthrough=not tail)
 
 
 def _walk_try(
@@ -376,35 +385,36 @@ def _walk_try(
     try_frame = _UndoFrame({}, {})
     live_env.undo.append(try_frame)
     _walk_stmts(node.body, fctx, live_env, closure_env)
-    try_mod_keys = set(try_frame.mods)
-    try_sym_keys = set(try_frame.syms)
-    try_post_mods = _snapshot_keys(try_mod_keys, live_env.get_mod)
-    try_post_syms = _snapshot_keys(try_sym_keys, live_env.get_sym)
+    try_post_mods = _snapshot_keys(try_frame.mods, live_env.get_mod)
+    try_post_syms = _snapshot_keys(try_frame.syms, live_env.get_sym)
     else_mods, else_syms = _capture_branch(
         live_env, lambda: _walk_stmts(node.orelse, fctx, live_env, closure_env)
     )
     live_env.undo.pop()
     _undo_restore(live_env.mods, try_frame.mods)
     _undo_restore(live_env.syms, try_frame.syms)
-    mod_deltas: list[dict[str, set[str] | None]] = [{**try_post_mods, **else_mods}]
-    sym_deltas: list[dict[str, set[tuple[str, str]] | None]] = [
-        {**try_post_syms, **else_syms}
-    ]
+    try_else_mods = {**try_post_mods, **else_mods}
+    try_else_syms = {**try_post_syms, **else_syms}
+    mod_deltas = [try_else_mods] if try_else_mods else []
+    sym_deltas = [try_else_syms] if try_else_syms else []
     if node.handlers:
-        _walk_try_handlers(
+        h_mods, h_syms = _walk_try_handlers(
             node.handlers,
             fctx,
             live_env,
             closure_env,
-            (try_mod_keys, try_sym_keys),
-            (try_post_mods, try_post_syms),
-            (mod_deltas, sym_deltas),
+            try_post_mods,
+            try_post_syms,
         )
-    all_mod_keys = {k for delta in mod_deltas for k in delta}
-    all_sym_keys = {k for delta in sym_deltas for k in delta}
-    if all_mod_keys or all_sym_keys:
-        _merge_channel(all_mod_keys, mod_deltas, live_env.get_mod, live_env.set_mod)
-        _merge_channel(all_sym_keys, sym_deltas, live_env.get_sym, live_env.set_sym)
+        if h_mods:
+            mod_deltas.append(h_mods)
+        if h_syms:
+            sym_deltas.append(h_syms)
+    total_paths = 2 if node.handlers else 1
+    if mod_deltas:
+        _merge_channel(mod_deltas, total_paths, live_env.get_mod, live_env.set_mod)
+    if sym_deltas:
+        _merge_channel(sym_deltas, total_paths, live_env.get_sym, live_env.set_sym)
     _walk_stmts(node.finalbody, fctx, live_env, closure_env)
 
 
@@ -413,33 +423,31 @@ def _walk_try_handlers(
     fctx: _FileContext,
     live_env: _ScopeEnv,
     closure_env: _ScopeEnv,
-    try_keys: tuple[set[str], set[str]],
-    try_posts: tuple[
-        dict[str, set[str] | None], dict[str, set[tuple[str, str]] | None]
-    ],
-    out_deltas: tuple[
-        list[dict[str, set[str] | None]],
-        list[dict[str, set[tuple[str, str]] | None]],
-    ],
-) -> None:
+    try_post_mods: dict[str, set[str] | None],
+    try_post_syms: dict[str, set[tuple[str, str]] | None],
+) -> tuple[dict[str, set[str] | None], dict[str, set[tuple[str, str]] | None]]:
     base_frame = _UndoFrame({}, {})
     live_env.undo.append(base_frame)
-    _merge_channel(try_keys[0], [{}, try_posts[0]], live_env.get_mod, live_env.set_mod)
-    _merge_channel(try_keys[1], [{}, try_posts[1]], live_env.get_sym, live_env.set_sym)
-    base_mods = _snapshot_keys(try_keys[0], live_env.get_mod)
-    base_syms = _snapshot_keys(try_keys[1], live_env.get_sym)
+    if try_post_mods:
+        _merge_channel([try_post_mods], 2, live_env.get_mod, live_env.set_mod)
+    if try_post_syms:
+        _merge_channel([try_post_syms], 2, live_env.get_sym, live_env.set_sym)
     for handler in handlers:
         if handler.type is not None:
             _walk_node(handler.type, fctx, live_env, closure_env)
-        h_mods, h_syms = _capture_branch(
-            live_env,
-            lambda body=handler.body: _walk_stmts(body, fctx, live_env, closure_env),
-        )
-        out_deltas[0].append({**base_mods, **h_mods})
-        out_deltas[1].append({**base_syms, **h_syms})
+    _run_branches(
+        live_env,
+        [
+            lambda body=h.body: _walk_stmts(body, fctx, live_env, closure_env)
+            for h in handlers
+        ],
+    )
+    post_mods = _snapshot_keys(base_frame.mods, live_env.get_mod)
+    post_syms = _snapshot_keys(base_frame.syms, live_env.get_sym)
     live_env.undo.pop()
     _undo_restore(live_env.mods, base_frame.mods)
     _undo_restore(live_env.syms, base_frame.syms)
+    return post_mods, post_syms
 
 
 def _walk_match(
@@ -511,7 +519,12 @@ def _walk_node(
         return
     if isinstance(node, ast.Lambda):
         _walk_non_body_fields(node, fctx, live_env, closure_env)
-        _walk_node(node.body, fctx, _ScopeEnv(parent=closure_env), closure_env)
+        _walk_node(
+            node.body,
+            fctx,
+            _ScopeEnv(parent=closure_env, current_def=live_env.current_def),
+            closure_env,
+        )
         return
     if isinstance(node, ast.ClassDef):
         _walk_non_body_fields(node, fctx, live_env, closure_env)

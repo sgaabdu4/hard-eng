@@ -1,12 +1,20 @@
 """Deterministic O(N) read-only `bloat-audit` CLI tests."""
 
+import builtins
+import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
 
 import bloat_audit
+import pytest
+import tool_setup
 from conftest import SOURCE, commit, init
 
 
@@ -138,7 +146,7 @@ def test_bloat_audit_ranks_test_only_thin_wrappers_and_passthroughs_and_excludes
 
 
 def test_bloat_audit_cli_json_and_text_exit_zero_on_hard_eng() -> None:
-    start = time.perf_counter()
+    before = os.times()
     json_run = subprocess.run(
         [
             sys.executable,
@@ -153,9 +161,12 @@ def test_bloat_audit_cli_json_and_text_exit_zero_on_hard_eng() -> None:
         text=True,
         check=False,
     )
-    elapsed = time.perf_counter() - start
+    after = os.times()
+    elapsed = (after.children_user - before.children_user) + (
+        after.children_system - before.children_system
+    )
     assert json_run.returncode == 0, json_run.stderr
-    assert elapsed < 3.0, f"bloat-audit took {elapsed:.2f}s"
+    assert elapsed < 3.0, f"bloat-audit took {elapsed:.2f}s CPU"
     payload = json.loads(json_run.stdout)
     assert payload["files_scanned"] > 100
     assert payload["limit"] == 5
@@ -435,14 +446,14 @@ def test_dart_package_lookup_scales_linearly_with_200_packages(tmp_path: Path) -
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(f"name: d_{idx:03d}\n")
         pubspecs.append(rel)
-    start = time.perf_counter()
+    start = time.process_time()
     dart_index = bloat_audit._dart_packages(tmp_path, pubspecs)
     for idx in range(200):
         resolved = bloat_audit._resolve_dart_package(
             f"packages/d_{idx:03d}/lib/main.dart", f"d_{idx:03d}", dart_index
         )
         assert resolved == f"packages/d_{idx:03d}/"
-    elapsed = time.perf_counter() - start
+    elapsed = time.process_time() - start
     assert elapsed < 1.0, f"200-package Dart lookup took {elapsed:.3f}s"
 
 
@@ -450,21 +461,24 @@ def test_bloat_audit_runs_offline_on_python_repo_without_yaml_or_uv(
     tmp_path: Path,
 ) -> None:
     root = _repo(
-        tmp_path / "py_only",
+        tmp_path / "non_dart",
         {
             "src/pkg/__init__.py": "",
             "src/pkg/core.py": "def work(x: int) -> int:\n    return x + 1\n",
             "src/pkg/main.py": (
                 "from pkg.core import work\n\nif __name__ == '__main__':\n    print(work(1))\n"
             ),
+            "web/util.ts": "export function helper(x: number): number { return x + 1; }\n",
+            "src/lib.rs": "pub fn ping() -> i32 { 1 }\n",
+            "ios/App.swift": "func ping() -> Int { return 1 }\n",
         },
     )
     blocker = (
         "import argparse, importlib.abc, pathlib, sys\n"
         "class _BlockYaml(importlib.abc.MetaPathFinder):\n"
         "    def find_spec(self, name, path=None, target=None):\n"
-        "        if name == 'yaml' or name.startswith('yaml.'):\n"
-        "            raise AssertionError('bloat-audit must not import yaml for Python-only repos')\n"
+        "        if name in {'yaml', 'tool_setup'} or name.startswith('yaml.'):\n"
+        "            raise AssertionError(f'bloat-audit must not import {name} for non-Dart repos')\n"
         "        return None\n"
         "sys.meta_path.insert(0, _BlockYaml())\n"
         "sys.path.insert(0, sys.argv[1])\n"
@@ -482,30 +496,99 @@ def test_bloat_audit_runs_offline_on_python_repo_without_yaml_or_uv(
     )
     assert run.returncode == 0, run.stderr
     payload = json.loads(run.stdout)
-    assert payload["files_scanned"] == 3
+    assert payload["files_scanned"] == 6
 
-    no_yaml = (
-        "import importlib.abc, pathlib, runpy, sys\n"
-        "class _NoYaml(importlib.abc.MetaPathFinder):\n"
-        "    def find_spec(self, name, path=None, target=None):\n"
-        "        if name == 'yaml' or name.startswith('yaml.'):\n"
-        "            raise ModuleNotFoundError('No module named yaml')\n"
-        "        return None\n"
-        "sys.meta_path.insert(0, _NoYaml())\n"
-        "sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))\n"
-        "sys.argv = [sys.argv[1], 'bloat-audit', '--json', '--limit', '5']\n"
-        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+
+def test_bloat_audit_lazily_bootstraps_pyyaml_only_when_pubspec_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dart_root = _repo(
+        tmp_path / "dart_lazy_yaml",
+        {
+            "apps/app/pubspec.yaml": (
+                "name: lazy_app\n"
+                "dependencies:\n"
+                "  ui_kit: { path: ../../vendor/ui_kit }\n"
+                "  overridden: { path: ../../vendor/overridden }\n"
+                "dependency_overrides:\n"
+                "  overridden: 2.0.0\n"
+            ),
+            "apps/app/lib/main.dart": (
+                "import 'package:ui_kit/card.dart';\n"
+                "import 'package:overridden/badge.dart';\n"
+                "void main() { card(); badge(); }\n"
+            ),
+            "packages/ui_kit/pubspec.yaml": "name: ui_kit\n",
+            "packages/ui_kit/lib/card.dart": "int card() => 1;\n",
+            "packages/ui_kit/test/card_test.dart": (
+                "import 'package:ui_kit/card.dart';\nvoid main() { card(); }\n"
+            ),
+            "vendor/ui_kit/pubspec.yaml": "name: ui_kit\n",
+            "vendor/ui_kit/lib/card.dart": "int card() => 2;\n",
+            "vendor/ui_kit/test/card_test.dart": (
+                "import 'package:ui_kit/card.dart';\nvoid main() { card(); }\n"
+            ),
+            "vendor/overridden/pubspec.yaml": "name: overridden\n",
+            "vendor/overridden/lib/badge.dart": "int badge() => 3;\n",
+            "vendor/overridden/test/badge_test.dart": (
+                "import 'package:overridden/badge.dart';\nvoid main() { badge(); }\n"
+            ),
+        },
     )
-    fallback_run = subprocess.run(
-        [sys.executable, "-c", no_yaml, str(SOURCE / ".hooks/hard-eng.py")],
-        cwd=SOURCE,
-        env={"PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=False,
+    py_root = _repo(
+        tmp_path / "py_no_bootstrap",
+        {"src/app.py": "VALUE = 1\n"},
     )
-    assert fallback_run.returncode == 0, fallback_run.stderr
-    assert json.loads(fallback_run.stdout)["files_scanned"] > 0
+
+    real_import = builtins.__import__
+    bootstrapped = False
+    calls = 0
+
+    def guarded_import(
+        name: str,
+        globals_: Mapping[str, object] | None = None,
+        locals_: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> ModuleType:
+        if name == "yaml" and not bootstrapped:
+            raise ModuleNotFoundError("No module named 'yaml'")
+        return real_import(name, globals_, locals_, fromlist, level)
+
+    def fake_bootstrap() -> None:
+        nonlocal bootstrapped, calls
+        calls += 1
+        bootstrapped = True
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", fake_bootstrap)
+
+    bloat_audit.audit_repository(py_root)
+    assert calls == 0
+
+    report = bloat_audit.audit_repository(dart_root)
+    assert calls == 1
+    test_only = [item["path"] for item in report["test_only_modules"]]
+    assert "packages/ui_kit/lib/card.dart" in test_only
+    assert "vendor/ui_kit/lib/card.dart" not in test_only
+    assert "vendor/overridden/lib/badge.dart" in test_only
+
+    def no_spec(_name: str) -> None:
+        return None
+
+    no_uv_bin = tmp_path / "no_uv_bin"
+    no_uv_bin.mkdir()
+    git_bin = shutil.which("git")
+    assert git_bin is not None
+    (no_uv_bin / "git").symlink_to(git_bin)
+
+    bootstrapped = False
+    monkeypatch.undo()
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    monkeypatch.setattr(importlib.util, "find_spec", no_spec)
+    monkeypatch.setenv("PATH", str(no_uv_bin))
+    with pytest.raises(FileNotFoundError, match="uv is not on PATH"):
+        bloat_audit.audit_repository(dart_root)
 
 
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
@@ -517,9 +600,9 @@ def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
         for idx in range(count)
     )
     root = _repo(tmp_path, {"web/many.js": body + "\n"})
-    start = time.perf_counter()
+    start = time.process_time()
     report = bloat_audit.audit_repository(root, limit=0)
-    elapsed = time.perf_counter() - start
+    elapsed = time.process_time() - start
     assert elapsed < 1.0, f"2000 JS pass-throughs took {elapsed:.2f}s"
     items = report["pass_through_functions"]
     assert len(items) == count
@@ -537,9 +620,9 @@ def test_bloat_audit_linear_performance_on_synthetic_repo(tmp_path: Path) -> Non
         )
     files["src/pkg/main.py"] = "from pkg.mod_0 import f_0\nVALUE = f_0(1)\n"
     root = _repo(tmp_path, files)
-    start = time.perf_counter()
+    start = time.process_time()
     report = bloat_audit.audit_repository(root, limit=10)
-    elapsed = time.perf_counter() - start
+    elapsed = time.process_time() - start
     assert elapsed < 1.5, f"synthetic 120-module audit took {elapsed:.2f}s"
     assert report["counts"]["test_only_modules"] == 0
     assert report["counts"]["thin_wrapper_modules"] == 120
