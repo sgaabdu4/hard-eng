@@ -82,22 +82,23 @@ BROWNFIELD = (
 )
 # `adopt` refuses a project with no performance suite, so a real adoption adds one first.
 BROWNFIELD_SUITE = "tests/performance/test_signing_performance.py"
-BROWNFIELD_SUITE_TEXT = """import time
+BROWNFIELD_SUITE_TEXT = """import resource
 
 from itsdangerous import URLSafeSerializer
 
 
-def run_seconds() -> float:
-    serializer = URLSafeSerializer(secret_key="secret-key")
-    start = time.perf_counter()
-    for index in range(2_000):
-        serializer.loads(serializer.dumps({"index": index}))
-    return time.perf_counter() - start
+def cpu_seconds() -> float:
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    return usage.ru_utime + usage.ru_stime
 
 
 def test_signing_round_trips_2k_values_within_budget() -> None:
-    # Fastest of 5 runs, so a busy shared runner's pause does not fail a fast build.
-    assert min(run_seconds() for _ in range(5)) < 1.0
+    serializer = URLSafeSerializer(secret_key="secret-key")
+    serializer.loads(serializer.dumps({"index": -1}))
+    before = cpu_seconds()
+    for index in range(2_000):
+        serializer.loads(serializer.dumps({"index": index}))
+    assert cpu_seconds() - before < 1.0
 """
 SWITCH_OFF = re.compile(
     r"#\s*(noqa\b|(type|pyright|pyrefly):\s*ignore|pylint:\s*disable|pragma:\s*no cover|fmt:\s*(off|skip))"
