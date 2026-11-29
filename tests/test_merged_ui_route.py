@@ -239,7 +239,7 @@ def test_delivered_refuses_a_clean_capture_at_a_commit_that_lacks_the_merge_comm
     with pytest.raises(shipping.ShippingError) as refusal:
         delivered(root)
     assert (
-        f"the capture at {side[:12]} is not a commit that holds the merge commit"
+        f"The capture at {side[:12]} is not judged: it is not a commit that holds the merge commit"
         in str(refusal.value)
     )
 
@@ -252,7 +252,7 @@ def test_delivered_refuses_a_clean_capture_at_a_commit_that_is_not_on_the_remote
     with pytest.raises(shipping.ShippingError) as refusal:
         delivered(root)
     assert (
-        f"the capture at {unpushed[:12]} is not on the remote base branch"
+        f"The capture at {unpushed[:12]} is not judged: it is not on the remote base branch"
         in str(refusal.value)
     )
 
