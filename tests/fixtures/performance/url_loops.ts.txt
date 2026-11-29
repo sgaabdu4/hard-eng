@@ -99,7 +99,7 @@ export function checkUrls(
     // ruleid: url-parse-in-loop-javascript-destructuring
     count += "https://docs.example.com".length + (URL.parse(base)?.host.length ?? 0);
     const tagged = /* note */ value; // TODO: prepend URL.parse(base).pathname
-    count += tagged.length;
+    count += tagged.length + value.replace(/'/g, "").length; /* Node's URL.parse(base) rejects quoted hosts. */
     const href = value.trim();
     const normalized = href.toLowerCase();
     count += URL.parse(normalized)?.host.length ?? 0;
