@@ -44,7 +44,7 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tool_setup import TOOL_OWNER, temporary_root
+from tool_setup import DART_CACHE, TOOL_OWNER, temporary_root
 from update import require_current
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -408,6 +408,7 @@ def snapshot(
             environment[TOOL_OWNER] = os.pathsep.join(
                 [str(checkout.resolve()), str(root.resolve())]
             )
+            environment[DART_CACHE] = str(Path(temporary) / "dart-cache")
             if prepare:
                 prepare_checkout(root, checkout, environment)
             yield checkout
