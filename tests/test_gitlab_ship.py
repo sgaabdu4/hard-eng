@@ -751,3 +751,36 @@ def test_gitlab_local_body_file_and_mr_multi_error_reporting(
     assert combined is not None
     assert "Undo:" in combined
     assert "gitlab 502" in combined
+
+    import http.client
+
+    import https_open
+
+    monkeypatch.undo()
+    monkeypatch.setenv("GITLAB_CI", "true")
+    monkeypatch.setenv("CI_API_V4_URL", "https://gitlab.com/api/v4")
+    monkeypatch.setenv("GITLAB_TOKEN", "tok")
+
+    def _no_glab(_name: str) -> None:
+        return None
+
+    def _truncated(_req: object, timeout: int = 30) -> object:
+        raise http.client.IncompleteRead(b"partial")
+
+    monkeypatch.setattr(forge.shutil, "which", _no_glab)
+    monkeypatch.setattr(https_open, "open_https", _truncated)
+    truncated_err = gitlab_ship.gitlab_mr_text_problem(
+        empty_pull, repo, "gitlab.com", "acme/sub/app", 5
+    )
+    assert truncated_err is not None
+    assert "Undo:" in truncated_err
+    assert "GitLab CI API" in truncated_err
+
+    dup_after = (
+        "After: ![a](/uploads/22222222222222222222222222222222/after.png)\n"
+        "After: ![b](https://gitlab.com/acme/sub/app/uploads/22222222222222222222222222222222/after.png)\n"
+    )
+    assert (
+        ship_evidence.after_attachment_count(dup_after, ("gitlab.com", "acme/sub/app"))
+        == 1
+    )
