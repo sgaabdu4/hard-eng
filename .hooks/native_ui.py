@@ -5,7 +5,9 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 
 from gate_config import listed_names, nonproduction_source
@@ -256,6 +258,42 @@ def _repo_is_native_only(
     return has_native
 
 
+def _native_at_commit(
+    others: list[str],
+    root: Path,
+    head: str | None,
+) -> bool:
+    commit = _commit_if_present(root, head)
+    if head is not None and (root / ".git").exists() and commit is None:
+        return False
+    packages, ui_paths = _gate_ui_context(root, commit)
+    flags = [_asset_is_native(name, packages) for name in others]
+    if any(flag is False for flag in flags):
+        return False
+    if all(flag is True for flag in flags):
+        return True
+    return _repo_is_native_only(root, packages, ui_paths, commit)
+
+
+def _native_at_heads(
+    others: list[str],
+    root: Path,
+    heads: Sequence[str],
+) -> bool:
+    unique = list(dict.fromkeys(heads))
+    if not unique:
+        return False
+    in_git = (root / ".git").exists()
+    if in_git and _commit_if_present(root, unique[0]) is None:
+        return False
+    checked = [
+        item
+        for index, item in enumerate(unique)
+        if index == 0 or not in_git or _commit_if_present(root, item) is not None
+    ]
+    return all(_native_at_commit(others, root, item) for item in checked)
+
+
 def native_visible_set(
     visible: list[str],
     root: Path | None,
@@ -274,33 +312,8 @@ def native_visible_set(
     if root is None:
         return any(name.endswith(native_suffixes) for name in visible)
     if head is not None and not isinstance(head, str):
-        heads = list(dict.fromkeys(head))
-        if not heads:
-            return False
-        primary = heads[0]
-        if (root / ".git").exists() and _commit_if_present(root, primary) is None:
-            return False
-        checked = [
-            item
-            for i, item in enumerate(heads)
-            if i == 0
-            or not (root / ".git").exists()
-            or _commit_if_present(root, item) is not None
-        ]
-        return all(
-            native_visible_set(visible, root, native_suffixes, asset_suffixes, item)
-            for item in checked
-        )
-    commit = _commit_if_present(root, head)
-    if head is not None and (root / ".git").exists() and commit is None:
-        return False
-    packages, ui_paths = _gate_ui_context(root, commit)
-    flags = [_asset_is_native(name, packages) for name in others]
-    if any(flag is False for flag in flags):
-        return False
-    if all(flag is True for flag in flags):
-        return True
-    return _repo_is_native_only(root, packages, ui_paths, commit)
+        return _native_at_heads(others, root, head)
+    return _native_at_commit(others, root, head)
 
 
 def guideline_problem(root: Path, visible: list[str]) -> str | None:
@@ -324,4 +337,42 @@ def guideline_problem(root: Path, visible: list[str]) -> str | None:
         for guideline in GUIDELINES:
             if not any(guideline in text for text in covering):
                 return f"the widget test for {screen} does not check {guideline}; add it with meetsGuideline"
+    return None
+
+
+_RETRY_NATIVE_HEADS: ContextVar[tuple[str, ...]] = ContextVar(
+    "_RETRY_NATIVE_HEADS", default=()
+)
+
+
+def native_heads(head: str) -> str | tuple[str, ...]:
+    extra = _RETRY_NATIVE_HEADS.get()
+    return (head, *extra) if extra else head
+
+
+@contextmanager
+def retry_native_heads(
+    commit: str, pull_head: str, merged: str | None
+) -> Generator[None]:
+    extra = (
+        () if commit == pull_head else tuple(ref for ref in (merged, pull_head) if ref)
+    )
+    token = _RETRY_NATIVE_HEADS.set(extra)
+    try:
+        yield
+    finally:
+        _RETRY_NATIVE_HEADS.reset(token)
+
+
+def backing_record_head(
+    root: Path,
+    head: str,
+    matches: Callable[[dict[str, object]], bool],
+) -> str | None:
+    from look_records import records_for
+
+    for record in records_for(root, head):
+        if matches(record):
+            rec_head = record.get("head")
+            return rec_head if isinstance(rec_head, str) else None
     return None
