@@ -250,3 +250,34 @@ def test_boundaries_must_cover_every_file(tmp_path: Path) -> None:
     root = repo(tmp_path, {".fallowrc.json": config, "src/main.ts": "export {};\n"})
     with pytest.raises(ValueError, match=r"boundaries[\s\S]*requireAllFiles"):
         validate_resolved(root, groups("."), 900)
+
+
+def test_named_in_native_files_scans_non_twin_package_once_and_compiles_per_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re as real_re
+
+    import fallow_resolved
+
+    root = repo(
+        tmp_path,
+        {
+            "ios/a/Podfile": "pod 'Foo'\n",
+            "ios/b/Podfile": "pod 'Bar'\n",
+            "ios/c/Podfile": "pod 'Baz'\n",
+        },
+    )
+    used = fallow_resolved.named_in_native_files(root)
+    compiled: list[str] = []
+    orig_compile = real_re.compile
+
+    def spy_compile(pattern: str, flags: int = 0) -> real_re.Pattern[str]:
+        compiled.append(pattern)
+        return orig_compile(pattern, flags)
+
+    monkeypatch.setattr(fallow_resolved.re, "compile", spy_compile)
+    assert used("missing-pkg") is False
+    assert len(compiled) == 1
+    compiled.clear()
+    assert used("@capacitor/ios") is False
+    assert len(compiled) == 2

@@ -9,7 +9,7 @@ import sys
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
-from urllib.parse import parse_qsl, unquote, urljoin, urlparse
+from urllib.parse import ParseResult, parse_qsl, unquote, urljoin, urlparse
 
 from gate_config import JsonObject, nonproduction_source
 from project_files import read_project_file
@@ -345,10 +345,7 @@ def _valid_cloud_param(key: str, value: str) -> bool:
     return False
 
 
-def supabase_cloud_url(value: object) -> bool:
-    if not isinstance(value, str) or "#" in value:
-        return False
-    parsed = urlparse(value)
+def _supabase_cloud_parsed(parsed: ParseResult) -> bool:
     if (
         parsed.scheme != "https"
         or parsed.netloc != "mcp.supabase.com"
@@ -370,22 +367,30 @@ def supabase_cloud_url(value: object) -> bool:
     return True
 
 
+def supabase_cloud_url(value: object) -> bool:
+    if not isinstance(value, str) or "#" in value:
+        return False
+    return _supabase_cloud_parsed(urlparse(value))
+
+
 def _canonical_cloud_url(url: str) -> tuple[str, tuple[tuple[str, str], ...]]:
     parsed = urlparse(url)
     params = tuple(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
     return parsed.path.rstrip("/"), params
 
 
-def supabase_cloud_host(url_value: str) -> bool:
-    endpoint = urlparse(url_value)
+def _cloud_host_parsed(endpoint: ParseResult) -> bool:
     if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
         raise ValueError("SUPABASE_URL must be the deployed HTTP(S) endpoint")
     host = endpoint.hostname
     return host == "supabase.co" or host.endswith(".supabase.co")
 
 
-def _supabase_url_project_ref(url_value: str) -> str | None:
-    host = urlparse(url_value).hostname or ""
+def supabase_cloud_host(url_value: str) -> bool:
+    return _cloud_host_parsed(urlparse(url_value))
+
+
+def _project_ref_from_host(host: str) -> str | None:
     if not host.endswith(".supabase.co"):
         return None
     prefix = host.removesuffix(".supabase.co")
@@ -394,8 +399,11 @@ def _supabase_url_project_ref(url_value: str) -> str | None:
     return prefix
 
 
-def _is_loopback_supabase_url(url_value: str) -> bool:
-    host = (urlparse(url_value).hostname or "").lower().rstrip(".")
+def _supabase_url_project_ref(url_value: str) -> str | None:
+    return _project_ref_from_host(urlparse(url_value).hostname or "")
+
+
+def _is_loopback_host(host: str) -> bool:
     if host in LOOPBACK_SUPABASE_HOSTS:
         return True
     try:
@@ -404,8 +412,11 @@ def _is_loopback_supabase_url(url_value: str) -> bool:
         return False
 
 
-def _is_local_or_internal_supabase_url(url_value: str) -> bool:
-    endpoint = urlparse(url_value)
+def _is_loopback_supabase_url(url_value: str) -> bool:
+    return _is_loopback_host((urlparse(url_value).hostname or "").lower().rstrip("."))
+
+
+def _is_local_or_internal_parsed(endpoint: ParseResult) -> bool:
     host = (endpoint.hostname or "").lower().rstrip(".")
     try:
         ipaddress.ip_address(host)
@@ -419,13 +430,15 @@ def _is_local_or_internal_supabase_url(url_value: str) -> bool:
     )
 
 
-def _is_local_supabase_mcp_url(value: object) -> bool:
-    if not isinstance(value, str) or "#" in value:
-        return False
-    parsed = urlparse(value)
+def _is_local_or_internal_supabase_url(url_value: str) -> bool:
+    return _is_local_or_internal_parsed(urlparse(url_value))
+
+
+def _local_supabase_mcp_parsed(parsed: ParseResult) -> bool:
+    host = (parsed.hostname or "").lower().rstrip(".")
     if (
         parsed.scheme != "http"
-        or not _is_loopback_supabase_url(value)
+        or not _is_loopback_host(host)
         or parsed.path.rstrip("/") != "/mcp"
         or parsed.username
         or parsed.password
@@ -436,6 +449,12 @@ def _is_local_supabase_mcp_url(value: object) -> bool:
         return True
     pairs = parse_qsl(parsed.query, keep_blank_values=True)
     return all(_valid_cloud_param(key, val) for key, val in pairs)
+
+
+def _is_local_supabase_mcp_url(value: object) -> bool:
+    if not isinstance(value, str) or "#" in value:
+        return False
+    return _local_supabase_mcp_parsed(urlparse(value))
 
 
 def _is_cloud_mcp_hostname(val: object) -> bool:
@@ -577,8 +596,11 @@ def _validate_url_entry(host_file: str, server: JsonObject) -> None:
         )
     chosen = url if url is not None else server_url
     transport = server.get("type")
-    if transport not in (None, "http") or not (
-        supabase_cloud_url(chosen) or _is_local_supabase_mcp_url(chosen)
+    parsed = urlparse(chosen) if isinstance(chosen, str) and "#" not in chosen else None
+    if (
+        transport not in (None, "http")
+        or parsed is None
+        or not (_supabase_cloud_parsed(parsed) or _local_supabase_mcp_parsed(parsed))
     ):
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; resolve or migrate it before setup"
@@ -708,18 +730,19 @@ def supabase_server(root: Path) -> JsonObject | None:
     existing = [entry for _, entry in entries]
     configured_launcher = _existing_launcher(root, existing)
     url_value = service_value(existing, "SUPABASE_URL")
-    host_cloud = supabase_cloud_host(url_value) if url_value is not None else None
+    url_parsed = urlparse(url_value) if url_value is not None else None
+    host_cloud = _cloud_host_parsed(url_parsed) if url_parsed is not None else None
     local_host = (
-        _is_local_or_internal_supabase_url(url_value)
-        if url_value is not None
-        else False
+        _is_local_or_internal_parsed(url_parsed) if url_parsed is not None else False
     )
     loopback_host = (
-        _is_loopback_supabase_url(url_value) if url_value is not None else False
+        _is_loopback_host((url_parsed.hostname or "").lower().rstrip("."))
+        if url_parsed is not None
+        else False
     )
     host_ref = (
-        _supabase_url_project_ref(url_value)
-        if url_value is not None and host_cloud
+        _project_ref_from_host(url_parsed.hostname or "")
+        if url_parsed is not None and host_cloud
         else None
     )
     from mcp_setup import server_url as _mcp_server_url

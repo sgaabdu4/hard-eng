@@ -127,16 +127,30 @@ def _segment_glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(out)
 
 
-def deno_workspace_matches(relative: str, members: list[str]) -> bool:
-    """Match workspace patterns sequentially in Deno's declaration order (last match wins)."""
-    clean = relative.removeprefix("./").rstrip("/")
-    matched = False
+def _compile_workspace_rules(members: list[str]) -> list[tuple[bool, re.Pattern[str]]]:
+    rules: list[tuple[bool, re.Pattern[str]]] = []
     for raw in members:
         neg = raw.startswith("!")
         pattern = _normalize_member(raw[1:] if neg else raw)
-        if pattern and _segment_glob_regex(pattern).fullmatch(clean):
+        if pattern:
+            rules.append((neg, _segment_glob_regex(pattern)))
+    return rules
+
+
+def _matches_workspace_rules(
+    relative: str, rules: list[tuple[bool, re.Pattern[str]]]
+) -> bool:
+    clean = relative.removeprefix("./").rstrip("/")
+    matched = False
+    for neg, regex in rules:
+        if regex.fullmatch(clean):
             matched = not neg
     return matched
+
+
+def deno_workspace_matches(relative: str, members: list[str]) -> bool:
+    """Match workspace patterns sequentially in Deno's declaration order (last match wins)."""
+    return _matches_workspace_rules(relative, _compile_workspace_rules(members))
 
 
 def deno_workspace_members(directory: Path) -> list[str]:
@@ -158,6 +172,7 @@ def _workspace_member_manifests(directory: Path) -> list[Path]:
     members = deno_workspace_members(directory)
     if not members:
         return []
+    rules = _compile_workspace_rules(members)
     found: list[Path] = []
     seen: set[Path] = set()
     for pattern in members:
@@ -167,7 +182,7 @@ def _workspace_member_manifests(directory: Path) -> list[Path]:
             if not candidate.is_dir():
                 continue
             relative = candidate.relative_to(directory).as_posix()
-            if not deno_workspace_matches(relative, members):
+            if not _matches_workspace_rules(relative, rules):
                 continue
             manifest = deno_manifest(candidate)
             if manifest is not None and manifest.resolve() not in seen:
