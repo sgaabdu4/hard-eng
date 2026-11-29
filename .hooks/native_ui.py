@@ -69,10 +69,16 @@ WEB_BLOCKED_SUFFIXES = (
     SWIFT_WEB_APP_SUFFIXES | WEB_STYLE_SUFFIXES | WEB_DOC_OR_SCRIPT_SUFFIXES
 )
 SWIFT_WEB_PACKAGE = re.compile(
-    r"""(?i)["'](?:vapor|leaf|hummingbird)["']|github\.com/(?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)\b"""
+    r"""(?i)"""
+    r"""(?:github\.com[/:]|["'](?:\.\.?/)+)(?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)\b"""
+    r"""|\.product\s*\(\s*name\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
+    r"""|\bpackage\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
 )
-HORIZONTAL_WS = re.compile(r"[ \t\r]+")
+SWIFT_WEB_RESOURCE_DIRS = frozenset(("views", "public", "web", "static"))
 ROOT_PKG = PurePosixPath(".")
+_CODE = 0
+_STRING = 1
+_COMMENT = 2
 NATIVE_UI_SUFFIXES = frozenset(NATIVE_NON_SWIFT)
 SWIFT_UI_IMPORT = re.compile(r"\bimport\s+(?:SwiftUI|UIKit|AppKit|Cocoa)\b")
 SWIFT_UI_CONFORMANCE = re.compile(
@@ -130,6 +136,8 @@ DART_UI = re.compile(
 )
 SWIFT_TOKEN = re.compile(r'//|/\*|#*"""|#*"|[()]')
 SWIFT_STRING_STOP = re.compile(r'["\\\n]')
+DART_TOKEN = re.compile(r"""//|/\*|r?(?:'''|\"\"\"|'|\")|[{}]""")
+DART_STRING_STOP = re.compile(r"""['"\\$\n]""")
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 SKIP_DIRS = frozenset(
     (
@@ -238,95 +246,122 @@ def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
     return target.is_relative_to(web_root)
 
 
-def _scan_swift_string(
-    text: str,
-    pos: int,
-    close_quote: str,
-    escape_prefix: str,
-    triple: bool,
+_StringSpec = tuple[str, str, str, bool, re.Pattern[str]]
+
+
+def _scan_interp_string(
+    text: str, pos: int, spec: _StringSpec
 ) -> tuple[int, int, bool]:
-    while pos < len(text):
-        hit = SWIFT_STRING_STOP.search(text, pos)
-        if hit is None:
-            return len(text), len(text), False
+    close_q, esc, interp_open, triple, stop_re = spec
+    while hit := stop_re.search(text, pos):
         at = hit.start()
-        char = text[at]
-        if char == "\n" and not triple:
+        if text[at] == "\n" and not triple:
             return at, at, False
-        if char == "\\" and text.startswith(escape_prefix, at):
-            after = at + len(escape_prefix)
-            if text.startswith("(", after):
-                return at, after + 1, True
-            pos = after + 1
+        if interp_open and text.startswith(interp_open, at):
+            return at, at + len(interp_open), True
+        if esc and text.startswith(esc, at):
+            pos = at + len(esc) + 1
             continue
-        if char == '"' and text.startswith(close_quote, at):
-            end = at + len(close_quote)
+        if text.startswith(close_q, at):
+            end = at + len(close_q)
             return end, end, False
         pos = at + 1
     return len(text), len(text), False
 
 
-def _consume_swift_string(
+def _consume_interp_string(
     text: str,
     span_start: int,
     body_start: int,
-    spec: tuple[str, str, bool],
+    spec: _StringSpec,
     spans: list[tuple[bool, int, int]],
-    interp: list[tuple[int, tuple[str, str, bool]]],
+    interp: list[tuple[int, _StringSpec]],
 ) -> int:
-    close_q, esc, triple = spec
-    blank_end, pos, entered = _scan_swift_string(text, body_start, close_q, esc, triple)
+    blank_end, pos, entered = _scan_interp_string(text, body_start, spec)
     spans.append((False, span_start, blank_end))
     if entered:
         interp.append((0, spec))
     return pos
 
 
-def _swift_spans(text: str) -> list[tuple[bool, int, int]]:
+def _step_interp_delim[T](
+    token: str,
+    opener: str,
+    interp: list[tuple[int, T]],
+) -> T | None:
+    if not interp:
+        return None
+    depth, spec = interp[-1]
+    if token == opener:
+        interp[-1] = (depth + 1, spec)
+        return None
+    if depth > 0:
+        interp[-1] = (depth - 1, spec)
+        return None
+    return interp.pop()[1]
+
+
+def _dart_string_spec(text: str, start: int, token: str) -> tuple[int, _StringSpec]:
+    if token[0] != "r":
+        return start, (token, "\\", "${", len(token) == 3, DART_STRING_STOP)
+    raw = start == 0 or not (text[start - 1].isalnum() or text[start - 1] == "_")
+    quote = token[1:]
+    esc, interp_open = ("", "") if raw else ("\\", "${")
+    return (
+        start if raw else start + 1,
+        (quote, esc, interp_open, len(quote) == 3, DART_STRING_STOP),
+    )
+
+
+def _open_string_spec(
+    text: str, start: int, token: str, suffix: str
+) -> tuple[int, _StringSpec]:
+    if suffix == ".dart":
+        return _dart_string_spec(text, start, token)
+    triple = token.endswith('"""')
+    hashes = "#" * (len(token) - (3 if triple else 1))
+    esc = "\\" + hashes
+    return start, (
+        ('"""' if triple else '"') + hashes,
+        esc,
+        esc + "(",
+        triple,
+        SWIFT_STRING_STOP,
+    )
+
+
+def _interp_spans(text: str, suffix: str) -> list[tuple[bool, int, int]]:
+    token_re, opener, closer = (
+        (SWIFT_TOKEN, "(", ")") if suffix == ".swift" else (DART_TOKEN, "{", "}")
+    )
     spans: list[tuple[bool, int, int]] = []
-    interp: list[tuple[int, tuple[str, str, bool]]] = []
+    interp: list[tuple[int, _StringSpec]] = []
     pos = 0
-    while hit := SWIFT_TOKEN.search(text, pos):
+    while hit := token_re.search(text, pos):
         start, end, token = hit.start(), hit.end(), hit.group(0)
-        if token == "//":
-            stop = text.find("\n", end)
-            pos = len(text) if stop < 0 else stop
-            spans.append((True, start, pos))
-        elif token == "/*":
-            pos = comment_end(text, start, ".swift")
-            spans.append((True, start, pos))
-        elif token in {"(", ")"}:
-            pos = _step_swift_paren(text, token, end, spans, interp)
+        if token in {"//", "/*"}:
+            if suffix == ".dart" and start > 0 and text[start - 1] == "~":
+                pos = start + 1
+            else:
+                pos = comment_end(text, start, suffix)
+                spans.append((True, start, pos))
+        elif token in {opener, closer}:
+            spec = _step_interp_delim(token, opener, interp)
+            pos = (
+                end
+                if spec is None
+                else _consume_interp_string(text, end, end, spec, spans, interp)
+            )
         else:
-            triple = token.endswith('"""')
-            hashes = "#" * (len(token) - (3 if triple else 1))
-            spec = (('"""' if triple else '"') + hashes, "\\" + hashes, triple)
-            pos = _consume_swift_string(text, start, end, spec, spans, interp)
+            span_start, spec = _open_string_spec(text, start, token, suffix)
+            pos = _consume_interp_string(text, span_start, end, spec, spans, interp)
     return spans
 
 
-def _step_swift_paren(
-    text: str,
-    token: str,
-    end: int,
-    spans: list[tuple[bool, int, int]],
-    interp: list[tuple[int, tuple[str, str, bool]]],
-) -> int:
-    if not interp:
-        return end
-    depth, spec = interp[-1]
-    if token == "(":
-        interp[-1] = (depth + 1, spec)
-        return end
-    if depth > 0:
-        interp[-1] = (depth - 1, spec)
-        return end
-    interp.pop()
-    return _consume_swift_string(text, end, end, spec, spans, interp)
-
-
 def _swift_code_only(text: str) -> str:
-    return blank_spans(text, ((start, end) for _, start, end in _swift_spans(text)))
+    return blank_spans(
+        text, ((start, end) for _, start, end in _interp_spans(text, ".swift"))
+    )
 
 
 def _swift_code_is_visible(code: str) -> bool:
@@ -395,65 +430,79 @@ def _reconstruct_old_lines(patch: str, new_lines: list[str]) -> list[str] | None
     return old_lines
 
 
-def _merge_code_pieces(current: list[tuple[bool, str]]) -> list[tuple[bool, str]]:
-    merged: list[tuple[bool, str]] = []
-    for is_str, piece in current:
-        if is_str:
-            merged.append((True, piece))
-        elif merged and not merged[-1][0]:
-            merged[-1] = (False, merged[-1][1] + piece)
+def _has_content(items: Sequence[tuple[int, str]]) -> bool:
+    return any(
+        kind == _STRING or (kind == _CODE and bool(piece.strip(" \t\r")))
+        for kind, piece in items
+    )
+
+
+def _merge_code_into(out: list[tuple[bool, str]], text: str) -> None:
+    if not text:
+        return
+    if out and not out[-1][0]:
+        out[-1] = (False, out[-1][1] + text)
+    else:
+        out.append((False, text))
+
+
+def _rstrip_last_code(out: list[tuple[bool, str]]) -> None:
+    if out and not out[-1][0]:
+        trimmed = out[-1][1].rstrip(" \t\r")
+        if trimmed:
+            out[-1] = (False, trimmed)
         else:
-            merged.append((False, piece))
-    return merged
+            out.pop()
 
 
-def _normalize_code_piece(
-    piece: str, *, first: bool, last: bool, collapse_ws: bool
-) -> str:
-    norm = HORIZONTAL_WS.sub(" ", piece) if collapse_ws else piece
-    if first and collapse_ws:
-        norm = norm.lstrip(" \t\r")
-    return norm.rstrip(" \t\r") if last else norm
+def _apply_line_comment(
+    out: list[tuple[bool, str]],
+    rest: Sequence[tuple[int, str]],
+) -> None:
+    if not any(is_str or text.strip(" \t\r") for is_str, text in out):
+        return
+    _rstrip_last_code(out)
+    if _has_content(rest):
+        _merge_code_into(out, " ")
 
 
 def _flush_canonical_line(
-    current: list[tuple[bool, str]],
+    current: list[tuple[int, str]],
     lines: list[list[tuple[bool, str]]],
-    *,
-    collapse_ws: bool,
 ) -> None:
-    merged = _merge_code_pieces(current)
+    items = list(current)
     current.clear()
-    end = len(merged) - 1
-    out = [
-        (True, piece)
-        if is_str
-        else (
-            False,
-            _normalize_code_piece(
-                piece, first=index == 0, last=index == end, collapse_ws=collapse_ws
-            ),
-        )
-        for index, (is_str, piece) in enumerate(merged)
-    ]
-    kept = [item for item in out if item[0] or item[1]]
-    if kept:
-        lines.append(kept)
+    if not _has_content(items):
+        return
+    out: list[tuple[bool, str]] = []
+    after_comment = False
+    for index, (kind, piece) in enumerate(items):
+        if kind == _COMMENT:
+            _apply_line_comment(out, items[index + 1 :])
+            after_comment = True
+        elif kind == _STRING:
+            out.append((True, piece))
+            after_comment = False
+        elif text := (piece.lstrip(" \t\r") if after_comment else piece):
+            _merge_code_into(out, text)
+            after_comment = False
+    if out:
+        lines.append(out)
 
 
 def _canonical_stream(
-    text: str, spans: Sequence[tuple[bool, int, int]], *, collapse_ws: bool
+    text: str, spans: Sequence[tuple[bool, int, int]]
 ) -> list[list[tuple[bool, str]]]:
     lines: list[list[tuple[bool, str]]] = []
-    current: list[tuple[bool, str]] = []
+    current: list[tuple[int, str]] = []
     last = 0
 
     def add_code(chunk: str) -> None:
         parts = chunk.split("\n")
-        current.append((False, parts[0]))
+        current.append((_CODE, parts[0]))
         for part in parts[1:]:
-            _flush_canonical_line(current, lines, collapse_ws=collapse_ws)
-            current.append((False, part))
+            _flush_canonical_line(current, lines)
+            current.append((_CODE, part))
 
     for is_comment, start, end in spans:
         if start < last:
@@ -461,26 +510,29 @@ def _canonical_stream(
         if start > last:
             add_code(text[last:start])
         if is_comment:
-            add_code("\n" if "\n" in text[start:end] else " ")
+            current.append((_COMMENT, ""))
+            if "\n" in text[start:end]:
+                _flush_canonical_line(current, lines)
+                current.append((_COMMENT, ""))
         else:
-            current.append((True, text[start:end]))
+            current.append((_STRING, text[start:end]))
         last = end
     if last < len(text):
         add_code(text[last:])
-    _flush_canonical_line(current, lines, collapse_ws=collapse_ws)
+    _flush_canonical_line(current, lines)
     return lines
 
 
 def _canonical_code(text: str, suffix: str) -> list[list[tuple[bool, str]]]:
-    spans = (
-        _swift_spans(text)
-        if suffix == ".swift"
+    spans: Sequence[tuple[bool, int, int]] = (
+        _interp_spans(text, suffix)
+        if suffix in {".swift", ".dart"}
         else [
             (is_comment, start, close)
             for is_comment, start, close, _ in scanned_spans(text, suffix)
         ]
     )
-    return _canonical_stream(text, spans, collapse_ws=suffix not in {".jsx", ".tsx"})
+    return _canonical_stream(text, spans)
 
 
 def is_comment_only_patch(suffix: str, patch: str, text: str | None) -> bool | None:
@@ -584,17 +636,19 @@ def _is_native_marker(
     return bool(SWIFT_UI_IMPORT.search(code) or _swift_code_is_visible(code))
 
 
-def _is_resources_views(path: PurePosixPath) -> bool:
+def _is_resources_web_dir(path: PurePosixPath) -> bool:
     parts = [part.lower() for part in path.parts[:-1]]
     return any(
-        part == "resources" and index + 1 < len(parts) and parts[index + 1] == "views"
+        part == "resources"
+        and index + 1 < len(parts)
+        and parts[index + 1] in SWIFT_WEB_RESOURCE_DIRS
         for index, part in enumerate(parts)
     )
 
 
 def _is_swift_bundled_resource(path: PurePosixPath) -> bool:
     parts = [part.lower() for part in path.parts[:-1]]
-    return "resources" in parts and not _is_resources_views(path)
+    return "resources" in parts and not _is_resources_web_dir(path)
 
 
 def _is_web_doc_or_script(
@@ -608,7 +662,7 @@ def _is_web_doc_or_script(
     rel = path if pkg == PurePosixPath(".") else path.relative_to(pkg)
     if [part.lower() for part in rel.parts[:-1][:1]] == [
         "public"
-    ] or _is_resources_views(path):
+    ] or _is_resources_web_dir(path):
         return True
     if not ui_paths:
         return suffix in WEB_DOC_SUFFIXES
