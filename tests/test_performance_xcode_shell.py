@@ -413,15 +413,25 @@ def test_rejects_unsafe_result_bundle_paths_without_deleting_checkout(
         "-c",
         f"rm -rf {target} && xcodebuild test -scheme Perf -resultBundlePath {target}",
     ]
-    for command in (direct, inline):
-        with pytest.raises(ValueError, match="dedicated \\.xcresult bundle"):
-            performance_reports.prepare_performance_gate(
-                "performance-xcode",
-                command,
-                work,
-                "swift",
-                gate_runner.reject_test_filters,
-            )
+    with pytest.raises(ValueError, match="dedicated \\.xcresult bundle"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            direct,
+            work,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+    with pytest.raises(
+        ValueError,
+        match=r"dedicated \.xcresult bundle|must not point to the project, home, or an ancestor",
+    ):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            inline,
+            work,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
     assert sentinel.read_text() == "keep"
     assert (work / "coverage").is_dir()
 
@@ -493,3 +503,185 @@ def test_rejects_project_ancestor_and_git_dirs_even_when_named_xcresult(
     ]
     assert not stale.exists()
     assert sentinel.read_text() == "// swift"
+
+
+def test_inline_sh_allows_extra_rm_rf_operands_like_derived_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_dir = tmp_path / "sysbin"
+    work = tmp_path / "work"
+    stale_bundle = work / "coverage/Perf.xcresult"
+    derived = work / ".build/perf-derived-data"
+    for folder in (stub_dir, stale_bundle, derived):
+        folder.mkdir(parents=True)
+    (stale_bundle / "stale.txt").write_text("old")
+    (derived / "cache.bin").write_text("old-derived")
+    xcodebuild_stub = stub_dir / "xcodebuild"
+    xcodebuild_stub.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "bundle = pathlib.Path(sys.argv[sys.argv.index('-resultBundlePath') + 1])\n"
+        "bundle.mkdir(parents=True, exist_ok=True)\n"
+        "(bundle / 'fresh.txt').write_text('new')\n"
+    )
+    xcodebuild_stub.chmod(0o755)
+    xcrun_stub = stub_dir / "xcrun"
+    xcrun_stub.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, sys\n"
+        "bundle = pathlib.Path(sys.argv[sys.argv.index('--path') + 1])\n"
+        "print(json.dumps({'fresh': (bundle / 'fresh.txt').read_text()}))\n"
+    )
+    xcrun_stub.chmod(0o755)
+    monkeypatch.setattr(
+        performance_reports,
+        "XCODE_SYSTEM_BINARIES",
+        {
+            "xcodebuild": str(xcodebuild_stub),
+            "xcrun": str(xcrun_stub),
+            "sh": "/bin/sh",
+            "rm": "/bin/rm",
+            "mkdir": "/bin/mkdir",
+        },
+    )
+
+    script = (
+        "rm -rf coverage/Perf.xcresult .build/perf-derived-data && "
+        "xcodebuild test -scheme Perf -derivedDataPath .build/perf-derived-data "
+        "-resultBundlePath coverage/Perf.xcresult && "
+        "xcrun xcresulttool get test-results summary --path coverage/Perf.xcresult > coverage/perf.json"
+    )
+    pinned = performance_reports.prepare_performance_gate(
+        "performance-xcode",
+        ["sh", "-c", script],
+        work,
+        "swift",
+        gate_runner.reject_test_filters,
+    )
+    assert not stale_bundle.exists()
+    assert derived.exists()
+    subprocess.run(pinned, cwd=work, check=True)
+    assert not derived.exists()
+    assert json.loads((work / "coverage/perf.json").read_text()) == {"fresh": "new"}
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    (work / ".build/link").symlink_to(outside)
+    stale_bundle.mkdir(parents=True, exist_ok=True)
+    (stale_bundle / "stale.txt").write_text("still-here")
+
+    for unsafe, pattern in (
+        (".", r"must not point"),
+        ("..", r"must not contain '\.\.'"),
+        ("/tmp", r"must not point"),
+        (".git", r"must not point"),
+        (".build/link", r"must not traverse symlink"),
+    ):
+        with pytest.raises(ValueError, match=pattern):
+            performance_reports.prepare_performance_gate(
+                "performance-xcode",
+                [
+                    "sh",
+                    "-c",
+                    (
+                        f"rm -rf coverage/Perf.xcresult {unsafe} && "
+                        "xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult"
+                    ),
+                ],
+                work,
+                "swift",
+                gate_runner.reject_test_filters,
+            )
+    with pytest.raises(ValueError, match=r"dedicated \.xcresult bundle"):
+        performance_reports.prepare_performance_gate(
+            "performance-xcode",
+            [
+                "sh",
+                "-c",
+                (
+                    "rm -rf coverage/Perf.xcresult .build/perf-derived-data && "
+                    "xcodebuild test -scheme Perf -resultBundlePath coverage/Perf.xcresult && "
+                    "xcrun xcresulttool get test-results summary --path .build/perf-derived-data > coverage/perf.json"
+                ),
+            ],
+            work,
+            "swift",
+            gate_runner.reject_test_filters,
+        )
+    assert (outside / "keep.txt").read_text() == "keep"
+    assert (stale_bundle / "stale.txt").read_text() == "still-here"
+
+
+def test_prepare_refuses_to_delete_git_tracked_xcresult_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    fixture = repo / "Tests/Fixtures/Passing.xcresult"
+    tracked_file = repo / "Tests/Fixtures/Single.xcresult"
+    untracked = repo / "coverage/Perf.xcresult"
+    fixture.mkdir(parents=True)
+    untracked.mkdir(parents=True)
+    (repo / ".gitignore").write_text("coverage/\n")
+    (fixture / "Info.plist").write_text("tracked-fixture")
+    tracked_file.write_text("tracked-file")
+    (untracked / "Info.plist").write_text("stale-untracked")
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "add",
+            ".gitignore",
+            "Tests/Fixtures/Passing.xcresult/Info.plist",
+            "Tests/Fixtures/Single.xcresult",
+        ],
+        check=True,
+    )
+    monkeypatch.setenv("GIT_DIR", ".git")
+
+    for target in ("Tests/Fixtures/Passing.xcresult", "Tests/Fixtures/Single.xcresult"):
+        for command in (
+            ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target],
+            [
+                "sh",
+                "-c",
+                f"rm -rf {target} && xcodebuild test -scheme Perf -resultBundlePath {target}",
+            ],
+        ):
+            with pytest.raises(
+                ValueError, match="refusing to delete git-tracked bundle"
+            ):
+                performance_reports.prepare_performance_gate(
+                    "performance-xcode",
+                    command,
+                    repo,
+                    "swift",
+                    gate_runner.reject_test_filters,
+                )
+    with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
+        performance_reports._clean_xcode_bundles(
+            {str(untracked.resolve()), str(fixture.resolve())}, repo
+        )
+    assert (fixture / "Info.plist").read_text() == "tracked-fixture"
+    assert tracked_file.read_text() == "tracked-file"
+    assert (untracked / "Info.plist").read_text() == "stale-untracked"
+
+    performance_reports.prepare_performance_gate(
+        "performance-xcode",
+        [
+            "xcodebuild",
+            "test",
+            "-scheme",
+            "Perf",
+            "-resultBundlePath",
+            "coverage/Perf.xcresult",
+        ],
+        repo,
+        "swift",
+        gate_runner.reject_test_filters,
+    )
+    assert not untracked.exists()
+    assert (fixture / "Info.plist").read_text() == "tracked-fixture"
+    assert tracked_file.read_text() == "tracked-file"
