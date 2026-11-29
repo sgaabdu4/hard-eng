@@ -768,6 +768,8 @@ def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
         f"{pinned_map['xcodebuild']} test -scheme Perf -resultBundlePath coverage/perf.xcresult; "
         f"{pinned_map['xcrun']} xcresulttool get test-results summary --path coverage/perf.xcresult > coverage/perf.json"
     )
+    fake_home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(fake_home))
     inline_tilde_and_fd = (
         "rm -rf coverage/perf.xcresult && "
         "xcodebuild test -scheme Perf -resultBundlePath coverage/perf.xcresult 2>coverage/xcode.log && "
@@ -776,7 +778,7 @@ def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
     expected_tilde_and_fd = (
         f"{pinned_map['rm']} -rf coverage/perf.xcresult && "
         f"{pinned_map['xcodebuild']} test -scheme Perf -resultBundlePath coverage/perf.xcresult 2>coverage/xcode.log && "
-        f"{pinned_map['xcrun']} xcresulttool get test-results summary --path coverage/perf.xcresult > ~/project/coverage/perf.json"
+        f"{pinned_map['xcrun']} xcresulttool get test-results summary --path coverage/perf.xcresult > {fake_home}/project/coverage/perf.json"
     )
     cases = [
         (

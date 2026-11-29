@@ -5,7 +5,7 @@ import math
 import os
 import shlex
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from pathlib import Path
 
@@ -189,36 +189,69 @@ def _tilde_prefix(raw: str) -> str:
         return ""
     slash = raw.find("/")
     head = raw if slash < 0 else raw[:slash]
-    if not all(ch.isalnum() or ch in {"_", "-", "."} for ch in head[1:]):
-        return ""
-    return head if slash < 0 else f"{head}/"
+    if head in {"~", "~+", "~-"} or all(
+        ch.isalnum() or ch in {"_", "-", "."} for ch in head[1:]
+    ):
+        return head if slash < 0 else f"{head}/"
+    return ""
 
 
-def _split_shell_words(text: str) -> list[tuple[str, str]]:
-    words: list[tuple[str, str]] = []
+def _expand_unquoted_tilde(
+    token: str,
+    *,
+    tilde_prefix: str,
+    directory: Path,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    if not tilde_prefix:
+        return token
+    rest = token[len(tilde_prefix) :]
+    trailing = tilde_prefix.endswith("/")
+    head = tilde_prefix[:-1] if trailing else tilde_prefix
+    if head == "~-":
+        raise _xcode_command_error("ambiguous unquoted `~-` is not allowed")
+    if head == "~":
+        home = (os.environ if env is None else env).get("HOME", "")
+        if not home:
+            raise _xcode_command_error("HOME must be set to expand unquoted `~`")
+        base = home.rstrip("/") or "/"
+    elif head == "~+":
+        base = str(directory).rstrip("/") or "/"
+    else:
+        expanded = os.path.expanduser(head)
+        if expanded == head or not os.path.isabs(expanded):
+            return token
+        base = expanded.rstrip("/") or "/"
+    if not trailing:
+        return base
+    return f"/{rest}" if base == "/" else f"{base}/{rest}"
+
+
+def _split_shell_words(
+    text: str, directory: Path, env: Mapping[str, str] | None = None
+) -> list[str]:
+    words: list[str] = []
     start = 0
     for pos in (*_unquoted_positions(text, " \t"), len(text)):
         if raw := text[start:pos]:
             prefix = _tilde_prefix(raw)
             for token in shlex.split(raw):
-                words.append((token, prefix if token.startswith(prefix) else ""))
+                active = prefix if token.startswith(prefix) else ""
+                words.append(
+                    _expand_unquoted_tilde(
+                        token, tilde_prefix=active, directory=directory, env=env
+                    )
+                )
         start = pos + 1
     return words
 
 
-def _quote_shell_token(token: str, tilde_prefix: str) -> str:
-    if not tilde_prefix:
-        return shlex.quote(token)
-    rest = token[len(tilde_prefix) :]
-    return tilde_prefix if not rest else f"{tilde_prefix}{shlex.quote(rest)}"
-
-
 def _split_redirect(
-    chunk: str,
-) -> tuple[list[tuple[str, str]], tuple[str, str, str] | None]:
+    chunk: str, directory: Path, env: Mapping[str, str] | None = None
+) -> tuple[list[str], tuple[str, str] | None]:
     positions = _unquoted_positions(chunk, ">")
     if not positions:
-        return _split_shell_words(chunk), None
+        return _split_shell_words(chunk, directory, env), None
     if len(positions) != 1:
         raise _xcode_command_error("invalid output redirection")
     pos = positions[0]
@@ -229,21 +262,29 @@ def _split_redirect(
         start = pos
     fd = chunk[start:pos]
     before, after = chunk[:start], chunk[pos + 1 :]
-    targets = _split_shell_words(after)
+    targets = _split_shell_words(after, directory, env)
     if len(targets) != 1:
         raise _xcode_command_error("invalid output redirection")
-    target, tilde_prefix = targets[0]
-    return _split_shell_words(before), (fd, target, tilde_prefix)
+    return _split_shell_words(before, directory, env), (fd, targets[0])
 
 
-def _format_redirect(redirect: tuple[str, str, str]) -> str:
-    fd, target, tilde_prefix = redirect
+def _format_redirect(redirect: tuple[str, str]) -> str:
+    fd, target = redirect
     spacer = "" if fd else " "
-    return f"{fd}>{spacer}{_quote_shell_token(target, tilde_prefix)}"
+    return f"{fd}>{spacer}{shlex.quote(target)}"
+
+
+def _resolve_bundle_path(value: str, directory: Path) -> str:
+    joined = value if os.path.isabs(value) else os.path.join(str(directory), value)
+    return os.path.normpath(joined)
 
 
 def _flag_value(
-    segment: list[str], flag: str, *, allow_equals: bool = True
+    segment: list[str],
+    flag: str,
+    *,
+    allow_equals: bool = True,
+    directory: Path | None = None,
 ) -> str | None:
     found: str | None = None
     index, length = 1, len(segment)
@@ -266,11 +307,15 @@ def _flag_value(
             continue
         if found is not None or not value:
             raise _xcode_command_error(f"invalid {flag} argument")
-        found = os.path.normpath(value)
+        found = (
+            _resolve_bundle_path(value, directory)
+            if directory is not None
+            else os.path.normpath(value)
+        )
     return found
 
 
-def _rm_recursive_targets(segment: list[str]) -> set[str]:
+def _rm_recursive_targets(segment: list[str], directory: Path) -> set[str]:
     recursive = False
     targets: list[str] = []
     options = True
@@ -282,7 +327,7 @@ def _rm_recursive_targets(segment: list[str]) -> set[str]:
         elif options and argument.startswith("-") and len(argument) > 1:
             recursive |= "r" in argument[1:] or "R" in argument[1:]
         else:
-            targets.append(os.path.normpath(argument))
+            targets.append(_resolve_bundle_path(argument, directory))
     return set(targets) if recursive else set()
 
 
@@ -294,11 +339,18 @@ def _validate_xcode_invocation(
     produced_bundles: set[str],
 ) -> None:
     reject_filters(segment, directory, "swift")
-    bundle = _flag_value(segment, "-resultBundlePath", allow_equals=False)
+    bundle = _flag_value(
+        segment, "-resultBundlePath", allow_equals=False, directory=directory
+    )
     if bundle is not None:
         if bundle not in removed_bundles:
+            shown = (
+                os.path.relpath(bundle, directory)
+                if Path(bundle).is_relative_to(directory)
+                else bundle
+            )
             raise _xcode_command_error(
-                f"remove {bundle} with `rm -rf` before xcodebuild writes -resultBundlePath"
+                f"remove {shown} with `rm -rf` before xcodebuild writes -resultBundlePath"
             )
         removed_bundles.discard(bundle)
         produced_bundles.add(bundle)
@@ -321,7 +373,7 @@ def _validate_xcode_shell_segment(
     if tool == "set" and (redirected or segment != ["set", "-e"]):
         raise _xcode_command_error("only `set -e` is allowed")
     if tool == "rm":
-        removed_bundles.update(_rm_recursive_targets(segment))
+        removed_bundles.update(_rm_recursive_targets(segment, directory))
         return False
     if tool == "xcodebuild":
         _validate_xcode_invocation(
@@ -338,7 +390,7 @@ def _validate_xcode_shell_segment(
             raise _xcode_command_error(
                 "xcrun may only run xcodebuild or xcresulttool summary"
             )
-        summary_path = _flag_value(segment, "--path")
+        summary_path = _flag_value(segment, "--path", directory=directory)
         if summary_path is None or summary_path not in produced_bundles:
             raise _xcode_command_error(
                 "xcresulttool --path must match a prior xcodebuild -resultBundlePath"
@@ -350,18 +402,17 @@ def _validate_xcode_shell_script(
     script: str,
     directory: Path,
     reject_filters: Callable[[list[str], Path, str | None], None],
+    env: Mapping[str, str] | None = None,
 ) -> str:
     chunks, used_semicolon = _split_shell_segments(script)
-    parsed = [_split_redirect(chunk) for chunk in chunks]
-    first_tokens = [token for token, _ in parsed[0][0]] if parsed else []
-    if used_semicolon and (not parsed or first_tokens != ["set", "-e"] or parsed[0][1]):
+    parsed = [_split_redirect(chunk, directory, env) for chunk in chunks]
+    if used_semicolon and (not parsed or parsed[0] != (["set", "-e"], None)):
         raise _xcode_command_error("inline sh -c using `;` must start with `set -e`")
     removed_bundles: set[str] = set()
     produced_bundles: set[str] = set()
     ran_xcodebuild = False
     pinned_parts: list[str] = []
-    for words, redirect in parsed:
-        segment = [token for token, _ in words]
+    for segment, redirect in parsed:
         ran_xcodebuild |= _validate_xcode_shell_segment(
             segment,
             redirect is not None,
@@ -370,11 +421,7 @@ def _validate_xcode_shell_script(
             removed_bundles,
             produced_bundles,
         )
-        quoted = [
-            _quote_shell_token(_pin_executable(segment[0]), ""),
-            *(_quote_shell_token(token, prefix) for token, prefix in words[1:]),
-        ]
-        part = " ".join(quoted)
+        part = shlex.join([_pin_executable(segment[0]), *segment[1:]])
         if redirect is not None:
             part = f"{part} {_format_redirect(redirect)}"
         pinned_parts.append(part)
@@ -387,6 +434,7 @@ def validate_xcode_performance_command(
     command: list[str],
     directory: Path,
     reject_filters: Callable[[list[str], Path, str | None], None],
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
     if not command:
         raise _xcode_command_error("command is empty")
@@ -401,7 +449,7 @@ def validate_xcode_performance_command(
     if exe in XCODE_DIRECT_SH and len(command) == 3 and command[1] == "-c":
         _reject_shadowed_executable(exe, directory)
         pinned_script = _validate_xcode_shell_script(
-            command[2], directory, reject_filters
+            command[2], directory, reject_filters, env
         )
         return [_pin_executable(exe), "-c", pinned_script]
     raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
@@ -413,9 +461,12 @@ def prepare_performance_gate(
     directory: Path,
     language: str | None,
     reject_filters: Callable[[list[str], Path, str | None], None],
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
     if scanner == "performance-xcode":
-        return validate_xcode_performance_command(command, directory, reject_filters)
+        return validate_xcode_performance_command(
+            command, directory, reject_filters, env
+        )
     reject_filters(command, directory, language)
     from gate_config import performance_suites
 
