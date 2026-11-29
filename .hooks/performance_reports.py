@@ -7,7 +7,7 @@ import shlex
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 BUDGET_UNITS = frozenset(
     {
@@ -59,6 +59,30 @@ XCODE_SYSTEM_BINARIES = {
     "rm": "/bin/rm",
     "mkdir": "/bin/mkdir",
 }
+XCODE_TEST_ACTIONS = frozenset({"test", "test-without-building"})
+XCODE_NON_TEST_FLAGS = frozenset({"-version", "-help", "-usage", "-list", "-showsdks"})
+XCODE_VALUE_FLAGS = frozenset(
+    {
+        "-project",
+        "-workspace",
+        "-scheme",
+        "-target",
+        "-configuration",
+        "-destination",
+        "-resultBundlePath",
+        "-derivedDataPath",
+        "-sdk",
+        "-arch",
+        "-xcconfig",
+        "-toolchain",
+        "-jobs",
+        "-enableCodeCoverage",
+        "-parallel-testing-enabled",
+        "-clonedSourcePackagesDirPath",
+        "-packageCachePath",
+        "-destination-timeout",
+    }
+)
 
 
 def _pin_executable(exe: str) -> str:
@@ -216,7 +240,7 @@ def _expand_unquoted_tilde(
             raise _xcode_command_error("HOME must be set to expand unquoted `~`")
         base = home.rstrip("/") or "/"
     elif head == "~+":
-        base = str(directory).rstrip("/") or "/"
+        base = str(directory.resolve()).rstrip("/") or "/"
     else:
         expanded = os.path.expanduser(head)
         if expanded == head or not os.path.isabs(expanded):
@@ -274,9 +298,76 @@ def _format_redirect(redirect: tuple[str, str]) -> str:
     return f"{fd}>{spacer}{shlex.quote(target)}"
 
 
+def _check_no_symlinks_under(base: Path, parts: tuple[str, ...], raw: str) -> Path:
+    current = base
+    for part in parts:
+        if part in {"", "."}:
+            continue
+        current = current / part
+        if current.is_symlink():
+            raise _xcode_command_error(
+                f"bundle path {raw!r} must not traverse symlink {part!r}"
+            )
+    return current
+
+
+def _resolve_absolute_bundle(raw: str, candidate: Path, base_dir: Path) -> str:
+    if candidate.is_relative_to(base_dir):
+        rel = candidate.relative_to(base_dir)
+        return str(_check_no_symlinks_under(base_dir, rel.parts, raw))
+    cursor = candidate
+    trailing: list[str] = []
+    while not cursor.exists() and not cursor.is_symlink():
+        if cursor.parent == cursor:
+            break
+        trailing.append(cursor.name)
+        cursor = cursor.parent
+    check = cursor
+    while len(check.parts) > 2:
+        if check.is_symlink():
+            raise _xcode_command_error(
+                f"bundle path {raw!r} must not traverse symlink {check.name!r}"
+            )
+        check = check.parent
+    canonical = cursor.resolve()
+    for part in reversed(trailing):
+        canonical = canonical / part
+    return str(canonical)
+
+
 def _resolve_bundle_path(value: str, directory: Path) -> str:
-    joined = value if os.path.isabs(value) else os.path.join(str(directory), value)
-    return os.path.normpath(joined)
+    posix = PurePosixPath(value)
+    if ".." in posix.parts:
+        raise _xcode_command_error(f"bundle path {value!r} must not contain '..'")
+    base_dir = directory.resolve()
+    if not os.path.isabs(value):
+        return str(_check_no_symlinks_under(base_dir, posix.parts, value))
+    candidate = Path(value)
+    if candidate.is_relative_to(directory):
+        rel = candidate.relative_to(directory)
+        return str(_check_no_symlinks_under(base_dir, rel.parts, value))
+    return _resolve_absolute_bundle(value, candidate, base_dir)
+
+
+def _require_xcode_test_action(segment: list[str]) -> None:
+    start = 2 if segment[:1] and segment[0] in XCODE_DIRECT_XCRUN else 1
+    args = segment[start:]
+    has_action = False
+    index, length = 0, len(args)
+    while index < length:
+        arg = args[index]
+        if arg in XCODE_NON_TEST_FLAGS:
+            raise _xcode_command_error(f"non-test flag {arg!r} is not allowed")
+        if arg in XCODE_VALUE_FLAGS:
+            index += 2
+            continue
+        if arg in XCODE_TEST_ACTIONS:
+            has_action = True
+        index += 1
+    if not has_action:
+        raise _xcode_command_error(
+            "xcodebuild must include a `test` or `test-without-building` action"
+        )
 
 
 def _flag_value(
@@ -338,15 +429,17 @@ def _validate_xcode_invocation(
     removed_bundles: set[str],
     produced_bundles: set[str],
 ) -> None:
+    _require_xcode_test_action(segment)
     reject_filters(segment, directory, "swift")
     bundle = _flag_value(
         segment, "-resultBundlePath", allow_equals=False, directory=directory
     )
     if bundle is not None:
         if bundle not in removed_bundles:
+            base_dir = directory.resolve()
             shown = (
-                os.path.relpath(bundle, directory)
-                if Path(bundle).is_relative_to(directory)
+                os.path.relpath(bundle, base_dir)
+                if Path(bundle).is_relative_to(base_dir)
                 else bundle
             )
             raise _xcode_command_error(
@@ -443,8 +536,11 @@ def validate_xcode_performance_command(
         exe in XCODE_DIRECT_XCRUN and command[1:2] == ["xcodebuild"]
     ):
         _reject_shadowed_executable(exe, directory)
+        _require_xcode_test_action(command)
         reject_filters(command, directory, "swift")
-        _flag_value(command, "-resultBundlePath", allow_equals=False)
+        _flag_value(
+            command, "-resultBundlePath", allow_equals=False, directory=directory
+        )
         return [_pin_executable(exe), *command[1:]]
     if exe in XCODE_DIRECT_SH and len(command) == 3 and command[1] == "-c":
         _reject_shadowed_executable(exe, directory)
