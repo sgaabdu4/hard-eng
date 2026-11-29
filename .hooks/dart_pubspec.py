@@ -1,14 +1,30 @@
-"""O(depth) Dart `pubspec.yaml` indexing with YAML 1.2 BaseLoader and pure-Python fallback."""
+"""O(depth) Dart `pubspec.yaml` indexing using PyYAML `BaseLoader` (in-process or via `uv`)."""
 
+import json
 import os
-import re
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from python_package_layout import ancestor_dirs
 
-BLOCK_SCALARS = frozenset({">", "|", ">-", "|-", ">+", "|+"})
-YAML_KV_RE = re.compile(r"""^(['"][^'"]+['"]|[^:\s][^:]*?)\s*:(?:\s+(.*)|$)""")
+_PUBSPEC_KEYS = ("name", "dependencies", "dev_dependencies", "dependency_overrides")
+_PUBSPEC_LOADER_SCRIPT = (
+    "import json, pathlib, sys, yaml\n"
+    "payload = json.loads(sys.stdin.read())\n"
+    "root = pathlib.Path(payload['root'])\n"
+    "keys = ('name', 'dependencies', 'dev_dependencies', 'dependency_overrides')\n"
+    "out = []\n"
+    "for rel in payload['paths']:\n"
+    "    try:\n"
+    "        data = yaml.load((root / rel).read_text(errors='replace'), Loader=yaml.BaseLoader)\n"
+    "    except (OSError, yaml.YAMLError):\n"
+    "        continue\n"
+    "    if isinstance(data, dict):\n"
+    "        out.append([rel, {k: data[k] for k in keys if k in data}])\n"
+    "json.dump(out, sys.stdout, default=str)\n"
+)
 
 
 @dataclass(frozen=True)
@@ -69,163 +85,60 @@ def _extract_pubspec_deps(
     return raw_deps
 
 
-def _strip_yaml_comment(line: str) -> str:
-    quote = ""
-    for idx, ch in enumerate(line):
-        if quote:
-            if ch == quote and (quote == "'" or line[idx - 1 : idx] != "\\"):
-                quote = ""
-        elif ch in {"'", '"'}:
-            quote = ch
-        elif ch == "#" and (idx == 0 or line[idx - 1].isspace()):
-            return line[:idx]
-    return line
-
-
-def _unquote_yaml(raw: str) -> str:
-    val = raw.strip()
-    if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
-        return val[1:-1]
-    return val
-
-
-def _split_flow_items(inner: str) -> list[str]:
-    items: list[str] = []
-    depth = 0
-    quote = ""
-    start = 0
-    for idx, ch in enumerate(inner):
-        if quote:
-            if ch == quote:
-                quote = ""
-        elif ch in {"'", '"'}:
-            quote = ch
-        elif ch in "{[":
-            depth += 1
-        elif ch in "}]":
-            depth = max(0, depth - 1)
-        elif ch == "," and depth == 0:
-            items.append(inner[start:idx])
-            start = idx + 1
-    items.append(inner[start:])
-    return items
-
-
-def _parse_flow_value(raw: str) -> object:
-    val = raw.strip()
-    if val.startswith("{") and val.endswith("}"):
-        out: dict[object, object] = {}
-        for item in _split_flow_items(val[1:-1]):
-            if kv := YAML_KV_RE.match(item.strip()):
-                out[_unquote_yaml(kv[1])] = _parse_flow_value(kv[2] or "")
-        return out
-    return _unquote_yaml(val)
-
-
-def _assign_yaml_entry(
-    stack: list[tuple[int, dict[object, object]]], indent: int, stripped: str
-) -> None:
-    if not (kv := YAML_KV_RE.match(stripped)):
-        return
-    key, val = _unquote_yaml(kv[1]), (kv[2] or "").strip()
-    if val in BLOCK_SCALARS:
-        stack.append((indent, {}))
-    elif val:
-        stack[-1][1][key] = _parse_flow_value(val)
-    else:
-        child: dict[object, object] = {}
-        stack[-1][1][key] = child
-        stack.append((indent, child))
-
-
-def _flow_brace_delta(text: str) -> int:
-    delta = 0
-    quote = ""
-    for idx, ch in enumerate(text):
-        if quote:
-            if ch == quote and (quote == "'" or text[idx - 1 : idx] != "\\"):
-                quote = ""
-        elif ch in {"'", '"'}:
-            quote = ch
-        elif ch == "{":
-            delta += 1
-        elif ch == "}":
-            delta -= 1
-    return delta
-
-
-def _open_flow_depth(stripped: str) -> int:
-    if (kv := YAML_KV_RE.match(stripped)) and (val := (kv[2] or "").strip()).startswith(
-        "{"
-    ):
-        return _flow_brace_delta(val)
-    return 0
-
-
-def _logical_yaml_lines(text: str) -> list[str]:
-    out: list[str] = []
-    pending: list[str] = []
-    depth = 0
-    for raw in text.splitlines():
-        clean = _strip_yaml_comment(raw).rstrip()
-        if pending:
-            pending.append(clean.strip())
-            depth += _flow_brace_delta(clean)
-            if depth <= 0:
-                out.append(" ".join(pending))
-                pending.clear()
-                depth = 0
-            continue
-        stripped = clean.lstrip(" ")
-        if not stripped or stripped.startswith("-"):
-            continue
-        if (depth := _open_flow_depth(stripped)) > 0:
-            pending.append(clean)
-            continue
-        out.append(clean)
-    if pending:
-        out.append(" ".join(pending))
-    return out
-
-
-def _parse_pubspec_fallback(text: str) -> dict[object, object]:
-    root_map: dict[object, object] = {}
-    stack: list[tuple[int, dict[object, object]]] = [(-1, root_map)]
-    for clean in _logical_yaml_lines(text):
-        stripped = clean.lstrip(" ")
-        indent = len(clean) - len(stripped)
-        while len(stack) > 1 and indent <= stack[-1][0]:
-            stack.pop()
-        if indent == 0 or len(stack) > 1:
-            _assign_yaml_entry(stack, indent, stripped)
-    return root_map
-
-
-def _load_pubspec_fallback(
+def _load_pubspec_dicts_via_uv(
     root: Path, ordered: list[str]
 ) -> list[tuple[str, dict[object, object]]]:
-    loaded: list[tuple[str, dict[object, object]]] = []
-    for rel in ordered:
-        try:
-            text = (root / rel).read_text(errors="replace")
-        except OSError:
-            continue
-        loaded.append((rel, _parse_pubspec_fallback(text)))
-    return loaded
+    command = [
+        "uv",
+        "run",
+        "--no-project",
+        "--with",
+        "pyyaml",
+        "--python",
+        sys.executable,
+        "python",
+        "-c",
+        _PUBSPEC_LOADER_SCRIPT,
+    ]
+    try:
+        done = subprocess.run(
+            command,
+            input=json.dumps({"root": str(root), "paths": ordered}),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(
+            "Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
+        ) from error
+    if done.returncode != 0:
+        raise RuntimeError("Dart pubspec.yaml parsing requires PyYAML or uv on PATH")
+    try:
+        parsed = json.loads(done.stdout)
+    except ValueError as error:
+        raise RuntimeError(
+            "Dart pubspec.yaml parsing requires PyYAML or uv on PATH"
+        ) from error
+    if not isinstance(parsed, list):
+        return []
+    return [
+        (rel, data)
+        for item in parsed
+        if isinstance(item, list)
+        and len(item) == 2
+        and isinstance(rel := item[0], str)
+        and isinstance(data := item[1], dict)
+    ]
 
 
 def _load_pubspec_dicts(
-    root: Path, ordered: list[str], *, bootstrap_yaml: bool = False
+    root: Path, ordered: list[str]
 ) -> list[tuple[str, dict[object, object]]]:
     try:
         import yaml
     except ModuleNotFoundError:
-        if not bootstrap_yaml:
-            return _load_pubspec_fallback(root, ordered)
-        from tool_setup import ensure_python_runtime
-
-        ensure_python_runtime()
-        import yaml
+        return _load_pubspec_dicts_via_uv(root, ordered)
     loaded: list[tuple[str, dict[object, object]]] = []
     for rel in ordered:
         try:
@@ -235,13 +148,11 @@ def _load_pubspec_dicts(
         except (OSError, yaml.YAMLError):
             continue
         if isinstance(data, dict):
-            loaded.append((rel, data))
+            loaded.append((rel, {k: data[k] for k in _PUBSPEC_KEYS if k in data}))
     return loaded
 
 
-def load_dart_index(
-    root: Path, pubspecs: list[str], *, bootstrap_yaml: bool = False
-) -> DartIndex:
+def load_dart_index(root: Path, pubspecs: list[str]) -> DartIndex:
     """Index tracked Dart packages and local `path:` deps for O(depth) lookup."""
     if not pubspecs:
         return DartIndex(packages={}, by_dir={})
@@ -249,9 +160,7 @@ def load_dart_index(
     dir_to_name: dict[str, str] = {}
     raw_by_dir: dict[str, dict[str, str | None]] = {}
     ordered = sorted(pubspecs, key=lambda rel: (len(PurePosixPath(rel).parts), rel))
-    for rel, loaded in _load_pubspec_dicts(
-        root, ordered, bootstrap_yaml=bootstrap_yaml
-    ):
+    for rel, loaded in _load_pubspec_dicts(root, ordered):
         parent = PurePosixPath(rel).parent.as_posix()
         parent_dir = "" if parent == "." else parent
         prefix = "" if not parent_dir else f"{parent_dir}/"

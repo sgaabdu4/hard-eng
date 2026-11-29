@@ -63,84 +63,94 @@ class _FileContext:
 
 
 @dataclass
+class _UndoChannel[T]:
+    replaced: dict[str, set[T] | None | _MissingType] = field(default_factory=dict)
+    added: dict[str, set[T]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _BranchDelta[T]:
+    replaced: dict[str, set[T] | None] = field(default_factory=dict)
+    added: dict[str, set[T]] = field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.replaced or self.added)
+
+
+@dataclass
 class _UndoFrame:
-    mods: dict[str, set[str] | None | _MissingType]
-    syms: dict[str, set[tuple[str, str]] | None | _MissingType]
+    mods: _UndoChannel[str] = field(default_factory=_UndoChannel)
+    syms: _UndoChannel[tuple[str, str]] = field(default_factory=_UndoChannel)
 
 
-def _undo_record[T](
+def _undo_record_replace[T](
     table: dict[str, set[T] | None],
-    log: dict[str, set[T] | None | _MissingType],
+    log: _UndoChannel[T],
     key: str,
 ) -> None:
-    if key in log:
+    if key in log.replaced:
         return
-    log[key] = table.get(key, _MISSING)
+    if (diff := log.added.pop(key, None)) is not None and (
+        cur := table.get(key)
+    ) is not None:
+        cur.difference_update(diff)
+    log.replaced[key] = table.get(key, _MISSING)
 
 
 def _undo_restore[T](
     table: dict[str, set[T] | None],
-    log: dict[str, set[T] | None | _MissingType],
+    replaced: dict[str, set[T] | None | _MissingType],
 ) -> None:
-    for key, prev in log.items():
+    for key, prev in replaced.items():
         if isinstance(prev, _MissingType):
             table.pop(key, None)
         else:
             table[key] = prev
 
 
-def _unshared_in_frame[T](
-    cur: set[T],
-    key: str,
-    undo_log: dict[str, set[T] | None | _MissingType] | None,
-) -> bool:
-    return undo_log is None or (key in undo_log and cur is not undo_log[key])
-
-
 def _extend_table[T](
     table: dict[str, set[T] | None],
-    undo_log: dict[str, set[T] | None | _MissingType] | None,
+    undo_log: _UndoChannel[T] | None,
     key: str,
     added: set[T],
     getter: Callable[[str], set[T] | None],
 ) -> None:
     if not added:
         return
-    if key in table and (cur := table[key]) is not None:
-        if _unshared_in_frame(cur, key, undo_log):
+    if (cur := table.get(key)) is not None:
+        if undo_log is None or key in undo_log.replaced:
             cur.update(added)
             return
-        if undo_log is not None and key not in undo_log:
-            undo_log[key] = cur
-        table[key] = cur | added
+        if diff := {item for item in added if item not in cur}:
+            cur.update(diff)
+            undo_log.added.setdefault(key, set()).update(diff)
         return
-    if undo_log is not None and key not in undo_log:
-        undo_log[key] = table.get(key, _MISSING)
+    if undo_log is not None and key not in undo_log.replaced:
+        undo_log.replaced[key] = table.get(key, _MISSING)
     pre = getter(key)
     table[key] = (pre | added) if pre else set(added)
 
 
 def _push_try_base[T](
     table: dict[str, set[T] | None],
-    undo_log: dict[str, set[T] | None | _MissingType] | None,
-    try_post: dict[str, set[T] | None],
+    try_delta: _BranchDelta[T],
     getter: Callable[[str], set[T] | None],
 ) -> tuple[dict[str, set[T]], dict[str, set[T] | None | _MissingType]]:
     added_inplace: dict[str, set[T]] = {}
     replaced: dict[str, set[T] | None | _MissingType] = {}
-    for key, val in try_post.items():
-        if not val:
-            continue
-        if (cur := table.get(key)) is not None and _unshared_in_frame(
-            cur, key, undo_log
-        ):
-            if diff := {item for item in val if item not in cur}:
-                cur.update(diff)
-                added_inplace[key] = diff
-            continue
-        replaced[key] = table.get(key, _MISSING)
-        pre = getter(key)
-        table[key] = (pre | val) if pre else set(val)
+    for source in (try_delta.replaced, try_delta.added):
+        for key, val in source.items():
+            if not val:
+                continue
+            if (cur := table.get(key)) is not None:
+                if diff := {item for item in val if item not in cur}:
+                    cur.update(diff)
+                    added_inplace.setdefault(key, set()).update(diff)
+                continue
+            if key not in replaced:
+                replaced[key] = table.get(key, _MISSING)
+            pre = getter(key)
+            table[key] = (pre | val) if pre else set(val)
     return added_inplace, replaced
 
 
@@ -155,62 +165,99 @@ def _pop_try_base[T](
     _undo_restore(table, replaced)
 
 
-def _snapshot_keys[T](
-    keys: Iterable[str], getter: Callable[[str], set[T] | None]
-) -> dict[str, set[T] | None]:
-    return {
-        key: (set(val) if (val := getter(key)) is not None else None) for key in keys
+def _snapshot_and_restore[T](
+    table: dict[str, set[T] | None],
+    undo_log: _UndoChannel[T],
+    getter: Callable[[str], set[T] | None],
+) -> _BranchDelta[T]:
+    if not undo_log.replaced and not undo_log.added:
+        return _BranchDelta()
+    post_replaced: dict[str, set[T] | None] = {
+        key: (set(val) if (val := getter(key)) is not None else None)
+        for key in undo_log.replaced
     }
+    post_added = undo_log.added
+    for key, diff in post_added.items():
+        if (cur := table.get(key)) is not None:
+            cur.difference_update(diff)
+    _undo_restore(table, undo_log.replaced)
+    return _BranchDelta(replaced=post_replaced, added=post_added)
+
+
+def _compose_deltas[T](
+    first: _BranchDelta[T], second: _BranchDelta[T]
+) -> _BranchDelta[T]:
+    if not second:
+        return first
+    replaced = dict(first.replaced)
+    added: dict[str, set[T]] = {key: set(val) for key, val in first.added.items()}
+    for key, val in second.replaced.items():
+        added.pop(key, None)
+        replaced[key] = val
+    for key, extra in second.added.items():
+        if key in replaced:
+            prev = replaced[key]
+            replaced[key] = (prev | extra) if prev else set(extra)
+        else:
+            added.setdefault(key, set()).update(extra)
+    return _BranchDelta(replaced=replaced, added=added)
 
 
 def _accumulate_deltas[T](
-    deltas: list[dict[str, set[T] | None]],
+    deltas: list[_BranchDelta[T]],
 ) -> tuple[dict[str, set[T]], dict[str, int]]:
     unioned: dict[str, set[T]] = {}
-    touched: dict[str, int] = {}
+    replaced_count: dict[str, int] = {}
     for delta in deltas:
-        for key, val in delta.items():
-            touched[key] = touched.get(key, 0) + 1
+        for key, val in delta.replaced.items():
+            replaced_count[key] = replaced_count.get(key, 0) + 1
             bucket = unioned.setdefault(key, set())
             if val:
                 bucket.update(val)
-    return unioned, touched
+        for key, val in delta.added.items():
+            unioned.setdefault(key, set()).update(val)
+    return unioned, replaced_count
+
+
+def _delta_values[T](delta: _BranchDelta[T], key: str, out: set[T]) -> None:
+    if val := delta.replaced.get(key):
+        out.update(val)
+    if val := delta.added.get(key):
+        out.update(val)
 
 
 def _merge_channel[T](
-    deltas: list[dict[str, set[T] | None]],
+    deltas: list[_BranchDelta[T]],
     total_paths: int,
     extender: Callable[[str, set[T]], None],
     setter: Callable[[str, set[T] | None], None],
 ) -> None:
-    unioned, touched = _accumulate_deltas(deltas)
+    unioned, replaced_count = _accumulate_deltas(deltas)
     for key, merged in unioned.items():
-        if touched[key] < total_paths:
-            extender(key, merged)
-        else:
+        if replaced_count.get(key, 0) == total_paths:
             setter(key, merged if merged else None)
+        else:
+            extender(key, merged)
 
 
 def _merge_try_channel[T](
-    try_post: dict[str, set[T] | None],
-    try_else: dict[str, set[T] | None],
-    h_deltas: list[dict[str, set[T] | None]],
+    try_delta: _BranchDelta[T],
+    try_else: _BranchDelta[T],
+    h_deltas: list[_BranchDelta[T]],
     num_handlers: int,
     extender: Callable[[str, set[T]], None],
     setter: Callable[[str, set[T] | None], None],
 ) -> None:
-    h_union, h_touched = _accumulate_deltas(h_deltas)
-    for key in {*try_else, *h_union}:
+    h_union, h_replaced = _accumulate_deltas(h_deltas)
+    for key in {*try_else.replaced, *try_else.added, *h_union}:
         merged: set[T] = set()
-        if val := try_else.get(key):
-            merged.update(val)
+        _delta_values(try_else, key, merged)
         if val := h_union.get(key):
             merged.update(val)
-        if key in try_else and h_touched.get(key, 0) == num_handlers:
+        if key in try_else.replaced and h_replaced.get(key, 0) == num_handlers:
             setter(key, merged if merged else None)
             continue
-        if val := try_post.get(key):
-            merged.update(val)
+        _delta_values(try_delta, key, merged)
         extender(key, merged)
 
 
@@ -240,7 +287,7 @@ class _ScopeEnv:
 
     def set_mod(self, key: str, val: Iterable[str] | None) -> None:
         if self.undo:
-            _undo_record(self.mods, self.undo[-1].mods, key)
+            _undo_record_replace(self.mods, self.undo[-1].mods, key)
         if val is None and self.parent is None:
             self.mods.pop(key, None)
         else:
@@ -248,7 +295,7 @@ class _ScopeEnv:
 
     def set_sym(self, key: str, val: Iterable[tuple[str, str]] | None) -> None:
         if self.undo:
-            _undo_record(self.syms, self.undo[-1].syms, key)
+            _undo_record_replace(self.syms, self.undo[-1].syms, key)
         if val is None and self.parent is None:
             self.syms.pop(key, None)
         else:
@@ -412,18 +459,15 @@ def _walk_stmts(
 
 def _capture_branch(
     live_env: _ScopeEnv, runner: Callable[[], None]
-) -> tuple[dict[str, set[str] | None], dict[str, set[tuple[str, str]] | None]]:
-    frame = _UndoFrame({}, {})
+) -> tuple[_BranchDelta[str], _BranchDelta[tuple[str, str]]]:
+    frame = _UndoFrame()
     live_env.undo.append(frame)
     runner()
     live_env.undo.pop()
-    if not frame.mods and not frame.syms:
-        return {}, {}
-    post_mods = _snapshot_keys(frame.mods, live_env.get_mod)
-    post_syms = _snapshot_keys(frame.syms, live_env.get_sym)
-    _undo_restore(live_env.mods, frame.mods)
-    _undo_restore(live_env.syms, frame.syms)
-    return post_mods, post_syms
+    return (
+        _snapshot_and_restore(live_env.mods, frame.mods, live_env.get_mod),
+        _snapshot_and_restore(live_env.syms, frame.syms, live_env.get_sym),
+    )
 
 
 def _run_branches(
@@ -431,8 +475,8 @@ def _run_branches(
     runners: list[Callable[[], None]],
     include_fallthrough: bool = False,
 ) -> None:
-    mod_deltas: list[dict[str, set[str] | None]] = []
-    sym_deltas: list[dict[str, set[tuple[str, str]] | None]] = []
+    mod_deltas: list[_BranchDelta[str]] = []
+    sym_deltas: list[_BranchDelta[tuple[str, str]]] = []
     for runner in runners:
         p_mods, p_syms = _capture_branch(live_env, runner)
         if p_mods:
@@ -493,33 +537,35 @@ def _walk_try(
     live_env: _ScopeEnv,
     closure_env: _ScopeEnv,
 ) -> None:
-    try_frame = _UndoFrame({}, {})
+    try_frame = _UndoFrame()
     live_env.undo.append(try_frame)
     _walk_stmts(node.body, fctx, live_env, closure_env)
-    try_post_mods = _snapshot_keys(try_frame.mods, live_env.get_mod)
-    try_post_syms = _snapshot_keys(try_frame.syms, live_env.get_sym)
-    else_mods, else_syms = _capture_branch(
-        live_env, lambda: _walk_stmts(node.orelse, fctx, live_env, closure_env)
+    else_mods, else_syms = (
+        _capture_branch(
+            live_env, lambda: _walk_stmts(node.orelse, fctx, live_env, closure_env)
+        )
+        if node.orelse
+        else (_BranchDelta[str](), _BranchDelta[tuple[str, str]]())
     )
     live_env.undo.pop()
-    _undo_restore(live_env.mods, try_frame.mods)
-    _undo_restore(live_env.syms, try_frame.syms)
-    try_else_mods = {**try_post_mods, **else_mods}
-    try_else_syms = {**try_post_syms, **else_syms}
-    h_mod_deltas: list[dict[str, set[str] | None]] = []
-    h_sym_deltas: list[dict[str, set[tuple[str, str]] | None]] = []
+    try_mods = _snapshot_and_restore(live_env.mods, try_frame.mods, live_env.get_mod)
+    try_syms = _snapshot_and_restore(live_env.syms, try_frame.syms, live_env.get_sym)
+    try_else_mods = _compose_deltas(try_mods, else_mods)
+    try_else_syms = _compose_deltas(try_syms, else_syms)
+    h_mod_deltas: list[_BranchDelta[str]] = []
+    h_sym_deltas: list[_BranchDelta[tuple[str, str]]] = []
     if node.handlers:
         h_mod_deltas, h_sym_deltas = _walk_try_handlers(
             node.handlers,
             fctx,
             live_env,
             closure_env,
-            try_post_mods,
-            try_post_syms,
+            try_mods,
+            try_syms,
         )
     if try_else_mods or h_mod_deltas:
         _merge_try_channel(
-            try_post_mods,
+            try_mods,
             try_else_mods,
             h_mod_deltas,
             len(node.handlers),
@@ -528,7 +574,7 @@ def _walk_try(
         )
     if try_else_syms or h_sym_deltas:
         _merge_try_channel(
-            try_post_syms,
+            try_syms,
             try_else_syms,
             h_sym_deltas,
             len(node.handlers),
@@ -543,26 +589,21 @@ def _walk_try_handlers(
     fctx: _FileContext,
     live_env: _ScopeEnv,
     closure_env: _ScopeEnv,
-    try_post_mods: dict[str, set[str] | None],
-    try_post_syms: dict[str, set[tuple[str, str]] | None],
-) -> tuple[
-    list[dict[str, set[str] | None]], list[dict[str, set[tuple[str, str]] | None]]
-]:
-    top_undo = live_env.undo[-1] if live_env.undo else None
+    try_mods: _BranchDelta[str],
+    try_syms: _BranchDelta[tuple[str, str]],
+) -> tuple[list[_BranchDelta[str]], list[_BranchDelta[tuple[str, str]]]]:
     mod_added, mod_replaced = _push_try_base(
         live_env.mods,
-        top_undo.mods if top_undo else None,
-        try_post_mods,
+        try_mods,
         live_env.get_mod,
     )
     sym_added, sym_replaced = _push_try_base(
         live_env.syms,
-        top_undo.syms if top_undo else None,
-        try_post_syms,
+        try_syms,
         live_env.get_sym,
     )
-    h_mod_deltas: list[dict[str, set[str] | None]] = []
-    h_sym_deltas: list[dict[str, set[tuple[str, str]] | None]] = []
+    h_mod_deltas: list[_BranchDelta[str]] = []
+    h_sym_deltas: list[_BranchDelta[tuple[str, str]]] = []
     for handler in handlers:
         if handler.type is not None:
             _walk_node(handler.type, fctx, live_env, closure_env)

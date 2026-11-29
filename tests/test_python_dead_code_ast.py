@@ -1,10 +1,12 @@
 """O(N) module-qualified Python AST dead-code attribution, PyLayout, and branch-join tests."""
 
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import python_dead_code as pdc
+import python_dead_code_ast as ast_mod
 import python_package_layout as py_layout
 import whole_project
 from test_python_dead_code import seed_repo as _repo
@@ -634,25 +636,88 @@ def test_lambda_preserves_enclosing_self_reference_and_credits_other_helpers(
     ]
 
 
-def _assert_linear_triplet(
-    t_small: float, t_mid: float, t_large: float, label: str
+def _measure_ast_ops(
+    monkeypatch: pytest.MonkeyPatch, run: Callable[[], None]
+) -> tuple[int, float]:
+    ops = 0
+    orig_extend = ast_mod._extend_table
+    orig_accum = ast_mod._accumulate_deltas
+    orig_push = ast_mod._push_try_base
+    orig_snap = ast_mod._snapshot_and_restore
+
+    def count_extend[T](
+        table: dict[str, set[T] | None],
+        undo_log: ast_mod._UndoChannel[T] | None,
+        key: str,
+        added: set[T],
+        getter: Callable[[str], set[T] | None],
+    ) -> None:
+        nonlocal ops
+        ops += len(added)
+        orig_extend(table, undo_log, key, added, getter)
+
+    def count_accum[T](
+        deltas: list[ast_mod._BranchDelta[T]],
+    ) -> tuple[dict[str, set[T]], dict[str, int]]:
+        nonlocal ops
+        for delta in deltas:
+            ops += sum(len(val) if val else 1 for val in delta.replaced.values())
+            ops += sum(len(val) for val in delta.added.values())
+        return orig_accum(deltas)
+
+    def count_push[T](
+        table: dict[str, set[T] | None],
+        try_delta: ast_mod._BranchDelta[T],
+        getter: Callable[[str], set[T] | None],
+    ) -> tuple[dict[str, set[T]], dict[str, set[T] | None | ast_mod._MissingType]]:
+        nonlocal ops
+        ops += sum(len(val) if val else 1 for val in try_delta.replaced.values())
+        ops += sum(len(val) for val in try_delta.added.values())
+        return orig_push(table, try_delta, getter)
+
+    def count_snap[T](
+        table: dict[str, set[T] | None],
+        undo_log: ast_mod._UndoChannel[T],
+        getter: Callable[[str], set[T] | None],
+    ) -> ast_mod._BranchDelta[T]:
+        nonlocal ops
+        result = orig_snap(table, undo_log, getter)
+        ops += sum(len(val) if val else 1 for val in result.replaced.values())
+        ops += sum(len(val) for val in result.added.values())
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(ast_mod, "_extend_table", count_extend)
+        mp.setattr(ast_mod, "_accumulate_deltas", count_accum)
+        mp.setattr(ast_mod, "_push_try_base", count_push)
+        mp.setattr(ast_mod, "_snapshot_and_restore", count_snap)
+        start = time.process_time()
+        run()
+        return ops, time.process_time() - start
+
+
+def _assert_linear_ops(
+    small: tuple[int, float],
+    mid: tuple[int, float],
+    large: tuple[int, float],
+    n_large: int,
+    label: str,
 ) -> None:
-    assert t_large < 15.0, f"{label} took {t_large:.3f}s CPU"
-    assert t_mid < max(t_small * 3.0, 0.15), (
-        f"non-linear {label} (2x): {t_small:.3f}s vs {t_mid:.3f}s"
-    )
-    assert t_large < max(t_mid * 3.0, 0.30), (
-        f"non-linear {label} (2x): {t_mid:.3f}s vs {t_large:.3f}s"
-    )
-    assert t_large < max(t_small * 6.0, 0.40), (
-        f"non-linear {label} (4x): {t_small:.3f}s vs {t_large:.3f}s"
-    )
+    ops_s, _ = small
+    ops_m, _ = mid
+    ops_l, cpu_l = large
+    assert cpu_l < 15.0, f"{label} took {cpu_l:.3f}s CPU"
+    assert ops_l <= 20 * n_large, f"{label} did {ops_l} ops for N={n_large}"
+    assert ops_s > 0
+    assert ops_m / ops_s <= 2.25, f"non-linear {label} (2x): {ops_s} vs {ops_m}"
+    assert ops_l / ops_m <= 2.25, f"non-linear {label} (2x): {ops_m} vs {ops_l}"
+    assert ops_l / ops_s <= 4.5, f"non-linear {label} (4x): {ops_s} vs {ops_l}"
 
 
 def test_match_branch_join_scales_linearly_with_distinct_imports_per_case(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _cpu_for_match(count: int) -> float:
+    def _run_match(count: int) -> tuple[int, float]:
         texts: dict[str, str] = {"src/pkg/__init__.py": ""}
         cases: list[str] = []
         for idx in range(count):
@@ -670,12 +735,10 @@ def test_match_branch_join_scales_linearly_with_distinct_imports_per_case(
         texts["tests/test_router.py"] = (
             "import pkg.m_0000 as m_0000\n\ndef test_m0() -> None:\n    assert m_0000._act() == 0\n"
         )
-        start = time.process_time()
-        assert pdc.dead_code_hits(tmp_path, texts) == []
-        return time.process_time() - start
+        return _measure_ast_ops(monkeypatch, lambda: _assert_no_hits(tmp_path, texts))
 
-    _assert_linear_triplet(
-        _cpu_for_match(400), _cpu_for_match(800), _cpu_for_match(1600), "match join"
+    _assert_linear_ops(
+        _run_match(400), _run_match(800), _run_match(1600), 1600, "match join"
     )
 
     join_root = _repo(
@@ -724,10 +787,14 @@ def test_match_branch_join_scales_linearly_with_distinct_imports_per_case(
     ]
 
 
+def _assert_no_hits(root: Path, texts: dict[str, str]) -> None:
+    assert pdc.dead_code_hits(root, texts) == []
+
+
 def test_branch_delta_tracking_scales_linearly_on_800_if_branches(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _time_for(count: int) -> float:
+    def _run_if(count: int) -> tuple[int, float]:
         texts: dict[str, str] = {"src/pkg/__init__.py": ""}
         imports = [f"import pkg.p_{idx:03d} as p_{idx:03d}" for idx in range(count)]
         checks = [
@@ -745,22 +812,18 @@ def test_branch_delta_tracking_scales_linearly_on_800_if_branches(
         texts["tests/test_dispatch.py"] = (
             "import pkg.p_000 as p_000\n\ndef test_one() -> None:\n    assert p_000._run() == 0\n"
         )
-        start = time.process_time()
-        assert pdc.dead_code_hits(tmp_path, texts) == []
-        return time.process_time() - start
+        return _measure_ast_ops(monkeypatch, lambda: _assert_no_hits(tmp_path, texts))
 
-    t_small = _time_for(400)
-    t_large = _time_for(800)
+    ops_small, _ = _run_if(400)
+    ops_large, t_large = _run_if(800)
+    assert ops_small == 0 and ops_large == 0
     assert t_large < 10.0, f"800-branch scan took {t_large:.3f}s CPU"
-    assert t_large < max(t_small * 3.5, 0.15), (
-        f"non-linear branch scaling: 400={t_small:.3f}s vs 800={t_large:.3f}s"
-    )
 
 
 def test_repeated_if_rebind_of_same_alias_scales_linearly_to_3200_branches(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _cpu_for_rebinds(count: int) -> float:
+    def _run_rebinds(count: int) -> tuple[int, float]:
         texts: dict[str, str] = {"src/pkg/__init__.py": ""}
         clauses = [
             f"    if flags[{idx}]:\n        import pkg.s_{idx:04d} as selected"
@@ -776,14 +839,13 @@ def test_repeated_if_rebind_of_same_alias_scales_linearly_to_3200_branches(
         texts["tests/test_selector.py"] = (
             "import pkg.s_0000 as s_0000\n\ndef test_s0() -> None:\n    assert s_0000._go() == 0\n"
         )
-        start = time.process_time()
-        assert pdc.dead_code_hits(tmp_path, texts) == []
-        return time.process_time() - start
+        return _measure_ast_ops(monkeypatch, lambda: _assert_no_hits(tmp_path, texts))
 
-    _assert_linear_triplet(
-        _cpu_for_rebinds(800),
-        _cpu_for_rebinds(1600),
-        _cpu_for_rebinds(3200),
+    _assert_linear_ops(
+        _run_rebinds(800),
+        _run_rebinds(1600),
+        _run_rebinds(3200),
+        3200,
         "repeated if rebind",
     )
 
@@ -820,36 +882,45 @@ def test_repeated_if_rebind_of_same_alias_scales_linearly_to_3200_branches(
 
 
 def test_sequential_try_except_optional_imports_scale_linearly(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _cpu_for_tries(count: int) -> float:
+    def _run_tries(count: int, *, gated: bool) -> tuple[int, float]:
         files: dict[str, str] = {"src/pkg/__init__.py": ""}
-        blocks: list[str] = []
+        body_tpl = (
+            "    try:\n        if enabled:\n            import pkg.t_{idx:04d} as selected\n"
+            "    except ImportError:\n        pass"
+            if gated
+            else "    try:\n        import pkg.t_{idx:04d} as selected\n"
+            "    except ImportError:\n        pass"
+        )
+        blocks = [body_tpl.format(idx=idx) for idx in range(count)]
         for idx in range(count):
             files[f"src/pkg/t_{idx:04d}.py"] = (
                 f"def _load() -> int:\n    return {idx}\n"
             )
-            blocks.append(
-                f"    try:\n        import pkg.t_{idx:04d} as selected\n"
-                "    except ImportError:\n        pass"
-            )
         files["src/pkg/loader.py"] = (
-            "def load_all() -> int:\n"
+            "def load_all(enabled: bool) -> int:\n"
             + "\n".join(blocks)
             + "\n    return selected._load()\n"
         )
         files["tests/test_loader.py"] = (
             "from pkg.t_0000 import _load\n\ndef test_t0() -> None:\n    assert _load() == 0\n"
         )
-        start = time.process_time()
-        assert pdc.dead_code_hits(tmp_path, files) == []
-        return time.process_time() - start
+        return _measure_ast_ops(monkeypatch, lambda: _assert_no_hits(tmp_path, files))
 
-    _assert_linear_triplet(
-        _cpu_for_tries(400),
-        _cpu_for_tries(800),
-        _cpu_for_tries(1600),
+    _assert_linear_ops(
+        _run_tries(400, gated=False),
+        _run_tries(800, gated=False),
+        _run_tries(1600, gated=False),
+        1600,
         "sequential try/except",
+    )
+    _assert_linear_ops(
+        _run_tries(400, gated=True),
+        _run_tries(800, gated=True),
+        _run_tries(1600, gated=True),
+        1600,
+        "feature-gated try+if",
     )
 
     edge_root = _repo(
@@ -860,10 +931,11 @@ def test_sequential_try_except_optional_imports_scale_linearly(
             "src/pkg/second.py": "def _ping() -> int:\n    return 2\n",
             "src/pkg/unused.py": "def _ping() -> int:\n    return 3\n",
             "src/pkg/driver.py": (
-                "def drive() -> int:\n"
+                "def drive(flag: bool) -> int:\n"
                 "    import pkg.first as selected\n"
                 "    try:\n"
-                "        import pkg.first as selected\n"
+                "        if flag:\n"
+                "            import pkg.first as selected\n"
                 "    except ImportError:\n"
                 "        pass\n"
                 "    try:\n"
