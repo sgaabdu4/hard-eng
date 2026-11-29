@@ -268,6 +268,8 @@ def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]
 
 
 def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
+    from pbt_guards import pbt_file_hits
+
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
     found: list[str] = []
@@ -287,6 +289,7 @@ def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
             found += security_hits(root, name, lines, "holds", entries)
         found += pattern_switch_offs(root, name, lines, "holds")
         found += config_switch_offs(root, name, base, text)
+        found += pbt_file_hits(name, text, "holds")
     return found
 
 
@@ -433,33 +436,16 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
-def rls_auth_hits(root: Path, texts: dict[str, str]) -> list[str]:
-    sql_files = [
-        name
-        for name in texts
-        if name.endswith(".sql")
-        and not name.startswith(UNOWNED)
-        and not is_test_path(PurePosixPath(name))
-    ]
-    if not sql_files:
-        return []
-    from supabase_rls import rls_hits_for_files
-
-    skipped = generated_sources(root, sql_files)
-    ordered = [(name, texts[name]) for name in sorted(sql_files) if name not in skipped]
-    return [
-        f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
-        for name, line, call in rls_hits_for_files(ordered)
-    ]
-
-
-def validate_whole_project(root: Path) -> None:
+def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
+    from pbt_guards import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
+    from sql_invariants import SQL_INVARIANT_HEADER, sql_project_checks
     from supabase_setup import RLS_AUTH_HEADER
 
     names = listed_names(root)
     texts = text_files(root, names)
     sources = source_names(root, texts)
+    rls_hits, sql_hits = sql_project_checks(root, texts, changed)
     kinds = [
         (
             SWITCH_OFF_HEADER,
@@ -469,6 +455,7 @@ def validate_whole_project(root: Path) -> None:
                 *copy_findings(root),
             ],
         ),
+        (FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
         (MARKER_HEADER, excuse_markers(root, texts, sources)),
         (
             COMMENT_HEADER,
@@ -480,7 +467,8 @@ def validate_whole_project(root: Path) -> None:
             ],
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
-        (RLS_AUTH_HEADER, rls_auth_hits(root, texts)),
+        (RLS_AUTH_HEADER, rls_hits),
+        (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
     ]
     blocks = [

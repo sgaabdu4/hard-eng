@@ -67,6 +67,7 @@ RUST_TEST_ATTRIBUTES = (
     "test_matrix",
     "wasm_bindgen_test",
     "quickcheck",
+    "proptest",
     "gtest",
 )
 RUST_CHAR = r"'(?:\\.|[^'\\])'"

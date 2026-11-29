@@ -19,8 +19,11 @@ REQUIREMENT_FILES = (
 REQUIREMENT_ID = re.compile(
     r"\b(?:HE-[A-Z0-9]+(?:-[A-Z0-9]+)*|REQ-[A-Z0-9]+(?:-[A-Z0-9]+)+)\b"
 )
-TEST_CALL = re.compile(r"""\b(?:test|it|testWidgets)\(\s*(['"])(.+?)\1""")
+TEST_CALL = re.compile(
+    r"""\b(?:(?:test|it)(?:\.\w+)*\.prop\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*|test|it|testWidgets)\(\s*(['"`])(.+?)\1"""
+)
 PYTHON_TEST = re.compile(r"^\s*(?:async\s+)?def\s+(test\w*)")
+RUST_TEST_FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
 Reference = tuple[str, int, str]
 
 
@@ -89,18 +92,23 @@ def requirement_references(root: Path) -> list[tuple[str, int, str]]:
 
 
 def covering_test(root: Path, path: str, line: int, text: str) -> str | None:
-    """The test whose name, or Python docstring first line, holds the reference."""
+    """The test whose name, Python docstring first line, or Rust doc comment holds the reference."""
     if not _is_test(PurePosixPath(path)):
         return None
-    called = TEST_CALL.search(text)
-    if called:
+    if called := TEST_CALL.search(text):
         return called[2]
-    if not text.strip().startswith(('"""', 'r"""')):
+    stripped = text.strip()
+    if path.endswith(".rs") and stripped.startswith("///"):
+        lines = (root / path).read_text(errors="replace").splitlines()
+        for following in lines[line : line + 6]:
+            if defined := RUST_TEST_FN.match(following):
+                return defined[1]
+        return None
+    if not stripped.startswith(('"""', 'r"""')):
         return None
     lines = (root / path).read_text(errors="replace").splitlines()
     for previous in reversed(lines[max(0, line - 6) : line - 1]):
-        defined = PYTHON_TEST.match(previous)
-        if defined:
+        if defined := PYTHON_TEST.match(previous):
             return defined[1]
     return None
 

@@ -85,6 +85,23 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     bloat.add_argument("paths", nargs="*")
     bloat.add_argument("--limit", type=int, default=25)
     bloat.add_argument("--json", action="store_true", dest="as_json")
+    audit = add_parser(
+        "bug-audit",
+        help="Rank surviving bug-fix files that lack property-based tests",
+    )
+    audit.add_argument("--since", help="Only inspect commits after this Git ref")
+    audit.add_argument(
+        "--limit",
+        type=int,
+        default=50,
+        help="Maximum bug-fix commits to inspect (default: 50)",
+    )
+    audit.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Print machine-readable JSON output",
+    )
 
 
 def add_scope_options(checks: ArgumentParser) -> None:

@@ -915,6 +915,7 @@ DELIVER_COMMANDS = frozenset(
     {
         "adopt",
         "bloat-audit",
+        "bug-audit",
         "challenge",
         "ship",
         "gap-issue",

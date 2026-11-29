@@ -914,8 +914,8 @@ def test_supabase_round12_chronological_ddl_whole_project_parity_file_scope_and_
     init(ok_repo)
     (ok_repo / "supabase/migrations").mkdir(parents=True)
     (ok_repo / "supabase/migrations/001_init.sql").write_text(
-        "CREATE TABLE public.docs (owner uuid);\n"
-        "CREATE TABLE public.lookup (owner uuid);\n"
+        "CREATE TABLE public.docs (id uuid PRIMARY KEY, owner uuid); ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;\n"
+        "CREATE TABLE public.lookup (id uuid PRIMARY KEY, owner uuid);\n"
     )
     (ok_repo / "supabase/migrations/002_policy.sql").write_text(
         'CREATE POLICY "p" ON public.docs FOR SELECT USING (\n'
@@ -930,8 +930,8 @@ def test_supabase_round12_chronological_ddl_whole_project_parity_file_scope_and_
     init(renamed_repo)
     (renamed_repo / "supabase/migrations").mkdir(parents=True)
     (renamed_repo / "supabase/migrations/001_init.sql").write_text(
-        "CREATE TABLE public.docs (owner uuid);\n"
-        "CREATE TABLE public.lookup (owner uuid);\n"
+        "CREATE TABLE public.docs (id uuid PRIMARY KEY, owner uuid); ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;\n"
+        "CREATE TABLE public.lookup (id uuid PRIMARY KEY, owner uuid);\n"
     )
     (renamed_repo / "supabase/migrations/002_rename.sql").write_text(
         "ALTER TABLE public.lookup RENAME COLUMN owner TO account_id;\n"
