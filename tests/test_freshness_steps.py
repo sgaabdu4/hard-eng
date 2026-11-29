@@ -248,3 +248,47 @@ def test_the_poetry_floor_is_never_below_the_declared_lower_bound(
     (tmp_path / "poetry.lock").write_text(NUMPY_LOCK)
     step = poetry_steps(tmp_path, [("numpy", "2.1.0", "2.3.0")])
     assert entry in added_entries(step)
+
+
+def test_behind_deduplicates_and_fetches_in_parallel_and_caches_registry_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import json
+    import threading
+    from contextlib import nullcontext
+
+    import freshness
+    import https_open
+    from project_files import keeping
+
+    barrier = threading.Barrier(2, timeout=2)
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def eligible(name: str) -> str:
+        with lock:
+            seen.append(name)
+        barrier.wait()
+        return "2.0.0"
+
+    stale = freshness.behind([("a", "1.0.0"), ("b", "1.0.0"), ("a", "1.5.0")], eligible)
+    assert stale == [
+        ("a", "1.0.0", "2.0.0"),
+        ("b", "1.0.0", "2.0.0"),
+        ("a", "1.5.0", "2.0.0"),
+    ]
+    assert sorted(seen) == ["a", "b"]
+
+    hits = 0
+
+    def fake_open(_req: object, timeout: int = 60) -> object:
+        nonlocal hits
+        hits += 1
+        return nullcontext(io.BytesIO(json.dumps({"ok": True}).encode()))
+
+    monkeypatch.setattr(https_open, "open_https", fake_open)
+    with keeping("listings"):
+        assert freshness.fetch_json("https://pypi.org/pypi/demo/json") == {"ok": True}
+        assert freshness.fetch_json("https://pypi.org/pypi/demo/json") == {"ok": True}
+    assert hits == 1

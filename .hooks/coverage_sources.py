@@ -170,10 +170,13 @@ COUNTER_NODES = ("brace_stmt", "closure_expr", "original_init", "top_level_code_
 
 def erased_swift(files: set[Path]) -> set[Path]:
     """Parse-only proof: no body, closure or initial value, so Xcode lists no counters."""
-    erased = set()
-    for file in sorted(files):
-        if IF_DIRECTIVE.search(file.read_text()):
-            continue  # The parse drops code inside conditional compilation.
+    from project_files import parallel_map
+
+    candidates = [
+        file for file in sorted(files) if not IF_DIRECTIVE.search(file.read_text())
+    ]
+
+    def is_erased(file: Path) -> bool:
         parsed = subprocess.run(
             ["swiftc", "-frontend", "-dump-parse", str(file)],
             capture_output=True,
@@ -181,11 +184,17 @@ def erased_swift(files: set[Path]) -> set[Path]:
             check=False,
             timeout=60,
         )
-        if parsed.returncode == 0 and not any(
+        return parsed.returncode == 0 and not any(
             f"({node}" in parsed.stdout for node in COUNTER_NODES
-        ):
-            erased.add(file)
-    return erased
+        )
+
+    return {
+        file
+        for file, ok in zip(
+            candidates, parallel_map(is_erased, candidates), strict=True
+        )
+        if ok
+    }
 
 
 TOOL_CONFIGS = frozenset(

@@ -247,20 +247,27 @@ def gitlab_publish_mr(
 def _collect_gitlab_usage(
     root: Path, host: str, enc: str, pipelines: list[dict[str, JsonValue]]
 ) -> tuple[dict[tuple[str, str], list[float]], dict[str, float], dict[str, int]]:
+    from project_files import parallel_map
+
     grouped: dict[tuple[str, str], list[float]] = {}
     minutes = {"total": 0.0, "canceled": 0.0, "failed": 0.0}
     counts = {"running": 0, "jobs": 0}
-    for pipeline in pipelines:
-        pid = pipeline.get("id")
-        source = str(pipeline.get("source") or "unknown")
-        if not isinstance(pid, int) or isinstance(pid, bool):
-            continue
-        jobs = glab_api_items(
+    valid = [
+        (pid, str(pipeline.get("source") or "unknown"))
+        for pipeline in pipelines
+        if isinstance(pid := pipeline.get("id"), int) and not isinstance(pid, bool)
+    ]
+
+    def fetch_jobs(item: tuple[int, str]) -> tuple[str, list[dict[str, JsonValue]]]:
+        pid, source = item
+        return source, glab_api_items(
             root,
             f"projects/{enc}/pipelines/{pid}/jobs?per_page=100",
             "jobs",
             hostname=host,
         )
+
+    for source, jobs in parallel_map(fetch_jobs, valid):
         for job in jobs:
             counts["jobs"] += 1
             status = str(job.get("status") or "")
