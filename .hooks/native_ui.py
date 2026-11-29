@@ -16,6 +16,7 @@ from source_scan import (
     blank_spans,
     code_without_comments,
     comment_end,
+    scanned_spans,
     without_literals,
 )
 
@@ -60,13 +61,18 @@ SWIFT_WEB_APP_SUFFIXES = frozenset(
         ".jinja2",
     )
 )
-WEB_UI_SUFFIXES = SWIFT_WEB_APP_SUFFIXES | frozenset((".css", ".scss", ".less"))
-WEB_BLOCKED_SUFFIXES = WEB_UI_SUFFIXES | frozenset(
-    (".ts", ".js", ".mjs", ".cjs", ".html", ".htm", ".sass")
+WEB_STYLE_SUFFIXES = frozenset((".css", ".scss", ".sass", ".less"))
+WEB_DOC_SUFFIXES = frozenset((".html", ".htm"))
+WEB_SCRIPT_SUFFIXES = frozenset((".js", ".ts", ".mjs", ".cjs"))
+WEB_DOC_OR_SCRIPT_SUFFIXES = WEB_DOC_SUFFIXES | WEB_SCRIPT_SUFFIXES
+WEB_BLOCKED_SUFFIXES = (
+    SWIFT_WEB_APP_SUFFIXES | WEB_STYLE_SUFFIXES | WEB_DOC_OR_SCRIPT_SUFFIXES
 )
 SWIFT_WEB_PACKAGE = re.compile(
-    r"""(?i)["'](?:vapor|leaf)["']|github\.com/vapor/(?:vapor|leaf)\b"""
+    r"""(?i)["'](?:vapor|leaf|hummingbird)["']|github\.com/(?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)\b"""
 )
+HORIZONTAL_WS = re.compile(r"[ \t\r]+")
+ROOT_PKG = PurePosixPath(".")
 NATIVE_UI_SUFFIXES = frozenset(NATIVE_NON_SWIFT)
 SWIFT_UI_IMPORT = re.compile(r"\bimport\s+(?:SwiftUI|UIKit|AppKit|Cocoa)\b")
 SWIFT_UI_CONFORMANCE = re.compile(
@@ -265,19 +271,19 @@ def _consume_swift_string(
     span_start: int,
     body_start: int,
     spec: tuple[str, str, bool],
-    spans: list[tuple[int, int]],
+    spans: list[tuple[bool, int, int]],
     interp: list[tuple[int, tuple[str, str, bool]]],
 ) -> int:
     close_q, esc, triple = spec
     blank_end, pos, entered = _scan_swift_string(text, body_start, close_q, esc, triple)
-    spans.append((span_start, blank_end))
+    spans.append((False, span_start, blank_end))
     if entered:
         interp.append((0, spec))
     return pos
 
 
-def _swift_non_code_spans(text: str) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
+def _swift_spans(text: str) -> list[tuple[bool, int, int]]:
+    spans: list[tuple[bool, int, int]] = []
     interp: list[tuple[int, tuple[str, str, bool]]] = []
     pos = 0
     while hit := SWIFT_TOKEN.search(text, pos):
@@ -285,10 +291,10 @@ def _swift_non_code_spans(text: str) -> list[tuple[int, int]]:
         if token == "//":
             stop = text.find("\n", end)
             pos = len(text) if stop < 0 else stop
-            spans.append((start, pos))
+            spans.append((True, start, pos))
         elif token == "/*":
             pos = comment_end(text, start, ".swift")
-            spans.append((start, pos))
+            spans.append((True, start, pos))
         elif token in {"(", ")"}:
             pos = _step_swift_paren(text, token, end, spans, interp)
         else:
@@ -303,7 +309,7 @@ def _step_swift_paren(
     text: str,
     token: str,
     end: int,
-    spans: list[tuple[int, int]],
+    spans: list[tuple[bool, int, int]],
     interp: list[tuple[int, tuple[str, str, bool]]],
 ) -> int:
     if not interp:
@@ -320,7 +326,7 @@ def _step_swift_paren(
 
 
 def _swift_code_only(text: str) -> str:
-    return blank_spans(text, _swift_non_code_spans(text))
+    return blank_spans(text, ((start, end) for _, start, end in _swift_spans(text)))
 
 
 def _swift_code_is_visible(code: str) -> bool:
@@ -389,20 +395,104 @@ def _reconstruct_old_lines(patch: str, new_lines: list[str]) -> list[str] | None
     return old_lines
 
 
-def _non_blank_code(text: str, suffix: str) -> list[str]:
-    stripped = code_without_comments(text, suffix)
-    return [line.rstrip() for line in stripped.splitlines() if line.strip()]
+def _merge_code_pieces(current: list[tuple[bool, str]]) -> list[tuple[bool, str]]:
+    merged: list[tuple[bool, str]] = []
+    for is_str, piece in current:
+        if is_str:
+            merged.append((True, piece))
+        elif merged and not merged[-1][0]:
+            merged[-1] = (False, merged[-1][1] + piece)
+        else:
+            merged.append((False, piece))
+    return merged
+
+
+def _normalize_code_piece(
+    piece: str, *, first: bool, last: bool, collapse_ws: bool
+) -> str:
+    norm = HORIZONTAL_WS.sub(" ", piece) if collapse_ws else piece
+    if first and collapse_ws:
+        norm = norm.lstrip(" \t\r")
+    return norm.rstrip(" \t\r") if last else norm
+
+
+def _flush_canonical_line(
+    current: list[tuple[bool, str]],
+    lines: list[list[tuple[bool, str]]],
+    *,
+    collapse_ws: bool,
+) -> None:
+    merged = _merge_code_pieces(current)
+    current.clear()
+    end = len(merged) - 1
+    out = [
+        (True, piece)
+        if is_str
+        else (
+            False,
+            _normalize_code_piece(
+                piece, first=index == 0, last=index == end, collapse_ws=collapse_ws
+            ),
+        )
+        for index, (is_str, piece) in enumerate(merged)
+    ]
+    kept = [item for item in out if item[0] or item[1]]
+    if kept:
+        lines.append(kept)
+
+
+def _canonical_stream(
+    text: str, spans: Sequence[tuple[bool, int, int]], *, collapse_ws: bool
+) -> list[list[tuple[bool, str]]]:
+    lines: list[list[tuple[bool, str]]] = []
+    current: list[tuple[bool, str]] = []
+    last = 0
+
+    def add_code(chunk: str) -> None:
+        parts = chunk.split("\n")
+        current.append((False, parts[0]))
+        for part in parts[1:]:
+            _flush_canonical_line(current, lines, collapse_ws=collapse_ws)
+            current.append((False, part))
+
+    for is_comment, start, end in spans:
+        if start < last:
+            continue
+        if start > last:
+            add_code(text[last:start])
+        if is_comment:
+            add_code("\n" if "\n" in text[start:end] else " ")
+        else:
+            current.append((True, text[start:end]))
+        last = end
+    if last < len(text):
+        add_code(text[last:])
+    _flush_canonical_line(current, lines, collapse_ws=collapse_ws)
+    return lines
+
+
+def _canonical_code(text: str, suffix: str) -> list[list[tuple[bool, str]]]:
+    spans = (
+        _swift_spans(text)
+        if suffix == ".swift"
+        else [
+            (is_comment, start, close)
+            for is_comment, start, close, _ in scanned_spans(text, suffix)
+        ]
+    )
+    return _canonical_stream(text, spans, collapse_ws=suffix not in {".jsx", ".tsx"})
 
 
 def is_comment_only_patch(suffix: str, patch: str, text: str | None) -> bool | None:
-    """Whether a unified patch over `text` changes only comments or whitespace; None when reconstruction does not apply."""
+    """Whether a unified patch over `text` changes only comments or non-string whitespace; None when reconstruction does not apply."""
     if text is None or suffix not in SLASH:
         return None
-    old_lines = _reconstruct_old_lines(patch, text.splitlines())
+    new_lines = text.splitlines()
+    old_lines = _reconstruct_old_lines(patch, new_lines)
     if old_lines is None:
         return None
-    return _non_blank_code("\n".join(old_lines), suffix) == _non_blank_code(
-        text, suffix
+    return _canonical_code("\n".join(old_lines), suffix) == _canonical_code(
+        "\n".join(new_lines), suffix
     )
 
 
@@ -494,40 +584,58 @@ def _is_native_marker(
     return bool(SWIFT_UI_IMPORT.search(code) or _swift_code_is_visible(code))
 
 
-def _is_web_marker(
+def _is_resources_views(path: PurePosixPath) -> bool:
+    parts = [part.lower() for part in path.parts[:-1]]
+    return any(
+        part == "resources" and index + 1 < len(parts) and parts[index + 1] == "views"
+        for index, part in enumerate(parts)
+    )
+
+
+def _is_swift_bundled_resource(path: PurePosixPath) -> bool:
+    parts = [part.lower() for part in path.parts[:-1]]
+    return "resources" in parts and not _is_resources_views(path)
+
+
+def _is_web_doc_or_script(
     path: PurePosixPath,
     ui_paths: list[str],
+    pkg: PurePosixPath,
 ) -> bool:
-    name = path.as_posix()
     suffix = path.suffix.lower()
-    is_manifest = path.name.lower() in WEB_MANIFESTS
-    in_ui = not ui_paths or any(
-        fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths
-    )
-    is_web_ui = suffix in WEB_UI_SUFFIXES or (suffix == ".html" and in_ui)
-    return is_manifest or is_web_ui
+    if suffix not in WEB_DOC_OR_SCRIPT_SUFFIXES:
+        return False
+    rel = path if pkg == PurePosixPath(".") else path.relative_to(pkg)
+    if [part.lower() for part in rel.parts[:-1][:1]] == [
+        "public"
+    ] or _is_resources_views(path):
+        return True
+    if not ui_paths:
+        return suffix in WEB_DOC_SUFFIXES
+    name = path.as_posix()
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths)
 
 
-def _is_swift_pkg_web_marker(
+def _is_web_marker(
     root: Path,
     path: PurePosixPath,
     ui_paths: list[str],
-    commit: str | None,
+    commit: str | None = None,
+    *,
+    swift_resources_exempt: bool = False,
+    pkg: PurePosixPath = ROOT_PKG,
 ) -> bool:
-    name = path.as_posix()
     suffix = path.suffix.lower()
     if path.name.lower() in WEB_MANIFESTS or suffix in SWIFT_WEB_APP_SUFFIXES:
         return True
-    if (
-        suffix == ".html"
-        and ui_paths
-        and any(fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths)
-    ):
-        return True
     if path.name == "Package.swift":
-        text = _read_at(root, name, commit)
-        return bool(text and SWIFT_WEB_PACKAGE.search(text))
-    return False
+        text = _read_at(root, path.as_posix(), commit)
+        return bool(
+            text and SWIFT_WEB_PACKAGE.search(code_without_comments(text, ".swift"))
+        )
+    if swift_resources_exempt and _is_swift_bundled_resource(path):
+        return False
+    return suffix in WEB_STYLE_SUFFIXES or _is_web_doc_or_script(path, ui_paths, pkg)
 
 
 def _swift_pkg_has_web_marker(
@@ -551,10 +659,13 @@ def _swift_pkg_has_web_marker(
             continue
         if nonproduction_source(Path(path.as_posix())):
             continue
-        if any(
-            pkg == PurePosixPath(".") or path.is_relative_to(pkg) for pkg in swift_pkgs
-        ) and _is_swift_pkg_web_marker(root, path, ui_paths, commit):
-            return True
+        for pkg in swift_pkgs:
+            if (
+                pkg == PurePosixPath(".") or path.is_relative_to(pkg)
+            ) and _is_web_marker(
+                root, path, ui_paths, commit, swift_resources_exempt=True, pkg=pkg
+            ):
+                return True
     return False
 
 
@@ -566,13 +677,21 @@ def _repo_is_native_only(
 ) -> bool:
     if any(language in WEB_LANGUAGES for _, language in packages):
         return False
+    repo_paths = _repo_paths(root, commit)
+    has_swift = any(language == "swift" for _, language in packages) or any(
+        path.suffix.lower() == ".swift" for path in repo_paths
+    )
     has_native = any(language in NATIVE_LANGUAGES for _, language in packages)
-    for path in _repo_paths(root, commit):
+    for path in repo_paths:
         if path.parts and path.parts[0] in SKIP_DIRS:
             continue
         if nonproduction_source(Path(path.as_posix())):
             continue
-        if _is_web_marker(path, ui_paths):
+        deepest = _deepest_owners(path.as_posix(), packages)
+        pkg = deepest[0][0] if len(deepest) == 1 else PurePosixPath(".")
+        if _is_web_marker(
+            root, path, ui_paths, commit, swift_resources_exempt=has_swift, pkg=pkg
+        ):
             return False
         if not has_native and _is_native_marker(root, path, commit):
             has_native = True
