@@ -750,32 +750,48 @@ def test_dart_interpolation_comment_edit_is_nonvisual_while_code_or_raw_string_s
     assert is_visible(Change("app/lib/clock.dart", raw_patch, raw_source))
 
 
-def test_swift_resources_public_and_web_subdirs_fail_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _assert_swift_server_fails_closed(
+    case_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_path: str,
+    patch: str,
+    committed: dict[str, str],
 ) -> None:
-    import json
-
     import shipping
-    import ui_proof
     from test_ui_quality import NO_UX, file_change, native_ready, ready, ship_setup
 
-    server_dir = tmp_path / "server-resources-public"
-    server_dir.mkdir()
+    case_dir.mkdir()
     fixture, fake = ship_setup(
-        server_dir,
+        case_dir,
         monkeypatch,
         ux=NO_UX,
-        files=[file_change("Sources/Server/App.swift", '+let html = "<p>Hi</p>"')],
-        committed={
-            "Sources/Server/App.swift": 'let html = "<p>Hi</p>"\n',
-            "Sources/Server/Resources/Public/index.html": "<html><body>Hi</body></html>\n",
-            "Sources/Server/Resources/Public/site.css": "body { margin: 0; }\n",
-        },
+        files=[file_change(source_path, patch)],
+        committed=committed,
         packages=[{"path": ".", "language": "swift", "checks": []}],
     )
     native_ready(fixture, fake, monkeypatch)
     with pytest.raises(shipping.ShippingError, match="matches no measured capture"):
         ready(fixture.root, fixture)
+
+
+def test_swift_resources_public_and_web_subdirs_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import ui_proof
+
+    _assert_swift_server_fails_closed(
+        tmp_path / "server-resources-public",
+        monkeypatch,
+        "Sources/Server/App.swift",
+        '+let html = "<p>Hi</p>"',
+        {
+            "Sources/Server/App.swift": 'let html = "<p>Hi</p>"\n',
+            "Sources/Server/Resources/Public/index.html": "<html><body>Hi</body></html>\n",
+            "Sources/Server/Resources/Public/site.css": "body { margin: 0; }\n",
+        },
+    )
 
     for subdir, filename, expected_native in (
         ("Public", "index.html", False),
@@ -818,8 +834,9 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
         committed={
             "Package.swift": (
                 "// swift-tools-version: 5.9\n"
-                'let package = Package(name: "Leaf", products: [.executable(name: "Leaf", targets: ["Leaf"])], '
-                'targets: [.executableTarget(name: "Leaf"), .testTarget(name: "LeafTests", dependencies: ["Leaf"])])\n'
+                'let appName = "Leaf"\n'
+                "let package = Package(name: appName, products: [.executable(name: appName, targets: [appName])], "
+                'targets: [.executableTarget(name: appName), .testTarget(name: "LeafTests", dependencies: ["Leaf"])])\n'
             ),
             "Sources/Leaf/ToolbarView.swift": APPKIT_TOOLBAR,
         },
@@ -831,14 +848,51 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
     for manifest in (
         'let d = [.product(name: "Leaf", package: "leaf")]\n',
         'let d = [.product(name: "HummingbirdCore", package: "hummingbird")]\n',
+        'let d = [.product(name: "NIOHTTP1", package: "swift-nio")]\n',
         '.package(url: "https://github.com/vapor/leaf.git", from: "4.0.0")\n',
+        '.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")\n',
         '.package(path: "../Vapor")\n',
-        '.executableTarget(name: "App", dependencies: ["Vapor"])\n',
     ):
         (fixture.root / "Package.swift").write_text(manifest)
         assert not ui_proof.is_native(
             ["Sources/Leaf/ToolbarView.swift"], fixture.root
         ), manifest
+
+
+def test_empty_visible_swift_server_with_static_resource_html_or_swiftnio_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_proof
+
+    for folder, committed in (
+        (
+            "static-html-no-nio",
+            {
+                "Sources/Server/Handler.swift": 'let title = "Home"\n',
+                "Resources/Static/index.html": "<html><title>Home</title></html>\n",
+            },
+        ),
+        (
+            "swiftnio-pkg",
+            {
+                "Package.swift": '.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")\n',
+                "Sources/Server/Handler.swift": 'let title = "Home"\n',
+            },
+        ),
+    ):
+        _assert_swift_server_fails_closed(
+            tmp_path / folder,
+            monkeypatch,
+            "Sources/Server/Handler.swift",
+            '+let title = "New"',
+            committed,
+        )
+
+    assert not ui_proof.is_native(
+        ["Sources/Server/Handler.swift"],
+        tmp_path / "static-html-no-nio",
+        verify_native=True,
+    )
 
 
 def test_jsx_glob_text_space_removal_remains_visible() -> None:
