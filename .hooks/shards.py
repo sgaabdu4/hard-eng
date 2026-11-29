@@ -253,10 +253,13 @@ def _defines_pytest_tests(
         if (
             isinstance(node, ast.ClassDef)
             and _is_test_class(node, cls_patterns)
-            and any(
-                isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and _pytest_name_match(child.name, fn_patterns)
-                for child in node.body
+            and (
+                bool(node.bases)
+                or any(
+                    isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and _pytest_name_match(child.name, fn_patterns)
+                    for child in node.body
+                )
             )
         ):
             return True
