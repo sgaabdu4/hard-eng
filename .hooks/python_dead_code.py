@@ -1,6 +1,5 @@
 """Refuse Vulture and Deptry switch-offs, test-only private Python helpers and empty Python files."""
 
-import ast
 import fnmatch
 import json
 import re
@@ -12,10 +11,27 @@ from typing import cast
 
 from comments import UNOWNED
 from generated_marks import generated_sources
-from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
+from python_dead_code_ast import DEAD_CODE_HEADER, dead_code_hits
 from scope_check import SOURCE_FOLDERS, installed_files
 from tool_setup import entry_point_names
+
+__all__ = [
+    "DEAD_CODE_HEADER",
+    "dead_code_hits",
+    "deptry_command",
+    "deptry_scanned_files",
+    "package_python_files",
+    "parse_deptry_cli",
+    "parse_vulture_cli",
+    "resolve_deptry_config",
+    "resolve_vulture_config",
+    "settings_switch_offs",
+    "validate_dead_code_command",
+    "vulture_command",
+    "vulture_match_exclude",
+    "vulture_scanned_files",
+]
 
 VULTURE_MAX_CONFIDENCE = 60
 WILDCARD_CHARS = "*?["
@@ -31,7 +47,7 @@ DEPTRY_DEFAULT_EXCLUDE = (
     r"setup\.py",
 )
 TOML_HEADER = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+")
-DEAD_CODE_HEADER = "Dead Python code: delete private helpers used only by tests and empty Python source files."
+RUST_END_ANCHOR = re.compile(r"(?<!\\)((?:\\\\)*)\\z")
 
 VULTURE_DEFAULTS: dict[str, object] = {
     "config": "pyproject.toml",
@@ -89,6 +105,8 @@ DEPTRY_VALUE_FLAGS = {
     "--non-dev-dependency-groups": "non_dev_dependency_groups",
 }
 DEPTRY_MULTI_KEYS = frozenset({"exclude", "extend_exclude", "known_first_party"})
+DEPTRY_SHORT_BOOLS = {"v": "verbose"}
+DEPTRY_SHORT_VALUES = {"i": "ignore", "e": "exclude", "o": "json_output"}
 DEPTRY_BOOL_FLAGS = {
     "-v": "verbose",
     "--verbose": "verbose",
@@ -203,6 +221,18 @@ def _is_sphinx_docs(directory: Path, rel: str) -> bool:
     ).is_file()
 
 
+def _in_git_repo(directory: Path) -> bool:
+    return (
+        subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            cwd=directory,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
 def package_python_files(directory: Path) -> list[str]:
     """Tracked non-generated Python files owned by this package (excluding hooks, skills, child packages and Sphinx docs)."""
     raw = _tracked_python_files(directory)
@@ -223,18 +253,6 @@ def package_python_files(directory: Path) -> list[str]:
     if (directory / ".git").exists() or _in_git_repo(directory):
         own |= generated_sources(directory, candidates, generated_only=True)
     return [name for name in candidates if name not in own]
-
-
-def _in_git_repo(directory: Path) -> bool:
-    return (
-        subprocess.run(
-            ["git", "rev-parse", "--is-inside-work-tree"],
-            cwd=directory,
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
 
 
 def _read_toml_table(path: Path, tool: str) -> dict[str, object]:
@@ -264,6 +282,14 @@ def _toml_key_line(text: str, section: str, key: str) -> int:
     return 1
 
 
+def _make_placer(location: str, section: str, text: str | None) -> Callable[[str], str]:
+    def place(key: str) -> str:
+        line = _toml_key_line(text, section, key) if text is not None else 1
+        return f"{location}:{line}" if text is not None else location
+
+    return place
+
+
 def _parse_int(value: str) -> int | str:
     try:
         return int(value)
@@ -272,7 +298,7 @@ def _parse_int(value: str) -> int | str:
 
 
 def _split_flag(
-    argv: list[str], index: int, value_flags: frozenset[str] | dict[str, str]
+    argv: list[str], index: int, value_flags: frozenset[str]
 ) -> tuple[str, str | None, int]:
     word = argv[index]
     flag, equals, value = word.partition("=")
@@ -286,9 +312,10 @@ def _split_flag(
 
 
 def parse_vulture_cli(argv: list[str]) -> dict[str, object]:
-    """Parse Vulture CLI arguments matching `vulture.config._parse_args` precedence."""
+    """Parse canonical Vulture CLI arguments; record abbreviated or unlisted flags for refusal."""
     parsed: dict[str, object] = {"config": "pyproject.toml"}
     paths: list[str] = []
+    unknown: list[str] = []
     index, after_dash = 0, False
     while index < len(argv):
         word = argv[index]
@@ -309,11 +336,15 @@ def parse_vulture_cli(argv: list[str]) -> dict[str, object]:
             _apply_vulture_flag(parsed, flag, value)
             index = next_index
             continue
-        if not word.startswith("-"):
+        if word.startswith("-"):
+            unknown.append(word)
+        else:
             paths.append(word)
         index += 1
     if paths:
         parsed["paths"] = paths
+    if unknown:
+        parsed["unknown_flags"] = unknown
     return parsed
 
 
@@ -414,11 +445,7 @@ def _vulture_hits(
     text: str | None = None,
 ) -> list[str]:
     hits: list[str] = []
-
-    def place(key: str) -> str:
-        line = _toml_key_line(text, "tool.vulture", key) if text is not None else 1
-        return f"{location}:{line}" if text is not None else location
-
+    place = _make_placer(location, "tool.vulture", text)
     confidence = config.get("min_confidence", 0)
     if (
         isinstance(confidence, bool)
@@ -475,7 +502,35 @@ def _parse_deptry_tuple(raw: object) -> tuple[str, ...]:
     return ()
 
 
-def _split_deptry_flag(argv: list[str], index: int) -> tuple[str, str | None, int]:
+def _parse_deptry_cluster(
+    argv: list[str],
+    index: int,
+    parsed: dict[str, object],
+    multi: dict[str, list[str]],
+    unknown: list[str],
+) -> int:
+    """Walk Click clustered short options such as `-viDEP002` or `-ve^src/`."""
+    chars = argv[index][1:]
+    for pos, ch in enumerate(chars):
+        if ch in DEPTRY_SHORT_BOOLS:
+            parsed[DEPTRY_SHORT_BOOLS[ch]] = True
+        elif ch in DEPTRY_SHORT_VALUES:
+            key = DEPTRY_SHORT_VALUES[ch]
+            if pos + 1 < len(chars):
+                _apply_deptry_flag(parsed, multi, key, chars[pos + 1 :])
+                return index + 1
+            if index + 1 < len(argv):
+                _apply_deptry_flag(parsed, multi, key, argv[index + 1])
+                return index + 2
+            _apply_deptry_flag(parsed, multi, key, "")
+            return index + 1
+        else:
+            unknown.append(f"-{ch}")
+            return index + 1
+    return index + 1
+
+
+def _split_deptry_option(argv: list[str], index: int) -> tuple[str, str | None, int]:
     word = argv[index]
     if word in DEPTRY_VALUE_FLAGS:
         if index + 1 < len(argv):
@@ -485,44 +540,58 @@ def _split_deptry_flag(argv: list[str], index: int) -> tuple[str, str | None, in
         flag, equals, value = word.partition("=")
         if equals and flag in DEPTRY_VALUE_FLAGS:
             return flag, value, index + 1
-    if len(word) > 2 and word[:2] in {"-i", "-e", "-o"}:
-        return word[:2], word[2:], index + 1
     return word, None, index + 1
 
 
 def parse_deptry_cli(argv: list[str]) -> dict[str, object]:
-    """Parse Deptry CLI arguments matching Click options in `deptry.cli`."""
+    """Parse Deptry CLI arguments matching Click options (including clustered short flags)."""
     parsed: dict[str, object] = {}
     roots: list[str] = []
     multi: dict[str, list[str]] = {}
+    unknown: list[str] = []
     index, after_dash = 0, False
     while index < len(argv):
         word = argv[index]
         if after_dash:
             roots.append(word)
             index += 1
-            continue
-        if word == "--":
+        elif word == "--":
             after_dash = True
             index += 1
-            continue
-        if word in DEPTRY_BOOL_FLAGS:
+        elif word in DEPTRY_BOOL_FLAGS:
             parsed[DEPTRY_BOOL_FLAGS[word]] = True
             index += 1
-            continue
-        flag, value, next_index = _split_deptry_flag(argv, index)
-        if value is not None:
-            _apply_deptry_flag(parsed, multi, DEPTRY_VALUE_FLAGS[flag], value)
-            index = next_index
-            continue
-        if not word.startswith("-"):
-            roots.append(word)
-        index += 1
+        else:
+            index = _parse_deptry_non_bool(argv, index, parsed, multi, roots, unknown)
     for key, values in multi.items():
         parsed[key] = tuple(values)
     if roots:
         parsed["root"] = tuple(roots)
+    if unknown:
+        parsed["unknown_flags"] = unknown
     return parsed
+
+
+def _parse_deptry_non_bool(
+    argv: list[str],
+    index: int,
+    parsed: dict[str, object],
+    multi: dict[str, list[str]],
+    roots: list[str],
+    unknown: list[str],
+) -> int:
+    word = argv[index]
+    flag, value, next_index = _split_deptry_option(argv, index)
+    if value is not None:
+        _apply_deptry_flag(parsed, multi, DEPTRY_VALUE_FLAGS[flag], value)
+        return next_index
+    if word.startswith("-") and not word.startswith("--") and len(word) > 1:
+        return _parse_deptry_cluster(argv, index, parsed, multi, unknown)
+    if word.startswith("-"):
+        unknown.append(word)
+    else:
+        roots.append(word)
+    return index + 1
 
 
 def _apply_deptry_flag(
@@ -572,14 +641,22 @@ def resolve_deptry_config(directory: Path, argv: list[str]) -> dict[str, object]
     return resolved
 
 
-def _compile_patterns(patterns: tuple[str, ...]) -> list[re.Pattern[str]]:
+def _translate_deptry_regex(pattern: str) -> str:
+    """Translate Rust regex end-of-text `\\z` anchor to Python `\\Z`."""
+    return RUST_END_ANCHOR.sub(r"\1\\Z", pattern)
+
+
+def _compile_patterns(
+    patterns: tuple[str, ...],
+) -> tuple[list[re.Pattern[str]], list[str]]:
     compiled: list[re.Pattern[str]] = []
+    invalid: list[str] = []
     for pattern in patterns:
         try:
-            compiled.append(re.compile(pattern))
+            compiled.append(re.compile(_translate_deptry_regex(pattern)))
         except re.error:
-            continue
-    return compiled
+            invalid.append(pattern)
+    return compiled, invalid
 
 
 def _deptry_matches_compiled(rel_posix: str, compiled: list[re.Pattern[str]]) -> bool:
@@ -595,7 +672,7 @@ def deptry_scanned_files(directory: Path, config: dict[str, object]) -> list[str
         "tuple[str, ...]", config.get("effective_exclude", DEPTRY_DEFAULT_EXCLUDE)
     )
     extended = cast("tuple[str, ...]", config.get("extend_exclude", ()))
-    compiled = _compile_patterns((*effective, *extended))
+    compiled, _ = _compile_patterns((*effective, *extended))
     base = directory.resolve()
     scanned: set[str] = set()
     for raw in roots:
@@ -611,6 +688,27 @@ def deptry_scanned_files(directory: Path, config: dict[str, object]) -> list[str
     return sorted(scanned)
 
 
+def _deptry_exclude_hits(
+    patterns: tuple[str, ...],
+    key: str,
+    non_default: list[str],
+    place: Callable[[str], str],
+) -> list[str]:
+    if not patterns:
+        return []
+    compiled, invalid = _compile_patterns(patterns)
+    hits = [
+        f"{place(key)} uses unreadable deptry regex {bad!r} in deptry {key}"
+        for bad in invalid
+    ]
+    dropped = [rel for rel in non_default if _deptry_matches_compiled(rel, compiled)]
+    if dropped:
+        hits.append(
+            f"{place(key)} excludes tracked Python file {dropped[0]} via deptry {key}"
+        )
+    return hits
+
+
 def _deptry_hits(
     config: dict[str, object],
     directory: Path,
@@ -618,11 +716,7 @@ def _deptry_hits(
     text: str | None = None,
 ) -> list[str]:
     hits: list[str] = []
-
-    def place(key: str) -> str:
-        line = _toml_key_line(text, "tool.deptry", key) if text is not None else 1
-        return f"{location}:{line}" if text is not None else location
-
+    place = _make_placer(location, "tool.deptry", text)
     ignore = cast("tuple[str, ...]", config.get("ignore", ()))
     if ignore:
         hits.append(f"{place('ignore')} ignores deptry rules {', '.join(ignore)}")
@@ -640,24 +734,10 @@ def _deptry_hits(
             for rel in package_python_files(directory)
             if not _deptry_matches_compiled(rel, list(DEPTRY_DEFAULT_PATTERNS))
         ]
-        if custom_exclude:
-            compiled = _compile_patterns(custom_exclude)
-            dropped = [
-                rel for rel in non_default if _deptry_matches_compiled(rel, compiled)
-            ]
-            if dropped:
-                hits.append(
-                    f"{place('exclude')} excludes tracked Python file {dropped[0]} via deptry exclude"
-                )
-        if extend_exclude:
-            compiled = _compile_patterns(extend_exclude)
-            dropped = [
-                rel for rel in non_default if _deptry_matches_compiled(rel, compiled)
-            ]
-            if dropped:
-                hits.append(
-                    f"{place('extend_exclude')} excludes tracked Python file {dropped[0]} via deptry extend_exclude"
-                )
+        hits += _deptry_exclude_hits(custom_exclude, "exclude", non_default, place)
+        hits += _deptry_exclude_hits(
+            extend_exclude, "extend_exclude", non_default, place
+        )
     return hits
 
 
@@ -689,134 +769,47 @@ def settings_switch_offs(root: Path, name: str, text: str) -> list[str]:
     return hits
 
 
+def _validate_vulture_args(v_args: list[str], directory: Path) -> list[str]:
+    cli = parse_vulture_cli(v_args)
+    found: list[str] = []
+    if unknown := _string_list(cli.get("unknown_flags")):
+        found.append(
+            f"vulture gate uses unlisted or abbreviated flag {', '.join(unknown)}; spell canonical flags in full"
+        )
+    config_path = (directory / str(cli.get("config", "pyproject.toml"))).resolve()
+    if not config_path.is_relative_to(directory.resolve()):
+        found.append("vulture --config points outside the package")
+    else:
+        resolved = resolve_vulture_config(directory, v_args)
+        found += _vulture_hits(resolved, directory, "vulture gate")
+    return found
+
+
+def _validate_deptry_args(d_args: list[str], directory: Path) -> list[str]:
+    cli = parse_deptry_cli(d_args)
+    found: list[str] = []
+    if unknown := _string_list(cli.get("unknown_flags")):
+        found.append(f"deptry gate uses unlisted flag {', '.join(unknown)}")
+    config_path = (directory / str(cli.get("config", "pyproject.toml"))).resolve()
+    if not config_path.is_relative_to(directory.resolve()):
+        found.append("deptry --config points outside the package")
+    else:
+        resolved = resolve_deptry_config(directory, d_args)
+        found += _deptry_hits(resolved, directory, "deptry gate")
+    return found
+
+
 def validate_dead_code_command(
     command: list[str], directory: Path, _role: object = None
 ) -> None:
     """Refuse Vulture or Deptry gate commands whose CLI flags or config weaken checks."""
     found: list[str] = []
     if (v_args := vulture_command(command)) is not None:
-        cli = parse_vulture_cli(v_args)
-        config_path = (directory / str(cli.get("config", "pyproject.toml"))).resolve()
-        if not config_path.is_relative_to(directory.resolve()):
-            found.append("vulture --config points outside the package")
-        else:
-            resolved = resolve_vulture_config(directory, v_args)
-            found += _vulture_hits(resolved, directory, "vulture gate")
+        found += _validate_vulture_args(v_args, directory)
     if (d_args := deptry_command(command)) is not None:
-        cli = parse_deptry_cli(d_args)
-        config_path = (directory / str(cli.get("config", "pyproject.toml"))).resolve()
-        if not config_path.is_relative_to(directory.resolve()):
-            found.append("deptry --config points outside the package")
-        else:
-            resolved = resolve_deptry_config(directory, d_args)
-            found += _deptry_hits(resolved, directory, "deptry gate")
+        found += _validate_deptry_args(d_args, directory)
     if found:
         raise ValueError(
             "HE-NO-SWITCH-OFF: A vulture or deptry gate must not weaken or ignore findings: "
             + "; ".join(found)
         )
-
-
-def _is_dunder(name: str) -> bool:
-    return len(name) > 4 and name.startswith("__") and name.endswith("__")
-
-
-def _without_module_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
-    if (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    ):
-        return body[1:]
-    return body
-
-
-def _collect_prod_refs(
-    node: ast.AST,
-    own_defs: dict[int, str],
-    current_def: str | None,
-    refs: set[str],
-) -> None:
-    if isinstance(node, ast.Name):
-        if node.id != current_def:
-            refs.add(node.id)
-    elif isinstance(node, ast.Attribute):
-        if node.attr != current_def:
-            refs.add(node.attr)
-    elif isinstance(node, ast.ImportFrom):
-        for alias in node.names:
-            if alias.name != current_def:
-                refs.add(alias.name)
-    elif (
-        isinstance(node, ast.Constant)
-        and isinstance(node.value, str)
-        and node.value.startswith("_")
-        and node.value.isidentifier()
-        and node.value != current_def
-    ):
-        refs.add(node.value)
-    for child in ast.iter_child_nodes(node):
-        nested = own_defs.get(id(child), current_def)
-        _collect_prod_refs(child, own_defs, nested, refs)
-
-
-def _collect_test_refs(tree: ast.AST, refs: set[str]) -> None:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            refs.add(node.id)
-        elif isinstance(node, ast.Attribute):
-            refs.add(node.attr)
-        elif isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                refs.add(alias.name)
-
-
-def dead_code_hits(root: Path, texts: dict[str, str]) -> list[str]:
-    """Single-pass O(N) AST scan for test-only private production helpers and empty Python files."""
-    py_files = sorted(
-        name for name in texts if name.endswith(".py") and not name.startswith(UNOWNED)
-    )
-    if not py_files:
-        return []
-    skipped = generated_sources(root, py_files)
-    active = [name for name in py_files if name not in skipped]
-    candidates: list[tuple[str, int, str]] = []
-    prod_refs: set[str] = set()
-    test_refs: set[str] = set()
-    empty_hits: list[str] = []
-    for name in active:
-        try:
-            tree = ast.parse(texts[name])
-        except SyntaxError:
-            continue
-        path = PurePosixPath(name)
-        is_test = is_test_path(path)
-        if (
-            path.name != "__init__.py"
-            and not (is_test and "fixtures" in path.parts)
-            and not _without_module_docstring(tree.body)
-        ):
-            empty_hits.append(
-                f"{name}:1 is an empty Python source file with no statements"
-            )
-        if is_test:
-            _collect_test_refs(tree, test_refs)
-            continue
-        own_defs: dict[int, str] = {}
-        for stmt in tree.body:
-            if (
-                isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-                and stmt.name.startswith("_")
-                and not _is_dunder(stmt.name)
-                and not stmt.decorator_list
-            ):
-                own_defs[id(stmt)] = stmt.name
-                candidates.append((name, stmt.lineno, stmt.name))
-        _collect_prod_refs(tree, own_defs, None, prod_refs)
-    helper_hits = [
-        f"{name}:{line} defines private {symbol} used only in tests; delete it or move it to tests"
-        for name, line, symbol in candidates
-        if symbol not in prod_refs and symbol in test_refs
-    ]
-    return [*helper_hits, *empty_hits]

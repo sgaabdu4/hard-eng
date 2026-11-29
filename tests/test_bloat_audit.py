@@ -182,6 +182,78 @@ def test_bloat_audit_cli_json_and_text_exit_zero_on_hard_eng() -> None:
     assert "Bloat audit (" in text_run.stdout
 
 
+def test_bloat_audit_excludes_entry_points_resolves_owned_dart_and_parses_spaced_braces(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[project.scripts]\ndemo = "pkg.runner:launch"\n\n'
+                '[project.entry-points."demo.ext"]\next = "pkg.runner:plugin_entry"\n'
+            ),
+            "src/pkg/__init__.py": "",
+            "src/pkg/runner.py": (
+                "def _impl() -> int:\n    total = 1\n    return total + 1\n\n"
+                "def launch() -> int:\n    return _impl()\n\n"
+                "def plugin_entry() -> int:\n    return _impl()\n\n"
+                "def extra_wrap() -> int:\n    return _impl()\n"
+            ),
+            "pubspec.yaml": "name: my_app\n",
+            "lib/foo.dart": "int foo() => 1;\n",
+            "lib/other.dart": "int other() => 2;\n",
+            "lib/main.dart": (
+                "import 'package:my_app/foo.dart';\n"
+                "import 'package:external_pkg/other.dart';\n"
+                "void main() { foo(); }\n"
+            ),
+            "test/other_test.dart": (
+                "import 'package:my_app/other.dart';\nvoid main() { other(); }\n"
+            ),
+            "web/spaced.js": (
+                "function wrapNoType(x) { return run(x); }\n"
+                "export async function asyncWrap(x) { return await run(x); }\n"
+            ),
+            "ios/Wrap.swift": "func swiftWrap(x: Int) { return run(x) }\n",
+        },
+    )
+    report = bloat_audit.audit_repository(root)
+    pt_entries = [
+        (item["path"], item["line"], item["name"], item["callee"])
+        for item in report["pass_through_functions"]
+    ]
+    assert ("src/pkg/runner.py", 11, "extra_wrap", "_impl") in pt_entries
+    assert all(name not in {"launch", "plugin_entry"} for _, _, name, _ in pt_entries)
+    assert ("web/spaced.js", 1, "wrapNoType", "run") in pt_entries
+    assert ("web/spaced.js", 2, "asyncWrap", "run") in pt_entries
+    assert ("ios/Wrap.swift", 1, "swiftWrap", "run") in pt_entries
+
+    test_only = [item["path"] for item in report["test_only_modules"]]
+    assert "lib/other.dart" in test_only
+    assert "lib/foo.dart" not in test_only
+
+
+def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
+    tmp_path: Path,
+) -> None:
+    count = 2000
+    body = "\n".join(
+        f"function wrap_{idx}(x) {{ return target_{idx}(x); }}\n// spacer {idx}\n"
+        for idx in range(count)
+    )
+    root = _repo(tmp_path, {"web/many.js": body + "\n"})
+    start = time.perf_counter()
+    report = bloat_audit.audit_repository(root, limit=0)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 1.0, f"2000 JS pass-throughs took {elapsed:.2f}s"
+    items = report["pass_through_functions"]
+    assert len(items) == count
+    assert (items[0]["name"], items[0]["line"]) == ("wrap_0", 1)
+    assert (items[1000]["name"], items[1000]["line"]) == ("wrap_1000", 3001)
+    assert (items[-1]["name"], items[-1]["line"]) == (f"wrap_{count - 1}", 5998)
+
+
 def test_bloat_audit_linear_performance_on_synthetic_repo(tmp_path: Path) -> None:
     files: dict[str, str] = {"src/pkg/__init__.py": ""}
     for idx in range(120):

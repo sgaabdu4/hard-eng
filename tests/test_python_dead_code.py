@@ -41,6 +41,10 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
         (["vulture", "src", "--exclude", "legacy"], "excludes tracked Python file"),
         (["vulture", "src", "--exclude=*legacy*"], "excludes tracked Python file"),
         (["vulture", "src", "--config", "../outside.toml"], "outside the package"),
+        (["vulture", "src", "--min-conf", "100"], "unlisted or abbreviated flag"),
+        (["vulture", "src", "--make-white"], "unlisted or abbreviated flag"),
+        (["vulture", "src", "--conf=../outside.toml"], "unlisted or abbreviated flag"),
+        (["vulture", "src", "--ign=foo"], "unlisted or abbreviated flag"),
     ],
 )
 def test_vulture_gate_command_refuses_switch_offs(
@@ -170,6 +174,8 @@ def test_vulture_config_resolution_matches_cli_over_toml_precedence(
         (["deptry", ".", "--ignore", "DEP001,DEP002"], "ignores deptry rules"),
         (["deptry", ".", "-i", "DEP003"], "ignores deptry rules"),
         (["deptry", ".", "-iDEP001"], "ignores deptry rules"),
+        (["deptry", ".", "-viDEP002"], "ignores deptry rules"),
+        (["deptry", ".", "-vi", "DEP002"], "ignores deptry rules"),
         (["deptry", ".", "--ignore=DEP004"], "ignores deptry rules"),
         (
             ["deptry", ".", "--per-rule-ignores", "DEP001=foo|bar"],
@@ -179,10 +185,22 @@ def test_vulture_config_resolution_matches_cli_over_toml_precedence(
         (["deptry", ".", "--exclude", "^src/"], "deptry exclude"),
         (["deptry", ".", "-e", "src"], "deptry exclude"),
         (["deptry", ".", "-esrc"], "deptry exclude"),
+        (["deptry", ".", "-ve^src/"], "deptry exclude"),
         (
             ["deptry", ".", "--extend-exclude", "^src/app\\.py$"],
             "deptry extend_exclude",
         ),
+        (
+            ["deptry", ".", "--extend-exclude", r".*app\.py\z"],
+            "deptry extend_exclude",
+        ),
+        (
+            ["deptry", ".", "--extend-exclude", r"(?-u)src"],
+            "unreadable deptry regex",
+        ),
+        (["deptry", ".", "--exclude", "[unclosed"], "unreadable deptry regex"),
+        (["deptry", ".", "-vx"], "unlisted flag"),
+        (["deptry", ".", "--bogus"], "unlisted flag"),
         (["deptry", ".", "-ee", "^src/"], "deptry extend_exclude"),
         (
             [
@@ -231,6 +249,8 @@ def test_deptry_gate_command_refuses_switch_offs(
         ('[tool.deptry.per_rule_ignores]\nDEP002 = ["yaml"]\n', "per_rule_ignores"),
         ('exclude = ["src"]\n', "deptry exclude"),
         ('extend_exclude = ["^src/app\\\\.py$"]\n', "deptry extend_exclude"),
+        ('extend_exclude = [".*app\\\\.py\\\\z"]\n', "deptry extend_exclude"),
+        ('extend_exclude = ["(?-u)src"]\n', "unreadable deptry regex"),
     ],
 )
 def test_pyproject_deptry_switch_offs_fail_whole_project(
@@ -394,6 +414,60 @@ def test_empty_non_init_python_files_fail_while_exempt_files_pass(
         },
     )
     whole_project.validate_whole_project(clean)
+
+
+def test_private_helpers_respect_entry_points_and_module_qualified_attribution(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path / "qualified",
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[project.scripts]\ndemo = "pkg.cli:_main"\n\n'
+                '[project.gui-scripts]\ndemo-ui = "pkg.cli:_gui"\n\n'
+                '[project.entry-points."demo.plugins"]\next = "pkg.cli:_plugin"\n\n'
+                '[tool.poetry.scripts]\npcli = "pkg.cli:_poetry_main"\n'
+            ),
+            "src/pkg/__init__.py": "",
+            "src/pkg/cli.py": (
+                "def _main() -> int:\n    return 1\n\n"
+                "def _gui() -> int:\n    return 2\n\n"
+                "def _plugin() -> int:\n    return 3\n\n"
+                "def _poetry_main() -> int:\n    return 4\n"
+            ),
+            "src/pkg/new.py": (
+                "def _normalize(x: str) -> str:\n    return x.strip()\n\n"
+                "def run(x: str) -> str:\n    return _normalize(x)\n"
+            ),
+            "src/pkg/legacy.py": (
+                "def _normalize(x: str) -> str:\n    return x.lower()\n"
+            ),
+            "src/pkg/unrelated.py": (
+                "def _local_only(x: int) -> int:\n    return x + 1\n"
+            ),
+            "tests/test_qualified.py": (
+                "import pkg.legacy as leg\n"
+                "from pkg.cli import _gui, _main, _plugin, _poetry_main\n\n"
+                "def _local_only(x: int) -> int:\n    return x * 2\n\n"
+                "def test_all() -> None:\n"
+                "    assert _main() + _gui() + _plugin() + _poetry_main() == 10\n"
+                "    assert leg._normalize('A') == 'a'\n"
+                "    assert _local_only(2) == 4\n"
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match="Dead Python code") as caught:
+        whole_project.validate_whole_project(root)
+    message = str(caught.value)
+    assert "src/pkg/legacy.py:1 defines private _normalize" in message
+    for allowed in (
+        "src/pkg/cli.py",
+        "src/pkg/new.py",
+        "src/pkg/unrelated.py",
+        "_local_only",
+    ):
+        assert allowed not in message
 
 
 def test_hard_eng_self_check_has_zero_dead_code_or_switch_off_findings() -> None:
