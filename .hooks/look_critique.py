@@ -11,7 +11,11 @@ from look_reviewer import folder_proof, run_first_reviewer
 
 MIN_REFS = 1
 MAX_REFS = 3
-SCORE_LINE = re.compile(r"(?im)^(?:[-*]\s*)?score\s*:\s*(10|[1-9])\s*/\s*10\b")
+REQUIRED_CHANGES = 3
+SCORE_LINE = re.compile(r"(?im)^(?:[-*#]+\s*)?score\s*:\s*(10|[1-9])\s*/\s*10\b")
+TELLS_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?ai-made tells(?:\s*\([^)]*\))?\s*:(.*)$")
+CHANGES_HEAD = re.compile(r"(?i)^(?:[-*#]+\s*)?top\s+3\s+changes\s*:(.*)$")
+NUMBERED_CHANGE = re.compile(r"^(?:[-*]\s*)?([1-3])[.)]\s+\S")
 PROMPT = (
     "You are a harsh, fresh-context design critic seeing this design for the first time. "
     "Open every image in this folder with your image reader: {all_names}. "
@@ -72,12 +76,53 @@ def prompt_for(ref_names: list[str], target_names: list[str]) -> str:
     )
 
 
+def _cleaned_lines(answer: str) -> list[str]:
+    return [
+        line.replace("**", "").replace("`", "").strip() for line in answer.splitlines()
+    ]
+
+
 def parse_score(answer: str) -> int | None:
-    cleaned = "\n".join(
-        line.replace("**", "").replace("`", "") for line in answer.splitlines()
-    )
-    found = SCORE_LINE.search(cleaned)
+    found = SCORE_LINE.search("\n".join(_cleaned_lines(answer)))
     return int(found[1]) if found else None
+
+
+def _has_tells_section(lines: list[str]) -> bool:
+    for index, line in enumerate(lines):
+        if match := TELLS_HEAD.match(line):
+            if match[1].strip():
+                return True
+            for body in lines[index + 1 :]:
+                if CHANGES_HEAD.match(body):
+                    return False
+                if body:
+                    return True
+            return False
+    return False
+
+
+def _has_three_changes(lines: list[str]) -> bool:
+    for index, line in enumerate(lines):
+        if CHANGES_HEAD.match(line):
+            seen: set[int] = set()
+            for body in lines[index + 1 :]:
+                if item := NUMBERED_CHANGE.match(body):
+                    seen.add(int(item[1]))
+            return seen == set(range(1, REQUIRED_CHANGES + 1))
+    return False
+
+
+def answer_problem(answer: str) -> str | None:
+    lines = _cleaned_lines(answer)
+    if parse_score(answer) is None:
+        return "not done: the reviewer gave no Score: <1-10>/10 line"
+    if not _has_tells_section(lines):
+        return "not done: the reviewer gave no non-empty AI-made tells section"
+    if not _has_three_changes(lines):
+        return (
+            "not done: the reviewer did not list 3 numbered items under Top 3 changes:"
+        )
+    return None
 
 
 def _stage_files(
@@ -129,14 +174,13 @@ def critique_review(
         entry["read"] = entry["name"] in times
         entry["read_at"] = times.get(str(entry["name"]), "")
     unread = [name for name in (*ref_names, *target_names) if name not in times]
-    score = parse_score(answer)
     if unread:
         outcome = f"not done: the reviewer did not open {', '.join(unread)}"
-    elif score is None:
-        outcome = "not done: the reviewer gave no Score: <1-10>/10 line"
+    elif missing := answer_problem(answer):
+        outcome = missing
     else:
         outcome = "done"
-        record["score"] = score
+        record["score"] = parse_score(answer)
     record.update(
         outcome=outcome,
         answer=answer.strip(),
