@@ -165,6 +165,11 @@ export function queries(db: Db, prisma: Prisma, supabase: Supabase, other: Other
     supabase.from("users").select("*, profiles(id)"),
     // ruleid: whole-row-query-javascript
     supabase.from("users").select("users.*, profiles(id)", { count: "exact" }),
+    // ruleid: whole-row-query-javascript
+    supabase.from("users").select("profiles(id), *"),
+    supabase.from("users").select("*", { count: "exact", head: true }),
+    supabase.from("users").select("count(*)"),
+    supabase.from("users").select("id, count(*)"),
     supabase.from("users").select("id,name"),
     supabase.from("users").select("id, profiles(id)"),
     other.select("*"),

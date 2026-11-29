@@ -34,6 +34,11 @@ func queries(supabase: Client, other: Client, cols: String) {
   _ = supabase.from("users").select("*, profiles(id)", count: .exact)
   // ruleid: whole-row-query-swift
   _ = supabase.from("users").select("users.*, profiles(id)")
+  // ruleid: whole-row-query-swift
+  _ = supabase.from("users").select("profiles(id), *")
+  _ = supabase.from("users").select("*", head: true, count: .exact)
+  _ = supabase.from("users").select("count(*)")
+  _ = supabase.from("users").select("id, count(*)")
   _ = supabase.from("users").select("id, profiles(id)")
   _ = supabase.from("users").select(cols)
   _ = other.select()
