@@ -34,6 +34,7 @@ from dart_boundaries import (
 )
 from debt import OUTPUTS, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
+from forge import is_ci_env
 from gate_config import Gate, Group, Report, nonproduction_source
 from generated_marks import generated_sources
 from project_files import keeping, stop_keeping
@@ -631,10 +632,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 
     if base is None:
         return False
-    if (
-        os.environ.get("GITHUB_ACTIONS") == "true"
-        or os.environ.get("GITLAB_CI") == "true"
-    ):
+    if is_ci_env():
         from ci_usage import reused_pull_request
 
         if head := reused_pull_request(ROOT, base):
@@ -666,8 +664,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
 
 
 def merging_in_workflow(shard: str | None) -> bool:
-    from forge import is_ci_env
-
     return shard == "merge" and is_ci_env()
 
 
