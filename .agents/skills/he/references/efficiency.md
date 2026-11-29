@@ -48,14 +48,42 @@ Dart, ordered steps that return values: `inOrderSteps` returns nothing, so decla
 | Caches           | Do not add a cache; find why the work is slow and fix that (query, index, data layout, algorithm). When asked to remove existing caches, redesign the slow path and measure before and after per Optimisation, because removal can raise load on a shared service. HTTP cache headers and CDN rules are delivery contracts.                                                                                                                                                  |
 | Data layout      | In hot loops over many records: arrays indexed by dense integer IDs instead of hash maps; indexes instead of object references; a structure of arrays when a loop reads few fields of many records (typed arrays, NumPy, `typed_data`, `ContiguousArray`); bitsets instead of boolean arrays; hot flags packed into spare index bits and fixed-capacity inline storage (Swift `InlineArray`) only when measured. Python, JavaScript and Dart cannot choose stack allocation. |
 
+## Deterministic performance budgets
+
+Prefer deterministic proofs over wall-clock timers. Ranked from least to most CI jitter:
+
+1. Exact counts + scaling ratios: count queries, requests, calls, ops, or allocations, and compare `N` against `10×N` to catch superlinear growth without timing noise.
+2. Byte or bundle budgets: assert output size, payload bytes, or bundle bytes against a fixed limit.
+3. Process CPU time: measure user + system CPU time (`resource.getrusage(resource.RUSAGE_SELF)` in Python; `process.cpuUsage()` in Node/Bun/Deno) so shared-runner pauses do not flake checks.
+4. Wall-clock timing only when wall latency is the contract, with a warmup pass and the minimum of repeated runs.
+
+Every `role: "performance"` gate must be scheduled serially (`parallel: false`). Test-runner reports (`performance-junit`, `performance-dart`, and `performance-xcode`) require at least one passing test, zero failures, and zero skipped tests. Report contracts for cross-language budgets and Swift:
+
+- `performance-budget`: cross-language JSON report with `version: 1` and a nonempty `metrics` array.
+  - Each metric object requires a unique nonblank `name`, a supported `unit` (`queries`, `requests`, `ops`, `bytes`, `allocations`, `calls`, `ratio`, `cpu_ms`, or `wall_ms`), and finite non-negative numbers `actual` and `budget` with `actual <= budget`.
+  - A metric object may also include scaling checks by setting both `scale_small` (object with positive `n` and non-negative `actual`) and `scale_large` (object with positive `n`, non-negative `actual`, and positive `max_ratio`), with `scale_large.n > scale_small.n`.
+  - Scaling fails if `scale_small.actual` is `0` and `scale_large.actual > 0`. Otherwise, the scaling ratio is `1.0` when both `actual` values are `0`, or `scale_large.actual / scale_small.actual` when `scale_small.actual > 0`. That ratio must stay `<= max_ratio`.
+  - Both local `check` runs and CI print every failing metric line.
+- `performance-xcode`: Swift XCTest summary JSON from `xcrun xcresulttool get test-results summary --path <bundle>`; requires `result == "Passed"`, `passedTests >= 1`, `failedTests == 0`, `skippedTests == 0`, and `expectedFailures == 0`.
+
+### Query and request budgets
+
+Count I/O across `N=10` vs `N=100` inputs and assert an O(1) query or request ceiling to catch sync, async, and lazy-load N+1 queries before they ship:
+
+| Stack          | Capture mechanism                                                                                                             | Assertion                                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Python         | SQLAlchemy `before_cursor_execute`, Django `assertNumQueries`, `sqlite3.set_trace_callback`, or `httpx.MockTransport` counter | Exact query/request count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` proving O(1) I/O growth |
+| JS / TS / Deno | Prisma `$on('query')`, Drizzle custom logger, `bun:sqlite` query wrapper, or `fetch` spy                                      | Exact query/request count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` proving O(1) I/O growth |
+| Dart / Flutter | Drift `QueryInterceptor` or HTTP mock client counter                                                                          | Exact query/request count `<= budget`, with a constant (~1x) ratio across `N=10` vs `N=100` proving O(1) I/O growth |
+
 ## Optimisation
 
 When the requested outcome is a measured improvement (time, memory, size, cost) or when diagnosing a slow workflow under [HE-SLOWNESS-BUG](requirements.md#he-slowness-bug):
 
-1. Reproduce the real workload. The plan names the metric, target, measurement command and correctness constraints. Include a scaling check (`N` vs `10×N` or operation counts) when removing quadratic work, because tiny fixtures hide O(N²) scaling.
-2. Show the measurement detects a known change, then freeze the workload, command and configuration for the comparison.
-3. Record revision, configuration and repeated samples on both sides, enough that the difference exceeds run-to-run spread. Never run competing measurements on the same constrained CPU, disk or network.
-4. One hypothesis per change: measure before and after, prove identical output on real inputs (byte-for-byte or exact contract parity), run the existing gates, and keep only demonstrated improvements or equally fast simplifications. Revert rejected task-owned changes only.
-5. Record baseline, samples and decisions in the plan's Baseline/Verification. Stop at the authorised target or budget, or when further work is unjustified; never weaken a check or shrink the workload to meet a target.
+1. Reproduce and profile the real workload before editing. Collect the relevant CPU, memory, query, or size breakdown: `cProfile`/`py-spy`/`tracemalloc`, `bun --cpu-prof`, Dart DevTools/VM timeline, SQL `EXPLAIN (ANALYZE, BUFFERS)`, or Rust `cargo flamegraph`/`samply`. Check the target path's share under Amdahl's law: do not tune a <10% path to chase a 10× goal. The plan names the metric, target, measurement command, and correctness constraints. Include a scaling check (`N` vs `10×N` or operation counts) when removing quadratic work, because tiny fixtures hide O(N²) scaling.
+2. Show the measurement detects a known change, then freeze the workload, command, and configuration for the comparison.
+3. Record revision, configuration, and repeated samples on both sides, enough that the difference exceeds run-to-run spread. Never run competing measurements on the same constrained CPU, disk, or network.
+4. One hypothesis per change: fix the underlying cause (algorithm, query, index, I/O, data layout, allocations, or size) without adding a cache (see Caches above). Measure before and after, prove identical output on real inputs (byte-for-byte or exact contract parity), and run the existing gates. Keep only demonstrated improvements or equally fast simplifications, and revert rejected task-owned changes only.
+5. Lock in the improvement with a regression test in `tests/performance/` (or the package's performance suite). Choose the highest-ranked proof under Deterministic performance budgets that fits the requirement: counts, scaling ratios, byte or bundle limits, CPU time, or warmed-up wall latency when wall latency is the contract. Record baseline, samples, and decisions in the plan's Baseline/Verification. Stop at the authorised target or budget, or when further work is unjustified; never weaken a check or shrink the workload to meet a target.
 
 Diagnose surprises and dragging workflows ([HE-SLOWNESS-BUG](requirements.md#he-slowness-bug)) with [troubleshooting](../../research/references/troubleshooting.md); measure any speedup per Optimisation above; prove affected journeys per [testing](testing.md).
