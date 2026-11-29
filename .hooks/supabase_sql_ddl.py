@@ -884,18 +884,19 @@ def _rename_schema_state(
         return
     state.created_schemas.discard(old)
     state.created_schemas.add(new)
+    exposed = new == "public"
     for key in sorted(_schema_table_keys(old, out, state)):
         new_key = (new, key[1])
         if key in out:
             out[new_key] = out.pop(key)
         _rename_state_table(policies, state, key, new_key)
-        if new_key in state.tables:
-            state.tables[new_key].schema_touched_files.add(file_name)
-            state.tables[new_key].schema_moved_loc = (file_name, line)
+        if exposed and (info := state.tables.get(new_key)) is not None:
+            info.schema_touched_files.add(file_name)
+            info.schema_moved_loc = (file_name, line)
     for vkey in [k for k in state.views if k[0] == old]:
-        new_vkey = (new, vkey[1])
-        state.views[new_vkey] = state.views.pop(vkey)
-        state.views[new_vkey].touched_files.add(file_name)
+        vinfo = state.views[(new, vkey[1])] = state.views.pop(vkey)
+        if exposed:
+            vinfo.touched_files.add(file_name)
 
 
 def _drop_schema_state(

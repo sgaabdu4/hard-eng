@@ -65,13 +65,21 @@ def test_changed_exported_fast_check_helper_caught_in_diff_check(
     with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
         comments.validate_suppressions(idx_root, "HEAD", screens=False, full=False)
 
-    for spec in ('"./"', "'.'"):
+    for idx, (test_rel, spec) in enumerate(
+        (
+            ("src/shared/calc.test.ts", '"./"'),
+            ("src/shared/calc.test.ts", "'.'"),
+            ("src/shared/tests/calc.test.ts", '"../"'),
+            ("src/shared/tests/calc.test.ts", '".."'),
+            ("src/shared/a/b/calc.test.ts", '"../../"'),
+        )
+    ):
         dot_root = _repo(
             tmp_path,
-            f"fc-dot-{len(spec)}",
+            f"fc-dot-{idx}",
             {
                 "src/shared/index.ts": "export const opts = { numRuns: 100 };\n",
-                "src/shared/calc.test.ts": (
+                test_rel: (
                     'import fc from "fast-check";\n'
                     f"import {{ opts }} from {spec};\n"
                     "fc.assert(fc.property(fc.integer(), (n) => n === n), opts);\n"

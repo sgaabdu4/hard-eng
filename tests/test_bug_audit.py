@@ -278,10 +278,18 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "apps/api/src/billing/index.ts": "export const total = (n: number) => n;\n",
         "apps/api/src/tokens/index.ts": "export const sign = (s: string) => s;\n",
         "apps/api/src/session/index.ts": "export const check = (s: string) => Boolean(s);\n",
+        "packages/api/package.json": (
+            '{"name": "@workspace/api", "exports": {"./parser": "./src/modules/parser.ts"}}\n'
+        ),
+        "packages/api/src/modules/parser.ts": "export const parse = (s: string) => s;\n",
+        "packages/api/src/other/parser.ts": "export const parseOther = (s: string) => s;\n",
+        "packages/lib/src/modules/formatter.ts": "export const fmt = (s: string) => s;\n",
         "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s)\n",
         "packages/api/integrations/auth.py": "def sync_auth(s: str) -> bool:\n    return bool(s)\n",
         "packages/api/billing.py": "def bill_py(n: int) -> int:\n    return n\n",
         "crates/api/src/ledger.rs": "pub fn add(a: i32) -> i32 { a }\n",
+        "crates/api/src/billing.rs": "pub fn charge(a: i32) -> i32 { a }\n",
+        "crates/api/src/integrations/billing.rs": "pub fn sync_bill(a: i32) -> i32 { a }\n",
         "apps/web/tests/auth.test.ts": (
             'import fc from "fast-check";\n'
             'import { api } from "../src/auth";\n'
@@ -296,7 +304,9 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import fc from "fast-check";\n'
             'import { sign } from "../../api/src/tokens";\n'
             'import { check } from "@repo/api/session";\n'
-            "fc.assert(fc.property(fc.string(), (s) => sign(s) === s && check(s)));\n"
+            'import { parse } from "@workspace/api/parser";\n'
+            'import { fmt } from "@workspace/lib/formatter";\n'
+            "fc.assert(fc.property(fc.string(), (s) => sign(s) === parse(fmt(s)) && check(s)));\n"
         ),
         "packages/web/tests/test_py_cross.py": (
             "from hypothesis import given, strategies as st\n"
@@ -310,12 +320,12 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         ),
         "crates/web/tests/rs_cross_test.rs": (
             "use api::{\n"
+            "    integrations::{auth, billing},\n"
             "    ledger,\n"
-            "    other,\n"
             "};\n"
             "proptest! {\n"
             "    #[test]\n"
-            "    fn ledger_id(x in 0..10i32) { prop_assert_eq!(ledger::add(x), x); }\n"
+            "    fn ledger_id(x in 0..10i32) { prop_assert_eq!(ledger::add(x), billing::sync_bill(x)); }\n"
             "}\n"
         ),
     }.items():
@@ -343,6 +353,15 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     (root / "apps/api/src/session/index.ts").write_text(
         "export const check = (s: string) => s.trim().length > 0;\n"
     )
+    (root / "packages/api/src/modules/parser.ts").write_text(
+        "export const parse = (s: string) => s.trim();\n"
+    )
+    (root / "packages/api/src/other/parser.ts").write_text(
+        "export const parseOther = (s: string) => s.trim();\n"
+    )
+    (root / "packages/lib/src/modules/formatter.ts").write_text(
+        "export const fmt = (s: string) => s.trim();\n"
+    )
     (root / "packages/api/auth.py").write_text(
         "def verify_py(s: str) -> bool:\n    return bool(s.strip())\n"
     )
@@ -355,9 +374,15 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     (root / "crates/api/src/ledger.rs").write_text(
         "pub fn add(a: i32) -> i32 { a.saturating_add(0) }\n"
     )
+    (root / "crates/api/src/billing.rs").write_text(
+        "pub fn charge(a: i32) -> i32 { a.saturating_add(0) }\n"
+    )
+    (root / "crates/api/src/integrations/billing.rs").write_text(
+        "pub fn sync_bill(a: i32) -> i32 { a.saturating_add(0) }\n"
+    )
     commit(
         root,
-        "fix: clamp billing, trim tokens, tighten session, py auth/integrations/billing, rs ledger",
+        "fix: clamp billing, trim tokens/parser/fmt, tighten session, py auth/integrations/billing, rs ledger/billing",
     )
 
     _, by_path = _candidates_by_path(
@@ -370,7 +395,12 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert by_path["apps/api/src/billing/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/tokens/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/session/index.ts"]["has_pbt"] is True
+    assert by_path["packages/api/src/modules/parser.ts"]["has_pbt"] is True
+    assert by_path["packages/api/src/other/parser.ts"]["has_pbt"] is False
+    assert by_path["packages/lib/src/modules/formatter.ts"]["has_pbt"] is True
     assert by_path["packages/api/auth.py"]["has_pbt"] is False
     assert by_path["packages/api/integrations/auth.py"]["has_pbt"] is True
     assert by_path["packages/api/billing.py"]["has_pbt"] is True
     assert by_path["crates/api/src/ledger.rs"]["has_pbt"] is True
+    assert by_path["crates/api/src/billing.rs"]["has_pbt"] is False
+    assert by_path["crates/api/src/integrations/billing.rs"]["has_pbt"] is True

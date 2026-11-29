@@ -17,6 +17,7 @@ from supabase_sql_ddl import (
 from supabase_sql_exec import executed_sql_bodies
 
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+SQL_COMMENT_STOP = re.compile(r"--|/\*|['\"$]")
 SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DO_OR_EXEC = re.compile(r"\b(?:do|execute)\b", re.IGNORECASE)
 RLS_AUTH_FUNCTIONS = frozenset({"uid", "jwt", "role"})
@@ -185,6 +186,38 @@ def _skip_dollar_quote(text: str, index: int, tag: str) -> tuple[int, int]:
     close = text.find(tag, index + len(tag))
     end = len(text) if close < 0 else close + len(tag)
     return end, text.count("\n", index, end)
+
+
+def _advance_sql_literal(text: str, at: int, tok: str) -> int:
+    if tok in ("'", '"'):
+        bs = tok == "'" and at > 0 and text[at - 1] in "eE"
+        return _skip_quoted(text, at, tok, backslash=bs)[0]
+    if dtag := DOLLAR_TAG.match(text, at):
+        return _skip_dollar_quote(text, at, dtag[0])[0]
+    return at + 1
+
+
+def sql_without_comments(text: str) -> str:
+    """Strip SQL -- and nested /* */ comments while preserving quoted literals in O(N) time."""
+    if "--" not in text and "/*" not in text:
+        return text
+    out: list[str] = []
+    pos, last = 0, 0
+    while match := SQL_COMMENT_STOP.search(text, pos):
+        at, tok = match.start(), match[0]
+        if tok == "--":
+            out.extend((text[last:at], " "))
+            nl = text.find("\n", at + 2)
+            pos = len(text) if nl < 0 else nl
+            last = pos
+        elif tok == "/*":
+            out.extend((text[last:at], " "))
+            pos, _ = _skip_block_comment(text, at)
+            last = pos
+        else:
+            pos = _advance_sql_literal(text, at, tok)
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _decode_pg_hex(raw: str, idx: int, max_digits: int) -> tuple[str, int] | None:

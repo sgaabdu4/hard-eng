@@ -115,6 +115,15 @@ JS_RESOLVE_EXTS = ("", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".c
     "/index.tsx",
     "/index.js",
     "/index.jsx",
+    "/index.mjs",
+    "/index.cjs",
+)
+INDEX_IMPORT_TOKENS = ('"./"', "'./'", '"."', "'.'", '".."') + (
+    "'..'",
+    '../"',
+    "../'",
+    '/.."',
+    "/..'",
 )
 
 RS_WITH_CASES = re.compile(
@@ -862,7 +871,7 @@ def _helper_import_tokens(name: str) -> tuple[str, ...]:
     pure = PurePosixPath(name)
     if pure.stem == "index":
         base = (pure.parent.name,) if pure.parent.name else ()
-        return (*base, "index", '"./"', "'./'", '"."', "'.'")
+        return (*base, "index", *INDEX_IMPORT_TOKENS)
     return (pure.stem,) if pure.stem else ()
 
 
