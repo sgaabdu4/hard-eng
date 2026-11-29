@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from forge import (
     gitlab_ci_api_json,
     gitlab_origin,
     glab,
     glab_api_items,
+    glab_host_env,
     glab_repo_arg,
     is_gitlab_ci,
     parse_gitlab_mr_url,
@@ -420,3 +423,88 @@ def tidy_gitlab_mrs(
         return glab_api_items(root, endpoint, "MR tidying query", hostname=host)
     except ShippingError:
         return None
+
+
+_UPLOAD_BY_ID = re.compile(
+    r"^/(?:[^/?#\s]+/)*-/project/(\d+)/uploads/([0-9a-f]{32})/([^/?#\s]+)$"
+)
+_UPLOAD_BY_PATH = re.compile(
+    r"^/([^/?#\s]+(?:/[^/?#\s]+)*)/uploads/([0-9a-f]{32})/([^/?#\s]+)$"
+)
+
+
+def gitlab_upload_api_endpoint(path: str) -> str | None:
+    """Map a GitLab upload URL path to the REST API uploads endpoint."""
+    if ".." in unquote(path).split("/"):
+        return None
+    if match := _UPLOAD_BY_ID.fullmatch(path):
+        pid, secret, filename = match.groups()
+        return f"projects/{pid}/uploads/{secret}/{quote(unquote(filename), safe='')}"
+    if match := _UPLOAD_BY_PATH.fullmatch(path):
+        project, secret, filename = match.groups()
+        enc = project_api_path(unquote(project).strip("/"))
+        return f"projects/{enc}/uploads/{secret}/{quote(unquote(filename), safe='')}"
+    return None
+
+
+def sniff_media_type(data: bytes) -> str | None:
+    """Identify image or video media type from leading file bytes."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if len(data) >= 8 and data[4:8] == b"ftyp":
+        return "video/mp4"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video/webm"
+    return None
+
+
+def split_http_response(raw: bytes) -> tuple[str, bytes]:
+    """Split one or more HTTP response header blocks from the binary body."""
+    headers: list[bytes] = []
+    rest = raw
+    while rest.startswith(b"HTTP/"):
+        sep = b"\r\n\r\n" if b"\r\n\r\n" in rest else b"\n\n"
+        if sep not in rest:
+            headers.append(rest)
+            rest = b""
+            break
+        head, _, rest = rest.partition(sep)
+        headers.append(head)
+    return b"\r\n\r\n".join(headers).decode("latin-1"), rest
+
+
+def glab_api_bytes(
+    root: Path,
+    endpoint: str,
+    *,
+    hostname: str | None = None,
+    extra: tuple[str, ...] = (),
+    timeout: float = 120.0,
+) -> bytes:
+    """Run `glab api` in binary mode for non-UTF-8 attachment payloads."""
+    host_args = ["--hostname", hostname] if hostname and ":" not in hostname else []
+    cmd = ["glab", "api", *host_args, *extra, endpoint]
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=root,
+            capture_output=True,
+            timeout=timeout,
+            env=glab_host_env(hostname),
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ShippingError(f"glab timed out after {timeout:g} seconds") from error
+    except OSError as error:
+        raise ShippingError("glab query unavailable") from error
+    if result.returncode != 0:
+        stderr = result.stderr.decode("utf-8", errors="replace").strip()
+        reason = stderr.rpartition("\n")[2]
+        raise ShippingError(f"glab query failed: {reason}".removesuffix(": "))
+    return result.stdout
