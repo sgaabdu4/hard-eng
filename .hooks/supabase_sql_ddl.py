@@ -1,6 +1,5 @@
-"""PostgreSQL DDL schema replay and dynamic SQL (EXECUTE / format / ||) evaluation for RLS and invariant checks."""
+"""PostgreSQL DDL schema replay for RLS and invariant checks."""
 
-import re
 from dataclasses import dataclass, field
 
 TableKey = tuple[str, str]
@@ -9,9 +8,6 @@ PolicyHit = tuple[str, int, str]
 PolicyState = dict[PolicyKey, tuple[list[PolicyHit], list[PolicyHit]]]
 SqlToken = tuple[str, str, int]
 
-PG_FORMAT_SPEC = re.compile(
-    r"%(?:%|(?:(?P<pos>[1-9]\d*)\$)?-?(?:(?P<wstar>\*(?:(?P<wpos>[1-9]\d*)\$)?)|\d+)?(?P<conv>[sIL]))"
-)
 TABLE_CONSTRAINT_STARTS = frozenset(
     {"constraint", "primary", "unique", "foreign", "check", "exclude", "like"}
 )
@@ -623,12 +619,9 @@ def _apply_alter_rename(
 
 
 def _table_stmt_start(stmt: list[SqlToken], min_len: int) -> int | None:
-    if len(stmt) < min_len or stmt[1][:2] != ("WORD", "table"):
+    if len(stmt) < min_len or not _match_words(stmt, 1, ("table",)):
         return None
-    idx = 2
-    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
-        idx += 2
-    return idx
+    return 4 if _match_words(stmt, 2, ("if", "exists")) else 2
 
 
 def _apply_alter_table(
@@ -681,9 +674,7 @@ def _apply_drop_policy(
         or stmt[1][:2] != ("WORD", "policy")
     ):
         return
-    idx = 2
-    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
-        idx += 2
+    idx = 4 if _match_words(stmt, 2, ("if", "exists")) else 2
     if idx + 2 >= len(stmt) or stmt[idx][0] not in {"WORD", "IDENT"}:
         return
     pname = stmt[idx][1]
@@ -797,7 +788,7 @@ def _apply_alter_view(
 ) -> None:
     if len(stmt) < 5 or stmt[1][:2] != ("WORD", "view"):
         return
-    idx = 4 if [t[:2] for t in stmt[2:4]] == [("WORD", "if"), ("WORD", "exists")] else 2
+    idx = 4 if _match_words(stmt, 2, ("if", "exists")) else 2
     ref = _parse_table_ref(stmt, idx)
     if ref is None:
         return
@@ -835,15 +826,70 @@ def _apply_alter_view(
 def _apply_drop_view(stmt: list[SqlToken], state: SchemaState) -> None:
     if len(stmt) < 3 or stmt[1][:2] != ("WORD", "view"):
         return
-    idx = 2
-    if [t[:2] for t in stmt[idx : idx + 2]] == [("WORD", "if"), ("WORD", "exists")]:
-        idx += 2
+    idx = 4 if _match_words(stmt, 2, ("if", "exists")) else 2
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
         if ref := _parse_table_ref(part, 0):
             state.views.pop(_resolve_view_key(ref[0], ref[1], state), None)
 
 
-def _apply_schema_ddl(head: str, stmt: list[SqlToken], state: SchemaState) -> None:
+def _schema_table_keys(
+    schema: str, out: dict[TableKey, set[str]], state: SchemaState
+) -> set[TableKey]:
+    return {
+        k
+        for k in (
+            out.keys()
+            | state.tables.keys()
+            | state.rls_enabled_tables
+            | state.disabled_rls
+            | state.policy_names_by_table.keys()
+        )
+        if k[0] == schema
+    }
+
+
+def _rename_schema_state(
+    old: str,
+    new: str,
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None,
+    state: SchemaState,
+) -> None:
+    if old == new:
+        return
+    state.created_schemas.discard(old)
+    state.created_schemas.add(new)
+    for key in sorted(_schema_table_keys(old, out, state)):
+        new_key = (new, key[1])
+        if key in out:
+            out[new_key] = out.pop(key)
+        _rename_policy_table(policies, key, new_key)
+        _rename_state_table(state, key, new_key)
+    for vkey in [k for k in state.views if k[0] == old]:
+        state.views[(new, vkey[1])] = state.views.pop(vkey)
+
+
+def _drop_schema_state(
+    schema: str,
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None,
+    state: SchemaState,
+) -> None:
+    state.created_schemas.discard(schema)
+    for key in sorted(_schema_table_keys(schema, out, state)):
+        out.pop(key, None)
+        _drop_policy_table(policies, state, key)
+    for vkey in [k for k in state.views if k[0] == schema]:
+        state.views.pop(vkey, None)
+
+
+def _apply_schema_ddl(
+    head: str,
+    stmt: list[SqlToken],
+    out: dict[TableKey, set[str]],
+    policies: PolicyState | None,
+    state: SchemaState,
+) -> None:
     if len(stmt) < 3 or not _match_words(stmt, 1, ("schema",)):
         return
     idx = 2
@@ -853,10 +899,34 @@ def _apply_schema_ddl(head: str, stmt: list[SqlToken], state: SchemaState) -> No
         if idx < len(stmt) and stmt[idx][0] in {"WORD", "IDENT"}:
             state.created_schemas.add(stmt[idx][1])
         return
+    if head == "alter":
+        if (
+            len(stmt) >= 6
+            and stmt[2][0] in {"WORD", "IDENT"}
+            and _match_words(stmt, 3, ("rename", "to"))
+            and stmt[5][0] in {"WORD", "IDENT"}
+        ):
+            _rename_schema_state(stmt[2][1], stmt[5][1], out, policies, state)
+        return
     idx += 2 if _match_words(stmt, idx, ("if", "exists")) else 0
     for part in split_top_level(stmt[idx:], (("PUNCT", ","),), drop_empty=True):
         if part and part[0][0] in {"WORD", "IDENT"}:
-            state.created_schemas.discard(part[0][1])
+            _drop_schema_state(part[0][1], out, policies, state)
+
+
+def _apply_view_ddl(
+    head: str,
+    stmt: list[SqlToken],
+    state: SchemaState,
+    file_name: str,
+    line_offset: int,
+) -> None:
+    if head == "create":
+        _apply_create_view(stmt, state, file_name, line_offset)
+    elif head == "alter":
+        _apply_alter_view(stmt, state, file_name, line_offset)
+    elif head == "drop":
+        _apply_drop_view(stmt, state)
 
 
 def apply_ddl_statement(
@@ -871,129 +941,17 @@ def apply_ddl_statement(
     if not stmt or stmt[0][0] != "WORD":
         return
     head = stmt[0][1]
-    if head in {"set", "reset", "select"} and state is not None:
-        _apply_search_path(stmt, state)
-    elif head == "create":
+    if head in {"set", "reset", "select"}:
         if state is not None:
-            _apply_schema_ddl(head, stmt, state)
+            _apply_search_path(stmt, state)
+        return
+    if state is not None and head in {"create", "alter", "drop"}:
+        _apply_schema_ddl(head, stmt, out, policies, state)
+        _apply_view_ddl(head, stmt, state, file_name, line_offset)
+    if head == "create":
         _apply_create_table(stmt, out, state, file_name, line_offset)
-        if state is not None:
-            _apply_create_view(stmt, state, file_name, line_offset)
     elif head == "alter":
         _apply_alter_table(stmt, out, policies, state, file_name, line_offset)
-        if state is not None:
-            _apply_alter_view(stmt, state, file_name, line_offset)
     elif head == "drop":
-        if state is not None:
-            _apply_schema_ddl(head, stmt, state)
-            _apply_drop_view(stmt, state)
         _apply_drop_table(stmt, out, policies, state)
         _apply_drop_policy(stmt, policies, state)
-
-
-def _eval_pg_format(fmt: str, args: list[str | None]) -> str:
-    next_idx = 0
-
-    def repl(match: re.Match[str]) -> str:
-        nonlocal next_idx
-        if match.group(0) == "%%":
-            return "%"
-        if match.group("wstar"):
-            if wpos := match.group("wpos"):
-                next_idx = int(wpos)
-            else:
-                next_idx += 1
-        if pos := match.group("pos"):
-            arg_idx = int(pos) - 1
-            next_idx = arg_idx + 1
-        else:
-            arg_idx = next_idx
-            next_idx += 1
-        val = args[arg_idx] if 0 <= arg_idx < len(args) else None
-        conv = match.group("conv")
-        if conv == "I":
-            return '"' + (val or "dyn_ident").replace('"', '""') + '"'
-        if conv == "L":
-            return "'" + (val or "dyn_lit").replace("'", "''") + "'"
-        return val if val is not None else "dyn_expr"
-
-    return PG_FORMAT_SPEC.sub(repl, fmt)
-
-
-def _format_call_open_paren(tokens: list[SqlToken]) -> int | None:
-    if (
-        len(tokens) >= 3
-        and tokens[0][0] in {"WORD", "IDENT"}
-        and tokens[0][1] == "format"
-        and tokens[1][:2] == ("PUNCT", "(")
-    ):
-        return 1
-    if (
-        len(tokens) >= 5
-        and tokens[0][0] in {"WORD", "IDENT"}
-        and tokens[0][1] == "pg_catalog"
-        and tokens[1][:2] == ("PUNCT", ".")
-        and tokens[2][0] in {"WORD", "IDENT"}
-        and tokens[2][1] == "format"
-        and tokens[3][:2] == ("PUNCT", "(")
-    ):
-        return 3
-    return None
-
-
-def _eval_sql_atom(tokens: list[SqlToken]) -> str | None:
-    if not tokens:
-        return None
-    if (
-        tokens[0][:2] == ("PUNCT", "(")
-        and paren_pairs(tokens).get(0) == len(tokens) - 1
-    ):
-        return _eval_sql_expr(tokens[1:-1])[0]
-    if len(tokens) == 1 and tokens[0][0] in {"LIT", "DOLLAR"}:
-        return tokens[0][1]
-    open_idx = _format_call_open_paren(tokens)
-    if open_idx is not None and paren_pairs(tokens).get(open_idx) == len(tokens) - 1:
-        arg_lists = split_top_level(
-            tokens[open_idx + 1 : -1], (("PUNCT", ","),), drop_empty=True
-        )
-        evaluated = [_eval_sql_expr(arg)[0] for arg in arg_lists]
-        if evaluated and isinstance(evaluated[0], str):
-            return _eval_pg_format(evaluated[0], evaluated[1:])
-    return None
-
-
-def _eval_sql_expr(tokens: list[SqlToken]) -> tuple[str | None, int]:
-    if not tokens:
-        return None, 1
-    line = tokens[0][2]
-    parts = split_top_level(tokens, (("PUNCT", "|"), ("PUNCT", "|")))
-    evaluated = [_eval_sql_atom(part) for part in parts]
-    if not any(isinstance(val, str) for val in evaluated):
-        return None, line
-    return "".join(val if val is not None else "dyn_expr" for val in evaluated), line
-
-
-def _execute_clause_bodies(tokens: list[SqlToken]) -> list[tuple[str, int]]:
-    expr: list[SqlToken] = []
-    depth = 0
-    for tok in tokens:
-        if depth == 0 and tok[0] == "WORD" and tok[1] in {"into", "using"}:
-            break
-        depth = step_depth(tok, depth)
-        expr.append(tok)
-    body, line = _eval_sql_expr(expr)
-    return [(body, line)] if body else []
-
-
-def executed_sql_bodies(stmt: list[SqlToken]) -> list[tuple[str, int]]:
-    if stmt and stmt[0][:2] == ("WORD", "do"):
-        return [
-            (body, body_line)
-            for kind, body, body_line in stmt[1:]
-            if kind in {"DOLLAR", "LIT"} and body
-        ]
-    bodies: list[tuple[str, int]] = []
-    for idx, token in enumerate(stmt):
-        if token[:2] == ("WORD", "execute"):
-            bodies.extend(_execute_clause_bodies(stmt[idx + 1 :]))
-    return bodies

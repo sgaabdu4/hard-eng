@@ -34,14 +34,48 @@ def test_changed_exported_fast_check_helper_caught_in_diff_check(
     with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
         comments.validate_suppressions(root, "HEAD", screens=False, full=False)
 
+    idx_root = _repo(
+        tmp_path,
+        "fc-direct-index",
+        {
+            ".gitignore": "scratch/\n",
+            "src/shared/index.ts": "export const opts = { numRuns: 100 };\n",
+            "src/shared/calc.test.ts": (
+                'import fc, { assert as fcAssert } from "fast-check";\n'
+                'import { opts } from "./index";\n'
+                "fcAssert(fc.property(fc.integer(), (n) => n === n), opts);\n"
+            ),
+            "src/only_ignored.ts": "export const scratchOpts = { numRuns: 100 };\n",
+        },
+    )
+    (idx_root / "scratch").mkdir()
+    (idx_root / "scratch/tmp.test.ts").write_text(
+        'import fc from "fast-check";\n'
+        'import { scratchOpts } from "../src/only_ignored";\n'
+        "fc.assert(fc.property(fc.integer(), (n) => n === n), scratchOpts);\n"
+    )
+    (idx_root / "src/only_ignored.ts").write_text(
+        "export const scratchOpts = { numRuns: 1 };\n"
+    )
+    comments.validate_suppressions(idx_root, "HEAD", screens=False, full=False)
+
+    (idx_root / "src/shared/index.ts").write_text(
+        "export const opts = { numRuns: 2 };\n"
+    )
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        comments.validate_suppressions(idx_root, "HEAD", screens=False, full=False)
+
 
 def test_fast_check_named_aliased_imports_and_options_arg_scoping() -> None:
-    """Support named/aliased fast-check imports and inspect only the options argument, never arg #1 arbitraries."""
+    """Support named/aliased/combined fast-check imports, trailing commas, and options-arg-only scoping."""
     for bad in (
         'import { assert, property, integer } from "fast-check";\nassert(property(integer(), () => true), { numRuns: 2 });\n',
         'import { assert as fcAssert, property, integer } from "fast-check";\nconst o = { endOnFailure: true };\nfcAssert(property(integer(), () => true), o);\n',
+        'import myFc, { assert as fcAssert } from "fast-check";\nmyFc.assert(myFc.property(myFc.integer(), () => true), { numRuns: 2 });\n',
+        'import myFc, { assert as fcAssert } from "fast-check";\nfcAssert(myFc.property(myFc.integer(), () => true), { endOnFailure: true });\n',
         'import * as myFc from "fast-check";\nmyFc.configureGlobal({ numRuns: 3 });\n',
         'const { commands } = require("fast-check");\ncommands([cmd], { maxCommands: 1 });\n',
+        'test.prop([fc.integer()], { numRuns: 1 },)("trailing comma", () => {});\n',
         'test.prop([fc.integer()], "direct ok", () => {}, { numRuns: 2 });\n',
     ):
         assert pbt_guards.pbt_file_hits("src/a.test.ts", bad, "holds"), (

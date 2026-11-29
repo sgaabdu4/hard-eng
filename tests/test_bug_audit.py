@@ -278,6 +278,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "apps/api/src/billing/index.ts": "export const total = (n: number) => n;\n",
         "apps/api/src/tokens/index.ts": "export const sign = (s: string) => s;\n",
         "apps/api/src/session/index.ts": "export const check = (s: string) => Boolean(s);\n",
+        "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s)\n",
+        "crates/api/src/ledger.rs": "pub fn add(a: i32) -> i32 { a }\n",
         "apps/web/tests/auth.test.ts": (
             'import fc from "fast-check";\n'
             'import { api } from "../src/auth";\n'
@@ -293,6 +295,20 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { sign } from "../../api/src/tokens";\n'
             'import { check } from "@repo/api/session";\n'
             "fc.assert(fc.property(fc.string(), (s) => sign(s) === s && check(s)));\n"
+        ),
+        "packages/web/tests/test_py_cross.py": (
+            "from hypothesis import given, strategies as st\n"
+            "from api import auth\n"
+            "@given(st.text())\n"
+            "def test_py_auth(s: str) -> None:\n"
+            "    assert isinstance(auth.verify_py(s), bool)\n"
+        ),
+        "crates/web/tests/rs_cross_test.rs": (
+            "use api::{ledger, other};\n"
+            "proptest! {\n"
+            "    #[test]\n"
+            "    fn ledger_id(x in 0..10i32) { prop_assert_eq!(ledger::add(x), x); }\n"
+            "}\n"
         ),
     }.items():
         target = root / rel
@@ -319,7 +335,13 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     (root / "apps/api/src/session/index.ts").write_text(
         "export const check = (s: string) => s.trim().length > 0;\n"
     )
-    commit(root, "fix: clamp billing, trim tokens, and tighten session")
+    (root / "packages/api/auth.py").write_text(
+        "def verify_py(s: str) -> bool:\n    return bool(s.strip())\n"
+    )
+    (root / "crates/api/src/ledger.rs").write_text(
+        "pub fn add(a: i32) -> i32 { a.saturating_add(0) }\n"
+    )
+    commit(root, "fix: clamp billing, trim tokens, tighten session, py auth, rs ledger")
 
     _, by_path = _candidates_by_path(
         bug_audit.audit_bugs(root, since=base_sha, limit=20)
@@ -331,3 +353,5 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert by_path["apps/api/src/billing/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/tokens/index.ts"]["has_pbt"] is True
     assert by_path["apps/api/src/session/index.ts"]["has_pbt"] is True
+    assert by_path["packages/api/auth.py"]["has_pbt"] is True
+    assert by_path["crates/api/src/ledger.rs"]["has_pbt"] is True
