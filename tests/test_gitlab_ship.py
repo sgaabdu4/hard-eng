@@ -670,3 +670,70 @@ def test_collect_gitlab_usage_fetches_pipeline_jobs_in_parallel(
     assert counts["jobs"] == 2
     assert minutes["total"] == 2.0
     assert ("push", "job-1") in grouped and ("merge_request_event", "job-2") in grouped
+
+
+def test_gitlab_local_body_file_and_mr_multi_error_reporting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import look
+    from test_shipping import _DIAGRAM
+    from test_ui_quality import sample_record
+
+    repo, _, _ = _make_gitlab_repo(
+        tmp_path / "gl", "https://gitlab.com/acme/sub/app.git"
+    )
+    gates = json.loads((repo / "hard-eng.gates.json").read_text())
+    gates["shipping"]["ui_paths"] = ["src/**"]
+    (repo / "hard-eng.gates.json").write_text(json.dumps(gates))
+    (repo / "src").mkdir()
+    (repo / "src/App.tsx").write_text("export const A = () => <p>old</p>;\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init ui")
+    (repo / "src/App.tsx").write_text("export const A = () => <p>new</p>;\n")
+    body_text = (
+        "Undo: revert.\n"
+        + _DIAGRAM * 2
+        + "Not checked: live runner.\n"
+        + "Before: ![b](/uploads/11111111111111111111111111111111/before.png)\n"
+        + "After: ![a](/uploads/22222222222222222222222222222222/after.png)\n"
+        + look.block_text(sample_record(images=1))
+        + "\n"
+    )
+    body = tmp_path / "body.md"
+    body.write_text(body_text)
+    assert pr_text.pr_text_command(repo, body_file=str(body), base="HEAD") == 0
+    assert "PASS pr-text:" in capsys.readouterr().out
+
+    pull = shipping._PullRequest(
+        state="open",
+        draft=False,
+        head_ref="feat/ui",
+        head_sha="b" * 40,
+        head_repository="acme/sub/app",
+        base_ref="main",
+        base_repository="acme/sub/app",
+        body="Undo: revert.\n" + _DIAGRAM * 2,
+        mergeable=True,
+        mergeable_state="clean",
+        merged=False,
+        merged_at=None,
+        merge_commit_sha=None,
+        commits=1,
+        rebaseable=True,
+        base_sha="a" * 40,
+    )
+
+    def _changed(
+        _root: Path, _host: str, _project: str, _iid: int
+    ) -> list[dict[str, object]]:
+        return [{"filename": "src/App.tsx", "patch": "+<p>hi</p>"}]
+
+    monkeypatch.setattr(gitlab_ship, "gitlab_changed_files", _changed)
+    problem = gitlab_ship.gitlab_mr_text_problem(
+        pull, repo, "gitlab.com", "acme/sub/app", 5
+    )
+    assert problem is not None
+    assert "Not checked:" in problem
+    assert "UI changes require distinct Before and After" in problem
