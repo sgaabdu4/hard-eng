@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
@@ -311,32 +312,34 @@ def covering_record(
     return (best[1], best[2]) if best else None
 
 
-def _origin_records(
-    folder: Path, origin: str, cache: dict[str, list[dict[str, object]]]
-) -> list[dict[str, object]]:
-    if origin not in cache:
-        cache[origin] = (
-            [
+@dataclass
+class _LegacyIndex:
+    by_head: dict[str, list[Path]] | None = None
+    records: dict[str, list[dict[str, object]]] = field(default_factory=dict)
+
+    def for_origin(self, root: Path, origin: str) -> list[dict[str, object]]:
+        if origin not in self.records:
+            if self.by_head is None:
+                grouped: dict[str, list[Path]] = {}
+                for path in _record_paths(root):
+                    grouped.setdefault(path.stem.rpartition("-")[0], []).append(path)
+                self.by_head = grouped
+            self.records[origin] = [
                 record
-                for path in sorted(folder.glob(f"{origin}-*.json"))
-                if path.stem.rpartition("-")[0] == origin
-                and (record := _read_record(path)) is not None
+                for path in self.by_head.get(origin, ())
+                if (record := _read_record(path)) is not None
                 and record.get("head") == origin
             ]
-            if folder.is_dir()
-            else []
-        )
-    return cache[origin]
+        return self.records[origin]
 
 
 def legacy_carried_heads(
     root: Path,
     pending: list[tuple[str, str, object]],
-    cache: dict[str, list[dict[str, object]]] | None = None,
+    index: _LegacyIndex | None = None,
 ) -> list[str]:
     """Earlier heads reachable via owned records matching exact `(sha256, read_at)`."""
-    folder = store(root, "records", STORE).parent
-    records_cache = cache if cache is not None else {}
+    lookup = index if index is not None else _LegacyIndex()
     found: list[str] = []
     seen: set[tuple[str, str, object]] = set()
     while pending:
@@ -345,27 +348,20 @@ def legacy_carried_heads(
             continue
         seen.add(hop)
         origin, digest, read_at = hop
-        matched = [
-            item
-            for earlier in _origin_records(folder, origin, records_cache)
-            for item in (
-                earlier["images"] if isinstance(earlier.get("images"), list) else ()
-            )
-            if isinstance(item, dict)
-            and item.get("sha256") == digest
-            and item.get("read_at") == read_at
-        ]
-        if any(
-            "carried_from" not in item and "carried_heads" not in item
-            for item in matched
-        ):
-            continue
-        for item in matched:
-            if isinstance(heads := item.get("carried_heads"), list):
-                found.extend(v for v in heads if isinstance(v, str) and v)
-            elif isinstance(parent := item.get("carried_from"), str) and parent:
-                found.append(parent)
-                pending.append((parent, digest, read_at))
+        for earlier in lookup.for_origin(root, origin):
+            images = earlier.get("images")
+            for item in images if isinstance(images, list) else ():
+                if (
+                    not isinstance(item, dict)
+                    or item.get("sha256") != digest
+                    or item.get("read_at") != read_at
+                ):
+                    continue
+                if isinstance(heads := item.get("carried_heads"), list):
+                    found.extend(v for v in heads if isinstance(v, str) and v)
+                elif isinstance(parent := item.get("carried_from"), str) and parent:
+                    found.append(parent)
+                    pending.append((parent, digest, read_at))
     return list(dict.fromkeys(found))
 
 
@@ -373,7 +369,7 @@ def _carried_heads(
     item: dict[str, object],
     base: dict[str, object],
     root: Path | None = None,
-    cache: dict[str, list[dict[str, object]]] | None = None,
+    index: _LegacyIndex | None = None,
 ) -> list[str]:
     prior = item.get("carried_heads")
     legacy: list[str] = []
@@ -381,7 +377,7 @@ def _carried_heads(
         parent = item.get("carried_from")
         if isinstance(parent, str) and parent:
             legacy = legacy_carried_heads(
-                root, [(parent, str(item["sha256"]), item.get("read_at"))], cache
+                root, [(parent, str(item["sha256"]), item.get("read_at"))], index
             )
     raw = (
         *legacy,
@@ -413,12 +409,12 @@ def combined(
             *cast(list[object], record.get("disputes", [])),
             *({**entry, "carried_from": base.get("head")} for entry in held),
         ]
-    cache: dict[str, list[dict[str, object]]] = {}
+    index = _LegacyIndex()
     kept = {
         str(item["sha256"]): {
             **item,
             "carried_from": base.get("head"),
-            "carried_heads": _carried_heads(item, base, root, cache),
+            "carried_heads": _carried_heads(item, base, root, index),
         }
         for item in cast(list[dict[str, object]], base.get("images", []))
         if str(item["sha256"]) in covered
