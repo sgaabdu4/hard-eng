@@ -190,7 +190,11 @@ def gate_order(checks: list[Check]) -> list[Check]:
         else:
             order.append(item)
     cut = max(
-        (i + 1 for i, (_, gate) in enumerate(order) if writes(gate) or timed(gate)),
+        (
+            i + 1
+            for i, (group, gate) in enumerate(order)
+            if writes(gate) or timed(gate) or clears_reports(group, gate)
+        ),
         default=0,
     )
     return setup + order[:cut] + scans + order[cut:]

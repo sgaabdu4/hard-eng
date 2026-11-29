@@ -78,10 +78,17 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     assert not gate_schedule.writes(custom_ro)
     assert not gate_schedule.waits((app, tests), (shared, deployment), {})
     assert not gate_schedule.waits((app, tests), (shared, container), {})
-    ordered_root_js = gate_schedule.gate_order([(root_js, tests), (shared, deployment)])
-    assert [gate["name"] for _, gate in ordered_root_js] == ["tests", "deployment"]
+    ordered_root_js = gate_schedule.gate_order(
+        [(root_js, tests), (shared, deployment), (shared, security)]
+    )
+    assert [gate["name"] for _, gate in ordered_root_js] == [
+        "tests",
+        "security",
+        "deployment",
+    ]
     assert gate_schedule.waits((root_js, tests), (shared, deployment), {})
     assert gate_schedule.waits((root_js_slash, tests), (shared, deployment), {})
+    assert gate_schedule.waits((root_js_slash, tests), (shared, security), {})
     ordered = gate_schedule.gate_order(
         [(app, tests), (shared, custom_ro), (shared, deployment), (shared, security)]
     )
