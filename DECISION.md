@@ -7,7 +7,7 @@ This file holds the scaffold's purpose, its current status and the requirements 
 - This repository is the Hard Eng scaffold, added to existing projects so they can follow Hard Eng principles. Setup affects only the target repository.
 - The scaffold checks for Hard Eng changes at agent session start and updates its installed setup under the update rules below.
 - The scaffold adds gates for the entire project based on its actual tech stack.
-- The scaffold supports Claude, Codex and Antigravity with applicable service integrations. Context Mode and Codebase Memory MCP are retired (user instruction, 2026-09-28).
+- The scaffold supports Claude, Codex and Antigravity with applicable service integrations, and supports both GitHub (`gh` + `.github/workflows/`) and conditional GitLab (`glab` + `.gitlab-ci.yml`, including self-hosted and subgroup paths). Context Mode and Codebase Memory MCP are retired (user instruction, 2026-09-28).
 - The scaffold prepends its `AGENTS.md` instructions to the project's `AGENTS.md`. Updates replace the previously added Hard Eng section, keeping it once at the top and preserving the project's own content below. Shared project rules use `AGENTS.md`; redundant Claude instruction wrappers are retired after preserving unique scoped rules.
 
 ## Current status

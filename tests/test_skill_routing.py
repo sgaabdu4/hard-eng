@@ -146,6 +146,14 @@ ROUTES = [
         "Check the Trello board and report which card comments still need a person",
         "trello-coordinator",
     ),
+    (
+        "Configure .gitlab-ci.yml pipeline jobs and glab authentication for our self-hosted subgroup",
+        "gitlab",
+    ),
+    (
+        "Fix GitLab merge request shipping checks and gitlab CI job budgets",
+        "gitlab",
+    ),
 ]
 
 

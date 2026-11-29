@@ -45,8 +45,16 @@ PROTECTED_NAMES = {
     "deno.json",
     "deno.jsonc",
     "deno.lock",
+    ".gitlab-ci.yml",
 }
-PROTECTED_DIRECTORIES = {".github", ".hooks", ".agents", ".claude", "migrations"}
+PROTECTED_DIRECTORIES = {
+    ".github",
+    ".gitlab",
+    ".hooks",
+    ".agents",
+    ".claude",
+    "migrations",
+}
 
 
 def _is_protected(path: PurePosixPath) -> bool:

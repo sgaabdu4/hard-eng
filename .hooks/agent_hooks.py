@@ -331,15 +331,9 @@ CODEX_MERGE_RULE = "".join(
 
 
 def codex_rule_change(root: Path) -> dict[str, str]:
-    rules = root / CODEX_RULES_FILE
-    if (
-        not rules.is_symlink()
-        and rules.is_file()
-        and rules.resolve() == root.resolve() / CODEX_RULES_FILE
-        and rules.read_text() == CODEX_MERGE_RULE
-    ):
-        return {}
-    return {CODEX_RULES_FILE: CODEX_MERGE_RULE}
+    from gitlab_merge import codex_rule_change as _codex_rule_change
+
+    return _codex_rule_change(root, CODEX_RULES_FILE, CODEX_MERGE_RULE)
 
 
 HOOK_FILES = {
@@ -619,6 +613,7 @@ def completion_notice(agent: str | None, output: str) -> JsonObject:
 
 
 def integrated_services(root: Path) -> list[str]:
+    from forge import detect_forge
     import supabase_setup as sb
     from source_scan import JAVASCRIPT
 
@@ -631,6 +626,8 @@ def integrated_services(root: Path) -> list[str]:
     files = repository_files(root)
     scopes = sb.supabase_deno_alias_scopes(root, files)
     found = {"Trello"} if (root / "trello.json").is_file() else set()
+    if detect_forge(root) == "gitlab":
+        found.add("GitLab")
     for path in files:
         relative = path.relative_to(root)
         if nonproduction_source(relative) or {".agents", ".claude", ".hooks"} & set(

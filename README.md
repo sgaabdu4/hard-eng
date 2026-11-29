@@ -88,7 +88,7 @@ After setup:
 | --- | --- |
 | Git, `curl`, `uv`, Bun, Python 3.12 or later | Bun installs check tools on every stack. |
 | Stack SDK | Flutter for Dart; Xcode on macOS for Swift in Flutter apps. |
-| GitHub CLI (`gh`) | Required by `update-pr`, `ship`, and `gap-issue`. |
+| GitHub CLI (`gh`) or GitLab CLI (`glab`) | `gh` for GitHub repositories (and `gap-issue`); `glab` for GitLab repositories (`ship`, `pr-text`, `update-pr`, `ci-usage`). |
 | `npm` 11.16 or later | Required by Dart Decimate. |
 
 <details>

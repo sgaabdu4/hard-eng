@@ -839,9 +839,13 @@ def check_attachment(root: Path, url: str) -> str:
 
 
 def download(root: Path, url: str) -> bytes:
-    """The raw bytes of a PR attachment, fetched with the user's own GitHub sign-in."""
+    """The raw bytes of a PR attachment, fetched with the user's own forge sign-in."""
     from shipping import ShippingError
 
+    if urlparse(url).hostname != "github.com":
+        from gitlab_ship import download_gitlab_attachment
+
+        return download_gitlab_attachment(root, url)
     try:
         result = subprocess.run(
             ["gh", "api", "--method", "GET", url],
@@ -942,12 +946,21 @@ def ui_evidence(
     plan: Path | None,
     check_attachment: Callable[[Path, str], str],
     merged: str | None = None,
+    *,
+    gitlab_host: str | None = None,
+    gitlab_project: str | None = None,
 ) -> None:
     """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
     from ship_evidence import attachment_urls
 
     try:
-        urls = attachment_urls(pull.body, file_names(files, patterns), patterns)
+        urls = attachment_urls(
+            pull.body,
+            file_names(files, patterns),
+            patterns,
+            gitlab_host=gitlab_host,
+            gitlab_project=gitlab_project,
+        )
         kinds = {url: check_attachment(root, url) for url in urls}
     except ValueError as error:
         if not merged:

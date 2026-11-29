@@ -1,0 +1,501 @@
+"""Tests for conditional GitLab detection, .gitlab-ci.yml generation, blocking validation, and CI runtime."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
+from typing import cast
+
+import change_size
+import ci_jobs
+import ci_setup
+import forge
+import gate_config
+import gitlab_ci
+import pytest
+import workflow_blocking
+import yaml
+from conftest import SOURCE
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+
+def _init_repo(path: Path, remote_url: str | None = None) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-b", "main")
+    _git(path, "config", "user.name", "Test")
+    _git(path, "config", "user.email", "test@example.com")
+    (path / "app.py").write_text("def greet() -> str:\n    return 'hi'\n")
+    (path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n'
+    )
+    (path / "uv.lock").write_text("version = 1\n")
+    _git(path, "add", ".")
+    _git(path, "commit", "-m", "initial")
+    if remote_url is not None:
+        _git(path, "remote", "add", "origin", remote_url)
+    return path
+
+
+def _shipping_gates(shards: int = 0) -> gate_config.GateConfig:
+    tests_gate: gate_config.Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": ["pytest"],
+        "report": {"type": "python-tests", "path": "coverage/junit.xml"},
+    }
+    if shards:
+        tests_gate["shards"] = shards
+    return cast(
+        gate_config.GateConfig,
+        {
+            "shared": [
+                {
+                    "name": "gitleaks",
+                    "role": "secrets-files",
+                    "parallel": True,
+                    "command": ["gitleaks", "dir", "."],
+                },
+                {
+                    "name": "gitleaks-history",
+                    "role": "secrets-history",
+                    "parallel": True,
+                    "command": ["gitleaks", "git", "--log-opts=--all", "."],
+                },
+            ],
+            "packages": [
+                {
+                    "path": ".",
+                    "language": "python",
+                    "sources": ["app.py"],
+                    "checks": [tests_gate],
+                }
+            ],
+            "shipping": {
+                "base": "main",
+                "checks": ["hard-eng"],
+                "ui_paths": [],
+                "ci_seconds": 180,
+                "pre_push_seconds": 180,
+                "delivery": [],
+            },
+        },
+    )
+
+
+def _plan_setup(repo: Path) -> dict[str, dict[str, object]]:
+    raw = subprocess.check_output(
+        [sys.executable, str(SOURCE / "setup.py"), str(repo), "--plan"],
+        cwd=repo,
+        text=True,
+    )
+    return cast(dict[str, dict[str, object]], json.loads(raw))
+
+
+def test_github_repo_stays_untouched_with_zero_gitlab_files(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "gh-repo", "https://github.com/acme/widget.git")
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps(_shipping_gates(), indent=2) + "\n"
+    )
+    plan = _plan_setup(repo)
+    files = plan["files"]
+    assert isinstance(files, dict)
+    assert forge.detect_forge(repo) == "github"
+    assert ".gitlab-ci.yml" not in files
+    assert not any(name.startswith(".agents/skills/gitlab/") for name in files)
+    assert ".claude/skills/gitlab" not in plan["links"]
+    assert ".github/workflows/hard-eng.yml" in files
+    assert ".github/workflows/pr-text.yml" in files
+    codex_rules = files[".codex/rules/hard-eng.rules"]
+    assert isinstance(codex_rules, str)
+    assert '"glab"' not in codex_rules
+    assert '"gh"' in codex_rules
+
+
+@pytest.mark.parametrize(
+    ("remote", "expected_forge"),
+    [
+        ("https://github.com/org/repo.git", "github"),
+        ("git@github.com:org/repo.git", "github"),
+        ("https://gitlab.com/org/repo.git", "gitlab"),
+        ("git@gitlab.com:org/sub/deep/repo.git", "gitlab"),
+        ("ssh://git@gitlab.internal.example:2222/team/sub/service.git", "gitlab"),
+        ("https://code.gitlab.example.org/group/project", "gitlab"),
+    ],
+)
+def test_forge_detection_and_subgroup_url_parsing(
+    tmp_path: Path, remote: str, expected_forge: str
+) -> None:
+    repo = _init_repo(tmp_path / "repo", remote)
+    assert forge.detect_forge(repo) == expected_forge
+
+    # Self-hosted custom hostname detected via .gitlab-ci.yml without .github/workflows.
+    self_hosted = _init_repo(
+        tmp_path / "self-hosted", "https://git.corp.example/a/b/c.git"
+    )
+    assert forge.detect_forge(self_hosted) == "github"
+    (self_hosted / ".gitlab-ci.yml").write_text("stages:\n  - verify\n")
+    assert forge.detect_forge(self_hosted) == "gitlab"
+    assert forge.gitlab_origin("https://git.corp.example/A/B/C.git") == (
+        "git.corp.example",
+        "a/b/c",
+    )
+
+    assert forge.parse_gitlab_mr_url(
+        "https://gitlab.com/org/sub/deep/repo/-/merge_requests/42"
+    ) == ("gitlab.com", "org/sub/deep/repo", 42)
+    assert forge.parse_gitlab_mr_url(
+        "https://git.corp.example/team/app/-/merge_requests/7/"
+    ) == ("git.corp.example", "team/app", 7)
+    assert forge.parse_gitlab_mr_url("https://github.com/org/repo/pull/12") is None
+    assert (
+        forge.parse_gitlab_mr_url("https://gitlab.com/org/-/merge_requests/1") is None
+    )
+    assert (
+        forge.parse_gitlab_mr_url("https://gitlab.com/org/repo/-/merge_requests/0")
+        is None
+    )
+    assert forge.project_api_path("org/sub/repo") == "org%2Fsub%2Frepo"
+
+
+def test_gitlab_ci_generation_shards_and_custom_preservation(tmp_path: Path) -> None:
+    # Unsharded GitLab repo generates .gitlab-ci.yml and zero GitHub workflows.
+    repo = _init_repo(tmp_path / "gl-repo", "https://gitlab.com/acme/sub/app.git")
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps(_shipping_gates(), indent=2) + "\n"
+    )
+    plan = _plan_setup(repo)
+    files = plan["files"]
+    assert isinstance(files, dict)
+    assert ".gitlab-ci.yml" in files
+    assert ".agents/skills/gitlab/SKILL.md" in files
+    assert ".claude/skills/gitlab" in plan["links"]
+    assert ".github/workflows/hard-eng.yml" not in files
+    assert ".github/workflows/pr-text.yml" not in files
+    rendered = str(files[".gitlab-ci.yml"])
+    parsed = yaml.safe_load(rendered)
+    assert parsed["hard-eng"]["timeout"] == "6m"
+    assert parsed["hard-eng"]["interruptible"] is True
+    assert "pr-text" in parsed
+    assert workflow_blocking.workflow_hits(".gitlab-ci.yml", rendered) == []
+    codex_rules = str(files[".codex/rules/hard-eng.rules"])
+    assert '"glab", "mr", "merge"' in codex_rules
+    assert '"glab", "mr", "accept"' in codex_rules
+
+    # Sharded pytest generates hard-eng-checks, parallel hard-eng-tests, and merge hard-eng job.
+    sharded_repo = _init_repo(
+        tmp_path / "gl-sharded", "git@gitlab.com:acme/sharded.git"
+    )
+    (sharded_repo / "hard-eng.gates.json").write_text(
+        json.dumps(_shipping_gates(shards=4), indent=2) + "\n"
+    )
+    sharded_plan = _plan_setup(sharded_repo)
+    sharded_yaml = str(sharded_plan["files"][".gitlab-ci.yml"])
+    sharded_doc = yaml.safe_load(sharded_yaml)
+    assert sharded_doc["hard-eng-tests"]["parallel"] == 4
+    assert sharded_doc["hard-eng"]["needs"] == ["hard-eng-checks", "hard-eng-tests"]
+    assert (
+        gitlab_ci.gitlab_workflow_hits(
+            ".gitlab-ci.yml", sharded_yaml, require_sharded=True
+        )
+        == []
+    )
+
+    # Existing custom .gitlab-ci.yml is preserved without clobbering.
+    custom = _init_repo(tmp_path / "gl-custom", "https://gitlab.com/acme/custom.git")
+    (custom / "hard-eng.gates.json").write_text(
+        json.dumps(_shipping_gates(), indent=2) + "\n"
+    )
+    (custom / ".gitlab-ci.yml").write_text("test:\n  script:\n    - echo custom\n")
+    custom_plan = _plan_setup(custom)
+    assert ".gitlab-ci.yml" not in custom_plan["files"]
+    assert workflow_blocking.workflow_hits(
+        ".gitlab-ci.yml", (custom / ".gitlab-ci.yml").read_text()
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutated_yaml", "expected_fragment"),
+    [
+        (
+            'hard-eng:\n  allow_failure: true\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "allow_failure",
+        ),
+        (
+            'hard-eng:\n  allow_failure:\n    exit_codes: [1]\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "allow_failure",
+        ),
+        (
+            'default:\n  allow_failure: true\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "allow_failure",
+        ),
+        (
+            '.tpl:\n  allow_failure: true\nhard-eng:\n  extends: .tpl\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "allow_failure",
+        ),
+        (
+            'hard-eng:\n  when: manual\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "when: manual",
+        ),
+        (
+            'hard-eng:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n      changes:\n        - src/**\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "changes/exists",
+        ),
+        (
+            'workflow:\n  rules:\n    - if: \'$CI_COMMIT_BRANCH == "main"\'\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "unconditionally run on merge_request_event",
+        ),
+        (
+            "hard-eng:\n  script:\n    - echo ok\n",
+            "no blocking Hard Eng check job",
+        ),
+        (
+            "hard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base HEAD\n",
+            "non-blocking",
+        ),
+        (
+            'hard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$CI_COMMIT_SHA"\n',
+            "non-blocking",
+        ),
+        (
+            'variables:\n  CI_MERGE_REQUEST_DIFF_BASE_SHA: "$CI_COMMIT_SHA"\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "CI_MERGE_REQUEST_DIFF_BASE_SHA",
+        ),
+        (
+            'variables:\n  GITLAB_CI: "false"\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "GITLAB_CI",
+        ),
+        (
+            'default:\n  before_script:\n    - alias python3=true\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "shadows launcher",
+        ),
+        (
+            'hard-eng:\n  script:\n    - |\n      python3() { true; }\n      python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "shadows launcher",
+        ),
+        (
+            'include:\n  - local: extra.yml\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "include:",
+        ),
+        (
+            'hard-eng:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event" && $RUN == "1"\'\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "unconditionally run on merge_request_event",
+        ),
+        (
+            'hard-eng:\n  rules:\n    - if: "$CI_MERGE_REQUEST_IID"\n      when: never\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "when: never",
+        ),
+        (
+            'hard-eng:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n      exists:\n        - Dockerfile\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "changes/exists",
+        ),
+        (
+            'hard-eng:\n  only:\n    - main\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "only omits merge_requests",
+        ),
+        (
+            'hard-eng:\n  only:\n    refs:\n      - merge_requests\n    variables:\n      - $FOO == "bar"\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "filters only",
+        ),
+        (
+            'hard-eng:\n  except:\n    refs:\n      - merge_requests\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "excludes or filters",
+        ),
+        (
+            '.base:\n  variables:\n    PATH: /evil\nhard-eng:\n  extends: .base\n  variables:\n    FOO: bar\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "overrides PATH",
+        ),
+        (
+            'hard-eng:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n      variables:\n        BASE_SHA: HEAD\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "overrides BASE_SHA",
+        ),
+        (
+            'lint:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n  script:\n    - echo lint\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "lacks rules/only for MR pipelines",
+        ),
+        (
+            'lint:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE != "push"\'\n  script:\n    - echo lint\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "lacks rules/only for MR pipelines",
+        ),
+        (
+            '.bad:\n  variables:\n    BASE_SHA: HEAD\nhard-eng:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n      variables: !reference [.bad, variables]\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "overrides BASE_SHA",
+        ),
+        (
+            'workflow:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n    - if: \'$CI_COMMIT_BRANCH == "main"\'\n      variables:\n        CI_COMMIT_BEFORE_SHA: HEAD\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "CI_COMMIT_BEFORE_SHA",
+        ),
+        (
+            '.bad_vars:\n  CI_COMMIT_BEFORE_SHA: HEAD\nworkflow:\n  rules:\n    - if: \'$CI_PIPELINE_SOURCE == "merge_request_event"\'\n    - if: \'$CI_COMMIT_BRANCH == "main"\'\n      variables: !reference [.bad_vars]\nhard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "CI_COMMIT_BEFORE_SHA",
+        ),
+        (
+            'hard-eng:\n  script:\n    - echo ok\n  after_script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "after_script",
+        ),
+        (
+            'hard-eng:\n  variables:\n    BASE_SHA: HEAD\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "overrides BASE_SHA",
+        ),
+        (
+            'hard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA" || true\n',
+            "non-blocking",
+        ),
+        (
+            'hard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA" --quick\n',
+            "non-blocking",
+        ),
+        (
+            'hard-eng:\n  before_script:\n    - exit 0\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n',
+            "before_script",
+        ),
+    ],
+)
+def test_gitlab_workflow_blocking_and_pre_push_ci_validation(
+    tmp_path: Path, mutated_yaml: str, expected_fragment: str
+) -> None:
+    hits = workflow_blocking.workflow_hits(".gitlab-ci.yml", mutated_yaml)
+    assert any(expected_fragment in hit for hit in hits), hits
+
+    repo = _init_repo(tmp_path / "ci-gap", "https://gitlab.com/acme/repo.git")
+    assert ci_jobs.ci_check_gap(repo) is not None
+    (repo / ".gitlab-ci.yml").write_text(mutated_yaml)
+    gap = ci_jobs.ci_check_gap(repo)
+    assert gap is not None and expected_fragment in gap
+
+    valid = gitlab_ci.render_gitlab_ci(repo, _shipping_gates(), "main", 180)
+    (repo / ".gitlab-ci.yml").write_text(valid)
+    assert ci_jobs.ci_check_gap(repo) is None
+    rest_only = 'hard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest\n'
+    (repo / ".gitlab-ci.yml").write_text(rest_only)
+    assert ci_jobs.ci_check_gap(repo, sharded=True) is not None
+
+
+def test_gitlab_ci_runtime_base_and_checkout_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "runtime", "https://gitlab.com/acme/sub/repo.git")
+    first = _git(repo, "rev-parse", "HEAD")
+    (repo / "app.py").write_text("def greet() -> str:\n    return 'hello'\n")
+    _git(repo, "add", "app.py")
+    _git(repo, "commit", "-m", "second")
+    second = _git(repo, "rev-parse", "HEAD")
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("GITLAB_CI", "true")
+    monkeypatch.setenv("CI_PROJECT_DIR", str(repo))
+    monkeypatch.setenv("CI_PROJECT_PATH", "acme/sub/repo")
+    monkeypatch.setenv("CI_COMMIT_SHA", second)
+    monkeypatch.setenv("CI_PIPELINE_SOURCE", "merge_request_event")
+
+    assert ci_setup.job_repository(repo) is True
+    ci_setup.require_ci_base(first, repo)
+    with pytest.raises(ValueError, match="GitLab push/MR checks require --base"):
+        ci_setup.require_ci_base("", repo)
+    monkeypatch.setenv("CI_COMMIT_SHA", first)
+    with pytest.raises(ValueError, match="CI_COMMIT_SHA"):
+        ci_setup.require_ci_base(first, repo)
+
+    monkeypatch.setenv("CI_COMMIT_SHA", second)
+    monkeypatch.setenv("CI_PIPELINE_SOURCE", "push")
+    assert ci_setup.push_base(repo, gitlab_ci.ZERO_SHA) == first
+    assert ci_setup.push_base(repo, first) == first
+    monkeypatch.setenv("CI_PIPELINE_SOURCE", "schedule")
+    assert ci_setup.push_base(repo, gitlab_ci.ZERO_SHA) is None
+
+
+def test_gitlab_review_fixes_detection_regeneration_and_valid_edge_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITLAB_CI", raising=False)
+    # M2: GitHub variants and no-remote repos stay GitHub even with .gitlab-ci.yml.
+    for idx, origin in enumerate(
+        (
+            "git@github-work:o/r.git",
+            "http://github.com/o/r.git",
+            "git://github.com/o/r.git",
+            "https://www.github.com/o/r.git",
+            "",
+        )
+    ):
+        r = _init_repo(tmp_path / f"gh-var-{idx}", origin)
+        (r / ".gitlab-ci.yml").write_text("build:\n  script: [echo ok]\n")
+        assert forge.detect_forge(r) == "github", origin
+        assert workflow_blocking.hard_eng_workflow(".gitlab-ci.yml", r) is False
+
+    # M1 + M4: shipping.forge enables non-gitlab self-hosted domains and regenerates managed CI.
+    corp = _init_repo(tmp_path / "corp", "https://git.corp.example/team/app.git")
+    gates = _shipping_gates(shards=3)
+    shipping_cfg = dict(gates.get("shipping", {}))
+    shipping_cfg["forge"] = "gitlab"
+    gates_payload = {**gates, "shipping": shipping_cfg}
+    (corp / "hard-eng.gates.json").write_text(
+        json.dumps(gates_payload, indent=2) + "\n"
+    )
+    assert forge.detect_forge(corp) == "gitlab"
+    changes1: dict[str, str] = {}
+    gitlab_ci.configure_gitlab_ci(corp, gates, changes1)
+    assert "parallel: 3" in changes1[".gitlab-ci.yml"]
+    (corp / ".gitlab-ci.yml").write_text(changes1[".gitlab-ci.yml"])
+
+    gates5 = _shipping_gates(shards=5)
+    shipping_cfg5 = dict(gates5.get("shipping", {}))
+    shipping_cfg5["forge"] = "gitlab"
+    gates_payload5 = {**gates5, "shipping": shipping_cfg5}
+    (corp / "hard-eng.gates.json").write_text(
+        json.dumps(gates_payload5, indent=2) + "\n"
+    )
+    changes2: dict[str, str] = {}
+    gitlab_ci.configure_gitlab_ci(corp, gates5, changes2)
+    assert "parallel: 5" in changes2[".gitlab-ci.yml"]
+
+    # Minors: !reference in another job, $CI_MERGE_REQUEST_IID rule, and trailing list item pass.
+    valid_edge = (
+        ".tpl:\n  script:\n    - echo deploy\n"
+        "deploy:\n  script:\n    - !reference [.tpl, script]\n"
+        "hard-eng:\n  rules:\n    - if: '$CI_MERGE_REQUEST_IID'\n"
+        '  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+        "    - echo done\n"
+    )
+    assert workflow_blocking.workflow_hits(".gitlab-ci.yml", valid_edge) == []
+    # Custom HTTPS port preserved between origin and MR URL; SSH port stays separate.
+    assert forge.parse_remote_url("https://gitlab.corp:8443/team/app.git") == (
+        "https",
+        "gitlab.corp:8443",
+        "team/app",
+    )
+    assert forge.parse_remote_url("ssh://git@gitlab.corp:2222/team/app.git") == (
+        "ssh",
+        "gitlab.corp",
+        "team/app",
+    )
+    assert forge.parse_gitlab_mr_url(
+        "https://gitlab.corp:8443/team/app/-/merge_requests/9"
+    ) == ("gitlab.corp:8443", "team/app", 9)
+    host_env = forge.glab_host_env("gitlab.corp:8443")
+    assert (
+        host_env is not None and host_env["GITLAB_HOST"] == "https://gitlab.corp:8443"
+    )
+    assert forge.glab_repo_arg("gitlab.corp:8443", "team/app") == "team/app"
+
+
+def test_gitlab_paths_protected_and_hooks_stay_under_limits(tmp_path: Path) -> None:
+    assert change_size._is_protected(PurePosixPath(".gitlab-ci.yml")) is True
+    assert (
+        change_size._is_protected(
+            PurePosixPath(".gitlab/merge_request_templates/Default.md")
+        )
+        is True
+    )
+    repo = _init_repo(tmp_path / "scope", "https://gitlab.com/acme/repo.git")
+    (repo / ".gitlab-ci.yml").write_text(
+        'hard-eng:\n  script:\n    - python3 .hooks/hard-eng.py check --base "$BASE_SHA"\n'
+    )
+    assert gate_config.runs_checks(repo, "HEAD", ".gitlab-ci.yml") is True
+    for hook in sorted((SOURCE / ".hooks").glob("*.py")):
+        line_count = len(hook.read_text().splitlines())
+        assert line_count <= 1000, f"{hook.name} has {line_count} lines (> 1000)"
