@@ -329,6 +329,7 @@ class _LegacyIndex:
                 for path in self.by_head.get(origin, ())
                 if (record := _read_record(path)) is not None
                 and record.get("head") == origin
+                and record.get("outcome") in ("clean", "findings")
             ]
         return self.records[origin]
 
@@ -349,12 +350,18 @@ def legacy_carried_heads(
         seen.add(hop)
         origin, digest, read_at = hop
         for earlier in lookup.for_origin(root, origin):
+            failing = (
+                () if earlier.get("outcome") == "clean" else failing_images(earlier)
+            )
+            if failing is None or digest in failing:
+                continue
             images = earlier.get("images")
             for item in images if isinstance(images, list) else ():
                 if (
                     not isinstance(item, dict)
                     or item.get("sha256") != digest
                     or item.get("read_at") != read_at
+                    or item.get("read") is not True
                 ):
                     continue
                 if isinstance(heads := item.get("carried_heads"), list):
