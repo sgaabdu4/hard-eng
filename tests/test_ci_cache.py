@@ -185,6 +185,18 @@ def test_subshell_export_does_not_leak_mise_token_outside_parentheses() -> None:
         '          (case "$RUNNER_OS" in Linux) echo ok ;; esac; export GITHUB_TOKEN="$TOKEN"; mise install)\n'
         "          mise exec -- pytest\n",
     )
+    case_cmd_subst_in_subshell = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          (case $(uname -s) in Linux) export GITHUB_TOKEN="$TOKEN" ;; esac; mise install)\n'
+        "          mise exec -- pytest\n",
+    )
+    case_cmd_subst_then_export = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          (case $(uname -s) in Linux) echo ok ;; esac; export GITHUB_TOKEN="$TOKEN"; mise install)\n'
+        "          mise exec -- pytest\n",
+    )
     contained = workflow(
         "ubuntu-latest",
         '      - run: (export GITHUB_TOKEN="$TOKEN"; mise install)\n',
@@ -194,6 +206,14 @@ def test_subshell_export_does_not_leak_mise_token_outside_parentheses() -> None:
     assert len(mise_token_hits(".github/workflows/ci.yml", case_inside_subshell)) == 1
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", case_then_export_in_subshell))
+        == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", case_cmd_subst_in_subshell))
+        == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", case_cmd_subst_then_export))
         == 1
     )
     assert mise_token_hits(".github/workflows/ci.yml", contained) == []
@@ -213,6 +233,12 @@ def test_empty_github_env_token_write_clears_inherited_job_token() -> None:
         "      - run: mise install\n",
         job_env,
     )
+    printf_repeated_cleared = workflow(
+        "ubuntu-latest",
+        "      - run: printf '%s\\n' 'MISE_DATA_DIR=/tmp/mise' 'GITHUB_TOKEN=' >> \"$GITHUB_ENV\"\n"
+        "      - run: mise install\n",
+        job_env,
+    )
     printf_set = workflow(
         "ubuntu-latest",
         '      - run: printf \'GITHUB_TOKEN=%s\\n\' "$TOKEN" >> "$GITHUB_ENV"\n'
@@ -226,6 +252,22 @@ def test_empty_github_env_token_write_clears_inherited_job_token() -> None:
         "        run: mise install\n",
         job_env,
     )
+    disjoint_eq_clear = workflow(
+        "ubuntu-latest",
+        "      - if: github.event_name == 'pull_request'\n"
+        '        run: echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "      - if: github.event_name == 'push'\n"
+        "        run: mise install\n",
+        job_env,
+    )
+    disjoint_neq_clear = workflow(
+        "ubuntu-latest",
+        "      - if: github.event_name == 'push'\n"
+        '        run: echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "      - if: github.event_name != 'push'\n"
+        "        run: mise install\n",
+        job_env,
+    )
     restored = workflow(
         "ubuntu-latest",
         '      - run: echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
@@ -235,6 +277,11 @@ def test_empty_github_env_token_write_clears_inherited_job_token() -> None:
     )
     assert len(mise_token_hits(".github/workflows/ci.yml", cleared)) == 1
     assert len(mise_token_hits(".github/workflows/ci.yml", printf_cleared)) == 1
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", printf_repeated_cleared)) == 1
+    )
     assert mise_token_hits(".github/workflows/ci.yml", printf_set) == []
     assert len(mise_token_hits(".github/workflows/ci.yml", different_if_clear)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", disjoint_eq_clear) == []
+    assert mise_token_hits(".github/workflows/ci.yml", disjoint_neq_clear) == []
     assert mise_token_hits(".github/workflows/ci.yml", restored) == []
