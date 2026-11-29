@@ -89,6 +89,14 @@ def _undo_restore[T](
             table[key] = prev
 
 
+def _unshared_in_frame[T](
+    cur: set[T],
+    key: str,
+    undo_log: dict[str, set[T] | None | _MissingType] | None,
+) -> bool:
+    return undo_log is None or (key in undo_log and cur is not undo_log[key])
+
+
 def _extend_table[T](
     table: dict[str, set[T] | None],
     undo_log: dict[str, set[T] | None | _MissingType] | None,
@@ -99,10 +107,10 @@ def _extend_table[T](
     if not added:
         return
     if key in table and (cur := table[key]) is not None:
-        if undo_log is None or (key in undo_log and cur is not undo_log[key]):
+        if _unshared_in_frame(cur, key, undo_log):
             cur.update(added)
             return
-        if key not in undo_log:
+        if undo_log is not None and key not in undo_log:
             undo_log[key] = cur
         table[key] = cur | added
         return
@@ -110,6 +118,41 @@ def _extend_table[T](
         undo_log[key] = table.get(key, _MISSING)
     pre = getter(key)
     table[key] = (pre | added) if pre else set(added)
+
+
+def _push_try_base[T](
+    table: dict[str, set[T] | None],
+    undo_log: dict[str, set[T] | None | _MissingType] | None,
+    try_post: dict[str, set[T] | None],
+    getter: Callable[[str], set[T] | None],
+) -> tuple[dict[str, set[T]], dict[str, set[T] | None | _MissingType]]:
+    added_inplace: dict[str, set[T]] = {}
+    replaced: dict[str, set[T] | None | _MissingType] = {}
+    for key, val in try_post.items():
+        if not val:
+            continue
+        if (cur := table.get(key)) is not None and _unshared_in_frame(
+            cur, key, undo_log
+        ):
+            if diff := {item for item in val if item not in cur}:
+                cur.update(diff)
+                added_inplace[key] = diff
+            continue
+        replaced[key] = table.get(key, _MISSING)
+        pre = getter(key)
+        table[key] = (pre | val) if pre else set(val)
+    return added_inplace, replaced
+
+
+def _pop_try_base[T](
+    table: dict[str, set[T] | None],
+    added_inplace: dict[str, set[T]],
+    replaced: dict[str, set[T] | None | _MissingType],
+) -> None:
+    for key, diff in added_inplace.items():
+        if (cur := table.get(key)) is not None:
+            cur.difference_update(diff)
+    _undo_restore(table, replaced)
 
 
 def _snapshot_keys[T](
@@ -120,12 +163,9 @@ def _snapshot_keys[T](
     }
 
 
-def _merge_channel[T](
+def _accumulate_deltas[T](
     deltas: list[dict[str, set[T] | None]],
-    total_paths: int,
-    extender: Callable[[str, set[T]], None],
-    setter: Callable[[str, set[T] | None], None],
-) -> None:
+) -> tuple[dict[str, set[T]], dict[str, int]]:
     unioned: dict[str, set[T]] = {}
     touched: dict[str, int] = {}
     for delta in deltas:
@@ -134,11 +174,44 @@ def _merge_channel[T](
             bucket = unioned.setdefault(key, set())
             if val:
                 bucket.update(val)
+    return unioned, touched
+
+
+def _merge_channel[T](
+    deltas: list[dict[str, set[T] | None]],
+    total_paths: int,
+    extender: Callable[[str, set[T]], None],
+    setter: Callable[[str, set[T] | None], None],
+) -> None:
+    unioned, touched = _accumulate_deltas(deltas)
     for key, merged in unioned.items():
         if touched[key] < total_paths:
             extender(key, merged)
         else:
             setter(key, merged if merged else None)
+
+
+def _merge_try_channel[T](
+    try_post: dict[str, set[T] | None],
+    try_else: dict[str, set[T] | None],
+    h_deltas: list[dict[str, set[T] | None]],
+    num_handlers: int,
+    extender: Callable[[str, set[T]], None],
+    setter: Callable[[str, set[T] | None], None],
+) -> None:
+    h_union, h_touched = _accumulate_deltas(h_deltas)
+    for key in {*try_else, *h_union}:
+        merged: set[T] = set()
+        if val := try_else.get(key):
+            merged.update(val)
+        if val := h_union.get(key):
+            merged.update(val)
+        if key in try_else and h_touched.get(key, 0) == num_handlers:
+            setter(key, merged if merged else None)
+            continue
+        if val := try_post.get(key):
+            merged.update(val)
+        extender(key, merged)
 
 
 @dataclass
@@ -433,10 +506,10 @@ def _walk_try(
     _undo_restore(live_env.syms, try_frame.syms)
     try_else_mods = {**try_post_mods, **else_mods}
     try_else_syms = {**try_post_syms, **else_syms}
-    mod_deltas = [try_else_mods] if try_else_mods else []
-    sym_deltas = [try_else_syms] if try_else_syms else []
+    h_mod_deltas: list[dict[str, set[str] | None]] = []
+    h_sym_deltas: list[dict[str, set[tuple[str, str]] | None]] = []
     if node.handlers:
-        h_mods, h_syms = _walk_try_handlers(
+        h_mod_deltas, h_sym_deltas = _walk_try_handlers(
             node.handlers,
             fctx,
             live_env,
@@ -444,15 +517,24 @@ def _walk_try(
             try_post_mods,
             try_post_syms,
         )
-        if h_mods:
-            mod_deltas.append(h_mods)
-        if h_syms:
-            sym_deltas.append(h_syms)
-    total_paths = 2 if node.handlers else 1
-    if mod_deltas:
-        _merge_channel(mod_deltas, total_paths, live_env.extend_mod, live_env.set_mod)
-    if sym_deltas:
-        _merge_channel(sym_deltas, total_paths, live_env.extend_sym, live_env.set_sym)
+    if try_else_mods or h_mod_deltas:
+        _merge_try_channel(
+            try_post_mods,
+            try_else_mods,
+            h_mod_deltas,
+            len(node.handlers),
+            live_env.extend_mod,
+            live_env.set_mod,
+        )
+    if try_else_syms or h_sym_deltas:
+        _merge_try_channel(
+            try_post_syms,
+            try_else_syms,
+            h_sym_deltas,
+            len(node.handlers),
+            live_env.extend_sym,
+            live_env.set_sym,
+        )
     _walk_stmts(node.finalbody, fctx, live_env, closure_env)
 
 
@@ -463,29 +545,38 @@ def _walk_try_handlers(
     closure_env: _ScopeEnv,
     try_post_mods: dict[str, set[str] | None],
     try_post_syms: dict[str, set[tuple[str, str]] | None],
-) -> tuple[dict[str, set[str] | None], dict[str, set[tuple[str, str]] | None]]:
-    base_frame = _UndoFrame({}, {})
-    live_env.undo.append(base_frame)
-    if try_post_mods:
-        _merge_channel([try_post_mods], 2, live_env.extend_mod, live_env.set_mod)
-    if try_post_syms:
-        _merge_channel([try_post_syms], 2, live_env.extend_sym, live_env.set_sym)
+) -> tuple[
+    list[dict[str, set[str] | None]], list[dict[str, set[tuple[str, str]] | None]]
+]:
+    top_undo = live_env.undo[-1] if live_env.undo else None
+    mod_added, mod_replaced = _push_try_base(
+        live_env.mods,
+        top_undo.mods if top_undo else None,
+        try_post_mods,
+        live_env.get_mod,
+    )
+    sym_added, sym_replaced = _push_try_base(
+        live_env.syms,
+        top_undo.syms if top_undo else None,
+        try_post_syms,
+        live_env.get_sym,
+    )
+    h_mod_deltas: list[dict[str, set[str] | None]] = []
+    h_sym_deltas: list[dict[str, set[tuple[str, str]] | None]] = []
     for handler in handlers:
         if handler.type is not None:
             _walk_node(handler.type, fctx, live_env, closure_env)
-    _run_branches(
-        live_env,
-        [
-            lambda body=h.body: _walk_stmts(body, fctx, live_env, closure_env)
-            for h in handlers
-        ],
-    )
-    post_mods = _snapshot_keys(base_frame.mods, live_env.get_mod)
-    post_syms = _snapshot_keys(base_frame.syms, live_env.get_sym)
-    live_env.undo.pop()
-    _undo_restore(live_env.mods, base_frame.mods)
-    _undo_restore(live_env.syms, base_frame.syms)
-    return post_mods, post_syms
+        h_mods, h_syms = _capture_branch(
+            live_env,
+            lambda body=handler.body: _walk_stmts(body, fctx, live_env, closure_env),
+        )
+        if h_mods:
+            h_mod_deltas.append(h_mods)
+        if h_syms:
+            h_sym_deltas.append(h_syms)
+    _pop_try_base(live_env.mods, mod_added, mod_replaced)
+    _pop_try_base(live_env.syms, sym_added, sym_replaced)
+    return h_mod_deltas, h_sym_deltas
 
 
 def _walk_match(

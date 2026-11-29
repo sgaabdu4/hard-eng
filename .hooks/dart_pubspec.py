@@ -138,14 +138,61 @@ def _assign_yaml_entry(
         stack.append((indent, child))
 
 
-def _parse_pubspec_fallback(text: str) -> dict[object, object]:
-    root_map: dict[object, object] = {}
-    stack: list[tuple[int, dict[object, object]]] = [(-1, root_map)]
+def _flow_brace_delta(text: str) -> int:
+    delta = 0
+    quote = ""
+    for idx, ch in enumerate(text):
+        if quote:
+            if ch == quote and (quote == "'" or text[idx - 1 : idx] != "\\"):
+                quote = ""
+        elif ch in {"'", '"'}:
+            quote = ch
+        elif ch == "{":
+            delta += 1
+        elif ch == "}":
+            delta -= 1
+    return delta
+
+
+def _open_flow_depth(stripped: str) -> int:
+    if (kv := YAML_KV_RE.match(stripped)) and (val := (kv[2] or "").strip()).startswith(
+        "{"
+    ):
+        return _flow_brace_delta(val)
+    return 0
+
+
+def _logical_yaml_lines(text: str) -> list[str]:
+    out: list[str] = []
+    pending: list[str] = []
+    depth = 0
     for raw in text.splitlines():
         clean = _strip_yaml_comment(raw).rstrip()
+        if pending:
+            pending.append(clean.strip())
+            depth += _flow_brace_delta(clean)
+            if depth <= 0:
+                out.append(" ".join(pending))
+                pending.clear()
+                depth = 0
+            continue
         stripped = clean.lstrip(" ")
         if not stripped or stripped.startswith("-"):
             continue
+        if (depth := _open_flow_depth(stripped)) > 0:
+            pending.append(clean)
+            continue
+        out.append(clean)
+    if pending:
+        out.append(" ".join(pending))
+    return out
+
+
+def _parse_pubspec_fallback(text: str) -> dict[object, object]:
+    root_map: dict[object, object] = {}
+    stack: list[tuple[int, dict[object, object]]] = [(-1, root_map)]
+    for clean in _logical_yaml_lines(text):
+        stripped = clean.lstrip(" ")
         indent = len(clean) - len(stripped)
         while len(stack) > 1 and indent <= stack[-1][0]:
             stack.pop()
