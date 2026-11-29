@@ -10576,7 +10576,33 @@ rules:
                     - pattern-inside: |
                         for (let $I = $S; $T; $U) {
                           ...
+                          const $MID = <... $I ...>;
+                          ...
+                          const $LOC = <... $MID ...>;
+                          ...
+                        }
+                    - pattern-either:
+                        - pattern: new Set(<... $LOC ...>)
+                        - pattern: new Map(<... $LOC ...>)
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: |
+                        for (let $I = $S; $T; $U) {
+                          ...
                           let $LOC = <... $I ...>;
+                          ...
+                        }
+                    - pattern-either:
+                        - pattern: new Set(<... $LOC ...>)
+                        - pattern: new Map(<... $LOC ...>)
+              - pattern-not:
+                  patterns:
+                    - pattern-inside: |
+                        for (let $I = $S; $T; $U) {
+                          ...
+                          const $MID = <... $I ...>;
+                          ...
+                          let $LOC = <... $MID ...>;
                           ...
                         }
                     - pattern-either:

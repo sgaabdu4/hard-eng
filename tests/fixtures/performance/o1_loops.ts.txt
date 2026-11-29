@@ -29,7 +29,10 @@ export function checkMembership(
   for (let i = 0; i < items.length; i++) {
     const rowTags = items[i].tags;
     const fromIndexed = new Set(rowTags);
-    count += fromIndexed.size;
+    const row = items[i];
+    const chainedTags = row.tags;
+    const fromChained = new Set(chainedTags);
+    count += fromIndexed.size + fromChained.size;
     const sameAllowed = allowed;
     // ruleid: set-built-in-loop-javascript
     if (new Set(sameAllowed).has(items[i].id)) {
