@@ -1,15 +1,12 @@
 """The look records that back a head: its own, the clean verdicts and the no-Fail images of findings records that carry from earlier heads one image at a time, and the owner-check line of each rule that the reviewer does not decide."""
 
-import fnmatch
 import json
-import os
 import re
 import subprocess
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import cast
 
 from challenge import store
-from gate_config import listed_names, nonproduction_source
 from look_answer import KIND_TAG, Item, fail_parts, part_item
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
@@ -19,197 +16,6 @@ STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
 CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
-NATIVE_LANGUAGES = frozenset(("dart", "swift"))
-WEB_LANGUAGES = frozenset(("javascript", "deno"))
-WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
-WEB_UI_SUFFIXES = frozenset(
-    (
-        ".tsx",
-        ".jsx",
-        ".vue",
-        ".svelte",
-        ".astro",
-        ".css",
-        ".scss",
-        ".less",
-        ".leaf",
-        ".erb",
-        ".ejs",
-        ".hbs",
-        ".pug",
-        ".jinja",
-        ".jinja2",
-    )
-)
-NATIVE_UI_SUFFIXES = frozenset((".dart", ".arb", ".storyboard", ".xib"))
-SWIFT_UI_MARKER = re.compile(
-    r"\bimport\s+(?:SwiftUI|UIKit|AppKit|Cocoa)\b|:\s*(?:[A-Za-z_]\w*\.)*(?:View|NSViewController|UIViewController|NSView|UIView)\b"
-)
-SKIP_DIRS = frozenset(
-    (
-        ".agents",
-        ".hooks",
-        ".claude",
-        ".git",
-        "node_modules",
-        ".build",
-        ".dart_tool",
-        ".venv",
-        "vendor",
-    )
-)
-
-
-def _gate_ui_context(
-    root: Path,
-) -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
-    path = root / "hard-eng.gates.json"
-    if not path.is_file():
-        return [], []
-    try:
-        raw = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return [], []
-    if not isinstance(raw, dict):
-        return [], []
-    raw_packages = raw.get("packages")
-    packages = (
-        [
-            (PurePosixPath(item["path"]), item["language"])
-            for item in raw_packages
-            if isinstance(item, dict)
-            and isinstance(item.get("path"), str)
-            and isinstance(item.get("language"), str)
-        ]
-        if isinstance(raw_packages, list)
-        else []
-    )
-    shipping = raw.get("shipping")
-    raw_ui = shipping.get("ui_paths") if isinstance(shipping, dict) else None
-    ui_paths = (
-        [item for item in raw_ui if isinstance(item, str)]
-        if isinstance(raw_ui, list)
-        else []
-    )
-    return packages, ui_paths
-
-
-def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
-    web_root = PurePosixPath("web") if pkg == PurePosixPath(".") else pkg / "web"
-    return target.is_relative_to(web_root)
-
-
-def _asset_is_native(
-    name: str, packages: list[tuple[PurePosixPath, str]]
-) -> bool | None:
-    target = PurePosixPath(name)
-    owners = [
-        (len(pkg.parts) if pkg != PurePosixPath(".") else 0, pkg, language)
-        for pkg, language in packages
-        if pkg == PurePosixPath(".") or target.is_relative_to(pkg)
-    ]
-    if not owners:
-        return None
-    max_depth = max(depth for depth, _, _ in owners)
-    deepest = [(pkg, language) for depth, pkg, language in owners if depth == max_depth]
-    if any(
-        language == "dart" and _is_flutter_web_asset(target, pkg)
-        for pkg, language in deepest
-    ):
-        return False
-    return all(language in NATIVE_LANGUAGES for _, language in deepest)
-
-
-def _repo_paths(root: Path) -> list[PurePosixPath]:
-    if (root / ".git").exists():
-        try:
-            return [PurePosixPath(name) for name in listed_names(root)]
-        except (subprocess.CalledProcessError, OSError):
-            pass
-    found: list[PurePosixPath] = []
-    for current, dirs, files in os.walk(root):
-        dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
-        rel_dir = Path(current).relative_to(root)
-        for filename in files:
-            rel = PurePosixPath(*(rel_dir / filename).parts)
-            if rel.parts and rel.parts[0] not in SKIP_DIRS:
-                found.append(rel)
-    return found
-
-
-def _is_native_marker(root: Path, path: PurePosixPath) -> bool:
-    suffix = path.suffix.lower()
-    if path.name == "pubspec.yaml" or suffix in NATIVE_UI_SUFFIXES:
-        return True
-    if suffix != ".swift":
-        return False
-    try:
-        text = (root / path).read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return False
-    return bool(SWIFT_UI_MARKER.search(text))
-
-
-def _is_web_marker(
-    path: PurePosixPath,
-    packages: list[tuple[PurePosixPath, str]],
-    ui_paths: list[str],
-) -> bool:
-    name = path.as_posix()
-    suffix = path.suffix.lower()
-    is_manifest = path.name.lower() in WEB_MANIFESTS
-    in_ui = not ui_paths or any(
-        fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths
-    )
-    is_web_ui = suffix in WEB_UI_SUFFIXES or (suffix == ".html" and in_ui)
-    if not (is_manifest or is_web_ui):
-        return False
-    return _asset_is_native(name, packages) is not True
-
-
-def _repo_is_native_only(
-    root: Path,
-    packages: list[tuple[PurePosixPath, str]],
-    ui_paths: list[str],
-) -> bool:
-    if any(language in WEB_LANGUAGES for _, language in packages):
-        return False
-    has_native = any(language in NATIVE_LANGUAGES for _, language in packages)
-    for path in _repo_paths(root):
-        if path.parts and path.parts[0] in SKIP_DIRS:
-            continue
-        if nonproduction_source(Path(path.as_posix())):
-            continue
-        if _is_web_marker(path, packages, ui_paths):
-            return False
-        if not has_native and _is_native_marker(root, path):
-            has_native = True
-    return has_native
-
-
-def native_visible_set(
-    visible: list[str],
-    root: Path | None,
-    native_suffixes: tuple[str, ...],
-    asset_suffixes: frozenset[str],
-) -> bool:
-    """True when visible changes are native Dart/Swift files or assets owned by native packages."""
-    if not visible:
-        return False
-    if all(name.endswith(native_suffixes) for name in visible):
-        return True
-    others = [name for name in visible if not name.endswith(native_suffixes)]
-    if not all(PurePosixPath(name).suffix.lower() in asset_suffixes for name in others):
-        return False
-    if root is None:
-        return any(name.endswith(native_suffixes) for name in visible)
-    packages, ui_paths = _gate_ui_context(root)
-    flags = [_asset_is_native(name, packages) for name in others]
-    if any(flag is False for flag in flags):
-        return False
-    if all(flag is True for flag in flags):
-        return True
-    return _repo_is_native_only(root, packages, ui_paths)
 
 
 def _read_record(path: Path) -> dict[str, object] | None:
@@ -236,7 +42,7 @@ def record_heads(root: Path, digests: set[str]) -> set[str]:
     heads: set[str] = set()
     for path in _record_paths(root):
         record = _read_record(path)
-        images: list[dict[str, object]] = (
+        images = (
             cast(list[dict[str, object]], record.get("images", [])) if record else []
         )
         if any(item.get("sha256") in digests for item in images):
@@ -898,7 +704,7 @@ def changed_input(
     for path in _newest_paths(root):
         record = _read_record(path)
         owner = record.get("head") if record else None
-        entries: list[dict[str, object]] = (
+        entries = (
             cast(list[dict[str, object]], record.get("images", [])) if record else []
         )
         if (
