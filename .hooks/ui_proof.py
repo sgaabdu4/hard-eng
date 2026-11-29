@@ -16,7 +16,9 @@ from native_ui import (
     ASSETS,
     backing_record_is_web,
     guideline_problem,
+    is_dart_visible,
     is_native,
+    is_swift_visible,
     native_heads,
     retry_native_heads,
 )
@@ -44,9 +46,6 @@ PLAN_PATH_TOKEN = re.compile(
 )
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
 STRING_LITERAL = re.compile(r"""(["'])(?:(?!\1)[^\\\n]|\\.)+\1""")
-SWIFT_VIEW = re.compile(
-    r"\b(?:struct|class|extension)\s+\w+\s*:[^{]*\b(?:View|UIView|NSView|UIViewController|NSViewController)\b"
-)
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
 NOT_APPLICABLE = re.compile(r"N/A — \S")
 UNCHANGED_LINE = re.compile(
@@ -97,7 +96,7 @@ def is_visible(change: Change) -> bool:
     suffix = path.suffix.lower()
     if suffix in MARKUP or suffix in ASSETS or is_theme_path(change.path):
         return True
-    if suffix == ".arb" or (
+    if suffix in {".arb", ".storyboard", ".xib"} or (
         suffix == ".json" and CATALOG_FOLDERS & {part.lower() for part in path.parts}
     ):
         return True
@@ -111,11 +110,11 @@ def is_visible(change: Change) -> bool:
         )
         return "lib" in path.parts and (
             removed
-            or "Widget" in text
+            or is_dart_visible(text)
             or any(STRING_LITERAL.search(line) for line in lines)
         )
     if suffix == ".swift":
-        return bool(SWIFT_VIEW.search(text))
+        return is_swift_visible(text)
     return suffix in {".js", ".ts"} and any(
         PAGE_WRITE.search(line) or TEMPLATE_MARKUP.search(line) for line in lines
     )
@@ -659,10 +658,13 @@ def evidence_problem(
     plan_rel: str = "",
     plan_digest: str = "",
     full_read: str | None = None,
+    changed_ui: Sequence[str] = (),
 ) -> str | None:
-    if not is_native(visible, root, native_heads(head)) and (
-        problem := measured_problem(root, head, after, routes)
-    ):
+    native_paths = visible or list(changed_ui)
+    verify_native = not visible
+    if not is_native(
+        native_paths, root, native_heads(head), verify_native=verify_native
+    ) and (problem := measured_problem(root, head, after, routes)):
         return problem
     if problem := look_problem(
         root, head, body, after, plan_rel, plan_digest, full_read
@@ -671,12 +673,13 @@ def evidence_problem(
     if backing_record_is_web(
         root,
         head,
-        visible,
+        native_paths,
         {sha256(data) for data in after},
         lambda r: (
             look_record_problem(r, head, body, after, root, plan_rel, plan_digest)
             is None
         ),
+        verify_native=verify_native,
     ):
         return measured_problem(root, head, after, routes)
     return None
@@ -756,6 +759,7 @@ def ship_problem(
         plan_rel,
         verified_digest,
         merge_base(root, base_ref, head=head, base_sha=base_sha) if full_read else None,
+        [change.path for change in changes],
     )
 
 

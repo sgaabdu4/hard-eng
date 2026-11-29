@@ -11,13 +11,15 @@ from contextvars import ContextVar
 from pathlib import Path, PurePosixPath
 
 from gate_config import listed_names, nonproduction_source
+from source_scan import code_without_comments
 
 NATIVE_LANGUAGES = frozenset(("dart", "swift"))
 ASSETS = frozenset(
     (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".svg")
     + (".woff", ".woff2", ".ttf", ".otf")
 )
-NATIVE = (".dart", ".swift", ".arb")
+NATIVE_NON_SWIFT = (".dart", ".arb", ".storyboard", ".xib")
+NATIVE = (".swift", *NATIVE_NON_SWIFT)
 GUIDELINES = (
     "textContrastGuideline",
     "labeledTapTargetGuideline",
@@ -45,9 +47,60 @@ WEB_UI_SUFFIXES = frozenset(
         ".jinja2",
     )
 )
-NATIVE_UI_SUFFIXES = frozenset((".dart", ".arb", ".storyboard", ".xib"))
-SWIFT_UI_MARKER = re.compile(
-    r"\bimport\s+(?:SwiftUI|UIKit|AppKit|Cocoa)\b|:\s*(?:[A-Za-z_]\w*\.)*(?:View|NSViewController|UIViewController|NSView|UIView)\b"
+NATIVE_UI_SUFFIXES = frozenset(NATIVE_NON_SWIFT)
+SWIFT_UI_IMPORT = re.compile(r"\bimport\s+(?:SwiftUI|UIKit|AppKit|Cocoa)\b")
+SWIFT_UI_CONFORMANCE = re.compile(
+    r"\b(?:struct|class|enum|extension)\s+[A-Za-z_]\w*(?:<[^<>{}]*>)?\s*:[^{]*\b"
+    r"(?:View|App|Scene|ViewModifier|Shape|InsettableShape|PreviewProvider|Commands"
+    r"|UIViewRepresentable|UIViewControllerRepresentable"
+    r"|NSViewRepresentable|NSViewControllerRepresentable"
+    r"|(?:Primitive)?ButtonStyle|ToggleStyle|LabelStyle|TextFieldStyle|PickerStyle"
+    r"|MenuStyle|ProgressViewStyle|GroupBoxStyle|GaugeStyle|DisclosureGroupStyle"
+    r"|TableStyle|ListStyle)\b"
+)
+SWIFTUI_BODY = re.compile(r"@ViewBuilder\b|\bsome\s+(?:View|Scene)\b|\bAnyView\b")
+APPLE_UI_SYMBOL = re.compile(
+    r"\b(?:"
+    r"NS(?:"
+    r"View|ViewController|Window|WindowController|Panel|Control|Button|StackView|Box"
+    r"|TableView|OutlineView|CollectionView|CollectionViewItem|TableCellView|TableRowView"
+    r"|TextField|SecureTextField|SearchField|TextView|ScrollView|ClipView"
+    r"|SplitView|SplitViewController|TabView|TabViewController|PageController"
+    r"|Popover|Alert|Menu|MenuItem|StatusItem|StatusBar|StatusBarButton"
+    r"|Toolbar|ToolbarItem|VisualEffectView|ImageView|GridView"
+    r"|OpenPanel|SavePanel|ColorPanel|FontPanel|ColorWell|ComboBox|DatePicker"
+    r"|LevelIndicator|PathControl|PopUpButton|ProgressIndicator"
+    r"|SegmentedControl|Slider|Stepper|Switch"
+    r"|HostingView|HostingController|LayoutConstraint|LayoutGuide"
+    r"|ApplicationDelegate|WindowDelegate|MenuDelegate|PopoverDelegate"
+    r"|TableViewDelegate|TableViewDataSource|OutlineViewDelegate|OutlineViewDataSource"
+    r")"
+    r"|UI(?:"
+    r"View|ViewController|Window|Control|Button|Label"
+    r"|TableView|TableViewController|TableViewCell|TableViewHeaderFooterView"
+    r"|CollectionView|CollectionViewController|CollectionViewCell|CollectionReusableView"
+    r"|NavigationController|TabBarController|SplitViewController|PageViewController"
+    r"|AlertController|AlertAction|SearchController|ScrollView|StackView"
+    r"|TextField|TextView|ImageView|Switch|Slider|SegmentedControl"
+    r"|PickerView|DatePicker|SearchBar|Toolbar|NavigationBar|TabBar|BarButtonItem"
+    r"|Menu|Action|PresentationController|SheetPresentationController"
+    r"|PopoverPresentationController|HostingController|VisualEffectView"
+    r"|ActivityIndicatorView|ProgressView|RefreshControl|Stepper|PageControl|LayoutGuide"
+    r"|ApplicationDelegate|WindowSceneDelegate"
+    r")"
+    r")\b"
+)
+DART_UI = re.compile(
+    r"Widget"
+    r"|\b(?:extends|implements|with|on)\s+(?:[A-Za-z_]\w*\.)*"
+    r"(?:(?:Consumer)?State\s*<"
+    r"|(?:CustomPainter|CustomClipper|BoxPainter"
+    r"|RenderObject|RenderBox|RenderSliver|RenderProxyBox|RenderShiftedBox"
+    r"|ThemeExtension|Decoration|ShapeBorder|OutlinedBorder|InputBorder"
+    r"|PageRoute|ModalRoute|PopupRoute|FlowDelegate"
+    r"|CustomSingleChildLayoutDelegate|CustomMultiChildLayoutDelegate"
+    r"|SliverGridDelegate)\b)"
+    r"|\bBuildContext\b"
 )
 SKIP_DIRS = frozenset(
     (
@@ -156,10 +209,26 @@ def _is_flutter_web_asset(target: PurePosixPath, pkg: PurePosixPath) -> bool:
     return target.is_relative_to(web_root)
 
 
-def _asset_is_native(
+def _swift_code_is_visible(code: str) -> bool:
+    return bool(
+        SWIFT_UI_CONFORMANCE.search(code)
+        or SWIFTUI_BODY.search(code)
+        or APPLE_UI_SYMBOL.search(code)
+    )
+
+
+def is_swift_visible(text: str) -> bool:
+    return _swift_code_is_visible(code_without_comments(text, ".swift"))
+
+
+def is_dart_visible(text: str) -> bool:
+    return bool(DART_UI.search(code_without_comments(text, ".dart")))
+
+
+def _deepest_owners(
     name: str,
     packages: list[tuple[PurePosixPath, str]],
-) -> bool | None:
+) -> list[tuple[PurePosixPath, str]]:
     target = PurePosixPath(name)
     owners = [
         (len(pkg.parts) if pkg != PurePosixPath(".") else 0, pkg, language)
@@ -167,9 +236,30 @@ def _asset_is_native(
         if pkg == PurePosixPath(".") or target.is_relative_to(pkg)
     ]
     if not owners:
-        return None
+        return []
     max_depth = max(depth for depth, _, _ in owners)
-    deepest = [(pkg, language) for depth, pkg, language in owners if depth == max_depth]
+    return [(pkg, language) for depth, pkg, language in owners if depth == max_depth]
+
+
+def _in_flutter_web(
+    name: str,
+    packages: list[tuple[PurePosixPath, str]],
+) -> bool:
+    target = PurePosixPath(name)
+    return any(
+        language == "dart" and _is_flutter_web_asset(target, pkg)
+        for pkg, language in _deepest_owners(name, packages)
+    )
+
+
+def _asset_is_native(
+    name: str,
+    packages: list[tuple[PurePosixPath, str]],
+) -> bool | None:
+    deepest = _deepest_owners(name, packages)
+    if not deepest:
+        return None
+    target = PurePosixPath(name)
     if any(
         language == "dart" and _is_flutter_web_asset(target, pkg)
         for pkg, language in deepest
@@ -217,7 +307,10 @@ def _is_native_marker(
     if suffix != ".swift":
         return False
     text = _read_at(root, path.as_posix(), commit)
-    return bool(text and SWIFT_UI_MARKER.search(text))
+    if not text:
+        return False
+    code = code_without_comments(text, ".swift")
+    return bool(SWIFT_UI_IMPORT.search(code) or _swift_code_is_visible(code))
 
 
 def _is_web_marker(
@@ -258,15 +351,36 @@ def _repo_is_native_only(
     return has_native
 
 
-def _native_at_commit(
+def _resolve_heads(
+    root: Path,
+    head: str | Sequence[str] | None,
+) -> list[str | None] | None:
+    in_git = (root / ".git").exists()
+    if head is None or isinstance(head, str):
+        commit = _commit_if_present(root, head)
+        return None if head is not None and in_git and commit is None else [commit]
+    unique = list(dict.fromkeys(head))
+    if not unique:
+        return None
+    if not in_git:
+        return [None]
+    commits = [_commit_if_present(root, item) for item in unique]
+    if commits[0] is None:
+        return None
+    return [commit for commit in commits if commit is not None]
+
+
+def _commit_is_native(
+    visible: list[str],
     others: list[str],
     root: Path,
-    head: str | None,
+    commit: str | None,
 ) -> bool:
-    commit = _commit_if_present(root, head)
-    if head is not None and (root / ".git").exists() and commit is None:
-        return False
     packages, ui_paths = _gate_ui_context(root, commit)
+    if any(_in_flutter_web(name, packages) for name in visible):
+        return False
+    if not others:
+        return True
     flags = [_asset_is_native(name, packages) for name in others]
     if any(flag is False for flag in flags):
         return False
@@ -275,45 +389,37 @@ def _native_at_commit(
     return _repo_is_native_only(root, packages, ui_paths, commit)
 
 
-def _native_at_heads(
-    others: list[str],
-    root: Path,
-    heads: Sequence[str],
-) -> bool:
-    unique = list(dict.fromkeys(heads))
-    if not unique:
-        return False
-    in_git = (root / ".git").exists()
-    if in_git and _commit_if_present(root, unique[0]) is None:
-        return False
-    checked = [
-        item
-        for index, item in enumerate(unique)
-        if index == 0 or not in_git or _commit_if_present(root, item) is not None
-    ]
-    return all(_native_at_commit(others, root, item) for item in checked)
-
-
 def native_visible_set(
     visible: list[str],
     root: Path | None,
     native_suffixes: tuple[str, ...],
     asset_suffixes: frozenset[str],
     head: str | Sequence[str] | None = None,
+    *,
+    verify_native: bool = False,
 ) -> bool:
     """True when visible changes are native Dart/Swift files or assets owned by native packages."""
     if not visible:
         return False
-    if all(name.endswith(native_suffixes) for name in visible):
-        return True
-    others = [name for name in visible if not name.endswith(native_suffixes)]
-    if not all(PurePosixPath(name).suffix.lower() in asset_suffixes for name in others):
+    if not all(
+        name.endswith(native_suffixes)
+        or PurePosixPath(name).suffix.lower() in asset_suffixes
+        for name in visible
+    ):
         return False
+    others = (
+        list(visible)
+        if verify_native
+        else [name for name in visible if not name.endswith(native_suffixes)]
+    )
     if root is None:
-        return any(name.endswith(native_suffixes) for name in visible)
-    if head is not None and not isinstance(head, str):
-        return _native_at_heads(others, root, head)
-    return _native_at_commit(others, root, head)
+        if verify_native:
+            return False
+        return (not others) or any(name.endswith(native_suffixes) for name in visible)
+    commits = _resolve_heads(root, head)
+    if commits is None:
+        return False
+    return all(_commit_is_native(visible, others, root, commit) for commit in commits)
 
 
 def guideline_problem(root: Path, visible: list[str]) -> str | None:
@@ -368,8 +474,17 @@ def is_native(
     visible: list[str],
     root: Path | None = None,
     head: str | Sequence[str] | None = None,
+    *,
+    verify_native: bool = False,
 ) -> bool:
-    return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
+    return native_visible_set(
+        visible,
+        root,
+        NATIVE,
+        ASSETS | {".icns"},
+        head,
+        verify_native=verify_native,
+    )
 
 
 def _record_origins(
@@ -406,6 +521,8 @@ def backing_record_is_web(
     visible: list[str],
     digests: set[str],
     matches: Callable[[dict[str, object]], bool],
+    *,
+    verify_native: bool = False,
 ) -> bool:
     from look_records import records_for
 
@@ -413,7 +530,8 @@ def backing_record_is_web(
         if not matches(record):
             continue
         return any(
-            origin != head and not is_native(visible, root, origin)
+            origin != head
+            and not is_native(visible, root, origin, verify_native=verify_native)
             for origin in _record_origins(root, record, digests)
         )
     return False
