@@ -23,11 +23,7 @@ ASSETS = frozenset(
     (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".svg")
     + (".woff", ".woff2", ".ttf", ".otf")
 )
-NATIVE_NON_SWIFT = (
-    ".dart",
-    ".arb",
-    ".storyboard",
-    ".xib",
+NATIVE_NON_SWIFT = (".dart", ".arb", ".storyboard", ".xib") + (
     ".xcstrings",
     ".strings",
     ".stringsdict",
@@ -44,20 +40,8 @@ GUIDELINES = (
 WEB_LANGUAGES = frozenset(("javascript", "deno"))
 WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
 SWIFT_WEB_APP_SUFFIXES = frozenset(
-    (
-        ".tsx",
-        ".jsx",
-        ".vue",
-        ".svelte",
-        ".astro",
-        ".leaf",
-        ".erb",
-        ".ejs",
-        ".hbs",
-        ".pug",
-        ".jinja",
-        ".jinja2",
-    )
+    (".tsx", ".jsx", ".vue", ".svelte", ".astro", ".leaf")
+    + (".erb", ".ejs", ".hbs", ".pug", ".jinja", ".jinja2")
 )
 WEB_STYLE_SUFFIXES = frozenset((".css", ".scss", ".sass", ".less"))
 WEB_DOC_SUFFIXES = frozenset((".html", ".htm"))
@@ -69,10 +53,14 @@ WEB_BLOCKED_SUFFIXES = (
 SWIFT_WEB_PACKAGE = re.compile(
     r"""(?i)"""
     r"""["'][^"']*(?:github\.com[/:](?:vapor/(?:vapor|leaf)|hummingbird-project/hummingbird)|://[^"']*/(?:vapor|leaf|hummingbird))(?:\.git)?/?["']"""
+    r"""|["']\.\./(?:[^"'\n]*/)?(?:vapor|leaf|hummingbird)(?:\.git)?/?["']"""
     r"""|\.package\s*\([^)]*\bpath\s*:\s*["'](?:[^"']*/)?(?:vapor|leaf|hummingbird)/?["']"""
-    r"""|\.product\s*\([^)]*\bname\s*:\s*["'](?:vapor|leaf|hummingbird|niohttp[12])["']"""
-    r"""|\.product\s*\([^)]*\bpackage\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
+    r"""|\.product\s*\([^)]*\b(?:name|package)\s*:\s*["'](?:vapor|leaf|hummingbird)["']"""
 )
+SWIFT_HTTP_PRODUCT = re.compile(
+    r"""(?i)\.product\s*\([^)]*\bname\s*:\s*["']niohttp[12]["']"""
+)
+SWIFT_TEST_TARGET = re.compile(r"\.testTarget\s*\(")
 SWIFT_WEB_RESOURCE_DIRS = frozenset(("views", "public"))
 ROOT_PKG = PurePosixPath(".")
 _CODE = 0
@@ -139,56 +127,39 @@ DART_TOKEN = re.compile(r"""//|/\*|r?(?:'''|\"\"\"|'|\")|[{}]""")
 DART_STRING_STOP = re.compile(r"""['"\\$\n]""")
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 SKIP_DIRS = frozenset(
-    (
-        ".agents",
-        ".hooks",
-        ".claude",
-        ".git",
-        "node_modules",
-        ".build",
-        ".dart_tool",
-        ".venv",
-        "vendor",
-    )
+    (".agents", ".hooks", ".claude", ".git", "node_modules")
+    + (".build", ".dart_tool", ".venv", "vendor")
 )
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=False)
 
 
 def _commit_if_present(root: Path, head: str | None) -> str | None:
     if not head or not (root / ".git").exists():
         return None
-    spec = f"{head}^{{commit}}"
-    probe = subprocess.run(
-        ["git", "cat-file", "-e", spec],
-        cwd=root,
-        capture_output=True,
-        check=False,
+    return (
+        head
+        if _git(root, "cat-file", "-e", f"{head}^{{commit}}").returncode == 0
+        else None
     )
-    return head if probe.returncode == 0 else None
 
 
 def _is_sparse_omitted(root: Path, rel_path: str) -> bool:
     if not (root / ".git").exists():
         return False
-    probe = subprocess.run(
-        ["git", "ls-files", "-v", "--", rel_path],
-        cwd=root,
-        capture_output=True,
-        check=False,
-    )
+    probe = _git(root, "ls-files", "-v", "--", rel_path)
     return probe.returncode == 0 and probe.stdout.startswith(b"S ")
 
 
 def _git_show(root: Path, commit: str, rel_path: str) -> str | None:
-    spec = f"{commit}:{rel_path}"
-    result = subprocess.run(
-        ["git", "show", spec],
-        cwd=root,
-        capture_output=True,
-        check=False,
+    result = _git(root, "show", f"{commit}:{rel_path}")
+    return (
+        None
+        if result.returncode != 0
+        else result.stdout.decode("utf-8", errors="ignore")
     )
-    if result.returncode != 0:
-        return None
-    return result.stdout.decode("utf-8", errors="ignore")
 
 
 def _read_at(root: Path, rel_path: str, commit: str | None) -> str | None:
@@ -665,6 +636,28 @@ def _is_web_doc_or_script(
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths)
 
 
+def _without_test_targets(code: str) -> str:
+    out: list[str] = []
+    pos = 0
+    while hit := SWIFT_TEST_TARGET.search(code, pos):
+        out.append(code[pos : hit.start()])
+        depth, index = 1, hit.end()
+        while depth and index < len(code):
+            depth += (code[index] == "(") - (code[index] == ")")
+            index += 1
+        pos = index
+    out.append(code[pos:])
+    return "".join(out)
+
+
+def _swift_package_is_web(text: str, *, check_http: bool) -> bool:
+    code = code_without_comments(text, ".swift")
+    return bool(
+        SWIFT_WEB_PACKAGE.search(code)
+        or (check_http and SWIFT_HTTP_PRODUCT.search(_without_test_targets(code)))
+    )
+
+
 def _is_web_marker(
     root: Path,
     path: PurePosixPath,
@@ -680,9 +673,7 @@ def _is_web_marker(
         return True
     if path.name == "Package.swift":
         text = _read_at(root, path.as_posix(), commit)
-        return bool(
-            text and SWIFT_WEB_PACKAGE.search(code_without_comments(text, ".swift"))
-        )
+        return bool(text and _swift_package_is_web(text, check_http=strict_html))
     if swift_resources_exempt and _is_swift_bundled_resource(path):
         return False
     return suffix in WEB_STYLE_SUFFIXES or _is_web_doc_or_script(
