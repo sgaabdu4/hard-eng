@@ -33,45 +33,82 @@ def python_module_names(rel: str) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def python_module_index(files: list[str]) -> dict[str, str]:
-    """Map dotted Python module names to tracked repository-relative file paths."""
-    index: dict[str, str] = {}
-    for rel in files:
-        if not rel.endswith(".py"):
-            continue
+def _module_root(rel: str) -> str:
+    parts = PurePosixPath(rel).parts[:-1]
+    if "src" in parts:
+        return "/".join(parts[: parts.index("src")])
+    return ""
+
+
+def python_module_index(files: list[str]) -> dict[str, list[str]]:
+    """Map dotted Python module names to tracked file paths, shallowest first."""
+    index: dict[str, list[str]] = {}
+    ordered = sorted(
+        (rel for rel in files if rel.endswith(".py")),
+        key=lambda rel: (len(PurePosixPath(rel).parts), rel),
+    )
+    for rel in ordered:
         for mod in python_module_names(rel):
-            index.setdefault(mod, rel)
+            bucket = index.setdefault(mod, [])
+            if rel not in bucket:
+                bucket.append(rel)
     return index
+
+
+def resolve_py_targets(
+    caller_rel: str, mod_name: str, py_index: dict[str, list[str]]
+) -> tuple[str, ...]:
+    """Resolve a dotted Python module name against the caller's package root, else all matches."""
+    candidates = py_index.get(mod_name)
+    if not candidates:
+        return ()
+    if len(candidates) == 1:
+        return (candidates[0],)
+    rooted = [(c, _module_root(c)) for c in candidates]
+    enclosed = [(c, r) for c, r in rooted if r and caller_rel.startswith(f"{r}/")]
+    if enclosed:
+        deepest = max(len(r) for _, r in enclosed)
+        return tuple(c for c, r in enclosed if len(r) == deepest)
+    top_level = tuple(c for c, r in rooted if not r)
+    return top_level if top_level else tuple(candidates)
+
+
+def _match_relative_parts(
+    rel: str,
+    target_parts: list[str],
+    py_index: dict[str, list[str]],
+    file_set: set[str] | None,
+) -> tuple[str, ...]:
+    if not target_parts:
+        return ()
+    if file_set is not None:
+        prefix = "/".join(target_parts)
+        for hit in (f"{prefix}.py", f"{prefix}/__init__.py"):
+            if hit in file_set:
+                return (hit,)
+    return resolve_py_targets(rel, ".".join(target_parts), py_index)
 
 
 def resolve_python_relative(
     rel: str,
     level: int,
     module: str | None,
-    py_index: dict[str, str],
+    py_index: dict[str, list[str]],
     file_set: set[str] | None = None,
-) -> str | None:
-    """Resolve a relative Python import (`level > 0`) to a tracked file path."""
+) -> tuple[str, ...]:
+    """Resolve a relative Python import (`level > 0`) to tracked file path(s)."""
     parts = list(PurePosixPath(rel).parts[:-1])
+    suffix = module.split(".") if module else []
     up = level - 1
     if up <= len(parts):
-        base_parts = parts[: len(parts) - up] if up else parts
-        target_parts = [*base_parts, *(module.split(".") if module else [])]
-        if target_parts:
-            prefix = "/".join(target_parts)
-            candidates = (f"{prefix}.py", f"{prefix}/__init__.py")
-            if file_set is not None:
-                for hit in candidates:
-                    if hit in file_set:
-                        return hit
-            if hit := py_index.get(".".join(target_parts)):
-                return hit
+        base = parts[: len(parts) - up] if up else parts
+        if hits := _match_relative_parts(rel, [*base, *suffix], py_index, file_set):
+            return hits
     stripped = parts[1:] if parts and parts[0] in {"src", "lib", ".hooks"} else parts
     if up > len(stripped):
-        return None
-    base_parts = stripped[: len(stripped) - up] if up else stripped
-    target_parts = [*base_parts, *(module.split(".") if module else [])]
-    return py_index.get(".".join(target_parts))
+        return ()
+    base = stripped[: len(stripped) - up] if up else stripped
+    return resolve_py_targets(rel, ".".join([*base, *suffix]), py_index)
 
 
 def _extract_spec_strings(table: object) -> list[str]:
@@ -122,17 +159,18 @@ def _resolve_manifest_module(
     mod_name: str,
     where_dirs: list[str],
     file_set: set[str],
-    py_index: dict[str, str],
+    py_index: dict[str, list[str]],
 ) -> str | None:
     parent = PurePosixPath(manifest_rel).parent
     rel_sub = PurePosixPath(*mod_name.split("."))
-    roots = [parent, parent / "src", *(parent / w for w in where_dirs)]
+    roots = [*(parent / w for w in where_dirs), parent, parent / "src"]
     for base in roots:
         stem = (base / rel_sub).as_posix().removeprefix("./")
         for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
             if candidate in file_set:
                 return candidate
-    return py_index.get(mod_name)
+    hits = resolve_py_targets(manifest_rel, mod_name, py_index)
+    return hits[0] if hits else None
 
 
 def _load_manifest_texts(
@@ -161,7 +199,7 @@ def _collect_manifest_entries(
     manifest_rel: str,
     content: str,
     file_set: set[str],
-    py_index: dict[str, str],
+    py_index: dict[str, list[str]],
     pairs: set[tuple[str, str]],
     modules: set[str],
 ) -> None:
@@ -190,7 +228,7 @@ def _collect_manifest_entries(
 
 def declared_entry_points(
     root: Path,
-    py_index: dict[str, str],
+    py_index: dict[str, list[str]],
     files: list[str],
     texts: dict[str, str] | None = None,
     manifest_paths: list[str] | None = None,
@@ -230,57 +268,52 @@ def dotted_name(node: ast.expr) -> str | None:
     return None
 
 
-def _bind_import_from(
-    caller_rel: str,
-    node: ast.ImportFrom,
-    py_index: dict[str, str],
-    file_set: set[str],
-    imported_modules: dict[str, str],
-    imported_symbols: dict[str, tuple[str, str]],
-    bucket: set[tuple[str, str]],
-) -> None:
-    base_target = (
-        resolve_python_relative(caller_rel, node.level, node.module, py_index, file_set)
-        if node.level > 0
-        else py_index.get(node.module)
-        if node.module
-        else None
-    )
-    for alias in node.names:
-        if alias.name == "*":
-            continue
-        local = alias.asname or alias.name
-        sub_name = f"{node.module}.{alias.name}" if node.module else alias.name
-        sub_target = (
-            resolve_python_relative(
-                caller_rel, node.level, sub_name, py_index, file_set
-            )
-            if node.level > 0
-            else py_index.get(sub_name)
-        )
-        if sub_target:
-            imported_modules[local] = sub_target
-        if base_target:
-            imported_symbols[local] = (base_target, alias.name)
-            bucket.add((base_target, alias.name))
-
-
 @dataclass(frozen=True)
 class _FileContext:
     caller_rel: str
     is_test: bool
     own_defs: dict[int, str]
     own_names: set[str]
-    py_index: dict[str, str]
+    py_index: dict[str, list[str]]
     file_set: set[str]
     bucket: set[tuple[str, str]]
 
 
 @dataclass(frozen=True)
 class _ScopeEnv:
-    mods: dict[str, str]
-    syms: dict[str, tuple[str, str]]
+    mods: dict[str, tuple[str, ...]]
+    syms: dict[str, tuple[tuple[str, str], ...]]
     current_def: str | None = None
+
+
+def _bind_import_from(fctx: _FileContext, node: ast.ImportFrom, env: _ScopeEnv) -> None:
+    base_targets = (
+        resolve_python_relative(
+            fctx.caller_rel, node.level, node.module, fctx.py_index, fctx.file_set
+        )
+        if node.level > 0
+        else resolve_py_targets(fctx.caller_rel, node.module, fctx.py_index)
+        if node.module
+        else ()
+    )
+    for alias in node.names:
+        if alias.name == "*":
+            continue
+        local = alias.asname or alias.name
+        sub_name = f"{node.module}.{alias.name}" if node.module else alias.name
+        sub_targets = (
+            resolve_python_relative(
+                fctx.caller_rel, node.level, sub_name, fctx.py_index, fctx.file_set
+            )
+            if node.level > 0
+            else resolve_py_targets(fctx.caller_rel, sub_name, fctx.py_index)
+        )
+        if sub_targets:
+            env.mods[local] = sub_targets
+        if base_targets:
+            pairs = tuple((target, alias.name) for target in base_targets)
+            env.syms[local] = pairs
+            fctx.bucket.update(pairs)
 
 
 def _bind_import_node(
@@ -288,18 +321,12 @@ def _bind_import_node(
 ) -> None:
     if isinstance(node, ast.Import):
         for alias in node.names:
-            if target := fctx.py_index.get(alias.name):
-                env.mods[alias.asname or alias.name] = target
+            if targets := resolve_py_targets(
+                fctx.caller_rel, alias.name, fctx.py_index
+            ):
+                env.mods[alias.asname or alias.name] = targets
         return
-    _bind_import_from(
-        fctx.caller_rel,
-        node,
-        fctx.py_index,
-        fctx.file_set,
-        env.mods,
-        env.syms,
-        fctx.bucket,
-    )
+    _bind_import_from(fctx, node, env)
 
 
 def _prebind_scope_imports(
@@ -317,8 +344,8 @@ def _prebind_scope_imports(
 
 
 def _dynamic_attr_ref(
-    node: ast.Call, imported_modules: dict[str, str]
-) -> tuple[str, str] | None:
+    node: ast.Call, imported_modules: dict[str, tuple[str, ...]]
+) -> list[tuple[str, str]]:
     if (
         isinstance(node.func, ast.Name)
         and node.func.id in DYNAMIC_ATTR_CALLS
@@ -326,16 +353,16 @@ def _dynamic_attr_ref(
         and isinstance(node.args[1], ast.Constant)
         and isinstance(node.args[1].value, str)
         and (dotted := dotted_name(node.args[0]))
-        and (target := imported_modules.get(dotted))
+        and (targets := imported_modules.get(dotted))
     ):
-        return (target, node.args[1].value)
-    return None
+        return [(target, node.args[1].value) for target in targets]
+    return []
 
 
 def _record_node_ref(node: ast.AST, fctx: _FileContext, env: _ScopeEnv) -> None:
     if isinstance(node, ast.Name):
-        if pair := env.syms.get(node.id):
-            fctx.bucket.add(pair)
+        if pairs := env.syms.get(node.id):
+            fctx.bucket.update(pairs)
         elif (
             not fctx.is_test
             and node.id in fctx.own_names
@@ -343,8 +370,8 @@ def _record_node_ref(node: ast.AST, fctx: _FileContext, env: _ScopeEnv) -> None:
         ):
             fctx.bucket.add((fctx.caller_rel, node.id))
     elif isinstance(node, ast.Attribute):
-        if (dotted := dotted_name(node.value)) and (target := env.mods.get(dotted)):
-            fctx.bucket.add((target, node.attr))
+        if (dotted := dotted_name(node.value)) and (targets := env.mods.get(dotted)):
+            fctx.bucket.update((target, node.attr) for target in targets)
     elif (
         not fctx.is_test
         and isinstance(node, ast.Constant)
@@ -354,7 +381,7 @@ def _record_node_ref(node: ast.AST, fctx: _FileContext, env: _ScopeEnv) -> None:
     ):
         fctx.bucket.add((fctx.caller_rel, node.value))
     elif isinstance(node, ast.Call) and (dyn := _dynamic_attr_ref(node, env.mods)):
-        fctx.bucket.add(dyn)
+        fctx.bucket.update(dyn)
 
 
 def _walk_scope_body(
@@ -385,7 +412,12 @@ def _walk_node(node: ast.AST, fctx: _FileContext, env: _ScopeEnv) -> None:
             syms=dict(env.syms),
             current_def=fctx.own_defs.get(id(node), env.current_def),
         )
-        _walk_scope_body(node.body, fctx, nested_env)
+        _walk_scope_body(
+            node.body,
+            fctx,
+            nested_env,
+            prebind=isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef),
+        )
         return
     _record_node_ref(node, fctx, env)
     for child in ast.iter_child_nodes(node):

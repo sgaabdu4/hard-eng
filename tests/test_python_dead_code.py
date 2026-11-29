@@ -519,6 +519,61 @@ def test_scoped_import_aliases_and_nested_src_entry_points(tmp_path: Path) -> No
     assert "apps/demo/src/nested_pkg/cli.py" not in message
 
 
+def test_closure_late_import_shallow_py_index_and_setuptools_where_precedence(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path / "round3",
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[project.scripts]\ncustom = "custom_pkg.cli:_entry"\n\n'
+                '[tool.setuptools.packages.find]\nwhere = ["lib"]\n'
+            ),
+            "src/pkg/__init__.py": "",
+            "src/pkg/closure_target.py": "def _late_helper() -> int:\n    return 7\n",
+            "src/pkg/lexer.py": "def _tok() -> int:\n    return 1\n",
+            "src/pkg/caller.py": (
+                "import pkg.lexer as lex\n\n"
+                "def outer() -> int:\n"
+                "    def inner() -> int:\n"
+                "        return late._late_helper() + lex._tok()\n\n"
+                "    import pkg.closure_target as late\n\n"
+                "    return inner()\n"
+            ),
+            "examples/tutorial/src/pkg/__init__.py": "",
+            "examples/tutorial/src/pkg/lexer.py": "def _tok() -> int:\n    return 2\n",
+            "examples/tutorial/tests/test_tut.py": (
+                "from pkg.lexer import _tok\n\n"
+                "def test_tut() -> None:\n"
+                "    assert _tok() == 2\n"
+            ),
+            "lib/custom_pkg/__init__.py": "",
+            "lib/custom_pkg/cli.py": "def _entry() -> int:\n    return 10\n",
+            "src/custom_pkg/__init__.py": "",
+            "src/custom_pkg/cli.py": "def _entry() -> int:\n    return 20\n",
+            "tests/test_round3.py": (
+                "import lib.custom_pkg.cli as lib_cli\n"
+                "import pkg.closure_target as target\n"
+                "import pkg.lexer as lex\n"
+                "import src.custom_pkg.cli as src_cli\n\n"
+                "def test_all() -> None:\n"
+                "    assert target._late_helper() == 7\n"
+                "    assert lex._tok() == 1\n"
+                "    assert lib_cli._entry() == 10\n"
+                "    assert src_cli._entry() == 20\n"
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match="Dead Python code") as caught:
+        whole_project.validate_whole_project(root)
+    hit_lines = [line.strip() for line in str(caught.value).splitlines()[1:]]
+    assert hit_lines == [
+        "examples/tutorial/src/pkg/lexer.py:1 defines private _tok used only in tests; delete it or move it to tests",
+        "src/custom_pkg/cli.py:1 defines private _entry used only in tests; delete it or move it to tests",
+    ]
+
+
 def test_hard_eng_self_check_has_zero_dead_code_or_switch_off_findings() -> None:
     pyproject = (SOURCE / "pyproject.toml").read_text()
     assert pdc.settings_switch_offs(SOURCE, "pyproject.toml", pyproject) == []
