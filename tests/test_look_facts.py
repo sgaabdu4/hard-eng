@@ -511,6 +511,7 @@ def test_a_findings_run_ends_with_the_line_about_the_rules(
         "also on parts this change did not touch",
         "contradicts a measured value, the markup or a quoted DESIGN.md line",
         "then dispute that item: `look <images> --dispute '<item>' --cite <path>:<from>-<to> [--measured <key>]`",
+        "One dispute covers each item of that element, in every image",
         "No declined, answered or skip line clears a Fail; only the dispute command does",
     ):
         assert words in lines[-1]

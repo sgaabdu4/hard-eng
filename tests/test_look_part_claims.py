@@ -145,7 +145,9 @@ def test_a_code_pass_of_the_claim_part_gives_the_same_part_the_same_verdict() ->
     )
 
 
-def test_a_dispute_of_one_part_clears_no_other_image_or_element() -> None:
+def test_a_dispute_clears_the_same_element_in_every_image_and_no_other_element() -> (
+    None
+):
     line, _ = filled(
         f"image-4.png: Cancel flow [judgement] {CLAIM}",
         "image-5.png: Cancel flow [judgement] same",
@@ -158,13 +160,14 @@ def test_a_dispute_of_one_part_clears_no_other_image_or_element() -> None:
         "outcome": "findings",
     }
     item = f"image-4.png: Cancel flow [judgement] {CLAIM}"
-    found = look_dispute.locate(record, item)
-    look_dispute.decided(record, item, found, "disproved", "measured")
+    found, items = look_dispute.locate(record, item)
+    assert len(items) == 3
+    look_dispute.decided(record, items, found, "disproved", "measured")
     left = cast(list[str], record["rules"])[0]
     assert left.startswith("Design system: Fail — ")
-    for kept in ("image-5.png", "image-16.png", "image-2.png"):
-        assert kept in left
-    assert "image-4.png" not in left
+    assert "image-16.png: Other flow" in left
+    for gone in ("image-4.png", "image-5.png", "image-2.png"):
+        assert gone not in left
     assert record["outcome"] == "findings"
 
 
@@ -368,9 +371,8 @@ def test_a_dispute_matches_the_stored_text_of_an_item_that_ends_in_a_number() ->
     assert notes_of(line) == ["wrong in step 2.", "off palette"]
     record: dict[str, object] = {"rules": [line], "disputes": [], "outcome": "findings"}
     item = "image-1.png: Cancel flow [judgement] wrong in step 2."
-    look_dispute.decided(
-        record, item, look_dispute.locate(record, item), "disproved", "measured"
-    )
+    found, items = look_dispute.locate(record, item)
+    look_dispute.decided(record, items, found, "disproved", "measured")
     assert cast(list[str], record["rules"])[0] == (
         "Design system: Fail — image-2.png: Other flow [judgement] off palette Fix: fix both."
     )
