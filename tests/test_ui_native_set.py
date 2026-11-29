@@ -346,13 +346,9 @@ def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
     assert ui_proof.is_native(["Resources/example.svg"], sparse)
 
 
-def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
-    tmp_path: Path,
-) -> None:
+def _carry_chain_repo(tmp_path: Path) -> tuple[Path, str, str, str, Path]:
     import json
 
-    import look_records
-    import native_ui
     from conftest import init
 
     repo = tmp_path / "carry-chain"
@@ -374,9 +370,21 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     (repo / "notes.txt").write_text("docs\n")
     commit(repo, "latest native head")
     head = git(repo, "rev-parse", "HEAD").strip()
+    look_dir = repo / ".git/hard-eng/look"
+    look_dir.mkdir(parents=True)
+    return repo, old_web, middle, head, look_dir
 
-    shot1 = tmp_path / "shot1.png"
-    shot2 = tmp_path / "shot2.png"
+
+def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import look_records
+    import native_ui
+
+    repo, old_web, middle, head, look_dir = _carry_chain_repo(tmp_path)
+    shot1, shot2 = tmp_path / "shot1.png", tmp_path / "shot2.png"
     base_old: dict[str, object] = {
         "head": old_web,
         "outcome": "clean",
@@ -392,9 +400,6 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
         {"outcome": "clean", "images": [{"sha256": "d2", "read": True}]},
     )
     head_record["head"] = head
-
-    look_dir = repo / ".git/hard-eng/look"
-    look_dir.mkdir(parents=True)
     (look_dir / f"{middle}-1.json").write_text(
         json.dumps({"head": middle, "images": [{"sha256": "d1"}]})
     )
@@ -408,6 +413,53 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     assert not native_ui.backing_record_is_web(
         repo, head, visible, {"d2"}, lambda _: True
     )
+
+    native_base: dict[str, object] = {
+        "head": middle,
+        "outcome": "clean",
+        "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
+    }
+    native_reused = look_records.combined(
+        [shot1], ["d4"], native_base, {"d4"}, None, repo
+    )
+    native_reused_head = "d" * 40
+    native_reused["head"] = native_reused_head
+    (look_dir / f"{middle}-unrelated.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "outcome": "clean",
+                "images": [
+                    {
+                        "sha256": "d4",
+                        "read_at": "T4",
+                        "read": True,
+                        "carried_from": old_web,
+                        "carried_heads": [old_web],
+                    }
+                ],
+            }
+        )
+    )
+    (look_dir / f"{native_reused_head}-native.json").write_text(
+        json.dumps(native_reused)
+    )
+    assert not native_ui.backing_record_is_web(
+        repo, native_reused_head, visible, {"d4"}, lambda _: True
+    )
+
+
+def test_backing_record_is_web_resolves_legacy_carried_from_chains(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import look_records
+    import native_ui
+
+    repo, old_web, middle, _, look_dir = _carry_chain_repo(tmp_path)
+    shot1 = tmp_path / "shot1.png"
+    visible = ["app/web/icons/brand.svg"]
 
     legacy_head = "b" * 40
     (look_dir / f"{middle}-legacy.json").write_text(
@@ -446,103 +498,42 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
         repo, reused_head, visible, {"d3"}, lambda _: True
     )
 
-    native_base: dict[str, object] = {
-        "head": middle,
-        "outcome": "clean",
-        "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
-    }
-    native_reused = look_records.combined(
-        [shot1], ["d4"], native_base, {"d4"}, None, repo
-    )
-    native_reused_head = "d" * 40
-    native_reused["head"] = native_reused_head
-    (look_dir / f"{middle}-unrelated.json").write_text(
-        json.dumps(
-            {
-                "head": middle,
-                "outcome": "clean",
-                "images": [
-                    {
-                        "sha256": "d4",
-                        "read_at": "T4",
-                        "read": True,
-                        "carried_from": old_web,
-                        "carried_heads": [old_web],
-                    }
-                ],
-            }
+    for suffix, outcome, digest, stamp, target in (
+        ("direct", "clean", "d4", "T4", "e" * 40),
+        ("notdone", "not done", "d5", "T5", "f" * 40),
+    ):
+        (look_dir / f"{middle}-{suffix}.json").write_text(
+            json.dumps(
+                {
+                    "head": middle,
+                    "outcome": outcome,
+                    "images": [
+                        {
+                            "sha256": digest,
+                            "read_at": stamp,
+                            "read": True,
+                            "carried_from": old_web,
+                        }
+                    ],
+                }
+            )
         )
-    )
-    (look_dir / f"{native_reused_head}-native.json").write_text(
-        json.dumps(native_reused)
-    )
-    assert not native_ui.backing_record_is_web(
-        repo, native_reused_head, visible, {"d4"}, lambda _: True
-    )
-
-    legacy_native_head = "e" * 40
-    (look_dir / f"{middle}-direct.json").write_text(
-        json.dumps(
-            {
-                "head": middle,
-                "outcome": "clean",
-                "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
-            }
+        (look_dir / f"{target}-legacy.json").write_text(
+            json.dumps(
+                {
+                    "head": target,
+                    "outcome": "clean",
+                    "images": [
+                        {
+                            "sha256": digest,
+                            "read_at": stamp,
+                            "read": True,
+                            "carried_from": middle,
+                        }
+                    ],
+                }
+            )
         )
-    )
-    (look_dir / f"{legacy_native_head}-legacy.json").write_text(
-        json.dumps(
-            {
-                "head": legacy_native_head,
-                "outcome": "clean",
-                "images": [
-                    {
-                        "sha256": "d4",
-                        "read_at": "T4",
-                        "read": True,
-                        "carried_from": middle,
-                    }
-                ],
-            }
+        assert native_ui.backing_record_is_web(
+            repo, target, visible, {digest}, lambda _: True
         )
-    )
-    assert native_ui.backing_record_is_web(
-        repo, legacy_native_head, visible, {"d4"}, lambda _: True
-    )
-
-    not_done_head = "f" * 40
-    (look_dir / f"{middle}-notdone.json").write_text(
-        json.dumps(
-            {
-                "head": middle,
-                "outcome": "not done",
-                "images": [
-                    {
-                        "sha256": "d5",
-                        "read_at": "T5",
-                        "read": True,
-                        "carried_from": old_web,
-                    }
-                ],
-            }
-        )
-    )
-    (look_dir / f"{not_done_head}-legacy.json").write_text(
-        json.dumps(
-            {
-                "head": not_done_head,
-                "outcome": "clean",
-                "images": [
-                    {
-                        "sha256": "d5",
-                        "read_at": "T5",
-                        "read": True,
-                        "carried_from": middle,
-                    }
-                ],
-            }
-        )
-    )
-    assert native_ui.backing_record_is_web(
-        repo, not_done_head, visible, {"d5"}, lambda _: True
-    )
