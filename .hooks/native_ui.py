@@ -390,16 +390,11 @@ def _record_origins(
     ]
     legacy: list[tuple[str, str, object]] = []
     for item in matched:
-        digest = str(item["sha256"])
-        read_at = item.get("read_at")
-        if isinstance(value := item.get("carried_from"), str) and value:
-            found.append(value)
-            legacy.append((value, digest, read_at))
         if isinstance(heads := item.get("carried_heads"), list):
-            for value in heads:
-                if isinstance(value, str) and value:
-                    found.append(value)
-                    legacy.append((value, digest, read_at))
+            found.extend(v for v in heads if isinstance(v, str) and v)
+        elif isinstance(value := item.get("carried_from"), str) and value:
+            found.append(value)
+            legacy.append((value, str(item["sha256"]), item.get("read_at")))
     if legacy:
         found.extend(legacy_carried_heads(root, legacy))
     return list(dict.fromkeys(found))
