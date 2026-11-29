@@ -1,17 +1,28 @@
 """Deterministic PostgreSQL and Supabase DDL invariant checks over replayed migrations."""
 
+import re
 from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
-from supabase_rls import replay_sql_files
+from supabase_rls import replay_sql_files, sql_project_scope
 from supabase_setup import is_supabase_config
-from supabase_sql_ddl import SchemaState, TableKey
+from supabase_sql_ddl import SchemaState, TableInfo, TableKey
 
 UNOWNED = (".hooks/", ".agents/", ".claude/")
 SQL_INVARIANT_HEADER = (
     "SQL schema invariant violation: fix each missing PRIMARY KEY, missing "
     "ENABLE ROW LEVEL SECURITY, or view without security_invoker = true in migrations."
+)
+POSTGRES_ONLY_RE = re.compile(
+    r"(?i)\b(?:CREATE\s+POLICY|ENABLE\s+ROW\s+LEVEL\s+SECURITY)\b"
+)
+SQLITE_DDL_RE = re.compile(
+    r"(?i)\b(?:PRAGMA\s+[A-Za-z_]\w*|AUTOINCREMENT|WITHOUT\s+ROWID)\b"
+)
+PRISMA_SQLITE_RE = re.compile(r"""provider\s*=\s*["']sqlite["']""")
+DRIZZLE_SQLITE_RE = re.compile(
+    r"""(?:dialect\s*:\s*["'](?:sqlite|turso)["']|driver\s*:\s*["'](?:better-sqlite|libsql|d1-http|expo)["'])"""
 )
 
 
@@ -22,10 +33,78 @@ def _rls_is_enabled(state: SchemaState, key: TableKey) -> bool:
     return bool(info and info.rls_enabled)
 
 
+def _changed_public_rls_hit(
+    table: str, info: TableInfo, changed_sql: set[str]
+) -> tuple[str, int, str] | None:
+    if info.rls_disabled_loc and info.rls_disabled_loc[0] in changed_sql:
+        loc_file, loc_line = info.rls_disabled_loc
+        return (
+            loc_file,
+            loc_line,
+            f"{loc_file}:{loc_line} disables RLS on public.{table} without ENABLE ROW LEVEL SECURITY",
+        )
+    if info.schema_moved_loc and info.schema_moved_loc[0] in changed_sql:
+        loc_file, loc_line = info.schema_moved_loc
+        return (
+            loc_file,
+            loc_line,
+            f"{loc_file}:{loc_line} moves public.{table} into public without ENABLE ROW LEVEL SECURITY",
+        )
+    if info.file in changed_sql or (
+        (info.rls_touched_files | info.schema_touched_files) & changed_sql
+    ):
+        return (
+            info.file,
+            info.line,
+            f"{info.file}:{info.line} creates public.{table} without ENABLE ROW LEVEL SECURITY",
+        )
+    return None
+
+
+def _supabase_changed_hits(
+    state: SchemaState, changed_sql: set[str]
+) -> list[tuple[str, int, str]]:
+    hits: list[tuple[str, int, str]] = []
+    for (schema, table), info in state.tables.items():
+        if (
+            schema != "public"
+            or info.temporary
+            or _rls_is_enabled(state, (schema, table))
+        ):
+            continue
+        if hit := _changed_public_rls_hit(table, info, changed_sql):
+            hits.append(hit)
+    for (schema, table), (loc_file, loc_line) in state.disabled_rls_locs.items():
+        if (
+            (schema, table) not in state.tables
+            and schema == "public"
+            and loc_file in changed_sql
+            and not _rls_is_enabled(state, (schema, table))
+        ):
+            hits.append(
+                (
+                    loc_file,
+                    loc_line,
+                    f"{loc_file}:{loc_line} disables RLS on public.{table} without ENABLE ROW LEVEL SECURITY",
+                )
+            )
+    for (schema, view), vinfo in state.views.items():
+        if not vinfo.security_invoker and (vinfo.touched_files & changed_sql):
+            hits.append(
+                (
+                    vinfo.file,
+                    vinfo.line,
+                    f"{vinfo.file}:{vinfo.line} defines view {schema}.{view} without security_invoker = true",
+                )
+            )
+    return hits
+
+
 def _scope_invariant_hits(
     state: SchemaState,
     *,
     is_supabase: bool,
+    is_sqlite: bool,
     changed_sql: set[str],
 ) -> list[tuple[str, int, str]]:
     hits: list[tuple[str, int, str]] = []
@@ -41,56 +120,88 @@ def _scope_invariant_hits(
                     f"{file_name}:{line} defines policy {pname!r} on {schema}.{table} without ENABLE ROW LEVEL SECURITY",
                 )
             )
-    for (schema, table), info in state.tables.items():
-        if not (info.temporary or info.unlogged or info.has_pk or info.exempt_pk):
-            hits.append(
-                (
-                    info.file,
-                    info.line,
-                    f"{info.file}:{info.line} creates persistent table {schema}.{table} without a PRIMARY KEY",
-                )
-            )
-        if (
-            is_supabase
-            and changed_sql
-            and schema == "public"
-            and not info.temporary
-            and not info.unlogged
-            and info.file in changed_sql
-            and not _rls_is_enabled(state, (schema, table))
-        ):
-            hits.append(
-                (
-                    info.file,
-                    info.line,
-                    f"{info.file}:{info.line} creates public.{table} without ENABLE ROW LEVEL SECURITY",
-                )
-            )
-    if is_supabase and changed_sql:
-        for (schema, view), vinfo in state.views.items():
-            if not vinfo.security_invoker and (vinfo.touched_files & changed_sql):
+    if not is_sqlite:
+        for (schema, table), info in state.tables.items():
+            if not (info.temporary or info.unlogged or info.has_pk or info.exempt_pk):
                 hits.append(
                     (
-                        vinfo.file,
-                        vinfo.line,
-                        f"{vinfo.file}:{vinfo.line} defines view {schema}.{view} without security_invoker = true",
+                        info.file,
+                        info.line,
+                        f"{info.file}:{info.line} creates persistent table {schema}.{table} without a PRIMARY KEY",
                     )
                 )
+    if is_supabase and changed_sql:
+        hits.extend(_supabase_changed_hits(state, changed_sql))
     return hits
+
+
+def _scope_is_supabase(scope: str, supabase_scopes: set[str]) -> bool:
+    return scope in supabase_scopes or any(
+        scope.startswith(f"{sb}/") for sb in supabase_scopes
+    )
+
+
+def _sqlite_config_for_scope(
+    scope: str, texts: dict[str, str], total_scopes: int
+) -> bool:
+    scope_path = PurePosixPath(scope)
+    parents = {scope_path, scope_path.parent}
+    if total_scopes == 1:
+        parents.add(PurePosixPath("."))
+    for name, content in texts.items():
+        pure = PurePosixPath(name)
+        if pure.parent not in parents:
+            continue
+        if pure.name == "schema.prisma" and PRISMA_SQLITE_RE.search(content):
+            return True
+        if pure.name.startswith("drizzle.config.") and DRIZZLE_SQLITE_RE.search(
+            content
+        ):
+            return True
+    return False
+
+
+def _scope_is_sqlite(
+    scope: str,
+    scope_files: list[tuple[str, str]],
+    texts: dict[str, str],
+    *,
+    is_supabase: bool,
+    total_scopes: int,
+) -> bool:
+    if is_supabase:
+        return False
+    if any(POSTGRES_ONLY_RE.search(text) for _, text in scope_files):
+        return False
+    if "sqlite" in scope.lower() or any(
+        "sqlite" in name.lower() for name, _ in scope_files
+    ):
+        return True
+    if any(SQLITE_DDL_RE.search(text) for _, text in scope_files):
+        return True
+    return _sqlite_config_for_scope(scope, texts, total_scopes)
 
 
 def sql_invariant_findings(
     states: dict[str, SchemaState],
     *,
-    is_supabase: bool = False,
+    supabase_scopes: set[str] | None = None,
+    sqlite_scopes: set[str] | None = None,
     changed_sql: set[str] | None = None,
 ) -> list[str]:
     """Evaluate always-on SQL invariants and Supabase changed-migration invariants from replayed DDL states."""
+    sb_scopes = supabase_scopes or set()
+    sq_scopes = sqlite_scopes or set()
     changed = changed_sql or set()
     hits: list[tuple[str, int, str]] = []
-    for state in states.values():
+    for scope, state in states.items():
         hits.extend(
-            _scope_invariant_hits(state, is_supabase=is_supabase, changed_sql=changed)
+            _scope_invariant_hits(
+                state,
+                is_supabase=_scope_is_supabase(scope, sb_scopes),
+                is_sqlite=scope in sq_scopes,
+                changed_sql=changed,
+            )
         )
     hits.sort(key=lambda item: (item[0], item[1], item[2]))
     return [message for _, _, message in hits]
@@ -118,13 +229,35 @@ def sql_project_checks(
         f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
         for name, line, call in active_rls
     ]
-    is_supabase = any(is_supabase_config(PurePosixPath(name)) for name in texts)
+    grouped_files: dict[str, list[tuple[str, str]]] = {}
+    for name, text in ordered:
+        grouped_files.setdefault(sql_project_scope(name), []).append((name, text))
+    supabase_scopes = {
+        PurePosixPath(name).parent.as_posix()
+        for name in texts
+        if is_supabase_config(PurePosixPath(name))
+    }
+    total_scopes = len(states)
+    sqlite_scopes = {
+        scope
+        for scope in states
+        if _scope_is_sqlite(
+            scope,
+            grouped_files.get(scope, []),
+            texts,
+            is_supabase=_scope_is_supabase(scope, supabase_scopes),
+            total_scopes=total_scopes,
+        )
+    }
     changed_sql = {
         name
         for name in (changed or set())
         if name.endswith(".sql") and name not in skipped
     }
     invariants = sql_invariant_findings(
-        states, is_supabase=is_supabase, changed_sql=changed_sql
+        states,
+        supabase_scopes=supabase_scopes,
+        sqlite_scopes=sqlite_scopes,
+        changed_sql=changed_sql,
     )
     return rls_hits, invariants

@@ -197,3 +197,64 @@ def test_bug_audit_uses_single_git_log_and_ls_files_subprocesses(
     assert len(calls) == 2
     assert "ls-files" in calls[0]
     assert "log" in calls[1]
+
+
+def test_bug_audit_keeps_unrelated_cochanged_pbt_as_hint_only(tmp_path: Path) -> None:
+    """Do not mark an uncovered file as has_pbt solely because an unrelated PBT test changed in the same commit."""
+    root = tmp_path / "cochange"
+    init(root)
+    for rel, text in {
+        "src/auth.py": "def verify(tok: str) -> bool:\n    return bool(tok)\n",
+        "src/billing.py": "def charge(cents: int) -> int:\n    return cents\n",
+        "src/db.py": "def ping() -> bool:\n    return True\n",
+        "tests/test_billing_props.py": (
+            "from hypothesis import given, strategies as st\n"
+            "from billing import charge\n"
+            "@given(st.integers(min_value=0))\n"
+            "def test_charge(n: int) -> None:\n"
+            "    assert charge(n) >= 0\n"
+        ),
+        "tests/test_db.py": (
+            "from hypothesis import given, strategies as st\n"
+            "@given(st.booleans())\n"
+            "def test_db_flag(flag: bool) -> None:\n"
+            "    assert flag in (True, False)\n"
+        ),
+    }.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    base_sha = commit(root, "seed")
+
+    (root / "src/auth.py").write_text(
+        "def verify(tok: str) -> bool:\n    return len(tok.strip()) > 0\n"
+    )
+    (root / "tests/test_billing_props.py").write_text(
+        "from hypothesis import given, strategies as st\n"
+        "from billing import charge\n"
+        "@given(st.integers(min_value=1))\n"
+        "def test_charge(n: int) -> None:\n"
+        "    assert charge(n) > 0\n"
+    )
+    commit(root, "fix: reject blank auth tokens and tighten billing prop")
+
+    (root / "src/db.py").write_text("def ping() -> bool:\n    return 1 == 1\n")
+    commit(root, "fix: db ping check")
+
+    report = bug_audit.audit_bugs(root, since=base_sha, limit=20)
+    candidates = report["candidates"]
+    assert isinstance(candidates, list)
+    by_path = {row["path"]: row for row in candidates if isinstance(row, dict)}
+
+    assert by_path["src/auth.py"]["has_pbt"] is False
+    assert by_path["src/auth.py"]["priority"] == "HIGH"
+    assert by_path["src/auth.py"]["cochanged_pbt_hints"] == [
+        "tests/test_billing_props.py"
+    ]
+    assert candidates[0]["path"] == "src/auth.py"
+    assert by_path["src/db.py"]["has_pbt"] is True
+    assert by_path["src/db.py"]["cochanged_pbt_hints"] == []
+
+    rendered = bug_audit.format_report(report)
+    assert "[HIGH] pbt=no" in rendered
+    assert "[co-changed PBT hint: tests/test_billing_props.py]" in rendered

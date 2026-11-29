@@ -202,3 +202,252 @@ def test_non_supabase_repo_skips_supabase_only_public_rls_and_view_rules(
     )
     assert rls_hits == []
     assert inv_hits == []
+
+
+def test_supabase_later_migration_disabling_rls_or_moving_to_public_fails(
+    tmp_path: Path,
+) -> None:
+    """Catch later changed Supabase migrations that disable RLS or move an unprotected table into public."""
+    root = _repo(
+        tmp_path,
+        "sb-mutate",
+        {
+            "supabase/config.toml": 'project_id = "demo"\n',
+            "supabase/migrations/001_init.sql": (
+                "CREATE TABLE public.items (id uuid PRIMARY KEY);\n"
+                "ALTER TABLE public.items ENABLE ROW LEVEL SECURITY;\n"
+                "CREATE TABLE private.secrets (id uuid PRIMARY KEY);\n"
+            ),
+        },
+    )
+    disable_mig = root / "supabase/migrations/002_disable.sql"
+    disable_mig.write_text("ALTER TABLE public.items DISABLE ROW LEVEL SECURITY;\n")
+    with pytest.raises(
+        ValueError, match=r"public\.items without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+    disable_mig.unlink()
+
+    ext_mig = root / "supabase/migrations/002_ext_disable.sql"
+    ext_mig.write_text("ALTER TABLE public.external_tbl DISABLE ROW LEVEL SECURITY;\n")
+    with pytest.raises(
+        ValueError, match=r"public\.external_tbl without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+    ext_mig.unlink()
+
+    move_mig = root / "supabase/migrations/002_move.sql"
+    move_mig.write_text("ALTER TABLE private.secrets SET SCHEMA public;\n")
+    with pytest.raises(
+        ValueError,
+        match=r"moves public\.secrets into public without ENABLE ROW LEVEL SECURITY",
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    move_mig.write_text(
+        "ALTER TABLE private.secrets SET SCHEMA public;\n"
+        "ALTER TABLE public.secrets ENABLE ROW LEVEL SECURITY;\n"
+    )
+    comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+
+def test_supabase_unlogged_public_table_still_requires_rls(tmp_path: Path) -> None:
+    """Keep UNLOGGED tables exempt from PRIMARY KEY while still requiring RLS on changed Supabase public tables."""
+    root = _repo(
+        tmp_path,
+        "sb-unlogged",
+        {"supabase/config.toml": 'project_id = "demo"\n'},
+    )
+    mig = root / "supabase/migrations/001_cache.sql"
+    mig.parent.mkdir(parents=True, exist_ok=True)
+    mig.write_text("CREATE UNLOGGED TABLE public.cache (k text, v text);\n")
+    with pytest.raises(
+        ValueError, match=r"public\.cache without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    mig.write_text(
+        "CREATE UNLOGGED TABLE public.cache (k text, v text);\n"
+        "ALTER TABLE public.cache ENABLE ROW LEVEL SECURITY;\n"
+    )
+    comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+
+def test_sql_replay_tracks_search_path_and_resets_per_migration(tmp_path: Path) -> None:
+    """Resolve unqualified DDL against per-migration search_path and reset search_path to public on each file."""
+    root = _repo(
+        tmp_path,
+        "sb-search-path",
+        {"supabase/config.toml": 'project_id = "demo"\n'},
+    )
+    mig1 = root / "supabase/migrations/001_app.sql"
+    mig1.parent.mkdir(parents=True, exist_ok=True)
+    mig1.write_text(
+        "SET LOCAL search_path = pg_catalog, app, public;\n"
+        "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
+        "SELECT pg_catalog.set_config('search_path', 'app, public', false);\n"
+        "CREATE VIEW active_accounts AS SELECT id FROM accounts;\n"
+    )
+    with pytest.raises(
+        ValueError, match=r"app\.active_accounts without security_invoker = true"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    mig1.write_text(
+        "SET LOCAL search_path = pg_catalog, app, public;\n"
+        "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
+        "SELECT pg_catalog.set_config('search_path', 'app, public', false);\n"
+        "CREATE VIEW active_accounts WITH (security_invoker = true) AS SELECT id FROM accounts;\n"
+    )
+    comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    mig1.write_text(
+        "SET search_path TO app, public;\n"
+        "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
+        'CREATE POLICY "own" ON accounts FOR SELECT USING (owner = (SELECT auth.uid()));\n'
+    )
+    with pytest.raises(
+        ValueError, match=r"app\.accounts without ENABLE ROW LEVEL SECURITY"
+    ):
+        whole_project.validate_whole_project(root)
+
+    mig1.write_text(
+        "SET search_path TO app, public;\n"
+        "CREATE TABLE accounts (id uuid PRIMARY KEY, owner uuid);\n"
+        "ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;\n"
+        'CREATE POLICY "own" ON accounts FOR SELECT USING (owner = (SELECT auth.uid()));\n'
+    )
+    mig2 = root / "supabase/migrations/002_reset.sql"
+    mig2.write_text("CREATE TABLE notes (id uuid PRIMARY KEY);\n")
+    with pytest.raises(
+        ValueError, match=r"public\.notes without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+
+def test_dropping_primary_key_constraint_clears_pk_protection(tmp_path: Path) -> None:
+    """Clear has_pk when ALTER TABLE DROP CONSTRAINT removes the default, explicit, or renamed primary key."""
+    default_drop = _repo(
+        tmp_path,
+        "drop-default-pk",
+        {
+            "migrations/001.sql": "CREATE TABLE public.t (id uuid PRIMARY KEY);\n",
+            "migrations/002.sql": "ALTER TABLE public.t DROP CONSTRAINT t_pkey;\n",
+        },
+    )
+    with pytest.raises(ValueError, match=r"public\.t without a PRIMARY KEY"):
+        whole_project.validate_whole_project(default_drop)
+
+    explicit_drop = _repo(
+        tmp_path,
+        "drop-explicit-pk",
+        {
+            "migrations/001.sql": (
+                "CREATE TABLE public.t2 (id uuid, CONSTRAINT custom_pk PRIMARY KEY (id));\n"
+            ),
+            "migrations/002.sql": (
+                "ALTER TABLE public.t2 DROP CONSTRAINT IF EXISTS custom_pk;\n"
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match=r"public\.t2 without a PRIMARY KEY"):
+        whole_project.validate_whole_project(explicit_drop)
+
+    renamed_drop = _repo(
+        tmp_path,
+        "drop-renamed-pk",
+        {
+            "migrations/001.sql": (
+                "CREATE TABLE public.t3 (id uuid CONSTRAINT nn NOT NULL CONSTRAINT named_pk PRIMARY KEY);\n"
+            ),
+            "migrations/002.sql": (
+                "ALTER TABLE public.t3 RENAME CONSTRAINT named_pk TO pk_v2;\n"
+                "ALTER TABLE public.t3 DROP CONSTRAINT pk_v2;\n"
+            ),
+        },
+    )
+    with pytest.raises(ValueError, match=r"public\.t3 without a PRIMARY KEY"):
+        whole_project.validate_whole_project(renamed_drop)
+
+    other_drop = _repo(
+        tmp_path,
+        "drop-non-pk",
+        {
+            "migrations/001.sql": (
+                "CREATE TABLE public.t4 (id uuid PRIMARY KEY, email text UNIQUE);\n"
+            ),
+            "migrations/002.sql": "ALTER TABLE public.t4 DROP CONSTRAINT t4_email_key;\n",
+        },
+    )
+    whole_project.validate_whole_project(other_drop)
+
+
+def test_sql_checks_respect_monorepo_supabase_roots_and_sqlite_dialect(
+    tmp_path: Path,
+) -> None:
+    """Scope Supabase rules strictly to each Supabase root and skip PostgreSQL PRIMARY KEY checks on SQLite."""
+    monorepo = _repo(
+        tmp_path,
+        "mono",
+        {
+            "apps/api/supabase/config.toml": 'project_id = "api"\n',
+            "apps/api/supabase/migrations/001.sql": (
+                "CREATE TABLE public.api_users (id uuid PRIMARY KEY);\n"
+                "ALTER TABLE public.api_users ENABLE ROW LEVEL SECURITY;\n"
+            ),
+            "services/billing/migrations/001.sql": (
+                "CREATE TABLE public.ledger (id uuid PRIMARY KEY);\n"
+            ),
+        },
+    )
+    sibling = monorepo / "services/billing/migrations/002.sql"
+    sibling.write_text(
+        "CREATE TABLE public.entries (id uuid PRIMARY KEY);\n"
+        "CREATE VIEW public.entries_v AS SELECT id FROM public.entries;\n"
+    )
+    comments.validate_suppressions(monorepo, "HEAD", screens=False, full=True)
+
+    api_bad = monorepo / "apps/api/supabase/migrations/002.sql"
+    api_bad.write_text("CREATE TABLE public.api_keys (id uuid PRIMARY KEY);\n")
+    with pytest.raises(
+        ValueError, match=r"public\.api_keys without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(monorepo, "HEAD", screens=False, full=True)
+
+    sqlite_path = _repo(
+        tmp_path,
+        "sqlite-path",
+        {"db/sqlite/001.sql": "CREATE TABLE notes (body text);\n"},
+    )
+    whole_project.validate_whole_project(sqlite_path)
+
+    sqlite_pragma = _repo(
+        tmp_path,
+        "sqlite-pragma",
+        {
+            "migrations/001.sql": (
+                "PRAGMA foreign_keys = ON;\nCREATE TABLE notes (body text);\n"
+            )
+        },
+    )
+    whole_project.validate_whole_project(sqlite_pragma)
+
+    sqlite_prisma = _repo(
+        tmp_path,
+        "sqlite-prisma",
+        {
+            "prisma/schema.prisma": 'datasource db {\n  provider = "sqlite"\n}\n',
+            "prisma/migrations/001_init/migration.sql": "CREATE TABLE notes (body text);\n",
+        },
+    )
+    whole_project.validate_whole_project(sqlite_prisma)
+
+    sqlite_drizzle = _repo(
+        tmp_path,
+        "sqlite-drizzle",
+        {
+            "drizzle.config.ts": 'export default { dialect: "sqlite", out: "./drizzle" };\n',
+            "drizzle/0000_init.sql": "CREATE TABLE notes (body text);\n",
+        },
+    )
+    whole_project.validate_whole_project(sqlite_drizzle)

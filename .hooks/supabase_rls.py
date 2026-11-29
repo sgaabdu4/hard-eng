@@ -546,7 +546,7 @@ def _is_cached_scalar_select(
 
 
 def _policy_table_name(
-    tokens: list[tuple[str, str, int]], start: int
+    tokens: list[tuple[str, str, int]], start: int, default_schema: str = "public"
 ) -> TableKey | None:
     idx = start + 2
     while idx + 1 < len(tokens):
@@ -560,7 +560,7 @@ def _policy_table_name(
                 and tokens[idx + 3][0] in {"WORD", "IDENT"}
             ):
                 return tokens[idx + 1][1], tokens[idx + 3][1]
-            return "public", tokens[idx + 1][1]
+            return default_schema, tokens[idx + 1][1]
         idx += 1
     return None
 
@@ -723,7 +723,8 @@ def _apply_policy_statement(
         return
     verb = tokens[start][1]
     pname = tokens[start + 2][1] if tokens[start + 2][0] in {"WORD", "IDENT"} else None
-    policy_table = _policy_table_name(tokens, start)
+    default_schema = state.default_schema if state is not None else "public"
+    policy_table = _policy_table_name(tokens, start, default_schema)
     tracked_key = (
         (policy_table, pname)
         if policy_table is not None and pname and pname != "dyn_ident"
@@ -837,7 +838,7 @@ def _collect_active_hits(
     return active
 
 
-def _supabase_project_scope(name: str) -> str:
+def sql_project_scope(name: str) -> str:
     """Group SQL files by migration root (supabase, migrations, migration, drizzle) or parent dir so sibling databases stay isolated."""
     path = PurePosixPath(name)
     parts = path.parts
@@ -863,7 +864,7 @@ def replay_sql_files(
     """Replay SQL files once in natural migration order per DB scope, returning active RLS auth hits and schema states."""
     grouped: dict[str, list[tuple[str, str]]] = {}
     for name, text in files:
-        grouped.setdefault(_supabase_project_scope(name), []).append((name, text))
+        grouped.setdefault(sql_project_scope(name), []).append((name, text))
     active: list[PolicyHit] = []
     states: dict[str, SchemaState] = {}
     for scope, scope_files in grouped.items():
@@ -872,6 +873,7 @@ def replay_sql_files(
         untracked: list[PolicyHit] = []
         state = SchemaState()
         for name, text in sorted(scope_files, key=_natural_sql_key):
+            state.default_schema = "public"
             _scan_sql_in_place(text, name, 0, known, policies, untracked, state)
         active.extend(_collect_active_hits(policies, untracked))
         states[scope] = state

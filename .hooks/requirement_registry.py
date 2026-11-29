@@ -19,11 +19,23 @@ REQUIREMENT_FILES = (
 REQUIREMENT_ID = re.compile(
     r"\b(?:HE-[A-Z0-9]+(?:-[A-Z0-9]+)*|REQ-[A-Z0-9]+(?:-[A-Z0-9]+)+)\b"
 )
-TEST_CALL = re.compile(
-    r"""\b(?:(?:test|it)(?:\.\w+)*\.prop\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*|test|it|testWidgets)\(\s*(['"`])(.+?)\1"""
-)
+TEST_CALL = re.compile(r"""\b(?:test|it|testWidgets)\s*\(\s*(['"`])([^\n]+?)\1""")
+PROP_CALL_HEAD = re.compile(r"\b(?:test|it)(?:\.\w+)*\.prop\s*\(")
+QUOTED_TITLE = re.compile(r"""\s*(['"`])([^\n]+?)\1""")
+CURRIED_OPEN = re.compile(r"\s*\(")
 PYTHON_TEST = re.compile(r"^\s*(?:async\s+)?def\s+(test\w*)")
 RUST_TEST_FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
+RUST_TEST_ATTR = re.compile(
+    r"^\s*#\s*\[\s*(?:"
+    r"(?:[\w:]+::)?(?:test|rstest|test_case|test_matrix|wasm_bindgen_test|quickcheck|proptest|gtest)\b"
+    r"|kani::proof\b"
+    r"|cfg_attr\([^)]*,\s*(?:[\w:]+::)?test\b"
+    r")"
+)
+CALL_TEST_SUFFIXES = frozenset(
+    {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".dart"}
+)
+DELIM_DELTA = {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}
 Reference = tuple[str, int, str]
 
 
@@ -91,26 +103,118 @@ def requirement_references(root: Path) -> list[tuple[str, int, str]]:
     return found
 
 
-def covering_test(root: Path, path: str, line: int, text: str) -> str | None:
-    """The test whose name, Python docstring first line, or Rust doc comment holds the reference."""
-    if not _is_test(PurePosixPath(path)):
+def _skip_string(text: str, pos: int) -> int:
+    quote = text[pos]
+    pos += 1
+    while pos < len(text):
+        if text[pos] == "\\" and pos + 1 < len(text):
+            pos += 2
+            continue
+        if text[pos] == quote:
+            return pos + 1
+        pos += 1
+    return pos
+
+
+def _curried_title(window: str, pos: int, line_start: int) -> str | None:
+    opened = CURRIED_OPEN.match(window, pos)
+    if not opened:
         return None
-    if called := TEST_CALL.search(text):
-        return called[2]
-    stripped = text.strip()
-    if path.endswith(".rs") and stripped.startswith("///"):
-        lines = (root / path).read_text(errors="replace").splitlines()
-        for following in lines[line : line + 6]:
-            if defined := RUST_TEST_FN.match(following):
-                return defined[1]
-        return None
-    if not stripped.startswith(('"""', 'r"""')):
-        return None
+    found = QUOTED_TITLE.match(window, opened.end())
+    return found[2] if found and found.start(2) >= line_start else None
+
+
+def _scan_prop_title(window: str, pos: int, line_start: int) -> str | None:
+    depth = 1
+    while pos < len(window):
+        char = window[pos]
+        if char in "'\"`":
+            pos = _skip_string(window, pos)
+            continue
+        depth += DELIM_DELTA.get(char, 0)
+        if depth == 0:
+            return _curried_title(window, pos + 1, line_start)
+        if (
+            depth == 1
+            and char == ","
+            and (found := QUOTED_TITLE.match(window, pos + 1))
+        ):
+            return found[2] if found.start(2) >= line_start else None
+        pos += 1
+    return None
+
+
+def _call_covering_test(window: str, line_start: int) -> str | None:
+    for match in PROP_CALL_HEAD.finditer(window):
+        if title := _scan_prop_title(window, match.end(), line_start):
+            return title
+    for match in TEST_CALL.finditer(window):
+        if match.start(2) >= line_start:
+            return match[2]
+    return None
+
+
+def _multiline_call_covering_test(root: Path, path: str, line: int) -> str | None:
     lines = (root / path).read_text(errors="replace").splitlines()
+    if line < 1 or line > len(lines):
+        return None
+    window = "\n".join(lines[max(0, line - 12) : line])
+    line_start = len(window) - len(lines[line - 1])
+    return _call_covering_test(window, line_start)
+
+
+def _has_preceding_rust_test_attr(lines: list[str], line: int) -> bool:
+    for previous in reversed(lines[max(0, line - 9) : line - 1]):
+        prev = previous.strip()
+        if not prev or prev.endswith((";", "{", "}")) or RUST_TEST_FN.match(previous):
+            break
+        if RUST_TEST_ATTR.match(previous):
+            return True
+    return False
+
+
+def _rust_covering_test(lines: list[str], line: int) -> str | None:
+    has_test_attr = _has_preceding_rust_test_attr(lines, line)
+    attr_depth = 0
+    for following in lines[line : line + 10]:
+        stripped = following.strip()
+        if defined := RUST_TEST_FN.match(following):
+            return defined[1] if has_test_attr else None
+        if RUST_TEST_ATTR.match(following):
+            has_test_attr = True
+        if stripped.startswith("#[") or attr_depth > 0:
+            attr_depth = max(0, attr_depth + stripped.count("[") - stripped.count("]"))
+            continue
+        if stripped.startswith("///"):
+            continue
+        return None
+    return None
+
+
+def _python_covering_test(lines: list[str], line: int) -> str | None:
     for previous in reversed(lines[max(0, line - 6) : line - 1]):
         if defined := PYTHON_TEST.match(previous):
             return defined[1]
     return None
+
+
+def covering_test(root: Path, path: str, line: int, text: str) -> str | None:
+    """The test whose name, Python docstring first line, or Rust doc comment holds the reference."""
+    pure = PurePosixPath(path)
+    if not _is_test(pure):
+        return None
+    if called := _call_covering_test(text, 0):
+        return called
+    if pure.suffix.lower() in CALL_TEST_SUFFIXES and QUOTED_TITLE.search(text):
+        return _multiline_call_covering_test(root, path, line)
+    stripped = text.strip()
+    if path.endswith(".rs") and stripped.startswith("///"):
+        lines = (root / path).read_text(errors="replace").splitlines()
+        return _rust_covering_test(lines, line)
+    if not stripped.startswith(('"""', 'r"""')):
+        return None
+    lines = (root / path).read_text(errors="replace").splitlines()
+    return _python_covering_test(lines, line)
 
 
 def requirement_tests(
