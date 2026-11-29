@@ -228,7 +228,7 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     ordered = early_scan(a) or early_scan(b) or not all(parallel)
     if (writes(a) or writes(b)) and ordered and related(first, second, reach):
         return True
-    if first["path"] == second["path"] and (
+    if PurePosixPath(first["path"]) == PurePosixPath(second["path"]) and (
         clears_reports(first, a) or clears_reports(second, b)
     ):
         return True
