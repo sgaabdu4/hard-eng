@@ -860,25 +860,31 @@ def download(root: Path, url: str) -> bytes:
 
 
 def later_base_commits(
-    root: Path, merged: str, base_ref: str
+    root: Path, merged: str, base_ref: str, head: str, digests: set[str]
 ) -> tuple[list[str], list[str]]:
-    """The commits of a merged PR's capture and look records that delivered also judges: a later commit that holds the merge commit and is on the remote base branch. The second list says why a commit that is neither older than the merge commit nor such a commit is not judged."""
+    """The commits of the capture and look records of the After images (by digest) that delivered also judges: a later commit that holds the merge commit and is on the remote base branch. The second list says why a commit that is neither the PR head, nor older than the merge commit, nor such a commit is not judged."""
     from look_records import on_branch, record_heads
     from update import COMMIT_ID
 
-    taken = {str(record.get("commit")) for _, record in browser_record_files(root)}
+    taken = {
+        str(record.get("commit"))
+        for _, record in browser_record_files(root)
+        if record.get("sha256") in digests
+    }
     judged: list[str] = []
     refused: list[str] = []
     for commit in sorted(
-        name for name in taken | record_heads(root) if COMMIT_ID.fullmatch(name)
+        name
+        for name in taken | record_heads(root, digests)
+        if COMMIT_ID.fullmatch(name)
     ):
-        if commit == merged or on_branch(root, commit, merged):
+        if commit in (merged, head) or on_branch(root, commit, merged):
             continue
         if not on_branch(root, merged, commit):
             refused.append(
                 f"The capture at {commit[:12]} is not judged: it is not a commit that holds the merge commit ({merged[:12]})."
             )
-        elif not on_branch(root, commit, f"origin/{base_ref}"):
+        elif not on_branch(root, commit, f"refs/remotes/origin/{base_ref}"):
             refused.append(
                 f"The capture at {commit[:12]} is not judged: it is not on the remote base branch ({base_ref})."
             )
@@ -902,6 +908,7 @@ def merged_problem(
     merged: str,
     problem: str,
     judged_at: Callable[[str], str | None],
+    after_urls: list[str],
 ) -> str | None:
     """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit (see later_base_commits); else the head's problem, the route and what each commit lacked."""
     notes: list[str] = []
@@ -911,7 +918,10 @@ def merged_problem(
             return None
         if at_merge != problem:
             notes.append(f"At the merge commit: {at_merge}")
-    later, refused = later_base_commits(root, merged, pull.base_ref)
+    digests = {sha256(download(root, url)) for url in after_urls}
+    later, refused = later_base_commits(
+        root, merged, pull.base_ref, pull.head_sha, digests
+    )
     for commit in later:
         at_later = judged_at(commit)
         if at_later is None:
@@ -972,6 +982,6 @@ def ui_evidence(
 
     problem = judged_at(pull.head_sha)
     if problem and merged:
-        problem = merged_problem(root, pull, merged, problem, judged_at)
+        problem = merged_problem(root, pull, merged, problem, judged_at, after)
     if problem:
         raise ValueError(f"UI evidence: {problem}")

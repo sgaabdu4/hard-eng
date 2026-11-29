@@ -37,9 +37,15 @@ def _record_paths(root: Path) -> list[Path]:
     return sorted(folder.glob("*-*.json")) if folder.is_dir() else []
 
 
-def record_heads(root: Path) -> set[str]:
-    """The commits that hold a look record."""
-    return {path.stem.rpartition("-")[0] for path in _record_paths(root)}
+def record_heads(root: Path, digests: set[str]) -> set[str]:
+    """The commits that hold a look record of an image with one of these digests."""
+    heads: set[str] = set()
+    for path in _record_paths(root):
+        record = _read_record(path)
+        images = cast(list[dict[str, object]], record.get("images", [])) if record else []
+        if any(item.get("sha256") in digests for item in images):
+            heads.add(path.stem.rpartition("-")[0])
+    return heads
 
 
 def image_keys(
