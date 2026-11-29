@@ -21,3 +21,22 @@ bool words(String text, int size, String pattern) {
   final cache = AsyncCache<int>(const Duration(seconds: 1));
   return query.isEmpty && copy.isEmpty && key.isEmpty && exists.isEmpty && found.hasMatch(text) && dynamic.hasMatch(text) && seen.isEmpty && cache.hashCode > 0;
 }
+
+List<dynamic> queries(dynamic supabase, dynamic other, String cols) {
+  return [
+    // ruleid: whole-row-query-dart
+    supabase.from('users').select(),
+    // ruleid: whole-row-query-dart
+    supabase.from('users').select('*'),
+    // ruleid: whole-row-query-dart
+    supabase.from('users').select(' * '),
+    // ruleid: whole-row-query-dart
+    supabase.from('users').select('*, profiles(id)'),
+    // ruleid: whole-row-query-dart
+    supabase.from("users").select("users.*, profiles(id)"),
+    supabase.from('users').select('id, profiles(id)'),
+    supabase.from('users').select(cols),
+    other.select(),
+    other.select('*'),
+  ];
+}
