@@ -372,27 +372,23 @@ def is_native(
     return native_visible_set(visible, root, NATIVE, ASSETS | {".icns"}, head)
 
 
-def _record_origins(
-    record: dict[str, object], digests: set[str], *, require_digest: bool = False
-) -> list[str]:
+def _record_origins(record: dict[str, object], digests: set[str]) -> list[str]:
     images = record.get("images")
     matched = [
         item
         for item in (images if isinstance(images, list) else ())
         if isinstance(item, dict) and item.get("sha256") in digests
     ]
-    if require_digest and not matched:
-        return []
     found = [
         value
         for value in (record.get("carried_from"), record.get("head"))
         if isinstance(value, str) and value
     ]
-    found.extend(
-        value
-        for item in matched
-        if isinstance(value := item.get("carried_from"), str) and value
-    )
+    for item in matched:
+        if isinstance(value := item.get("carried_from"), str) and value:
+            found.append(value)
+        if isinstance(heads := item.get("carried_heads"), list):
+            found.extend(v for v in heads if isinstance(v, str) and v)
     return list(dict.fromkeys(found))
 
 
@@ -408,18 +404,8 @@ def backing_record_is_web(
     for record in records_for(root, head):
         if not matches(record):
             continue
-        pending = _record_origins(record, digests)
-        seen: set[str] = set()
-        while pending:
-            origin = pending.pop()
-            if origin in seen:
-                continue
-            seen.add(origin)
-            if origin == head:
-                continue
-            if not is_native(visible, root, origin):
-                return True
-            for earlier in records_for(root, origin):
-                pending.extend(_record_origins(earlier, digests, require_digest=True))
-        return False
+        return any(
+            origin != head and not is_native(visible, root, origin)
+            for origin in _record_origins(record, digests)
+        )
     return False
