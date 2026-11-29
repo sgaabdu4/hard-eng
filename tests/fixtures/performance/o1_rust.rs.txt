@@ -132,13 +132,16 @@ pub fn sql_queries() -> usize {
     let cast_spaced_jsonb = "SELECT '{}':: jsonb";
     let fn_jsonb = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT '{}'::jsonb $$ LANGUAGE sql";
     let fn_cast_jsonb = "CREATE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT CAST('[]' AS jsonb) $$";
+    let fn_setting_cast = "SELECT CAST(current_setting('app.defaults', true) AS jsonb)";
+    // ruleid: json-column-rust
+    let cast_arrow_jsonb = "SELECT CAST(data->>'settings' AS jsonb) FROM users";
     // ruleid: json-column-rust
     let domain_jsonb = "CREATE DOMAIN json_payload AS jsonb";
     // ruleid: json-column-rust
     let fn_with_arrow = "CREATE OR REPLACE FUNCTION get_stats() RETURNS jsonb AS $$ SELECT data->>'name' FROM users $$ LANGUAGE sql";
     let mime = "application/json";
     // Stores a jsonb blob.
-    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + cast_spaced_jsonb.len() + fn_jsonb.len() + fn_cast_jsonb.len() + domain_jsonb.len() + fn_with_arrow.len() + mime.len()
+    query.len() + joined.len() + columns.len() + count.len() + exists.len() + copy.len() + unnest.len() + key.len() + mixed_jwt.len() + ddl.len() + jwt_sub.len() + jwt_role.len() + user_meta.len() + app_meta.len() + cast_jsonb.len() + cast_spaced_jsonb.len() + fn_jsonb.len() + fn_cast_jsonb.len() + fn_setting_cast.len() + cast_arrow_jsonb.len() + domain_jsonb.len() + fn_with_arrow.len() + mime.len()
 }
 
 #[cfg(test)]

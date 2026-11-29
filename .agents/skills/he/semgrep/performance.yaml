@@ -10253,15 +10253,8 @@ rules:
           - pattern: new URL(...)
           - pattern: URL.parse(...)
       - pattern-not-inside:
-          pattern-regex: (?m)^(?:[^'"`\n/]|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\\n])*`|/(?![/*]))*\K//[^\n]*
-      - pattern-not-inside:
-          pattern-regex: /\*(?:[^*]|\*(?!/))*\*/
-      - pattern-not-inside:
-          pattern-regex: '"(?:\\.|[^"\\\n])*"'
-      - pattern-not-inside:
-          pattern-regex: "'(?:\\\\.|[^'\\\\\\n])*'"
-      - pattern-not-inside:
-          pattern-regex: '`(?:\\.|[^`\\])*`'
+          pattern-regex: |-
+            (?s)"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|/\*(?:[^*]|\*(?!/))*\*/|//[^\n]*
       - pattern-not:
           patterns:
             - pattern-either:
@@ -11184,7 +11177,7 @@ rules:
       - pattern: '"$SQL"'
       - metavariable-regex:
           metavariable: $SQL
-          regex: (?is)^(?:(?>/\*(?:[^*]|\*(?!/))*\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:\s*\)|\s*(?:->|->>|#>|#>>)\s*(?:'[^']*'|\d+))*)|(?>\bRETURNS\s+jsonb?\b)|(?>\bCAST\s*\([^()]*\bAS\s+jsonb?\b\s*\))|(?>::\s*jsonb?\b)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b)|\bRETURNS\s+jsonb?\b|\bCAST\s*\([^()]*\bAS\s+jsonb?\b\s*\)|::\s*jsonb?\b)).)*?(?:(?<!::)\bjsonb\b|->>|#>>)
+          regex: (?is)^(?:(?>/\*(?:[^*]|\*(?!/))*\*/)|(?>(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(\s*\)|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b))(?:\s*\)|\s*(?:->|->>|#>|#>>)\s*(?:'[^']*'|\d+))*)|(?>\bRETURNS\s+jsonb?\b)|(?>\bAS\s+jsonb?\s*\))|(?>::\s*jsonb?\b)|(?!(?:(?:"auth"|\bauth)\s*\.\s*(?:"jwt"|jwt\b)\s*\(|(?:"raw_(?:user|app)_meta_data"|\braw_(?:user|app)_meta_data\b)|\bRETURNS\s+jsonb?\b|\bAS\s+jsonb?\s*\)|::\s*jsonb?\b)).)*?(?:(?<!::)\bjsonb\b|->>|#>>)
   - id: whole-entity-load-python
     languages: [python]
     severity: ERROR
