@@ -75,7 +75,7 @@ def test_a_no_claim_align_design_fail_needs_a_quote_and_then_stands() -> None:
     assert " — code:" not in decided
     record: dict[str, object] = {"outcome": "findings", "rules": [decided]}
     item = QUOTED.partition(" Fix:")[0]
-    assert [found.label for found in look_dispute.locate(record, item)] == [
+    assert [found.label for found in look_dispute.locate(record, item)[0]] == [
         "Design system"
     ]
 
@@ -123,7 +123,7 @@ def test_no_other_kind_gives_a_code_fail_without_a_fixed_limit() -> None:
 
 def test_a_stored_align_code_fail_no_longer_blocks_a_dispute() -> None:
     record: dict[str, object] = {"outcome": "findings", "rules": [OLD_LINE]}
-    found = look_dispute.locate(record, STAMPED)
+    found, _ = look_dispute.locate(record, STAMPED)
     assert [item.label for item in found] == ["Design system"]
 
 
