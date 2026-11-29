@@ -896,6 +896,31 @@ class Described(Protocol):
     def base_ref(self) -> str: ...
 
 
+def merged_problem(
+    root: Path,
+    pull: Described,
+    merged: str,
+    problem: str,
+    judged_at: Callable[[str], str | None],
+) -> str | None:
+    """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit (see later_base_commits); else the head's problem, the route and what each commit lacked."""
+    notes: list[str] = []
+    if merged != pull.head_sha:
+        at_merge = judged_at(merged)
+        if at_merge is None:
+            return None
+        if at_merge != problem:
+            notes.append(f"At the merge commit: {at_merge}")
+    later, refused = later_base_commits(root, merged, pull.base_ref)
+    for commit in later:
+        at_later = judged_at(commit)
+        if at_later is None:
+            return None
+        notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
+    route = MERGE_ROUTE.format(commit=merged[:12])
+    return " ".join([f"{problem}. {route}", *notes, *refused])
+
+
 def ui_evidence(
     root: Path,
     pull: Described,
@@ -947,21 +972,6 @@ def ui_evidence(
 
     problem = judged_at(pull.head_sha)
     if problem and merged:
-        notes: list[str] = []
-        if merged != pull.head_sha:
-            at_merge = judged_at(merged)
-            if at_merge is None:
-                return
-            if at_merge != problem:
-                notes.append(f"At the merge commit: {at_merge}")
-        later, refused = later_base_commits(root, merged, pull.base_ref)
-        for commit in later:
-            at_later = judged_at(commit)
-            if at_later is None:
-                return
-            notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
-        problem = " ".join(
-            [f"{problem}. {MERGE_ROUTE.format(commit=merged[:12])}", *notes, *refused]
-        )
+        problem = merged_problem(root, pull, merged, problem, judged_at)
     if problem:
         raise ValueError(f"UI evidence: {problem}")
