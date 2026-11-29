@@ -164,7 +164,12 @@ def test_a_disproved_item_leaves_the_record_and_the_head_turns_clean(
     named: str,
 ) -> None:
     images = found(tmp_path, project, monkeypatch, [item], files)
-    install_agent(tmp_path, "claude", 1, f"DISPUTE: disproved\nRelies on: {relies}")
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        f"Premise: the cited rule\nDISPUTE: disproved\nRelies on: {relies}",
+    )
     assert dispute(project, images, item, cites) == 0
     after = stored(project, images)
     assert after["outcome"] == "clean"
@@ -192,7 +197,12 @@ def test_the_first_item_of_a_line_that_opens_with_a_sentence_can_be_disputed(
         [f"The form could save a blank value. {first}", second],
         {"src/save.ts": FORM},
     )
-    install_agent(tmp_path, "claude", 1, "DISPUTE: disproved\nRelies on: cite 1 line 2")
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 2",
+    )
     assert dispute(project, images, first, ["src/save.ts:2-2"]) == 1
     after = stored(project, images)
     assert first not in design_line(after)
@@ -206,7 +216,12 @@ def test_a_disproved_item_does_not_return_on_a_new_head(
     gone = "image-1.png: the Email label lacks the required asterisk [judgement]"
     kept = "image-1.png: the page has two primary buttons [judgement]"
     images = found(tmp_path, project, monkeypatch, [gone, kept])
-    install_agent(tmp_path, "claude", 1, "DISPUTE: disproved\nRelies on: cite 1 line 2")
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 2",
+    )
     assert dispute(project, images, gone, ["src/form.ts:2-2"]) == 1
     assert (
         design_line(stored(project, images))
@@ -286,7 +301,10 @@ def test_a_dispute_that_cites_nothing_real_is_refused(
     (project / "src/new.ts").write_text("untracked\n")
     (project / "src/form.ts").write_text(FORM + "four\nfive\n")
     log = install_agent(
-        tmp_path, "claude", 1, "DISPUTE: disproved\nRelies on: cite 1 line 1"
+        tmp_path,
+        "claude",
+        1,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 1",
     )
     log.unlink(missing_ok=True)
     own = ["src/form.ts:1-1"]
@@ -344,7 +362,10 @@ def test_a_dispute_on_a_code_item_or_an_owner_line_is_refused(
     code_item = look_answer.fail_parts(design_line(record))[0][0].strip()
     assert " — code: " in code_item
     log = install_agent(
-        tmp_path, "claude", 1, "DISPUTE: disproved\nRelies on: cite 1 line 1"
+        tmp_path,
+        "claude",
+        1,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 1",
     )
     log.unlink(missing_ok=True)
     assert "code decides" in refused(project, images, code_item, ["src/form.ts:1-1"])
@@ -359,10 +380,19 @@ def test_a_dispute_on_a_code_item_or_an_owner_line_is_refused(
 
 
 UNCITED = [
-    ("DISPUTE: disproved\nRelies on: cite 1 line 9", "outside the cited lines"),
-    ("DISPUTE: disproved\nRelies on: cite 2 line 1", "outside the cited lines"),
-    ("DISPUTE: disproved\nRelies on: measured", "no measured fact was cited"),
-    ("DISPUTE: disproved\nRelies on: none", "names no line"),
+    (
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 9",
+        "outside the cited lines",
+    ),
+    (
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 2 line 1",
+        "outside the cited lines",
+    ),
+    (
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: measured",
+        "no measured fact was cited",
+    ),
+    ("Premise: the cited rule\nDISPUTE: disproved\nRelies on: none", "names no line"),
     ("DISPUTE: perhaps\nRelies on: none", "did not answer stands or disproved"),
 ]
 
@@ -375,7 +405,12 @@ def test_an_answer_that_relies_on_an_uncited_line_changes_nothing(
     for answer, words in UNCITED:
         install_agent(tmp_path, "claude", 1, answer)
         assert words in refused_run(project, images, item)
-    install_agent(tmp_path, "claude", 0, "DISPUTE: disproved\nRelies on: cite 1 line 1")
+    install_agent(
+        tmp_path,
+        "claude",
+        0,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 1",
+    )
     assert "did not open" in refused_run(project, images, item)
     assert "disputes" not in stored(project, images)
 
@@ -403,7 +438,12 @@ def test_a_head_decides_one_dispute_for_each_item_and_a_plan_line_clears_nothing
     install_agent(tmp_path, "claude", 1, STANDS)
     assert dispute(project, images, item, ["features/x/PLAN.md:3-3"]) == 1
     assert stored(project, images)["outcome"] == "findings"
-    install_agent(tmp_path, "claude", 1, "DISPUTE: disproved\nRelies on: cite 1 line 1")
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 1",
+    )
     assert "already decided" in refused(project, images, item, ["src/form.ts:1-1"])
     assert design_line(stored(project, images)).startswith("Design system: Fail — ")
     assert len(cast(list[object], stored(project, images)["disputes"])) == 1
@@ -460,7 +500,12 @@ def test_an_item_under_two_rules_is_disproved_under_both(
         [item],
         failing=("Design system", "Messages"),
     )
-    install_agent(tmp_path, "claude", 1, "DISPUTE: disproved\nRelies on: cite 1 line 2")
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 2",
+    )
     assert dispute(project, images, item, ["src/form.ts:2-2"]) == 0
     after = stored(project, images)
     assert after["outcome"] == "clean"
@@ -474,7 +519,12 @@ def cleaned(
     """A head whose only Fail was disproved from a cited line, so its record is clean."""
     item = "image-1.png: the Email label lacks the required asterisk [judgement]"
     images = found(tmp_path, project, monkeypatch, [item])
-    install_agent(tmp_path, "claude", 1, "DISPUTE: disproved\nRelies on: cite 1 line 2")
+    install_agent(
+        tmp_path,
+        "claude",
+        1,
+        "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 2",
+    )
     assert dispute(project, images, item, ["src/form.ts:2-2"]) == 0
     return images, item
 
@@ -608,20 +658,58 @@ def test_the_dispute_prompt_holds_every_frame_and_asks_for_the_premise(
     assert "`Premise: " in call["stdin"]
 
 
+NO_PREMISE = [
+    "Premise: none\nDISPUTE: disproved\nRelies on: cite 1 line 2",
+    "`Premise: none`\nDISPUTE: disproved\nRelies on: cite 1 line 2",
+    "- **Premise:** none, the items state a symptom\nDISPUTE: disproved\nRelies on: cite 1 line 2",
+    "DISPUTE: disproved\nRelies on: cite 1 line 2",
+]
+
+
+@pytest.mark.parametrize("answer", NO_PREMISE)
 def test_a_disproved_answer_with_no_premise_changes_nothing(
-    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
 ) -> None:
     images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
-    install_agent(
-        tmp_path,
-        "claude",
-        3,
-        "Premise: none\nDISPUTE: disproved\nRelies on: cite 1 line 2",
-    )
+    install_agent(tmp_path, "claude", 3, answer)
     before = record_file(project, images).read_text()
     with pytest.raises(ValueError, match="no premise"):
         dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"])
     assert record_file(project, images).read_text() == before
+
+
+def test_a_reviewer_that_opens_only_some_of_the_images_decides_nothing(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
+    install_agent(tmp_path, "claude", 2, DISPROVE)
+    before = record_file(project, images).read_text()
+    with pytest.raises(ValueError, match="did not open image-3.png"):
+        dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"])
+    assert record_file(project, images).read_text() == before
+
+
+def test_a_dispute_of_one_rule_leaves_another_rule_open_to_its_own_dispute(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(
+        tmp_path,
+        project,
+        monkeypatch,
+        {"Design system": [WIDTHS[0], WIDTHS[1]], "Hierarchy": [WIDTHS[0]]},
+    )
+    install_agent(tmp_path, "claude", 3, DISPROVE)
+    assert dispute(project, images, WIDTHS[1], ["src/form.ts:2-2"]) == 1
+    after = stored(project, images)
+    assert any(
+        line.startswith("Hierarchy: Fail") for line in cast(list[str], after["rules"])
+    )
+    install_agent(tmp_path, "claude", 3, f"Premise: {PREMISE}\n{STANDS}")
+    assert dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"]) == 1
+    assert len(cast(list[object], stored(project, images)["disputes"])) == 2
 
 
 def test_a_dispute_judges_each_frame_that_the_item_names_and_no_other_element(
