@@ -779,3 +779,22 @@ def test_a_code_decided_item_of_the_same_element_stays_when_the_others_are_dispr
     line = design_line(stored(project, images))
     assert judged not in line
     assert " — code: " in line
+
+
+def test_the_reason_that_opens_a_line_stays_when_its_first_item_is_disproved(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone = f'image-2.png: Phone label [judgement] no asterisk, against "{PREMISE}"'
+    images = found_widths(
+        tmp_path,
+        project,
+        monkeypatch,
+        {"Design system": [f"The label hides the field. {WIDTHS[0]}", phone]},
+    )
+    install_agent(tmp_path, "claude", 3, DISPROVE)
+    assert dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"]) == 1
+    line = design_line(stored(project, images))
+    assert (
+        line
+        == f"Design system: Fail — The label hides the field. {phone} Fix: change it."
+    )

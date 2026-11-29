@@ -313,6 +313,8 @@ def decided(
     rules = cast(list[str], record["rules"])
     for found in founds:
         kept = [part.strip() for part in found.parts if held(part) not in items]
+        if kept and found.why and held(found.parts[0]) in items:
+            kept[0] = f"{found.why} {kept[0]}"
         gone = [held(part) for part in found.parts if held(part) in items]
         rules[found.index] = (
             f"{found.label}: Fail — {'; '.join(kept)} {found.fix}"
