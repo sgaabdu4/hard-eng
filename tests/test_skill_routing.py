@@ -139,6 +139,14 @@ ROUTES = [
         "client-report",
     ),
     (
+        "Create a standalone HTML explainer with interactive SVG diagrams for our architecture",
+        "visual-artifact",
+    ),
+    (
+        "Make a general printable PDF infographic explaining how the pipeline works",
+        "visual-artifact",
+    ),
+    (
         "Run the Trello coordinator now: answer every card comment and move cards with proof",
         "trello-coordinator",
     ),
@@ -266,3 +274,25 @@ def test_misrouting_and_overlapping_descriptions_are_caught() -> None:
     assert similarity_failures(index) == [
         "he-copy and he-ship are 1.00 alike (limit 0.4)"
     ]
+
+
+def test_visual_artifact_boundary_against_client_report_and_he_plan() -> None:
+    index = Index(descriptions(SOURCE))
+    assert (
+        ranked(
+            index,
+            "Make a PDF report for the client showing what we changed since last week",
+        )[0]
+        == "client-report"
+    )
+    assert (
+        ranked(index, "Plan the UI screen changes before writing production code")[0]
+        == "he-plan"
+    )
+    assert (
+        ranked(
+            index,
+            "Build an interactive HTML explainer page with custom SVG diagrams",
+        )[0]
+        == "visual-artifact"
+    )
