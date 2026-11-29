@@ -91,7 +91,7 @@ def run_errors(
     return errors
 
 
-UX_IMAGE = r"!\[[^\]\n]*\]\((\S[^)\n]*)\)"
+UX_IMAGE = re.compile(r"!\[[^\]\n]*\]\((\S[^)\n]*)\)")
 
 
 def _try_field(content: str, name: str, errors: list[str]) -> str | None:
@@ -113,7 +113,7 @@ def ux_proof_errors(
         return []
     errors: list[str] = []
     plans._collect(errors, lambda: plans.proof(content, {"Passed"}))
-    if not re.search(UX_IMAGE, content):
+    if not UX_IMAGE.search(content):
         errors.append(
             "UX evidence needs a Markdown image reference to the rendered proposal"
         )
@@ -125,7 +125,7 @@ def ux_proof_errors(
             "UX Surface needs Existing, New or Mock — actual screen or design-system owner"
         )
     before = _try_field(content, "Before", errors)
-    baseline = re.fullmatch(UX_IMAGE, before) if before is not None else None
+    baseline = UX_IMAGE.fullmatch(before) if before is not None else None
     if (
         before is not None
         and baseline is None
@@ -138,9 +138,7 @@ def ux_proof_errors(
             "UX Before needs the actual baseline image; only a new app or design-system mock may explain its absence"
         )
     proposed_raw = _try_field(content, "Proposed", errors)
-    proposed = (
-        re.fullmatch(UX_IMAGE, proposed_raw) if proposed_raw is not None else None
-    )
+    proposed = UX_IMAGE.fullmatch(proposed_raw) if proposed_raw is not None else None
     if proposed_raw is not None and proposed is None:
         errors.append("UX Proposed needs a Markdown image of the rendered proposal")
     if baseline and proposed and baseline[1] == proposed[1]:

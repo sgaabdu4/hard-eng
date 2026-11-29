@@ -918,9 +918,11 @@ def test_pr_text_command_checks_local_body_file_without_github_api(
     (root / "src/App.tsx").write_text("export const A = () => <div/>;\n")
     body = tmp_path / "body.md"
     body.write_text(_GOOD)
-    monkeypatch.setattr(
-        shipping, "gh", lambda *a, **k: pytest.fail("gh must not be called")
-    )
+
+    def _no_gh(*_a: object, **_k: object) -> str:
+        pytest.fail("gh must not be called")
+
+    monkeypatch.setattr(shipping, "gh", _no_gh)
     assert pr_text_command(root, body_file=str(body), base="HEAD") == 1
     err = capsys.readouterr().err
     assert "Not checked:" in err

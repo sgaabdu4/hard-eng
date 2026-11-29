@@ -226,9 +226,24 @@ def test_refuse_ignored_locks_batches_git_check_ignore_into_one_subprocess(
     calls: list[list[str]] = []
     orig = project_files.subprocess.run
 
-    def spy(cmd: list[str], *args: object, **kwargs: object) -> object:
+    def spy(
+        cmd: list[str],
+        *,
+        cwd: Path,
+        input: str = "",
+        capture_output: bool = True,
+        text: bool = True,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
-        return orig(cmd, *args, **kwargs)  # type: ignore[arg-type]
+        return orig(
+            cmd,
+            cwd=cwd,
+            input=input,
+            capture_output=capture_output,
+            text=text,
+            check=check,
+        )
 
     monkeypatch.setattr(project_files.subprocess, "run", spy)
     with pytest.raises(ValueError, match="pkg-c/uv.lock is ignored by Git"):

@@ -983,10 +983,14 @@ def test_supabase_url_validation_parses_each_url_once(
 ) -> None:
     import supabase_setup
 
-    orig, calls = supabase_setup.urlparse, []
-    monkeypatch.setattr(
-        supabase_setup, "urlparse", lambda u: (calls.append(u), orig(u))[1]
-    )
+    orig = supabase_setup.urlparse
+    calls: list[str] = []
+
+    def spy(url: str) -> object:
+        calls.append(url)
+        return orig(url)
+
+    monkeypatch.setattr(supabase_setup, "urlparse", spy)
     assert supabase_setup._is_local_supabase_mcp_url("http://127.0.0.1:54321/mcp")
     assert len(calls) == 1
     calls.clear()
