@@ -836,7 +836,8 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
                 "// swift-tools-version: 5.9\n"
                 'let appName = "Leaf"\n'
                 "let package = Package(name: appName, products: [.executable(name: appName, targets: [appName])], "
-                'targets: [.executableTarget(name: appName), .testTarget(name: "LeafTests", dependencies: ["Leaf"])])\n'
+                'targets: [.executableTarget(name: appName, path: "Sources/Leaf"), '
+                '.testTarget(name: "LeafTests", dependencies: ["Leaf"])])\n'
             ),
             "Sources/Leaf/ToolbarView.swift": APPKIT_TOOLBAR,
         },
@@ -845,12 +846,34 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
     native_ready(fixture, fake, monkeypatch)
     ready(fixture.root, fixture)
 
+    ssh_dir = tmp_path / "appkit-swiftnio-ssh"
+    ssh_dir.mkdir()
+    ssh_fixture, ssh_fake = ship_setup(
+        ssh_dir,
+        monkeypatch,
+        files=[file_change("Sources/SSH/ToolbarView.swift", "+  let updated = true")],
+        committed={
+            "Package.swift": (
+                "// swift-tools-version: 5.9\n"
+                'let package = Package(name: "SSHClient", dependencies: ['
+                '.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")], '
+                'targets: [.executableTarget(name: "SSH", dependencies: ['
+                '.product(name: "NIOCore", package: "swift-nio"), '
+                '.product(name: "NIOPosix", package: "swift-nio")])])\n'
+            ),
+            "Sources/SSH/ToolbarView.swift": APPKIT_TOOLBAR,
+        },
+        packages=[{"path": ".", "language": "swift", "checks": []}],
+    )
+    native_ready(ssh_fixture, ssh_fake, monkeypatch)
+    ready(ssh_fixture.root, ssh_fixture)
+
     for manifest in (
         'let d = [.product(name: "Leaf", package: "leaf")]\n',
         'let d = [.product(name: "HummingbirdCore", package: "hummingbird")]\n',
-        'let d = [.product(name: "NIOHTTP1", package: "swift-nio")]\n',
+        'let vaporPkg = "vapor"\nlet d = [.product(name: "Vapor", package: vaporPkg)]\n',
         '.package(url: "https://github.com/vapor/leaf.git", from: "4.0.0")\n',
-        '.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")\n',
+        'let vaporURL = "https://github.com/vapor/vapor.git"\n.package(url: vaporURL, from: "4.0.0")\n',
         '.package(path: "../Vapor")\n',
     ):
         (fixture.root / "Package.swift").write_text(manifest)
@@ -859,7 +882,7 @@ def test_swift_package_named_leaf_stays_native_while_leaf_dependency_fails_close
         ), manifest
 
 
-def test_empty_visible_swift_server_with_static_resource_html_or_swiftnio_fails_closed(
+def test_empty_visible_swift_server_with_static_resource_html_or_const_vapor_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import ui_proof
@@ -873,9 +896,14 @@ def test_empty_visible_swift_server_with_static_resource_html_or_swiftnio_fails_
             },
         ),
         (
-            "swiftnio-pkg",
+            "vapor-const-url",
             {
-                "Package.swift": '.package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0")\n',
+                "Package.swift": (
+                    'let vaporURL = "https://github.com/vapor/vapor.git"\n'
+                    'let vaporPkg = "vapor"\n'
+                    "let package = Package(dependencies: [.package(url: vaporURL)], "
+                    'targets: [.executableTarget(name: "Server", dependencies: [.product(name: "Vapor", package: vaporPkg)])])\n'
+                ),
                 "Sources/Server/Handler.swift": 'let title = "Home"\n',
             },
         ),
