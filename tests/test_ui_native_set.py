@@ -466,3 +466,24 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     assert not native_ui.backing_record_is_web(
         repo, native_reused_head, visible, {"d4"}, lambda _: True
     )
+
+    legacy_native_head = "e" * 40
+    (look_dir / f"{middle}-direct.json").write_text(
+        json.dumps(
+            {
+                "head": middle,
+                "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
+            }
+        )
+    )
+    (look_dir / f"{legacy_native_head}-legacy.json").write_text(
+        json.dumps(
+            {
+                "head": legacy_native_head,
+                "images": [{"sha256": "d4", "read_at": "T4", "carried_from": middle}],
+            }
+        )
+    )
+    assert not native_ui.backing_record_is_web(
+        repo, legacy_native_head, visible, {"d4"}, lambda _: True
+    )
