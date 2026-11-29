@@ -284,6 +284,9 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             '"./parser": {"import": "./src/esm/parser.mjs", "require": "./src/cjs/parser.cjs"}, '
             '"./node-first": {"node": "./src/node/parser.mjs", "import": "./src/esm/node_fallback.mjs"}, '
             '"./bun-first": {"bun": "./src/bun/parser.mjs", "node": "./src/node/bun_fallback.mjs"}, '
+            '"./bun-explicit": {"bun": "./src/bun/explicit.mjs", "node": "./src/node/explicit.mjs"}, '
+            '"./node-explicit": {"bun": "./src/bun/node_test_skip.mjs", "node": "./src/node/node_test_hit.mjs"}, '
+            '"./invalid-first": ["dist/parser.mjs", "./src/node/fallback_hit.mjs"], '
             '"./dual": {"import": "./src/esm/dual.mjs", "require": "./src/cjs/dual.cjs"}, '
             '"./json-parser": "./src/modules/parser.ts", '
             '"./vendor-only": "./src/modules/vendor_only.ts"}}\n'
@@ -294,6 +297,11 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/esm/node_fallback.mjs": "export const nodeParse = (s) => s;\n",
         "packages/api/src/bun/parser.mjs": "export const bunParse = (s) => s;\n",
         "packages/api/src/node/bun_fallback.mjs": "export const bunParse = (s) => s;\n",
+        "packages/api/src/bun/explicit.mjs": "export const bunExp = (s) => s;\n",
+        "packages/api/src/node/explicit.mjs": "export const bunExp = (s) => s;\n",
+        "packages/api/src/bun/node_test_skip.mjs": "export const nodeExp = (s) => s;\n",
+        "packages/api/src/node/node_test_hit.mjs": "export const nodeExp = (s) => s;\n",
+        "packages/api/src/node/fallback_hit.mjs": "export const fbHit = (s) => s;\n",
         "packages/api/src/esm/dual.mjs": "export const dual = (s) => s;\n",
         "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s };\n",
         "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s;\n",
@@ -350,13 +358,26 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { parse } from "@workspace/api/parser";\n'
             'import { nodeParse } from "@workspace/api/node-first";\n'
             'import { bunParse } from "@workspace/api/bun-first";\n'
+            'import { fbHit } from "@workspace/api/invalid-first";\n'
             'import { p as distP } from "@workspace/distpkg";\n'
             'import { parseJson } from "@workspace/api/json-parser";\n'
             'import { wildMod } from "@workspace/wild/parser";\n'
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
             'const { dual } = require("@workspace/api/dual");\n'
-            "fc.assert(fc.property(fc.string(), (s) => sign(s) === distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s)))))))))) && check(s)));\n"
+            "fc.assert(fc.property(fc.string(), (s) => sign(s) === fbHit(distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))))))) && check(s)));\n"
+        ),
+        "apps/web/tests/bun_runner.test.ts": (
+            'import { test } from "bun:test";\n'
+            'import fc from "fast-check";\n'
+            'import { bunExp } from "@workspace/api/bun-explicit";\n'
+            'test("bun", () => fc.assert(fc.property(fc.string(), (s) => bunExp(s) === s)));\n'
+        ),
+        "apps/worker/tests/node_runner.test.ts": (
+            'import test from "node:test";\n'
+            'import fc from "fast-check";\n'
+            'import { nodeExp } from "@workspace/api/node-explicit";\n'
+            'test("node", () => fc.assert(fc.property(fc.string(), (s) => nodeExp(s) === s)));\n'
         ),
         "packages/web/tests/test_py_cross.py": (
             "from hypothesis import given, strategies as st\n"
@@ -404,6 +425,11 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/esm/node_fallback.mjs": "export const nodeParse = (s) => s.trim();\n",
         "packages/api/src/bun/parser.mjs": "export const bunParse = (s) => s.trim();\n",
         "packages/api/src/node/bun_fallback.mjs": "export const bunParse = (s) => s.trim();\n",
+        "packages/api/src/bun/explicit.mjs": "export const bunExp = (s) => s.trim();\n",
+        "packages/api/src/node/explicit.mjs": "export const bunExp = (s) => s.trim();\n",
+        "packages/api/src/bun/node_test_skip.mjs": "export const nodeExp = (s) => s.trim();\n",
+        "packages/api/src/node/node_test_hit.mjs": "export const nodeExp = (s) => s.trim();\n",
+        "packages/api/src/node/fallback_hit.mjs": "export const fbHit = (s) => s.trim();\n",
         "packages/api/src/esm/dual.mjs": "export const dual = (s) => s.trim();\n",
         "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s.trim() };\n",
         "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s.trim();\n",
@@ -439,33 +465,42 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
     assert auth["has_pbt"] is False
     assert auth["priority"] == "HIGH"
     assert auth["cochanged_pbt_hints"] == ["apps/web/tests/auth.test.ts"]
-    assert by_path["apps/api/src/billing/index.ts"]["has_pbt"] is True
-    assert by_path["apps/api/src/tokens/index.ts"]["has_pbt"] is True
-    assert by_path["apps/api/src/session/index.ts"]["has_pbt"] is True
-    assert by_path["packages/api/src/esm/parser.mjs"]["has_pbt"] is True
-    assert by_path["packages/api/src/cjs/parser.cjs"]["has_pbt"] is False
-    assert by_path["packages/api/src/node/parser.mjs"]["has_pbt"] is True
-    assert by_path["packages/api/src/esm/node_fallback.mjs"]["has_pbt"] is False
-    assert by_path["packages/api/src/bun/parser.mjs"]["has_pbt"] is False
-    assert by_path["packages/api/src/node/bun_fallback.mjs"]["has_pbt"] is True
-    assert by_path["packages/api/src/esm/dual.mjs"]["has_pbt"] is False
-    assert by_path["packages/api/src/cjs/dual.cjs"]["has_pbt"] is True
-    assert by_path["packages/api/src/modules/parser.ts"]["has_pbt"] is True
-    assert by_path["packages/api/src/other/parser.ts"]["has_pbt"] is False
-    assert by_path["packages/api/src/modules/vendor_only.ts"]["has_pbt"] is False
-    assert by_path["packages/wild/src/modules/parser.mjs"]["has_pbt"] is True
-    assert by_path["packages/wild/src/shared/parser.mjs"]["has_pbt"] is False
-    assert by_path["packages/wild/src/parser.mjs"]["has_pbt"] is False
-    assert by_path["packages/distpkg/src/portable/parser.mjs"]["has_pbt"] is False
-    assert by_path["packages/typespkg/src/parser.ts"]["has_pbt"] is False
-    assert by_path["packages/typeval/src/schema.ts"]["has_pbt"] is True
-    assert by_path["packages/lib/src/modules/formatter.ts"]["has_pbt"] is False
-    assert by_path["packages/api/auth.py"]["has_pbt"] is False
-    assert by_path["packages/api/integrations/auth.py"]["has_pbt"] is True
-    assert by_path["packages/api/billing.py"]["has_pbt"] is True
-    assert by_path["packages/api/app/billing.py"]["has_pbt"] is False
-    assert by_path["packages/api/integrations/billing.py"]["has_pbt"] is False
-    assert by_path["crates/api/src/ledger.rs"]["has_pbt"] is True
-    assert by_path["crates/api/src/integrations/ledger.rs"]["has_pbt"] is False
-    assert by_path["crates/api/src/billing.rs"]["has_pbt"] is False
-    assert by_path["crates/api/src/integrations/billing.rs"]["has_pbt"] is True
+    expected_pbt = {
+        "apps/api/src/billing/index.ts": True,
+        "apps/api/src/tokens/index.ts": True,
+        "apps/api/src/session/index.ts": True,
+        "packages/api/src/esm/parser.mjs": True,
+        "packages/api/src/cjs/parser.cjs": False,
+        "packages/api/src/node/parser.mjs": True,
+        "packages/api/src/esm/node_fallback.mjs": False,
+        "packages/api/src/bun/parser.mjs": False,
+        "packages/api/src/node/bun_fallback.mjs": True,
+        "packages/api/src/bun/explicit.mjs": True,
+        "packages/api/src/node/explicit.mjs": False,
+        "packages/api/src/bun/node_test_skip.mjs": False,
+        "packages/api/src/node/node_test_hit.mjs": True,
+        "packages/api/src/node/fallback_hit.mjs": True,
+        "packages/api/src/esm/dual.mjs": False,
+        "packages/api/src/cjs/dual.cjs": True,
+        "packages/api/src/modules/parser.ts": True,
+        "packages/api/src/other/parser.ts": False,
+        "packages/api/src/modules/vendor_only.ts": False,
+        "packages/wild/src/modules/parser.mjs": True,
+        "packages/wild/src/shared/parser.mjs": False,
+        "packages/wild/src/parser.mjs": False,
+        "packages/distpkg/src/portable/parser.mjs": False,
+        "packages/typespkg/src/parser.ts": False,
+        "packages/typeval/src/schema.ts": True,
+        "packages/lib/src/modules/formatter.ts": False,
+        "packages/api/auth.py": False,
+        "packages/api/integrations/auth.py": True,
+        "packages/api/billing.py": True,
+        "packages/api/app/billing.py": False,
+        "packages/api/integrations/billing.py": False,
+        "crates/api/src/ledger.rs": True,
+        "crates/api/src/integrations/ledger.rs": False,
+        "crates/api/src/billing.rs": False,
+        "crates/api/src/integrations/billing.rs": True,
+    }
+    for rel, expected in expected_pbt.items():
+        assert by_path[rel]["has_pbt"] is expected, rel

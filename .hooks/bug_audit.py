@@ -560,7 +560,14 @@ def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     )
 
 
-def _test_uses_bun(test_path: str, bun_dirs: set[str]) -> bool:
+def _test_uses_bun(
+    test_path: str, js_specs: list[tuple[str, str]], bun_dirs: set[str]
+) -> bool:
+    specs = {spec.strip().lower() for spec, _ in js_specs}
+    if specs & {"bun:test", "bun"}:
+        return True
+    if "node:test" in specs:
+        return False
     if not bun_dirs:
         return False
     if "" in bun_dirs:
@@ -590,7 +597,7 @@ def _scan_pbt_tests(
         text = path.read_text(errors="replace")
         if _has_pbt_construct(name, text):
             meta = _parse_pbt_test_meta(name, text)
-            meta.uses_bun = _test_uses_bun(name, bun_dirs)
+            meta.uses_bun = _test_uses_bun(name, meta.js_pkg_imports, bun_dirs)
             pbt_links[name] = meta
     return pbt_links
 
@@ -667,11 +674,15 @@ def _load_pkg_manifest(root: Path, prod_pkg: str) -> JsPkgManifest:
 
 
 def _resolve_export_leaf(value: str, prod_pkg: str, stem: str | None) -> str | None:
+    if not value.startswith("./"):
+        return None
     raw = value.replace("*", stem) if stem is not None else value
     if raw.endswith(".d.ts") or "*" in raw:
         return None
-    norm = posixpath.normpath(f"{prod_pkg}/{raw}")
-    return None if norm.startswith("..") else norm.lower()
+    rel = posixpath.normpath(raw)
+    if rel == ".." or rel.startswith("../"):
+        return None
+    return f"{prod_pkg}/{rel}".lower()
 
 
 def _resolve_export_cond(
