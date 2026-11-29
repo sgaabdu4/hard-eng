@@ -72,6 +72,7 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
         "command": ["python3", "sync.py"],
     }
     root_js: Group = {"path": ".", "language": "javascript", "checks": []}
+    root_js_slash: Group = {"path": "./", "language": "javascript", "checks": []}
     assert not gate_schedule.writes(deployment)
     assert not gate_schedule.writes(container)
     assert not gate_schedule.writes(custom_ro)
@@ -80,6 +81,7 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     ordered_root_js = gate_schedule.gate_order([(root_js, tests), (shared, deployment)])
     assert [gate["name"] for _, gate in ordered_root_js] == ["tests", "deployment"]
     assert gate_schedule.waits((root_js, tests), (shared, deployment), {})
+    assert gate_schedule.waits((root_js_slash, tests), (shared, deployment), {})
     ordered = gate_schedule.gate_order(
         [(app, tests), (shared, custom_ro), (shared, deployment), (shared, security)]
     )
