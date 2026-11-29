@@ -70,8 +70,15 @@ def test_release_cutoff_floors_to_the_utc_day() -> None:
 
 
 def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    for name in (
+        "CI",
+        "UV_CACHE_DIR",
+        "HARD_ENG_TOOLS_DIR",
+        "MISE_STATE_DIR",
+        "MISE_DATA_DIR",
+        "MISE_CACHE_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
     return str(tmp_path / "runner/hard-eng-tools/uv-cache")
 

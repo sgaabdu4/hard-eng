@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from decimal import Decimal
 from fnmatch import fnmatchcase
+from glob import has_magic
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -53,7 +54,9 @@ MOVED_VARIABLES = {
 }
 SHORT_CONFIG = re.compile(r"-c(?!-)")
 CHECK_LINE = re.compile(r'(\.hooks/hard-eng\.py check --base "\$BASE_SHA")')
-IMPACT_LINE = re.compile(r'(\.hooks/hard-eng\.py impact --base "\$BASE_SHA")')
+IMPACT_LINE = re.compile(
+    r'(\.hooks/hard-eng\.py impact --base "\$BASE_SHA")(?! --shard\b)'
+)
 JOB_NAME = re.compile(r"(?m)^  ([\w-]+):\n")
 SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
@@ -197,6 +200,19 @@ def _pytest_discovery(directory: Path) -> tuple[Path, list[str], list[str]]:
     return folder, ["."], ["test_*.py", "*_test.py"]
 
 
+def _testpath_starts(base: Path, entry: str) -> list[Path]:
+    raw = (
+        sorted(base.glob(entry))
+        if has_magic(entry) and not Path(entry).is_absolute()
+        else [base / entry]
+    )
+    return [
+        resolved
+        for path in raw
+        if (resolved := path.resolve()).exists() and resolved.is_relative_to(base)
+    ]
+
+
 def discover_test_files(
     root: Path, group: Group, every: list[Group] | None = None
 ) -> tuple[Path, dict[str, int]]:
@@ -211,21 +227,19 @@ def discover_test_files(
     ]
     sizes: dict[str, int] = {}
     for entry in testpaths:
-        start = (base / entry).resolve()
-        if not start.exists():
-            continue
-        items = [start] if start.is_file() else start.rglob("*.py")
-        for path in items:
-            if not path.is_file() or not any(
-                fnmatchcase(path.name, pattern) for pattern in patterns
-            ):
-                continue
-            rel = path.relative_to(base)
-            if SKIP_TEST_DIRS & set(rel.parts) or any(
-                path.is_relative_to(child) for child in children
-            ):
-                continue
-            sizes[rel.as_posix()] = path.stat().st_size
+        for start in _testpath_starts(base, entry):
+            items = [start] if start.is_file() else sorted(start.rglob("*.py"))
+            for path in items:
+                if not path.is_file() or not any(
+                    fnmatchcase(path.name, pattern) for pattern in patterns
+                ):
+                    continue
+                rel = path.relative_to(base)
+                if SKIP_TEST_DIRS & set(rel.parts) or any(
+                    path.is_relative_to(child) for child in children
+                ):
+                    continue
+                sizes[rel.as_posix()] = path.stat().st_size
     return base, sizes
 
 
@@ -778,16 +792,30 @@ def add_fallow_report(template: str, content: str) -> str:
     )
 
 
+def _migrate_split_impact(content: str) -> str:
+    head, found, rest = content.partition("\n  checks:\n")
+    if not found or "\n  tests:\n" not in rest:
+        return content
+    checks, sep, tail = rest.partition("\n  tests:\n")
+    tests, gate_sep, gate_job = tail.partition("\n  hard-eng:\n")
+    if " --shard rest" in checks:
+        checks = IMPACT_LINE.sub(r"\1 --shard rest", checks)
+    if ' --shard "$SHARD"' in tests:
+        tests = IMPACT_LINE.sub(r'\1 --shard "$SHARD"', tests)
+    return head + found + checks + sep + tests + gate_sep + gate_job
+
+
 def one_job(content: str) -> str:
     """The one-job workflow back from the generated split form; any other workflow is unchanged."""
-    shards = SHARD_LIST.search(content)
-    head, found, rest = content.partition(CHECKS_HEADER)
+    normalized = _migrate_split_impact(content)
+    shards = SHARD_LIST.search(normalized)
+    head, found, rest = normalized.partition(CHECKS_HEADER)
     if shards is None or not found:
         return content
     body = rest.partition("\n  tests:\n")[0].replace(" --shard rest", "")
     restored = head + HEADER + body
-    numbers = content[shards.end(1) : shards.end() - 1]
-    return restored if split_job(restored, numbers) == content else content
+    numbers = normalized[shards.end(1) : shards.end() - 1]
+    return restored if split_job(restored, numbers) == normalized else content
 
 
 def split_test_shards(config: GateConfig, content: str) -> str:
@@ -809,7 +837,8 @@ def split_test_shards(config: GateConfig, content: str) -> str:
     numbers = ", ".join(str(number) for number in range(1, count + 1))
     names = JOB_NAME.findall(content.partition("\njobs:\n")[2])
     if names == ["checks", "tests", "hard-eng"]:
-        return SHARD_LIST.sub(lambda match: match[1] + numbers + "]", content)
+        updated = _migrate_split_impact(content)
+        return SHARD_LIST.sub(lambda match: match[1] + numbers + "]", updated)
     split = split_job(content, numbers)
     if split is None:
         print(SHARD_NOTE, file=sys.stderr)
