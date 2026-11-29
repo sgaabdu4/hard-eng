@@ -36,6 +36,7 @@ _RESOLVE_ENV_VARS = (
     *_TEMP_ENV_VARS,
 )
 _SYSTEM_UV_CONFIGS: tuple[str, ...] = ("/etc/uv/uv.toml",)
+_UV_TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALLBACK_TEMP_DIRS = ("/tmp", "/var/tmp", "/usr/tmp")
 _NO_SAFE_TEMP_MSG = (
     "Dart pubspec.yaml audit could not find a writable temporary directory "
@@ -259,12 +260,14 @@ def _resolve_env_path(
     return resolved
 
 
-def _uv_config_candidates() -> list[str]:
+def _uv_config_candidates(
+    root_resolved: Path, root_id: tuple[int, int] | None
+) -> list[str]:
     candidates: list[str] = []
-    if raw_cfg := os.environ.get("UV_CONFIG_FILE"):
-        candidates.append(raw_cfg)
-    if raw_xdg := os.environ.get("XDG_CONFIG_HOME"):
-        candidates.append(str(Path(raw_xdg) / "uv" / "uv.toml"))
+    raw_xdg = os.environ.get("XDG_CONFIG_HOME")
+    safe_xdg = _resolve_env_path(raw_xdg, root_resolved, root_id) if raw_xdg else None
+    if safe_xdg is not None:
+        candidates.append(str(safe_xdg / "uv" / "uv.toml"))
     else:
         raw_home = os.environ.get("HOME")
         candidates.append(str(Path(raw_home or "~") / ".config" / "uv" / "uv.toml"))
@@ -283,7 +286,13 @@ def _uv_config_candidates() -> list[str]:
 def _find_safe_uv_config(
     root_resolved: Path, root_id: tuple[int, int] | None
 ) -> str | None:
-    for raw in _uv_config_candidates():
+    if os.environ.get("UV_NO_CONFIG", "").strip().lower() in _UV_TRUTHY:
+        return None
+    if (raw_cfg := os.environ.get("UV_CONFIG_FILE")) and (
+        safe_cfg := _resolve_env_path(raw_cfg, root_resolved, root_id)
+    ):
+        return str(safe_cfg)
+    for raw in _uv_config_candidates(root_resolved, root_id):
         safe = _resolve_env_path(raw, root_resolved, root_id)
         if safe is None:
             continue
