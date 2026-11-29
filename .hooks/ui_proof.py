@@ -918,7 +918,10 @@ def merged_problem(
             return None
         if at_merge != problem:
             notes.append(f"At the merge commit: {at_merge}")
-    digests = {sha256(download(root, url)) for url in after_urls}
+    try:
+        digests = {sha256(download(root, url)) for url in after_urls}
+    except ValueError:
+        digests = set()
     later, refused = later_base_commits(
         root, merged, pull.base_ref, pull.head_sha, digests
     )
