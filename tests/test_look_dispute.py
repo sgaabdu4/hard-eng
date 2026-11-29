@@ -513,3 +513,147 @@ def test_a_record_that_carries_one_image_keeps_the_disputes_it_rests_on(
     (project / "src/form.ts").write_text(FORM.replace(">= 0", "> 0"))
     head = commit(project, "the rule changed")
     assert not look_dispute.cites_hold(project, head, record)
+
+
+EMAIL = "Email label"
+PREMISE = "Fields marked required carry an asterisk"
+WIDTHS = [
+    f'image-{n}.png: {EMAIL} [judgement] the label has no asterisk, against "{PREMISE}"'
+    for n in (1, 2, 3)
+]
+DISPROVE = "Premise: Fields marked required carry an asterisk\nDISPUTE: disproved\nRelies on: cite 1 line 2"
+SHEET = {"src/form.ts": FORM, "DESIGN.md": DESIGN_LINES}
+
+
+def found_widths(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lines: dict[str, list[str]],
+) -> list[Path]:
+    """One head with three images; each rule name maps to the items of its Fail line."""
+    monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
+    write_files(project, SHEET)
+    commit(project, "sources")
+    images = make_images(project, 3)
+    rules = [
+        f"{name}: Fail — {'; '.join(lines[name])} Fix: change it."
+        if name in lines
+        else f"{name}: Pass — ok"
+        for name, _ in usability_rules()
+    ]
+    details = [f"Image image-{n}.png: a form" for n in (1, 2, 3)]
+    install_agent(tmp_path, "claude", 3, "\n".join([*rules, *details, "VERDICT: findings"]))
+    assert run_look(project, "codex", images)["outcome"] == "findings"
+    return images
+
+
+def test_one_dispute_clears_the_same_element_at_every_width_when_it_is_disproved(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
+    install_agent(tmp_path, "claude", 3, DISPROVE)
+    assert dispute(project, images, WIDTHS[1], ["src/form.ts:2-2"]) == 0
+    after = stored(project, images)
+    assert after["outcome"] == "clean"
+    assert not any("Fail" in line for line in cast(list[str], after["rules"]))
+    held = cast(list[dict[str, object]], after["disputes"])
+    assert len(held) == 1
+    assert held[0]["items"] == WIDTHS
+
+
+def test_one_dispute_leaves_the_same_element_at_every_width_when_it_stands(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
+    before = stored(project, images)["rules"]
+    install_agent(tmp_path, "claude", 3, f"Premise: {PREMISE}\n{STANDS}")
+    assert dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"]) == 1
+    after = stored(project, images)
+    assert after["rules"] == before
+    held = cast(list[dict[str, object]], after["disputes"])
+    assert len(held) == 1
+    assert held[0]["items"] == WIDTHS
+
+
+def test_the_dispute_prompt_holds_every_frame_and_asks_for_the_premise(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
+    log = install_agent(tmp_path, "claude", 3, DISPROVE)
+    dispute(project, images, WIDTHS[2], ["src/form.ts:2-2"])
+    call = json.loads(log.read_text())
+    assert call["files"] == ["image-1.png", "image-2.png", "image-3.png"]
+    for item in WIDTHS:
+        assert item in call["stdin"]
+    assert "the premise" in call["stdin"]
+    assert "`Premise: " in call["stdin"]
+
+
+def test_a_disproved_answer_with_no_premise_changes_nothing(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
+    install_agent(
+        tmp_path, "claude", 3, "Premise: none\nDISPUTE: disproved\nRelies on: cite 1 line 2"
+    )
+    before = record_file(project, images).read_text()
+    with pytest.raises(ValueError, match="no premise"):
+        dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"])
+    assert record_file(project, images).read_text() == before
+
+
+def test_a_dispute_judges_each_frame_that_the_item_names_and_no_other_element(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = f'image-2.png: Phone label [judgement] no asterisk, against "{PREMISE}"'
+    elsewhere = "image-3.png: Email label [judgement] the hint is hard to read"
+    images = found_widths(
+        tmp_path,
+        project,
+        monkeypatch,
+        {"Design system": [WIDTHS[0], WIDTHS[1], other], "Messages": [elsewhere]},
+    )
+    install_agent(tmp_path, "claude", 3, DISPROVE)
+    assert dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"]) == 1
+    rules = cast(list[str], stored(project, images)["rules"])
+    kept = next(line for line in rules if line.startswith("Design system:"))
+    assert WIDTHS[0] not in kept
+    assert WIDTHS[1] not in kept
+    assert other in kept
+    assert elsewhere in next(line for line in rules if line.startswith("Messages:"))
+
+
+def test_a_second_dispute_of_the_same_element_at_the_same_head_is_refused(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = found_widths(tmp_path, project, monkeypatch, {"Design system": WIDTHS})
+    install_agent(tmp_path, "claude", 3, f"Premise: {PREMISE}\n{STANDS}")
+    assert dispute(project, images, WIDTHS[0], ["src/form.ts:2-2"]) == 1
+    install_agent(tmp_path, "claude", 3, DISPROVE)
+    assert "already decided" in refused(project, images, WIDTHS[2], ["src/form.ts:2-2"])
+    assert len(cast(list[object], stored(project, images)["disputes"])) == 1
+
+
+def test_a_code_decided_item_of_the_same_element_stays_when_the_others_are_disproved(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
+    write_files(project, {"src/form.ts": FORM, "DESIGN.md": DESIGN})
+    commit(project, "sources")
+    images = make_images(project, 1)
+    finding: dict[str, object] = {"rule": "text-size", "at": "Hint", "px": 9}
+    measured = values(texts=[text_fact("Hint", 10.5, under=True)])
+    ui_measure.write_record(
+        project, images[0], 1280, [finding], "/kpi", measured=measured
+    )
+    judged = f"image-1.png: Hint [judgement] the hint looks faint {CITE}"
+    install_agent(
+        tmp_path, "claude", 1, answer_with(f"image-1.png: Hint [size]; {judged} Fix: bigger")
+    )
+    run_look(project, "codex", images)
+    install_agent(tmp_path, "claude", 1, DISPROVE)
+    dispute(project, images, judged, ["src/form.ts:2-2"])
+    line = design_line(stored(project, images))
+    assert judged not in line
+    assert " — code: " in line
