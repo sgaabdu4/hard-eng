@@ -1,0 +1,57 @@
+# New visual design workflow, Stranger Judge critique, and Visual Artifact skill
+
+Status: Complete
+
+## Outcome + scope
+
+Adds three capabilities without breaking brownfield repos or existing `look` / `DESIGN.md` / `ux.md` gates: (1) a 5-step new visual design workflow (`.agents/skills/he-plan/references/new-design.md`) routed from `he-plan/SKILL.md`, `he-plan/references/ux.md`, and `he/references/workflow.md`, with optional `## References` and AI-Look Ban starter defaults in `.agents/skills/he/templates/DESIGN.md` and UI-kit guidance in `.agents/skills/codebase-design/references/ui.md`; (2) opt-in fresh-context Stranger Judge critique (`look <images> --critique --refs <1-3 ref images>`) implemented in `.hooks/look_critique.py` and wired in `.hooks/look.py` without changing default `look` or PR gate records; and (3) a new `.agents/skills/visual-artifact/` skill (`SKILL.md` + `agents/openai.yaml`) for standalone HTML explainers, custom visual diagrams, and general printable PDFs with real materials, data integrity, and rendered verification. Non-goals: changing `plans.py:validate_documents`, adding bullets under `ux.md`'s `- Usability =`, hard-banning `Inter` or purple in `ui_whole.py`/`ui_rules.py`, changing `browser.py:WIDTHS`, or altering default `look` / `ship` gate behavior.
+
+## Sources + coverage
+
+Sources: N/A — the task prompt is the sole source.
+Deliverables: None
+
+## Repository context
+
+Owners: `.agents/skills/he-plan/references/new-design.md` owns the 5-step new visual design workflow; `.agents/skills/he/templates/DESIGN.md` owns starter `DESIGN.md` defaults; `.agents/skills/codebase-design/references/ui.md` owns `ui_library` UI-kit guidance; `.hooks/look_critique.py` + `.hooks/look.py` own `look --critique --refs`; `.agents/skills/visual-artifact/` owns standalone HTML/PDF visual artifacts.
+Same cause: N/A — new workflow, CLI submode, and skill package.
+Single source: `new-design.md` is the single owner of the 5-step new-project design trigger and workflow (`he-plan/SKILL.md`, `ux.md`, and `workflow.md` route to it with matching trigger wording); `ui.md` owns `ui_library` UI-kit guidance; `ux.md` owns web motion rules and Usability rules; `look_reviewer.py` owns fresh cross-agent reviewer execution and `claude_proof`/`codex_proof` image-open verification, reused directly by `look_critique.py`. Searched `.hooks/`, `.agents/skills/`, and `pyproject.toml` (`known_first_party`).
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — implementing PR C (`feat/new-design-and-visual-artifacts`) in an isolated git worktree; commit locally without pushing or opening a PR.
+
+## Acceptance + steps
+
+- [x] `look --critique --refs` validates 1–3 existing reference images, rejects `--refs` without `--critique`, rejects `--dispute`/`--plan`/`--all` combinations, and builds the stranger rubric prompt → `tests/test_look_critique.py::test_refs_requires_critique_and_validates_count_and_files` + `tests/test_look_critique.py::test_prompt_includes_refs_targets_and_stranger_rubric`
+- [x] `look --critique --refs` proves via `claude_proof` and `codex_proof` that the fresh reviewer opened both reference screenshots and target screenshots, refuses missing scores, and leaves normal `look` records untouched → `tests/test_look_critique.py::test_critique_proves_both_ref_and_target_images_were_opened` + `tests/test_look_critique.py::test_critique_refuses_answer_without_score_line` + `tests/test_look_critique.py::test_normal_look_remains_unchanged`
+- [x] New visual design workflow (`new-design.md`) and routes (`he-plan/SKILL.md`, `ux.md`, `workflow.md`, `templates/DESIGN.md`, `codebase-design/references/ui.md`) resolve all links, stay within Codex's 8,000-byte skill limit, document valid CLI flags, and preserve `ux.md` usability and `DESIGN.md` template invariants → `tests/test_skill_links.py::test_distributed_skill_links_resolve` + `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit` + `tests/test_skill_links.py::test_documented_commands_and_flags_exist` + `tests/test_ui_text_rows.py::test_templates_point_to_the_one_source`
+- [x] New `visual-artifact` skill loads cleanly, routes positive HTML/PDF explainer requests without capturing `client-report` or `he-plan` requests, and stays under `MAX_SIMILARITY = 0.4` → `tests/test_skill_routing.py::test_every_request_picks_its_own_skill` + `tests/test_skill_routing.py::test_no_two_descriptions_are_too_alike` + `tests/test_skill_routing.py::test_visual_artifact_boundary_against_client_report_and_he_plan`
+- [x] Independent Skill Prose Reader (`research` subagent) reviewed all new and edited skill files against `origin/develop`; every quoted sentence was revised and re-verified clean → N/A — qualitative skill prose review verified by fresh `research` subagent.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: Branch `feat/new-design-and-visual-artifacts` created cleanly from `origin/develop` (`961a94a1`); existing `look`, `plans`, `skill_links`, `skill_routing`, and `ui_text_rows` suites pass.
+Execution: Single builder in isolated worktree + fresh `research` subagent as Skill Prose Reader.
+
+## Risks + recovery
+
+Low risk: `look --critique` is strictly opt-in and does not touch `.hard-eng/look/` PR gate records or `plans.py` required headings; AI-Look Ban defaults live only in `templates/DESIGN.md` and the `--critique` prompt so brownfield repos are unaffected. Undo is reverting the branch commits.
+
+## ux_reference
+
+N/A — no app screen changes; Hard Eng is a CLI and skill repository.
+
+## Verification
+
+Result: Passed
+Evidence: Targeted pytest suite passed (352 passed across `tests/test_skill_routing.py`, `tests/test_skill_links.py`, `tests/test_look.py`, `tests/test_look_carry.py`, `tests/test_look_critique.py`, `tests/test_plans.py`, `tests/test_ui_quality.py`, `tests/test_updates.py`, and `tests/test_setup.py`), plus `tests/test_ui_text_rows.py` (7 passed), `ruff format --check`, `ruff check`, `ruff check --select C901,PLR0912,PLR0915 .hooks tests`, `biome ci --config-path .agents/biome.json .agents/skills` (191 files, 0 warnings), and `hard-eng.py check --plan-stage Complete --base origin/develop --quick --without-dependents`. Fresh Skill Prose Reader (`research` subagent) reviewed all 8 new/edited skill files against `origin/develop`; every quoted sentence was revised and verified clean.
+E2E: N/A — CLI submode and skill package verified via automated unit, link, routing, and formatting suites with fake Claude/Codex reviewer streams.
+Real service: N/A — no outside service is called.
+Retro: No repeated failure. Two early checks caught subtle constraints before commit: `he-plan/SKILL.md` was 1 byte below Codex's 8,000-byte cap (caught by `test_distributed_skills_fit_the_codex_skill_limit`), and `look_command` exceeded ruff's C901/PLR0915 budget before extracting `_parse_look_args` and `_submode_result`; the Skill Prose Reader also eliminated 4-way trigger drift across `new-design.md`, `he-plan/SKILL.md`, `ux.md`, and `workflow.md`.
+
+Delivery target: PR
+Delivery: Pending — required remote proof.
