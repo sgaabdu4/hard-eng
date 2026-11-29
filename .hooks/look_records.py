@@ -277,6 +277,7 @@ def covering_record(
     import look_dispute
 
     decided: set[str] = set()
+    wanted_keys = set(wanted)
     found: list[tuple[int, dict[str, object], set[str]]] = []
     for path in _newest_paths(root):
         record = _read_record(path)
@@ -304,7 +305,7 @@ def covering_record(
             and str(item["sha256"]) not in (failing or ())
         }
         decided.update(str(item["sha256"]) for item in entries)
-        if covered and not (outcome == "findings" and covered >= set(wanted)):
+        if covered and not (outcome == "findings" and covered >= wanted_keys):
             found.append((path.stat().st_mtime_ns, record, covered))
     best = max(found, key=lambda row: (len(row[2]), row[0]), default=None)
     return (best[1], best[2]) if best else None

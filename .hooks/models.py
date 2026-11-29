@@ -281,6 +281,7 @@ def _validate_hosts(
     if not isinstance(raw, dict):
         raise TypeError(f"{label} hosts: expected an object")
     allowed = set(HOSTS)
+    role_set = set(ROLES)
     if unknown := sorted(set(raw) - allowed):
         raise ValueError(f"{label} hosts: unknown hosts {', '.join(unknown)}")
     if not partial and (missing := sorted(allowed - set(raw))):
@@ -289,7 +290,6 @@ def _validate_hosts(
     for host, roles in raw.items():
         if not isinstance(roles, dict):
             raise TypeError(f"{label} hosts.{host}: expected an object")
-        role_set = set(ROLES)
         if bad_roles := sorted(set(roles) - role_set):
             raise ValueError(
                 f"{label} hosts.{host}: unknown roles {', '.join(bad_roles)}"
