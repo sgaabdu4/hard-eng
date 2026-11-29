@@ -1,6 +1,6 @@
 ---
 name: visual-artifact
-description: Standalone HTML or PDF explainer, custom SVG diagram, visual map, infographic, or printable guide showing how something works.
+description: Standalone HTML or PDF explainer, custom SVG diagram, visual map, infographic, or printable guide on a flow, process, or how something works.
 ---
 
 # Visual Artifact
