@@ -35,6 +35,9 @@ func checkUrls(
   }
 
   for row in rows {
+    count += URL(string: row.href, encodingInvalidCharacters: false)?.host?.count ?? 0
+    // ruleid: url-parse-in-loop-swift
+    count += URL(string: base, encodingInvalidCharacters: false)?.host?.count ?? 0
     if let raw = row.optionalUrl {
       count += URL(string: raw)?.host?.count ?? 0
     }

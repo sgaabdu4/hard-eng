@@ -4,10 +4,15 @@ export function checkUrls(
   entries: [string, string][],
   groups: { links: string[] }[],
   base: string,
+  jobPromise: Promise<{ id: string }>,
 ): number {
   const outside = new URL(base);
   const outsideParse = URL.parse(base);
   let count = outside.host.length + (outsideParse?.host.length ?? 0);
+  void jobPromise.then((job) => count + job.id.length + (URL.parse(base)?.host.length ?? 0));
+  count += ids.reduce((acc, item) => acc + new URL(item).host.length, 0);
+  // ruleid: url-parse-in-loop-javascript
+  count += ids.reduce((acc, item) => acc + (URL.parse(base)?.host.length ?? 0) + item.length, 0);
 
   for (const part of new URL(base).pathname.split("/")) {
     count += part.length;
@@ -75,12 +80,27 @@ export function checkUrls(
   }
 
   for (const [key, value] of entries) {
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += (URL.parse(base)?.host.length ?? 0) + key.length;
     count += new URL(value).host.length + key.length;
+    const trimmed = value.trim();
+    count += URL.parse(trimmed)?.host.length ?? 0;
+  }
+
+  for (const { href } of rows) {
+    // ruleid: url-parse-in-loop-javascript-destructuring
+    count += URL.parse(base)?.host.length ?? 0;
+    count += new URL(href).host.length;
   }
 
   // ruleid: url-parse-in-loop-javascript
   const viaParse = ids.map((id) => URL.parse(base)?.host === id);
   const viaDestruct = rows.map(({ href }) => URL.parse(href)?.host);
+  // ruleid: url-parse-in-loop-javascript
+  const viaDestructBad = rows.map(({ href }) => (URL.parse(base)?.host ?? "") + href);
+  const viaTupleOk = entries.map(([k, v]) => (URL.parse(v)?.host ?? "") + k);
+  // ruleid: url-parse-in-loop-javascript
+  const viaTupleBad = entries.map(([k, v]) => (URL.parse(base)?.host ?? "") + k + v);
   ids.forEach((id) => {
     const trimmed = id.trim();
     count += new URL(trimmed).host.length;
@@ -104,5 +124,5 @@ export function checkUrls(
     }
   }
 
-  return count + viaParse.length + viaDestruct.length;
+  return count + viaParse.length + viaDestruct.length + viaDestructBad.length + viaTupleOk.length + viaTupleBad.length;
 }
