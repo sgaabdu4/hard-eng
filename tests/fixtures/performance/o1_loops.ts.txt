@@ -30,6 +30,11 @@ export function checkMembership(
     const rowTags = items[i].tags;
     const fromIndexed = new Set(rowTags);
     count += fromIndexed.size;
+    const sameAllowed = allowed;
+    // ruleid: set-built-in-loop-javascript
+    if (new Set(sameAllowed).has(items[i].id)) {
+      count += 1;
+    }
   }
   return count;
 }

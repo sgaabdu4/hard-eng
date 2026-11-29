@@ -40,4 +40,6 @@ def check_membership(items, allowed, pairs):
             # ruleid: set-built-in-loop-python
             if row.id in set(group_allowed):
                 found.append(row)
+            row_tags = row.tags
+            found.append(set(row_tags))
     return found
