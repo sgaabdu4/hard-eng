@@ -1,5 +1,6 @@
 """The look records that back a head: its own, the clean verdicts and the no-Fail images of findings records that carry from earlier heads one image at a time, and the owner-check line of each rule that the reviewer does not decide."""
 
+import fnmatch
 import json
 import os
 import re
@@ -20,7 +21,7 @@ CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
 NATIVE_LANGUAGES = frozenset(("dart", "swift"))
 WEB_LANGUAGES = frozenset(("javascript", "deno"))
-WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc", "index.html"))
+WEB_MANIFESTS = frozenset(("package.json", "deno.json", "deno.jsonc"))
 WEB_UI_SUFFIXES = frozenset(
     (
         ".tsx",
@@ -40,8 +41,9 @@ WEB_UI_SUFFIXES = frozenset(
         ".jinja2",
     )
 )
+NATIVE_UI_SUFFIXES = frozenset((".dart", ".arb", ".storyboard", ".xib"))
 SWIFT_UI_MARKER = re.compile(
-    r"\bimport\s+(?:SwiftUI|UIKit|AppKit)\b|:\s*(?:[A-Za-z_]\w*\.)*View\b"
+    r"\bimport\s+(?:SwiftUI|UIKit|AppKit|Cocoa)\b|:\s*(?:[A-Za-z_]\w*\.)*(?:View|NSViewController|UIViewController|NSView|UIView)\b"
 )
 SKIP_DIRS = frozenset(
     (
@@ -58,24 +60,38 @@ SKIP_DIRS = frozenset(
 )
 
 
-def _package_languages(root: Path) -> list[tuple[PurePosixPath, str]]:
+def _gate_ui_context(
+    root: Path,
+) -> tuple[list[tuple[PurePosixPath, str]], list[str]]:
     path = root / "hard-eng.gates.json"
     if not path.is_file():
-        return []
+        return [], []
     try:
         raw = json.loads(path.read_text())
     except (OSError, ValueError):
-        return []
-    packages = raw.get("packages") if isinstance(raw, dict) else None
-    if not isinstance(packages, list):
-        return []
-    return [
-        (PurePosixPath(item["path"]), item["language"])
-        for item in packages
-        if isinstance(item, dict)
-        and isinstance(item.get("path"), str)
-        and isinstance(item.get("language"), str)
-    ]
+        return [], []
+    if not isinstance(raw, dict):
+        return [], []
+    raw_packages = raw.get("packages")
+    packages = (
+        [
+            (PurePosixPath(item["path"]), item["language"])
+            for item in raw_packages
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and isinstance(item.get("language"), str)
+        ]
+        if isinstance(raw_packages, list)
+        else []
+    )
+    shipping = raw.get("shipping")
+    raw_ui = shipping.get("ui_paths") if isinstance(shipping, dict) else None
+    ui_paths = (
+        [item for item in raw_ui if isinstance(item, str)]
+        if isinstance(raw_ui, list)
+        else []
+    )
+    return packages, ui_paths
 
 
 def _asset_is_native(
@@ -114,7 +130,7 @@ def _repo_paths(root: Path) -> list[PurePosixPath]:
 
 def _is_native_marker(root: Path, path: PurePosixPath) -> bool:
     suffix = path.suffix.lower()
-    if path.name == "pubspec.yaml" or suffix in {".dart", ".arb"}:
+    if path.name == "pubspec.yaml" or suffix in NATIVE_UI_SUFFIXES:
         return True
     if suffix != ".swift":
         return False
@@ -126,19 +142,26 @@ def _is_native_marker(root: Path, path: PurePosixPath) -> bool:
 
 
 def _is_web_marker(
-    path: PurePosixPath, packages: list[tuple[PurePosixPath, str]]
+    path: PurePosixPath,
+    packages: list[tuple[PurePosixPath, str]],
+    ui_paths: list[str],
 ) -> bool:
-    if (
-        path.name.lower() not in WEB_MANIFESTS
-        and path.suffix.lower() not in WEB_UI_SUFFIXES
-    ):
+    name = path.as_posix()
+    suffix = path.suffix.lower()
+    is_manifest = path.name.lower() in WEB_MANIFESTS
+    in_ui = not ui_paths or any(
+        fnmatch.fnmatchcase(name, pattern) for pattern in ui_paths
+    )
+    is_web_ui = suffix in WEB_UI_SUFFIXES or (suffix == ".html" and in_ui)
+    if not (is_manifest or is_web_ui):
         return False
-    return _asset_is_native(path.as_posix(), packages) is not True
+    return _asset_is_native(name, packages) is not True
 
 
 def _repo_is_native_only(
     root: Path,
     packages: list[tuple[PurePosixPath, str]],
+    ui_paths: list[str],
 ) -> bool:
     if any(language in WEB_LANGUAGES for _, language in packages):
         return False
@@ -148,7 +171,7 @@ def _repo_is_native_only(
             continue
         if nonproduction_source(Path(path.as_posix())):
             continue
-        if _is_web_marker(path, packages):
+        if _is_web_marker(path, packages, ui_paths):
             return False
         if not has_native and _is_native_marker(root, path):
             has_native = True
@@ -171,13 +194,13 @@ def native_visible_set(
         return False
     if root is None:
         return any(name.endswith(native_suffixes) for name in visible)
-    packages: list[tuple[PurePosixPath, str]] = _package_languages(root)
+    packages, ui_paths = _gate_ui_context(root)
     flags = [_asset_is_native(name, packages) for name in others]
     if any(flag is False for flag in flags):
         return False
     if all(flag is True for flag in flags):
         return True
-    return _repo_is_native_only(root, packages)
+    return _repo_is_native_only(root, packages, ui_paths)
 
 
 def _read_record(path: Path) -> dict[str, object] | None:

@@ -137,13 +137,46 @@ def test_native_assets_are_native_only_when_owned_by_native_packages(
     (swiftpm / "Sources/App/Panel.swift").write_text(
         "import SwiftUI\nstruct Panel: View { var body: some View { EmptyView() } }\n"
     )
-    (swiftpm / "Resources").mkdir()
-    (swiftpm / "Resources/ThirdPartyNotices.html").write_text("<html>Notices</html>\n")
-    (swiftpm / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    (swiftpm / "Resources/Help").mkdir(parents=True)
+    (swiftpm / "Resources/Help/index.html").write_text("<html>Help</html>\n")
+    (swiftpm / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "packages": [],
+                "shipping": {"ui_paths": ["Sources/App/*", "Resources/*.svg"]},
+            }
+        )
+    )
     assert ui_proof.is_native(["Resources/example.svg"], swiftpm)
     assert ui_proof.is_native(["Resources/AppIcon.icns"], swiftpm)
     assert ui_proof.is_native(
         ["Sources/App/Panel.swift", "Resources/example.svg"], swiftpm
+    )
+
+    swift_with_site = tmp_path / "swiftpm-site"
+    (swift_with_site / "Sources/App").mkdir(parents=True)
+    (swift_with_site / "site/images").mkdir(parents=True)
+    (swift_with_site / "Package.swift").write_text("// swift-tools-version: 5.9\n")
+    (swift_with_site / "Sources/App/Panel.swift").write_text("import SwiftUI\n")
+    (swift_with_site / "site/support.html").write_text("<html>Support</html>\n")
+    (swift_with_site / "hard-eng.gates.json").write_text(
+        json.dumps(
+            {
+                "packages": [],
+                "shipping": {"ui_paths": ["Sources/App/*", "site/**"]},
+            }
+        )
+    )
+    assert not ui_proof.is_native(["site/images/logo.svg"], swift_with_site)
+
+    cocoa_app = tmp_path / "cocoa-app"
+    (cocoa_app / "Sources/App").mkdir(parents=True)
+    (cocoa_app / "Sources/App/MainController.swift").write_text(
+        "import Cocoa\nfinal class MainController: NSViewController {}\n"
+    )
+    (cocoa_app / "hard-eng.gates.json").write_text(json.dumps({"packages": []}))
+    assert ui_proof.is_native(
+        ["Sources/App/MainController.swift", "Assets.xcassets/icon.svg"], cocoa_app
     )
 
     swift_server = tmp_path / "swiftpm-vapor"
