@@ -8,7 +8,7 @@ from pathlib import Path
 import gate_config
 import pytest
 import python_dead_code as pdc
-import python_dead_code_ast as pdc_ast
+import python_package_layout as py_layout
 import whole_project
 from conftest import SOURCE, commit, init
 
@@ -754,9 +754,9 @@ def test_python_layout_indexing_scales_linearly_with_200_packages(
             texts[rel] = "VALUE = 1\n"
             py_files.append(rel)
     start = time.perf_counter()
-    layout = pdc_ast.build_py_layout(tmp_path, py_files, texts=texts)
+    layout = py_layout.build_py_layout(tmp_path, py_files, texts=texts)
     for idx in range(200):
-        hits = pdc_ast.resolve_py_targets(
+        hits = py_layout.resolve_py_targets(
             f"packages/p_{idx:03d}/src/mod_{idx:03d}/a.py",
             f"mod_{idx:03d}.b",
             layout,
@@ -764,6 +764,161 @@ def test_python_layout_indexing_scales_linearly_with_200_packages(
         assert hits == (f"packages/p_{idx:03d}/src/mod_{idx:03d}/b.py",)
     elapsed = time.perf_counter() - start
     assert elapsed < 0.5, f"200-package layout indexing took {elapsed:.3f}s"
+
+
+def test_match_patterns_setuptools_subpkg_dir_hatch_root_sources_and_env_only(
+    tmp_path: Path,
+) -> None:
+    root_a = _repo(
+        tmp_path / "setuptools_match",
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[tool.setuptools]\npackages = ["pkg", "pkg.plugins"]\n\n'
+                '[tool.setuptools.package-dir]\npkg = "lib/pkg"\n'
+            ),
+            "examples/tutorial/pyproject.toml": (
+                "[tool.hatch.envs.default]\nskip-install = true\n"
+            ),
+            "examples/tutorial/src/pkg/__init__.py": "",
+            "examples/tutorial/src/pkg/protocol.py": ("class _Success:\n    pass\n"),
+            "examples/tutorial/run.py": (
+                "import pkg.protocol as protocol\n\n"
+                "def check(val: object) -> bool:\n"
+                "    match val:\n"
+                "        case protocol._Success():\n"
+                "            return True\n"
+                "        case x if protocol._guard(x):\n"
+                "            return True\n"
+                "        case _:\n"
+                "            return False\n"
+            ),
+            "lib/pkg/__init__.py": "",
+            "lib/pkg/protocol.py": (
+                "class _Success:\n    pass\n\n"
+                "class _Unused:\n    pass\n\n"
+                "def _guard(val: object) -> bool:\n    return val is not None\n"
+            ),
+            "lib/pkg/plugins/__init__.py": "",
+            "lib/pkg/plugins/auth.py": "def _check() -> bool:\n    return True\n",
+            "lib/pkg/app.py": (
+                "from pkg.plugins.auth import _check\n\n"
+                "def run() -> bool:\n    return _check()\n"
+            ),
+            "pkg/plugins/__init__.py": "",
+            "pkg/plugins/auth.py": "def _check() -> bool:\n    return False\n",
+            "tests/test_subpkg.py": (
+                "from lib.pkg.plugins.auth import _check as live_check\n"
+                "from pkg.plugins.auth import _check as legacy_check\n"
+                "from pkg.protocol import _guard, _Success, _Unused\n\n"
+                "def test_all() -> None:\n"
+                "    assert live_check() and not legacy_check()\n"
+                "    assert _guard(_Success()) and _Unused is not None\n"
+            ),
+        },
+    )
+    assert _dead_code_lines(root_a) == [
+        "lib/pkg/protocol.py:4 defines private _Unused used only in tests; delete it or move it to tests",
+    ]
+    # Also verify legacy flat pkg/plugins/auth.py is NOT credited by `from pkg.plugins.auth import _check`:
+    root_b = _repo(
+        tmp_path / "setuptools_subpkg_legacy",
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[tool.setuptools]\npackages = ["pkg", "pkg.plugins"]\n\n'
+                '[tool.setuptools.package-dir]\npkg = "lib/pkg"\n'
+            ),
+            "lib/pkg/__init__.py": "",
+            "lib/pkg/plugins/__init__.py": "",
+            "lib/pkg/plugins/auth.py": "def _check() -> bool:\n    return True\n",
+            "lib/pkg/app.py": (
+                "from pkg.plugins.auth import _check\n\n"
+                "def run() -> bool:\n    return _check()\n"
+            ),
+            "legacy_flat/pkg/__init__.py": "",
+            "pkg/plugins/__init__.py": "",
+            "pkg/plugins/auth.py": "def _check() -> bool:\n    return False\n",
+            "tests/test_legacy.py": ("from pathlib import Path\nimport importlib\n"),
+        },
+    )
+    layout_b = py_layout.build_py_layout(
+        root_b,
+        ["lib/pkg/plugins/auth.py", "lib/pkg/app.py", "pkg/plugins/auth.py"],
+        texts=whole_project.text_files(root_b),
+    )
+    assert py_layout.resolve_py_targets(
+        "lib/pkg/app.py", "pkg.plugins.auth", layout_b
+    ) == ("lib/pkg/plugins/auth.py",)
+
+    hatch_root = _repo(
+        tmp_path / "hatch_empty_source",
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "0.1.0"\n\n'
+                '[project.scripts]\nboot = "launcher:_boot"\n\n'
+                "[tool.hatch.build.targets.wheel]\n"
+                'packages = ["src/tools"]\n'
+                'sources = {"src/tools" = ""}\n'
+            ),
+            "src/tools/launcher.py": (
+                "def _boot() -> int:\n    return 1\n\n"
+                "def _helper() -> int:\n    return 2\n"
+            ),
+            "src/app.py": (
+                "import launcher\n\ndef run() -> int:\n    return launcher._helper()\n"
+            ),
+            "launcher.py": "def _helper() -> int:\n    return 9\n",
+            "tests/test_hatch_root.py": (
+                "import launcher\n\n"
+                "def test_boot() -> None:\n"
+                "    assert launcher._boot() + launcher._helper() == 3\n"
+            ),
+        },
+    )
+    texts_h = whole_project.text_files(hatch_root)
+    assert pdc.dead_code_hits(hatch_root, texts_h) == []
+    layout_h = py_layout.build_py_layout(
+        hatch_root,
+        ["src/tools/launcher.py", "src/app.py", "launcher.py"],
+        texts=texts_h,
+    )
+    assert py_layout.resolve_py_targets("src/app.py", "launcher", layout_h) == (
+        "src/tools/launcher.py",
+    )
+
+
+def test_branch_delta_tracking_scales_linearly_on_800_if_branches(
+    tmp_path: Path,
+) -> None:
+    def _time_for(count: int) -> float:
+        texts: dict[str, str] = {"src/pkg/__init__.py": ""}
+        imports = [f"import pkg.p_{idx:03d} as p_{idx:03d}" for idx in range(count)]
+        checks = [
+            f"    if flag == {idx}:\n        total += p_{idx:03d}._run()"
+            for idx in range(count)
+        ]
+        for idx in range(count):
+            texts[f"src/pkg/p_{idx:03d}.py"] = f"def _run() -> int:\n    return {idx}\n"
+        texts["src/pkg/dispatch.py"] = (
+            "\n".join(imports)
+            + "\n\ndef run(flag: int) -> int:\n    total = 0\n"
+            + "\n".join(checks)
+            + "\n    return total\n"
+        )
+        texts["tests/test_dispatch.py"] = (
+            "import pkg.p_000 as p_000\n\ndef test_one() -> None:\n    assert p_000._run() == 0\n"
+        )
+        start = time.perf_counter()
+        assert pdc.dead_code_hits(tmp_path, texts) == []
+        return time.perf_counter() - start
+
+    t_small = _time_for(400)
+    t_large = _time_for(800)
+    assert t_large < 0.8, f"800-branch scan took {t_large:.3f}s"
+    assert t_large < max(t_small * 3.5, 0.15), (
+        f"non-linear branch scaling: 400={t_small:.3f}s vs 800={t_large:.3f}s"
+    )
 
 
 def test_hard_eng_self_check_has_zero_dead_code_or_switch_off_findings() -> None:

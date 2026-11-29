@@ -446,6 +446,68 @@ def test_dart_package_lookup_scales_linearly_with_200_packages(tmp_path: Path) -
     assert elapsed < 1.0, f"200-package Dart lookup took {elapsed:.3f}s"
 
 
+def test_bloat_audit_runs_offline_on_python_repo_without_yaml_or_uv(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path / "py_only",
+        {
+            "src/pkg/__init__.py": "",
+            "src/pkg/core.py": "def work(x: int) -> int:\n    return x + 1\n",
+            "src/pkg/main.py": (
+                "from pkg.core import work\n\nif __name__ == '__main__':\n    print(work(1))\n"
+            ),
+        },
+    )
+    blocker = (
+        "import argparse, importlib.abc, pathlib, sys\n"
+        "class _BlockYaml(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'yaml' or name.startswith('yaml.'):\n"
+        "            raise AssertionError('bloat-audit must not import yaml for Python-only repos')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _BlockYaml())\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import deliver\n"
+        "args = argparse.Namespace(command='bloat-audit', paths=[], limit=25, as_json=True)\n"
+        "raise SystemExit(deliver.deliver(pathlib.Path(sys.argv[2]), args, lambda: 0))\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", blocker, str(SOURCE / ".hooks"), str(root)],
+        cwd=root,
+        env={"PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+    payload = json.loads(run.stdout)
+    assert payload["files_scanned"] == 3
+
+    no_yaml = (
+        "import importlib.abc, pathlib, runpy, sys\n"
+        "class _NoYaml(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'yaml' or name.startswith('yaml.'):\n"
+        "            raise ModuleNotFoundError('No module named yaml')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _NoYaml())\n"
+        "sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))\n"
+        "sys.argv = [sys.argv[1], 'bloat-audit', '--json', '--limit', '5']\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    fallback_run = subprocess.run(
+        [sys.executable, "-c", no_yaml, str(SOURCE / ".hooks/hard-eng.py")],
+        cwd=SOURCE,
+        env={"PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert fallback_run.returncode == 0, fallback_run.stderr
+    assert json.loads(fallback_run.stdout)["files_scanned"] > 0
+
+
 def test_bloat_audit_monotonic_line_numbering_scales_linearly_on_large_js_file(
     tmp_path: Path,
 ) -> None:
