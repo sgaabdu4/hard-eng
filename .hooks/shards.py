@@ -8,6 +8,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from decimal import Decimal
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -18,6 +19,17 @@ from process_group import run_in_group
 from reports import junit_root
 from retry_forms import PYTEST_FILES
 
+SHARD_TIMES_FILE = "hard-eng.shard-times.json"
+DART_TEST_USAGE = re.compile(
+    r"\b(?:from\s+dart_coverage\b|import\s+dart_coverage\b"
+    r"|text_readers\.read\(\s*['\"]dart['\"]"
+    r"|compile_dart\b"
+    r"|flutter_project\b"
+    r"|pytest\.mark\.dart\b)"
+)
+SKIP_TEST_DIRS = frozenset(
+    {".git", ".venv", "venv", "node_modules", "__pycache__", "fixtures"}
+)
 COLLECTED_FILE = re.compile(r"^(\S.*): [0-9]+$", re.MULTILINE)
 KEPT = "coverage/shards"
 PROVEN = "proven.txt"
@@ -41,6 +53,7 @@ MOVED_VARIABLES = {
 }
 SHORT_CONFIG = re.compile(r"-c(?!-)")
 CHECK_LINE = re.compile(r'(\.hooks/hard-eng\.py check --base "\$BASE_SHA")')
+IMPACT_LINE = re.compile(r'(\.hooks/hard-eng\.py impact --base "\$BASE_SHA")')
 JOB_NAME = re.compile(r"(?m)^  ([\w-]+):\n")
 SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
@@ -103,6 +116,142 @@ def split(sizes: dict[str, int], count: int) -> list[list[str]]:
         parts[lightest].append(path)
         loads[lightest] += size
     return [sorted(part) for part in parts]
+
+
+def _load_shard_times(root: Path, group: Group, base: Path) -> dict[str, int]:
+    candidates = [root / group["path"] / SHARD_TIMES_FILE]
+    if base.resolve() != (root / group["path"]).resolve():
+        candidates.append(base / SHARD_TIMES_FILE)
+    path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if path is None:
+        return {}
+    raw: object = json.loads(path.read_text())
+    if not isinstance(raw, dict):
+        raise TypeError(
+            f"{SHARD_TIMES_FILE} must map test paths to millisecond integers"
+        )
+    return {
+        PurePosixPath(key).as_posix(): value
+        for key, value in raw.items()
+        if isinstance(key, str) and type(value) is int and value > 0
+    }
+
+
+def shard_weights(
+    root: Path, group: Group, base: Path, sizes: dict[str, int]
+) -> dict[str, int]:
+    """Use committed deterministic millisecond weights when present, scaling size for new files."""
+    times = _load_shard_times(root, group, base)
+    if not times:
+        return sizes
+    known = {
+        name: times[PurePosixPath(name).as_posix()]
+        for name in sizes
+        if PurePosixPath(name).as_posix() in times
+    }
+    if not known:
+        return sizes
+    total_ms = sum(known.values())
+    total_bytes = max(sum(sizes[name] for name in known), 1)
+    return {
+        name: known[name] if name in known else max(1, (size * total_ms) // total_bytes)
+        for name, size in sizes.items()
+    }
+
+
+def _pytest_table(path: Path) -> dict[str, object] | None:
+    section = file_sections(path)
+    if path.name == "pyproject.toml":
+        table = section("tool.pytest") or {}
+        legacy = table.get("ini_options")
+        native = {key: table[key] for key in table if key != "ini_options"}
+        return native or (legacy if isinstance(legacy, dict) else None)
+    return section("tool:pytest" if path.name == "setup.cfg" else "pytest")
+
+
+def _string_list(value: object, default: list[str]) -> list[str]:
+    if isinstance(value, list):
+        items = [str(item) for item in value if str(item).strip()]
+        return items or default
+    if isinstance(value, str) and value.strip():
+        return value.split()
+    return default
+
+
+def _pytest_discovery(directory: Path) -> tuple[Path, list[str], list[str]]:
+    folder = directory.resolve()
+    for base in (folder, *folder.parents):
+        for name in PYTEST_FILES:
+            candidate = base / name
+            if not candidate.is_file():
+                continue
+            found = _pytest_table(candidate)
+            if found is None and not name.endswith(("pytest.toml", "pytest.ini")):
+                continue
+            table = found or {}
+            return (
+                base,
+                _string_list(table.get("testpaths"), ["."]),
+                _string_list(table.get("python_files"), ["test_*.py", "*_test.py"]),
+            )
+    return folder, ["."], ["test_*.py", "*_test.py"]
+
+
+def discover_test_files(
+    root: Path, group: Group, every: list[Group] | None = None
+) -> tuple[Path, dict[str, int]]:
+    """List pytest test files and byte sizes using only stdlib before pytest exists."""
+    directory = (root / group["path"]).resolve()
+    base, testpaths, patterns = _pytest_discovery(directory)
+    children = [
+        (root / child["path"]).resolve()
+        for child in (every or [])
+        if (root / child["path"]).resolve() != directory
+        and (root / child["path"]).resolve().is_relative_to(directory)
+    ]
+    sizes: dict[str, int] = {}
+    for entry in testpaths:
+        start = (base / entry).resolve()
+        if not start.exists():
+            continue
+        items = [start] if start.is_file() else start.rglob("*.py")
+        for path in items:
+            if not path.is_file() or not any(
+                fnmatchcase(path.name, pattern) for pattern in patterns
+            ):
+                continue
+            rel = path.relative_to(base)
+            if SKIP_TEST_DIRS & set(rel.parts) or any(
+                path.is_relative_to(child) for child in children
+            ):
+                continue
+            sizes[rel.as_posix()] = path.stat().st_size
+    return base, sizes
+
+
+def shard_needs_dart(
+    root: Path, group: Group, gate: Gate, every: list[Group] | None = None
+) -> bool:
+    """True when this shard's pytest files invoke Hard Eng's Dart helpers or mark `dart`."""
+    if (
+        gate.get("role") != "tests"
+        or "pytest" not in gate["command"]
+        or not (root / ".hooks/dart_declarations.pubspec.lock").is_file()
+    ):
+        return False
+    base, sizes = discover_test_files(root, group, every)
+    if not sizes:
+        return False
+    part = gate.get("part")
+    count = gate.get("shards")
+    if isinstance(part, str) and part.isdecimal() and isinstance(count, int):
+        names = split(shard_weights(root, group, base, sizes), count)[int(part) - 1]
+    else:
+        names = sorted(sizes)
+    return any(
+        DART_TEST_USAGE.search((base / name).read_text(errors="replace"))
+        for name in names
+    )
 
 
 def require_pytest(groups: list[Group]) -> None:
@@ -372,7 +521,9 @@ def part_command(
         return [], coverage
     require_no_path(root, group, gate, command)
     base, sizes = collected(root, group, gate, command, timeout)
-    names = split(sizes, gate["shards"])[int(gate["part"]) - 1]
+    names = split(shard_weights(root, group, base, sizes), gate["shards"])[
+        int(gate["part"]) - 1
+    ]
     folder = shard_folder(root, gate["part"], group)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "shard-files.txt").write_text("".join(f"{name}\n" for name in names))
@@ -583,7 +734,9 @@ def split_job(content: str, numbers: str) -> str | None:
         return None
     rest = content[start + len(HEADER) :].rstrip("\n") + "\n"
     checks = CHECK_LINE.sub(lambda match: match[1] + " --shard rest", rest)
+    checks = IMPACT_LINE.sub(lambda match: match[1] + " --shard rest", checks)
     tests = CHECK_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', rest)
+    tests = IMPACT_LINE.sub(lambda match: match[1] + ' --shard "$SHARD"', tests)
     tests = tests.replace(
         "    env:\n", "    env:\n      SHARD: ${{ matrix.shard }}\n", 1
     )

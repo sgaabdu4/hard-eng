@@ -777,8 +777,8 @@ def validate_required_checks(
     manifests = package_manifests(root, files)
     validate_manifest_groups(root, config, manifests)
     from coverage_sources import require_listed_sources
+    from dependency_graph import require_shared_roles
     from swift_setup import require_swift_groups
-    from tool_setup import require_shared_roles
 
     require_swift_groups(root, config, files)
     # Session start keeps its speed: `check` alone judges what this round added.

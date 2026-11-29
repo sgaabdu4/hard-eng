@@ -37,7 +37,9 @@ GENERATED_LINES = [
     )
 ]
 STEP_IF = re.compile(
-    r"steps\.impact\.outputs\.docs_only (?:==|!=) 'true'(?: && needs\.[\w-]+\.result == '(?:skipped|success)')?"
+    r"(?:steps\.impact\.outputs\.proven != 'true' && )?"
+    r"steps\.impact\.outputs\.docs_only (?:==|!=) 'true'"
+    r"(?: && needs\.[\w-]+\.result == '(?:skipped|success)')?"
 )
 JOB_IF = re.compile(r"\$\{\{ !cancelled\(\) \}\}")
 APPLE_IF = re.compile(r"\$\{\{ needs\.impact\.outputs\.apple != 'false' \}\}")

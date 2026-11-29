@@ -177,8 +177,8 @@ def test_generated_ci_timeout(tmp_path: Path, seconds: int, minutes: int) -> Non
     scan = next(step for step in steps if "secret scan" in step.get("name", ""))
     assert "if" not in yaml.safe_load(workflow)["jobs"]["hard-eng"]
     assert {checks["if"], scan["if"]} == {
-        "steps.impact.outputs.docs_only != 'true'",
-        "steps.impact.outputs.docs_only == 'true'",
+        "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'",
+        "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only == 'true'",
     }
     assert (
         "install " in checks["run"]
@@ -623,8 +623,21 @@ def test_old_workflow_gains_docs_only_steps(
         )
     ]
     old = template.replace(impact, "").replace(scan, "")
-    old = old.replace("        if: steps.impact.outputs.docs_only != 'true'\n", "")
+    old = old.replace(
+        "        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'\n",
+        "",
+    )
     assert migrated_workflow(tmp_path, old) == {
+        ".github/workflows/hard-eng.yml": template
+    }
+    pre_proven = template.replace(
+        "        if: steps.impact.outputs.proven != 'true'\n", ""
+    ).replace(
+        "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only",
+        "steps.impact.outputs.docs_only",
+    )
+    assert pre_proven != template
+    assert migrated_workflow(tmp_path, pre_proven) == {
         ".github/workflows/hard-eng.yml": template
     }
     assert migrated_workflow(tmp_path, template) == {}

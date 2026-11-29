@@ -468,25 +468,19 @@ def retire_boundary_gate(root: Path, package: Group, changes: dict[str, str]) ->
 
 
 def adapt_boundaries(package: Group) -> None:
+    command = ["dart-decimate", "check", ".", "--boundary-violations", "--strict"]
     if package.get("language") == "dart" and any(
         dart_scan_includes_boundaries(gate) for gate in package["checks"]
     ):
         generated = [
-            {
-                "name": name,
-                "role": "boundaries",
-                "command": [
-                    "dart-decimate",
-                    "check",
-                    ".",
-                    "--boundary-violations",
-                    "--strict",
-                ],
-            }
+            {"name": name, "role": "boundaries", "command": command}
             for name in ("import-boundaries", "lint:boundaries")
         ]
         package["checks"] = [
-            gate for gate in package["checks"] if gate not in generated
+            gate
+            for gate in package["checks"]
+            if {k: v for k, v in gate.items() if k != "parallel"} not in generated
+            or gate.get("parallel") not in (None, True)
         ]
         return
     if package.get("language") == "dart" and not any(
@@ -496,13 +490,8 @@ def adapt_boundaries(package: Group) -> None:
             {
                 "name": "lint:boundaries",
                 "role": "boundaries",
-                "command": [
-                    "dart-decimate",
-                    "check",
-                    ".",
-                    "--boundary-violations",
-                    "--strict",
-                ],
+                "parallel": True,
+                "command": command,
             }
         )
 
@@ -970,6 +959,7 @@ def adapt_javascript(directory: Path, package: Group, manager: str) -> None:
             {
                 "name": "react-doctor",
                 "role": "react",
+                "parallel": True,
                 "command": [
                     "react-doctor",
                     "--scope",

@@ -21,7 +21,10 @@ package = false
 testpaths = ["tests"]
 tmp_path_retention_policy = "failed"
 filterwarnings = ["error::pytest.PytestReturnNotNoneWarning"]
-markers = ["scan: a long Semgrep scan that the test workers must not queue behind each other"]
+markers = [
+    "scan: a long Semgrep scan that the test workers must not queue behind each other",
+    "dart: tests that require the Dart SDK",
+]
 
 [tool.coverage.run]
 source = [".", ".hooks"]

@@ -27,15 +27,19 @@ def test_a_base_run_judges_the_changed_group_against_every_group(
     monkeypatch.setattr(runner, "provision_tools", nothing)
     monkeypatch.setattr(runner, "run_gates", never)
     seen: list[list[str]] = []
+    deferred: list[bool] = []
 
     def judge(
         _root: Path,
         groups: list[Group],
         _timeout: float,
         every: list[Group] | None = None,
+        *,
+        defer_gate_judges: bool = False,
     ) -> None:
         seen.append([group["path"] for group in groups])
         seen.append([group["path"] for group in every or []])
+        deferred.append(defer_gate_judges)
 
     monkeypatch.setattr(resolved_settings, "validate_resolved", judge)
     monkeypatch.setattr(gitleaks_entries, "validate_entries", nothing)
@@ -73,3 +77,4 @@ def test_a_base_run_judges_the_changed_group_against_every_group(
     assert runner.check(base=base) == 0
     assert "second" not in seen[0]
     assert {"first", "second"} <= set(seen[1])
+    assert deferred == [True]

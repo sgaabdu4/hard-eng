@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from gate_config import Gate, Group
+    from gate_config import Gate, GateConfig, Group
 
 SOURCE_SUFFIXES = {
     "python": {".py"},
@@ -226,3 +226,38 @@ def biome_children(
         and (root / child["path"]).resolve().is_relative_to(base)
     ]
     return tuple(dict.fromkeys((*js_children, *deno_children)))
+
+
+def require_shared_roles(
+    root: Path, config: GateConfig, files: list[Path], secrets: bool
+) -> set[str]:
+    """Files decide the mandatory shared roles; a gate that names a role's tool fills it."""
+    from gate_config import has_workflows, require_roles
+    from project_setup import (
+        is_deployment_file,
+        project_shell_scripts,
+        require_listed_shell_scripts,
+    )
+    from tool_setup import ROLE_TOOLS, require_role_tool
+
+    required = {"secrets-files", "secrets-history"} if secrets else set()
+    if has_workflows(root, files):
+        required.update({"workflows", "ci-security"})
+    if next(project_shell_scripts(root, files), None) is not None:
+        required.add("shell")
+    if any(is_deployment_file(path) for path in files):
+        required.add("deployment")
+    roles = {gate.get("role", "") for gate in config["shared"]}
+    for gate in config["shared"]:
+        command = gate["command"]
+        require_role_tool("shared", gate, command)
+        roles.update(
+            role
+            for role, tool in ROLE_TOOLS["shared"].items()
+            if Path(command[0]).name == tool[0]
+        )
+        if Path(command[0]).name == "trivy" and "config" in command[1:]:
+            roles.add("deployment")
+    require_roles("shared", required, roles)
+    require_listed_shell_scripts(root, files, config["shared"])
+    return roles

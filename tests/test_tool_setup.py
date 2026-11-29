@@ -403,7 +403,7 @@ def test_parallel_scanners_run_the_version_found_once_before_them(
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
     fixed_cutoff(monkeypatch)
     tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
-    assert calls.read_text().splitlines() == [
+    assert sorted(calls.read_text().splitlines()) == [
         f"--exclude-newer {WAIT[1]} ruff@latest --version",
         f"--exclude-newer {WAIT[1]} semgrep@latest --version",
     ]

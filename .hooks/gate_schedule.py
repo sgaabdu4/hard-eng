@@ -73,6 +73,20 @@ READ_ONLY_ROLES = (
         "shipped-format",
         "deployment",
         "container-vulnerabilities",
+        "boundaries",
+        "project-typecheck",
+        "project-types",
+        "project-annotations",
+        "project-typing-style",
+    }
+)
+METADATA_SCAN_ROLES = frozenset(
+    {
+        "secrets-history",
+        "vulnerabilities",
+        "freshness",
+        "workflows",
+        "ci-security",
     }
 )
 
@@ -166,46 +180,63 @@ def inside(group: Group, folder: Group) -> bool:
 
 
 def stays_after(item: Check, earlier: Check) -> bool:
-    """A writer may read the results of readers inside its folder; a suite times what writers made."""
-    (group, gate), (other, before) = item, earlier
-    if writes(before):
-        return True
-    if timed(gate):
-        return timed(before)
-    return inside(other, group)
+    """A writer may read the results of readers inside its folder."""
+    (group, _gate), (other, before) = item, earlier
+    return writes(before) or inside(other, group)
 
 
-def gate_order(checks: list[Check]) -> list[Check]:
-    """Setup first; writers and performance suites as early as what they read allows;
-    then scans; then the other readers."""
+def _metadata_vs_build(first: Gate, second: Gate) -> bool:
+    return (
+        first.get("role") == "build" and second.get("role") in METADATA_SCAN_ROLES
+    ) or (second.get("role") == "build" and first.get("role") in METADATA_SCAN_ROLES)
+
+
+def _disturbs_scan(writer: Check, scan: Check, reach: dict[str, set[str]]) -> bool:
+    (wg, wgate), (sg, sgate) = writer, scan
+    return (
+        writes(wgate)
+        and related(wg, sg, reach)
+        and not _metadata_vs_build(wgate, sgate)
+    )
+
+
+def gate_order(
+    checks: list[Check], reach: dict[str, set[str]] | None = None
+) -> list[Check]:
+    """Setup first; writers as early as what they read allows; scans once disturbing
+    writers and overlapping report cleaners finish; other readers; performance last."""
+    links = reach or {}
     setup = [item for item in checks if item[1].get("role") == "lockfiles"]
+    perf = [
+        item for item in checks if timed(item[1]) and item[1].get("role") != "lockfiles"
+    ]
     scans = [item for item in checks if early_scan(item[1])]
     order: list[Check] = []
     for item in checks:
-        if item[1].get("role") == "lockfiles" or early_scan(item[1]):
+        if item[1].get("role") == "lockfiles" or timed(item[1]) or early_scan(item[1]):
             continue
-        if writes(item[1]) or timed(item[1]):
+        if writes(item[1]):
             after = [i + 1 for i, other in enumerate(order) if stays_after(item, other)]
             order.insert(max(after, default=0), item)
         else:
             order.append(item)
-    cut = max(
-        (i + 1 for i, (_, gate) in enumerate(order) if writes(gate) or timed(gate)),
-        default=0,
-    )
     buckets: dict[int, list[Check]] = {}
     for item in scans:
         pos = max(
-            (i + 1 for i, other in enumerate(order) if _cleared_by(item, other)),
-            default=cut,
+            (
+                i + 1
+                for i, other in enumerate(order)
+                if _disturbs_scan(other, item, links) or _cleared_by(item, other)
+            ),
+            default=0,
         )
-        buckets.setdefault(max(cut, pos), []).append(item)
+        buckets.setdefault(pos, []).append(item)
     merged: list[Check] = []
     for i, item in enumerate(order):
         merged.extend(buckets.get(i, ()))
         merged.append(item)
     merged.extend(buckets.get(len(order), ()))
-    return setup + merged
+    return setup + merged + perf
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
@@ -246,9 +277,6 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     (group, gate), (js_group, js_gate) = item, cleaner
     if not clears_reports(js_group, js_gate):
         return False
-    js_dir = PurePosixPath(js_group["path"])
-    if PurePosixPath(group["path"]) == js_dir:
-        return True
     dirs = _clear_dirs(js_group, js_gate)
     return any(
         report.is_relative_to(folder)
@@ -273,7 +301,12 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
     if first is second and not any(parallel):
         return True
     ordered = early_scan(a) or early_scan(b) or not all(parallel)
-    if (writes(a) or writes(b)) and ordered and related(first, second, reach):
+    if (
+        (writes(a) or writes(b))
+        and ordered
+        and related(first, second, reach)
+        and not _metadata_vs_build(a, b)
+    ):
         return True
     if _cleared_by(later, earlier) or _cleared_by(earlier, later):
         return True
@@ -314,15 +347,15 @@ def run_checks(
     checks: list[Check], run: Callable[[Group, Gate], bool], packages: list[Group]
 ) -> bool | None:
     """Start each gate once the gates it waits for finish; a serial gate may use every
-    core, so at most max(2, min(4, CPUs / 2)) run at once. None when dependency setup failed."""
-    ordered = gate_order(checks)
+    core, so at most max(2, min(8, CPUs / 2)) run at once. None when dependency setup failed."""
     reach = reachable([group for group in packages if "depends_on" in group])
+    ordered = gate_order(checks, reach)
     needs = [
         {i for i in range(index) if waits(ordered[i], item, reach)}
         for index, item in enumerate(ordered)
     ]
     workers = os.cpu_count() or 2
-    budget = max(2, min(4, workers // 2))
+    budget = max(2, min(8, workers // 2))
     waiting = list(range(len(ordered)))
     running: dict[Future[bool], int] = {}
     finished: set[int] = set()

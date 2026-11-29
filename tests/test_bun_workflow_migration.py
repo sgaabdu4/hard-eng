@@ -26,6 +26,7 @@ def test_pnpm_setup_step_with_a_condition_migrates_as_one_step(step: str) -> Non
     template = WORKFLOW_TEMPLATE.read_text()
     old = template.replace(
         "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n"
+        "        if: steps.impact.outputs.proven != 'true'\n"
         "        with:\n          bun-version: ${{ steps.impact.outputs.bun || 'latest' }}\n",
         step,
     )
@@ -37,6 +38,7 @@ def test_pnpm_bootstrap_migrates_to_the_template_bun_steps(tmp_path: Path) -> No
     template = WORKFLOW_TEMPLATE.read_text()
     bun_step = (
         "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n"
+        "        if: steps.impact.outputs.proven != 'true'\n"
         "        with:\n          bun-version: ${{ steps.impact.outputs.bun || 'latest' }}\n"
     )
     pnpm_step = (
