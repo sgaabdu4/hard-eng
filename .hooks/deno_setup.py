@@ -218,10 +218,11 @@ def filter_deno_manifests(
         members = deno_workspace_members(owner_dir)
         if not members:
             continue
+        rules = _compile_workspace_rules(members)
         for candidate_dir in deno_by_dir:
             if candidate_dir != owner_dir and candidate_dir.is_relative_to(owner_dir):
                 relative = candidate_dir.relative_to(owner_dir).as_posix()
-                if deno_workspace_matches(relative, members):
+                if _matches_workspace_rules(relative, rules):
                     owned.add(candidate_dir)
     kept_deno = {path for folder, path in deno_by_dir.items() if folder not in owned}
     return [

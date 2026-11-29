@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from gate_config import Gate, JsonObject
-from project_files import KEPT, parallel_map
+from project_files import KEPT, keeping, parallel_map
 from tool_setup import RELEASE_AGE_SECONDS
 
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
@@ -29,6 +29,7 @@ Stale = tuple[str, str, str]
 
 
 _FETCH_LOCK = threading.Lock()
+_IN_FLIGHT: dict[str, threading.Event] = {}
 
 
 def fetch_json(url: str) -> object:
@@ -37,18 +38,36 @@ def fetch_json(url: str) -> object:
     import https_open
 
     key = ("freshness_fetch", url)
-    with _FETCH_LOCK:
-        store = KEPT.get("listings")
-        if store is not None and key in store:
-            return store[key]
-    request = urllib.request.Request(url, headers={"User-Agent": "hard-eng-freshness"})
-    with https_open.open_https(request, timeout=60) as response:
-        payload = json.load(response)
-    with _FETCH_LOCK:
-        store = KEPT.get("listings")
-        if store is not None:
-            store[key] = payload
-    return payload
+    while True:
+        with _FETCH_LOCK:
+            store = KEPT.get("freshness")
+            if store is not None and key in store:
+                return store[key]
+            if store is not None and (pending := _IN_FLIGHT.get(url)) is not None:
+                wait_for = pending
+            else:
+                wait_for = None
+                if store is not None:
+                    _IN_FLIGHT[url] = threading.Event()
+        if wait_for is not None:
+            wait_for.wait()
+            continue
+        break
+    try:
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "hard-eng-freshness"}
+        )
+        with https_open.open_https(request, timeout=60) as response:
+            payload = json.load(response)
+        with _FETCH_LOCK:
+            store = KEPT.get("freshness")
+            if store is not None:
+                store[key] = payload
+        return payload
+    finally:
+        with _FETCH_LOCK:
+            if event := _IN_FLIGHT.pop(url, None):
+                event.set()
 
 
 def version_key(version: str, *, strict: bool) -> tuple[tuple[int, ...], int] | None:
@@ -354,23 +373,24 @@ def validate_freshness(
 ) -> None:
     now = now or datetime.now(UTC)
     tool = Path(gate["command"][0]).name
-    try:
-        stale = stale_dependencies(tool, path.read_text(), fetch, now, directory)
-    except OSError as error:
-        raise ValueError(f"Registry unreachable: {error}") from error
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
-        raise ValueError(f"{tool} output is unreadable: {error!r}") from error
-    if tool == "poetry":
-        from poetry_freshness import poetry_targets
+    with keeping("freshness"):
+        try:
+            stale = stale_dependencies(tool, path.read_text(), fetch, now, directory)
+        except OSError as error:
+            raise ValueError(f"Registry unreachable: {error}") from error
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise ValueError(f"{tool} output is unreadable: {error!r}") from error
+        if tool == "poetry":
+            from poetry_freshness import poetry_targets
 
-        stale = poetry_targets(directory, stale)
-    holds: list[JsonObject] = gate.get("holds", [])
-    stale = [item for item in stale if not held(item, holds, now.date())]
-    if waiting is not None:
-        early = [item for item in stale if waiting(item[0])]
-        for name, _, target in early:
-            print(f"{name} {target} needs a dependency that is not 2 days old yet")
-        stale = [item for item in stale if item not in early]
+            stale = poetry_targets(directory, stale)
+        holds: list[JsonObject] = gate.get("holds", [])
+        stale = [item for item in stale if not held(item, holds, now.date())]
+        if waiting is not None:
+            early = [item for item in stale if waiting(item[0])]
+            for name, _, target in early:
+                print(f"{name} {target} needs a dependency that is not 2 days old yet")
+            stale = [item for item in stale if item not in early]
     if stale:
         if tool == "deno":
             from deno_setup import deno_freshness_step

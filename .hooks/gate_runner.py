@@ -645,6 +645,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
     return check_scaffold_update(ROOT, base, sources=not quick, rules_proven=False)
 
 
+@keeping("freshness")
 def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool | None:
     """Gate chains of separate packages overlap; None when dependency setup failed."""
     from gate_config import parse_config

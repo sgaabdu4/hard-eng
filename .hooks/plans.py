@@ -198,7 +198,9 @@ def evidence_field(content: str, name: str) -> str:
     return value
 
 
-def plan_sections(content: str, *, allow_placeholders: bool = False) -> dict[str, str]:
+def _parse_sections(
+    content: str, *, allow_placeholders: bool = False
+) -> tuple[dict[str, str], list[str]]:
     errors: list[str] = []
     if not allow_placeholders and PLACEHOLDERS.search(content):
         errors.append("plan contains unfilled template placeholders")
@@ -222,6 +224,11 @@ def plan_sections(content: str, *, allow_placeholders: bool = False) -> dict[str
         errors.append(
             f"plan N/A needs an inline reason: N/A — reason; {'; '.join(bare)}; add the reason after each N/A"
         )
+    return sections, errors
+
+
+def plan_sections(content: str, *, allow_placeholders: bool = False) -> dict[str, str]:
+    sections, errors = _parse_sections(content, allow_placeholders=allow_placeholders)
     if errors:
         raise ValueError("; ".join(errors))
     return sections
@@ -413,6 +420,8 @@ def readiness_errors(
 ) -> list[str]:
     errors = []
     for name in ("Baseline + execution", "ux_reference"):
+        if not sections.get(name, "").strip():
+            continue
         try:
             if name == "Baseline + execution":
                 proof(sections[name], {"Passed"})
@@ -423,7 +432,8 @@ def readiness_errors(
     from plan_coverage import coverage_errors
     from plan_runs import run_errors
 
-    errors += run_errors(sections["Verification"], status, legacy, age)
+    if sections.get("Verification", "").strip():
+        errors += run_errors(sections["Verification"], status, legacy, age)
     return errors + coverage_errors(sections, legacy, age)
 
 
@@ -579,19 +589,21 @@ def newer_fields(
 ) -> list[str]:
     """Old Complete plans skip Same cause; Single source and Retro bind only edited plans."""
     errors: list[str] = []
+    context = sections.get("Repository context", "")
     if not legacy:
-        _collect(
-            errors,
-            lambda: reasoned(
-                field(sections["Repository context"], "Same cause"), "Same cause"
-            ),
-        )
-        _collect(errors, lambda: acceptance_tests(sections))
+        if context.strip():
+            _collect(
+                errors,
+                lambda: reasoned(field(context, "Same cause"), "Same cause"),
+            )
+        if sections.get("Acceptance + steps", "").strip():
+            _collect(errors, lambda: acceptance_tests(sections))
     if not changed:
         return errors
     soft: list[str] = []
-    _collect(soft, lambda: field(sections["Repository context"], "Single source"))
-    if status == "Complete":
+    if context.strip():
+        _collect(soft, lambda: field(context, "Single source"))
+    if status == "Complete" and sections.get("Verification", "").strip():
         _collect(
             soft,
             lambda: reasoned(field(sections["Verification"], "Retro"), "Retro"),
@@ -603,42 +615,25 @@ def newer_fields(
 
 def validate_plan(path: Path, *, changed: bool = True) -> str:
     """Unchanged Complete plans predate later rules such as the E2E field."""
+    from plan_runs import active_plan_errors
+
     content = path.read_text()
-    sections = plan_sections(content)
-    status = header_status(content)
-    if status not in STAGES:
-        raise ValueError("plan Status must be Draft, Ready or Complete")
-    verification = sections["Verification"]
-    if status == "Draft":
-        _, _, errors = draft_handoff(sections)
-        if errors:
-            raise ValueError("; ".join(errors))
-        return status
-    errors: list[str] = []
+    sections, errors = _parse_sections(content)
     try:
-        if not no_blockers(field(sections["Decisions + authorization"], "Blockers")):
-            errors.append("ready/complete plan has unresolved Blockers")
+        status = header_status(content)
     except ValueError as error:
         errors.append(str(error))
-    legacy = status == "Complete" and not changed
-    asked: list[bool] = []
-
-    def age() -> bool:
-        asked[:] = asked or [touched_since_update(path)]
-        return asked[0]
-
-    soft = age if status == "Complete" else None
-    errors.extend(
-        readiness_errors(sections, status, legacy=legacy, age=soft, plan=path)
-    )
-    errors.extend(
-        newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
-    )
-    if status == "Complete":
-        markers = CHECKBOX_LABEL.findall(content)
-        if any(marker.lower() != "x" for marker in markers):
-            errors.append("complete plan has unchecked requirements")
-        _collect(errors, lambda: proof(verification, {"Passed"}), "Verification: ")
+        raise ValueError("; ".join(errors)) from error
+    if status not in STAGES:
+        errors.append("plan Status must be Draft, Ready or Complete")
+        raise ValueError("; ".join(errors))
+    if status == "Draft":
+        if sections.get("Decisions + authorization", "").strip():
+            errors.extend(draft_handoff(sections)[2])
+    else:
+        errors.extend(
+            active_plan_errors(path, content, sections, status, changed=changed)
+        )
     if errors:
         raise ValueError("; ".join(errors))
     return status

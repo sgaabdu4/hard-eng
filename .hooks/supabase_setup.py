@@ -365,8 +365,9 @@ def supabase_cloud_url(value: object) -> bool:
     return _supabase_cloud_parsed(urlparse(value))
 
 
-def _canonical_cloud_url(url: str) -> tuple[str, tuple[tuple[str, str], ...]]:
-    parsed = urlparse(url)
+def _canonical_cloud_parsed(
+    parsed: ParseResult,
+) -> tuple[str, tuple[tuple[str, str], ...]]:
     params = tuple(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
     return parsed.path.rstrip("/"), params
 
@@ -391,10 +392,6 @@ def _project_ref_from_host(host: str) -> str | None:
     return prefix
 
 
-def _supabase_url_project_ref(url_value: str) -> str | None:
-    return _project_ref_from_host(urlparse(url_value).hostname or "")
-
-
 def _is_loopback_host(host: str) -> bool:
     if host in LOOPBACK_SUPABASE_HOSTS:
         return True
@@ -402,10 +399,6 @@ def _is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
-
-
-def _is_loopback_supabase_url(url_value: str) -> bool:
-    return _is_loopback_host((urlparse(url_value).hostname or "").lower().rstrip("."))
 
 
 def _is_local_or_internal_parsed(endpoint: ParseResult) -> bool:
@@ -420,10 +413,6 @@ def _is_local_or_internal_parsed(endpoint: ParseResult) -> bool:
         or host in LOCAL_SUPABASE_HOSTS
         or host.endswith(LOCAL_SUPABASE_SUFFIXES)
     )
-
-
-def _is_local_or_internal_supabase_url(url_value: str) -> bool:
-    return _is_local_or_internal_parsed(urlparse(url_value))
 
 
 def _local_supabase_mcp_parsed(parsed: ParseResult) -> bool:
@@ -539,9 +528,8 @@ def reject_unsafe_supabase_mcp(
                 break
 
 
-def _url_project_ref(url: str) -> str | None:
-    query = urlparse(url).query
-    for key, value in parse_qsl(query, keep_blank_values=True):
+def _parsed_project_ref(parsed: ParseResult) -> str | None:
+    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
         if key == "project_ref" and value:
             return value
     return None
@@ -625,7 +613,7 @@ def _validate_existing_entries(
 
 
 def _apply_project_ref(
-    by_key: dict[tuple[str, tuple[tuple[str, str], ...]], str],
+    by_key: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, ParseResult]],
     project_ref: str,
     host_ref: str | None,
 ) -> None:
@@ -639,8 +627,11 @@ def _apply_project_ref(
         )
     if not by_key:
         default = f"{SUPABASE_CLOUD_MCP_URL}?project_ref={project_ref}&read_only=true"
-        by_key[_canonical_cloud_url(default)] = default
-    elif any(_url_project_ref(url) != project_ref for url in by_key.values()):
+        parsed = urlparse(default)
+        by_key[_canonical_cloud_parsed(parsed)] = (default, parsed)
+    elif any(
+        _parsed_project_ref(parsed) != project_ref for _, parsed in by_key.values()
+    ):
         raise ValueError(
             "Conflicting SUPABASE_PROJECT_REF and Supabase MCP URL; resolve the intended project before setup"
         )
@@ -651,33 +642,38 @@ def _resolve_cloud_url(
 ) -> str | None:
     from mcp_setup import server_url
 
-    by_key: dict[tuple[str, tuple[tuple[str, str], ...]], str] = {}
+    by_key: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, ParseResult]] = {}
     for server in existing:
-        if supabase_cloud_url(url := server_url(server)):
-            by_key.setdefault(_canonical_cloud_url(str(url)), str(url))
+        url = server_url(server)
+        if not isinstance(url, str) or "#" in url:
+            continue
+        parsed = urlparse(url)
+        if _supabase_cloud_parsed(parsed):
+            by_key.setdefault(_canonical_cloud_parsed(parsed), (url, parsed))
     env_url = os.environ.get("SUPABASE_MCP_URL", "").strip() or None
     if env_url is not None:
-        if not supabase_cloud_url(env_url):
+        env_parsed = None if "#" in env_url else urlparse(env_url)
+        if env_parsed is None or not _supabase_cloud_parsed(env_parsed):
             raise ValueError(
                 "SUPABASE_MCP_URL must use https://mcp.supabase.com/mcp with only documented query parameters and no fragments"
             )
-        by_key.setdefault(_canonical_cloud_url(env_url), env_url)
+        by_key.setdefault(_canonical_cloud_parsed(env_parsed), (env_url, env_parsed))
     if project_ref := os.environ.get("SUPABASE_PROJECT_REF", "").strip():
         _apply_project_ref(by_key, project_ref, host_ref)
     if len(by_key) > 1:
         raise ValueError(
             "Conflicting Supabase MCP targets; resolve the intended service before setup"
         )
-    chosen = next(iter(by_key.values()), None)
+    chosen_entry = next(iter(by_key.values()), None)
     if (
-        chosen is not None
+        chosen_entry is not None
         and host_ref is not None
-        and _url_project_ref(chosen) != host_ref
+        and _parsed_project_ref(chosen_entry[1]) != host_ref
     ):
         raise ValueError(
             "Conflicting SUPABASE_URL project and Supabase MCP URL; resolve the intended project before setup"
         )
-    return chosen
+    return chosen_entry[0] if chosen_entry is not None else None
 
 
 def _existing_launcher(root: Path, existing: list[JsonObject]) -> str | None:

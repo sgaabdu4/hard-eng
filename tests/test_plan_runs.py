@@ -296,3 +296,21 @@ def test_dependency_bot_plan_exemption_in_ci(
     (root / "app.py").write_text("x = 1\n")
     with pytest.raises(ValueError, match="applicable PLAN.md"):
         plans.validate_plans(root, base=base)
+
+
+def test_validate_plan_checks_present_sections_when_another_section_is_misnamed(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    broken = completed_plan.replace(
+        "## Risks + recovery", "## Risks and recovery"
+    ).replace("Blockers: None", "Blockers: open decision")
+    head, tail = broken.rsplit("## Verification", 1)
+    broken = head + "## Verification" + tail.replace("Result: Passed", "Result: Failed")
+    path = tmp_path / "PLAN.md"
+    path.write_text(broken)
+    with pytest.raises(ValueError) as refusal:
+        plans.validate_plan(path)
+    message = str(refusal.value)
+    assert "## Risks + recovery" in message
+    assert "unresolved Blockers" in message
+    assert "plan Result 'Failed'" in message
