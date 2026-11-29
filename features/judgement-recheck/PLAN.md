@@ -50,7 +50,7 @@ Decisions made here, each with a reason:
 - [x] An item under two rules is disproved under both → `tests/test_look_dispute.py::test_an_item_under_two_rules_is_disproved_under_both`
 - [x] A clean record that rests on a dispute carries only while the cited bytes hold → `tests/test_look_dispute.py::test_a_clean_record_that_rests_on_a_dispute_carries_only_while_the_cited_bytes_hold`
 - [x] The PR proof accepts a record that a dispute cleaned → `tests/test_look_dispute.py::test_the_pr_proof_accepts_a_record_that_a_dispute_cleaned`
-- [x] The reviewer gets only the item, the image, the HEAD bytes of the cited lines and the measured facts → `tests/test_look_dispute.py::test_the_dispute_prompt_holds_only_the_item_the_image_and_the_cited_bytes`
+- [x] The reviewer gets only the item, the image, the HEAD bytes of the cited lines and the measured facts → `tests/test_look_dispute.py::test_the_dispute_prompt_of_one_item_holds_only_the_item_the_image_and_the_cited_bytes`
 - [x] A dispute with a missing file, a missing line, no cite, an untracked file, a file edited only in the working tree, a symlink, `--plan` or `--all`, a code item or an owner line is refused and changes nothing → `tests/test_look_dispute.py::test_a_dispute_that_cites_nothing_real_is_refused` and `tests/test_look_dispute.py::test_a_dispute_on_a_code_item_or_an_owner_line_is_refused`
 - [x] An answer that relies on an uncited line is not done and changes nothing → `tests/test_look_dispute.py::test_an_answer_that_relies_on_an_uncited_line_changes_nothing`
 - [x] One decided dispute for each item and head, and a plan line that says declined changes nothing → `tests/test_look_dispute.py::test_a_head_decides_one_dispute_for_each_item_and_a_plan_line_clears_nothing`
