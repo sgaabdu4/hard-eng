@@ -393,6 +393,27 @@ def test_visual_artifact_boundary_against_client_report_and_he_plan() -> None:
     assert (
         ranked(
             index,
+            "Draw the architecture of our backend",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Draw a flowchart of our onboarding process",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
+            "Create a step-by-step PDF walkthrough of our checkout flow with screenshots",
+        )[0]
+        == "visual-artifact"
+    )
+    assert (
+        ranked(
+            index,
             "Design the architecture and public API for our billing system",
         )[0]
         == "codebase-design"
