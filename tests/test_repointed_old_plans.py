@@ -9,7 +9,7 @@ import gitlab_ship
 import pr_text
 import pytest
 import shipping
-from change_size import unedited_plans
+from change_size import judged_stage, unedited_plans
 from conftest import commit, git, init
 from gate_config import JsonValue
 from local_ui_proof import _active_plan_texts
@@ -60,6 +60,52 @@ def test_a_repointed_or_reformatted_old_complete_plan_is_no_active_plan(
     assert _active_plan_texts(root, base, {NAME}) == []
     (root / NAME).write_text(old.replace("\n## ", "\n\n## "))
     assert _active_plan_texts(root, base, {NAME}) == []
+
+
+def test_a_colon_row_without_an_arrow_repoints_as_unchanged(
+    completed_plan: str,
+) -> None:
+    """A checkbox row that names its test after a colon, with no `→`, repoints like an arrow row; its other words stay strict."""
+    from plan_tests import plan_text_unchanged
+
+    colon = completed_plan.replace(
+        ROW,
+        "- [x] Observe the configured command exit: `tests/test_one.py::test_old`.",
+    )
+    assert plan_text_unchanged(colon, colon.replace("test_old", "test_kept")) is True
+    edited = colon.replace("command exit:", "command result:")
+    assert plan_text_unchanged(colon, edited) is False
+    prose = colon.replace("exit: `", "exit of `tests/test_one.py::test_kept`: `")
+    assert plan_text_unchanged(prose, prose.replace("test_kept", "test_gone")) is False
+    later = colon.replace(
+        "test_old`.", "test_old`. The job must run `tests/test_one.py::test_kept`."
+    )
+    assert plan_text_unchanged(later, later.replace("test_old", "test_new")) is True
+    assert plan_text_unchanged(later, later.replace("test_kept", "test_gone")) is False
+
+
+def test_repointing_an_old_plan_with_a_legacy_delivery_target_gives_the_untouched_result(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    """An old plan whose `Delivery target:` line predates today's values fails only the shipping rule; a repoint must not make it a plan of the change, and a word edit still must."""
+    root, old, _ = repository(tmp_path, completed_plan)
+    legacy = old + "\nDelivery target: Local commit only.\n"
+    (root / NAME).write_text(legacy)
+    base = commit(root, "legacy delivery target")
+    mine = root / "features/mine/PLAN.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text(completed_plan)
+    untouched = judged_stage(root, base, None)
+
+    repointed = legacy.replace("test_old", "test_kept")
+    (root / NAME).write_text(repointed)
+    assert judged_stage(root, base, None) == untouched
+
+    (root / NAME).write_text(
+        repointed.replace("Verify fixture command exits", "Verify the exit")
+    )
+    with pytest.raises(ValueError, match="Delivery target"):
+        judged_stage(root, base, None)
 
 
 def test_a_really_edited_old_complete_plan_is_still_an_active_plan(
