@@ -11,8 +11,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from change_size import _committed_change, plan_words, size_verdict
+from change_size import _committed_change, size_verdict
 from models import HOSTS, challenge_order_for, cli_flags, trusted_base_ref
+from plan_tests import plan_text_unchanged
 from plans import _git_output, default_branch_point, is_plan_path, plan_status
 from process_group import run_in_group
 
@@ -261,6 +262,7 @@ def declined_findings(root: Path, point: str, revision: str) -> list[str]:
         if name
         and is_plan_path(Path(name))
         and (text := _blob_text(root, revision, name)) is not None
+        and not plan_text_unchanged(_blob_text(root, point, name), text)
         for line in text.splitlines()
     ]
     return [
@@ -649,7 +651,7 @@ def _edited_complete_plan(
         return False
     if kind[:1] != "A":
         before = _blob_text(root, point, name)
-        if before is not None and plan_words(before) == plan_words(after):
+        if plan_text_unchanged(before, after):
             return False
     return True
 
