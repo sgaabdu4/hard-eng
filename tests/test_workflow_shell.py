@@ -220,11 +220,16 @@ def test_skipped_brace_truncate_and_fail_closed_brace_herestrings() -> None:
         '>> "$GITHUB_ENV" <<< "GITHUB_TOKEN=$CI_TOKEN"\n'
         "      - run: mise install\n",
     )
-    brace_hs_nested_clear = workflow(
+    brace_inner_hs_to_step_summary = workflow(
         "ubuntu-latest",
         "      - run: |\n"
-        "          { printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"; "
-        "{ cat; } <<< 'GITHUB_TOKEN='; } >> \"$GITHUB_ENV\"\n"
+        "          {\n"
+        "            printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"\n"
+        "            {\n"
+        '              cat >> "$GITHUB_STEP_SUMMARY"\n'
+        "              echo MISE_DATA_DIR=/tmp/mise\n"
+        "            } <<< 'GITHUB_TOKEN='\n"
+        '          } >> "$GITHUB_ENV"\n'
         "      - run: mise install\n",
     )
     brace_literal_hs_drops_clear = workflow(
@@ -240,9 +245,12 @@ def test_skipped_brace_truncate_and_fail_closed_brace_herestrings() -> None:
         brace_hs_skipped_first_cat,
         brace_hs_consumed_by_read,
         brace_hs_inner_dev_null,
-        brace_hs_nested_clear,
     ):
         assert len(mise_token_hits(".github/workflows/ci.yml", bad)) == 1
+    assert (
+        mise_token_hits(".github/workflows/ci.yml", brace_inner_hs_to_step_summary)
+        == []
+    )
     assert (
         mise_token_hits(".github/workflows/ci.yml", brace_literal_hs_drops_clear) == []
     )
