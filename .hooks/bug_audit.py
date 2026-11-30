@@ -68,9 +68,11 @@ JS_LINE_JOIN_PAIRS = (
     (re.compile(r"(?<![=!<>])=\s*$"), re.compile(r"^(?:module\s*\.\s*)?require\b")),
 )
 JS_TAIL_BARE_KW_RE = re.compile(
-    r"^\s*(?:(?:export\s+)?import(?:\s+type)?|export(?:\s+type)?)\s*$|[,*]\s*$"
+    r"^\s*(?:(?:export\s+)?import(?:\s+type)?|export(?:\s+type)?|type|as)\s*$|(?:\*\s+as|[,*])\s*$"
 )
-JS_HEAD_CONT_RE = re.compile(r"""^(?:from(?:\s*$|\s*['"])|as\s+[\w$]|=(?![=>]))""")
+JS_HEAD_CONT_RE = re.compile(
+    r"""^(?:from(?:\s*$|\s*['"])|as(?:\s*$|\s+[\w$])|=(?![=>]))"""
+)
 JS_HEAD_STMT_RE = re.compile(
     r"^(?:const|let|var|function|class|return|if|for|while|switch|try|throw)\b"
 )
