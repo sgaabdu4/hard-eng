@@ -198,19 +198,34 @@ def plan_words(text: str) -> list[str]:
     return [word for line in text.splitlines() for word in _line_words(line)]
 
 
+def _normalize_clause(clause: str) -> str:
+    arrows = list(ACCEPTANCE_ARROW.finditer(clause))
+    if not arrows:
+        return clause
+    cut = arrows[-1].end()
+    tail = clause[cut:]
+    if not TEST_REFERENCE.search(tail):
+        return clause
+    if REF_CONNECTORS.fullmatch(TEST_REFERENCE.sub("", tail)):
+        return clause[:cut] + " <TEST_REFS>"
+    return clause[:cut] + TEST_REFERENCE.sub("<TEST_REF>", tail)
+
+
 def normalize_acceptance_line(line: str) -> str:
     if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
         return line
     arrows = list(ACCEPTANCE_ARROW.finditer(line))
     if not arrows:
         return line
-    cut = arrows[-1].end()
-    tail = line[cut:]
-    if not TEST_REFERENCE.search(tail):
-        return line
-    if REF_CONNECTORS.fullmatch(TEST_REFERENCE.sub("", tail)):
-        return line[:cut] + " <TEST_REFS>"
-    return line[:cut] + TEST_REFERENCE.sub("<TEST_REF>", tail)
+    if len(arrows) == 1:
+        return _normalize_clause(line)
+    merged: list[str] = []
+    for part in line.split(";"):
+        if merged and not ACCEPTANCE_ARROW.search(part):
+            merged[-1] += ";" + part
+        else:
+            merged.append(part)
+    return ";".join(_normalize_clause(clause) for clause in merged)
 
 
 def words_without_acceptance_refs(text: str) -> list[str] | None:

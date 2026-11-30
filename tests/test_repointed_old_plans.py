@@ -28,6 +28,11 @@ _GL_BODY = (
     "Before: ![b](/uploads/11111111111111111111111111111111/before.png)\n"
     "After: ![a](/uploads/22222222222222222222222222222222/after.png)\n"
 )
+_MODIFIED_PLAN_FILES: list[dict[str, object]] = [
+    VISIBLE_FILE,
+    {"filename": ACTIVE_NAME, "status": "added"},
+    {"filename": NAME, "status": "modified"},
+]
 
 
 def repository(tmp_path: Path, completed_plan: str) -> tuple[Path, str, str]:
@@ -143,16 +148,11 @@ def test_pr_text_remote_excludes_repointed_historical_complete_plan_beside_activ
     """GitHub #796: remote pr-text, CI event_problem, and ship ready_problem ignore a test-ref-only historical Complete plan."""
     old_base, old_repointed, active_ui = _historical_ui_plans(completed_plan)
     body = _pr_body_with_look()
-    files: list[dict[str, object]] = [
-        VISIBLE_FILE,
-        {"filename": ACTIVE_NAME, "status": "added"},
-        {"filename": NAME, "status": "modified"},
-    ]
     root, fake = _remote_pr_check(
         tmp_path / "mod",
         monkeypatch,
         body,
-        files,
+        _MODIFIED_PLAN_FILES,
         head_files={ACTIVE_NAME: active_ui, NAME: old_repointed},
         base_files={NAME: old_base},
     )
@@ -543,17 +543,11 @@ def test_pr_text_remote_reads_historical_plan_from_merge_base_when_base_tip_dive
     old_base, old_repointed, active_ui = _historical_ui_plans(completed_plan)
     merge_base_sha = "m" * 40
     base_tip_sha = "a" * 40
-    body = _pr_body_with_look()
-    files: list[dict[str, object]] = [
-        VISIBLE_FILE,
-        {"filename": ACTIVE_NAME, "status": "added"},
-        {"filename": NAME, "status": "modified"},
-    ]
     root, fake = _remote_pr_check(
         tmp_path / "diverged",
         monkeypatch,
-        body,
-        files,
+        _pr_body_with_look(),
+        _MODIFIED_PLAN_FILES,
         head_files={ACTIVE_NAME: active_ui, NAME: old_repointed},
         base_files={NAME: old_base.replace("# Fixture", "# Retitled fixture")},
         base_sha=base_tip_sha,
@@ -565,13 +559,55 @@ def test_pr_text_remote_reads_historical_plan_from_merge_base_when_base_tip_dive
     assert len(compare_calls) == 1
 
 
+def test_pr_text_remote_fails_closed_when_compare_cannot_resolve_merge_base(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """When GitHub /compare/ times out or lacks merge_base_commit, keep the plan in the check (fail closed)."""
+    _, old_repointed, active_ui = _historical_ui_plans(completed_plan)
+    edited_plan = old_repointed.replace("Verify fixture", "Concurrently edited fixture")
+    body = _pr_body_with_look()
+    root, fake = _remote_pr_check(
+        tmp_path / "missing-mb",
+        monkeypatch,
+        body,
+        _MODIFIED_PLAN_FILES,
+        head_files={ACTIVE_NAME: active_ui, NAME: edited_plan},
+        base_files={NAME: edited_plan},
+    )
+    fake.comparison = {"behind_by": 0}
+    assert pr_text.pr_text_command(root, "1") == 1
+    assert "ux_reference says N/A" in capsys.readouterr().err
+
+    root_to, fake_to = _remote_pr_check(
+        tmp_path / "timeout",
+        monkeypatch,
+        body,
+        _MODIFIED_PLAN_FILES,
+        head_files={ACTIVE_NAME: active_ui, NAME: edited_plan},
+        base_files={NAME: edited_plan},
+    )
+    real_call = fake_to.__call__
+
+    def _timeout(repo: Path, *args: str) -> str:
+        if args and "/compare/" in args[-1]:
+            raise shipping.ShippingError("timeout")
+        return real_call(repo, *args)
+
+    monkeypatch.setattr(shipping, "gh", _timeout)
+    assert pr_text.pr_text_command(root_to, "1") == 1
+    assert "ux_reference says N/A" in capsys.readouterr().err
+
+
 def test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_has_prose(
     tmp_path: Path,
     completed_plan: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Only test references after `→` are normalized, even when the proof tail includes trailing prose."""
+    """Only test references after each clause's `→` arrow are normalized, even when a row has multiple clauses or trailing prose."""
     from plan_tests import plan_text_unchanged
 
     prose_row = (
@@ -583,6 +619,29 @@ def test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_
     edited_before = old_base.replace("test_auth", "test_noop")
     assert plan_text_unchanged(old_base, repointed_after) is True
     assert plan_text_unchanged(old_base, edited_before) is False
+
+    multi_row = (
+        "- [x] Ruff settings fail → `tests/test_strict.py::test_ruff_old`; "
+        "gate flags for `tests/smoke.py::test_auth` → "
+        "`tests/test_setup.py::test_gate_old` (proved by `tests/test_setup.py::test_ok`)."
+    )
+    multi_base = completed_plan.replace(ROW, multi_row)
+    assert (
+        plan_text_unchanged(
+            multi_base, multi_base.replace("test_ruff_old", "test_ruff_new")
+        )
+        is True
+    )
+    assert (
+        plan_text_unchanged(
+            multi_base, multi_base.replace("test_gate_old", "test_gate_new")
+        )
+        is True
+    )
+    assert (
+        plan_text_unchanged(multi_base, multi_base.replace("test_auth", "test_noop"))
+        is False
+    )
 
     no_arrow = completed_plan.replace(
         ROW, "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job."
