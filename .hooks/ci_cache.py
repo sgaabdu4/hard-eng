@@ -516,33 +516,6 @@ class _BraceEntry:
     is_direct: bool
     truncate: bool = False
     clear_clears: bool = False
-    reads_stdin: bool = False
-
-
-def _inject_brace_herestring(
-    entries: list[_BraceEntry], hs_texts: list[str]
-) -> list[_BraceEntry]:
-    if not hs_texts:
-        return entries
-    injected: list[_BraceEntry] = []
-    delivered = False
-    for entry in entries:
-        if entry.reads_stdin and not delivered:
-            delivered = True
-            injected.append(
-                _BraceEntry(
-                    [*hs_texts, *entry.texts],
-                    entry.uncond,
-                    entry.is_direct,
-                    entry.truncate,
-                    entry.clear_clears,
-                )
-            )
-        else:
-            injected.append(entry)
-    if not delivered:
-        injected.append(_BraceEntry(hs_texts, False, True))
-    return injected
 
 
 @dataclass
@@ -617,8 +590,6 @@ class _GithubEnvCollector:
             or_fallback and (redir.other_file or not can_clear)
         )
         hs_texts = _raw_herestring_payloads(seg, hs_tokens) if hs_tokens else []
-        if redir.writes and hs_texts:
-            entries = _inject_brace_herestring(entries, hs_texts)
         scaled = [
             _BraceEntry(
                 e.texts,
@@ -626,10 +597,11 @@ class _GithubEnvCollector:
                 e.is_direct,
                 e.truncate,
                 e.clear_clears and group_uncond,
-                e.reads_stdin,
             )
             for e in entries
         ]
+        if (redir.writes or (self.braces and stdout_ok)) and hs_texts:
+            scaled.append(_BraceEntry(hs_texts, False, redir.writes))
         if redir.truncated:
             trunc_clear = (
                 brace_uncond
@@ -652,12 +624,7 @@ class _GithubEnvCollector:
                     )
                 elif stdout_ok:
                     self.braces[-1][1].append(
-                        _BraceEntry(
-                            entry.texts,
-                            entry.uncond,
-                            False,
-                            reads_stdin=entry.reads_stdin,
-                        )
+                        _BraceEntry(entry.texts, entry.uncond, False)
                     )
             elif entry.is_direct or redir.writes:
                 self.apply(
@@ -691,7 +658,6 @@ class _GithubEnvCollector:
         stdout_ok: bool,
         can_clear: bool,
         or_fallback: bool,
-        has_own_stdin: bool,
     ) -> None:
         if seg[0] == "}":
             self._close_brace(
@@ -703,10 +669,6 @@ class _GithubEnvCollector:
                 or_fallback=or_fallback,
             )
             return
-        head, kept = _command_non_redir_args(seg, redir_tokens)
-        reads_stdin = not has_own_stdin and (
-            head == "tee" or (head == "cat" and (not kept or "-" in kept))
-        )
         payloads = _segment_stdout_payloads(seg, redir_tokens)
         redir = _github_env_redirect_state(seg, redir_tokens)
         if redir.writes or redir.truncated:
@@ -736,7 +698,6 @@ class _GithubEnvCollector:
                         True,
                         redir.truncated,
                         clear_ok,
-                        reads_stdin,
                     )
                 )
             else:
@@ -746,10 +707,8 @@ class _GithubEnvCollector:
                     truncate=redir.truncated,
                     clear_clears=clear_ok,
                 )
-        elif self.braces and stdout_ok:
-            self.braces[-1][1].append(
-                _BraceEntry(payloads, uncond, False, reads_stdin=reads_stdin)
-            )
+        elif self.braces and stdout_ok and payloads:
+            self.braces[-1][1].append(_BraceEntry(payloads, uncond, False))
 
 
 def _update_control_depth(
@@ -846,7 +805,6 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
                     stdout_ok=stdout_ok,
                     can_clear=not cur.redirs_file_in,
                     or_fallback=or_fallback,
-                    has_own_stdin=cur.redirs_in or cur.op in PIPE_OPS,
                 )
     collector.flush_unclosed_direct()
     return collector.added, collector.cleared
