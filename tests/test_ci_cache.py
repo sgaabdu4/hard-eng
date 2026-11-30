@@ -903,3 +903,61 @@ def test_heredoc_and_noclobber_quoted_summary_tee_and_clear_truncation() -> None
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", cond_truncate_keeps_clear)) == 1
     )
+
+
+def test_cond_subshell_input_redir_truncate_and_stdout_override() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    cond_subshell_tee = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          [ "$GITHUB_EVENT_NAME" = push ] && '
+        '(printf \'GITHUB_TOKEN=%s\\n\' "$CI_TOKEN" | tee -a "$GITHUB_ENV")\n'
+        "      - run: mise install\n",
+    )
+    multiline_cond_subshell = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          [ "$GITHUB_EVENT_NAME" = push ] && (\n'
+        '            printf \'GITHUB_TOKEN=%s\\n\' "$CI_TOKEN" | tee -a "$GITHUB_ENV"\n'
+        "          )\n"
+        "      - run: mise install\n",
+    )
+    failed_input_redir_truncate = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          cat < "$RUNNER_TEMP/cached-mise.env" > "$GITHUB_ENV" || echo fallback\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    tee_stdout_overridden = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\" | "
+        'tee "$RUNNER_TEMP/setup.env" >> "$GITHUB_ENV" >/dev/null\n'
+        "      - run: mise install\n",
+    )
+    truncate_then_devnull = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV"\n'
+        '          echo "GITHUB_TOKEN=$CI_TOKEN" > "$GITHUB_ENV" >/dev/null\n'
+        "      - run: mise install\n",
+    )
+    stderr_redir_keeps_fd1 = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV" 2>/dev/null\n'
+        "      - run: mise install\n",
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", cond_subshell_tee)) == 1
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", multiline_cond_subshell)) == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", failed_input_redir_truncate))
+        == 1
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", tee_stdout_overridden)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", truncate_then_devnull)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", stderr_redir_keeps_fd1) == []
