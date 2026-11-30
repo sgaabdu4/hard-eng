@@ -588,11 +588,7 @@ def _has_complete_plan_at(root: Path, revision: str) -> bool:
 
 
 def _check_shallow_boundary(root: Path, revision: str) -> None:
-    if (
-        _is_shallow(root)
-        and not _has_clean_challenge(root, revision, None)
-        and _has_complete_plan_at(root, revision)
-    ):
+    if _is_shallow(root) and _has_complete_plan_at(root, revision):
         raise ValueError(
             "Cannot verify branch history for challenge on a shallow clone; "
             "run `git fetch --unshallow` or fetch the base branch first."
@@ -628,7 +624,7 @@ def branch_point(
     return None
 
 
-def _has_clean_challenge(root: Path, revision: str, point: str | None) -> bool:
+def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
     path = store(root, revision).with_suffix(".json")
     if not path.is_file():
         return False
@@ -636,16 +632,10 @@ def _has_clean_challenge(root: Path, revision: str, point: str | None) -> bool:
         record = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
-    covers = record.get("covers") if isinstance(record, dict) else None
-    covered = (
-        covers == point
-        if point is not None
-        else isinstance(covers, str) and bool(covers)
-    )
     return (
         isinstance(record, dict)
         and record.get("outcome") == "clean"
-        and covered
+        and record.get("covers") == point
         and isinstance(record.get("reviewer"), str)
     )
 
