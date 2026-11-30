@@ -716,20 +716,23 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
             gate["name"] = "project-typecheck"
     hook_cfg["packages"][0]["checks"].extend(
         [
-            _pt("project-typecheck", ["pnpm", "run", "typecheck"]),
+            {
+                **_pt("project-typecheck", ["pnpm", "run", "typecheck"]),
+                "parallel": True,
+            },
             _pt("project-typecheck", ["/usr/local/bin/bun", "run", "typecheck"]),
         ]
     )
     (mise_root / "hard-eng.gates.json").write_text(json.dumps(hook_cfg))
     installer.install(mise_root)
     pt_pairs = [
-        (g["name"], g["command"])
+        (g["name"], g["command"], g.get("parallel"))
         for g in _validate(mise_root)
         if g.get("role") == "project-typecheck"
     ]
     assert pt_pairs == [
-        ("project-typecheck", ["mise", "run", "typecheck"]),
-        ("project-typecheck-2", ["bun", "run", "typecheck"]),
+        ("project-typecheck", ["mise", "run", "typecheck"], None),
+        ("project-typecheck-2", ["/usr/local/bin/bun", "run", "typecheck"], None),
     ]
 
 
