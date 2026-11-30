@@ -57,7 +57,10 @@ TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
 JS_IMPORT_BEFORE_STR_RE = re.compile(
     r"(?:(?<![.\w$])(?:from|import)|(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\()$"
 )
-JS_DANGLING_FROM_RE = re.compile(r"(?<![.\w$])(?:from|import)\s*$")
+JS_DANGLING_FROM_RE = re.compile(
+    r"(?:(?<![.\w$])(?:from|import|export|type|as)|(?<![\w$])require|(?<![=!<>])=|[,*])\s*$"
+)
+JS_CONT_HEAD_RE = re.compile(r"""^\s*(?:from(?:\s*$|\s*['"])|as\s+[\w$]|=(?![=>]))""")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
@@ -91,48 +94,11 @@ DOCS_CI_NAMES = frozenset(
 )
 DOCS_SUFFIXES = frozenset({".md", ".txt", ".rst", ".adoc"})
 CODE_SUFFIXES = frozenset(
-    {
-        ".py",
-        ".pyi",
-        ".js",
-        ".mjs",
-        ".cjs",
-        ".jsx",
-        ".ts",
-        ".mts",
-        ".cts",
-        ".tsx",
-        ".rs",
-        ".dart",
-        ".swift",
-        ".go",
-        ".kt",
-        ".java",
-        ".rb",
-        ".ex",
-        ".exs",
-        ".c",
-        ".cc",
-        ".cpp",
-        ".h",
-        ".hpp",
-        ".cs",
-        ".sql",
-        ".vue",
-        ".svelte",
-        ".astro",
-        ".css",
-        ".scss",
-        ".less",
-        ".html",
-        ".json",
-        ".jsonc",
-        ".toml",
-        ".yaml",
-        ".yml",
-        ".ini",
-        ".cfg",
-    }
+    (".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+    + (".rs", ".dart", ".swift", ".go", ".kt", ".java", ".rb", ".ex", ".exs", ".c")
+    + (".cc", ".cpp", ".h", ".hpp", ".cs", ".sql", ".vue", ".svelte", ".astro")
+    + (".css", ".scss", ".less", ".html", ".json", ".jsonc", ".toml", ".yaml")
+    + (".yml", ".ini", ".cfg")
 )
 LOW_SUFFIXES = frozenset(
     {
@@ -487,15 +453,36 @@ def _clean_imports_text(name: str, text: str) -> tuple[str, bool]:
     return text, False
 
 
-def _line_continues(last_non_empty: str, is_js: bool) -> bool:
-    if last_non_empty.endswith("\\"):
+def _next_non_empty_lines(lines: list[str]) -> list[str]:
+    nxt = [""] * len(lines)
+    seen = ""
+    for i in range(len(lines) - 1, -1, -1):
+        nxt[i] = seen
+        if stripped := lines[i].strip():
+            seen = stripped
+    return nxt
+
+
+def _line_continues(last_ne: str, next_ne: str, is_js: bool) -> bool:
+    if last_ne.endswith("\\"):
         return True
-    return is_js and JS_DANGLING_FROM_RE.search(last_non_empty) is not None
+    if not is_js:
+        return False
+    if JS_DANGLING_FROM_RE.search(last_ne):
+        return True
+    tail = last_ne.rsplit(";", 1)[-1]
+    return (
+        bool(tail.strip())
+        and '"' not in tail
+        and "'" not in tail
+        and JS_CONT_HEAD_RE.match(next_ne) is not None
+    )
 
 
 def _import_statements(name: str, text: str) -> list[str]:
     cleaned, is_js = _clean_imports_text(name, text)
     lines = cleaned.splitlines()
+    next_ne = _next_non_empty_lines(lines) if is_js else []
     stmts: list[str] = []
     idx = 0
     while idx < len(lines):
@@ -507,7 +494,10 @@ def _import_statements(name: str, text: str) -> list[str]:
         depth = line.count("(") - line.count(")") + line.count("{") - line.count("}")
         last_ne = line.rstrip()
         while (
-            (depth > 0 or _line_continues(last_ne, is_js))
+            (
+                depth > 0
+                or _line_continues(last_ne, next_ne[idx - 1] if is_js else "", is_js)
+            )
             and idx < len(lines)
             and len(buf) < 50
         ):
