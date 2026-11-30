@@ -464,6 +464,28 @@ def merge_point(root: Path) -> str | None:
     return None
 
 
+def _is_setup_candidate(
+    root: Path,
+    point: str,
+    revision: str,
+    name: str,
+    kind: str,
+    *,
+    has_dart: bool,
+) -> bool:
+    from local_edits import DART_ANALYSIS_KEY, maybe_setup_written
+
+    if maybe_setup_written(name, kind):
+        return True
+    if not (has_dart and maybe_setup_written(name, kind, has_dart=True)):
+        return False
+    return any(
+        (text := held_text(root, ref, name)) is not None
+        and DART_ANALYSIS_KEY.search(text) is not None
+        for ref in (point, revision)
+    )
+
+
 def _big_without_update(
     root: Path,
     point: str,
@@ -474,11 +496,16 @@ def _big_without_update(
     packages: dict[str, Group],
     revision: str,
 ) -> tuple[bool, str] | None:
-    from local_edits import maybe_setup_written
-
     kinds = dict(zip(status[1::2], status[0::2], strict=False))
+    has_dart = any(g.get("language") == "dart" for g in packages.values()) or any(
+        PurePosixPath(name).name == "pubspec.yaml" for name in names
+    )
     non_update = {
-        name for name in names if not maybe_setup_written(name, kinds.get(name, ""))
+        name
+        for name in names
+        if not _is_setup_candidate(
+            root, point, revision, name, kinds.get(name, ""), has_dart=has_dart
+        )
     }
     if not non_update:
         return None
