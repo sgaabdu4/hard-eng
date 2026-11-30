@@ -198,7 +198,13 @@ class FakeGitHub:
         self.codeowners: dict[str, str] = {}
         self.base_files: dict[str, str] = {}
         self.ref_files: dict[tuple[str, str], str] = {}
-        self.comparison: object = {"behind_by": 0}
+        base = pull.get("base")
+        base_sha = base.get("sha") if isinstance(base, dict) else None
+        self.comparison: object = (
+            {"behind_by": 0, "merge_base_commit": {"sha": base_sha}}
+            if isinstance(base_sha, str) and base_sha
+            else {"behind_by": 0}
+        )
         self.calls: list[tuple[str, ...]] = []
         self.setting_reads: list[tuple[str, ...]] = []
         self.rebase_merge_allowed: object = True

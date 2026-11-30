@@ -756,10 +756,12 @@ def _read_remote(root: Path, owner: str, name: str, plan: str, ref: str) -> str:
 
 def _merge_base_ref(
     root: Path, owner: str, name: str, base_sha: str, head_sha: str
-) -> str:
+) -> str | None:
     from shipping import gh
 
-    if not head_sha or head_sha == base_sha:
+    if not head_sha:
+        return None
+    if head_sha == base_sha:
         return base_sha
     endpoint = (
         f"repos/{owner}/{name}/compare/"
@@ -768,9 +770,9 @@ def _merge_base_ref(
     try:
         data = json.loads(gh(root, "api", endpoint))
     except (OSError, ValueError):
-        return base_sha
+        return None
     merge_base = _at(data, "merge_base_commit", "sha") if isinstance(data, dict) else ""
-    return merge_base if isinstance(merge_base, str) and merge_base else base_sha
+    return merge_base if isinstance(merge_base, str) and merge_base else None
 
 
 def _remote_base_reader(
@@ -779,13 +781,15 @@ def _remote_base_reader(
     if not base_sha:
         return None
     lock = threading.Lock()
-    resolved: list[str] = []
+    resolved: list[str | None] = []
 
     def _read(plan: str) -> str | None:
         with lock:
             if not resolved:
                 resolved.append(_merge_base_ref(root, owner, name, base_sha, head_sha))
             ref = resolved[0]
+        if ref is None:
+            return None
         try:
             return _read_remote(root, owner, name, plan, ref)
         except (OSError, ValueError):
