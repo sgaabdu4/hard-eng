@@ -97,3 +97,40 @@ def test_prior_redir_before_truncate_and_herestring_overwrite() -> None:
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", herestring_append_clear)) == 1
     )
+    failed_log_redir_under_or = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          cat >> "$GITHUB_ENV" 2>"$RUNNER_TEMP/cache/setup.log" <<< "GITHUB_TOKEN=$CI_TOKEN" || echo "No setup log"\n'
+        "      - run: mise install\n",
+    )
+    herestring_overwrite_drops_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "          cat > \"$GITHUB_ENV\" <<< 'MISE_DATA_DIR=/tmp/mise'\n"
+        "      - run: mise install\n",
+        job_env,
+    )
+    herestring_opaque_var_keeps_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          cat > "$GITHUB_ENV" <<< "$MAYBE_CLEAR"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", failed_log_redir_under_or)) == 1
+    )
+    assert (
+        mise_token_hits(".github/workflows/ci.yml", herestring_overwrite_drops_clear)
+        == []
+    )
+    assert (
+        len(
+            mise_token_hits(
+                ".github/workflows/ci.yml", herestring_opaque_var_keeps_clear
+            )
+        )
+        == 1
+    )

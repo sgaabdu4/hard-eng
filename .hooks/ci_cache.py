@@ -319,10 +319,27 @@ def _tee_writes_github_env(args: list[str]) -> tuple[bool, bool]:
     return True, not appends
 
 
+@dataclass(slots=True)
+class _GhEnvRedir:
+    writes: bool = False
+    truncated: bool = False
+    safe_clear: bool = False
+    other_file: bool = False
+
+
+def _other_redir_is_file(segment: list[str], index: int, rest: str) -> bool:
+    if rest in {"", "|", ">"}:
+        target = segment[index + 1] if index + 1 < len(segment) else ""
+    else:
+        target = rest.lstrip(">|")
+    return bool(target) and not target.startswith("&") and target != "/dev/null"
+
+
 def _github_env_redirect_state(
     segment: list[str], redir_tokens: set[int]
-) -> tuple[bool, bool, bool]:
-    writes, truncated, safe_clear, saw_other = False, False, False, False
+) -> _GhEnvRedir:
+    state = _GhEnvRedir()
+    saw_other = False
     for i, tok in enumerate(segment):
         if i not in redir_tokens:
             continue
@@ -342,21 +359,23 @@ def _github_env_redirect_state(
             )
         )
         if is_trunc:
-            truncated = True
-            safe_clear = safe_clear or not saw_other
+            state.truncated = True
+            state.safe_clear = state.safe_clear or not saw_other
         elif not is_append:
             saw_other = True
+            if _other_redir_is_file(segment, i, rest):
+                state.other_file = True
         if non_stdout:
             continue
-        writes = is_append or is_trunc
+        state.writes = is_append or is_trunc
     head, kept = _command_non_redir_args(segment, redir_tokens)
     if head == "tee":
         tee_writes, tee_trunc = _tee_writes_github_env(kept)
-        writes = writes or tee_writes
+        state.writes = state.writes or tee_writes
         if tee_trunc:
-            truncated = True
-            safe_clear = safe_clear or not saw_other
-    return writes, truncated, safe_clear
+            state.truncated = True
+            state.safe_clear = state.safe_clear or not saw_other
+    return state
 
 
 def _herestring_payloads(seg: list[str], hs_tokens: set[int]) -> list[str]:
@@ -526,27 +545,29 @@ class _GithubEnvCollector:
         *,
         stdout_ok: bool,
         can_clear: bool,
+        or_fallback: bool,
     ) -> None:
         if not self.braces:
             return
         brace_uncond, entries = self.braces.pop()
-        outer_writes, outer_trunc, safe_clear = _github_env_redirect_state(
-            seg, redir_tokens
+        redir = _github_env_redirect_state(seg, redir_tokens)
+        group_uncond = brace_uncond and not (
+            or_fallback and (redir.other_file or not can_clear)
         )
-        if outer_trunc:
+        if redir.truncated:
             empty: list[str] = []
             entries = [
-                (empty, brace_uncond, True, True, can_clear and safe_clear),
+                (empty, group_uncond, True, True, can_clear and redir.safe_clear),
                 *entries,
             ]
         for texts, ok, is_direct, trunc, clr in entries:
-            eff = brace_uncond and ok
+            eff = group_uncond and ok
             if self.braces:
-                if is_direct or outer_writes:
+                if is_direct or redir.writes:
                     self.braces[-1][1].append((texts, eff, True, trunc, clr))
                 elif stdout_ok:
                     self.braces[-1][1].append((texts, eff, False, False, False))
-            elif is_direct or outer_writes:
+            elif is_direct or redir.writes:
                 self.apply(texts, uncond=eff, truncate=trunc, clear_clears=clr)
 
     def flush_unclosed_direct(self) -> None:
@@ -572,25 +593,49 @@ class _GithubEnvCollector:
         uncond: bool,
         stdout_ok: bool,
         can_clear: bool,
+        or_fallback: bool,
     ) -> None:
         if seg[0] == "}":
             self._close_brace(
-                seg, redir_tokens, stdout_ok=stdout_ok, can_clear=can_clear
+                seg,
+                redir_tokens,
+                stdout_ok=stdout_ok,
+                can_clear=can_clear,
+                or_fallback=or_fallback,
             )
             return
         payloads = _segment_stdout_payloads(seg, redir_tokens)
-        writes, trunc, safe_clear = _github_env_redirect_state(seg, redir_tokens)
-        if writes or trunc:
-            extra_hd = heredoc if writes and any("<<" in token for token in seg) else []
-            extra_hs = _herestring_payloads(seg, hs_tokens) if writes else []
-            texts = (
-                [*(payloads or piped_payloads), *extra_hd, *extra_hs] if writes else []
+        redir = _github_env_redirect_state(seg, redir_tokens)
+        if redir.writes or redir.truncated:
+            extra_hd = (
+                heredoc if redir.writes and any("<<" in token for token in seg) else []
             )
-            clear_ok = can_clear and safe_clear
+            extra_hs = _herestring_payloads(seg, hs_tokens) if redir.writes else []
+            texts = (
+                [*(payloads or piped_payloads), *extra_hd, *extra_hs]
+                if redir.writes
+                else []
+            )
+            opaque_hs = any(
+                "$" in line and "=" not in line
+                for text in extra_hs
+                for line in text.splitlines()
+            )
+            write_uncond = uncond and not (
+                or_fallback and (redir.other_file or not can_clear)
+            )
+            clear_ok = can_clear and redir.safe_clear and not opaque_hs
             if self.braces:
-                self.braces[-1][1].append((texts, uncond, True, trunc, clear_ok))
+                self.braces[-1][1].append(
+                    (texts, write_uncond, True, redir.truncated, clear_ok)
+                )
             else:
-                self.apply(texts, uncond=uncond, truncate=trunc, clear_clears=clear_ok)
+                self.apply(
+                    texts,
+                    uncond=write_uncond,
+                    truncate=redir.truncated,
+                    clear_clears=clear_ok,
+                )
         elif self.braces and stdout_ok:
             self.braces[-1][1].append((payloads, uncond, False, False, False))
 
@@ -678,6 +723,7 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
                 seg_hs = {i - drop for i in cur.herestring_tokens if i >= drop}
                 uncond = depth == 0 and not pipe_cond
                 stdout_ok = not cur.redirs_out and _pipe_preserves_stdout(segments, idx)
+                or_fallback = idx + 1 < len(segments) and segments[idx + 1].op == "||"
                 collector.collect_segment(
                     segment,
                     seg_redirs,
@@ -687,6 +733,7 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
                     uncond=uncond,
                     stdout_ok=stdout_ok,
                     can_clear=not cur.redirs_file_in,
+                    or_fallback=or_fallback,
                 )
     collector.flush_unclosed_direct()
     return collector.added, collector.cleared

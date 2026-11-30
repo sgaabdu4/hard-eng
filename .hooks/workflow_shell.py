@@ -377,11 +377,9 @@ def _track_unquoted_redir(
         prefix = "".join(word)
         if prefix in {"", "0"} or not prefix.isdigit():
             cur.redirs_in = True
-        is_hs = line[index : index + 3] == "<<<"
-        is_heredoc = line[index : index + 2] == "<<" and not is_hs
-        if not is_heredoc and line[index : index + 2] != "<&":
+        if line[index : index + 2] not in {"<<", "<&"}:
             cur.redirs_file_in = True
-        return saw_gt, True, saw_hs or is_hs
+        return saw_gt, True, saw_hs or line[index : index + 3] == "<<<"
     return saw_gt, saw_lt, saw_hs
 
 
