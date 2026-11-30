@@ -1,10 +1,12 @@
 """Split a pytest tests gate over CI shards; only a shard run or a full check loads this."""
 
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tokenize
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from decimal import Decimal
@@ -270,6 +272,33 @@ def discover_test_files(
     return base, sizes
 
 
+def _code_uses_dart(path: Path) -> bool:
+    text = path.read_text(errors="replace")
+    if not DART_TEST_USAGE.search(text):
+        return False
+    lines = io.StringIO(text).readlines()
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    out: list[str] = []
+    cursor = 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type in (tokenize.COMMENT, tokenize.FSTRING_MIDDLE) or (
+                tok.type == tokenize.STRING and tok.string not in {"'dart'", '"dart"'}
+            ):
+                start = offsets[tok.start[0] - 1] + tok.start[1]
+                end = offsets[tok.end[0] - 1] + tok.end[1]
+                out.append(text[cursor:start])
+                if tok.type == tokenize.STRING:
+                    out.append('""')
+                cursor = end
+    except (tokenize.TokenError, IndentationError):
+        return True
+    out.append(text[cursor:])
+    return bool(DART_TEST_USAGE.search("".join(out)))
+
+
 def shard_needs_dart(
     root: Path, group: Group, gate: Gate, every: list[Group] | None = None
 ) -> bool:
@@ -294,10 +323,7 @@ def shard_needs_dart(
         names = split(shard_weights(root, group, base, sizes), count)[int(part) - 1]
     else:
         names = sorted(sizes)
-    return any(
-        DART_TEST_USAGE.search((base / name).read_text(errors="replace"))
-        for name in names
-    )
+    return any(_code_uses_dart(base / name) for name in names)
 
 
 def require_pytest(groups: list[Group]) -> None:
