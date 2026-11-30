@@ -317,6 +317,10 @@ def test_command_substitution_inspects_mise_and_isolates_exports() -> None:
         "ubuntu-latest",
         '      - run: NODE_VERSION="$(case "$RUNNER_OS" in Linux) mise latest node ;; esac)"\n',
     )
+    case_as_echo_arg = workflow(
+        "ubuntu-latest",
+        "      - run: NODE_VERSION=$(mise latest node || { echo Unexpected case in version lookup >&2; exit 1; })\n",
+    )
     authenticated_subst = workflow(
         "ubuntu-latest",
         "      - run: |\n"
@@ -333,6 +337,7 @@ def test_command_substitution_inspects_mise_and_isolates_exports() -> None:
         len(mise_token_hits(".github/workflows/ci.yml", comment_apostrophe_subst)) == 1
     )
     assert len(mise_token_hits(".github/workflows/ci.yml", case_inside_subst)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", case_as_echo_arg)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", authenticated_subst) == []
 
 
@@ -384,6 +389,27 @@ def test_github_env_multiline_heredoc_for_other_key_does_not_credit_token() -> N
         '          printf \'%s\\n\' \'TEST_CONFIG={"text":"example\\nGITHUB_TOKEN=dummy"}\' >> "$GITHUB_ENV"\n'
         "      - run: mise install\n",
     )
+    echo_ne_clear = workflow(
+        "ubuntu-latest",
+        "      - run: echo -ne 'MISE_DATA_DIR=/tmp/mise\\nGITHUB_TOKEN=\\n' >> \"$GITHUB_ENV\"\n"
+        "      - run: mise install\n",
+        "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n",
+    )
+    conditional_whole_heredoc_steps = (
+        "      - run: |\n"
+        "          if [ \"$EVENT\" = push ]; then { echo 'GITHUB_TOKEN<<EOF'; "
+        'echo "$TOKEN"; echo \'EOF\'; } >> "$GITHUB_ENV"; fi\n'
+        "      - run: mise install\n"
+    )
+    conditional_whole_heredoc_with_job_env = workflow(
+        "ubuntu-latest",
+        conditional_whole_heredoc_steps,
+        "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n",
+    )
+    conditional_whole_heredoc_no_job_env = workflow(
+        "ubuntu-latest",
+        conditional_whole_heredoc_steps,
+    )
     assert len(mise_token_hits(".github/workflows/ci.yml", other_key_heredoc)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", token_heredoc) == []
     assert len(mise_token_hits(".github/workflows/ci.yml", empty_token_heredoc)) == 1
@@ -392,5 +418,20 @@ def test_github_env_multiline_heredoc_for_other_key_does_not_credit_token() -> N
     )
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", printf_literal_backslash_n))
+        == 1
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", echo_ne_clear)) == 1
+    assert (
+        mise_token_hits(
+            ".github/workflows/ci.yml", conditional_whole_heredoc_with_job_env
+        )
+        == []
+    )
+    assert (
+        len(
+            mise_token_hits(
+                ".github/workflows/ci.yml", conditional_whole_heredoc_no_job_env
+            )
+        )
         == 1
     )
