@@ -11,14 +11,14 @@ from bug_audit_js import (
     JsPkgManifest,
     clean_js_for_imports,
     get_manifest,
+    index_workspace_pkgs,
     is_manifest_local_spec,
     is_ts_type_only_import,
-    js_pkg_name_matches,
     js_pkg_specifiers,
     js_tail_continues,
     nearest_pkg_dir,
-    nearest_workspace_pkg_dir,
     pkg_json_dirs,
+    remap_ts_js_ext,
     resolve_exports_entry,
     resolve_extensionless_js,
     resolve_one_local_js_spec,
@@ -278,9 +278,10 @@ class PbtTestMeta:
     imported_words: set[str]
     pkg_mod_paths: list[tuple[str, ...]]
     js_pkg_imports: list[tuple[str, str]]
-    resolved_rel_paths: set[str]
+    raw_rel_specs: list[str] = field(default_factory=list)
+    resolved_rel_paths: set[str] = field(default_factory=set)
     resolved_exact_paths: set[str] = field(default_factory=set)
-    js_pkg_names: frozenset[str] = frozenset()
+    resolved_js_mods: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
     uses_bun: bool = False
 
 
@@ -301,8 +302,9 @@ def _package_root(path: str) -> str | None:
 
 
 def _resolve_rel_import(
-    test_path: str, spec: str, head_files_low: set[str]
+    test_path: str, spec: str, head_files_low: set[str], uses_bun: bool, is_js: bool
 ) -> tuple[bool, str] | None:
+    dir_only = spec.endswith("/")
     parent = PurePosixPath(test_path).parent.as_posix()
     joined = spec if parent in {"", "."} else f"{parent}/{spec}"
     norm = posixpath.normpath(joined)
@@ -310,13 +312,17 @@ def _resolve_rel_import(
         return None
     norm_low = norm.lower()
     pure = PurePosixPath(norm_low)
-    if pure.suffix in CODE_SUFFIXES:
+    if not dir_only and pure.suffix in CODE_SUFFIXES:
         if norm_low in head_files_low:
             return True, norm_low
+        if is_js and (mapped := remap_ts_js_ext(norm_low, head_files_low)):
+            return True, mapped
         return False, pure.with_suffix("").as_posix()
-    if hit := resolve_extensionless_js(norm_low, head_files_low):
+    if is_js and (
+        hit := resolve_extensionless_js(norm_low, head_files_low, uses_bun, dir_only)
+    ):
         return True, hit
-    return False, norm_low
+    return False, f"{norm_low}/index" if dir_only else norm_low
 
 
 def _split_top_commas(text: str) -> list[str]:
@@ -453,21 +459,17 @@ def _add_import_words(line: str, imported_words: set[str]) -> None:
     )
 
 
-def _parse_pbt_test_meta(
-    name: str, text: str, manifest: JsPkgManifest, head_files_low: set[str]
-) -> PbtTestMeta:
+def _parse_pbt_test_meta(name: str, text: str, manifest: JsPkgManifest) -> PbtTestMeta:
     lang = _lang_family(name)
     imported_words: set[str] = set()
     pkg_mod_paths: list[tuple[str, ...]] = []
     js_pkg_imports: list[tuple[str, str]] = []
-    resolved_rel: set[str] = set()
-    resolved_exact: set[str] = set()
+    raw_rel_specs: list[str] = []
     for line in _iter_import_units(name, text, lang):
         has_rel = False
         for rel_match in REL_IMPORT_RE.finditer(line):
             has_rel = True
-            if res := _resolve_rel_import(name, rel_match[1], head_files_low):
-                (resolved_exact if res[0] else resolved_rel).add(res[1])
+            raw_rel_specs.append(rel_match[1])
         if lang == "js":
             specs = js_pkg_specifiers(line)
             js_pkg_imports.extend(specs)
@@ -487,8 +489,7 @@ def _parse_pbt_test_meta(
         imported_words=imported_words,
         pkg_mod_paths=pkg_mod_paths,
         js_pkg_imports=js_pkg_imports,
-        resolved_rel_paths=resolved_rel,
-        resolved_exact_paths=resolved_exact,
+        raw_rel_specs=raw_rel_specs,
     )
 
 
@@ -499,72 +500,117 @@ def _record_resolved_path(resolved: str, meta: PbtTestMeta) -> None:
         meta.resolved_rel_paths.add(resolved.removesuffix("/index"))
 
 
-def _resolve_local_js_specs(
-    meta: PbtTestMeta, pkg_dir: str, manifest: JsPkgManifest
+def _resolve_unexported_workspace_subpath(
+    raw_sub: str,
+    target_pkg: str,
+    dir_only: bool,
+    meta: PbtTestMeta,
+    head_files_low: set[str],
 ) -> None:
-    extra_pkg_imports: list[tuple[str, str]] = []
+    rel = posixpath.normpath(raw_sub)
+    if rel == ".." or rel.startswith("../"):
+        return
+    norm = f"{target_pkg}/{rel}".lower() if target_pkg else rel.lower()
+    if not dir_only and PurePosixPath(norm).suffix in CODE_SUFFIXES:
+        meta.resolved_exact_paths.add(norm)
+        return
+    if hit := resolve_extensionless_js(norm, head_files_low, meta.uses_bun, dir_only):
+        meta.resolved_exact_paths.add(hit)
+        return
+    if not dir_only:
+        sub_parts = _strip_src_prefix(
+            tuple(p for p in rel.removesuffix("/index").split("/") if p), "js"
+        )
+        meta.resolved_js_mods.add((target_pkg, sub_parts))
+
+
+def _expand_hash_js_specs(
+    meta: PbtTestMeta, pkg_dir: str | None, manifest: JsPkgManifest
+) -> list[tuple[str, str]]:
+    pkg_specs: list[tuple[str, str]] = []
     for spec, cond in meta.js_pkg_imports:
+        if not spec.startswith("#"):
+            pkg_specs.append((spec, cond))
+            continue
+        if pkg_dir is None:
+            continue
         resolved = resolve_one_local_js_spec(
             spec, cond, pkg_dir, manifest, meta.uses_bun
         )
         if not resolved:
             continue
         if resolved.startswith("pkg:"):
-            pkg_spec = resolved.removeprefix("pkg:")
-            extra_pkg_imports.append((pkg_spec, cond))
-            self_res = resolve_one_local_js_spec(
-                pkg_spec, cond, pkg_dir, manifest, meta.uses_bun
-            )
-            if self_res and not self_res.startswith("pkg:"):
-                _record_resolved_path(self_res, meta)
-            continue
-        _record_resolved_path(resolved, meta)
-    meta.js_pkg_imports.extend(extra_pkg_imports)
+            pkg_specs.append((resolved.removeprefix("pkg:"), cond))
+        else:
+            _record_resolved_path(resolved, meta)
+    return pkg_specs
 
 
-def _build_pbt_test_meta(
-    root: Path,
-    name: str,
-    text: str,
-    bun_dirs: set[str],
-    pkg_dirs: dict[str, str],
-    manifest_cache: dict[str, JsPkgManifest],
+def _resolve_workspace_js_specs(
+    meta: PbtTestMeta,
+    pkg_dir: str | None,
+    manifest: JsPkgManifest,
+    pkgs_by_name: dict[str, list[tuple[str, JsPkgManifest]]],
     head_files_low: set[str],
-) -> PbtTestMeta:
+) -> None:
+    self_low = pkg_dir.lower() if pkg_dir is not None else None
+    for spec, cond in _expand_hash_js_specs(meta, pkg_dir, manifest):
+        dir_only = spec.rstrip().endswith("/")
+        spec_pkg, raw_sub = split_js_spec(spec)
+        for target_pkg, target_manifest in pkgs_by_name.get(spec_pkg, ()):
+            if target_manifest.exports:
+                matched, resolved = resolve_exports_entry(
+                    f"./{raw_sub}" if raw_sub else ".",
+                    cond,
+                    target_pkg,
+                    target_manifest.exports,
+                    meta.uses_bun,
+                )
+                if matched and resolved:
+                    _record_resolved_path(resolved, meta)
+            elif raw_sub and target_pkg != self_low:
+                _resolve_unexported_workspace_subpath(
+                    raw_sub, target_pkg, dir_only, meta, head_files_low
+                )
+
+
+@dataclass
+class _ScanContext:
+    root: Path
+    bun_dirs: set[str]
+    pkg_dirs: dict[str, str]
+    pkgs_by_name: dict[str, list[tuple[str, JsPkgManifest]]]
+    manifest_cache: dict[str, JsPkgManifest]
+    head_files_low: set[str]
+
+
+def _build_pbt_test_meta(name: str, text: str, ctx: _ScanContext) -> PbtTestMeta:
     is_js = _lang_family(name) == "js"
-    pkg_dir = nearest_pkg_dir(name, pkg_dirs) if is_js else None
-    ws_dir = (
-        nearest_workspace_pkg_dir(root, name, pkg_dirs, manifest_cache)
-        if is_js
-        else None
-    )
+    pkg_dir = nearest_pkg_dir(name, ctx.pkg_dirs) if is_js else None
     manifest = (
-        get_manifest(root, pkg_dir, manifest_cache)
+        get_manifest(ctx.root, pkg_dir, ctx.manifest_cache)
         if pkg_dir is not None
         else JsPkgManifest()
     )
-    meta = _parse_pbt_test_meta(name, text, manifest, head_files_low)
-    if ws_dir:
-        meta.pkg_root = ws_dir.lower()
-    meta.uses_bun = test_uses_bun(name, meta.js_pkg_imports, bun_dirs)
-    if pkg_dir is not None and meta.js_pkg_imports:
-        _resolve_local_js_specs(meta, pkg_dir, manifest)
-    meta.js_pkg_names = frozenset(
-        split_js_spec(spec)[0]
-        for spec, _ in meta.js_pkg_imports
-        if not spec.startswith("#")
-    )
+    meta = _parse_pbt_test_meta(name, text, manifest)
+    if pkg_dir:
+        meta.pkg_root = pkg_dir.lower()
+    meta.uses_bun = test_uses_bun(name, meta.js_pkg_imports, ctx.bun_dirs)
+    for rel_spec in meta.raw_rel_specs:
+        if res := _resolve_rel_import(
+            name, rel_spec, ctx.head_files_low, meta.uses_bun, is_js
+        ):
+            (meta.resolved_exact_paths if res[0] else meta.resolved_rel_paths).add(
+                res[1]
+            )
+    if is_js and meta.js_pkg_imports:
+        _resolve_workspace_js_specs(
+            meta, pkg_dir, manifest, ctx.pkgs_by_name, ctx.head_files_low
+        )
     return meta
 
 
-def _scan_pbt_tests(
-    root: Path,
-    head_files: set[str],
-    bun_dirs: set[str],
-    pkg_dirs: dict[str, str],
-    manifest_cache: dict[str, JsPkgManifest],
-    head_files_low: set[str],
-) -> dict[str, PbtTestMeta]:
+def _scan_pbt_tests(head_files: set[str], ctx: _ScanContext) -> dict[str, PbtTestMeta]:
     pbt_links: dict[str, PbtTestMeta] = {}
     for name in sorted(head_files):
         pure = PurePosixPath(name)
@@ -574,14 +620,12 @@ def _scan_pbt_tests(
             or name.startswith(DOCS_CI_PREFIXES)
         ):
             continue
-        path = root / name
+        path = ctx.root / name
         if not path.is_file() or path.is_symlink():
             continue
         text = path.read_text(errors="replace")
         if _has_pbt_construct(name, text):
-            pbt_links[name] = _build_pbt_test_meta(
-                root, name, text, bun_dirs, pkg_dirs, manifest_cache, head_files_low
-            )
+            pbt_links[name] = _build_pbt_test_meta(name, text, ctx)
     return pbt_links
 
 
@@ -620,31 +664,17 @@ def _target_module_parts(
     return pkg_segs, mod
 
 
-def _export_norm_matches(norm_low: str, target: "ProdTarget") -> bool:
-    if PurePosixPath(norm_low).suffix in CODE_SUFFIXES:
-        return norm_low == target.path.lower()
-    return norm_low.removesuffix("/index") in target.target_paths
-
-
-@dataclass
-class ProdTarget:
-    path: str
-    lang: str
-    pkg: str | None
-    exact_stem: str
-    import_keys: set[str]
-    target_paths: set[str]
-    manifest: JsPkgManifest = field(default_factory=JsPkgManifest)
-    pkg_name: str = ""
-    head_files_low: set[str] = field(default_factory=set)
-
-
 @dataclass
 class PbtIndex:
-    by_exact: dict[str, set[str]] = field(default_factory=dict)
-    by_rel: dict[str, set[str]] = field(default_factory=dict)
-    by_pkg_root: dict[tuple[str, str | None], set[str]] = field(default_factory=dict)
-    by_js_pkg: dict[str, set[str]] = field(default_factory=dict)
+    by_exact: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    by_rel: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    by_js_mod: dict[tuple[str, tuple[str, ...]], set[str]] = field(default_factory=dict)
+    by_pkg_stem: dict[tuple[str, str | None, str], set[str]] = field(
+        default_factory=dict
+    )
+    by_pkg_word: dict[tuple[str, str | None, str], set[str]] = field(
+        default_factory=dict
+    )
     by_other_lang: dict[str, set[str]] = field(default_factory=dict)
 
 
@@ -652,75 +682,21 @@ def _build_pbt_index(pbt_links: dict[str, PbtTestMeta]) -> PbtIndex:
     index = PbtIndex()
     for name, meta in pbt_links.items():
         for path in meta.resolved_exact_paths:
-            index.by_exact.setdefault(path, set()).add(name)
+            index.by_exact.setdefault((meta.lang, path), set()).add(name)
         for rel in meta.resolved_rel_paths:
-            index.by_rel.setdefault(rel, set()).add(name)
-        index.by_pkg_root.setdefault((meta.lang, meta.pkg_root), set()).add(name)
-        if meta.lang == "js":
-            for pkg_name in meta.js_pkg_names:
-                index.by_js_pkg.setdefault(pkg_name, set()).add(name)
-        else:
+            index.by_rel.setdefault((meta.lang, rel), set()).add(name)
+        for mod in meta.resolved_js_mods:
+            index.by_js_mod.setdefault(mod, set()).add(name)
+        index.by_pkg_stem.setdefault((meta.lang, meta.pkg_root, meta.stem), set()).add(
+            name
+        )
+        for word in meta.imported_words:
+            index.by_pkg_word.setdefault((meta.lang, meta.pkg_root, word), set()).add(
+                name
+            )
+        if meta.lang != "js" and meta.pkg_mod_paths:
             index.by_other_lang.setdefault(meta.lang, set()).add(name)
     return index
-
-
-def _candidate_pbt_names(target: ProdTarget, index: PbtIndex) -> set[str]:
-    names: set[str] = set()
-    names.update(index.by_exact.get(target.path.lower(), ()))
-    for rel in target.target_paths:
-        names.update(index.by_rel.get(rel, ()))
-    names.update(index.by_pkg_root.get((target.lang, target.pkg), ()))
-    if target.pkg is None:
-        return names
-    if target.lang == "js":
-        names.update(index.by_js_pkg.get(target.pkg_name, ()))
-    else:
-        names.update(index.by_other_lang.get(target.lang, ()))
-    return names
-
-
-def _match_unexported_js_subpath(
-    raw_subpath: str, mod_parts: tuple[str, ...], target: ProdTarget
-) -> bool:
-    if target.pkg is None:
-        return False
-    rel = posixpath.normpath(raw_subpath)
-    if rel == ".." or rel.startswith("../"):
-        return False
-    norm = f"{target.pkg}/{rel}".lower()
-    if PurePosixPath(norm).suffix in CODE_SUFFIXES:
-        return norm == target.path.lower()
-    if hit := resolve_extensionless_js(norm, target.head_files_low):
-        return hit == target.path.lower()
-    if norm.removesuffix("/index") in target.target_paths:
-        return True
-    sub_parts = _strip_src_prefix(
-        tuple(p for p in rel.removesuffix("/index").split("/") if p), "js"
-    )
-    return sub_parts == mod_parts
-
-
-def _js_pkg_import_matches(
-    spec: str,
-    cond: str,
-    mod_parts: tuple[str, ...],
-    target: ProdTarget,
-    uses_bun: bool,
-) -> bool:
-    if target.pkg is None:
-        return False
-    spec_pkg, raw_subpath = split_js_spec(spec)
-    if not js_pkg_name_matches(spec_pkg, target.pkg, target.manifest):
-        return False
-    export_key = "." if not raw_subpath else f"./{raw_subpath}"
-    matched_exports, resolved = resolve_exports_entry(
-        export_key, cond, target.pkg, target.manifest.exports, uses_bun
-    )
-    if matched_exports:
-        return resolved is not None and _export_norm_matches(resolved, target)
-    if target.manifest.exports or not raw_subpath:
-        return False
-    return _match_unexported_js_subpath(raw_subpath, mod_parts, target)
 
 
 def _py_rs_module_matches(
@@ -741,32 +717,35 @@ def _py_rs_module_matches(
     return False
 
 
-def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
-    if meta.lang != target.lang:
-        return False
-    if target.path.lower() in meta.resolved_exact_paths or (
-        meta.resolved_rel_paths & target.target_paths
-    ):
-        return True
-    if target.pkg == meta.pkg_root:
-        return meta.stem == target.exact_stem or bool(
-            target.import_keys & meta.imported_words
-        )
-    if target.pkg is None:
-        return False
-    if target.lang == "js":
-        if target.pkg_name and target.pkg_name not in meta.js_pkg_names:
-            return False
-        _, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
-        return any(
-            _js_pkg_import_matches(spec, cond, mod_parts, target, meta.uses_bun)
-            for spec, cond in meta.js_pkg_imports
-        )
-    pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
-    return any(
-        _py_rs_module_matches(segs, pkg_segs, mod_parts, target.lang)
-        for segs in meta.pkg_mod_paths
-    )
+def _linked_tests_for_file(
+    path: str,
+    prod_lang: str,
+    prod_pkg: str | None,
+    pbt_links: dict[str, PbtTestMeta],
+    pbt_index: PbtIndex,
+) -> set[str]:
+    exact_stem, import_keys, target_paths = _target_keys(path)
+    linked: set[str] = set()
+    linked.update(pbt_index.by_exact.get((prod_lang, path.lower()), ()))
+    for rel in target_paths:
+        linked.update(pbt_index.by_rel.get((prod_lang, rel), ()))
+    linked.update(pbt_index.by_pkg_stem.get((prod_lang, prod_pkg, exact_stem), ()))
+    for key in import_keys:
+        linked.update(pbt_index.by_pkg_word.get((prod_lang, prod_pkg, key), ()))
+    if prod_pkg is None:
+        return linked
+    pkg_segs, mod_parts = _target_module_parts(path, prod_pkg, prod_lang)
+    if prod_lang == "js":
+        linked.update(pbt_index.by_js_mod.get((prod_pkg, mod_parts), ()))
+        return linked
+    for name in pbt_index.by_other_lang.get(prod_lang, ()):
+        meta = pbt_links[name]
+        if meta.pkg_root != prod_pkg and any(
+            _py_rs_module_matches(segs, pkg_segs, mod_parts, prod_lang)
+            for segs in meta.pkg_mod_paths
+        ):
+            linked.add(name)
+    return linked
 
 
 def _file_pbt_coverage(
@@ -776,46 +755,11 @@ def _file_pbt_coverage(
     pbt_links: dict[str, PbtTestMeta],
     pbt_index: PbtIndex,
     pkg_dirs: dict[str, str],
-    manifest_cache: dict[str, JsPkgManifest],
-    head_files_low: set[str],
 ) -> tuple[bool, list[str]]:
-    exact_stem, import_keys, target_paths = _target_keys(path)
     prod_lang = _lang_family(path)
-    ws_dir = (
-        nearest_workspace_pkg_dir(root, path, pkg_dirs, manifest_cache)
-        if prod_lang == "js"
-        else None
-    )
-    prod_pkg = (ws_dir.lower() if ws_dir else None) or _package_root(path)
-    manifest_dir = (
-        ws_dir if ws_dir else (pkg_dirs.get(prod_pkg, prod_pkg) if prod_pkg else None)
-    )
-    manifest = (
-        get_manifest(root, manifest_dir, manifest_cache)
-        if prod_lang == "js" and manifest_dir is not None
-        else JsPkgManifest()
-    )
-    pkg_name = (
-        manifest.name
-        if manifest.name is not None
-        else (PurePosixPath(prod_pkg).name.lower() if prod_pkg else "")
-    )
-    target = ProdTarget(
-        path=path,
-        lang=prod_lang,
-        pkg=prod_pkg,
-        exact_stem=exact_stem,
-        import_keys=import_keys,
-        target_paths=target_paths,
-        manifest=manifest,
-        pkg_name=pkg_name,
-        head_files_low=head_files_low,
-    )
-    linked = {
-        name
-        for name in _candidate_pbt_names(target, pbt_index)
-        if _test_links_target(pbt_links[name], target)
-    }
+    pkg_dir = nearest_pkg_dir(path, pkg_dirs) if prod_lang == "js" else None
+    prod_pkg = (pkg_dir.lower() if pkg_dir else None) or _package_root(path)
+    linked = _linked_tests_for_file(path, prod_lang, prod_pkg, pbt_links, pbt_index)
     has_pbt = bool(linked)
     if not has_pbt and path.endswith(".rs"):
         disk = root / path
@@ -861,22 +805,24 @@ def audit_bugs(
     head_files_low = {f.lower() for f in head_files}
     pkg_dirs = pkg_json_dirs(root, head_files)
     manifest_cache: dict[str, JsPkgManifest] = {}
-    pbt_links = _scan_pbt_tests(
-        root, head_files, bun_dirs, pkg_dirs, manifest_cache, head_files_low
+    pkgs_by_name = index_workspace_pkgs(
+        root, pkg_dirs, manifest_cache, MONOREPO_ROOT_DIRS
     )
+    scan_ctx = _ScanContext(
+        root=root,
+        bun_dirs=bun_dirs,
+        pkg_dirs=pkg_dirs,
+        pkgs_by_name=pkgs_by_name,
+        manifest_cache=manifest_cache,
+        head_files_low=head_files_low,
+    )
+    pbt_links = _scan_pbt_tests(head_files, scan_ctx)
     pbt_index = _build_pbt_index(pbt_links)
     rows: list[tuple[tuple[object, ...], dict[str, object]]] = []
     for path, stats in by_file.items():
         priority, logic_score = _priority_and_score(path, stats.latest_subject)
         has_pbt, cochanged_hints = _file_pbt_coverage(
-            root,
-            path,
-            stats,
-            pbt_links,
-            pbt_index,
-            pkg_dirs,
-            manifest_cache,
-            head_files_low,
+            root, path, stats, pbt_links, pbt_index, pkg_dirs
         )
         row: dict[str, object] = {
             "path": path,

@@ -593,6 +593,18 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/decoder-shim.mjs": "export const decodePkg = (s) => s;\n",
         "apps/web/src/cjs_decoder.cjs": "module.exports = { decodeCjs: (s) => s };\n",
         "apps/web/src/parse-data.mjs": "export const parseData = (s) => s;\n",
+        "src/decoder.js": "module.exports = { rootDec: (s) => s };\n",
+        "examples/legacy/package.json": '{"type": "commonjs"}\n',
+        "examples/legacy/src/decoder.cjs": "module.exports = { exDec: (s) => s };\n",
+        "examples/legacy/tests/decoder.test.cjs": (
+            'const fc = require("fast-check");\n'
+            'const { exDec } = require("../src/decoder.cjs");\n'
+            "fc.assert(fc.property(fc.string(), (s) => exDec(s) === s));\n"
+        ),
+        "apps/web/src/dir_only.js": "module.exports = { d: (s) => s };\n",
+        "apps/web/src/dir_only/index.js": "module.exports = { d: (s) => s };\n",
+        "apps/web/src/mjs_vs_dir.mjs": "export const m = (s) => s;\n",
+        "apps/web/src/mjs_vs_dir/index.js": "module.exports = { m: (s) => s };\n",
         "apps/web/src/utilities.js": "export const cleanUtil = (s) => s;\n",
         "apps/web/tests/mixed.test.ts": (
             'import fc from "fast-check";\n'
@@ -623,7 +635,9 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
             'const { decodeCjs } = { ...require("#parser"), ...require("node:assert") };\n'
             'const { walk } = require("path-scurry");\n'
             'const { ext } = require("@workspace/rawpkg/src/extless");\n'
-            "fc.assert(fc.property(fc.string(), (s: string) => ext(walk(decodeCjs(parseLive(s)))) === s));\n"
+            'const { d } = require("../src/dir_only/");\n'
+            'const { m } = require("../src/mjs_vs_dir");\n'
+            "fc.assert(fc.property(fc.string(), (s: string) => d(m(ext(walk(decodeCjs(parseLive(s)))))) === s));\n"
         ),
     }
     for rel, text in files.items():
@@ -660,6 +674,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/decoder-shim.mjs": "export const decodePkg = (s) => s.trim();\n",
         "apps/web/src/cjs_decoder.cjs": "module.exports = { decodeCjs: (s) => s.trim() };\n",
         "apps/web/src/parse-data.mjs": "export const parseData = (s) => s.trim();\n",
+        "src/decoder.js": "module.exports = { rootDec: (s) => s.trim() };\n",
+        "examples/legacy/src/decoder.cjs": "module.exports = { exDec: (s) => s.trim() };\n",
+        "apps/web/src/dir_only.js": "module.exports = { d: (s) => s.trim() };\n",
+        "apps/web/src/dir_only/index.js": "module.exports = { d: (s) => s.trim() };\n",
+        "apps/web/src/mjs_vs_dir.mjs": "export const m = (s) => s.trim();\n",
+        "apps/web/src/mjs_vs_dir/index.js": "module.exports = { m: (s) => s.trim() };\n",
         "apps/web/src/utilities.js": "export const cleanUtil = (s) => s.trim();\n",
     }.items():
         (root / rel).write_text(body)
@@ -696,6 +716,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/decoder-shim.mjs": False,
         "apps/web/src/cjs_decoder.cjs": True,
         "apps/web/src/parse-data.mjs": False,
+        "src/decoder.js": False,
+        "examples/legacy/src/decoder.cjs": True,
+        "apps/web/src/dir_only.js": False,
+        "apps/web/src/dir_only/index.js": True,
+        "apps/web/src/mjs_vs_dir.mjs": False,
+        "apps/web/src/mjs_vs_dir/index.js": True,
         "apps/web/src/utilities.js": True,
     }.items():
         assert by_path[rel]["has_pbt"] is expected, rel
