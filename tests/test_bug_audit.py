@@ -288,6 +288,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             '"./node-explicit": {"bun": "./src/bun/node_test_skip.mjs", "node": "./src/node/node_test_hit.mjs"}, '
             '"./invalid-first": ["dist/parser.mjs", "./src/node/fallback_hit.mjs"], '
             '"./dual": {"import": "./src/esm/dual.mjs", "require": "./src/cjs/dual.cjs"}, '
+            '"./mod-req": {"import": "./src/esm/mod_req.mjs", "require": "./src/cjs/mod_req.cjs"}, '
             '"./json-parser": "./src/modules/parser.ts", '
             '"./vendor-only": "./src/modules/vendor_only.ts"}}\n'
         ),
@@ -304,6 +305,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/node/fallback_hit.mjs": "export const fbHit = (s) => s;\n",
         "packages/api/src/esm/dual.mjs": "export const dual = (s) => s;\n",
         "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s };\n",
+        "packages/api/src/esm/mod_req.mjs": "export const modReq = (s) => s;\n",
+        "packages/api/src/cjs/mod_req.cjs": "module.exports = { modReq: (s) => s };\n",
         "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s;\n",
         "packages/api/src/other/parser.ts": "export const parseOther = (s: string) => s;\n",
         "packages/api/src/modules/vendor_only.ts": "export const vendorOnly = (s: string) => s;\n",
@@ -365,11 +368,12 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
             'const { dual } = require("@workspace/api/dual");\n'
+            'const { modReq } = module.require("@workspace/api/mod-req");\n'
             'const tplFixture = `// Source starts at offset ${range.from}\nimport { test } from "bun:test";\n`;\n'
-            "fc.assert(fc.property(fc.string(), (s) => tplFixture.length > 0 && sign(s) === fbHit(distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))))))) && check(s)));\n"
+            "fc.assert(fc.property(fc.string(), (s) => tplFixture.length > 0 && sign(s) === modReq(fbHit(distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s)))))))))))) && check(s)));\n"
         ),
         "apps/web/tests/bun_runner.test.ts": (
-            'import { test } from /* Bun test runner with a long inline block comment */ "bun:test";\n'
+            'import { test } from /* line 1\n line 2 */\n"bun:test";\n'
             'import fc from "fast-check";\n'
             'import { bunExp } from "@workspace/api/bun-explicit";\n'
             'test("bun", () => fc.assert(fc.property(fc.string(), (s) => bunExp(s) === s)));\n'
@@ -433,6 +437,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/node/fallback_hit.mjs": "export const fbHit = (s) => s.trim();\n",
         "packages/api/src/esm/dual.mjs": "export const dual = (s) => s.trim();\n",
         "packages/api/src/cjs/dual.cjs": "module.exports = { dual: (s) => s.trim() };\n",
+        "packages/api/src/esm/mod_req.mjs": "export const modReq = (s) => s.trim();\n",
+        "packages/api/src/cjs/mod_req.cjs": "module.exports = { modReq: (s) => s.trim() };\n",
         "packages/api/src/modules/parser.ts": "export const parseJson = (s: string) => s.trim();\n",
         "packages/api/src/other/parser.ts": "export const parseOther = (s: string) => s.trim();\n",
         "packages/api/src/modules/vendor_only.ts": "export const vendorOnly = (s: string) => s.trim();\n",
@@ -483,6 +489,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/node/fallback_hit.mjs": True,
         "packages/api/src/esm/dual.mjs": False,
         "packages/api/src/cjs/dual.cjs": True,
+        "packages/api/src/esm/mod_req.mjs": False,
+        "packages/api/src/cjs/mod_req.cjs": True,
         "packages/api/src/modules/parser.ts": True,
         "packages/api/src/other/parser.ts": False,
         "packages/api/src/modules/vendor_only.ts": False,

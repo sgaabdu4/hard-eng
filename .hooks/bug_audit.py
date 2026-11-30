@@ -49,21 +49,16 @@ JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""
 JS_REQUIRE_STR_RE = re.compile(r"""\brequire\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)""")
 TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
-JS_IMPORT_BEFORE_STR_RE = re.compile(r"(?<![.\w$])(?:from|import|require\s*\()$")
+JS_IMPORT_BEFORE_STR_RE = re.compile(
+    r"(?:(?<![.\w$])(?:from|import)|(?<![\w$])require\s*\()$"
+)
+JS_DANGLING_FROM_RE = re.compile(r"(?<![.\w$])(?:from|import)\s*$")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
 MONOREPO_ROOT_DIRS = frozenset(
-    {
-        "apps",
-        "packages",
-        "services",
-        "libs",
-        "crates",
-        "modules",
-        "workspaces",
-        "plugins",
-    }
+    ("apps", "packages", "services", "libs", "crates", "modules", "workspaces")
+    + ("plugins",)
 )
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 LOGIC_KEYWORD_RE = re.compile(
@@ -86,18 +81,8 @@ DOCS_CI_PREFIXES = (
     "features/",
 )
 DOCS_CI_NAMES = frozenset(
-    {
-        "README.md",
-        "CHANGELOG.md",
-        "PLAN.md",
-        "DECISION.md",
-        "PRODUCT.md",
-        "DESIGN.md",
-        "AGENTS.md",
-        "AGENTS.override.md",
-        "CLAUDE.md",
-        ".gitlab-ci.yml",
-    }
+    ("README.md", "CHANGELOG.md", "PLAN.md", "DECISION.md", "PRODUCT.md", "DESIGN.md")
+    + ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", ".gitlab-ci.yml")
 )
 DOCS_SUFFIXES = frozenset({".md", ".txt", ".rst", ".adoc"})
 CODE_SUFFIXES = frozenset(
@@ -488,16 +473,25 @@ def _clean_js_for_imports(text: str, suffix: str) -> str:
     return blank_spans(no_comments, spans)
 
 
-def _import_statements(name: str, text: str) -> list[str]:
+def _clean_imports_text(name: str, text: str) -> tuple[str, bool]:
     suffix = PurePosixPath(name).suffix.lower()
     if suffix in {".py", ".pyi"}:
-        cleaned = HASH_COMMENT_RE.sub("", text)
-    elif suffix in JAVASCRIPT:
-        cleaned = _clean_js_for_imports(text, suffix)
-    elif suffix == ".rs":
-        cleaned = code_without_comments(text, suffix)
-    else:
-        cleaned = text
+        return HASH_COMMENT_RE.sub("", text), False
+    if suffix in JAVASCRIPT:
+        return _clean_js_for_imports(text, suffix), True
+    if suffix == ".rs":
+        return code_without_comments(text, suffix), False
+    return text, False
+
+
+def _line_continues(last_non_empty: str, is_js: bool) -> bool:
+    if last_non_empty.endswith("\\"):
+        return True
+    return is_js and JS_DANGLING_FROM_RE.search(last_non_empty) is not None
+
+
+def _import_statements(name: str, text: str) -> list[str]:
+    cleaned, is_js = _clean_imports_text(name, text)
     lines = cleaned.splitlines()
     stmts: list[str] = []
     idx = 0
@@ -508,13 +502,18 @@ def _import_statements(name: str, text: str) -> list[str]:
             continue
         buf = [line.rstrip("\\")]
         depth = line.count("(") - line.count(")") + line.count("{") - line.count("}")
-        cont = line.rstrip().endswith("\\")
-        while (depth > 0 or cont) and idx < len(lines) and len(buf) < 50:
+        last_ne = line.rstrip()
+        while (
+            (depth > 0 or _line_continues(last_ne, is_js))
+            and idx < len(lines)
+            and len(buf) < 50
+        ):
             nxt = lines[idx]
             idx += 1
             buf.append(nxt.rstrip("\\"))
             depth += nxt.count("(") - nxt.count(")") + nxt.count("{") - nxt.count("}")
-            cont = nxt.rstrip().endswith("\\")
+            if stripped := nxt.rstrip():
+                last_ne = stripped
         stmts.append(" ".join(buf))
     return stmts
 
