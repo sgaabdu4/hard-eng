@@ -116,17 +116,20 @@ def plan_in(
     root: Path, base_sha: str | None, head_sha: str, files: list[dict[str, JsonValue]]
 ) -> str | None:
     """The first plan that the PR adds or edits; a change that needed a plan changes one. A plan that only repoints test names or changes its layout is no such plan."""
-    from change_size import held_text, plan_text_unchanged
+    from change_size import held_text
+    from plan_tests import plan_item_unchanged
     from plans import is_plan_path
 
+    def _read_before(old_name: str) -> str | None:
+        return held_text(root, base_sha, old_name) if base_sha else None
+
+    read_before = _read_before if base_sha else None
     for item in files:
         name = cast(str, item["filename"])
         if item.get("status") == "removed" or not is_plan_path(Path(name)):
             continue
         after = held_text(root, head_sha, name)
-        old_name = cast(str, item.get("previous_filename") or name)
-        before = held_text(root, base_sha, old_name) if base_sha else None
-        if after is None or not plan_text_unchanged(before, after):
+        if after is None or not plan_item_unchanged(item, after, read_before):
             return name
     return None
 

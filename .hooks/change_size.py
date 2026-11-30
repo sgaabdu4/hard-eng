@@ -2,13 +2,18 @@
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
 from dependency_graph import owner_language
 from gate_config import SOURCE_FILE, Group, changed_files, parse_config
-from plan_tests import acceptance_rows, acceptance_span, repo_paths
+from plan_tests import (
+    acceptance_rows,
+    plan_text_unchanged,
+    plan_words,
+    repo_paths,
+    words_without_acceptance_refs,
+)
 from plans import (
     SMALL_SIZE,
     _git_output,
@@ -671,82 +676,6 @@ def moved_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
     return moved
 
 
-ACCEPTANCE_ARROW = re.compile(r"(?:→|->)")
-REF_CONNECTORS = re.compile(
-    r"^[\s,.;:()+/&-]*(?:(?:and|or)[\s,.;:()+/&-]*)*$", re.IGNORECASE
-)
-
-
-LEADING_BULLET = re.compile(r"^\s*[-*+]\s+")
-LEADING_NUMBER = re.compile(r"^\s*(\d+)[.)]\s+")
-THEMATIC_BREAK = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
-TABLE_RULE = re.compile(r"^:?-+:?$")
-ESCAPED = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|])")
-
-
-def _words(text: str) -> list[str]:
-    """The words of one run of text without the backslashes, and without the `*` and `_` that a formatter moves round a word."""
-    found = []
-    for word in text.split():
-        word = ESCAPED.sub(r"\1", word)
-        if "`" not in word:
-            word = word.strip("*_") or word.strip()
-        if word:
-            found.append(word)
-    return found
-
-
-def _line_words(line: str) -> list[str]:
-    if THEMATIC_BREAK.match(line):
-        return ["---"]
-    if line.lstrip().startswith("|"):
-        found = ["|"]
-        for cell in line.strip().strip("|").split("|"):
-            found += ["---"] if TABLE_RULE.match(cell.strip()) else _words(cell)
-            found.append("|")
-        return found
-    if LEADING_BULLET.match(line):
-        return ["-", *_words(LEADING_BULLET.sub("", line, 1))]
-    if numbered := LEADING_NUMBER.match(line):
-        return [f"{numbered[1]}.", *_words(LEADING_NUMBER.sub("", line, 1))]
-    return _words(line)
-
-
-def plan_words(text: str) -> list[str]:
-    """The words of a plan, the same after a formatter rewraps lines, moves list markers, emphasis marks and escapes, pads a table or redraws its rules."""
-    return [word for line in text.splitlines() for word in _line_words(line)]
-
-
-def normalize_acceptance_line(line: str) -> str:
-    from plans import CHECKBOX_REST, TEST_REFERENCE
-
-    if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
-        return line
-    arrows = list(ACCEPTANCE_ARROW.finditer(line))
-    if arrows:
-        cut = arrows[-1].end()
-        tail = line[cut:]
-        if TEST_REFERENCE.search(tail) and REF_CONNECTORS.fullmatch(
-            TEST_REFERENCE.sub("", tail)
-        ):
-            return line[:cut] + " <TEST_REFS>"
-    return TEST_REFERENCE.sub("<TEST_REF>", line)
-
-
-def words_without_acceptance_refs(text: str) -> list[str] | None:
-    """Words of a Complete plan with acceptance test references normalized so test-ref-only repairs match."""
-    if plan_status(text) != "Complete":
-        return None
-    span = acceptance_span(text)
-    if span is None:
-        return None
-    start, end = span
-    body = "\n".join(
-        normalize_acceptance_line(line) for line in text[start:end].splitlines()
-    )
-    return plan_words(f"{text[:start]}\n{body}\n{text[end:]}")
-
-
 def held_text(root: Path, reference: str, name: str) -> str | None:
     try:
         return _git_output(root, "show", f"{reference}:{name}")
@@ -837,16 +766,6 @@ def reformatted_plans(root: Path, base: str | None, changed: set[str]) -> set[st
         )
         or verified_test_ref_repair(root, references, name, changed)
     }
-
-
-def plan_text_unchanged(before: str | None, after: str) -> bool:
-    """The same words, or a Complete plan whose only change is the targets after `→` on its checkboxes."""
-    if before is None:
-        return False
-    if plan_words(before) == plan_words(after):
-        return True
-    kept = words_without_acceptance_refs(after)
-    return kept is not None and kept == words_without_acceptance_refs(before)
 
 
 def unedited_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:

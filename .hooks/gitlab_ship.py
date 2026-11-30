@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urlparse
@@ -831,6 +832,22 @@ def merge_gitlab(
         ) from error
 
 
+def _gitlab_before_reader(
+    root: Path, host: str, project: str, base_sha: str | None
+) -> Callable[[str], str | None] | None:
+    if not base_sha:
+        return None
+    sha = base_sha
+
+    def _read(plan: str) -> str | None:
+        try:
+            return gitlab_raw_file(root, host, project, plan, sha)
+        except (OSError, ValueError):
+            return None
+
+    return _read
+
+
 def gitlab_mr_text_problem(
     pull: _PullRequest, root: Path, host: str, project: str, iid: int
 ) -> str | None:
@@ -864,6 +881,9 @@ def gitlab_mr_text_problem(
                         root, host, project, plan, pull.head_sha
                     ),
                     gitlab=(host, project),
+                    read_before=_gitlab_before_reader(
+                        root, host, project, pull.base_sha
+                    ),
                 )
             )
     if problems:

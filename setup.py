@@ -153,7 +153,8 @@ def configure_mcp(root: Path, changes: dict[str, str]) -> list[str]:
 
 
 def configure_typing_checks(package: Group) -> None:
-    from untrusted_input import retire_covered_annotations, strict_typing_rules
+    from gate_hygiene import reconcile_typing_gate
+    from untrusted_input import strict_typing_rules
 
     strict_typing_rules(package)
     template = (
@@ -161,46 +162,25 @@ def configure_typing_checks(package: Group) -> None:
         / ".agents/skills/he/templates"
         / f"hard-eng.{package.get('language')}.json"
     )
-    if template.exists():
-        for required in json.loads(template.read_text())["packages"][0]["checks"]:
-            if required["role"] not in {"types", "annotations", "typing-style"}:
-                continue
-            root_dart = package.get("language") == "dart" and package.get("path") == "."
-            required["command"] = [
-                value
-                for argument in required["command"]
-                for value in (
-                    package.get("sources", ["src"]) if argument == "src" else [argument]
-                )
-            ]
-            accepted = [required["command"]]
-            if root_dart and "." in required["command"]:
-                accepted += adopt_root_dart_gates(package["checks"], required)
-            matching = next(
-                (gate for gate in package["checks"] if gate["command"] in accepted),
-                None,
+    if not template.exists():
+        return
+    for required in json.loads(template.read_text())["packages"][0]["checks"]:
+        if required["role"] not in {"types", "annotations", "typing-style"}:
+            continue
+        root_dart = package.get("language") == "dart" and package.get("path") == "."
+        required["command"] = [
+            value
+            for argument in required["command"]
+            for value in (
+                package.get("sources", ["src"]) if argument == "src" else [argument]
             )
-            if matching is not None:
-                matching["role"] = required["role"]
-                # Earlier installs could leave copies or a strict gate beside the owner.
-                package["checks"][:] = [
-                    gate
-                    for gate in package["checks"]
-                    if gate is matching
-                    or (
-                        gate["command"] != matching["command"]
-                        and (gate["name"], gate["command"])
-                        != ("strict-" + required["name"], required["command"])
-                    )
-                ]
-                continue
-            for gate in package["checks"]:
-                if gate.get("role") == required["role"]:
-                    gate["role"] = "project-" + required["role"]
-            required["name"] = "strict-" + required["name"]
-            package["checks"].append(required)
-            if required["role"] == "annotations":
-                retire_covered_annotations(package, required)
+        ]
+        extra = (
+            adopt_root_dart_gates(package["checks"], required)
+            if root_dart and "." in required["command"]
+            else []
+        )
+        reconcile_typing_gate(package, required, extra)
 
 
 def adopt_root_dart_gates(checks: list[Gate], required: Gate) -> list[list[str]]:
@@ -460,28 +440,17 @@ def configure_javascript(
     typescript_config(root, directory, package["sources"], changes, deno_children)
     scripts = read_project_file(directory / "package.json", root).get("scripts", {})
     if native_typecheck(scripts, package["checks"]):
-        base = {
-            "name": "project-typecheck",
-            "role": "project-typecheck",
-            "command": ["run", "typecheck"],
-        }
+        from gate_hygiene import is_generated_project_typecheck
+
         package["checks"] = [
             gate
             for gate in package["checks"]
-            if {**gate, "command": gate["command"][1:]}
-            not in (base, {**base, "parallel": True})
+            if not is_generated_project_typecheck(gate)
         ]
-    elif "typecheck" in scripts and not any(
-        gate["command"] == [manager, "run", "typecheck"] for gate in package["checks"]
-    ):
-        package["checks"].append(
-            {
-                "name": "project-typecheck",
-                "role": "project-typecheck",
-                "parallel": True,
-                "command": [manager, "run", "typecheck"],
-            }
-        )
+    elif "typecheck" in scripts:
+        from gate_hygiene import reconcile_project_typecheck
+
+        reconcile_project_typecheck(package["checks"], directory, manager)
 
 
 def prepare_hook(root: Path) -> tuple[Path, str]:

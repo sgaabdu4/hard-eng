@@ -70,21 +70,29 @@ def test_setup_keeps_only_a_distinct_project_typecheck(
     (tmp_path / "package.json").write_text(json.dumps({"scripts": scripts}))
     wrapper = {"name": "project-typecheck", "role": "project-typecheck"}
 
-    def planned() -> list[object]:
-        config = json.loads(installer.plan_install(tmp_path)[0]["hard-eng.gates.json"])
+    gates = tmp_path / "hard-eng.gates.json"
+
+    def planned() -> list[dict[str, object]]:
+        raw = installer.plan_install(tmp_path)[0].get(gates.name) or gates.read_text()
+        config = json.loads(raw)
         return [
             gate
             for gate in config["packages"][0]["checks"]
-            if wrapper.items() <= gate.items()
+            if gate.get("role") == "project-typecheck"
         ]
 
-    assert bool(planned()) is kept
+    expected = [{**wrapper, "command": ["bun", "run", "typecheck"]}] if kept else []
+    assert [
+        {k: gate[k] for k in ("name", "role", "command")} for gate in planned()
+    ] == expected
     config = installer.gate_config(tmp_path)
     config["packages"][0]["checks"].append(
         {**wrapper, "command": ["npm", "run", "typecheck"]}
     )
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
-    assert bool(planned()) is kept
+    gates.write_text(json.dumps(config))
+    assert [
+        {k: gate[k] for k in ("name", "role", "command")} for gate in planned()
+    ] == expected
 
 
 @pytest.mark.parametrize("suffix", ["", "\n", "\nKeep project instructions.\n"])

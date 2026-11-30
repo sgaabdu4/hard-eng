@@ -16,6 +16,10 @@ TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 
 DECLARATIONS = Path(".hooks/untrusted-input.d.ts")
 CAST_RULE = "--only=nursery/noUnsafeTypeAssertion"
+TSC_DEAD_CODE_FLAGS = (
+    ("--allowUnreachableCode", "false"),
+    ("--allowUnusedLabels", "false"),
+)
 
 
 LEGACY_BANNED_API = [
@@ -85,22 +89,66 @@ def retire_covered_annotations(package: Group, template: Gate) -> None:
             )
 
 
+def _nocheck_insert_index(command: list[str]) -> tuple[int, set[str]] | None:
+    from gate_hygiene import bun_tsc_arg_start
+
+    start = bun_tsc_arg_start(command)
+    if start is None:
+        return None
+    strict = False
+    nocheck_end: int | None = None
+    present: set[str] = set()
+    for index, arg in enumerate(command[start:], start):
+        present.add(arg.split("=", 1)[0].lower())
+        next_val = command[index + 1] if index + 1 < len(command) else ""
+        if arg.lower() == "--strict":
+            strict = next_val != "false"
+        elif arg.lower() == "--nocheck":
+            nocheck_end = index + 2 if next_val == "false" else None
+    return (nocheck_end, present) if strict and nocheck_end is not None else None
+
+
+def _step_past_flag(command: list[str], index: int, lower: str) -> int:
+    if index >= len(command) or command[index].split("=", 1)[0].lower() != lower:
+        return index
+    if index + 1 < len(command) and command[index + 1] in {"true", "false"}:
+        return index + 2
+    return index + 1
+
+
+def upgraded_typescript_command(command: list[str]) -> list[str]:
+    """Return command with missing strict dead-code tsc/tsgo flags inserted after `--noCheck false`."""
+    found = _nocheck_insert_index(command)
+    if found is None:
+        return list(command)
+    insert_at, present = found
+    updated = list(command)
+    for flag, value in TSC_DEAD_CODE_FLAGS:
+        lower = flag.lower()
+        if lower in present:
+            insert_at = _step_past_flag(updated, insert_at, lower)
+            continue
+        updated[insert_at:insert_at] = [flag, value]
+        insert_at += 2
+    return updated
+
+
 def strict_typing_rules(package: Group) -> None:
-    """Give an older gate what the template now requires: the Biome cast rule, and one banned-api table in place of two Ruff lines that kept one entry."""
+    """Give an older gate what the template now requires: strict tsc dead-code flags, the Biome cast rule, and one banned-api table in place of two Ruff lines that kept one entry."""
     from resolved_settings import ANNOTATION_CONFIG
 
     size = len(LEGACY_BANNED_API)
     for gate in package["checks"]:
         command = gate["command"]
+        role = gate.get("role")
+        if role == "types":
+            command[:] = upgraded_typescript_command(command)
         for at in range(len(command) - size + 1):
-            if (
-                gate.get("role") == "annotations"
-                and command[at : at + size] == LEGACY_BANNED_API
-            ):
+            if role == "annotations" and command[at : at + size] == LEGACY_BANNED_API:
                 command[at : at + size] = ANNOTATION_CONFIG
                 break
         rules = [n for n, value in enumerate(command) if value.startswith("--only=")]
-        typing = gate.get("role") == "typing-style" and "biome" in command
+        typing = role == "typing-style" and "biome" in command
         if typing and rules and CAST_RULE not in command:
             command.insert(rules[-1] + 1, CAST_RULE)
 

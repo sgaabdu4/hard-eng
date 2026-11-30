@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from gate_config import Gate, GateConfig, Group, JsonObject
 
 JS_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun"})
+BUNX_PASSTHROUGH_FLAGS = frozenset({"--bun", "--no-install", "--verbose", "--silent"})
 TYPECHECK_PROJECT_FLAGS = frozenset({"-p", "--project", "-b", "--build"})
 WORKSPACE_SERVICE_ROLES = frozenset({"lockfiles", "vulnerabilities", "freshness"})
 OSV_VALUE_FLAGS = frozenset(
@@ -41,22 +42,37 @@ def _cached_scripts(
     return cache[resolved]
 
 
+def _unwrap_bunx_flags(args: Sequence[str], start: int) -> list[str]:
+    index = start
+    while index < len(args) and args[index] in BUNX_PASSTHROUGH_FLAGS:
+        index += 1
+    if index < len(args) and not args[index].startswith("-"):
+        return list(args[index:])
+    return list(args)
+
+
 def _unwrap_js_runner(command: Sequence[str]) -> list[str]:
     args = list(command)
-    if (
-        len(args) >= 2
-        and Path(args[0]).name in {"bunx", "npx", "pnpx"}
-        and not args[1].startswith("-")
-    ):
+    if not args:
+        return args
+    head = Path(args[0]).name
+    if head == "bunx":
+        return _unwrap_bunx_flags(args, 1)
+    if head == "bun" and args[1:2] == ["x"]:
+        return _unwrap_bunx_flags(args, 2)
+    if len(args) >= 2 and head in {"npx", "pnpx"} and not args[1].startswith("-"):
         return args[1:]
-    if (
-        len(args) >= 3
-        and Path(args[0]).name == "bun"
-        and args[1] == "x"
-        and not args[2].startswith("-")
-    ):
-        return args[2:]
     return args
+
+
+def bun_tsc_arg_start(command: Sequence[str]) -> int | None:
+    """Return the index after bare `tsc`/`tsgo` (directly or via Bun `bunx`/`bun x`), else None."""
+    if not command or Path(command[0]).name in {"npx", "pnpx"}:
+        return None
+    unwrapped = _unwrap_js_runner(command)
+    if not unwrapped or unwrapped[0] not in {"tsc", "tsgo"}:
+        return None
+    return len(command) - len(unwrapped) + 1
 
 
 def _has_enabled_flag(args: Sequence[str], flag: str) -> bool:
@@ -98,7 +114,7 @@ def _without_skip_lib_check(args: Sequence[str]) -> list[str]:
 def is_default_strict_typecheck(command: Sequence[str]) -> bool:
     """True when command runs strict tsc/tsgo against the package's default tsconfig."""
     args = _unwrap_js_runner(command)
-    if not args or Path(args[0]).name.split("@", 1)[0] not in {"tsc", "tsgo"}:
+    if not args or args[0] not in {"tsc", "tsgo"}:
         return False
     if any(arg.split("=", 1)[0] in TYPECHECK_PROJECT_FLAGS for arg in args[1:]):
         return False
@@ -108,7 +124,7 @@ def is_default_strict_typecheck(command: Sequence[str]) -> bool:
 def is_plain_tsc_no_emit(command: Sequence[str]) -> bool:
     """True when command is plain `tsc --noEmit` (optionally with `--skipLibCheck`)."""
     args = _unwrap_js_runner(command)
-    if not args or Path(args[0]).name.split("@", 1)[0] != "tsc":
+    if not args or args[0] != "tsc":
         return False
     return _without_skip_lib_check(args[1:]) == ["--noEmit"]
 
@@ -701,3 +717,262 @@ def validate_gate_hygiene(
     normalized_by_gate = _check_duplicate_commands(groups, scripts_cache)
     _check_subsumed_typecheck(config, normalized_by_gate)
     _check_redundant_workspace_services(root, config, manifests, normalized_by_gate)
+
+
+def unique_gate_name(base: str, used: set[str]) -> str:
+    """Return base if unused (stripped), else base-2, base-3, ..."""
+    candidate = base.strip()
+    if candidate not in used:
+        return candidate
+    suffix = 2
+    while f"{candidate}-{suffix}" in used:
+        suffix += 1
+    return f"{candidate}-{suffix}"
+
+
+def is_generated_project_typecheck(gate: Gate) -> bool:
+    """True when gate is an uncustomized `project-typecheck` (or numbered copy) running `<js-manager> run typecheck`."""
+    name = gate.get("name", "")
+    suffix = name.removeprefix("project-typecheck-")
+    numbered = (
+        name.startswith("project-typecheck-") and suffix.isascii() and suffix.isdigit()
+    )
+    command = gate["command"]
+    return (
+        (name == "project-typecheck" or numbered)
+        and gate.get("role") == "project-typecheck"
+        and command[1:] == ["run", "typecheck"]
+        and Path(command[0]).name in JS_MANAGERS
+        and gate.get("parallel") in (None, True)
+        and set(gate) <= {"name", "role", "command", "parallel"}
+    )
+
+
+def _runs_package_typecheck(
+    command: Sequence[str],
+    directory: Path,
+    manager: str,
+    scripts_cache: dict[Path, dict[str, object]],
+) -> bool:
+    if not command or Path(command[0]).name != manager:
+        return False
+    resolved = _resolve_script_call(
+        list(command), _cached_scripts(directory, scripts_cache)
+    )
+    return resolved is not None and resolved[1] == "typecheck" and not resolved[2]
+
+
+def _gate_covers_typecheck(
+    gate: Gate,
+    resolved_dir: Path,
+    manager: str,
+    target: tuple[Path, tuple[str, ...]],
+    cache: dict[Path, dict[str, object]],
+) -> bool:
+    normalized = normalize_gate_command(gate["command"], resolved_dir, cache)
+    return normalized == target or (
+        normalized[0] == resolved_dir
+        and _runs_package_typecheck(normalized[1], resolved_dir, manager, cache)
+    )
+
+
+def _dedupe_generated_typecheck_names(checks: list[Gate]) -> set[str]:
+    used = {
+        gate["name"].strip()
+        for gate in checks
+        if not is_generated_project_typecheck(gate)
+    }
+    for gate in checks:
+        if not is_generated_project_typecheck(gate):
+            continue
+        name = gate["name"].strip()
+        if name in used:
+            name = unique_gate_name("project-typecheck", used)
+            gate["name"] = name
+        used.add(name)
+    return used
+
+
+def reconcile_project_typecheck(
+    checks: list[Gate], directory: Path, manager: str
+) -> None:
+    """Ensure a distinct `typecheck` script is covered once using `manager` without duplicate names."""
+    resolved_dir = directory.resolve()
+    cache: dict[Path, dict[str, object]] = {}
+    target = normalize_gate_command([manager, "run", "typecheck"], resolved_dir, cache)
+    covered = any(
+        not is_generated_project_typecheck(gate)
+        and _gate_covers_typecheck(gate, resolved_dir, manager, target, cache)
+        for gate in checks
+    )
+    keeper: Gate | None = None
+    if not covered:
+        generated = [gate for gate in checks if is_generated_project_typecheck(gate)]
+        if generated:
+            keeper = min(generated, key=lambda gate: bool(gate.get("parallel")))
+            if Path(keeper["command"][0]).name != manager:
+                keeper["command"] = [manager, "run", "typecheck"]
+    checks[:] = [
+        gate
+        for gate in checks
+        if not is_generated_project_typecheck(gate) or gate is keeper
+    ]
+    used = _dedupe_generated_typecheck_names(checks)
+    if not covered and keeper is None:
+        checks.append(
+            {
+                "name": unique_gate_name("project-typecheck", used),
+                "role": "project-typecheck",
+                "parallel": True,
+                "command": [manager, "run", "typecheck"],
+            }
+        )
+
+
+def _tsc_boolean_flags(args: Sequence[str]) -> dict[str, bool] | None:
+    """Parse pure boolean tsc/tsgo CLI flags (case-insensitive names, lowercase values)."""
+    flags: dict[str, bool] = {}
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if not arg.startswith("--") or "=" in arg:
+            return None
+        key = arg.lower()
+        if index + 1 < len(args) and args[index + 1] in {"true", "false"}:
+            flags[key] = args[index + 1] == "true"
+            index += 2
+        else:
+            flags[key] = True
+            index += 1
+    return flags
+
+
+def _bun_tsc_args(command: Sequence[str]) -> list[str] | None:
+    start = bun_tsc_arg_start(command)
+    return list(command[start:]) if start is not None else None
+
+
+def _matches_typing_command(
+    package: Group,
+    required: Gate,
+    command: list[str],
+    accepted: list[list[str]],
+) -> bool:
+    if command in accepted:
+        return True
+    if (
+        package.get("language") != "javascript"
+        or required.get("role") != "types"
+        or required["command"][:1] != ["tsc"]
+    ):
+        return False
+    actual = _bun_tsc_args(command)
+    expected = _tsc_boolean_flags(required["command"][1:])
+    return (
+        actual is not None
+        and expected is not None
+        and _tsc_boolean_flags(actual) == expected
+    )
+
+
+def _is_superseded_strict_copy(
+    package: Group,
+    gate: Gate,
+    required: Gate,
+    strict_name: str,
+    accepted: list[list[str]],
+) -> bool:
+    if (
+        required.get("role") != "types"
+        or gate.get("role") != "project-types"
+        or gate["name"].strip() not in {required["name"], strict_name}
+        or gate["command"][:1] not in (["tsc"], ["tsgo"])
+    ):
+        return False
+    from untrusted_input import upgraded_typescript_command
+
+    upgraded = upgraded_typescript_command(gate["command"])
+    return _matches_typing_command(package, required, upgraded, accepted)
+
+
+def _dedupe_matching_names(checks: list[Gate], matching: Gate, required: Gate) -> None:
+    target = matching["name"].strip()
+    project_role = "project-" + required.get("role", "")
+    used = {gate["name"].strip() for gate in checks}
+    custom_collision = False
+    for gate in checks:
+        if gate is matching or gate["name"].strip() != target:
+            continue
+        if gate.get("role") == project_role:
+            renamed = unique_gate_name("project-" + required["name"], used)
+            gate["name"] = renamed
+            used.add(renamed)
+        else:
+            custom_collision = True
+    if custom_collision:
+        matching["name"] = unique_gate_name(target, used)
+
+
+def _add_strict_typing_gate(package: Group, required: Gate) -> None:
+    from untrusted_input import retire_covered_annotations
+
+    role = required.get("role", "")
+    strict_name = "strict-" + required["name"]
+    demoted: list[Gate] = []
+    for gate in package["checks"]:
+        if gate.get("role") == role:
+            gate["role"] = "project-" + role
+            demoted.append(gate)
+    if role == "annotations":
+        retire_covered_annotations(package, required)
+    remaining = {id(gate) for gate in package["checks"]}
+    counts: dict[str, int] = {}
+    for gate in package["checks"]:
+        name = gate["name"].strip()
+        counts[name] = counts.get(name, 0) + 1
+    reserved = set(counts) | {strict_name}
+    for gate in demoted:
+        if id(gate) in remaining and gate["name"].strip() == strict_name:
+            counts[strict_name] -= 1
+            if counts[strict_name] == 0:
+                del counts[strict_name]
+            renamed = unique_gate_name("project-" + required["name"], reserved)
+            gate["name"] = renamed
+            reserved.add(renamed)
+            counts[renamed] = counts.get(renamed, 0) + 1
+    required["name"] = unique_gate_name(strict_name, set(counts))
+    package["checks"].append(required)
+
+
+def reconcile_typing_gate(
+    package: Group, required: Gate, extra_accepted: list[list[str]] | None = None
+) -> None:
+    """Promote a matching typing gate or demote existing ones and append strict-<name> with unique names."""
+    accepted = [required["command"], *(extra_accepted or [])]
+    matching = next(
+        (
+            gate
+            for gate in package["checks"]
+            if _matches_typing_command(package, required, gate["command"], accepted)
+        ),
+        None,
+    )
+    if matching is None:
+        _add_strict_typing_gate(package, required)
+        return
+    matching["role"] = required.get("role", "")
+    strict_name = "strict-" + required["name"]
+    # Earlier installs could leave copies or a strict gate beside the owner.
+    package["checks"][:] = [
+        gate
+        for gate in package["checks"]
+        if gate is matching
+        or (
+            gate["command"] != matching["command"]
+            and (gate["name"], gate["command"]) != (strict_name, required["command"])
+            and not _is_superseded_strict_copy(
+                package, gate, required, strict_name, accepted
+            )
+        )
+    ]
+    _dedupe_matching_names(package["checks"], matching, required)

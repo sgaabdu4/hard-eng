@@ -196,7 +196,15 @@ class FakeGitHub:
         self.job: object = None
         self.collaborators: object = [[_OWNER]]
         self.codeowners: dict[str, str] = {}
-        self.comparison: object = {"behind_by": 0}
+        self.base_files: dict[str, str] = {}
+        self.ref_files: dict[tuple[str, str], str] = {}
+        base = pull.get("base")
+        base_sha = base.get("sha") if isinstance(base, dict) else None
+        self.comparison: object = (
+            {"behind_by": 0, "merge_base_commit": {"sha": base_sha}}
+            if isinstance(base_sha, str) and base_sha
+            else {"behind_by": 0}
+        )
         self.calls: list[tuple[str, ...]] = []
         self.setting_reads: list[tuple[str, ...]] = []
         self.rebase_merge_allowed: object = True
@@ -219,6 +227,26 @@ class FakeGitHub:
             }
         )
 
+    def _contents(self, endpoint: str) -> str | None:
+        path, _, query = endpoint.partition("/contents/")[2].partition("?")
+        if not path:
+            return None
+        ref = query.partition("ref=")[2].partition("&")[0]
+        if ref and (path, ref) in self.ref_files:
+            return self.ref_files[(path, ref)]
+        base = self.pulls[0].get("base")
+        head = self.pulls[0].get("head")
+        base_sha = str(base.get("sha") or "") if isinstance(base, dict) else ""
+        head_sha = str(head.get("sha") or "") if isinstance(head, dict) else ""
+        store = (
+            self.base_files
+            if ref and base_sha and ref == base_sha and ref != head_sha
+            else self.codeowners
+        )
+        if path not in store:
+            raise shipping.ShippingError("gh query failed")
+        return store[path]
+
     def __call__(self, _root: Path, *args: str) -> str:
         if args[0] != "api":
             return self._setting(args)
@@ -230,11 +258,8 @@ class FakeGitHub:
                 raise shipping.ShippingError("gh query failed")
             return self.attachment_response
         endpoint = args[-1]
-        path = endpoint.partition("/contents/")[2].partition("?")[0]
-        if path:
-            if path not in self.codeowners:
-                raise shipping.ShippingError("gh query failed")
-            return self.codeowners[path]
+        if (content := self._contents(endpoint)) is not None:
+            return content
         payloads = {
             "/files?": self.file_payload,
             "/check-runs?": self.check_payload,
