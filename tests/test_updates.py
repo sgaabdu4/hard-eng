@@ -12,7 +12,14 @@ from unittest.mock import Mock
 
 import pytest
 import update
-from conftest import SOURCE, commit, git, init, remove_application
+from conftest import (
+    SOURCE,
+    assert_skill_removed,
+    commit,
+    git,
+    init,
+    remove_application,
+)
 from gate_config import JsonObject, json_file
 from legacy_command import script_operand
 from shipping import ShippingPolicy
@@ -375,19 +382,7 @@ def test_update_removes_unused_stack_skill_unless_edited(
         assert json.loads((target / update.SOURCE_FILE).read_text())["revision"] == old
         return
     update.update(target)
-    deleted = git(
-        target,
-        "diff-tree",
-        "--no-commit-id",
-        "--name-only",
-        "--diff-filter=D",
-        "-r",
-        "HEAD",
-    )
-    assert set(deleted.splitlines()) == installed
-    assert not (target / skill).exists()
-    assert not (target / link).is_symlink()
-    assert (target / ".claude/skills/he/SKILL.md").is_file()
+    assert_skill_removed(target, skill, installed)
 
 
 @pytest.mark.parametrize("name", ["team.md", "model-roles.md"])

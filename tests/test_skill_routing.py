@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 import yaml
-from conftest import SOURCE
+from conftest import SOURCE, skill_folders
 
 WORD = re.compile(r"[a-z0-9]+")
 STOPWORDS = frozenset(
@@ -168,7 +168,7 @@ ROUTES = [
 def descriptions(root: Path) -> dict[str, str]:
     """Descriptions of the skills a model may invoke on its own."""
     found: dict[str, str] = {}
-    for skill in sorted((root / ".agents/skills").iterdir()):
+    for skill in skill_folders(root):
         head = (skill / "SKILL.md").read_text().split("---\n")[1]
         fields: dict[str, object] = yaml.safe_load(head)
         if not fields.get("disable-model-invocation"):
