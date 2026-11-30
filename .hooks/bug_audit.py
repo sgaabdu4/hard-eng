@@ -49,7 +49,7 @@ JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""
 JS_REQUIRE_STR_RE = re.compile(r"""\brequire\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)""")
 TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
-JS_IMPORT_BEFORE_STR_RE = re.compile(r"(?:\b(?:from|import)\s*|\brequire\s*\(\s*)$")
+JS_IMPORT_BEFORE_STR_RE = re.compile(r"(?<![.\w$])(?:from|import|require\s*\()$")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
@@ -471,14 +471,21 @@ def _js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
 
 
 def _clean_js_for_imports(text: str, suffix: str) -> str:
-    spans = (
-        (start, close)
-        for is_comment, start, close, _ in scanned_spans(text, suffix)
-        if is_comment
-        or text[start : start + 1] == "`"
-        or not JS_IMPORT_BEFORE_STR_RE.search(text, max(0, start - 32), start)
-    )
-    return blank_spans(text, spans)
+    no_comments = code_without_comments(text, suffix)
+    spans: list[tuple[int, int]] = []
+    prev_end = 0
+    for is_comment, start, close, _ in scanned_spans(no_comments, suffix):
+        last_code = prev_end + len(no_comments[prev_end:start].rstrip())
+        prev_end = close
+        if (
+            is_comment
+            or no_comments[start : start + 1] in {"`", "}"}
+            or not JS_IMPORT_BEFORE_STR_RE.search(
+                no_comments, max(0, last_code - 32), last_code
+            )
+        ):
+            spans.append((start, close))
+    return blank_spans(no_comments, spans)
 
 
 def _import_statements(name: str, text: str) -> list[str]:
