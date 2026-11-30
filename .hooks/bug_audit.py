@@ -450,10 +450,12 @@ def _is_ts_type_only_import(line: str) -> bool:
 
 
 def _js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
-    if _is_ts_type_only_import(line):
-        return []
-    out = [(m[1], "import") for m in JS_IMPORT_STR_RE.finditer(line)]
-    out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(line))
+    out: list[tuple[str, str]] = []
+    for part in line.split(";"):
+        if _is_ts_type_only_import(part):
+            continue
+        out.extend((m[1], "import") for m in JS_IMPORT_STR_RE.finditer(part))
+        out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(part))
     return out
 
 
@@ -633,10 +635,12 @@ class JsPkgManifest:
 
 
 def _parse_exports_map(raw_exports: object) -> dict[str, object]:
-    if isinstance(raw_exports, str):
+    if isinstance(raw_exports, (str, list)):
         return {".": raw_exports}
-    if not isinstance(raw_exports, dict):
+    if not isinstance(raw_exports, dict) or not raw_exports:
         return {}
+    if not any(isinstance(k, str) and k.startswith(".") for k in raw_exports):
+        return {".": raw_exports}
     return {
         key.lower(): val
         for key, val in raw_exports.items()
