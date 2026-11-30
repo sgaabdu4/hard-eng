@@ -12,6 +12,7 @@ import tempfile
 import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext, suppress
+from functools import partial
 from pathlib import Path, PurePosixPath
 from xml.parsers.expat import ExpatError
 
@@ -623,7 +624,8 @@ def check_pushes(root: Path) -> int:
         )
         if set(revision) == {"0"}:
             continue
-        enforce_push_challenge(root, revision, fields[2], policy, base)
+        resolve_tip = partial(_cached_remote_base, root, policy["base"], remote_tips)
+        enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
         passed = spared(root, revision, base)
         if passed and not policy["pre_push_mutation_seconds"]:
             continue
