@@ -731,12 +731,16 @@ def _deptry_hits(
         )
     custom_exclude = cast("tuple[str, ...]", config.get("exclude", ()))
     extend_exclude = cast("tuple[str, ...]", config.get("extend_exclude", ()))
-    if check_excludes and (custom_exclude or extend_exclude):
-        non_default = [
-            rel
-            for rel in package_python_files(directory)
-            if not _deptry_matches_compiled(rel, list(DEPTRY_DEFAULT_PATTERNS))
-        ]
+    if custom_exclude or extend_exclude:
+        non_default = (
+            [
+                rel
+                for rel in package_python_files(directory)
+                if not _deptry_matches_compiled(rel, list(DEPTRY_DEFAULT_PATTERNS))
+            ]
+            if check_excludes
+            else []
+        )
         hits += _deptry_exclude_hits(custom_exclude, "exclude", non_default, place)
         hits += _deptry_exclude_hits(
             extend_exclude, "extend_exclude", non_default, place
