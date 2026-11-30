@@ -120,31 +120,9 @@ LOW_SUFFIXES = frozenset(
     + (".json", ".jsonc", ".toml", ".yaml", ".yml", ".ini", ".cfg")
 )
 LOW_PATH_PARTS = frozenset(
-    {
-        "ui",
-        "views",
-        "view",
-        "screens",
-        "screen",
-        "components",
-        "component",
-        "pages",
-        "page",
-        "styles",
-        "style",
-        "themes",
-        "theme",
-        "widgets",
-        "widget",
-        "layout",
-        "layouts",
-        "config",
-        "configs",
-        "settings",
-        "migrations",
-        "seeds",
-        "assets",
-    }
+    ("ui", "views", "view", "screens", "screen", "components", "component", "pages")
+    + ("page", "styles", "style", "themes", "theme", "widgets", "widget", "layout")
+    + ("layouts", "config", "configs", "settings", "migrations", "seeds", "assets")
 )
 LOW_STEM_SUFFIXES = (
     "_ui",
@@ -154,9 +132,7 @@ LOW_STEM_SUFFIXES = (
     "_style",
     "_styles",
     "_theme",
-    "_config",
-    "_settings",
-)
+) + ("_config", "_settings")
 
 
 @dataclass
@@ -526,6 +502,24 @@ def _iter_import_units(name: str, text: str, lang: str) -> list[str]:
     ]
 
 
+def _collect_js_alias_words(
+    specs: list[tuple[str, str]], imported_words: set[str]
+) -> None:
+    for spec, _ in specs:
+        if not spec.startswith(("@/", "~/", "#", "src/")):
+            continue
+        pure = PurePosixPath(spec.lstrip("#@~").lstrip("/"))
+        stem = (
+            pure.stem.lower()
+            if pure.suffix.lower() in CODE_SUFFIXES
+            else pure.name.lower()
+        )
+        if stem == "index" and pure.parent.name:
+            stem = pure.parent.name.lower()
+        if len(stem) >= 3 and stem not in IMPORT_STOPWORDS:
+            imported_words.add(stem)
+
+
 def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     lang = _lang_family(name)
     imported_words: set[str] = set()
@@ -533,17 +527,20 @@ def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     js_pkg_imports: list[tuple[str, str]] = []
     resolved_rel: set[str] = set()
     for line in _iter_import_units(name, text, lang):
+        for rel_match in REL_IMPORT_RE.finditer(line):
+            if resolved := _resolve_rel_import(name, rel_match[1]):
+                resolved_rel.add(resolved)
+        if lang == "js":
+            specs = _js_pkg_specifiers(line)
+            js_pkg_imports.extend(specs)
+            _collect_js_alias_words(specs, imported_words)
+            continue
         imported_words.update(
             word.lower()
             for word in IDENT_RE.findall(line)
             if len(word) >= 3 and word.lower() not in IMPORT_STOPWORDS
         )
-        for rel_match in REL_IMPORT_RE.finditer(line):
-            if resolved := _resolve_rel_import(name, rel_match[1]):
-                resolved_rel.add(resolved)
-        if lang == "js":
-            js_pkg_imports.extend(_js_pkg_specifiers(line))
-        elif not REL_IMPORT_RE.search(line):
+        if not REL_IMPORT_RE.search(line):
             pkg_mod_paths.extend(_py_rust_module_segments(line))
     return PbtTestMeta(
         stem=_normalized_test_stem(name),
@@ -820,15 +817,7 @@ def _py_rs_module_matches(
     return False
 
 
-def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
-    if meta.lang != target.lang:
-        return False
-    if meta.resolved_rel_paths & target.target_paths:
-        return True
-    if target.pkg == meta.pkg_root:
-        return meta.stem == target.exact_stem or bool(
-            target.import_keys & meta.imported_words
-        )
+def _pkg_import_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
     if target.pkg is None:
         return False
     pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
@@ -837,10 +826,22 @@ def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
             _js_pkg_import_matches(spec, cond, mod_parts, target, meta.uses_bun)
             for spec, cond in meta.js_pkg_imports
         )
-    return any(
+    return target.pkg != meta.pkg_root and any(
         _py_rs_module_matches(segs, pkg_segs, mod_parts, target.lang)
         for segs in meta.pkg_mod_paths
     )
+
+
+def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
+    if meta.lang != target.lang:
+        return False
+    if meta.resolved_rel_paths & target.target_paths:
+        return True
+    if target.pkg == meta.pkg_root and (
+        meta.stem == target.exact_stem or bool(target.import_keys & meta.imported_words)
+    ):
+        return True
+    return _pkg_import_links_target(meta, target)
 
 
 def _file_pbt_coverage(
