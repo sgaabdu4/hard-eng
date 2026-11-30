@@ -9,12 +9,18 @@ from pathlib import Path, PurePosixPath
 
 from bug_audit_js import (
     JsPkgManifest,
+    clean_js_for_imports,
     get_manifest,
     is_manifest_local_spec,
+    is_ts_type_only_import,
     js_pkg_name_matches,
+    js_pkg_specifiers,
+    js_tail_continues,
     nearest_pkg_dir,
+    nearest_workspace_pkg_dir,
     pkg_json_dirs,
     resolve_exports_entry,
+    resolve_extensionless_js,
     resolve_one_local_js_spec,
     split_js_spec,
     test_uses_bun,
@@ -24,9 +30,7 @@ from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
 from source_scan import (
     JAVASCRIPT,
-    blank_spans,
     code_without_comments,
-    scanned_spans,
     without_literals,
 )
 
@@ -56,37 +60,6 @@ IMPORT_LINE_RE = re.compile(
 )
 REL_IMPORT_RE = re.compile(
     r"""(?:from\s+|require\s*\(\s*|import\s+)['"](\.[^'"]*)['"]"""
-)
-JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""")
-JS_REQUIRE_STR_RE = re.compile(
-    r"""(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)"""
-)
-TS_TYPE_ONLY_STMT_RE = re.compile(
-    r"^\s*(?:export\s+type\b|"
-    r"""(?:export\s+)?import\s+type(?:\s*[*{]|\s+[\w$]+(?:\s+from\s*['"]|\s*=\s*require\s*\()))"""
-)
-TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
-JS_IMPORT_BEFORE_STR_RE = re.compile(
-    r"(?:(?<![.\w$])(?:from|import)|(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\()$"
-)
-JS_LINE_JOIN_PAIRS = (
-    (re.compile(r"(?:(?<![.\w$])(?:from|import)|[(])\s*$"), re.compile(r"""^['"]""")),
-    (
-        re.compile(
-            r"(?:^\s*|[=(,;:]\s*|\b(?:return|await|default)\s+|module\s*\.\s*)require\s*$"
-        ),
-        re.compile(r"^\("),
-    ),
-    (re.compile(r"(?<![=!<>])=\s*$"), re.compile(r"^(?:module\s*\.\s*)?require\b")),
-)
-JS_TAIL_BARE_KW_RE = re.compile(
-    r"^\s*(?:(?:export\s+)?import(?:\s+type)?|export(?:\s+type)?|type|as)\s*$|(?:\*\s+as|[,*])\s*$"
-)
-JS_HEAD_CONT_RE = re.compile(
-    r"""^(?:from(?:\s*$|\s*['"])|as(?:\s*$|\s+[\w$])|=(?![=>]))"""
-)
-JS_HEAD_STMT_RE = re.compile(
-    r"^(?:const|let|var|function|class|return|if|for|while|switch|try|throw)\b"
 )
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
@@ -307,6 +280,7 @@ class PbtTestMeta:
     js_pkg_imports: list[tuple[str, str]]
     resolved_rel_paths: set[str]
     resolved_exact_paths: set[str] = field(default_factory=set)
+    js_pkg_names: frozenset[str] = frozenset()
     uses_bun: bool = False
 
 
@@ -326,16 +300,23 @@ def _package_root(path: str) -> str | None:
     return None
 
 
-def _resolve_rel_import(test_path: str, spec: str) -> str | None:
+def _resolve_rel_import(
+    test_path: str, spec: str, head_files_low: set[str]
+) -> tuple[bool, str] | None:
     parent = PurePosixPath(test_path).parent.as_posix()
     joined = spec if parent in {"", "."} else f"{parent}/{spec}"
     norm = posixpath.normpath(joined)
     if norm.startswith(".."):
         return None
-    pure = PurePosixPath(norm)
-    if pure.suffix.lower() in CODE_SUFFIXES:
-        return pure.with_suffix("").as_posix().lower()
-    return norm.lower()
+    norm_low = norm.lower()
+    pure = PurePosixPath(norm_low)
+    if pure.suffix in CODE_SUFFIXES:
+        if norm_low in head_files_low:
+            return True, norm_low
+        return False, pure.with_suffix("").as_posix()
+    if hit := resolve_extensionless_js(norm_low, head_files_low):
+        return True, hit
+    return False, norm_low
 
 
 def _split_top_commas(text: str) -> list[str]:
@@ -388,54 +369,12 @@ def _py_rust_module_segments(line: str) -> list[tuple[str, ...]]:
     return []
 
 
-def _is_ts_type_only_item(item: str) -> bool:
-    parts = item.split()
-    if not parts or parts[0] != "type":
-        return False
-    return (len(parts) == 2 and parts[1] != "as") or (
-        len(parts) >= 4 and parts[2] == "as"
-    )
-
-
-def _is_ts_type_only_import(line: str) -> bool:
-    if TS_TYPE_ONLY_STMT_RE.match(line):
-        return True
-    if match := TS_NAMED_ONLY_RE.match(line):
-        items = [part.strip() for part in match[1].split(",") if part.strip()]
-        return bool(items) and all(_is_ts_type_only_item(item) for item in items)
-    return False
-
-
-def _js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
-    out = [(m[1], "import") for m in JS_IMPORT_STR_RE.finditer(line)]
-    out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(line))
-    return out
-
-
-def _clean_js_for_imports(text: str, suffix: str) -> str:
-    no_comments = code_without_comments(text, suffix)
-    spans: list[tuple[int, int]] = []
-    prev_end = 0
-    for is_comment, start, close, _ in scanned_spans(no_comments, suffix):
-        last_code = prev_end + len(no_comments[prev_end:start].rstrip())
-        prev_end = close
-        if (
-            is_comment
-            or no_comments[start : start + 1] in {"`", "}"}
-            or not JS_IMPORT_BEFORE_STR_RE.search(
-                no_comments, max(0, last_code - 32), last_code
-            )
-        ):
-            spans.append((start, close))
-    return blank_spans(no_comments, spans)
-
-
 def _clean_imports_text(name: str, text: str) -> tuple[str, bool]:
     suffix = PurePosixPath(name).suffix.lower()
     if suffix in {".py", ".pyi"}:
         return HASH_COMMENT_RE.sub("", text), False
     if suffix in JAVASCRIPT:
-        return _clean_js_for_imports(text, suffix), True
+        return clean_js_for_imports(text, suffix), True
     if suffix == ".rs":
         return code_without_comments(text, suffix), False
     return text, False
@@ -451,15 +390,6 @@ def _next_non_empty_lines(lines: list[str]) -> list[str]:
     return nxt
 
 
-def _js_tail_continues(tail: str, next_ne: str) -> bool:
-    if any(t.search(tail) and h.match(next_ne) for t, h in JS_LINE_JOIN_PAIRS):
-        return True
-    return bool(
-        JS_HEAD_CONT_RE.match(next_ne)
-        or (JS_TAIL_BARE_KW_RE.search(tail) and not JS_HEAD_STMT_RE.match(next_ne))
-    )
-
-
 def _line_continues(last_ne: str, next_ne: str, is_js: bool) -> bool:
     if last_ne.endswith("\\"):
         return True
@@ -468,7 +398,7 @@ def _line_continues(last_ne: str, next_ne: str, is_js: bool) -> bool:
     tail = last_ne.rsplit(";", 1)[-1]
     if not tail.strip() or '"' in tail or "'" in tail:
         return False
-    return _js_tail_continues(tail, next_ne)
+    return js_tail_continues(tail, next_ne)
 
 
 def _import_statements(name: str, text: str) -> list[str]:
@@ -511,7 +441,7 @@ def _iter_import_units(name: str, text: str, lang: str) -> list[str]:
         part
         for raw in stmts
         for chunk in raw.split(";")
-        if (part := chunk.strip()) and not _is_ts_type_only_import(part)
+        if (part := chunk.strip()) and not is_ts_type_only_import(part)
     ]
 
 
@@ -523,20 +453,23 @@ def _add_import_words(line: str, imported_words: set[str]) -> None:
     )
 
 
-def _parse_pbt_test_meta(name: str, text: str, manifest: JsPkgManifest) -> PbtTestMeta:
+def _parse_pbt_test_meta(
+    name: str, text: str, manifest: JsPkgManifest, head_files_low: set[str]
+) -> PbtTestMeta:
     lang = _lang_family(name)
     imported_words: set[str] = set()
     pkg_mod_paths: list[tuple[str, ...]] = []
     js_pkg_imports: list[tuple[str, str]] = []
     resolved_rel: set[str] = set()
+    resolved_exact: set[str] = set()
     for line in _iter_import_units(name, text, lang):
         has_rel = False
         for rel_match in REL_IMPORT_RE.finditer(line):
             has_rel = True
-            if resolved := _resolve_rel_import(name, rel_match[1]):
-                resolved_rel.add(resolved)
+            if res := _resolve_rel_import(name, rel_match[1], head_files_low):
+                (resolved_exact if res[0] else resolved_rel).add(res[1])
         if lang == "js":
-            specs = _js_pkg_specifiers(line)
+            specs = js_pkg_specifiers(line)
             js_pkg_imports.extend(specs)
             for spec, _ in specs:
                 if not is_manifest_local_spec(spec, manifest) and not spec.startswith(
@@ -555,6 +488,7 @@ def _parse_pbt_test_meta(name: str, text: str, manifest: JsPkgManifest) -> PbtTe
         pkg_mod_paths=pkg_mod_paths,
         js_pkg_imports=js_pkg_imports,
         resolved_rel_paths=resolved_rel,
+        resolved_exact_paths=resolved_exact,
     )
 
 
@@ -595,19 +529,31 @@ def _build_pbt_test_meta(
     bun_dirs: set[str],
     pkg_dirs: dict[str, str],
     manifest_cache: dict[str, JsPkgManifest],
+    head_files_low: set[str],
 ) -> PbtTestMeta:
-    pkg_dir = nearest_pkg_dir(name, pkg_dirs) if _lang_family(name) == "js" else None
+    is_js = _lang_family(name) == "js"
+    pkg_dir = nearest_pkg_dir(name, pkg_dirs) if is_js else None
+    ws_dir = (
+        nearest_workspace_pkg_dir(root, name, pkg_dirs, manifest_cache)
+        if is_js
+        else None
+    )
     manifest = (
         get_manifest(root, pkg_dir, manifest_cache)
         if pkg_dir is not None
         else JsPkgManifest()
     )
-    meta = _parse_pbt_test_meta(name, text, manifest)
-    if pkg_dir:
-        meta.pkg_root = pkg_dir.lower()
+    meta = _parse_pbt_test_meta(name, text, manifest, head_files_low)
+    if ws_dir:
+        meta.pkg_root = ws_dir.lower()
     meta.uses_bun = test_uses_bun(name, meta.js_pkg_imports, bun_dirs)
     if pkg_dir is not None and meta.js_pkg_imports:
         _resolve_local_js_specs(meta, pkg_dir, manifest)
+    meta.js_pkg_names = frozenset(
+        split_js_spec(spec)[0]
+        for spec, _ in meta.js_pkg_imports
+        if not spec.startswith("#")
+    )
     return meta
 
 
@@ -617,6 +563,7 @@ def _scan_pbt_tests(
     bun_dirs: set[str],
     pkg_dirs: dict[str, str],
     manifest_cache: dict[str, JsPkgManifest],
+    head_files_low: set[str],
 ) -> dict[str, PbtTestMeta]:
     pbt_links: dict[str, PbtTestMeta] = {}
     for name in sorted(head_files):
@@ -633,7 +580,7 @@ def _scan_pbt_tests(
         text = path.read_text(errors="replace")
         if _has_pbt_construct(name, text):
             pbt_links[name] = _build_pbt_test_meta(
-                root, name, text, bun_dirs, pkg_dirs, manifest_cache
+                root, name, text, bun_dirs, pkg_dirs, manifest_cache, head_files_low
             )
     return pbt_links
 
@@ -688,6 +635,48 @@ class ProdTarget:
     import_keys: set[str]
     target_paths: set[str]
     manifest: JsPkgManifest = field(default_factory=JsPkgManifest)
+    pkg_name: str = ""
+    head_files_low: set[str] = field(default_factory=set)
+
+
+@dataclass
+class PbtIndex:
+    by_exact: dict[str, set[str]] = field(default_factory=dict)
+    by_rel: dict[str, set[str]] = field(default_factory=dict)
+    by_pkg_root: dict[tuple[str, str | None], set[str]] = field(default_factory=dict)
+    by_js_pkg: dict[str, set[str]] = field(default_factory=dict)
+    by_other_lang: dict[str, set[str]] = field(default_factory=dict)
+
+
+def _build_pbt_index(pbt_links: dict[str, PbtTestMeta]) -> PbtIndex:
+    index = PbtIndex()
+    for name, meta in pbt_links.items():
+        for path in meta.resolved_exact_paths:
+            index.by_exact.setdefault(path, set()).add(name)
+        for rel in meta.resolved_rel_paths:
+            index.by_rel.setdefault(rel, set()).add(name)
+        index.by_pkg_root.setdefault((meta.lang, meta.pkg_root), set()).add(name)
+        if meta.lang == "js":
+            for pkg_name in meta.js_pkg_names:
+                index.by_js_pkg.setdefault(pkg_name, set()).add(name)
+        else:
+            index.by_other_lang.setdefault(meta.lang, set()).add(name)
+    return index
+
+
+def _candidate_pbt_names(target: ProdTarget, index: PbtIndex) -> set[str]:
+    names: set[str] = set()
+    names.update(index.by_exact.get(target.path.lower(), ()))
+    for rel in target.target_paths:
+        names.update(index.by_rel.get(rel, ()))
+    names.update(index.by_pkg_root.get((target.lang, target.pkg), ()))
+    if target.pkg is None:
+        return names
+    if target.lang == "js":
+        names.update(index.by_js_pkg.get(target.pkg_name, ()))
+    else:
+        names.update(index.by_other_lang.get(target.lang, ()))
+    return names
 
 
 def _match_unexported_js_subpath(
@@ -701,6 +690,8 @@ def _match_unexported_js_subpath(
     norm = f"{target.pkg}/{rel}".lower()
     if PurePosixPath(norm).suffix in CODE_SUFFIXES:
         return norm == target.path.lower()
+    if hit := resolve_extensionless_js(norm, target.head_files_low):
+        return hit == target.path.lower()
     if norm.removesuffix("/index") in target.target_paths:
         return True
     sub_parts = _strip_src_prefix(
@@ -763,12 +754,15 @@ def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
         )
     if target.pkg is None:
         return False
-    pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
     if target.lang == "js":
+        if target.pkg_name and target.pkg_name not in meta.js_pkg_names:
+            return False
+        _, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
         return any(
             _js_pkg_import_matches(spec, cond, mod_parts, target, meta.uses_bun)
             for spec, cond in meta.js_pkg_imports
         )
+    pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
     return any(
         _py_rs_module_matches(segs, pkg_segs, mod_parts, target.lang)
         for segs in meta.pkg_mod_paths
@@ -780,20 +774,31 @@ def _file_pbt_coverage(
     path: str,
     stats: FileBugStats,
     pbt_links: dict[str, PbtTestMeta],
+    pbt_index: PbtIndex,
     pkg_dirs: dict[str, str],
     manifest_cache: dict[str, JsPkgManifest],
+    head_files_low: set[str],
 ) -> tuple[bool, list[str]]:
     exact_stem, import_keys, target_paths = _target_keys(path)
     prod_lang = _lang_family(path)
-    pkg_dir = nearest_pkg_dir(path, pkg_dirs) if prod_lang == "js" else None
-    prod_pkg = (pkg_dir.lower() if pkg_dir else None) or _package_root(path)
+    ws_dir = (
+        nearest_workspace_pkg_dir(root, path, pkg_dirs, manifest_cache)
+        if prod_lang == "js"
+        else None
+    )
+    prod_pkg = (ws_dir.lower() if ws_dir else None) or _package_root(path)
     manifest_dir = (
-        pkg_dir if pkg_dir else (pkg_dirs.get(prod_pkg, prod_pkg) if prod_pkg else None)
+        ws_dir if ws_dir else (pkg_dirs.get(prod_pkg, prod_pkg) if prod_pkg else None)
     )
     manifest = (
         get_manifest(root, manifest_dir, manifest_cache)
         if prod_lang == "js" and manifest_dir is not None
         else JsPkgManifest()
+    )
+    pkg_name = (
+        manifest.name
+        if manifest.name is not None
+        else (PurePosixPath(prod_pkg).name.lower() if prod_pkg else "")
     )
     target = ProdTarget(
         path=path,
@@ -803,9 +808,13 @@ def _file_pbt_coverage(
         import_keys=import_keys,
         target_paths=target_paths,
         manifest=manifest,
+        pkg_name=pkg_name,
+        head_files_low=head_files_low,
     )
     linked = {
-        name for name, meta in pbt_links.items() if _test_links_target(meta, target)
+        name
+        for name in _candidate_pbt_names(target, pbt_index)
+        if _test_links_target(pbt_links[name], target)
     }
     has_pbt = bool(linked)
     if not has_pbt and path.endswith(".rs"):
@@ -849,14 +858,25 @@ def audit_bugs(
     }
     if (root / "bun.lock").is_file() or (root / "bun.lockb").is_file():
         bun_dirs.add("")
+    head_files_low = {f.lower() for f in head_files}
     pkg_dirs = pkg_json_dirs(root, head_files)
     manifest_cache: dict[str, JsPkgManifest] = {}
-    pbt_links = _scan_pbt_tests(root, head_files, bun_dirs, pkg_dirs, manifest_cache)
+    pbt_links = _scan_pbt_tests(
+        root, head_files, bun_dirs, pkg_dirs, manifest_cache, head_files_low
+    )
+    pbt_index = _build_pbt_index(pbt_links)
     rows: list[tuple[tuple[object, ...], dict[str, object]]] = []
     for path, stats in by_file.items():
         priority, logic_score = _priority_and_score(path, stats.latest_subject)
         has_pbt, cochanged_hints = _file_pbt_coverage(
-            root, path, stats, pbt_links, pkg_dirs, manifest_cache
+            root,
+            path,
+            stats,
+            pbt_links,
+            pbt_index,
+            pkg_dirs,
+            manifest_cache,
+            head_files_low,
         )
         row: dict[str, object] = {
             "path": path,

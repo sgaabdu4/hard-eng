@@ -1,9 +1,95 @@
-"""JS/TS package.json manifest loading, exports/imports resolution, and Bun runtime inference."""
+"""JS/TS import scanning, package.json manifest loading, exports/imports resolution, and Bun inference."""
 
 import json
 import posixpath
+import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+
+from source_scan import blank_spans, code_without_comments, scanned_spans
+
+JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""")
+JS_REQUIRE_STR_RE = re.compile(
+    r"""(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)"""
+)
+TS_TYPE_ONLY_STMT_RE = re.compile(
+    r"^\s*(?:export\s+type\b|"
+    r"""(?:export\s+)?import\s+type(?:\s*[*{]|\s+[\w$]+(?:\s+from\s*['"]|\s*=\s*require\s*\()))"""
+)
+TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
+JS_IMPORT_BEFORE_STR_RE = re.compile(
+    r"(?:(?<![.\w$])(?:from|import)|(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\()$"
+)
+JS_LINE_JOIN_PAIRS = (
+    (re.compile(r"(?:(?<![.\w$])(?:from|import)|[(])\s*$"), re.compile(r"""^['"]""")),
+    (
+        re.compile(
+            r"(?:^\s*|[=(,;:]\s*|\b(?:return|await|default)\s+|module\s*\.\s*)require\s*$"
+        ),
+        re.compile(r"^\("),
+    ),
+    (re.compile(r"(?<![=!<>])=\s*$"), re.compile(r"^(?:module\s*\.\s*)?require\b")),
+)
+JS_TAIL_BARE_KW_RE = re.compile(
+    r"^\s*(?:(?:export\s+)?import(?:\s+type)?|export(?:\s+type)?|type|as)\s*$|(?:\*\s+as|[,*])\s*$"
+)
+JS_HEAD_CONT_RE = re.compile(
+    r"""^(?:from(?:\s*$|\s*['"])|as(?:\s*$|\s+[\w$])|=(?![=>]))"""
+)
+JS_HEAD_STMT_RE = re.compile(
+    r"^(?:const|let|var|function|class|return|if|for|while|switch|try|throw)\b"
+)
+
+
+def _is_ts_type_only_item(item: str) -> bool:
+    parts = item.split()
+    if not parts or parts[0] != "type":
+        return False
+    return (len(parts) == 2 and parts[1] != "as") or (
+        len(parts) >= 4 and parts[2] == "as"
+    )
+
+
+def is_ts_type_only_import(line: str) -> bool:
+    if TS_TYPE_ONLY_STMT_RE.match(line):
+        return True
+    if match := TS_NAMED_ONLY_RE.match(line):
+        items = [part.strip() for part in match[1].split(",") if part.strip()]
+        return bool(items) and all(_is_ts_type_only_item(item) for item in items)
+    return False
+
+
+def js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
+    out = [(m[1], "import") for m in JS_IMPORT_STR_RE.finditer(line)]
+    out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(line))
+    return out
+
+
+def clean_js_for_imports(text: str, suffix: str) -> str:
+    no_comments = code_without_comments(text, suffix)
+    spans: list[tuple[int, int]] = []
+    prev_end = 0
+    for is_comment, start, close, _ in scanned_spans(no_comments, suffix):
+        last_code = prev_end + len(no_comments[prev_end:start].rstrip())
+        prev_end = close
+        if (
+            is_comment
+            or no_comments[start : start + 1] in {"`", "}"}
+            or not JS_IMPORT_BEFORE_STR_RE.search(
+                no_comments, max(0, last_code - 32), last_code
+            )
+        ):
+            spans.append((start, close))
+    return blank_spans(no_comments, spans)
+
+
+def js_tail_continues(tail: str, next_ne: str) -> bool:
+    if any(t.search(tail) and h.match(next_ne) for t, h in JS_LINE_JOIN_PAIRS):
+        return True
+    return bool(
+        JS_HEAD_CONT_RE.match(next_ne)
+        or (JS_TAIL_BARE_KW_RE.search(tail) and not JS_HEAD_STMT_RE.match(next_ne))
+    )
 
 
 @dataclass
@@ -238,4 +324,34 @@ def resolve_one_local_js_spec(
                 uses_bun,
             )
             return resolved
+    return None
+
+
+JS_FILE_EXTS = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".mts", ".cts", ".json")
+
+
+def nearest_workspace_pkg_dir(
+    root: Path,
+    path: str,
+    pkg_dirs: dict[str, str],
+    manifest_cache: dict[str, JsPkgManifest],
+) -> str | None:
+    for anc in PurePosixPath(path).parents:
+        key = "" if (pos := anc.as_posix()) == "." else pos.lower()
+        if not key or key not in pkg_dirs:
+            continue
+        pkg_dir = pkg_dirs[key]
+        manifest = get_manifest(root, pkg_dir, manifest_cache)
+        if manifest.name or manifest.exports:
+            return pkg_dir
+    return None
+
+
+def resolve_extensionless_js(norm: str, head_files_low: set[str]) -> str | None:
+    for ext in JS_FILE_EXTS:
+        if (cand := f"{norm}{ext}") in head_files_low:
+            return cand
+    for ext in JS_FILE_EXTS:
+        if (cand := f"{norm}/index{ext}") in head_files_low:
+            return cand
     return None

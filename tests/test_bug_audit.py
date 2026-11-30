@@ -557,6 +557,11 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "packages/syncpkg/src/esm.mjs": "export const syncRun = (s) => s;\n",
         "packages/syncpkg/src/native.mjs": "export const syncRun = (s) => s;\n",
         "packages/syncpkg/src/fallback.mjs": "export const syncRun = (s) => s;\n",
+        "packages/scurry/package.json": (
+            '{"name": "path-scurry", "exports": {".": {"require": "./dist/commonjs/index.js"}}}\n'
+        ),
+        "packages/scurry/dist/commonjs/package.json": '{"type": "commonjs"}\n',
+        "packages/scurry/dist/commonjs/index.js": "module.exports = { walk: (s) => s };\n",
         "components/codecs/package.json": (
             '{"name": "@workspace/codecs", '
             '"exports": {"./decoder": "./src/decoder.mjs"}}\n'
@@ -565,6 +570,8 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "components/rawpkg/package.json": '{"name": "@workspace/rawpkg"}\n',
         "components/rawpkg/src/decoder.mjs": "export const decodeRaw = (s) => s;\n",
         "components/rawpkg/src/decoder.cjs": "module.exports = { decodeRaw: (s) => s };\n",
+        "components/rawpkg/src/extless.js": "module.exports = { ext: (s) => s };\n",
+        "components/rawpkg/src/extless/index.js": "module.exports = { ext: (s) => s };\n",
         "apps/web/package.json": (
             '{"name": "@workspace/web", "imports": {'
             '"#parse-data": "./src/decoder.mjs", '
@@ -614,7 +621,9 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
             "export type Loader = typeof require\n"
             'const { parseLive } = require("@workspace/api/live")\n'
             'const { decodeCjs } = { ...require("#parser"), ...require("node:assert") };\n'
-            "fc.assert(fc.property(fc.string(), (s: string) => decodeCjs(parseLive(s)) === s));\n"
+            'const { walk } = require("path-scurry");\n'
+            'const { ext } = require("@workspace/rawpkg/src/extless");\n'
+            "fc.assert(fc.property(fc.string(), (s: string) => ext(walk(decodeCjs(parseLive(s)))) === s));\n"
         ),
     }
     for rel, text in files.items():
@@ -639,9 +648,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/secret.ts": "export type Secret = string;\nexport const sec = 2;\n",
         "apps/web/src/type.ts": "export default (s: string) => s.trim();\n",
         "apps/web/src/from_only.ts": "export type from = string;\nexport const f = 2;\n",
+        "packages/scurry/dist/commonjs/index.js": "module.exports = { walk: (s) => s.trim() };\n",
         "components/codecs/src/decoder.mjs": "export const decodePkg = (s) => s.trim();\n",
         "components/rawpkg/src/decoder.mjs": "export const decodeRaw = (s) => s.trim();\n",
         "components/rawpkg/src/decoder.cjs": "module.exports = { decodeRaw: (s) => s.trim() };\n",
+        "components/rawpkg/src/extless.js": "module.exports = { ext: (s) => s.trim() };\n",
+        "components/rawpkg/src/extless/index.js": "module.exports = { ext: (s) => s.trim() };\n",
         "apps/web/src/legacy/decode.ts": "export const decode = (s: string) => s.trim();\n",
         "apps/web/src/parser.ts": "export const parseLocal = (s: string) => s.trim();\n",
         "apps/web/src/decoder.mjs": "export const decodeHash = (s) => s.trim();\n",
@@ -667,9 +679,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "packages/syncpkg/src/esm.mjs": True,
         "packages/syncpkg/src/native.mjs": False,
         "packages/syncpkg/src/fallback.mjs": False,
+        "packages/scurry/dist/commonjs/index.js": True,
         "components/codecs/src/decoder.mjs": True,
         "components/rawpkg/src/decoder.mjs": True,
         "components/rawpkg/src/decoder.cjs": False,
+        "components/rawpkg/src/extless.js": True,
+        "components/rawpkg/src/extless/index.js": False,
         "apps/web/src/a.ts": False,
         "apps/web/src/ok.ts": True,
         "apps/web/src/secret.ts": False,
