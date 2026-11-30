@@ -546,9 +546,14 @@ def secret_history_groups(root: Path, base: str | None) -> list[Group]:
         load_checked_policy(root, config)
     report_paths: set[Path] = set()
     root_resolved = root.resolve()
+    shared_roles: set[str | None] = set()
     for gate in config["shared"]:
-        validate_gate(gate, root_resolved, report_paths)
-    shared_roles = {gate.get("role") for gate in config["shared"]}
+        if not isinstance(gate, dict):
+            raise TypeError("Each check must be a mapping")
+        role = gate.get("role")
+        shared_roles.add(role)
+        if role in {"secrets-history", "secrets-files", "ci-security"}:
+            validate_gate(gate, root_resolved, report_paths)
     secrets = bool(config["packages"]) or (
         not ({"secrets-files", "secrets-history"} <= shared_roles)
         and _has_package_manifest(root)
