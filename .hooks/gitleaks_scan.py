@@ -478,18 +478,34 @@ def _validated_history_group(
         raise ValueError(
             f"Gate directory must exist inside the project: {group['path']}"
         )
+    rewrite_range = os.path.normpath(group["path"]) == "."
     validated: list[Gate] = []
     for gate in checks:
         validate_gate(gate, directory, report_paths, group.get("language"))
-        validated.append(
-            {**gate, "command": new_commits_command(gate["command"], root, base)}
+        command = (
+            new_commits_command(gate["command"], root, base)
+            if rewrite_range
+            else gate["command"]
         )
+        validated.append({**gate, "command": command})
     return {**group, "checks": validated}
 
 
+def _workflow_files(root: Path) -> list[Path]:
+    folder = root / ".github/workflows"
+    if not folder.is_dir():
+        return []
+    return [
+        path
+        for path in sorted(folder.iterdir())
+        if path.suffix in {".yml", ".yaml"} and path.is_file()
+    ]
+
+
 def secret_history_groups(root: Path, base: str | None) -> list[Group]:
-    """Validate and select only secrets-history gates without scanning every file in the repository."""
-    from gate_config import parse_config
+    """Validate shared and secret-history gates without scanning every file in the repository."""
+    from dependency_graph import require_shared_roles
+    from gate_config import parse_config, validate_gate
 
     config = parse_config((root / "hard-eng.gates.json").read_text())
     if config.get("scan_git_history", True) is not True:
@@ -504,13 +520,17 @@ def secret_history_groups(root: Path, base: str | None) -> list[Group]:
         load_checked_policy(root, config)
     report_paths: set[Path] = set()
     root_resolved = root.resolve()
-    candidates: list[Group] = [
-        *config["packages"],
-        {"path": ".", "checks": config["shared"]},
+    for gate in config["shared"]:
+        validate_gate(gate, root_resolved, report_paths)
+    require_shared_roles(root, config, _workflow_files(root), secrets=True)
+    shared_history: list[Gate] = [
+        {**gate, "command": new_commits_command(gate["command"], root, base)}
+        for gate in config["shared"]
+        if gate.get("role") == "secrets-history"
     ]
-    return [
+    groups: list[Group] = [
         validated
-        for group in candidates
+        for group in config["packages"]
         if (
             validated := _validated_history_group(
                 root, root_resolved, group, base, report_paths
@@ -518,6 +538,9 @@ def secret_history_groups(root: Path, base: str | None) -> list[Group]:
         )
         is not None
     ]
+    if shared_history:
+        groups.append({"path": ".", "checks": shared_history})
+    return groups
 
 
 def commit_secret_scan(root: Path, base: str | None, timeout: float) -> int:
