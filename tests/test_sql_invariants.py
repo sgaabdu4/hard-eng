@@ -820,3 +820,64 @@ def test_alter_schema_rename_and_drop_schema_cascade_update_replay_state(
     assert strip_elapsed < 0.5, (
         f"Expected O(N) SQL stripping, took {strip_elapsed:.3f}s"
     )
+
+
+SUPABASE_CLI_JSONC = """{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // A string used to distinguish different Supabase projects on the same host.
+  "project_id": "demo",
+
+  "api": {
+    "enabled": true,
+    // Schemas to expose in your API.
+    "schemas": ["public", "graphql_public"],
+    "tls": {
+      "enabled": false,
+      // "cert_path": "../certs/my-cert.pem",
+      // "key_path": "../certs/my-key.pem",
+    }
+  },
+}
+"""
+
+
+def test_the_config_form_that_the_supabase_cli_writes_keeps_every_listed_schema_checked(
+    tmp_path: Path,
+) -> None:
+    """A config.jsonc with comments and trailing commas still names its exposed schemas; one that cannot be read fails."""
+    root = _repo(
+        tmp_path,
+        "sb-jsonc",
+        {
+            "supabase/config.jsonc": SUPABASE_CLI_JSONC,
+            "supabase/migrations/001_init.sql": (
+                "CREATE TABLE public.notes (id uuid PRIMARY KEY);\n"
+                "ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;\n"
+            ),
+        },
+    )
+    comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+    (root / "supabase/migrations/002_graphql.sql").write_text(
+        "CREATE TABLE graphql_public.notes (id uuid PRIMARY KEY);\n"
+    )
+    with pytest.raises(
+        ValueError, match=r"graphql_public\.notes without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+
+    (root / "supabase/config.toml").write_text(
+        'project_id = "demo"\n[api]\nschemas = ["public"]\n'
+    )
+    with pytest.raises(
+        ValueError, match=r"graphql_public\.notes without ENABLE ROW LEVEL SECURITY"
+    ):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+    (root / "supabase/config.toml").unlink()
+
+    (root / "supabase/config.jsonc").write_text('{ "api": { "schemas": [ }\n')
+    with pytest.raises(ValueError, match=r"supabase/config\.jsonc:1 cannot be read"):
+        comments.validate_suppressions(root, "HEAD", screens=False, full=True)
+    texts = {"supabase/config.jsonc": '{ "api": { "schemas": [ }\n'}
+    _, findings = sql_invariants.sql_project_checks(root, texts)
+    assert len(findings) == 1
+    assert findings[0].startswith("supabase/config.jsonc:1 cannot be read")

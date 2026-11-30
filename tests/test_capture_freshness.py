@@ -376,7 +376,8 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert threading.active_count() == threads
     assert reached == set(capture_fresh.TAKING_FILES)
-    assert tool_setup_reached_names() == set()
+    assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
+    assert ".hooks/bun_reach.py" in capture_fresh.TAKING_FILES
 
 
 @pytest.mark.parametrize(

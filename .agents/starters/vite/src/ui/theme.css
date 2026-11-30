@@ -1,0 +1,16 @@
+:root {
+	--color-page: #ffffff;
+	--color-ink: #1a1a1a;
+	--font-sans: system-ui, sans-serif;
+	--font-size-body: 16px;
+	--space-page: 32px;
+}
+
+body {
+	margin: 0;
+	padding: var(--space-page);
+	background: var(--color-page);
+	color: var(--color-ink);
+	font-family: var(--font-sans);
+	font-size: var(--font-size-body);
+}
