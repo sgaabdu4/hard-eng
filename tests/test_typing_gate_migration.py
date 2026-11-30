@@ -644,13 +644,17 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
             },
         ],
     )
+
+    def _validate(root: Path) -> list[Gate]:
+        cfg = parse_config((root / "hard-eng.gates.json").read_text())
+        validate_group(root, cfg["packages"][0], set())
+        validate_required_checks(root, cfg, repository_files(root))
+        return cfg["packages"][0]["checks"]
+
     installer.install(reused_root)
-    reused_checks = _load_package_checks(reused_root)
+    reused_checks = _validate(reused_root)
     assert not any(g.get("role") == "project-typecheck" for g in reused_checks)
     assert any(g["name"] == "legacy-types" for g in reused_checks)
-    reused_cfg = parse_config((reused_root / "hard-eng.gates.json").read_text())
-    validate_group(reused_root, reused_cfg["packages"][0], set())
-    validate_required_checks(reused_root, reused_cfg, repository_files(reused_root))
 
     colliding_root = _js_repo_with_gates(
         tmp_path / "colliding-project-typecheck",
@@ -674,27 +678,17 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
     before_rerun = (colliding_root / "hard-eng.gates.json").read_text()
     installer.install(colliding_root)
     assert (colliding_root / "hard-eng.gates.json").read_text() == before_rerun
-    colliding_names = [g["name"] for g in _load_package_checks(colliding_root)]
+    colliding_names = [g["name"] for g in _validate(colliding_root)]
     assert len(colliding_names) == len(set(colliding_names))
     assert {"project-typecheck", "project-typecheck-2"} <= set(colliding_names)
-    colliding_cfg = parse_config((colliding_root / "hard-eng.gates.json").read_text())
-    validate_group(colliding_root, colliding_cfg["packages"][0], set())
-    validate_required_checks(
-        colliding_root, colliding_cfg, repository_files(colliding_root)
-    )
 
     manifest = json.loads((colliding_root / "package.json").read_text())
     manifest["scripts"]["typecheck"] = "tsc --noEmit"
     (colliding_root / "package.json").write_text(json.dumps(manifest))
     installer.install(colliding_root)
-    after_names = [g["name"] for g in _load_package_checks(colliding_root)]
+    after_names = [g["name"] for g in _validate(colliding_root)]
     assert "project-typecheck" in after_names
     assert "project-typecheck-2" not in after_names
-    after_cfg = parse_config((colliding_root / "hard-eng.gates.json").read_text())
-    validate_group(colliding_root, after_cfg["packages"][0], set())
-    validate_required_checks(
-        colliding_root, after_cfg, repository_files(colliding_root)
-    )
 
     mise_root = _js_repo_with_gates(
         tmp_path / "mise-typecheck",
@@ -720,12 +714,31 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
         ],
     )
     installer.install(mise_root)
-    mise_checks = _load_package_checks(mise_root)
+    mise_checks = _validate(mise_root)
     assert not any(g["name"] == "project-typecheck" for g in mise_checks)
     assert any(
         g["name"] == "project-typecheck-2"
         and g["command"] == ["mise", "run", "typecheck"]
         for g in mise_checks
+    )
+
+    hook_pkg = json.loads((mise_root / "package.json").read_text())
+    hook_pkg["scripts"]["pretypecheck"] = "echo gen"
+    (mise_root / "package.json").write_text(json.dumps(hook_pkg))
+    hook_cfg = json.loads((mise_root / "hard-eng.gates.json").read_text())
+    hook_cfg["packages"][0]["checks"].append(
+        {
+            "name": "project-typecheck",
+            "role": "project-typecheck",
+            "command": ["npm", "run", "typecheck"],
+        }
+    )
+    (mise_root / "hard-eng.gates.json").write_text(json.dumps(hook_cfg))
+    installer.install(mise_root)
+    migrated_checks = _validate(mise_root)
+    assert any(
+        g["name"] == "project-typecheck" and g["command"] == ["bun", "run", "typecheck"]
+        for g in migrated_checks
     )
 
 

@@ -448,18 +448,9 @@ def configure_javascript(
             if not is_generated_project_typecheck(gate)
         ]
     elif "typecheck" in scripts:
-        from gate_hygiene import has_package_typecheck, unique_gate_name
+        from gate_hygiene import reconcile_project_typecheck
 
-        if not has_package_typecheck(package["checks"], directory, manager):
-            used = {gate["name"].strip() for gate in package["checks"]}
-            package["checks"].append(
-                {
-                    "name": unique_gate_name("project-typecheck", used),
-                    "role": "project-typecheck",
-                    "parallel": True,
-                    "command": [manager, "run", "typecheck"],
-                }
-            )
+        reconcile_project_typecheck(package["checks"], directory, manager)
 
 
 def prepare_hook(root: Path) -> tuple[Path, str]:
