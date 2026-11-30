@@ -464,26 +464,22 @@ def merge_point(root: Path) -> str | None:
     return None
 
 
-def _is_setup_candidate(
+def _big_subset(
     root: Path,
     point: str,
+    status: list[str],
+    counts: list[str],
+    untracked: list[str],
+    subset: set[str],
+    packages: dict[str, Group],
     revision: str,
-    name: str,
-    kind: str,
-    *,
-    has_dart: bool,
-) -> bool:
-    from local_edits import DART_ANALYSIS_KEY, maybe_setup_written
-
-    if maybe_setup_written(name, kind):
-        return True
-    if not (has_dart and maybe_setup_written(name, kind, has_dart=True)):
-        return False
-    return any(
-        (text := held_text(root, ref, name)) is not None
-        and DART_ANALYSIS_KEY.search(text) is not None
-        for ref in (point, revision)
+) -> tuple[bool, str] | None:
+    if not subset:
+        return None
+    verdict = _verdict(
+        root, point, status, counts, untracked, subset, packages, revision=revision
     )
+    return None if verdict[0] else verdict
 
 
 def _big_without_update(
@@ -496,23 +492,38 @@ def _big_without_update(
     packages: dict[str, Group],
     revision: str,
 ) -> tuple[bool, str] | None:
+    from local_edits import dart_migration_yaml, maybe_setup_written
+
     kinds = dict(zip(status[1::2], status[0::2], strict=False))
     has_dart = any(g.get("language") == "dart" for g in packages.values()) or any(
         PurePosixPath(name).name == "pubspec.yaml" for name in names
     )
-    non_update = {
+    definite = {
         name
         for name in names
-        if not _is_setup_candidate(
-            root, point, revision, name, kinds.get(name, ""), has_dart=has_dart
-        )
+        if not maybe_setup_written(name, kinds.get(name, ""), has_dart=has_dart)
     }
-    if not non_update:
-        return None
-    verdict = _verdict(
-        root, point, status, counts, untracked, non_update, packages, revision=revision
+    if big := _big_subset(
+        root, point, status, counts, untracked, definite, packages, revision
+    ):
+        return big
+    ambiguous = (
+        sorted(
+            name
+            for name in names - definite
+            if not maybe_setup_written(name, kinds.get(name, ""))
+        )
+        if has_dart
+        else []
     )
-    return None if verdict[0] else verdict
+    extra = set(ambiguous) - dart_migration_yaml(root, revision, ambiguous)
+    return (
+        _big_subset(
+            root, point, status, counts, untracked, definite | extra, packages, revision
+        )
+        if extra
+        else None
+    )
 
 
 def size_verdict(
