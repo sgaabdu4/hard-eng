@@ -278,7 +278,7 @@ class PbtTestMeta:
     imported_words: set[str]
     pkg_mod_paths: list[tuple[str, ...]]
     js_pkg_imports: list[tuple[str, str]]
-    raw_rel_specs: list[str] = field(default_factory=list)
+    raw_rel_specs: list[tuple[str, str]] = field(default_factory=list)
     resolved_rel_paths: set[str] = field(default_factory=set)
     resolved_exact_paths: set[str] = field(default_factory=set)
     resolved_js_mods: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)
@@ -302,7 +302,12 @@ def _package_root(path: str) -> str | None:
 
 
 def _resolve_rel_import(
-    test_path: str, spec: str, head_files_low: set[str], uses_bun: bool, is_js: bool
+    test_path: str,
+    spec: str,
+    cond: str,
+    head_files_low: set[str],
+    uses_bun: bool,
+    is_js: bool,
 ) -> tuple[bool, str] | None:
     dir_only = spec.endswith("/")
     parent = PurePosixPath(test_path).parent.as_posix()
@@ -319,7 +324,9 @@ def _resolve_rel_import(
             return True, mapped
         return False, pure.with_suffix("").as_posix()
     if is_js and (
-        hit := resolve_extensionless_js(norm_low, head_files_low, uses_bun, dir_only)
+        hit := resolve_extensionless_js(
+            norm_low, head_files_low, uses_bun, dir_only, cond
+        )
     ):
         return True, hit
     return False, f"{norm_low}/index" if dir_only else norm_low
@@ -464,12 +471,15 @@ def _parse_pbt_test_meta(name: str, text: str, manifest: JsPkgManifest) -> PbtTe
     imported_words: set[str] = set()
     pkg_mod_paths: list[tuple[str, ...]] = []
     js_pkg_imports: list[tuple[str, str]] = []
-    raw_rel_specs: list[str] = []
+    raw_rel_specs: list[tuple[str, str]] = []
     for line in _iter_import_units(name, text, lang):
         has_rel = False
         for rel_match in REL_IMPORT_RE.finditer(line):
             has_rel = True
-            raw_rel_specs.append(rel_match[1])
+            cond = (
+                "require" if rel_match[0].lstrip().startswith("require") else "import"
+            )
+            raw_rel_specs.append((rel_match[1], cond))
         if lang == "js":
             specs = js_pkg_specifiers(line)
             js_pkg_imports.extend(specs)
@@ -502,6 +512,7 @@ def _record_resolved_path(resolved: str, meta: PbtTestMeta) -> None:
 
 def _resolve_unexported_workspace_subpath(
     raw_sub: str,
+    cond: str,
     target_pkg: str,
     dir_only: bool,
     meta: PbtTestMeta,
@@ -514,7 +525,9 @@ def _resolve_unexported_workspace_subpath(
     if not dir_only and PurePosixPath(norm).suffix in CODE_SUFFIXES:
         meta.resolved_exact_paths.add(norm)
         return
-    if hit := resolve_extensionless_js(norm, head_files_low, meta.uses_bun, dir_only):
+    if hit := resolve_extensionless_js(
+        norm, head_files_low, meta.uses_bun, dir_only, cond
+    ):
         meta.resolved_exact_paths.add(hit)
         return
     if not dir_only:
@@ -522,6 +535,20 @@ def _resolve_unexported_workspace_subpath(
             tuple(p for p in rel.removesuffix("/index").split("/") if p), "js"
         )
         meta.resolved_js_mods.add((target_pkg, sub_parts))
+
+
+def _resolve_exports_into(
+    raw_sub: str,
+    cond: str,
+    target_pkg: str,
+    exports: dict[str, object],
+    meta: PbtTestMeta,
+) -> None:
+    matched, resolved = resolve_exports_entry(
+        f"./{raw_sub}" if raw_sub else ".", cond, target_pkg, exports, meta.uses_bun
+    )
+    if matched and resolved:
+        _record_resolved_path(resolved, meta)
 
 
 def _expand_hash_js_specs(
@@ -557,20 +584,17 @@ def _resolve_workspace_js_specs(
     for spec, cond in _expand_hash_js_specs(meta, pkg_dir, manifest):
         dir_only = spec.rstrip().endswith("/")
         spec_pkg, raw_sub = split_js_spec(spec)
+        if self_low is not None and manifest.name == spec_pkg and manifest.exports:
+            _resolve_exports_into(raw_sub, cond, self_low, manifest.exports, meta)
+            continue
         for target_pkg, target_manifest in pkgs_by_name.get(spec_pkg, ()):
             if target_manifest.exports:
-                matched, resolved = resolve_exports_entry(
-                    f"./{raw_sub}" if raw_sub else ".",
-                    cond,
-                    target_pkg,
-                    target_manifest.exports,
-                    meta.uses_bun,
+                _resolve_exports_into(
+                    raw_sub, cond, target_pkg, target_manifest.exports, meta
                 )
-                if matched and resolved:
-                    _record_resolved_path(resolved, meta)
             elif raw_sub and target_pkg != self_low:
                 _resolve_unexported_workspace_subpath(
-                    raw_sub, target_pkg, dir_only, meta, head_files_low
+                    raw_sub, cond, target_pkg, dir_only, meta, head_files_low
                 )
 
 
@@ -596,9 +620,9 @@ def _build_pbt_test_meta(name: str, text: str, ctx: _ScanContext) -> PbtTestMeta
     if pkg_dir:
         meta.pkg_root = pkg_dir.lower()
     meta.uses_bun = test_uses_bun(name, meta.js_pkg_imports, ctx.bun_dirs)
-    for rel_spec in meta.raw_rel_specs:
+    for rel_spec, cond in meta.raw_rel_specs:
         if res := _resolve_rel_import(
-            name, rel_spec, ctx.head_files_low, meta.uses_bun, is_js
+            name, rel_spec, cond, ctx.head_files_low, meta.uses_bun, is_js
         ):
             (meta.resolved_exact_paths if res[0] else meta.resolved_rel_paths).add(
                 res[1]
