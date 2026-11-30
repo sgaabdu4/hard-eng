@@ -748,6 +748,36 @@ def is_generated_project_typecheck(gate: Gate) -> bool:
     )
 
 
+def _runs_package_typecheck(
+    command: Sequence[str],
+    directory: Path,
+    scripts_cache: dict[Path, dict[str, object]],
+) -> bool:
+    if not command or Path(command[0]).name not in JS_MANAGERS:
+        return False
+    resolved = _resolve_script_call(
+        list(command), _cached_scripts(directory, scripts_cache)
+    )
+    return resolved is not None and resolved[1] == "typecheck" and not resolved[2]
+
+
+def has_package_typecheck(
+    checks: Sequence[Gate], directory: Path, manager: str
+) -> bool:
+    """True when checks already run this package's `typecheck` script (directly or via any JS manager)."""
+    resolved_dir = directory.resolve()
+    cache: dict[Path, dict[str, object]] = {}
+    target = normalize_gate_command([manager, "run", "typecheck"], resolved_dir, cache)
+    for gate in checks:
+        normalized = normalize_gate_command(gate["command"], resolved_dir, cache)
+        if normalized == target or (
+            normalized[0] == resolved_dir
+            and _runs_package_typecheck(normalized[1], resolved_dir, cache)
+        ):
+            return True
+    return False
+
+
 def _tsc_boolean_flags(args: Sequence[str]) -> dict[str, bool] | None:
     """Parse pure boolean tsc/tsgo CLI flags (case-insensitive names, lowercase values)."""
     flags: dict[str, bool] = {}
