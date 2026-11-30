@@ -714,20 +714,58 @@ def unique_gate_name(base: str, used: set[str]) -> str:
     return f"{candidate}-{suffix}"
 
 
-def _accepted_typing_commands(
-    package: Group, required: Gate, extra: list[list[str]]
-) -> list[list[str]]:
-    accepted = [required["command"], *extra]
+def _tsc_boolean_flags(args: Sequence[str]) -> dict[str, bool] | None:
+    """Parse pure boolean tsc/tsgo CLI flags (case-insensitive names, lowercase values)."""
+    flags: dict[str, bool] = {}
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if not arg.startswith("--") or "=" in arg:
+            return None
+        key = arg.lower()
+        if index + 1 < len(args) and args[index + 1] in {"true", "false"}:
+            flags[key] = args[index + 1] == "true"
+            index += 2
+        else:
+            flags[key] = True
+            index += 1
+    return flags
+
+
+def _bun_tsc_args(command: Sequence[str]) -> list[str] | None:
+    if not command or Path(command[0]).name in {"npx", "pnpx"}:
+        return None
+    args = _unwrap_js_runner(command)
+    if not args or Path(args[0]).name.split("@", 1)[0] not in {"tsc", "tsgo"}:
+        return None
+    return args[1:]
+
+
+def _matches_typing_command(
+    package: Group,
+    required: Gate,
+    command: list[str],
+    accepted: list[list[str]],
+) -> bool:
+    if command in accepted:
+        return True
     if (
-        package.get("language") == "javascript"
-        and required.get("role") == "types"
-        and required["command"][:1] == ["tsc"]
+        package.get("language") != "javascript"
+        or required.get("role") != "types"
+        or required["command"][:1] != ["tsc"]
     ):
-        accepted.append(["tsgo", *required["command"][1:]])
-    return accepted
+        return False
+    actual = _bun_tsc_args(command)
+    expected = _tsc_boolean_flags(required["command"][1:])
+    return (
+        actual is not None
+        and expected is not None
+        and _tsc_boolean_flags(actual) == expected
+    )
 
 
 def _is_superseded_strict_copy(
+    package: Group,
     gate: Gate,
     required: Gate,
     strict_name: str,
@@ -741,24 +779,26 @@ def _is_superseded_strict_copy(
         return False
     from untrusted_input import upgraded_typescript_command
 
-    return upgraded_typescript_command(gate["command"]) in accepted
+    upgraded = upgraded_typescript_command(gate["command"])
+    return _matches_typing_command(package, required, upgraded, accepted)
 
 
-def _dedupe_demoted_matching_names(
-    checks: list[Gate], matching: Gate, required: Gate
-) -> None:
+def _dedupe_matching_names(checks: list[Gate], matching: Gate, required: Gate) -> None:
     target = matching["name"].strip()
     project_role = "project-" + required.get("role", "")
     used = {gate["name"].strip() for gate in checks}
+    custom_collision = False
     for gate in checks:
-        if (
-            gate is not matching
-            and gate.get("role") == project_role
-            and gate["name"].strip() == target
-        ):
+        if gate is matching or gate["name"].strip() != target:
+            continue
+        if gate.get("role") == project_role:
             renamed = unique_gate_name("project-" + required["name"], used)
             gate["name"] = renamed
             used.add(renamed)
+        else:
+            custom_collision = True
+    if custom_collision:
+        matching["name"] = unique_gate_name(target, used)
 
 
 def _add_strict_typing_gate(package: Group, required: Gate) -> None:
@@ -796,9 +836,13 @@ def reconcile_typing_gate(
     package: Group, required: Gate, extra_accepted: list[list[str]] | None = None
 ) -> None:
     """Promote a matching typing gate or demote existing ones and append strict-<name> with unique names."""
-    accepted = _accepted_typing_commands(package, required, extra_accepted or [])
+    accepted = [required["command"], *(extra_accepted or [])]
     matching = next(
-        (gate for gate in package["checks"] if gate["command"] in accepted),
+        (
+            gate
+            for gate in package["checks"]
+            if _matches_typing_command(package, required, gate["command"], accepted)
+        ),
         None,
     )
     if matching is None:
@@ -814,7 +858,9 @@ def reconcile_typing_gate(
         or (
             gate["command"] != matching["command"]
             and (gate["name"], gate["command"]) != (strict_name, required["command"])
-            and not _is_superseded_strict_copy(gate, required, strict_name, accepted)
+            and not _is_superseded_strict_copy(
+                package, gate, required, strict_name, accepted
+            )
         )
     ]
-    _dedupe_demoted_matching_names(package["checks"], matching, required)
+    _dedupe_matching_names(package["checks"], matching, required)

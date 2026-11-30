@@ -91,6 +91,15 @@ def _load_package_checks(root: Path) -> list[Gate]:
     return config["packages"][0]["checks"]
 
 
+def _js_group(checks: list[Gate]) -> Group:
+    return {
+        "path": ".",
+        "language": "javascript",
+        "sources": ["src"],
+        "checks": checks,
+    }
+
+
 def test_js_update_upgrades_strict_types_in_place_and_passes_gate_hygiene(
     installer: ModuleType, tmp_path: Path, shipping_policy: ShippingPolicy
 ) -> None:
@@ -328,23 +337,16 @@ def test_js_update_heals_already_duplicated_strict_types_from_previous_buggy_rel
     ]
     assert doubled_types == [("strict-types", "types", new_cmd)]
 
-    custom_colliding: Group = {
-        "path": ".",
-        "language": "javascript",
-        "sources": ["src"],
-        "checks": [
+    custom_colliding = _js_group(
+        [
             {
                 "name": "strict-types",
                 "role": "project-types",
                 "command": list(custom_cmd),
             },
-            {
-                "name": "strict-types",
-                "role": "types",
-                "command": list(new_cmd),
-            },
-        ],
-    }
+            {"name": "strict-types", "role": "types", "command": list(new_cmd)},
+        ]
+    )
     installer.configure_typing_checks(custom_colliding)
     healed_custom = [
         (gate["name"], gate["role"], gate["command"])
@@ -359,11 +361,8 @@ def test_js_update_heals_already_duplicated_strict_types_from_previous_buggy_rel
         tmp_path, {"packages": [custom_colliding], "shared": []}, set()
     )
 
-    double_custom_strict: Group = {
-        "path": ".",
-        "language": "javascript",
-        "sources": ["src"],
-        "checks": [
+    double_custom_strict = _js_group(
+        [
             {
                 "name": "strict-types",
                 "role": "project-types",
@@ -374,8 +373,8 @@ def test_js_update_heals_already_duplicated_strict_types_from_previous_buggy_rel
                 "role": "types",
                 "command": ["tsc", "-p", "tsconfig.other.json", "--noEmit"],
             },
-        ],
-    }
+        ]
+    )
     installer.configure_typing_checks(double_custom_strict)
     double_names = [gate["name"] for gate in double_custom_strict["checks"]]
     assert len(double_names) == len(set(double_names))
@@ -383,6 +382,104 @@ def test_js_update_heals_already_duplicated_strict_types_from_previous_buggy_rel
     validate_gate_hygiene(
         tmp_path, {"packages": [double_custom_strict], "shared": []}, set()
     )
+
+    non_project_role_collision = _js_group(
+        [
+            {"name": "types", "role": "project-types", "command": list(old_cmd)},
+            {
+                "name": "strict-types",
+                "command": ["tsc", "-p", "tsconfig.test.json", "--noEmit"],
+            },
+            {"name": "strict-types", "role": "types", "command": list(new_cmd)},
+        ]
+    )
+    installer.configure_typing_checks(non_project_role_collision)
+    first_healed = json.loads(json.dumps(non_project_role_collision["checks"]))
+    installer.configure_typing_checks(non_project_role_collision)
+    assert non_project_role_collision["checks"] == first_healed
+    assert [
+        (gate["name"], gate.get("role"))
+        for gate in non_project_role_collision["checks"]
+        if gate.get("role") in {None, "types", "project-types"}
+    ] == [
+        ("strict-types", None),
+        ("strict-types-2", "types"),
+    ]
+    validate_gate_hygiene(
+        tmp_path, {"packages": [non_project_role_collision], "shared": []}, set()
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "should_match"),
+    [
+        (
+            [*_old_js_types_command("tsc"), "--allowunusedlabels", "false"],
+            True,
+        ),
+        (
+            ["bunx", *_old_js_types_command("tsc")],
+            True,
+        ),
+        (
+            ["bun", "x", *_old_js_types_command("tsgo")],
+            True,
+        ),
+        (
+            ["npx", *_old_js_types_command("tsc")],
+            False,
+        ),
+        (
+            [*_old_js_types_command("tsc"), "--allowUnreachableCode", "true"],
+            False,
+        ),
+        (
+            [*_old_js_types_command("tsc"), "--skipLibCheck"],
+            False,
+        ),
+    ],
+    ids=[
+        "lowercase-allowunusedlabels",
+        "bunx-tsc",
+        "bun-x-tsgo",
+        "npx-not-matched",
+        "weakened-unreachable-true",
+        "extra-skip-lib-check",
+    ],
+)
+def test_js_equivalent_case_and_bun_launcher_types_gates_are_not_duplicated(
+    installer: ModuleType,
+    tmp_path: Path,
+    command: list[str],
+    should_match: bool,
+) -> None:
+    """Case-insensitive tsc flags and bunx/bun x wrappers upgrade in place without adding a second compiler gate."""
+    package: Group = {
+        "path": ".",
+        "language": "javascript",
+        "sources": ["src"],
+        "checks": [
+            {"name": "types", "role": "types", "command": list(command)},
+        ],
+    }
+    installer.configure_typing_checks(package)
+    first = json.loads(json.dumps(package["checks"]))
+    installer.configure_typing_checks(package)
+    assert package["checks"] == first
+
+    types_gates = [
+        gate for gate in package["checks"] if "types" in gate.get("role", "")
+    ]
+    if should_match:
+        assert len(types_gates) == 1
+        assert types_gates[0]["name"] == "types"
+        assert types_gates[0]["role"] == "types"
+    else:
+        assert [(g["name"], g["role"]) for g in types_gates] == [
+            ("types", "project-types"),
+            ("strict-types", "types"),
+        ]
+    validate_gate_hygiene(tmp_path, {"packages": [package], "shared": []}, set())
 
 
 @pytest.mark.parametrize(
