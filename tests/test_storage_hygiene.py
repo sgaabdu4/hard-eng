@@ -447,6 +447,57 @@ def test_broken_tool_reinstall_uninstalls_only_the_broken_version(
     )
 
 
+def test_a_bun_that_only_mise_installed_stays_reachable_for_the_npm_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mise runs an npm install without the paths of its own tools, as a clean container showed; a Bun under its data folder is linked from outside it."""
+    storage = tmp_path / "shared"
+    data = storage / "mise/data"
+    bun_bin = data / "installs/bun/1.4.5/bin"
+    bun_bin.mkdir(parents=True)
+    (bun_bin / "bun").write_text("#!/bin/sh\necho 1.4.5\n")
+    (bun_bin / "bun").chmod(0o755)
+
+    mise = tmp_path / "bin/mise"
+    mise.parent.mkdir(parents=True)
+    mise.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, shutil, sys\n"
+        "from pathlib import Path\n"
+        "data = Path(os.environ['MISE_DATA_DIR']).resolve()\n"
+        "tool = data / 'installs/npm-fallow/3.0.0/bin'\n"
+        "if sys.argv[2] == 'install':\n"
+        "    kept = [entry for entry in os.environ['PATH'].split(os.pathsep)\n"
+        "            if not Path(entry).resolve().is_relative_to(data)]\n"
+        "    if shutil.which('bun', path=os.pathsep.join(kept)) is None:\n"
+        "        sys.exit('`bun` not found: No such file or directory')\n"
+        "    tool.mkdir(parents=True, exist_ok=True)\n"
+        "    (tool / 'fallow').write_text('#!/bin/sh\\necho 3.0.0\\n')\n"
+        "    (tool / 'fallow').chmod(0o755)\n"
+        "elif sys.argv[2] == 'env':\n"
+        "    print(json.dumps({'PATH': str(tool)}))\n"
+    )
+    mise.chmod(0o755)
+    search = os.pathsep.join([str(bun_bin), "/usr/bin", "/bin"])
+    monkeypatch.setenv("PATH", search)
+    environment = {"PATH": search, "MISE_DATA_DIR": str(data)}
+    tool_setup._install_and_export(
+        ["npm:fallow@latest"], storage, environment, mise, 30
+    )
+    found = shutil.which("bun", path=environment["PATH"])
+    assert found is not None
+    assert not Path(found).parent.resolve().is_relative_to(data.resolve())
+    assert Path(found).resolve() == (bun_bin / "bun").resolve()
+
+    outside = tmp_path / "system/bin"
+    outside.mkdir(parents=True)
+    shutil.copy(bun_bin / "bun", outside / "bun")
+    plain = {"PATH": os.pathsep.join([str(outside), "/usr/bin", "/bin"])}
+    plain["MISE_DATA_DIR"] = str(data)
+    tool_setup._install_and_export(["npm:fallow@latest"], storage, plain, mise, 30)
+    assert shutil.which("bun", path=plain["PATH"]) == str(outside / "bun")
+
+
 def test_pin_python_scanners_runs_concurrently_and_records_deterministic_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

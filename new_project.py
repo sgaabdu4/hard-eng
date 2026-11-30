@@ -29,6 +29,17 @@ SCAFFOLDS = {
 MERGED = {".gitignore", ".gitattributes"}
 ASIDE = "hard-eng-new-kept"
 REMOVED = {"opennext": ["eslint.config.mjs"], "vite": [".oxlintrc.json"]}
+# The scaffold's screen styles hold typed colours and sizes, which HE-UI-SOURCE refuses; the starter's own screen replaces them.
+REPLACED_SCREEN = {
+    "vite": [
+        "src/App.css",
+        "src/index.css",
+        "src/assets/hero.png",
+        "src/assets/react.svg",
+        "src/assets/vite.svg",
+        "public/icons.svg",
+    ]
+}
 RUNNER_TESTS = (
     "ios/RunnerTests/RunnerTests.swift",
     "macos/RunnerTests/RunnerTests.swift",
@@ -203,6 +214,8 @@ def build(root: Path, stack: str) -> None:
     run(root, SCAFFOLDS[stack])
     for name in REMOVED.get(stack, []):
         (root / name).unlink()
+    for name in REPLACED_SCREEN.get(stack, []):
+        (root / name).unlink(missing_ok=True)
     copy_starter(root, stack)
     if stack == "flutter":
         finish_flutter(root)
