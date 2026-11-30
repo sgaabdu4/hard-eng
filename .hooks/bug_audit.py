@@ -450,12 +450,8 @@ def _is_ts_type_only_import(line: str) -> bool:
 
 
 def _js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
-    out: list[tuple[str, str]] = []
-    for part in line.split(";"):
-        if _is_ts_type_only_import(part):
-            continue
-        out.extend((m[1], "import") for m in JS_IMPORT_STR_RE.finditer(part))
-        out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(part))
+    out = [(m[1], "import") for m in JS_IMPORT_STR_RE.finditer(line)]
+    out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(line))
     return out
 
 
@@ -522,15 +518,25 @@ def _import_statements(name: str, text: str) -> list[str]:
     return stmts
 
 
+def _iter_import_units(name: str, text: str, lang: str) -> list[str]:
+    stmts = _import_statements(name, text)
+    if lang != "js":
+        return stmts
+    return [
+        part
+        for raw in stmts
+        for chunk in raw.split(";")
+        if (part := chunk.strip()) and not _is_ts_type_only_import(part)
+    ]
+
+
 def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     lang = _lang_family(name)
     imported_words: set[str] = set()
     pkg_mod_paths: list[tuple[str, ...]] = []
     js_pkg_imports: list[tuple[str, str]] = []
     resolved_rel: set[str] = set()
-    for line in _import_statements(name, text):
-        if lang == "js" and _is_ts_type_only_import(line):
-            continue
+    for line in _iter_import_units(name, text, lang):
         imported_words.update(
             word.lower()
             for word in IDENT_RE.findall(line)
@@ -695,7 +701,9 @@ def _resolve_export_cond(
         return None
     if isinstance(value, dict):
         active = (
-            {cond, "node", "bun", "default"} if uses_bun else {cond, "node", "default"}
+            {cond, "node", "node-addons", "bun", "default"}
+            if uses_bun
+            else {cond, "node", "node-addons", "default"}
         )
         for key, subval in value.items():
             if key in active and (
