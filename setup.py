@@ -451,17 +451,24 @@ def configure_javascript(
             if {**gate, "command": gate["command"][1:]}
             not in (base, {**base, "parallel": True})
         ]
-    elif "typecheck" in scripts and not any(
-        gate["command"] == [manager, "run", "typecheck"] for gate in package["checks"]
-    ):
-        package["checks"].append(
-            {
-                "name": "project-typecheck",
-                "role": "project-typecheck",
-                "parallel": True,
-                "command": [manager, "run", "typecheck"],
-            }
-        )
+    elif "typecheck" in scripts:
+        from gate_hygiene import normalize_gate_command, unique_gate_name
+
+        cache: dict[Path, dict[str, object]] = {}
+        target = normalize_gate_command([manager, "run", "typecheck"], directory, cache)
+        if not any(
+            normalize_gate_command(gate["command"], directory, cache) == target
+            for gate in package["checks"]
+        ):
+            used = {gate["name"].strip() for gate in package["checks"]}
+            package["checks"].append(
+                {
+                    "name": unique_gate_name("project-typecheck", used),
+                    "role": "project-typecheck",
+                    "parallel": True,
+                    "command": [manager, "run", "typecheck"],
+                }
+            )
 
 
 def prepare_hook(root: Path) -> tuple[Path, str]:

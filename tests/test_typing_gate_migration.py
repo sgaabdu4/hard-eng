@@ -620,6 +620,70 @@ def test_bun_x_no_install_types_gate_subsumes_plain_project_typecheck(
         validate_required_checks(pinned_root, pinned_cfg, repository_files(pinned_root))
 
 
+def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_names(
+    installer: ModuleType, tmp_path: Path, shipping_policy: ShippingPolicy
+) -> None:
+    """configure_javascript skips adding a duplicate command and picks an unused name when project-typecheck exists."""
+    old_cmd = ["bun", "x", "--no-install", *_old_js_types_command("tsc")]
+    legacy_script = "./node_modules/typescript-legacy/bin/tsc --noEmit"
+    reused_root = _js_repo_with_gates(
+        tmp_path / "reused-legacy",
+        shipping_policy,
+        typecheck_script=legacy_script,
+        types_gates=[
+            {
+                "name": "types",
+                "role": "types",
+                "parallel": True,
+                "command": list(old_cmd),
+            },
+            {
+                "name": "legacy-types",
+                "role": "project-types",
+                "command": ["./node_modules/typescript-legacy/bin/tsc", "--noEmit"],
+            },
+        ],
+    )
+    installer.install(reused_root)
+    reused_checks = _load_package_checks(reused_root)
+    assert not any(g.get("role") == "project-typecheck" for g in reused_checks)
+    assert any(g["name"] == "legacy-types" for g in reused_checks)
+    reused_cfg = parse_config((reused_root / "hard-eng.gates.json").read_text())
+    validate_group(reused_root, reused_cfg["packages"][0], set())
+    validate_required_checks(reused_root, reused_cfg, repository_files(reused_root))
+
+    colliding_root = _js_repo_with_gates(
+        tmp_path / "colliding-project-typecheck",
+        shipping_policy,
+        typecheck_script=legacy_script,
+        types_gates=[
+            {
+                "name": "types",
+                "role": "types",
+                "parallel": True,
+                "command": list(old_cmd),
+            },
+            {
+                "name": "project-typecheck",
+                "role": "project-typecheck",
+                "command": ["tsc", "-p", "tsconfig.test.json", "--noEmit"],
+            },
+        ],
+    )
+    installer.install(colliding_root)
+    before_rerun = (colliding_root / "hard-eng.gates.json").read_text()
+    installer.install(colliding_root)
+    assert (colliding_root / "hard-eng.gates.json").read_text() == before_rerun
+    colliding_names = [g["name"] for g in _load_package_checks(colliding_root)]
+    assert len(colliding_names) == len(set(colliding_names))
+    assert {"project-typecheck", "project-typecheck-2"} <= set(colliding_names)
+    colliding_cfg = parse_config((colliding_root / "hard-eng.gates.json").read_text())
+    validate_group(colliding_root, colliding_cfg["packages"][0], set())
+    validate_required_checks(
+        colliding_root, colliding_cfg, repository_files(colliding_root)
+    )
+
+
 @pytest.mark.parametrize(
     ("language", "path", "role", "strict_name", "project_name", "custom_cmd"),
     [
