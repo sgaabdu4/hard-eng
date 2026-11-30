@@ -440,16 +440,12 @@ def configure_javascript(
     typescript_config(root, directory, package["sources"], changes, deno_children)
     scripts = read_project_file(directory / "package.json", root).get("scripts", {})
     if native_typecheck(scripts, package["checks"]):
-        base = {
-            "name": "project-typecheck",
-            "role": "project-typecheck",
-            "command": ["run", "typecheck"],
-        }
+        from gate_hygiene import is_generated_project_typecheck
+
         package["checks"] = [
             gate
             for gate in package["checks"]
-            if {**gate, "command": gate["command"][1:]}
-            not in (base, {**base, "parallel": True})
+            if not is_generated_project_typecheck(gate)
         ]
     elif "typecheck" in scripts:
         from gate_hygiene import normalize_gate_command, unique_gate_name
