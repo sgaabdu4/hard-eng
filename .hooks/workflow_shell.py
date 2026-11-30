@@ -17,31 +17,10 @@ MISE_TOKEN_HEADER = (
 MISE_TOKEN_VARS = frozenset(
     {"GITHUB_TOKEN", "MISE_GITHUB_TOKEN", "MISE_GITHUB_CREDENTIAL_COMMAND"}
 )
-MISE_SUBCOMMANDS = frozenset(
-    {
-        "install",
-        "i",
-        "exec",
-        "x",
-        "use",
-        "u",
-        "upgrade",
-        "up",
-        "env",
-        "run",
-        "r",
-        "ls-remote",
-        "latest",
-        "outdated",
-        "plugins",
-        "plugin",
-        "registry",
-        "self-update",
-        "sync",
-        "tool",
-        "trust",
-        "reshim",
-    }
+MISE_SUBCOMMANDS = (
+    frozenset({"install", "i", "exec", "x", "use", "u", "upgrade", "up", "env", "run"})
+    | frozenset({"r", "ls-remote", "latest", "outdated", "plugins", "plugin"})
+    | frozenset({"registry", "self-update", "sync", "tool", "trust", "reshim"})
 )
 MISE_FLAGS_WITH_VALUE = frozenset(
     {"-C", "--cd", "-E", "--env", "--profile", "-j", "--jobs"}
@@ -117,7 +96,7 @@ def _finish_case_word(token: list[str], cases: list[str], cmd_start: bool) -> bo
     if word == "esac" and cases:
         cases.pop()
         return True
-    return cmd_start and word in SHELL_KEYWORDS
+    return cmd_start and (word in SHELL_KEYWORDS or word in {"time", "-p"})
 
 
 def _scan_subst_operator(
@@ -389,7 +368,18 @@ def _split_shell_segments(line: str) -> list[tuple[str, list[str], list[str]]]:
 def _skip_flags(tokens: list[str], index: int) -> int:
     while index < len(tokens) and tokens[index].startswith("-"):
         flag = tokens[index]
+        if flag == "--":
+            return index + 1
         index += 2 if flag in LAUNCHER_VALUE_FLAGS else 1
+    return index
+
+
+def _skip_time_flags(tokens: list[str], index: int) -> int:
+    while index < len(tokens) and tokens[index] in {"-p", "--"}:
+        flag = tokens[index]
+        index += 1
+        if flag == "--":
+            break
     return index
 
 
@@ -401,7 +391,10 @@ def _skip_launcher_prefix(tokens: list[str]) -> list[str]:
             index += 1
             continue
         base = PurePosixPath(word).name
-        if base in {"env", "command", "exec", "time", "sudo", "nohup", "bunx", "npx"}:
+        if base == "time":
+            index = _skip_time_flags(tokens, index + 1)
+            continue
+        if base in {"env", "command", "exec", "sudo", "nohup", "bunx", "npx"}:
             index = _skip_flags(tokens, index + 1)
             continue
         if index + 1 < len(tokens) and (base, tokens[index + 1]) in {
@@ -423,6 +416,8 @@ def _is_mise_head(word: str, mise_vars: set[str]) -> bool:
 def _apply_env_flags(segment: list[str], index: int, active: set[str]) -> int:
     while index < len(segment) and segment[index].startswith("-"):
         flag = segment[index]
+        if flag == "--":
+            return index + 1
         if flag in {"-i", "--ignore-environment", "-"}:
             active.clear()
         elif flag in {"-u", "--unset"} and index + 1 < len(segment):
@@ -452,7 +447,11 @@ def _effective_segment_tokens(segment: list[str], exported_vars: set[str]) -> se
                     active.discard(var)
             index += 1
             continue
-        if PurePosixPath(word).name == "env":
+        base = PurePosixPath(word).name
+        if base == "time":
+            index = _skip_time_flags(segment, index + 1)
+            continue
+        if base == "env":
             index = _apply_env_flags(segment, index + 1, active)
             continue
         break
