@@ -1,4 +1,3 @@
-import re
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -113,7 +112,28 @@ SETUP_ROOT_FILES = frozenset(
 )
 
 
-DART_ANALYSIS_KEY = re.compile(r"(?m)^(?:analyzer|plugins|linter|include):")
+DART_MIGRATION_PLUGINS = ("flutter_skill_lints", "riverpod_lint")
+
+
+def dart_migration_yaml(root: Path, revision: str, paths: list[str]) -> set[str]:
+    """Subset of `paths` at `revision` containing a Dart plugin key that setup migrates."""
+    if not paths:
+        return set()
+    flags = [item for plugin in DART_MIGRATION_PLUGINS for item in ("-e", plugin)]
+    specs = [f":(literal){name}" for name in paths]
+    command = ["git", "grep", "-l", "-z", "-F", *flags, revision, "--", *specs]
+    try:
+        listed = subprocess.run(
+            command, cwd=root, capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return set(paths)
+    if listed.returncode == 1:
+        return set()
+    if listed.returncode != 0:
+        return set(paths)
+    prefix = f"{revision}:"
+    return {entry.removeprefix(prefix) for entry in listed.stdout.split("\0") if entry}
 
 
 def maybe_setup_written(name: str, kind: str = "", *, has_dart: bool = False) -> bool:

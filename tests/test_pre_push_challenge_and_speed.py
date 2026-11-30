@@ -746,6 +746,13 @@ def test_size_verdict_revision_update_written_handles_non_head_and_dirty_tree(
     )
 
 
+def _write_files(root: Path, files: dict[str, str] | None) -> None:
+    for rel, body in (files or {}).items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+
+
 def _update_branch_with_shipping(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -756,10 +763,7 @@ def _update_branch_with_shipping(
     gates = json.loads((target / "hard-eng.gates.json").read_text())
     gates["shipping"] = default_policy()
     (target / "hard-eng.gates.json").write_text(json.dumps(gates))
-    for rel, body in (seed_files or {}).items():
-        seeded = target / rel
-        seeded.parent.mkdir(parents=True, exist_ok=True)
-        seeded.write_text(body)
+    _write_files(target, seed_files)
     point = commit(target, "add shipping policy").strip()
     git(target, "update-ref", "refs/heads/main", point)
     git(target, "switch", "-qc", "feature")
@@ -771,23 +775,17 @@ def _update_branch_with_shipping(
 def _refuse_complete_beside_update(
     release: tuple[Path, Path, str],
     completed_plan: str,
-    rel: str,
-    content: str,
+    edits: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     *,
     seed_files: dict[str, str] | None = None,
-    extra_files: dict[str, str] | None = None,
+    max_grep: int = 0,
 ) -> tuple[Path, str, str]:
     target, point = _update_branch_with_shipping(
         release, monkeypatch, seed_files=seed_files
     )
-    (target / "features/task").mkdir(parents=True, exist_ok=True)
-    (target / "features/task/PLAN.md").write_text(completed_plan)
-    for path_str, body in {rel: content, **(extra_files or {})}.items():
-        extra = target / path_str
-        extra.parent.mkdir(parents=True, exist_ok=True)
-        extra.write_text(body)
-    rev = commit(target, f"change {rel} beside update").strip()
+    _write_files(target, {"features/task/PLAN.md": completed_plan, **edits})
+    rev = commit(target, "change files beside update").strip()
     started_snap = no_snapshot(monkeypatch)
     push_input(monkeypatch, update_line("feature", rev, point))
     with (
@@ -797,6 +795,8 @@ def _refuse_complete_beside_update(
         ship_actions.pre_push(target)
     started_snap.assert_not_called()
     assert started(starts, "worktree", "add") == 0, starts
+    assert started(starts, "show") == 0, starts
+    assert started(starts, "grep") <= max_grep, starts
     return target, point, rev
 
 
@@ -806,7 +806,7 @@ def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target, point, rev = _refuse_complete_beside_update(
-        release, completed_plan, "app.py", "value = 1\n", monkeypatch
+        release, completed_plan, {"app.py": "value = 1\n"}, monkeypatch
     )
 
     # A clean challenge record covering point short-circuits before diff or size_verdict.
@@ -869,28 +869,25 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
     completed_plan: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source, target, _ = release
-    included = target / "app/test/support/shared_test_options.yaml"
-    included.parent.mkdir(parents=True, exist_ok=True)
-    included.write_text("analyzer:\n  plugins:\n    - old_plugin\n")
-    copilot_mcp = target / ".github/mcp.json"
-    copilot_mcp.parent.mkdir(parents=True, exist_ok=True)
-    copilot_mcp.write_text('{"mcpServers": {}}\n')
-    point = commit(target, "seed included dart analysis yaml and github mcp").strip()
-    git(target, "update-ref", "refs/heads/main", point)
-    git(target, "switch", "-qc", "feature")
-    select_release(source, monkeypatch)
-    update.update(target)
-    assert not copilot_mcp.exists()
-    included.write_text("analyzer:\n  plugins:\n    - new_plugin\n")
-    for rel_p, body in (
-        ("apps/web/.semgrepignore", "dist/\n"),
-        ("features/task/PLAN.md", completed_plan),
-    ):
-        (target / rel_p).parent.mkdir(parents=True, exist_ok=True)
-        (target / rel_p).write_text(body)
-    rev = commit(target, "update dart yaml, retire github mcp, add pkg ignore").strip()
     dart_yaml = "app/test/support/shared_test_options.yaml"
+    target, point = _update_branch_with_shipping(
+        release,
+        monkeypatch,
+        seed_files={
+            dart_yaml: "plugins:\n  flutter_skill_lints: ^1.0.0\n",
+            ".github/mcp.json": '{"mcpServers": {}}\n',
+        },
+    )
+    assert not (target / ".github/mcp.json").exists()
+    _write_files(
+        target,
+        {
+            dart_yaml: "plugins:\n  flutter_skill_lints: ^2.0.0\n",
+            "apps/web/.semgrepignore": "dist/\n",
+            "features/task/PLAN.md": completed_plan,
+        },
+    )
+    rev = commit(target, "update dart yaml, retire github mcp, add pkg ignore").strip()
     assert not local_edits.maybe_setup_written(dart_yaml, "M")
     assert local_edits.maybe_setup_written(dart_yaml, "M", has_dart=True)
     for rel_p, kind, want in (
@@ -924,68 +921,71 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
 
 
 K8S_PATH = "deploy/k8s/production.yaml"
-K8S_SEED = {".github/mcp.json": '{"mcpServers": {}}\n', K8S_PATH: "apiVersion: v1\n"}
-K8S_BIG = "apiVersion: v1\ndata:\n" + "".join(f"  k{i}: v{i}\n" for i in range(25))
+MCP_SEED = {".github/mcp.json": '{"mcpServers": {}}\n'}
+DART_PUB = {"app/pubspec.yaml": "name: app\n"}
+K8S_SEED = {**MCP_SEED, K8S_PATH: "apiVersion: v1\n"}
+MKDOCS_SEED = {**MCP_SEED, "mkdocs.yml": "plugins:\n  - search\n"}
+BIG_YAML = "".join(f"  k{i}: v{i}\n" for i in range(25))
+K8S_BIG = "apiVersion: v1\ndata:\n" + BIG_YAML
+MKDOCS_BIG = "plugins:\n  - search\nextra:\n" + BIG_YAML
+TEN_YAML_SEED = {f"deploy/m{i}.yaml": "k: 1\n" for i in range(10)}
+TEN_YAML_EDIT = {
+    **{f"deploy/m{i}.yaml": "k: 2\n" for i in range(10)},
+    **DART_PUB,
+    "app/lib/feature.dart": "int f() => 1;\n",
+}
 
 
 @pytest.mark.parametrize(
-    ("rel", "content", "seed_files", "extra_files"),
+    ("edits", "seed_files", "max_grep"),
     [
-        (".github/workflows/deploy.yml", "name: Deploy\non: [push]\n", None, None),
-        (K8S_PATH, "apiVersion: v1\nkind: ConfigMap\n", None, None),
-        (K8S_PATH, K8S_BIG, K8S_SEED, None),
-        (K8S_PATH, K8S_BIG, K8S_SEED, {"app/pubspec.yaml": "name: app\n"}),
+        ({".github/workflows/deploy.yml": "name: Deploy\non: [push]\n"}, None, 0),
+        ({K8S_PATH: "apiVersion: v1\nkind: ConfigMap\n"}, None, 0),
+        ({K8S_PATH: K8S_BIG}, K8S_SEED, 0),
+        ({K8S_PATH: K8S_BIG, **DART_PUB}, K8S_SEED, 1),
+        ({"mkdocs.yml": MKDOCS_BIG, **DART_PUB}, MKDOCS_SEED, 1),
+        (TEN_YAML_EDIT, TEN_YAML_SEED, 0),
     ],
 )
 def test_adding_deploy_workflow_beside_update_refuses_with_zero_worktree_calls(
     release: tuple[Path, Path, str],
     completed_plan: str,
-    rel: str,
-    content: str,
+    edits: dict[str, str],
     seed_files: dict[str, str] | None,
-    extra_files: dict[str, str] | None,
+    max_grep: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _refuse_complete_beside_update(
         release,
         completed_plan,
-        rel,
-        content,
+        edits,
         monkeypatch,
         seed_files=seed_files,
-        extra_files=extra_files,
+        max_grep=max_grep,
     )
 
 
 def test_secret_history_groups_skips_ls_files_or_uses_cached_only(
     tmp_path: Path,
 ) -> None:
-    root_with, base_with = _ci_secret_repo(tmp_path / "docs-with-files")
+    root_w, base_w = _ci_secret_repo(tmp_path / "docs-with-files")
     with counted_git() as starts:
-        groups = gitleaks_scan.secret_history_groups(root_with, base_with)
-    assert len(groups) == 1
+        assert len(gitleaks_scan.secret_history_groups(root_w, base_w)) == 1
     assert started(starts, "ls-files") == 0, starts
 
-    root_no_files, base_no_files = _ci_secret_repo(
-        tmp_path / "docs-no-files", with_files_scan=False
-    )
+    root_n, base_n = _ci_secret_repo(tmp_path / "docs-no", with_files_scan=False)
     with counted_git() as starts:
-        groups = gitleaks_scan.secret_history_groups(root_no_files, base_no_files)
-    assert len(groups) == 1
+        assert len(gitleaks_scan.secret_history_groups(root_n, base_n)) == 1
     assert started(starts, "ls-files", "--cached") == 1, starts
     assert started(starts, "ls-files", "--others") == 0, starts
 
-    root_nested, base_nested = _ci_secret_repo(
-        tmp_path / "nested-manifest", with_files_scan=False
-    )
-    pkg = root_nested / "apps/web/package.json"
-    pkg.parent.mkdir(parents=True)
-    pkg.write_text('{"name": "web"}\n')
-    commit(root_nested, "add nested package manifest")
+    root_m, base_m = _ci_secret_repo(tmp_path / "nested", with_files_scan=False)
+    _write_files(root_m, {"apps/web/package.json": '{"name": "web"}\n'})
+    commit(root_m, "add nested package manifest")
     with (
         counted_git() as starts,
         pytest.raises(ValueError, match="missing mandatory checks: secrets-files"),
     ):
-        gitleaks_scan.secret_history_groups(root_nested, base_nested)
+        gitleaks_scan.secret_history_groups(root_m, base_m)
     assert started(starts, "ls-files", "--cached") == 1, starts
     assert started(starts, "ls-files", "--others") == 0, starts
