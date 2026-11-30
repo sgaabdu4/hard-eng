@@ -615,21 +615,28 @@ def test_pre_push_enforces_challenge_on_single_branch_clone_using_fallback_base(
     completed_plan: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root, base, revision = _complete_branch(
+    root, release_base, first_rev = _complete_branch(
         tmp_path, completed_plan, plan_text=completed_plan
     )
+    bare = tmp_path / "origin.git"
+    git(root, "init", "--bare", "-q", str(bare))
+    git(root, "remote", "add", "origin", str(bare))
+    git(root, "push", "-q", "origin", "main", "feature")
     # Simulate a single-branch clone with no local main or origin/main ref.
     git(root, "branch", "-D", "main")
-    assert challenge.branch_point(root, revision, "main") is None
-    assert challenge.branch_point(root, revision, "main", fallback_base=base) == base
+    git(root, "update-ref", "-d", "refs/remotes/origin/main")
+    # Second commit touches only app.py, not the already-pushed Complete PLAN.md.
+    (root / "app.py").write_text("x = 2\n")
+    second_rev = commit(root, "follow-up edit").strip()
+    assert challenge.branch_point(root, second_rev, "main") is None
     started_snap = no_snapshot(monkeypatch)
-    push_input(monkeypatch, update_line("feature", revision, base))
+    push_input(monkeypatch, update_line("feature", second_rev, first_rev))
     with pytest.raises(ValueError, match="has no independent review"):
         ship_actions.pre_push(root)
     started_snap.assert_not_called()
-    record_challenge(root, revision, base, outcome="clean")
+    record_challenge(root, second_rev, release_base, outcome="clean")
     hard_eng = stub_snapshot(monkeypatch, tmp_path)
-    push_input(monkeypatch, update_line("feature", revision, base))
+    push_input(monkeypatch, update_line("feature", second_rev, first_rev))
     assert ship_actions.pre_push(root) == 0
     hard_eng.assert_called_once()
 
@@ -665,18 +672,38 @@ def test_secret_history_groups_refuses_missing_required_shared_roles(
     tmp_path: Path,
 ) -> None:
     root_no_files, base_no_files = _ci_secret_repo(
-        tmp_path / "no-files", with_files_scan=False
+        tmp_path / "no-files",
+        with_files_scan=False,
+        packages=[{"path": ".", "checks": []}],
     )
     with pytest.raises(ValueError, match="missing mandatory checks: secrets-files"):
         gitleaks_scan.secret_history_groups(root_no_files, base_no_files)
     with pytest.raises(ValueError, match="missing mandatory checks: secrets-files"):
         gitleaks_scan.commit_secret_scan(root_no_files, base_no_files, 60.0)
 
+    # Empty packages list with a real project manifest still requires secrets-files.
+    root_manifest, base_manifest = _ci_secret_repo(
+        tmp_path / "manifest", with_files_scan=False
+    )
+    (root_manifest / "pyproject.toml").write_text('[project]\nname = "app"\n')
+    with pytest.raises(ValueError, match="missing mandatory checks: secrets-files"):
+        gitleaks_scan.secret_history_groups(root_manifest, base_manifest)
+
     root_no_wf_gates, base_no_wf_gates = _ci_secret_repo(
         tmp_path / "no-wf-gates", with_workflow_gates=False
     )
     with pytest.raises(ValueError, match="missing mandatory checks:"):
         gitleaks_scan.secret_history_groups(root_no_wf_gates, base_no_wf_gates)
+
+
+def test_secret_history_groups_allows_docs_only_repo_without_secrets_files(
+    tmp_path: Path,
+) -> None:
+    root, base = _ci_secret_repo(tmp_path / "docs-only", with_files_scan=False)
+    groups = gitleaks_scan.secret_history_groups(root, base)
+    assert len(groups) == 1
+    assert groups[0]["path"] == "."
+    assert f"--log-opts={base}..HEAD" in groups[0]["checks"][0]["command"]
 
 
 def test_size_verdict_revision_update_written_handles_non_head_and_dirty_tree(
@@ -715,3 +742,41 @@ def test_size_verdict_revision_update_written_handles_non_head_and_dirty_tree(
     assert (
         change_size.size_verdict(target, revision=tampered_rev, point=point)[0] is False
     )
+
+
+def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
+    release: tuple[Path, Path, str],
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, target, _ = release
+    gates = json.loads((target / "hard-eng.gates.json").read_text())
+    gates["shipping"] = default_policy()
+    (target / "hard-eng.gates.json").write_text(json.dumps(gates))
+    point = commit(target, "add shipping policy").strip()
+    git(target, "update-ref", "refs/heads/main", point)
+    git(target, "switch", "-qc", "feature")
+    select_release(source, monkeypatch)
+    update.update(target)
+    (target / "features/task").mkdir(parents=True, exist_ok=True)
+    (target / "features/task/PLAN.md").write_text(completed_plan)
+    (target / "app.py").write_text("value = 1\n")
+    rev = commit(target, "big feature beside update").strip()
+    started_snap = no_snapshot(monkeypatch)
+    push_input(monkeypatch, update_line("feature", rev, point))
+    with (
+        counted_git() as starts,
+        pytest.raises(ValueError, match="has no independent review"),
+    ):
+        ship_actions.pre_push(target)
+    started_snap.assert_not_called()
+    assert started(starts, "worktree", "add") == 0, starts
+
+    # A clean challenge record covering point short-circuits before diff or size_verdict.
+    record_challenge(target, rev, point, outcome="clean")
+    with counted_git() as starts:
+        challenge.enforce_push_challenge(
+            target, rev, "refs/heads/feature", default_policy(), point
+        )
+    assert started(starts, "diff") == 0, starts
+    assert started(starts, "worktree") == 0, starts

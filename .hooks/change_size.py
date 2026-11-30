@@ -464,6 +464,58 @@ def merge_point(root: Path) -> str | None:
     return None
 
 
+SETUP_WRITABLE_NAMES = frozenset(
+    {
+        "hard-eng.gates.json",
+        "biome.json",
+        "biome.jsonc",
+        "pyproject.toml",
+        "package.json",
+        "analysis_options.yaml",
+        "pubspec.yaml",
+        "deno.json",
+        "deno.jsonc",
+        "setup.cfg",
+        "fallow.json",
+        "fallow.jsonc",
+        "knip.json",
+        "knip.jsonc",
+        "tsconfig.json",
+        "dart_decimate.yaml",
+    }
+)
+
+
+def _maybe_setup_written(name: str) -> bool:
+    from update import maybe_installed
+
+    path = PurePosixPath(name)
+    return (
+        maybe_installed(name)
+        or path.name in SETUP_WRITABLE_NAMES
+        or any(part.startswith(".") for part in path.parts)
+    )
+
+
+def _big_without_update(
+    root: Path,
+    point: str,
+    status: list[str],
+    counts: list[str],
+    untracked: list[str],
+    names: set[str],
+    packages: dict[str, Group],
+    revision: str,
+) -> tuple[bool, str] | None:
+    non_update = {name for name in names if not _maybe_setup_written(name)}
+    if not non_update:
+        return None
+    verdict = _verdict(
+        root, point, status, counts, untracked, non_update, packages, revision=revision
+    )
+    return None if verdict[0] else verdict
+
+
 def size_verdict(
     root: Path,
     *,
@@ -487,12 +539,25 @@ def size_verdict(
     names = {name for name in status[1::2] + untracked if name}
     if not names:
         return True, NO_CHANGE
-    names -= update_written(root, base_point, names, revision=revision)
-    if not names:
-        return True, "only files the verified Hard Eng update wrote"
     resolved_packages = (
         configured_packages(root, revision=revision) if packages is None else packages
     )
+    if revision is not None and (
+        big := _big_without_update(
+            root,
+            base_point,
+            status,
+            counts,
+            untracked,
+            names,
+            resolved_packages,
+            revision,
+        )
+    ):
+        return big
+    names -= update_written(root, base_point, names, revision=revision)
+    if not names:
+        return True, "only files the verified Hard Eng update wrote"
     return _verdict(
         root,
         base_point,

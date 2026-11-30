@@ -502,6 +502,38 @@ def _workflow_files(root: Path) -> list[Path]:
     ]
 
 
+def _has_package_manifest(root: Path) -> bool:
+    from gate_config import LANGUAGES, package_manifests, regular_file
+
+    patterns = [f"*{name}" for name in LANGUAGES]
+    listed = subprocess.run(
+        [
+            *GIT_LISTING,
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *patterns,
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listed.returncode != 0:
+        return True
+    files = [
+        root / name
+        for name in sorted(set(listed.stdout.split("\0")) - {""})
+        if Path(name).name in LANGUAGES and regular_file(root / name)
+    ]
+    if not files:
+        return False
+    return bool(package_manifests(root, files))
+
+
 def secret_history_groups(root: Path, base: str | None) -> list[Group]:
     """Validate shared and secret-history gates without scanning every file in the repository."""
     from dependency_graph import require_shared_roles
@@ -522,7 +554,8 @@ def secret_history_groups(root: Path, base: str | None) -> list[Group]:
     root_resolved = root.resolve()
     for gate in config["shared"]:
         validate_gate(gate, root_resolved, report_paths)
-    require_shared_roles(root, config, _workflow_files(root), secrets=True)
+    secrets = bool(config["packages"]) or _has_package_manifest(root)
+    require_shared_roles(root, config, _workflow_files(root), secrets=secrets)
     shared_history: list[Gate] = [
         {**gate, "command": new_commits_command(gate["command"], root, base)}
         for gate in config["shared"]

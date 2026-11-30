@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -562,19 +563,41 @@ def branch_point(
     root: Path,
     revision: str,
     base_branch: str,
-    fallback_base: str | None = None,
+    resolve_base_tip: Callable[[], str | None] | None = None,
 ) -> str | None:
-    """Local merge base of `revision` with `origin/<base_branch>`, `<base_branch>`, or `fallback_base`, using 0 network calls."""
-    candidates = [f"origin/{base_branch}", base_branch]
-    if fallback_base is not None:
-        candidates.append(fallback_base)
-    for reference in candidates:
+    """Local merge base of `revision` with `origin/<base_branch>`, `<base_branch>`, or lazily resolved release base tip."""
+    for reference in (f"origin/{base_branch}", base_branch):
         try:
             point = git_text(root, "merge-base", revision, reference)
         except (subprocess.CalledProcessError, OSError):
             continue
         return None if point == revision else point
-    return None
+    if resolve_base_tip is None:
+        return None
+    try:
+        tip = resolve_base_tip()
+        if tip is None:
+            return None
+        point = git_text(root, "merge-base", revision, tip)
+    except (subprocess.CalledProcessError, OSError, ValueError):
+        return None
+    return None if point == revision else point
+
+
+def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
+    path = store(root, revision).with_suffix(".json")
+    if not path.is_file():
+        return False
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(record, dict)
+        and record.get("outcome") == "clean"
+        and record.get("covers") == point
+        and isinstance(record.get("reviewer"), str)
+    )
 
 
 def _edited_complete_plan(
@@ -596,6 +619,7 @@ def enforce_push_challenge(
     target: str,
     policy: "ShippingPolicy",
     base: str | None,
+    resolve_base_tip: Callable[[], str | None] | None = None,
 ) -> None:
     """Refuse pushing a big change with an edited Complete plan unless `challenge` passed for `revision`."""
     if (
@@ -606,8 +630,8 @@ def enforce_push_challenge(
         or target == f"refs/heads/{policy['base']}"
     ):
         return
-    point = branch_point(root, revision, policy["base"], fallback_base=base)
-    if point is None:
+    point = branch_point(root, revision, policy["base"], resolve_base_tip)
+    if point is None or _has_clean_challenge(root, revision, point):
         return
     status, counts = _committed_change(root, point, revision)
     changed_plans = [
