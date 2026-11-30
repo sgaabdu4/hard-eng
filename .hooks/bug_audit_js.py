@@ -289,14 +289,6 @@ def split_js_spec(spec: str) -> tuple[str, str]:
     return (parts[0], "/".join(parts[1:])) if parts else ("", "")
 
 
-def js_pkg_name_matches(spec_pkg: str, prod_pkg: str, manifest: JsPkgManifest) -> bool:
-    if spec_pkg.startswith("@"):
-        return manifest.name is not None and spec_pkg == manifest.name
-    if manifest.name is not None:
-        return spec_pkg == manifest.name
-    return spec_pkg == PurePosixPath(prod_pkg).name.lower()
-
-
 def is_manifest_local_spec(spec: str, manifest: JsPkgManifest) -> bool:
     if spec.startswith("#"):
         return bool(manifest.imports)
@@ -327,31 +319,71 @@ def resolve_one_local_js_spec(
     return None
 
 
-JS_FILE_EXTS = (".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".mts", ".cts", ".json")
+BUN_FILE_EXTS = (".tsx", ".ts", ".jsx", ".cts", ".cjs", ".js", ".mjs", ".mts", ".json")
+NODE_CJS_EXTS = (".js", ".json")
+TS_FALLBACK_EXTS = (".ts", ".tsx", ".mts", ".cts", ".jsx", ".mjs", ".cjs")
+TS_EXT_REMAP: dict[str, tuple[str, ...]] = {
+    ".js": (".ts", ".tsx"),
+    ".jsx": (".tsx", ".ts"),
+    ".mjs": (".mts",),
+    ".cjs": (".cts",),
+}
 
 
-def nearest_workspace_pkg_dir(
+def index_workspace_pkgs(
     root: Path,
-    path: str,
     pkg_dirs: dict[str, str],
     manifest_cache: dict[str, JsPkgManifest],
+    monorepo_roots: frozenset[str],
+) -> dict[str, list[tuple[str, JsPkgManifest]]]:
+    by_name: dict[str, list[tuple[str, JsPkgManifest]]] = {}
+    for low_dir, orig_dir in pkg_dirs.items():
+        manifest = get_manifest(root, orig_dir, manifest_cache)
+        if manifest.name is not None:
+            by_name.setdefault(manifest.name, []).append((low_dir, manifest))
+        elif low_dir and (
+            manifest.exports
+            or (
+                len(parts := PurePosixPath(low_dir).parts) == 2
+                and parts[0] in monorepo_roots
+            )
+        ):
+            by_name.setdefault(PurePosixPath(low_dir).name.lower(), []).append(
+                (low_dir, manifest)
+            )
+    return by_name
+
+
+def _first_matching_ext(
+    norm: str, head_files_low: set[str], exts: tuple[str, ...], dir_only: bool
 ) -> str | None:
-    for anc in PurePosixPath(path).parents:
-        key = "" if (pos := anc.as_posix()) == "." else pos.lower()
-        if not key or key not in pkg_dirs:
-            continue
-        pkg_dir = pkg_dirs[key]
-        manifest = get_manifest(root, pkg_dir, manifest_cache)
-        if manifest.name or manifest.exports:
-            return pkg_dir
+    if not dir_only:
+        for ext in exts:
+            if (cand := f"{norm}{ext}") in head_files_low:
+                return cand
+    for ext in exts:
+        if (cand := f"{norm}/index{ext}") in head_files_low:
+            return cand
     return None
 
 
-def resolve_extensionless_js(norm: str, head_files_low: set[str]) -> str | None:
-    for ext in JS_FILE_EXTS:
-        if (cand := f"{norm}{ext}") in head_files_low:
-            return cand
-    for ext in JS_FILE_EXTS:
-        if (cand := f"{norm}/index{ext}") in head_files_low:
+def resolve_extensionless_js(
+    norm: str,
+    head_files_low: set[str],
+    uses_bun: bool = False,
+    dir_only: bool = False,
+) -> str | None:
+    if uses_bun:
+        return _first_matching_ext(norm, head_files_low, BUN_FILE_EXTS, dir_only)
+    return _first_matching_ext(
+        norm, head_files_low, NODE_CJS_EXTS, dir_only
+    ) or _first_matching_ext(norm, head_files_low, TS_FALLBACK_EXTS, dir_only)
+
+
+def remap_ts_js_ext(norm_low: str, head_files_low: set[str]) -> str | None:
+    pure = PurePosixPath(norm_low)
+    stem = pure.with_suffix("").as_posix()
+    for ext in TS_EXT_REMAP.get(pure.suffix, ()):
+        if (cand := f"{stem}{ext}") in head_files_low:
             return cand
     return None
