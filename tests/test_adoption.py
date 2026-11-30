@@ -81,17 +81,18 @@ def test_setup_keeps_only_a_distinct_project_typecheck(
             if gate.get("role") == "project-typecheck"
         ]
 
-    first = planned()
-    assert len(first) == (1 if kept else 0)
-    assert all(wrapper.items() <= gate.items() for gate in first)
+    expected = [{**wrapper, "command": ["bun", "run", "typecheck"]}] if kept else []
+    assert [
+        {k: gate[k] for k in ("name", "role", "command")} for gate in planned()
+    ] == expected
     config = installer.gate_config(tmp_path)
     config["packages"][0]["checks"].append(
         {**wrapper, "command": ["npm", "run", "typecheck"]}
     )
     gates.write_text(json.dumps(config))
-    second = planned()
-    assert len(second) == (1 if kept else 0)
-    assert all(wrapper.items() <= gate.items() for gate in second)
+    assert [
+        {k: gate[k] for k in ("name", "role", "command")} for gate in planned()
+    ] == expected
 
 
 @pytest.mark.parametrize("suffix", ["", "\n", "\nKeep project instructions.\n"])

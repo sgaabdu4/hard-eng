@@ -751,9 +751,10 @@ def is_generated_project_typecheck(gate: Gate) -> bool:
 def _runs_package_typecheck(
     command: Sequence[str],
     directory: Path,
+    manager: str,
     scripts_cache: dict[Path, dict[str, object]],
 ) -> bool:
-    if not command or Path(command[0]).name not in JS_MANAGERS:
+    if not command or Path(command[0]).name != manager:
         return False
     resolved = _resolve_script_call(
         list(command), _cached_scripts(directory, scripts_cache)
@@ -761,21 +762,57 @@ def _runs_package_typecheck(
     return resolved is not None and resolved[1] == "typecheck" and not resolved[2]
 
 
-def has_package_typecheck(
-    checks: Sequence[Gate], directory: Path, manager: str
+def _gate_covers_typecheck(
+    gate: Gate,
+    resolved_dir: Path,
+    manager: str,
+    target: tuple[Path, tuple[str, ...]],
+    cache: dict[Path, dict[str, object]],
 ) -> bool:
-    """True when checks already run this package's `typecheck` script (directly or via any JS manager)."""
+    normalized = normalize_gate_command(gate["command"], resolved_dir, cache)
+    return normalized == target or (
+        normalized[0] == resolved_dir
+        and _runs_package_typecheck(normalized[1], resolved_dir, manager, cache)
+    )
+
+
+def reconcile_project_typecheck(
+    checks: list[Gate], directory: Path, manager: str
+) -> None:
+    """Ensure a distinct `typecheck` script is covered once using `manager` without duplicate names."""
     resolved_dir = directory.resolve()
     cache: dict[Path, dict[str, object]] = {}
     target = normalize_gate_command([manager, "run", "typecheck"], resolved_dir, cache)
+    legacy_ids: set[int] = set()
+    covered = False
     for gate in checks:
-        normalized = normalize_gate_command(gate["command"], resolved_dir, cache)
-        if normalized == target or (
-            normalized[0] == resolved_dir
-            and _runs_package_typecheck(normalized[1], resolved_dir, cache)
+        if (
+            is_generated_project_typecheck(gate)
+            and Path(gate["command"][0]).name != manager
         ):
-            return True
-    return False
+            legacy_ids.add(id(gate))
+        elif _gate_covers_typecheck(gate, resolved_dir, manager, target, cache):
+            covered = True
+    if legacy_ids:
+        kept: list[Gate] = []
+        for gate in checks:
+            if id(gate) not in legacy_ids:
+                kept.append(gate)
+            elif not covered:
+                gate["command"] = [manager, "run", "typecheck"]
+                kept.append(gate)
+                covered = True
+        checks[:] = kept
+    if not covered:
+        used = {gate["name"].strip() for gate in checks}
+        checks.append(
+            {
+                "name": unique_gate_name("project-typecheck", used),
+                "role": "project-typecheck",
+                "parallel": True,
+                "command": [manager, "run", "typecheck"],
+            }
+        )
 
 
 def _tsc_boolean_flags(args: Sequence[str]) -> dict[str, bool] | None:
