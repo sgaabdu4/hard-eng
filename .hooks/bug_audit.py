@@ -46,11 +46,13 @@ REL_IMPORT_RE = re.compile(
     r"""(?:from\s+|require\s*\(\s*|import\s+)['"](\.[^'"]*)['"]"""
 )
 JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""")
-JS_REQUIRE_STR_RE = re.compile(r"""\brequire\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)""")
+JS_REQUIRE_STR_RE = re.compile(
+    r"""(?<![.\w$])(?:module\s*\.\s*)?require\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)"""
+)
 TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
 JS_IMPORT_BEFORE_STR_RE = re.compile(
-    r"(?:(?<![.\w$])(?:from|import)|(?<![\w$])require\s*\()$"
+    r"(?<![.\w$])(?:from|import|(?:module\s*\.\s*)?require\s*\()$"
 )
 JS_DANGLING_FROM_RE = re.compile(r"(?<![.\w$])(?:from|import)\s*$")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
