@@ -206,10 +206,12 @@ def _leading_proof_span(text: str) -> tuple[int, int] | None:
             if not LEADING_PROOF_PREFIX.fullmatch(text[: match.start()]):
                 return None
             start, end = match.start(), match.end()
-        elif REF_CONNECTORS.fullmatch(text[end : match.start()]):
-            end = match.end()
         else:
-            break
+            gap = text[end : match.start()]
+            if ";" not in gap and REF_CONNECTORS.fullmatch(gap):
+                end = match.end()
+            else:
+                break
     return (start, end) if start >= 0 else None
 
 
@@ -222,6 +224,7 @@ def _normalize_final_tail(tail: str) -> str:
 
 
 def normalize_acceptance_line(line: str) -> str:
+    """Normalize proof test references after `→` on a checkbox row: contiguous non-semicolon proof runs between arrows and test references after the final arrow; prose before an arrow and unmatched inter-arrow prose stay strict."""
     if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
         return line
     arrows = list(ACCEPTANCE_ARROW.finditer(line))

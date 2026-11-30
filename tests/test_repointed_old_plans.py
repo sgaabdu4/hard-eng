@@ -660,14 +660,18 @@ def test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_
         is True
     )
 
-    semi_refs = (
-        "- [x] Check both → `tests/a.py::test_one`; `tests/b.py::test_two`; "
-        "gate flags → `tests/c.py::test_three`."
+    and_refs = (
+        "- [x] Check both → `tests/a.py::test_one` and `tests/b.py::test_two`; "
+        "`tests/smoke.py::test_auth` runs in smoke → `tests/c.py::test_three`."
     )
-    semi_base = completed_plan.replace(ROW, semi_refs)
+    and_base = completed_plan.replace(ROW, and_refs)
     assert (
-        plan_text_unchanged(semi_base, semi_base.replace("test_two", "test_two_new"))
+        plan_text_unchanged(and_base, and_base.replace("test_two", "test_two_new"))
         is True
+    )
+    assert (
+        plan_text_unchanged(and_base, and_base.replace("test_auth", "test_noop"))
+        is False
     )
 
     single_arrow_semi_prose = (
