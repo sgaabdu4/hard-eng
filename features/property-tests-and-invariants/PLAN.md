@@ -48,7 +48,7 @@ Execution: Single builder in isolated git worktree + fresh `research` subagents 
 ## Risks + recovery
 
 Low risk: all new guards fast-path skip files lacking PBT/formal/SQL tokens, Stop-hook startup remains lazy, and Supabase `public.*` RLS and view `security_invoker` rules apply strictly to added/changed `.sql` files in repos with `supabase/config.toml` or `supabase/config.jsonc` so legacy migrations stay green. Undo is reverting the branch commit(s).
-- Review declined: .hooks/bug_audit.py:547 .hooks/bug_audit.py:563 .hooks/bug_audit.py:569 Static JS runtime inference for conditional package exports when an external CLI runner flag disagrees with ancestor lockfile :: bug-audit is a read-only static ranking audit whose runtime inference uses explicit bun:test/bun imports and ancestor bun.lock/bun.lockb; inferring external CLI flags like node --test in a bun.lock workspace is outside static read-only bug-audit scope.
+- Review declined: .hooks/bug_audit.py:554 .hooks/bug_audit.py:563 .hooks/bug_audit.py:569 Static JS runtime inference for conditional package exports when an external CLI runner flag disagrees with ancestor lockfile :: bug-audit is a read-only static ranking audit whose runtime inference uses explicit bun:test/bun imports and ancestor bun.lock/bun.lockb; inferring external CLI flags like node --test in a bun.lock workspace is outside static read-only bug-audit scope.
 
 ## ux_reference
 

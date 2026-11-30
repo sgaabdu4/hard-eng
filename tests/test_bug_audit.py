@@ -365,11 +365,11 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
             'const { dual } = require("@workspace/api/dual");\n'
-            'const tplFixture = `\nimport { test } from "bun:test";\n`;\n'
+            'const tplFixture = `// Source starts at offset ${range.from}\nimport { test } from "bun:test";\n`;\n'
             "fc.assert(fc.property(fc.string(), (s) => tplFixture.length > 0 && sign(s) === fbHit(distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))))))) && check(s)));\n"
         ),
         "apps/web/tests/bun_runner.test.ts": (
-            'import { test } from "bun:test";\n'
+            'import { test } from /* Bun test runner with a long inline block comment */ "bun:test";\n'
             'import fc from "fast-check";\n'
             'import { bunExp } from "@workspace/api/bun-explicit";\n'
             'test("bun", () => fc.assert(fc.property(fc.string(), (s) => bunExp(s) === s)));\n'
