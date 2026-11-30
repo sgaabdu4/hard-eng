@@ -538,11 +538,11 @@ def _parse_pbt_test_meta(name: str, text: str, manifest: JsPkgManifest) -> PbtTe
         if lang == "js":
             specs = _js_pkg_specifiers(line)
             js_pkg_imports.extend(specs)
-            manifest_local = bool(specs) and all(
-                is_manifest_local_spec(spec, manifest) for spec, _ in specs
-            )
-            if not ((has_rel and not specs) or manifest_local):
-                _add_import_words(line, imported_words)
+            for spec, _ in specs:
+                if not is_manifest_local_spec(spec, manifest) and not spec.startswith(
+                    ("node:", "bun:")
+                ):
+                    _add_import_words(spec, imported_words)
             continue
         _add_import_words(line, imported_words)
         if not has_rel:
@@ -558,19 +558,34 @@ def _parse_pbt_test_meta(name: str, text: str, manifest: JsPkgManifest) -> PbtTe
     )
 
 
+def _record_resolved_path(resolved: str, meta: PbtTestMeta) -> None:
+    if PurePosixPath(resolved).suffix in CODE_SUFFIXES:
+        meta.resolved_exact_paths.add(resolved)
+    else:
+        meta.resolved_rel_paths.add(resolved.removesuffix("/index"))
+
+
 def _resolve_local_js_specs(
     meta: PbtTestMeta, pkg_dir: str, manifest: JsPkgManifest
 ) -> None:
+    extra_pkg_imports: list[tuple[str, str]] = []
     for spec, cond in meta.js_pkg_imports:
         resolved = resolve_one_local_js_spec(
             spec, cond, pkg_dir, manifest, meta.uses_bun
         )
         if not resolved:
             continue
-        if PurePosixPath(resolved).suffix in CODE_SUFFIXES:
-            meta.resolved_exact_paths.add(resolved)
-        else:
-            meta.resolved_rel_paths.add(resolved.removesuffix("/index"))
+        if resolved.startswith("pkg:"):
+            pkg_spec = resolved.removeprefix("pkg:")
+            extra_pkg_imports.append((pkg_spec, cond))
+            self_res = resolve_one_local_js_spec(
+                pkg_spec, cond, pkg_dir, manifest, meta.uses_bun
+            )
+            if self_res and not self_res.startswith("pkg:"):
+                _record_resolved_path(self_res, meta)
+            continue
+        _record_resolved_path(resolved, meta)
+    meta.js_pkg_imports.extend(extra_pkg_imports)
 
 
 def _build_pbt_test_meta(
