@@ -593,6 +593,28 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/decoder-shim.mjs": "export const decodePkg = (s) => s;\n",
         "apps/web/src/cjs_decoder.cjs": "module.exports = { decodeCjs: (s) => s };\n",
         "apps/web/src/parse-data.mjs": "export const parseData = (s) => s;\n",
+        "package.json": '{"name": "dup-scurry", "exports": {".": "./src/root_scurry.js"}}\n',
+        "src/root_scurry.js": "export const dupWalk = (s) => s;\n",
+        "examples/vendored/package.json": (
+            '{"name": "dup-scurry", "exports": {".": "./src/vendored_scurry.js"}}\n'
+        ),
+        "examples/vendored/src/vendored_scurry.js": "export const dupWalk = (s) => s;\n",
+        "examples/vendored/tests/self.test.js": (
+            'import fc from "fast-check";\n'
+            'import { dupWalk } from "dup-scurry";\n'
+            "fc.assert(fc.property(fc.string(), (s) => dupWalk(s) === s));\n"
+        ),
+        "apps/bunpkg/bun.lock": "{}\n",
+        "apps/bunpkg/src/parse-util.js": "export const p = (s) => s;\n",
+        "apps/bunpkg/src/parse-util.cjs": "module.exports = { p: (s) => s };\n",
+        "apps/bunpkg/src/req-util.js": "export const r = (s) => s;\n",
+        "apps/bunpkg/src/req-util.cjs": "module.exports = { r: (s) => s };\n",
+        "apps/bunpkg/tests/bun_ext.test.ts": (
+            'import fc from "fast-check";\n'
+            'import { p } from "../src/parse-util";\n'
+            'const { r } = require("../src/req-util");\n'
+            "fc.assert(fc.property(fc.string(), (s) => p(r(s)) === s));\n"
+        ),
         "src/decoder.js": "module.exports = { rootDec: (s) => s };\n",
         "examples/legacy/package.json": '{"type": "commonjs"}\n',
         "examples/legacy/src/decoder.cjs": "module.exports = { exDec: (s) => s };\n",
@@ -674,6 +696,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/decoder-shim.mjs": "export const decodePkg = (s) => s.trim();\n",
         "apps/web/src/cjs_decoder.cjs": "module.exports = { decodeCjs: (s) => s.trim() };\n",
         "apps/web/src/parse-data.mjs": "export const parseData = (s) => s.trim();\n",
+        "src/root_scurry.js": "export const dupWalk = (s) => s.trim();\n",
+        "examples/vendored/src/vendored_scurry.js": "export const dupWalk = (s) => s.trim();\n",
+        "apps/bunpkg/src/parse-util.js": "export const p = (s) => s.trim();\n",
+        "apps/bunpkg/src/parse-util.cjs": "module.exports = { p: (s) => s.trim() };\n",
+        "apps/bunpkg/src/req-util.js": "export const r = (s) => s.trim();\n",
+        "apps/bunpkg/src/req-util.cjs": "module.exports = { r: (s) => s.trim() };\n",
         "src/decoder.js": "module.exports = { rootDec: (s) => s.trim() };\n",
         "examples/legacy/src/decoder.cjs": "module.exports = { exDec: (s) => s.trim() };\n",
         "apps/web/src/dir_only.js": "module.exports = { d: (s) => s.trim() };\n",
@@ -716,6 +744,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/decoder-shim.mjs": False,
         "apps/web/src/cjs_decoder.cjs": True,
         "apps/web/src/parse-data.mjs": False,
+        "src/root_scurry.js": False,
+        "examples/vendored/src/vendored_scurry.js": True,
+        "apps/bunpkg/src/parse-util.js": True,
+        "apps/bunpkg/src/parse-util.cjs": False,
+        "apps/bunpkg/src/req-util.js": False,
+        "apps/bunpkg/src/req-util.cjs": True,
         "src/decoder.js": False,
         "examples/legacy/src/decoder.cjs": True,
         "apps/web/src/dir_only.js": False,

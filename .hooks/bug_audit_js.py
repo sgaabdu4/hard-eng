@@ -319,7 +319,28 @@ def resolve_one_local_js_spec(
     return None
 
 
-BUN_FILE_EXTS = (".tsx", ".ts", ".jsx", ".cts", ".cjs", ".js", ".mjs", ".mts", ".json")
+BUN_IMPORT_EXTS = (
+    ".tsx",
+    ".jsx",
+    ".mts",
+    ".ts",
+    ".mjs",
+    ".js",
+    ".cts",
+    ".cjs",
+    ".json",
+)
+BUN_REQUIRE_EXTS = (
+    ".tsx",
+    ".ts",
+    ".jsx",
+    ".cts",
+    ".cjs",
+    ".js",
+    ".mjs",
+    ".mts",
+    ".json",
+)
 NODE_CJS_EXTS = (".js", ".json")
 TS_FALLBACK_EXTS = (".ts", ".tsx", ".mts", ".cts", ".jsx", ".mjs", ".cjs")
 TS_EXT_REMAP: dict[str, tuple[str, ...]] = {
@@ -372,9 +393,11 @@ def resolve_extensionless_js(
     head_files_low: set[str],
     uses_bun: bool = False,
     dir_only: bool = False,
+    cond: str = "import",
 ) -> str | None:
     if uses_bun:
-        return _first_matching_ext(norm, head_files_low, BUN_FILE_EXTS, dir_only)
+        exts = BUN_REQUIRE_EXTS if cond == "require" else BUN_IMPORT_EXTS
+        return _first_matching_ext(norm, head_files_low, exts, dir_only)
     return _first_matching_ext(
         norm, head_files_low, NODE_CJS_EXTS, dir_only
     ) or _first_matching_ext(norm, head_files_low, TS_FALLBACK_EXTS, dir_only)
