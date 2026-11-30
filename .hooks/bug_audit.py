@@ -526,7 +526,7 @@ def _resolve_unexported_workspace_subpath(
         meta.resolved_exact_paths.add(norm)
         return
     if hit := resolve_extensionless_js(
-        norm, head_files_low, meta.uses_bun, dir_only, cond
+        norm, head_files_low, meta.uses_bun, dir_only, cond, is_pkg=True
     ):
         meta.resolved_exact_paths.add(hit)
         return
