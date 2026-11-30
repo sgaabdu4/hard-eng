@@ -1,0 +1,255 @@
+"""Tests for HE-ENV-CONFIG JSON validation, parity, hosted values, secrets, and collisions."""
+
+from __future__ import annotations
+
+import base64
+
+import env_config_parity as parity
+import env_config_values as values
+
+
+def _jwt_sample() -> str:
+    header = (
+        base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').decode().rstrip("=")
+    )
+    payload = base64.urlsafe_b64encode(b'{"sub":"user-1"}').decode().rstrip("=")
+    return f"{header}.{payload}.signaturetoken123"
+
+
+def test_strict_json_rejects_syntax_duplicates_constants_empty_and_depth() -> None:
+    assert values.load_env_json("environments/local.json", "{bad")[0] is None
+    _, dup_errs = values.load_env_json("environments/local.json", '{"a": 1, "a": 2}')
+    assert any("duplicate key" in e for e in dup_errs)
+    _, nan_errs = values.load_env_json("environments/local.json", '{"a": NaN}')
+    assert any("unsupported JSON constant" in e for e in nan_errs)
+    _, arr_errs = values.load_env_json("environments/local.json", "[1, 2]")
+    assert any("must hold a JSON object" in e for e in arr_errs)
+    _, empty_errs = values.load_env_json("environments/local.json", "{}")
+    assert any("must not be empty" in e for e in empty_errs)
+    deep_json = '{"nest":' * 70 + '{"leaf":"x"}' + "}" * 70
+    _, depth_errs = values.load_env_json("environments/local.json", deep_json)
+    assert any("maximum nesting depth" in e for e in depth_errs)
+    _, sur_errs = values.load_env_json("environments/local.json", '{"k": "\\ud800"}')
+    assert any("surrogate" in e for e in sur_errs)
+
+
+def test_parity_checks_missing_keys_types_null_rules_and_array_shapes() -> None:
+    local = values.flatten_json(
+        {
+            "apiUrl": "http://localhost:3000",
+            "optional": None,
+            "ports": [3000],
+            "items": [{"id": "a", "name": "local"}],
+        }
+    )
+    prod_ok = values.flatten_json(
+        {
+            "apiUrl": "https://api.example.com",
+            "optional": "prod-val",
+            "ports": [443],
+            "items": [{"id": "b", "name": "prod"}],
+        }
+    )
+    assert parity.parity_findings({"local": local, "production": prod_ok}) == []
+
+    prod_bad = values.flatten_json(
+        {
+            "apiUrl": 123,
+            "optional": ["cannot-replace-null-with-list"],
+            "ports": ["443"],
+            "items": [{"id": "b"}],
+        }
+    )
+    findings = parity.parity_findings({"local": local, "production": prod_bad})
+    assert any("apiUrl has mismatched JSON types" in f for f in findings)
+    assert any("optional has mismatched JSON types" in f for f in findings)
+    assert any("ports.[] has mismatched array element types" in f for f in findings)
+    assert any(
+        "misses keys present in other environments: items.[].name" in f
+        for f in findings
+    )
+
+
+def test_hosted_values_reject_blank_null_placeholders_and_malformed_urls() -> None:
+    leaves = values.flatten_json(
+        {
+            "emptyStr": "   ",
+            "missingVal": None,
+            "todoVal": "TODO",
+            "yourVal": "YOUR_PROJECT_ID",
+            "placeholderUrl": "https://<project>.example.com",
+            "badUrl": "https://api.example.com:99999/v1",
+            "badBareHost": "db.example.com:notaport",
+            "badBracketHost": "[::1:5432",
+            "arr": ["FIXME", "http:missing-slashes"],
+        }
+    )
+    findings = parity.value_findings(
+        "production", "environments/production.json", leaves
+    )
+    assert any("leaves emptyStr blank" in f for f in findings)
+    assert any("sets missingVal to null" in f for f in findings)
+    assert any("placeholder value at todoVal" in f for f in findings)
+    assert any("placeholder value at yourVal" in f for f in findings)
+    assert any("placeholder value at placeholderUrl" in f for f in findings)
+    assert any("malformed URL at badUrl" in f for f in findings)
+    assert any("malformed host/port at badBareHost" in f for f in findings)
+    assert any("malformed host/port at badBracketHost" in f for f in findings)
+    assert any("placeholder value at arr[0]" in f for f in findings)
+    assert any("malformed URL at arr[1]" in f for f in findings)
+
+
+def test_loopback_hosts_allowed_in_local_and_refused_in_hosted_envs() -> None:
+    data: dict[str, object] = {
+        "a": "http://localhost:8080",
+        "b": "https://api.localhost/v1",
+        "c": "http://127.0.0.1:5432",
+        "d": "http://[::1]:8000",
+        "e": "http://0.0.0.0:3000",
+        "f": "http://[::ffff:127.0.0.1]:8080",
+        "g": "http://127.1/api",
+        "dbHost": "localhost:5432",
+    }
+    leaves = values.flatten_json(data)
+    assert parity.value_findings("local", "environments/local.json", leaves) == []
+    prod_findings = parity.value_findings(
+        "production", "environments/production.json", leaves
+    )
+    assert len(prod_findings) == len(data)
+    assert all("loopback host" in f for f in prod_findings)
+
+
+def test_stripe_key_modes_enforced_across_environments() -> None:
+    test_pk = "pk_" + "test_" + "51AbCdEf123456"
+    live_pk = "pk_" + "live_" + "51XyZwVu654321"
+    prod_errs = parity.value_findings(
+        "production",
+        "environments/production.json",
+        values.flatten_json({"stripePublishableKey": test_pk}),
+    )
+    assert any("uses a test key" in e for e in prod_errs)
+    stg_errs = parity.value_findings(
+        "staging",
+        "environments/staging.json",
+        values.flatten_json({"stripePublishableKey": live_pk}),
+    )
+    assert any("uses a live publishable key" in e for e in stg_errs)
+
+
+def test_secret_key_names_and_safe_metadata_or_public_qualifiers() -> None:
+    assert values.is_secret_key(("apiKey",))
+    assert values.is_secret_key(("privateKey",))
+    assert values.is_secret_key(("databaseUrl",))
+    assert values.is_secret_key(("authToken",))
+    assert values.is_secret_key(("secrets", "anything"))
+    assert values.is_secret_key(("serviceRole", "key"))
+    assert values.is_secret_key(("jwtSigningKey",))
+    assert values.is_secret_key(("supabaseServiceRoleKey",))
+    assert not values.is_secret_key(("signingKeyAlgorithm",))
+    assert not values.is_secret_key(("password", "minLength"))
+    assert not values.is_secret_key(("passwordPolicy", "minLength"))
+    assert values.is_secret_key(("credentials", "databaseUrl"))
+    assert values.is_secret_key(("jwtSigningKeys", "current"))
+    assert values.is_secret_key(("credentials", "webhookUrl"))
+    assert values.is_secret_key(("token", "webhookUrl"))
+    assert not values.is_secret_key(("token", "ttl"))
+    assert not values.is_secret_key(("password", "algorithm"))
+    assert not values.is_secret_key(("publicApiKey",))
+    assert not values.is_secret_key(("firebase", "apiKey"))
+    assert not values.is_secret_key(("tokenTtlSeconds",))
+    assert not values.is_secret_key(("passwordMinLength",))
+    assert not values.is_secret_key(("maxOutputTokens",))
+
+
+def test_secret_values_detected_across_prefixes_headers_jwts_and_urls() -> None:
+    stripe_sk = "sk_" + "live_" + "abcdefghijklmnop"
+    gh_pat = "ghp_" + "a" * 36
+    google_key = "AIza" + "SyA1234567890abcdefghijk"
+    slack_hook = "https://hooks.slack.com/services/T00000000/B00000000/abcdefghijklmnop"
+    assert values.is_secret_value(stripe_sk)
+    assert values.is_secret_value(gh_pat)
+    assert values.is_secret_value("Bearer " + "x" * 20)
+    assert values.is_secret_value(_jwt_sample())
+    assert values.is_secret_value(slack_hook)
+    assert values.is_secret_value("postgres://user:secretpass@db.example.com/app")
+    assert values.is_secret_value("https://cdn.example.com/f?signature=abcdef123456")
+    assert values.is_secret_value(google_key, ("mapsKey",))
+    assert not values.is_secret_value(google_key, ("firebase", "apiKey"))
+    assert not values.is_secret_value(google_key, ("publicMapsKey",))
+
+
+def test_collisions_detect_urls_ids_and_vendor_hosts_with_api_root_and_sentry_exemptions() -> (
+    None
+):
+    stg = values.flatten_json(
+        {
+            "apiUrl": "https://api.vendor.com/v1",
+            "projectId": "proj-stg",
+            "sentryDsn": "https://abc123@o1.ingest.sentry.io/42",
+            "webUrl": "https://APP.EXAMPLE.COM:443/",
+            "supabaseUrl": "https://sharedref.supabase.co",
+            "workerDomain": "shared-worker.workers.dev",
+        }
+    )
+    prod = values.flatten_json(
+        {
+            "apiUrl": "https://api.vendor.com/v1/",
+            "projectId": "proj-prod",
+            "sentryDsn": "https://abc123@o1.ingest.sentry.io/42",
+            "webUrl": "https://app.example.com",
+            "supabaseUrl": "https://otherref.supabase.co",
+            "backupSupabase": "https://sharedref.supabase.co/rest/v1",
+            "workerDomain": "prod-worker.workers.dev",
+        }
+    )
+    findings = parity.collision_findings({"staging": stg, "production": prod})
+    assert any("share the same webUrl value" in f for f in findings)
+    assert any(
+        "share the same per-project backend host across fields" in f for f in findings
+    )
+    assert not any("apiUrl" in f for f in findings)
+    assert not any("sentryDsn" in f for f in findings)
+
+
+def test_shared_api_root_fails_when_sibling_project_ids_match() -> None:
+    stg = values.flatten_json(
+        {"apiUrl": "https://api.vendor.com/v1", "projectId": "same-proj"}
+    )
+    prod = values.flatten_json(
+        {"apiUrl": "https://api.vendor.com/v1", "projectId": "same-proj"}
+    )
+    findings = parity.collision_findings({"staging": stg, "production": prod})
+    assert any("share the same apiUrl value" in f for f in findings)
+    assert any("share the same projectId value" in f for f in findings)
+
+
+def test_only_production_must_be_isolated_and_account_level_ids_may_be_shared() -> None:
+    shared_backend: dict[str, object] = {
+        "apiUrl": "https://api.vendor.com/v1",
+        "projectId": "proj-dev",
+        "supabaseUrl": "https://devref.supabase.co",
+        "publishableKey": "pk_test_devaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cloudflare": {"accountId": "acct-1", "zoneId": "zone-1"},
+        "azure": {"tenantId": "tenant-1"},
+    }
+    prod: dict[str, object] = {
+        "apiUrl": "https://api.vendor.com/v1",
+        "projectId": "proj-prod",
+        "supabaseUrl": "https://prodref.supabase.co",
+        "publishableKey": "pk_live_prodaaaaaaaaaaaaaaaaaaaaaaa",
+        "cloudflare": {"accountId": "acct-1", "zoneId": "zone-1"},
+        "azure": {"tenantId": "tenant-1"},
+    }
+    parsed = {
+        "local": values.flatten_json(shared_backend),
+        "staging": values.flatten_json(shared_backend),
+        "production": values.flatten_json(prod),
+    }
+    assert parity.collision_findings(parsed) == []
+
+    parsed["production"] = values.flatten_json({**prod, "projectId": "proj-dev"})
+    findings = parity.collision_findings(parsed)
+    assert any(
+        "share the same projectId value; production needs its own" in f
+        for f in findings
+    )

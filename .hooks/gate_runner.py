@@ -917,6 +917,7 @@ DELIVER_COMMANDS = frozenset(
         "bloat-audit",
         "bug-audit",
         "challenge",
+        "env-config",
         "ship",
         "gap-issue",
         "ci-usage",

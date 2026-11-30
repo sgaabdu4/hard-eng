@@ -81,6 +81,8 @@ _OPTIONAL_KEYS = {
     "pre_push_checks",
     "ui_library",
     "forge",
+    "environments",
+    "config_owners",
 }  # older policies lack them
 _DELIVERY_KEYS = {"name", "command"}
 _BRANCH_PARTS = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -318,12 +320,14 @@ def _policy(raw: dict[str, JsonValue]) -> ShippingPolicy:
         raise ShippingError("shipping policy has unknown or missing keys")
     if "forge" in raw and raw["forge"] not in ("github", "gitlab"):
         raise ShippingError('shipping forge must be "github" or "gitlab"')
-    base = raw["base"]
-    if not isinstance(base, str):
+    if "environments" in raw or "config_owners" in raw:
+        from env_config import validate_shipping_env_keys
+
+        validate_shipping_env_keys(raw)
+    if not isinstance(raw["base"], str):
         raise ShippingError("shipping base must be a string")
-    base = _branch(base, "shipping base")
     return {
-        "base": base,
+        "base": _branch(raw["base"], "shipping base"),
         "checks": _check_names(raw["checks"]),
         "ui_paths": _strings(raw["ui_paths"], "shipping ui_paths"),
         "ui_library": _strings(raw.get("ui_library", []), "shipping ui_library"),

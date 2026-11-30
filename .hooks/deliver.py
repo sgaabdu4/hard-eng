@@ -92,6 +92,10 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
         from ui_library import write_index
 
         return write_index(root)
+    if args.command == "env-config":
+        from env_config import env_config_command
+
+        return env_config_command(root)
     if args.command == "text-walls":
         from text_walls import walls_command
 

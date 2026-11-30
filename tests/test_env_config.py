@@ -1,0 +1,341 @@
+"""Tests for HE-ENV-CONFIG activation, policy validation, CLI, quick mode, and hook wiring."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import change_size
+import env_config
+import gate_config
+import pytest
+import shipping
+import whole_project
+
+
+def _init_git(root: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"], cwd=root, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=root, check=True)
+
+
+def _write(root: Path, rel: str, content: str) -> Path:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    return target
+
+
+def _commit_all(root: Path, message: str = "init") -> None:
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", message], cwd=root, check=True)
+
+
+def _make_clean_hosted_repo(root: Path, *, with_staging: bool = False) -> None:
+    _init_git(root)
+    envs = (
+        ["local", "staging", "production"] if with_staging else ["local", "production"]
+    )
+    _write(
+        root,
+        "hard-eng.gates.json",
+        json.dumps(
+            {
+                "shipping": {
+                    "base": "main",
+                    "checks": ["ci"],
+                    "ui_paths": [],
+                    "environments": envs,
+                    "config_owners": ["src/config.ts"],
+                }
+            }
+        ),
+    )
+    _write(root, ".gitignore", ".env.local\n.env.*.local\n")
+    _write(
+        root,
+        "environments/local.json",
+        json.dumps(
+            {
+                "apiUrl": "http://localhost:8787",
+                "projectId": "proj-local-01",
+                "optionalTag": None,
+            }
+        ),
+    )
+    if with_staging:
+        _write(
+            root,
+            "environments/staging.json",
+            json.dumps(
+                {
+                    "apiUrl": "https://api-staging.example.com",
+                    "projectId": "proj-staging-01",
+                    "optionalTag": "stg",
+                }
+            ),
+        )
+    _write(
+        root,
+        "environments/production.json",
+        json.dumps(
+            {
+                "apiUrl": "https://api.example.com",
+                "projectId": "proj-prod-01",
+                "optionalTag": "prod",
+            }
+        ),
+    )
+    _write(root, "src/config.ts", "export const api = process.env.API_URL;\n")
+    _write(
+        root,
+        "src/app.ts",
+        'import { api } from "./config";\nexport const run = () => api;\n',
+    )
+    _commit_all(root)
+
+
+def test_inactive_without_shipping_or_environments(tmp_path: Path) -> None:
+    _init_git(tmp_path)
+    _write(
+        tmp_path, "src/lib.py", "def add(a: int, b: int) -> int:\n    return a + b\n"
+    )
+    _write(tmp_path, "environments/schema.json", '{"type": "object"}\n')
+    _write(tmp_path, "environments/app.schema.json", '{"type": "object"}\n')
+    _commit_all(tmp_path)
+    assert env_config.env_config_findings(tmp_path) == []
+
+
+def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
+    tmp_path: Path,
+) -> None:
+    """HE-ENV-CONFIG is active only when a project declares its environments."""
+    _init_git(tmp_path)
+    shipping_policy: dict[str, object] = {
+        "base": "main",
+        "checks": ["ci"],
+        "ui_paths": [],
+    }
+    _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": shipping_policy}))
+    _write(tmp_path, "vercel.json", '{"cleanUrls": true}\n')
+    _write(tmp_path, ".github/workflows/deploy.yml", "run: wrangler deploy\n")
+    _write(tmp_path, "src/app.ts", "export const key = process.env.API_KEY;\n")
+    _write(tmp_path, ".gitignore", ".env.local\n.env.*.local\n")
+    _commit_all(tmp_path)
+    assert env_config.env_config_findings(tmp_path) == []
+
+    declared = {**shipping_policy, "environments": ["local", "production"]}
+    _write(tmp_path, "hard-eng.gates.json", json.dumps({"shipping": declared}))
+    findings = env_config.env_config_findings(tmp_path)
+    assert any("environments/local.json:1 is missing" in f for f in findings)
+    assert any("environments/production.json:1 is missing" in f for f in findings)
+    assert any("src/app.ts:1 reads environment variables" in f for f in findings)
+
+
+def _write_empty_envs_gates(root: Path) -> None:
+    _write(
+        root,
+        "hard-eng.gates.json",
+        json.dumps(
+            {
+                "shipping": {
+                    "base": "main",
+                    "checks": ["ci"],
+                    "ui_paths": [],
+                    "environments": [],
+                }
+            }
+        ),
+    )
+
+
+def test_empty_declared_environments_stays_inactive(tmp_path: Path) -> None:
+    _init_git(tmp_path)
+    _write_empty_envs_gates(tmp_path)
+    _write(tmp_path, "fly.toml", 'app = "demo"\n')
+    _write(tmp_path, "src/index.ts", "export const answer = 42;\n")
+    _commit_all(tmp_path)
+    assert env_config.env_config_findings(tmp_path) == []
+
+
+def test_trello_board_requires_staging_file_and_policy_entry(
+    tmp_path: Path,
+) -> None:
+    _make_clean_hosted_repo(tmp_path, with_staging=False)
+    _write(tmp_path, "trello.json", '{"boardId": "abc"}\n')
+    _commit_all(tmp_path, "add trello")
+    findings = env_config.env_config_findings(tmp_path)
+    assert any('add "staging" to shipping.environments' in f for f in findings)
+    assert any("environments/staging.json:1 is missing" in f for f in findings)
+
+
+def test_undeclared_extra_env_and_nested_non_json_files_fail(tmp_path: Path) -> None:
+    _make_clean_hosted_repo(tmp_path)
+    _write(tmp_path, "environments/qa.json", '{"apiUrl": "https://qa.example.com"}\n')
+    _write(
+        tmp_path, "environments/sub/extra.json", '{"apiUrl": "https://x.example.com"}\n'
+    )
+    _write(tmp_path, "environments/notes.txt", "readme\n")
+    _write(
+        tmp_path, "environments/Bad_Name.json", '{"apiUrl": "https://b.example.com"}\n'
+    )
+    _commit_all(tmp_path, "bad layout")
+    findings = env_config.env_config_findings(tmp_path)
+    assert any("environments/qa.json:1 is not listed" in f for f in findings)
+    assert any("environments/sub/extra.json:1 is unsupported" in f for f in findings)
+    assert any("environments/notes.txt:1 is unsupported" in f for f in findings)
+    assert any("invalid environment name" in f for f in findings)
+
+
+def test_symlinks_in_environments_are_refused(tmp_path: Path) -> None:
+    _make_clean_hosted_repo(tmp_path)
+    _write(tmp_path, "outside.json", '{"apiUrl": "https://s.example.com"}\n')
+    (tmp_path / "environments/staging.json").symlink_to(tmp_path / "outside.json")
+    _commit_all(tmp_path, "add symlinks")
+    findings = env_config.env_config_findings(tmp_path)
+    assert any("environments/staging.json:1 is a symlink" in f for f in findings)
+
+
+def test_shipping_policy_rejects_bad_environments_and_owner_globs() -> None:
+    base_raw: dict[str, gate_config.JsonValue] = {
+        "base": "main",
+        "checks": ["ci"],
+        "ui_paths": [],
+    }
+    with pytest.raises(shipping.ShippingError, match="lowercase names"):
+        env_config.validate_shipping_env_keys({**base_raw, "environments": ["PROD"]})
+    with pytest.raises(shipping.ShippingError, match="unique"):
+        env_config.validate_shipping_env_keys(
+            {**base_raw, "environments": ["local", "local", "production"]}
+        )
+    with pytest.raises(shipping.ShippingError, match='both "local" and "production"'):
+        env_config.validate_shipping_env_keys({**base_raw, "environments": ["local"]})
+    with pytest.raises(shipping.ShippingError, match="stay inside the repository"):
+        env_config.validate_shipping_env_keys(
+            {**base_raw, "config_owners": ["../outside.ts"]}
+        )
+    with pytest.raises(shipping.ShippingError, match="cannot use '\\*\\*'"):
+        env_config.validate_shipping_env_keys(
+            {**base_raw, "config_owners": ["apps/**/config.ts"]}
+        )
+    with pytest.raises(shipping.ShippingError, match="whole repository"):
+        env_config.validate_shipping_env_keys({**base_raw, "config_owners": ["*"]})
+
+
+def test_cli_command_reports_inactive_clean_and_findings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = Path(__file__).resolve().parents[1] / ".hooks/hard-eng.py"
+    typed = subprocess.run(
+        [sys.executable, "-B", str(script), "env-config"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (typed.returncode, typed.stdout.split()[:2]) == (
+        0,
+        ["HE-ENV-CONFIG:", "inactive"],
+    )
+
+    _init_git(tmp_path)
+    _write(tmp_path, "src/index.ts", "export const x = 1;\n")
+    _commit_all(tmp_path)
+    assert env_config.env_config_command(tmp_path) == 0
+    assert "inactive" in capsys.readouterr().out
+
+    _make_clean_hosted_repo(tmp_path)
+    assert env_config.env_config_command(tmp_path) == 0
+    assert "HE-ENV-CONFIG: clean." in capsys.readouterr().out
+
+    _write(tmp_path, "src/app.ts", "export const bad = process.env.SECRET_X;\n")
+    assert env_config.env_config_command(tmp_path) == 1
+    assert "HE-ENV-CONFIG:" in capsys.readouterr().out
+
+
+def test_quick_check_skips_inactive_runs_full_on_config_and_added_lines_on_source(
+    tmp_path: Path,
+) -> None:
+    _init_git(tmp_path)
+    _write(tmp_path, "src/app.ts", "export const x = process.env.ANY;\n")
+    _commit_all(tmp_path)
+    env_config.env_config_quick_check(
+        tmp_path,
+        {"src/app.ts": [(1, "export const x = process.env.ANY;")]},
+        {"src/app.ts"},
+    )
+
+    _make_clean_hosted_repo(tmp_path)
+    _write(
+        tmp_path,
+        "src/app.ts",
+        "export const old = process.env.OLD_VAR;\nexport const ok = 1;\n",
+    )
+    env_config.env_config_quick_check(
+        tmp_path, {"src/app.ts": [(2, "export const ok = 1;")]}, {"src/app.ts"}
+    )
+    with pytest.raises(ValueError, match="src/app.ts:1 reads environment variables"):
+        env_config.env_config_quick_check(
+            tmp_path,
+            {"src/app.ts": [(1, "export const old = process.env.OLD_VAR;")]},
+            {"src/app.ts"},
+        )
+    _write(tmp_path, "environments/production.json", "{}\n")
+    with pytest.raises(ValueError, match="must not be empty"):
+        env_config.env_config_quick_check(
+            tmp_path,
+            {"environments/production.json": [(1, "{}")]},
+            {"environments/production.json"},
+        )
+
+
+def test_change_size_protects_environments_and_whole_project_enforces_gate(
+    tmp_path: Path,
+) -> None:
+    assert change_size._is_protected(change_size.PurePosixPath("environments"))
+    assert change_size._is_protected(
+        change_size.PurePosixPath("environments/production.json")
+    )
+    _make_clean_hosted_repo(tmp_path)
+    _write(tmp_path, "src/app.ts", "export const leak = process.env.API_URL;\n")
+    _commit_all(tmp_path, "bad read")
+    with pytest.raises(ValueError, match="HE-ENV-CONFIG:"):
+        whole_project.validate_whole_project(tmp_path)
+
+
+def test_all_six_modules_import_with_bare_stdlib_and_shipping_stays_lazy() -> None:
+    hooks_dir = Path(__file__).resolve().parents[1] / ".hooks"
+    modules = (
+        "env_config",
+        "env_config_values",
+        "env_config_parity",
+        "env_config_dotenv",
+        "env_config_reads",
+        "env_config_scan",
+    )
+    for mod in modules:
+        cmd = [
+            sys.executable,
+            "-B",
+            "-S",
+            "-c",
+            f"import sys; sys.path.insert(0, {str(hooks_dir)!r}); __import__({mod!r})",
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+    check_shipping = [
+        sys.executable,
+        "-B",
+        "-S",
+        "-c",
+        (
+            f"import sys; sys.path.insert(0, {str(hooks_dir)!r}); "
+            "import shipping; "
+            "assert not [m for m in sys.modules if m.startswith('env_config')]"
+        ),
+    ]
+    result = subprocess.run(check_shipping, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr

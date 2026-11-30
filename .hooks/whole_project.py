@@ -459,6 +459,7 @@ def workflow_mise_token_hits(texts: dict[str, str], skipped: set[str]) -> list[s
 
 
 def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
+    from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
     from sql_invariants import SQL_INVARIANT_HEADER, sql_project_checks
@@ -494,6 +495,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
+        (ENV_CONFIG_HEADER, env_config_findings(root, names, texts)),
     ]
     if mise_hits := workflow_mise_token_hits(texts, skipped):
         from ci_cache import MISE_TOKEN_HEADER

@@ -169,3 +169,9 @@ Proof: guidance
 Slowness is a bug. Stop a dragging build, test, check or script instead of waiting it out. Inspect logs and timings, isolate the bottleneck and fix it before rerunning. Record reusable findings in the existing plan, ADR or rule owner, never a new notes file.
 
 Proof: guidance
+
+## HE-ENV-CONFIG
+
+Declared per-environment config: [env-config.md](env-config.md).
+
+Proof: check
