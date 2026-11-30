@@ -51,6 +51,7 @@ Low risk: all new checks are deterministic, O(V + E)/O(N)/O(1) with zero extra g
 
 - Review declined: .hooks/workflow_shell.py:805 Nested conditional body inside an already-conditional $GITHUB_ENV multiline heredoc block :: Static shell analysis tracks single-level unconditional vs conditional $GITHUB_ENV writes without full Bash path-sensitive control-flow simulation; nested conditional branches inside conditional heredocs are outside static shell-guard scope.
 - Review declined: .hooks/workflow_shell.py:746 Single $GITHUB_ENV token assignment split across two separate echo -ne and echo statements inside a brace group :: Static $GITHUB_ENV inspection evaluates complete per-statement writes rather than simulating cross-command byte-stream concatenation across echo -ne fragments; splitting KEY= and VALUE across separate commands is outside static shell-guard scope.
+- Review declined: .hooks/workflow_shell.py:835 Arbitrary multi-stage pipeline transforms inside brace-grouped GITHUB_ENV redirects :: Static workflow shell inspection tracks direct echo/printf writes and single-stage tee passthrough inside brace-grouped GITHUB_ENV redirections without evaluating arbitrary pipeline transforms (such as awk, sed, or jq) statically.
 
 ## ux_reference
 

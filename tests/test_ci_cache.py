@@ -551,18 +551,66 @@ def test_time_double_dash_subshell_case_and_system_time_flags() -> None:
 
 
 def test_timed_brace_pipeline_and_redirected_github_env_group() -> None:
-    timed_pipe = workflow(
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    timed_pipe_only = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          time { export GITHUB_TOKEN="$CI_TOKEN"; mise install; } | tee setup.log\n',
+    )
+    timed_pipe_leak = workflow(
         "ubuntu-latest",
         "      - run: |\n"
         '          time { export GITHUB_TOKEN="$CI_TOKEN"; mise install; } | tee setup.log\n'
         "          mise exec -- pytest\n",
     )
-    timed_dd_pipe = workflow(
+    multiline_timed_pipe_only = workflow(
         "ubuntu-latest",
         "      - run: |\n"
-        '          time -p -- { export GITHUB_TOKEN="$CI_TOKEN"; mise install; } | tee setup.log\n'
+        "          time {\n"
+        '            export GITHUB_TOKEN="$CI_TOKEN"\n'
+        "            mise install\n"
+        "          } | tee setup.log\n",
+    )
+    multiline_timed_pipe_leak = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          time {\n"
+        '            export GITHUB_TOKEN="$CI_TOKEN"\n'
+        "            mise install\n"
+        "          } | tee setup.log\n"
         "          mise exec -- pytest\n",
     )
+    timed_unset_group = workflow(
+        "ubuntu-latest",
+        "      - run: time { unset GITHUB_TOKEN; mise install; }\n",
+        job_env,
+    )
+    timed_export_foreground = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          time export GITHUB_TOKEN="$(gh auth token)"\n'
+        "          mise install\n",
+    )
+    assert mise_token_hits(".github/workflows/ci.yml", timed_pipe_only) == []
+    single_hits = mise_token_hits(".github/workflows/ci.yml", timed_pipe_leak)
+    assert len(single_hits) == 1
+    exec_line_single = (
+        timed_pipe_leak.splitlines().index("          mise exec -- pytest") + 1
+    )
+    assert f":{exec_line_single} " in single_hits[0]
+    assert mise_token_hits(".github/workflows/ci.yml", multiline_timed_pipe_only) == []
+    multi_hits = mise_token_hits(".github/workflows/ci.yml", multiline_timed_pipe_leak)
+    assert len(multi_hits) == 1
+    exec_line_multi = (
+        multiline_timed_pipe_leak.splitlines().index("          mise exec -- pytest")
+        + 1
+    )
+    assert f":{exec_line_multi} " in multi_hits[0]
+    assert len(mise_token_hits(".github/workflows/ci.yml", timed_unset_group)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", timed_export_foreground) == []
+
+
+def test_grouped_github_env_order_quoted_gt_and_tee_passthrough() -> None:
     timed_group_other_file = workflow(
         "ubuntu-latest",
         "      - run: |\n"
@@ -584,17 +632,48 @@ def test_timed_brace_pipeline_and_redirected_github_env_group() -> None:
         'echo "MISE_DATA_DIR=/tmp/mise"; } >> "$GITHUB_ENV"\n'
         "      - run: mise install\n",
     )
+    mixed_order_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          {\n"
+        '            echo "GITHUB_TOKEN=$CI_TOKEN"\n'
+        '            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then\n'
+        '              echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "            fi\n"
+        '          } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    quoted_gt_in_group = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          { printf '%s\\n' \"GITHUB_TOKEN=$CI_TOKEN\" 'NODE_VERSION_RANGE=>=22'; } >> \"$GITHUB_ENV\"\n"
+        "      - run: mise install\n",
+    )
+    tee_passthrough_ok = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { printf \'GITHUB_TOKEN=%s\\n\' "$CI_TOKEN" | tee "$RUNNER_TEMP/container.env"; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    tee_discarded_stdout = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { printf \'GITHUB_TOKEN=%s\\n\' "$CI_TOKEN" | tee "$RUNNER_TEMP/container.env" >/dev/null; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
     timed_group_stdout_ok = workflow(
         "ubuntu-latest",
         "      - run: |\n"
         '          time { echo "GITHUB_TOKEN=$CI_TOKEN"; } >> "$GITHUB_ENV"\n'
         "      - run: mise install\n",
     )
-    assert len(mise_token_hits(".github/workflows/ci.yml", timed_pipe)) == 1
-    assert len(mise_token_hits(".github/workflows/ci.yml", timed_dd_pipe)) == 1
     assert len(mise_token_hits(".github/workflows/ci.yml", timed_group_other_file)) == 1
     assert len(mise_token_hits(".github/workflows/ci.yml", plain_group_other_file)) == 1
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", timed_group_piped_inner)) == 1
     )
+    assert len(mise_token_hits(".github/workflows/ci.yml", mixed_order_clear)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", quoted_gt_in_group) == []
+    assert mise_token_hits(".github/workflows/ci.yml", tee_passthrough_ok) == []
+    assert len(mise_token_hits(".github/workflows/ci.yml", tee_discarded_stdout)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", timed_group_stdout_ok) == []
