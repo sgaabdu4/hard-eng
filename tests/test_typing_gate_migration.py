@@ -595,6 +595,30 @@ def test_bun_x_no_install_types_gate_subsumes_plain_project_typecheck(
         with pytest.raises(ValueError, match="subsumed by strict `types`"):
             validate_gate_hygiene(root, config, {(".", "javascript")})
 
+    for label, script in (
+        ("legacy-path", "./node_modules/typescript-legacy/bin/tsc --noEmit"),
+        ("pinned-version", "bunx tsc@5.9.3 --noEmit"),
+    ):
+        pinned_root = _js_repo_with_gates(
+            tmp_path / label,
+            shipping_policy,
+            typecheck_script=script,
+            types_gates=[
+                {
+                    "name": "types",
+                    "role": "types",
+                    "parallel": True,
+                    "command": list(old_cmd),
+                }
+            ],
+        )
+        installer.install(pinned_root)
+        pinned_checks = _load_package_checks(pinned_root)
+        assert any(g.get("role") == "project-typecheck" for g in pinned_checks)
+        pinned_cfg = parse_config((pinned_root / "hard-eng.gates.json").read_text())
+        validate_group(pinned_root, pinned_cfg["packages"][0], set())
+        validate_required_checks(pinned_root, pinned_cfg, repository_files(pinned_root))
+
 
 @pytest.mark.parametrize(
     ("language", "path", "role", "strict_name", "project_name", "custom_cmd"),

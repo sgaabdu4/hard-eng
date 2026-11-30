@@ -114,7 +114,7 @@ def _without_skip_lib_check(args: Sequence[str]) -> list[str]:
 def is_default_strict_typecheck(command: Sequence[str]) -> bool:
     """True when command runs strict tsc/tsgo against the package's default tsconfig."""
     args = _unwrap_js_runner(command)
-    if not args or Path(args[0]).name.split("@", 1)[0] not in {"tsc", "tsgo"}:
+    if not args or args[0] not in {"tsc", "tsgo"}:
         return False
     if any(arg.split("=", 1)[0] in TYPECHECK_PROJECT_FLAGS for arg in args[1:]):
         return False
@@ -124,7 +124,7 @@ def is_default_strict_typecheck(command: Sequence[str]) -> bool:
 def is_plain_tsc_no_emit(command: Sequence[str]) -> bool:
     """True when command is plain `tsc --noEmit` (optionally with `--skipLibCheck`)."""
     args = _unwrap_js_runner(command)
-    if not args or Path(args[0]).name.split("@", 1)[0] != "tsc":
+    if not args or args[0] != "tsc":
         return False
     return _without_skip_lib_check(args[1:]) == ["--noEmit"]
 
