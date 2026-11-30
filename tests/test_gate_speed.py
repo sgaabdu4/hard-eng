@@ -18,6 +18,7 @@ import change_size
 import comments
 import debt
 import gate_config
+import gate_schedule
 import gate_times
 import plans
 import pytest
@@ -355,6 +356,10 @@ def meeting(
 def test_serial_gates_of_two_packages_run_at_the_same_time(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(
+        gate_schedule, "available_memory_bytes", lambda: 16 * gate_schedule.GIB
+    )
     app = meeting(tmp_path, "suite", "app-running", "ios-running")
     ios = meeting(tmp_path, "suite", "ios-running", "app-running")
     packages(
@@ -372,6 +377,10 @@ def test_every_failure_is_reported_when_one_package_fails_first(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(
+        gate_schedule, "available_memory_bytes", lambda: 16 * gate_schedule.GIB
+    )
     first = gate("first", "raise SystemExit(1)", role="complexity")
     second = meeting(tmp_path, "second", "second", "slow", "raise SystemExit(2)")
     slow = meeting(tmp_path, "slow", "slow", "second", "raise SystemExit(3)")
