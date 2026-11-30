@@ -441,3 +441,5 @@ def test_github_env_multiline_heredoc_for_other_key_does_not_credit_token() -> N
         '          NODE_VERSION="$(until case "$RUNNER_OS" in Linux|macOS) mise latest node ;; *) false ;; esac; do sleep 1; done)"\n',
     )
     assert len(mise_token_hits(".github/workflows/ci.yml", until_case_subst)) == 1
+    time_dash_mise = workflow("ubuntu-latest", "      - run: time -- mise install\n")
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_dash_mise)) == 1
