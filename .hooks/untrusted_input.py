@@ -94,7 +94,7 @@ def _tsc_arg_start(command: list[str]) -> int | None:
         return None
     head = Path(command[0]).name
     start = 0
-    if head in {"bunx", "npx", "pnpx"}:
+    if head == "bunx":
         start = 1
     elif head == "bun" and command[1:2] == ["x"]:
         start = 2
