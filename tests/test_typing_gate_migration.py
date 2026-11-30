@@ -660,17 +660,16 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
     assert not any(g.get("role") == "project-typecheck" for g in reused_checks)
     assert any(g["name"] == "legacy-types" for g in reused_checks)
 
+    def _pt(name: str, command: list[str]) -> Gate:
+        return {"name": name, "role": "project-typecheck", "command": command}
+
     colliding_root = _js_repo_with_gates(
         tmp_path / "colliding-project-typecheck",
         shipping_policy,
         typecheck_script=legacy_script,
         types_gates=[
             _types_gate(),
-            {
-                "name": "project-typecheck",
-                "role": "project-typecheck",
-                "command": ["tsc", "-p", "tsconfig.test.json", "--noEmit"],
-            },
+            _pt("project-typecheck", ["tsc", "-p", "tsconfig.test.json", "--noEmit"]),
         ],
     )
     installer.install(colliding_root)
@@ -695,16 +694,8 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
         typecheck_script="tsc --noEmit",
         types_gates=[
             _types_gate(),
-            {
-                "name": "project-typecheck",
-                "role": "project-typecheck",
-                "command": ["/usr/local/bin/bun", "run", "typecheck"],
-            },
-            {
-                "name": "project-typecheck-2",
-                "role": "project-typecheck",
-                "command": ["mise", "run", "typecheck"],
-            },
+            _pt("project-typecheck", ["/usr/local/bin/bun", "run", "typecheck"]),
+            _pt("project-typecheck-2", ["mise", "run", "typecheck"]),
         ],
     )
     installer.install(mise_root)
@@ -723,20 +714,23 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
     for gate in hook_cfg["packages"][0]["checks"]:
         if gate["command"] == ["mise", "run", "typecheck"]:
             gate["name"] = "project-typecheck"
-    hook_cfg["packages"][0]["checks"].append(
-        {
-            "name": "project-typecheck",
-            "role": "project-typecheck",
-            "command": ["pnpm", "run", "typecheck"],
-        }
+    hook_cfg["packages"][0]["checks"].extend(
+        [
+            _pt("project-typecheck", ["pnpm", "run", "typecheck"]),
+            _pt("project-typecheck", ["/usr/local/bin/bun", "run", "typecheck"]),
+        ]
     )
     (mise_root / "hard-eng.gates.json").write_text(json.dumps(hook_cfg))
     installer.install(mise_root)
-    migrated_pairs = {(g["name"], tuple(g["command"])) for g in _validate(mise_root)}
-    assert {
-        ("project-typecheck", ("mise", "run", "typecheck")),
-        ("project-typecheck-2", ("bun", "run", "typecheck")),
-    } <= migrated_pairs
+    pt_pairs = [
+        (g["name"], g["command"])
+        for g in _validate(mise_root)
+        if g.get("role") == "project-typecheck"
+    ]
+    assert pt_pairs == [
+        ("project-typecheck", ["mise", "run", "typecheck"]),
+        ("project-typecheck-2", ["bun", "run", "typecheck"]),
+    ]
 
 
 @pytest.mark.parametrize(

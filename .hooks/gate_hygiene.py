@@ -800,26 +800,23 @@ def reconcile_project_typecheck(
     resolved_dir = directory.resolve()
     cache: dict[Path, dict[str, object]] = {}
     target = normalize_gate_command([manager, "run", "typecheck"], resolved_dir, cache)
-    legacy_ids: set[int] = set()
-    covered = False
+    covered = any(
+        not is_generated_project_typecheck(gate)
+        and _gate_covers_typecheck(gate, resolved_dir, manager, target, cache)
+        for gate in checks
+    )
+    kept: list[Gate] = []
     for gate in checks:
-        if (
-            is_generated_project_typecheck(gate)
-            and Path(gate["command"][0]).name != manager
-        ):
-            legacy_ids.add(id(gate))
-        elif _gate_covers_typecheck(gate, resolved_dir, manager, target, cache):
-            covered = True
-    if legacy_ids:
-        kept: list[Gate] = []
-        for gate in checks:
-            if id(gate) not in legacy_ids:
-                kept.append(gate)
-            elif not covered:
-                gate["command"] = [manager, "run", "typecheck"]
-                kept.append(gate)
-                covered = True
-        checks[:] = kept
+        if not is_generated_project_typecheck(gate):
+            kept.append(gate)
+            continue
+        if covered:
+            continue
+        if Path(gate["command"][0]).name != manager:
+            gate["command"] = [manager, "run", "typecheck"]
+        kept.append(gate)
+        covered = True
+    checks[:] = kept
     used = _dedupe_generated_typecheck_names(checks)
     if not covered:
         checks.append(
