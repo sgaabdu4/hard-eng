@@ -805,20 +805,26 @@ def reconcile_project_typecheck(
         and _gate_covers_typecheck(gate, resolved_dir, manager, target, cache)
         for gate in checks
     )
-    kept: list[Gate] = []
-    for gate in checks:
-        if not is_generated_project_typecheck(gate):
-            kept.append(gate)
-            continue
-        if covered:
-            continue
-        if Path(gate["command"][0]).name != manager:
-            gate["command"] = [manager, "run", "typecheck"]
-        kept.append(gate)
-        covered = True
-    checks[:] = kept
-    used = _dedupe_generated_typecheck_names(checks)
+    keeper: Gate | None = None
     if not covered:
+        generated = [gate for gate in checks if is_generated_project_typecheck(gate)]
+        if generated:
+            keeper = min(
+                generated,
+                key=lambda gate: (
+                    Path(gate["command"][0]).name != manager,
+                    bool(gate.get("parallel")),
+                ),
+            )
+            if Path(keeper["command"][0]).name != manager:
+                keeper["command"] = [manager, "run", "typecheck"]
+    checks[:] = [
+        gate
+        for gate in checks
+        if not is_generated_project_typecheck(gate) or gate is keeper
+    ]
+    used = _dedupe_generated_typecheck_names(checks)
+    if not covered and keeper is None:
         checks.append(
             {
                 "name": unique_gate_name("project-typecheck", used),
