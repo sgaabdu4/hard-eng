@@ -189,7 +189,7 @@ def test_default_expr_brace_hs_heredoc_or_later_log_fail_and_step_summary() -> N
     )
 
 
-def test_skipped_brace_truncate_and_chronological_brace_herestrings() -> None:
+def test_skipped_brace_truncate_and_fail_closed_brace_herestrings() -> None:
     job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
     skipped_brace_body_truncate = workflow(
         "ubuntu-latest",
@@ -199,16 +199,32 @@ def test_skipped_brace_truncate_and_chronological_brace_herestrings() -> None:
         "      - run: mise install\n",
         job_env,
     )
-    brace_hs_before_token = workflow(
+    brace_hs_skipped_first_cat = workflow(
         "ubuntu-latest",
         "      - run: |\n"
-        "          { cat; printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"; } >> \"$GITHUB_ENV\" <<< 'GITHUB_TOKEN='\n"
+        '          { [ "$GITHUB_EVENT_NAME" = push ] && cat; '
+        "printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"; cat; } >> \"$GITHUB_ENV\" <<< 'GITHUB_TOKEN='\n"
         "      - run: mise install\n",
     )
-    brace_hs_after_token = workflow(
+    brace_hs_consumed_by_read = workflow(
         "ubuntu-latest",
         "      - run: |\n"
-        "          { printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"; cat; } >> \"$GITHUB_ENV\" <<< 'GITHUB_TOKEN='\n"
+        '          { IFS= read -r token_line; cat; } >> "$GITHUB_ENV" <<< "GITHUB_TOKEN=$CI_TOKEN\n'
+        '          MISE_DATA_DIR=/tmp/mise"\n'
+        "      - run: mise install\n",
+    )
+    brace_hs_inner_dev_null = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          { { cat; printf '%s\\n' MISE_CACHE_DIR=/tmp/mise-cache; } </dev/null; } "
+        '>> "$GITHUB_ENV" <<< "GITHUB_TOKEN=$CI_TOKEN"\n'
+        "      - run: mise install\n",
+    )
+    brace_hs_nested_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          { printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"; "
+        "{ cat; } <<< 'GITHUB_TOKEN='; } >> \"$GITHUB_ENV\"\n"
         "      - run: mise install\n",
     )
     brace_literal_hs_drops_clear = workflow(
@@ -219,12 +235,14 @@ def test_skipped_brace_truncate_and_chronological_brace_herestrings() -> None:
         "      - run: mise install\n",
         job_env,
     )
-    assert (
-        len(mise_token_hits(".github/workflows/ci.yml", skipped_brace_body_truncate))
-        == 1
-    )
-    assert mise_token_hits(".github/workflows/ci.yml", brace_hs_before_token) == []
-    assert len(mise_token_hits(".github/workflows/ci.yml", brace_hs_after_token)) == 1
+    for bad in (
+        skipped_brace_body_truncate,
+        brace_hs_skipped_first_cat,
+        brace_hs_consumed_by_read,
+        brace_hs_inner_dev_null,
+        brace_hs_nested_clear,
+    ):
+        assert len(mise_token_hits(".github/workflows/ci.yml", bad)) == 1
     assert (
         mise_token_hits(".github/workflows/ci.yml", brace_literal_hs_drops_clear) == []
     )
