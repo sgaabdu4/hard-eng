@@ -8,19 +8,7 @@ import gate_config
 import pytest
 import python_dead_code as pdc
 import whole_project
-from conftest import SOURCE, commit, init
-
-
-def seed_repo(tmp_path: Path, files: dict[str, str]) -> Path:
-    root = tmp_path / "repo"
-    root.parent.mkdir(parents=True, exist_ok=True)
-    init(root)
-    for rel, content in files.items():
-        target = root / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-    commit(root, "seed")
-    return root
+from conftest import SOURCE, seed_repo
 
 
 @pytest.mark.parametrize(

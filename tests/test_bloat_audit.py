@@ -8,20 +8,7 @@ import time
 from pathlib import Path
 
 import bloat_audit
-from conftest import SOURCE, commit, init
-
-
-def seed_repo(tmp_path: Path, files: dict[str, str]) -> Path:
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    root = tmp_path / "repo"
-    init(root)
-    for rel, content in files.items():
-        target = root / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-    commit(root, "seed")
-    return root
-
+from conftest import SOURCE, seed_repo
 
 _repo = seed_repo
 
