@@ -6,7 +6,7 @@ import re
 import shlex
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -250,19 +250,60 @@ def _blob_text(root: Path, revision: str, name: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def _plan_diff_entries(
+    status: Sequence[str],
+) -> tuple[list[tuple[str, str]], list[str]]:
+    kept: list[tuple[str, str]] = []
+    deleted: list[str] = []
+    for kind, name in zip(status[0::2], status[1::2], strict=False):
+        if not name or not is_plan_path(Path(name)):
+            continue
+        if kind[:1] == "D":
+            deleted.append(name)
+        else:
+            kept.append((kind, name))
+    return kept, deleted
+
+
+def _deleted_plan_blobs(
+    root: Path,
+    point: str,
+    changed: Sequence[tuple[str, str]],
+    deleted: Sequence[str],
+) -> list[str]:
+    if not deleted or not any(kind[:1] == "A" for kind, _ in changed):
+        return []
+    return [
+        blob for old in deleted if (blob := _blob_text(root, point, old)) is not None
+    ]
+
+
+def _is_unedited_plan(
+    root: Path,
+    point: str,
+    kind: str,
+    name: str,
+    after: str,
+    deleted_blobs: Sequence[str],
+) -> bool:
+    if kind[:1] == "A":
+        return any(plan_text_unchanged(old, after) for old in deleted_blobs)
+    return plan_text_unchanged(_blob_text(root, point, name), after)
+
+
 def declined_findings(root: Path, point: str, revision: str) -> list[str]:
     """The `finding :: reason` part of each `Review declined:` line in the plans this branch changes."""
-    names = git_text(
-        root, "diff", "--name-only", "--no-renames", "-z", point, revision
+    raw = git_text(
+        root, "diff", "--name-status", "--no-renames", "-z", point, revision
     ).split("\0")
+    changed, deleted = _plan_diff_entries(raw)
+    deleted_blobs = _deleted_plan_blobs(root, point, changed, deleted)
     prefix = "Review declined:"
     lines = [
         line.strip().lstrip("-* ").strip()
-        for name in names
-        if name
-        and is_plan_path(Path(name))
-        and (text := _blob_text(root, revision, name)) is not None
-        and not plan_text_unchanged(_blob_text(root, point, name), text)
+        for kind, name in changed
+        if (text := _blob_text(root, revision, name)) is not None
+        and not _is_unedited_plan(root, point, kind, name, text, deleted_blobs)
         for line in text.splitlines()
     ]
     return [
@@ -644,16 +685,17 @@ def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
 
 
 def _edited_complete_plan(
-    root: Path, point: str, revision: str, kind: str, name: str
+    root: Path,
+    point: str,
+    revision: str,
+    kind: str,
+    name: str,
+    deleted_blobs: Sequence[str],
 ) -> bool:
     after = _blob_text(root, revision, name)
     if after is None or plan_status(after) != "Complete":
         return False
-    if kind[:1] != "A":
-        before = _blob_text(root, point, name)
-        if plan_text_unchanged(before, after):
-            return False
-    return True
+    return not _is_unedited_plan(root, point, kind, name, after, deleted_blobs)
 
 
 def enforce_push_challenge(
@@ -677,13 +719,10 @@ def enforce_push_challenge(
     if point is None or _has_clean_challenge(root, revision, point):
         return
     status, counts = _committed_change(root, point, revision)
-    changed_plans = [
-        (kind, name)
-        for kind, name in zip(status[0::2], status[1::2], strict=False)
-        if kind[:1] != "D" and is_plan_path(Path(name))
-    ]
+    changed_plans, deleted_plans = _plan_diff_entries(status)
+    deleted_blobs = _deleted_plan_blobs(root, point, changed_plans, deleted_plans)
     if not changed_plans or not any(
-        _edited_complete_plan(root, point, revision, kind, name)
+        _edited_complete_plan(root, point, revision, kind, name, deleted_blobs)
         for kind, name in changed_plans
     ):
         return

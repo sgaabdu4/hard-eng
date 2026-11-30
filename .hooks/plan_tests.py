@@ -202,14 +202,15 @@ def normalize_acceptance_line(line: str) -> str:
     if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
         return line
     arrows = list(ACCEPTANCE_ARROW.finditer(line))
-    if arrows:
-        cut = arrows[-1].end()
-        tail = line[cut:]
-        if TEST_REFERENCE.search(tail) and REF_CONNECTORS.fullmatch(
-            TEST_REFERENCE.sub("", tail)
-        ):
-            return line[:cut] + " <TEST_REFS>"
-    return TEST_REFERENCE.sub("<TEST_REF>", line)
+    if not arrows:
+        return line
+    cut = arrows[-1].end()
+    tail = line[cut:]
+    if not TEST_REFERENCE.search(tail):
+        return line
+    if REF_CONNECTORS.fullmatch(TEST_REFERENCE.sub("", tail)):
+        return line[:cut] + " <TEST_REFS>"
+    return line[:cut] + TEST_REFERENCE.sub("<TEST_REF>", tail)
 
 
 def words_without_acceptance_refs(text: str) -> list[str] | None:

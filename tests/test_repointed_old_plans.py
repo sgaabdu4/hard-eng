@@ -513,3 +513,98 @@ def test_push_challenge_and_declined_findings_ignore_repointed_historical_comple
         challenge.enforce_push_challenge(
             root, edited_rev, "refs/heads/feature", policy, base
         )
+
+    (root / NAME).unlink()
+    moved = root / "features/moved/PLAN.md"
+    moved.parent.mkdir(parents=True)
+    moved.write_text(old_base.replace(OLD_REF, NEW_REF))
+    renamed_rev = commit(root, "rename and repoint historical Complete plan").strip()
+    challenge.enforce_push_challenge(
+        root, renamed_rev, "refs/heads/feature", policy, base
+    )
+    assert challenge.declined_findings(root, base, renamed_rev) == []
+
+    moved.write_text(
+        old_base.replace(OLD_REF, NEW_REF).replace("Verify fixture", "Changed fixture")
+    )
+    renamed_edited_rev = commit(
+        root, "rename and edit historical Complete plan"
+    ).strip()
+    with pytest.raises(ValueError, match="has no independent review"):
+        challenge.enforce_push_challenge(
+            root, renamed_edited_rev, "refs/heads/feature", policy, base
+        )
+
+
+def test_pr_text_remote_reads_historical_plan_from_merge_base_when_base_tip_diverged(
+    tmp_path: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the target branch edits an old plan after the branch point, remote pr-text compares against merge_base_commit."""
+    old_base, old_repointed, active_ui = _historical_ui_plans(completed_plan)
+    merge_base_sha = "m" * 40
+    base_tip_sha = "a" * 40
+    body = _pr_body_with_look()
+    files: list[dict[str, object]] = [
+        VISIBLE_FILE,
+        {"filename": ACTIVE_NAME, "status": "added"},
+        {"filename": NAME, "status": "modified"},
+    ]
+    root, fake = _remote_pr_check(
+        tmp_path / "diverged",
+        monkeypatch,
+        body,
+        files,
+        head_files={ACTIVE_NAME: active_ui, NAME: old_repointed},
+        base_files={NAME: old_base.replace("# Fixture", "# Retitled fixture")},
+        base_sha=base_tip_sha,
+    )
+    fake.comparison = {"behind_by": 1, "merge_base_commit": {"sha": merge_base_sha}}
+    fake.ref_files[(NAME, merge_base_sha)] = old_base
+    assert pr_text.pr_text_command(root, "1") == 0
+    compare_calls = [call[-1] for call in fake.calls if "/compare/" in call[-1]]
+    assert len(compare_calls) == 1
+
+
+def test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_has_prose(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only test references after `→` are normalized, even when the proof tail includes trailing prose."""
+    from plan_tests import plan_text_unchanged
+
+    prose_row = (
+        "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job "
+        "→ `tests/ci.py::test_old` (passes on Linux)."
+    )
+    old_base = completed_plan.replace(ROW, prose_row)
+    repointed_after = old_base.replace("test_old", "test_new")
+    edited_before = old_base.replace("test_auth", "test_noop")
+    assert plan_text_unchanged(old_base, repointed_after) is True
+    assert plan_text_unchanged(old_base, edited_before) is False
+
+    no_arrow = completed_plan.replace(
+        ROW, "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job."
+    )
+    assert (
+        plan_text_unchanged(no_arrow, no_arrow.replace("test_auth", "test_noop"))
+        is False
+    )
+
+    _, _, active_ui = _historical_ui_plans(completed_plan)
+    files: list[dict[str, object]] = [
+        VISIBLE_FILE,
+        {"filename": ACTIVE_NAME, "status": "added"},
+        {"filename": NAME, "status": "modified"},
+    ]
+    root, _ = _remote_pr_check(
+        tmp_path / "before-arrow",
+        monkeypatch,
+        _pr_body_with_look(),
+        files,
+        head_files={ACTIVE_NAME: active_ui, NAME: edited_before},
+        base_files={NAME: old_base},
+    )
+    assert pr_text.pr_text_command(root, "1") == 1
+    assert "ux_reference says N/A" in capsys.readouterr().err
