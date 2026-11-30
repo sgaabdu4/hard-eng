@@ -1,6 +1,6 @@
 import subprocess
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 MERGED_SKILL = ".agents/skills/trello-coordinator/"
 SHOWN_LINES = 40
@@ -69,3 +69,64 @@ def merge_local_edits(name: str, target: Path, old: Path, content: str) -> str:
                 f"{error.msg}"
             ) from error
     return merged.stdout
+
+
+SETUP_WRITABLE_NAMES = frozenset(
+    {
+        "hard-eng.gates.json",
+        "biome.json",
+        "biome.jsonc",
+        "pyproject.toml",
+        "package.json",
+        "deno.json",
+        "deno.jsonc",
+        "setup.cfg",
+        "fallow.json",
+        "fallow.jsonc",
+        ".fallowrc.json",
+        ".fallowrc.jsonc",
+        "fallow.toml",
+        ".fallow.toml",
+        "knip.json",
+        "knip.jsonc",
+        "tsconfig.json",
+        "pre-push",
+    }
+)
+SETUP_ROOT_FILES = frozenset(
+    {
+        ".gitignore",
+        ".gitattributes",
+        ".gitleaks.toml",
+        ".mcp.json",
+        ".semgrepignore",
+        ".importlinter",
+        ".pre-commit-config.yaml",
+        ".github/hard-eng.yml",
+        ".agents/mcp_config.json",
+        ".codex/config.toml",
+    }
+)
+
+
+def maybe_setup_written(name: str, kind: str = "") -> bool:
+    """Whether `name` is a path Hard Eng's update or setup can write."""
+    from update import maybe_installed
+
+    path = PurePosixPath(name)
+    if (
+        maybe_installed(name)
+        or name in SETUP_ROOT_FILES
+        or name.startswith((".codex/", ".cursor/", ".husky/"))
+        or path.name in SETUP_WRITABLE_NAMES
+        or path.name.endswith(".hard-eng-project")
+        or (path.name.startswith("tsconfig.") and path.suffix in {".json", ".jsonc"})
+    ):
+        return True
+    if path.suffix in {".yaml", ".yml"} and path.parts[0] not in {".github", ".gitlab"}:
+        return True
+    return (
+        kind[:1] == "M"
+        and path.parent == PurePosixPath(".github/workflows")
+        and path.suffix in {".yml", ".yaml"}
+    )
