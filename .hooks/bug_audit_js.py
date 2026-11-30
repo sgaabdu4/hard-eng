@@ -105,16 +105,22 @@ def get_manifest(
     return manifest_cache[key]
 
 
-def _resolve_export_leaf(value: str, prod_pkg: str, stem: str | None) -> str | None:
-    if not value.startswith("./"):
-        return None
-    raw = value.replace("*", stem) if stem is not None else value
-    if raw.endswith(".d.ts") or "*" in raw:
-        return None
+def _resolve_local_leaf(raw: str, prod_pkg: str) -> str | None:
     rel = posixpath.normpath(raw)
     if rel == ".." or rel.startswith("../"):
         return None
     return f"{prod_pkg}/{rel}".lower() if prod_pkg else rel.lower()
+
+
+def _resolve_export_leaf(
+    value: str, prod_pkg: str, stem: str | None, allow_pkg: bool = False
+) -> str | None:
+    raw = value.replace("*", stem) if stem is not None else value
+    if not raw or "*" in raw or raw.endswith(".d.ts"):
+        return None
+    if value.startswith("./"):
+        return _resolve_local_leaf(raw, prod_pkg)
+    return f"pkg:{raw}" if allow_pkg and not value.startswith((".", "/", "#")) else None
 
 
 def _resolve_export_cond(
@@ -123,12 +129,15 @@ def _resolve_export_cond(
     prod_pkg: str,
     uses_bun: bool,
     stem: str | None = None,
+    allow_pkg: bool = False,
 ) -> str | None:
     if isinstance(value, str):
-        return _resolve_export_leaf(value, prod_pkg, stem)
+        return _resolve_export_leaf(value, prod_pkg, stem, allow_pkg)
     if isinstance(value, list):
         for sub in value:
-            if found := _resolve_export_cond(sub, cond, prod_pkg, uses_bun, stem):
+            if found := _resolve_export_cond(
+                sub, cond, prod_pkg, uses_bun, stem, allow_pkg
+            ):
                 return found
         return None
     if isinstance(value, dict):
@@ -139,7 +148,9 @@ def _resolve_export_cond(
         )
         for key, subval in value.items():
             if key in active and (
-                found := _resolve_export_cond(subval, cond, prod_pkg, uses_bun, stem)
+                found := _resolve_export_cond(
+                    subval, cond, prod_pkg, uses_bun, stem, allow_pkg
+                )
             ):
                 return found
     return None
@@ -165,9 +176,12 @@ def resolve_exports_entry(
     prod_pkg: str,
     exports: dict[str, object],
     uses_bun: bool,
+    allow_pkg: bool = False,
 ) -> tuple[bool, str | None]:
     if export_key in exports:
-        return True, _resolve_export_cond(exports[export_key], cond, prod_pkg, uses_bun)
+        return True, _resolve_export_cond(
+            exports[export_key], cond, prod_pkg, uses_bun, allow_pkg=allow_pkg
+        )
     best: tuple[int, int, str, object] | None = None
     for pat, val in exports.items():
         if matched := _match_wildcard_key(pat, export_key):
@@ -176,7 +190,9 @@ def resolve_exports_entry(
                 best = (rank[0], rank[1], matched[2], val)
     if best is None:
         return False, None
-    return True, _resolve_export_cond(best[3], cond, prod_pkg, uses_bun, best[2])
+    return True, _resolve_export_cond(
+        best[3], cond, prod_pkg, uses_bun, best[2], allow_pkg=allow_pkg
+    )
 
 
 def split_js_spec(spec: str) -> tuple[str, str]:
@@ -208,7 +224,7 @@ def resolve_one_local_js_spec(
 ) -> str | None:
     if spec.startswith("#") and manifest.imports:
         _, resolved = resolve_exports_entry(
-            spec.lower(), cond, pkg_dir, manifest.imports, uses_bun
+            spec.lower(), cond, pkg_dir, manifest.imports, uses_bun, allow_pkg=True
         )
         return resolved
     if manifest.name and manifest.exports:
