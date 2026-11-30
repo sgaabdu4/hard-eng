@@ -285,3 +285,78 @@ def test_empty_github_env_token_write_clears_inherited_job_token() -> None:
     assert mise_token_hits(".github/workflows/ci.yml", disjoint_eq_clear) == []
     assert mise_token_hits(".github/workflows/ci.yml", disjoint_neq_clear) == []
     assert mise_token_hits(".github/workflows/ci.yml", restored) == []
+
+
+def test_command_substitution_inspects_mise_and_isolates_exports() -> None:
+    unauthenticated_subst = workflow(
+        "ubuntu-latest",
+        "      - run: NODE_VERSION=$(mise latest node)\n",
+    )
+    quoted_subst = workflow(
+        "ubuntu-latest",
+        '      - run: echo "$(mise latest node)"\n',
+    )
+    single_quoted_literal = workflow(
+        "ubuntu-latest",
+        "      - run: echo '$(mise latest node)'\n",
+    )
+    multiline_leaked_export = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          X=$(export GITHUB_TOKEN=x\n"
+        "          mise latest node)\n"
+        "          mise install\n",
+    )
+    authenticated_subst = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          export GITHUB_TOKEN=$TOKEN\n"
+        "          NODE_VERSION=$(mise latest node)\n",
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", unauthenticated_subst)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", quoted_subst)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", single_quoted_literal) == []
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", multiline_leaked_export)) == 1
+    )
+    assert mise_token_hits(".github/workflows/ci.yml", authenticated_subst) == []
+
+
+def test_mutable_env_context_conditions_fail_closed_on_token_clears() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    mutable_env = workflow(
+        "ubuntu-latest",
+        "      - if: env.TOOLCHAIN == 'bootstrap'\n"
+        "        run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          echo "TOOLCHAIN=check" >> "$GITHUB_ENV"\n'
+        "      - if: env.TOOLCHAIN == 'check'\n"
+        "        run: mise install\n",
+        job_env,
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", mutable_env)) == 1
+
+
+def test_github_env_multiline_heredoc_for_other_key_does_not_credit_token() -> None:
+    other_key_heredoc = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          printf '%s\\n' 'TEST_ENV<<EOF' 'GITHUB_TOKEN=dummy' 'EOF' >> \"$GITHUB_ENV\"\n"
+        "      - run: mise install\n",
+    )
+    token_heredoc = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          printf '%s\\n' 'GITHUB_TOKEN<<EOF' \"$TOKEN\" 'EOF' >> \"$GITHUB_ENV\"\n"
+        "      - run: mise install\n",
+    )
+    empty_token_heredoc = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          printf '%s\\n' 'GITHUB_TOKEN<<EOF' '' 'EOF' >> \"$GITHUB_ENV\"\n"
+        "      - run: mise install\n",
+        "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n",
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", other_key_heredoc)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", token_heredoc) == []
+    assert len(mise_token_hits(".github/workflows/ci.yml", empty_token_heredoc)) == 1

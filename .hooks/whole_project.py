@@ -451,7 +451,7 @@ def workflow_mise_token_hits(texts: dict[str, str], skipped: set[str]) -> list[s
     ]
     if not workflows:
         return []
-    from ci_cache import mise_token_hits
+    from workflow_shell import mise_token_hits
 
     return [
         hit for name in sorted(workflows) for hit in mise_token_hits(name, texts[name])
@@ -496,7 +496,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
     ]
     if mise_hits := workflow_mise_token_hits(texts, skipped):
-        from ci_cache import MISE_TOKEN_HEADER
+        from workflow_shell import MISE_TOKEN_HEADER
 
         kinds.append((MISE_TOKEN_HEADER, mise_hits))
     blocks = [
