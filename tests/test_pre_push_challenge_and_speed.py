@@ -905,12 +905,10 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
     real_setup_written = ci_setup.setup_written
     setup_paths = {dart_yaml, "apps/web/.semgrepignore"}
 
-    def fake_setup_written(
-        root: Path, base: str, names: set[str], sources: tuple[Path, Path]
-    ) -> set[str]:
-        return real_setup_written(root, base, names, sources) | (setup_paths & names)
+    def _sw(r: Path, b: str, n: set[str], s: tuple[Path, Path]) -> set[str]:
+        return real_setup_written(r, b, n, s) | (setup_paths & n)
 
-    monkeypatch.setattr(ci_setup, "setup_written", fake_setup_written)
+    monkeypatch.setattr(ci_setup, "setup_written", _sw)
     dart_pkgs: dict[str, gate_config.Group] = {
         "app": {"path": "app", "language": "dart", "checks": []}
     }
@@ -920,34 +918,36 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
     assert small is True, reason
 
 
-K8S_PATH = "deploy/k8s/production.yaml"
-MCP_SEED = {".github/mcp.json": '{"mcpServers": {}}\n'}
-DART_PUB = {"app/pubspec.yaml": "name: app\n"}
-K8S_SEED = {**MCP_SEED, K8S_PATH: "apiVersion: v1\n"}
-MKDOCS_SEED = {**MCP_SEED, "mkdocs.yml": "plugins:\n  - search\n"}
-BIG_YAML = "".join(f"  k{i}: v{i}\n" for i in range(25))
-K8S_BIG = "apiVersion: v1\ndata:\n" + BIG_YAML
-MKDOCS_BIG = (
-    "plugins:\n  - search\nnav:\n  - Guide: guides/riverpod_lint.md\n"
-    "  - riverpod_lint: guides/riverpod_lint.md\nextra:\n" + BIG_YAML
+K8S = "deploy/k8s/production.yaml"
+MCP = {".github/mcp.json": '{"mcpServers": {}}\n'}
+PUB = {"app/pubspec.yaml": "name: app\n"}
+BIG = "".join(f"  k{i}: v{i}\n" for i in range(25))
+K8S_B = "apiVersion: v1\ndata:\n" + BIG
+MK_B = (
+    "plugins:\n  - search\nnav:\n  - G: guides/riverpod_lint.md\n  - riverpod_lint: x\n"
+    + BIG
 )
-TEN_YAML_SEED = {f"deploy/m{i}.yaml": "k: 1\n" for i in range(10)}
-TEN_YAML_EDIT = {
-    **{f"deploy/m{i}.yaml": "k: 2\n" for i in range(10)},
-    **DART_PUB,
-    "app/lib/feature.dart": "int f() => 1;\n",
+TEN_S = {f"d/m{i}.yaml": "k: 1\n" for i in range(10)}
+TEN_E = {
+    **{f"d/m{i}.yaml": "k: 2\n" for i in range(10)},
+    **PUB,
+    "app/f.dart": "int f()=>1;\n",
 }
 
 
 @pytest.mark.parametrize(
     ("edits", "seed_files", "max_grep"),
     [
-        ({".github/workflows/deploy.yml": "name: Deploy\non: [push]\n"}, None, 0),
-        ({K8S_PATH: "apiVersion: v1\nkind: ConfigMap\n"}, None, 0),
-        ({K8S_PATH: K8S_BIG}, K8S_SEED, 0),
-        ({K8S_PATH: K8S_BIG, **DART_PUB}, K8S_SEED, 1),
-        ({"mkdocs.yml": MKDOCS_BIG, **DART_PUB}, MKDOCS_SEED, 1),
-        (TEN_YAML_EDIT, TEN_YAML_SEED, 0),
+        ({".github/workflows/deploy.yml": "name: D\non: [push]\n"}, None, 0),
+        ({K8S: "apiVersion: v1\nkind: ConfigMap\n"}, None, 0),
+        ({K8S: K8S_B}, {**MCP, K8S: "apiVersion: v1\n"}, 0),
+        ({K8S: K8S_B, **PUB}, {**MCP, K8S: "apiVersion: v1\n"}, 1),
+        (
+            {"mkdocs.yml": MK_B, **PUB},
+            {**MCP, "mkdocs.yml": "plugins:\n  - search\n"},
+            1,
+        ),
+        (TEN_E, TEN_S, 0),
     ],
 )
 def test_adding_deploy_workflow_beside_update_refuses_with_zero_worktree_calls(
@@ -972,6 +972,10 @@ def test_secret_history_groups_skips_ls_files_or_uses_cached_only(
     tmp_path: Path,
 ) -> None:
     root_w, base_w = _ci_secret_repo(tmp_path / "docs-with-files")
+    cfg = json.loads((root_w / "hard-eng.gates.json").read_text())
+    cmd = ["vulture", ".", "--exclude", ".venv"]
+    cfg["shared"].append({"name": "d", "role": "dead-code", "command": cmd})
+    (root_w / "hard-eng.gates.json").write_text(json.dumps(cfg))
     with counted_git() as starts:
         assert len(gitleaks_scan.secret_history_groups(root_w, base_w)) == 1
     assert started(starts, "ls-files") == 0, starts
