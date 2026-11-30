@@ -78,6 +78,8 @@ SETUP_WRITABLE_NAMES = frozenset(
         "biome.jsonc",
         "pyproject.toml",
         "package.json",
+        "analysis_options.yaml",
+        "pubspec.yaml",
         "deno.json",
         "deno.jsonc",
         "setup.cfg",
@@ -90,6 +92,7 @@ SETUP_WRITABLE_NAMES = frozenset(
         "knip.json",
         "knip.jsonc",
         "tsconfig.json",
+        ".semgrepignore",
         "pre-push",
     }
 )
@@ -99,10 +102,10 @@ SETUP_ROOT_FILES = frozenset(
         ".gitattributes",
         ".gitleaks.toml",
         ".mcp.json",
-        ".semgrepignore",
         ".importlinter",
         ".pre-commit-config.yaml",
         ".github/hard-eng.yml",
+        ".github/mcp.json",
         ".agents/mcp_config.json",
         ".codex/config.toml",
     }
@@ -117,16 +120,20 @@ def maybe_setup_written(name: str, kind: str = "") -> bool:
     if (
         maybe_installed(name)
         or name in SETUP_ROOT_FILES
-        or name.startswith((".codex/", ".cursor/", ".husky/"))
+        or name.startswith(
+            (".codex/", ".cursor/", ".husky/", ".context-mode/", ".codebase-memory/")
+        )
         or path.name in SETUP_WRITABLE_NAMES
         or path.name.endswith(".hard-eng-project")
         or (path.name.startswith("tsconfig.") and path.suffix in {".json", ".jsonc"})
     ):
         return True
-    if path.suffix in {".yaml", ".yml"} and path.parts[0] not in {".github", ".gitlab"}:
-        return True
-    return (
+    if (
         kind[:1] == "M"
-        and path.parent == PurePosixPath(".github/workflows")
-        and path.suffix in {".yml", ".yaml"}
-    )
+        and path.suffix in {".yaml", ".yml"}
+        and path.parts[0] != ".gitlab"
+    ):
+        return path.parts[0] != ".github" or path.parent == PurePosixPath(
+            ".github/workflows"
+        )
+    return False
