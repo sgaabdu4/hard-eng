@@ -790,31 +790,24 @@ def validate_required_checks(
     if basic and starting:
         return
     shared_roles = require_shared_roles(root, config, files, secrets=not basic)
-    workspace_languages = dict(manifests)
+    packages, langs = config["packages"], dict(manifests)
     by_directory = {
         (
-            (root / group["path"]).resolve(),
-            group.get("language")
-            or workspace_languages.get(str(Path(group["path"])), ""),
-        ): group
-        for group in config["packages"]
+            (root / g["path"]).resolve(),
+            g.get("language") or langs.get(str(Path(g["path"])), ""),
+        ): g
+        for g in packages
     }
-    deno_shared_roles = {
-        gate.get("role", "")
-        for gate in config["shared"]
-        if isinstance(gate, dict)
-        and isinstance(gate.get("command"), list)
-        and gate["command"][:1] == ["deno"]
+    deno_roles = {
+        g.get("role", "")
+        for g in config["shared"]
+        if isinstance(g, dict)
+        and isinstance(cmd := g.get("command"), list)
+        and cmd[:1] == ["deno"]
     }
-    for group in config["packages"]:
+    for group in packages:
         validate_package_services(
-            root,
-            group,
-            by_directory,
-            workspace_languages,
-            shared_roles,
-            config["packages"],
-            deno_shared_roles,
+            root, group, by_directory, langs, shared_roles, packages, deno_roles
         )
     if not starting:
         from gate_hygiene import validate_gate_hygiene
