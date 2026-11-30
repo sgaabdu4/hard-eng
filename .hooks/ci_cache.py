@@ -268,41 +268,81 @@ PRINTF_SPEC = re.compile(r"%(?:%|[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[a-zA-Z])")
 PRINTF_ESCAPE = re.compile(r"\\(\\|r\\n|n)")
 
 
-def _github_env_redirect_mode(segment: list[str], redir_tokens: set[int]) -> str:
-    mode = ""
+REDIR_WORD_OPS = frozenset(
+    {">", ">|", ">>", "1>", "1>|", "1>>", "2>", "2>|", "2>>", "&>", "&>>"}
+)
+
+
+def _command_non_redir_args(
+    segment: list[str], redir_tokens: set[int]
+) -> tuple[str, list[str]]:
+    args = skip_launcher_prefix(segment)
+    if not args:
+        return "", []
+    head = PurePosixPath(args[0]).name
+    offset = len(segment) - len(args)
+    kept: list[str] = []
+    index = 1
+    while index < len(args):
+        tok = args[index]
+        if (offset + index) in redir_tokens:
+            if tok in REDIR_WORD_OPS:
+                index += 2
+                continue
+            if tok.startswith((">", "1>", "2>", "&>")):
+                index += 1
+                continue
+            kept.append(tok.split(">", 1)[0])
+        else:
+            kept.append(tok)
+        index += 1
+    return head, kept
+
+
+def _tee_writes_github_env(args: list[str]) -> tuple[bool, bool]:
+    if not any(t in GITHUB_ENV_TARGETS for t in args):
+        return False, False
+    appends = False
+    for tok in args:
+        if tok == "--":
+            break
+        if tok == "--append" or (
+            tok.startswith("-") and not tok.startswith("--") and "a" in tok[1:]
+        ):
+            appends = True
+    return True, not appends
+
+
+def _github_env_redirect_state(
+    segment: list[str], redir_tokens: set[int]
+) -> tuple[bool, bool]:
+    writes, truncated = False, False
     for i, tok in enumerate(segment):
         if i not in redir_tokens:
+            continue
+        prefix = tok.split(">", 1)[0]
+        if prefix.isdigit() and prefix != "1":
             continue
         if tok.endswith(GITHUB_ENV_APPEND_SUFFIXES) or (
             tok in {">>", "1>>", "&>>"}
             and i + 1 < len(segment)
             and segment[i + 1] in GITHUB_ENV_TARGETS
         ):
-            mode = "append"
+            writes = True
         elif tok.endswith(GITHUB_ENV_TRUNC_SUFFIXES) or (
             tok in {">", ">|", "1>", "1>|", "&>"}
             and i + 1 < len(segment)
             and segment[i + 1] in GITHUB_ENV_TARGETS
         ):
-            mode = "truncate"
-    if mode:
-        return mode
-    args = skip_launcher_prefix(segment)
-    if (
-        args
-        and PurePosixPath(args[0]).name == "tee"
-        and any(t in GITHUB_ENV_TARGETS for t in args[1:])
-    ):
-        appends = False
-        for t in args[1:]:
-            if t == "--":
-                break
-            if t == "--append" or (
-                t.startswith("-") and not t.startswith("--") and "a" in t[1:]
-            ):
-                appends = True
-        return "append" if appends else "truncate"
-    return ""
+            writes, truncated = True, True
+        else:
+            writes = False
+    head, kept = _command_non_redir_args(segment, redir_tokens)
+    if head == "tee":
+        tee_writes, tee_trunc = _tee_writes_github_env(kept)
+        writes = writes or tee_writes
+        truncated = truncated or tee_trunc
+    return writes, truncated
 
 
 def _unescape_printf_text(text: str) -> str:
@@ -360,38 +400,9 @@ def _render_echo_payload(payloads: list[str]) -> list[str]:
 
 
 def _segment_stdout_payloads(segment: list[str], redir_tokens: set[int]) -> list[str]:
-    args = skip_launcher_prefix(segment)
-    head = PurePosixPath(args[0]).name if args else ""
+    head, payloads = _command_non_redir_args(segment, redir_tokens)
     if head not in {"echo", "printf"}:
         return []
-    offset = len(segment) - len(args)
-    payloads: list[str] = []
-    index = 1
-    while index < len(args):
-        tok = args[index]
-        if (offset + index) in redir_tokens:
-            if tok in {
-                ">",
-                ">|",
-                ">>",
-                "1>",
-                "1>|",
-                "1>>",
-                "2>",
-                "2>|",
-                "2>>",
-                "&>",
-                "&>>",
-            }:
-                index += 2
-                continue
-            if tok.startswith((">", "1>", "2>", "&>")):
-                index += 1
-                continue
-            payloads.append(tok.split(">", 1)[0])
-        else:
-            payloads.append(tok)
-        index += 1
     fn = _render_printf_payload if head == "printf" else _render_echo_payload
     return fn(payloads)
 
@@ -429,14 +440,21 @@ class _GithubEnvCollector:
     added: set[str] = field(default_factory=set)
     cleared: set[str] = field(default_factory=set)
     heredoc: tuple[str, str, bool, bool, bool] | None = None
-    braces: list[tuple[bool, list[tuple[list[str], bool, bool, bool]]]] = field(
+    braces: list[tuple[bool, list[tuple[list[str], bool, bool, bool, bool]]]] = field(
         default_factory=list
     )
 
-    def apply(self, texts: list[str], *, uncond: bool, truncate: bool = False) -> None:
+    def apply(
+        self,
+        texts: list[str],
+        *,
+        uncond: bool,
+        truncate: bool = False,
+        clear_clears: bool = False,
+    ) -> None:
         if truncate:
             self.added.clear()
-            if uncond:
+            if uncond and clear_clears:
                 self.cleared.clear()
             self.heredoc = None
         for text in texts:
@@ -474,31 +492,40 @@ class _GithubEnvCollector:
             )
 
     def _close_brace(
-        self, seg: list[str], redir_tokens: set[int], *, stdout_ok: bool
+        self,
+        seg: list[str],
+        redir_tokens: set[int],
+        *,
+        stdout_ok: bool,
+        can_clear: bool,
     ) -> None:
         if not self.braces:
             return
         brace_uncond, entries = self.braces.pop()
-        outer_mode = _github_env_redirect_mode(seg, redir_tokens)
-        outer_gh = bool(outer_mode)
-        if outer_mode == "truncate":
+        outer_writes, outer_trunc = _github_env_redirect_state(seg, redir_tokens)
+        if outer_trunc:
             empty: list[str] = []
-            entries = [(empty, brace_uncond, True, True), *entries]
-        for texts, ok, is_direct, trunc in entries:
+            entries = [(empty, brace_uncond, True, True, can_clear), *entries]
+        for texts, ok, is_direct, trunc, clr in entries:
             eff = brace_uncond and ok
             if self.braces:
-                if is_direct or outer_gh:
-                    self.braces[-1][1].append((texts, eff, True, trunc))
+                if is_direct or outer_writes:
+                    self.braces[-1][1].append((texts, eff, True, trunc, clr))
                 elif stdout_ok:
-                    self.braces[-1][1].append((texts, eff, False, False))
-            elif is_direct or outer_gh:
-                self.apply(texts, uncond=eff, truncate=trunc)
+                    self.braces[-1][1].append((texts, eff, False, False, False))
+            elif is_direct or outer_writes:
+                self.apply(texts, uncond=eff, truncate=trunc, clear_clears=clr)
 
     def flush_unclosed_direct(self) -> None:
         for brace_uncond, entries in self.braces:
-            for texts, ok, is_direct, trunc in entries:
+            for texts, ok, is_direct, trunc, clr in entries:
                 if is_direct:
-                    self.apply(texts, uncond=brace_uncond and ok, truncate=trunc)
+                    self.apply(
+                        texts,
+                        uncond=brace_uncond and ok,
+                        truncate=trunc,
+                        clear_clears=clr,
+                    )
         self.braces.clear()
 
     def collect_segment(
@@ -510,24 +537,29 @@ class _GithubEnvCollector:
         piped_payloads: list[str],
         uncond: bool,
         stdout_ok: bool,
+        can_clear: bool,
     ) -> None:
         if seg[0] == "}":
-            self._close_brace(seg, redir_tokens, stdout_ok=stdout_ok)
+            self._close_brace(
+                seg, redir_tokens, stdout_ok=stdout_ok, can_clear=can_clear
+            )
             return
         payloads = _segment_stdout_payloads(seg, redir_tokens)
-        if gh_mode := _github_env_redirect_mode(seg, redir_tokens):
-            extra = heredoc if any("<<" in token for token in seg) else []
-            texts = [*(payloads or piped_payloads), *extra]
-            trunc = gh_mode == "truncate"
+        writes, trunc = _github_env_redirect_state(seg, redir_tokens)
+        if writes or trunc:
+            extra = heredoc if writes and any("<<" in token for token in seg) else []
+            texts = [*(payloads or piped_payloads), *extra] if writes else []
             if self.braces:
-                self.braces[-1][1].append((texts, uncond, True, trunc))
+                self.braces[-1][1].append((texts, uncond, True, trunc, can_clear))
             else:
-                self.apply(texts, uncond=uncond, truncate=trunc)
+                self.apply(texts, uncond=uncond, truncate=trunc, clear_clears=can_clear)
         elif self.braces and stdout_ok:
-            self.braces[-1][1].append((payloads, uncond, False, False))
+            self.braces[-1][1].append((payloads, uncond, False, False, False))
 
 
-def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
+def _update_control_depth(
+    segment: list[str], depth: int, cases: list[str]
+) -> tuple[list[str], int]:
     while segment:
         head = segment[0]
         if head == "time":
@@ -538,12 +570,41 @@ def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], in
             break
         if head in BLOCK_OPENERS:
             depth += 1
+            if head == "case":
+                cases.append("word")
         elif head in BLOCK_CLOSERS:
             depth = max(0, depth - 1)
+            if head == "esac" and cases:
+                cases.pop()
         elif head not in BLOCK_BRANCHES and head not in {"then", "do", "!"}:
             break
         segment = segment[1:]
+    if cases and cases[-1] == "word" and "in" in segment:
+        cases[-1] = "pattern"
     return segment, depth
+
+
+def _step_github_env_boundary(
+    op: str,
+    depth: int,
+    pipe_cond: bool,
+    cases: list[str],
+    subshell_conds: list[bool],
+) -> tuple[int, bool]:
+    if op in {";;", ";&", ";;&"}:
+        if cases:
+            cases[-1] = "pattern"
+        return depth, False
+    if cases and cases[-1] == "pattern":
+        if op == ")":
+            cases[-1] = "body"
+        return depth, False
+    if op == "(":
+        subshell_conds.append(pipe_cond)
+        return depth + int(pipe_cond), False
+    if op == ")" and subshell_conds:
+        return max(0, depth - int(subshell_conds.pop())), False
+    return depth, pipe_cond
 
 
 def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
@@ -551,16 +612,26 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
         return set(), set()
     collector = _GithubEnvCollector()
     depth = 0
+    cases: list[str] = []
+    subshell_conds: list[bool] = []
     for _, logical, heredoc_body in logical_shell_lines(script):
         segments = split_shell_segments(logical)
         pipe_cond = False
         for idx, cur in enumerate(segments):
+            if not cur.tokens:
+                if cur.op in {"&&", "||"}:
+                    pipe_cond = True
+                else:
+                    depth, pipe_cond = _step_github_env_boundary(
+                        cur.op, depth, pipe_cond, cases, subshell_conds
+                    )
+                continue
             if cur.op not in PIPE_OPS:
                 pipe_cond = cur.op in {"&&", "||"}
-            segment, depth = _update_control_depth(cur.tokens, depth)
+            segment, depth = _update_control_depth(cur.tokens, depth, cases)
             while segment and segment[0] == "{":
                 collector.braces.append((depth == 0 and not pipe_cond, []))
-                segment, depth = _update_control_depth(segment[1:], depth)
+                segment, depth = _update_control_depth(segment[1:], depth, cases)
             if segment:
                 drop = len(cur.tokens) - len(segment)
                 seg_redirs = {i - drop for i in cur.redir_tokens if i >= drop}
@@ -573,6 +644,7 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
                     piped_payloads=_piped_tee_payloads(segments, idx),
                     uncond=uncond,
                     stdout_ok=stdout_ok,
+                    can_clear=not cur.redirs_in,
                 )
     collector.flush_unclosed_direct()
     return collector.added, collector.cleared
