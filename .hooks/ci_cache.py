@@ -1,9 +1,27 @@
 """Report workflow cache settings and delegate CI mise token enforcement."""
 
+from __future__ import annotations
+
 import json
 import re
 import sys
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from workflow_shell import (
+    BLOCK_BRANCHES,
+    BLOCK_CLOSERS,
+    BLOCK_OPENERS,
+    MISE_TOKEN_VARS,
+    PIPE_OPS,
+    ShellSegment,
+    effective_env_tokens,
+    first_unauthenticated_mise,
+    logical_shell_lines,
+    skip_launcher_prefix,
+    skip_time_flags,
+    split_shell_segments,
+)
 
 VARIABLE_OR_SELF_HOSTED_CONDITION = re.compile(r"vars\.|self-hosted")
 
@@ -236,17 +254,333 @@ MISE_TOKEN_HEADER = (
     "(in workflow, job or step `env:`, or inline) so runners do not hit "
     "GitHub's anonymous API rate limit."
 )
+GITHUB_ENV_TARGETS = frozenset({"$GITHUB_ENV", "${GITHUB_ENV}"})
+GITHUB_ENV_APPEND_SUFFIXES = (">>$GITHUB_ENV", ">>${GITHUB_ENV}")
+GITHUB_ENV_TRUNC_SUFFIXES = (
+    ">$GITHUB_ENV",
+    ">|$GITHUB_ENV",
+    ">${GITHUB_ENV}",
+    ">|${GITHUB_ENV}",
+)
+GITHUB_ENV_LINE_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+GITHUB_ENV_HEREDOC_START = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)<<(\S+)$")
+PRINTF_SPEC = re.compile(r"%(?:%|[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[a-zA-Z])")
+PRINTF_ESCAPE = re.compile(r"\\(\\|r\\n|n)")
+
+
+def _github_env_redirect_mode(segment: list[str], redir_tokens: set[int]) -> str:
+    mode = ""
+    for i, tok in enumerate(segment):
+        if i not in redir_tokens:
+            continue
+        if tok.endswith(GITHUB_ENV_APPEND_SUFFIXES) or (
+            tok in {">>", "1>>", "&>>"}
+            and i + 1 < len(segment)
+            and segment[i + 1] in GITHUB_ENV_TARGETS
+        ):
+            mode = "append"
+        elif tok.endswith(GITHUB_ENV_TRUNC_SUFFIXES) or (
+            tok in {">", ">|", "1>", "1>|", "&>"}
+            and i + 1 < len(segment)
+            and segment[i + 1] in GITHUB_ENV_TARGETS
+        ):
+            mode = "truncate"
+    if mode:
+        return mode
+    args = skip_launcher_prefix(segment)
+    if (
+        args
+        and PurePosixPath(args[0]).name == "tee"
+        and any(t in GITHUB_ENV_TARGETS for t in args[1:])
+    ):
+        appends = False
+        for t in args[1:]:
+            if t == "--":
+                break
+            if t == "--append" or (
+                t.startswith("-") and not t.startswith("--") and "a" in t[1:]
+            ):
+                appends = True
+        return "append" if appends else "truncate"
+    return ""
+
+
+def _unescape_printf_text(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        return "\\" if match[1] == "\\" else "\n"
+
+    return PRINTF_ESCAPE.sub(replace, text)
+
+
+def _render_printf_pass(fmt: str, values: list[str], pos: int) -> tuple[str, int, bool]:
+    parts: list[str] = []
+    cursor, consumed = 0, False
+    for match in PRINTF_SPEC.finditer(fmt):
+        parts.append(_unescape_printf_text(fmt[cursor : match.start()]))
+        spec = match[0]
+        if spec == "%%":
+            parts.append("%")
+        else:
+            consumed = True
+            val = values[pos] if pos < len(values) else ""
+            pos += 1
+            parts.append(_unescape_printf_text(val) if spec.endswith("b") else val)
+        cursor = match.end()
+    parts.append(_unescape_printf_text(fmt[cursor:]))
+    return "".join(parts), pos, consumed
+
+
+def _render_printf_payload(tokens: list[str]) -> list[str]:
+    if tokens[:1] == ["-v"]:
+        return []
+    tokens = tokens[1:] if tokens[:1] == ["--"] else tokens
+    if not tokens:
+        return []
+    fmt, values, pos = tokens[0], tokens[1:], 0
+    rendered: list[str] = []
+    while True:
+        chunk, pos, consumed = _render_printf_pass(fmt, values, pos)
+        rendered.append(chunk)
+        if not consumed or pos >= len(values):
+            return rendered
+
+
+def _render_echo_payload(payloads: list[str]) -> list[str]:
+    escapes = False
+    while payloads and len(p := payloads[0]) >= 2 and p[0] == "-":
+        if not (set(p[1:]) <= {"n", "e", "E"}):
+            break
+        for ch in payloads.pop(0)[1:]:
+            if ch in {"e", "E"}:
+                escapes = ch == "e"
+    if not payloads:
+        return []
+    joined = " ".join(payloads)
+    return [_unescape_printf_text(joined) if escapes else joined]
+
+
+def _segment_stdout_payloads(segment: list[str], redir_tokens: set[int]) -> list[str]:
+    args = skip_launcher_prefix(segment)
+    head = PurePosixPath(args[0]).name if args else ""
+    if head not in {"echo", "printf"}:
+        return []
+    offset = len(segment) - len(args)
+    payloads: list[str] = []
+    index = 1
+    while index < len(args):
+        tok = args[index]
+        if (offset + index) in redir_tokens:
+            if tok in {
+                ">",
+                ">|",
+                ">>",
+                "1>",
+                "1>|",
+                "1>>",
+                "2>",
+                "2>|",
+                "2>>",
+                "&>",
+                "&>>",
+            }:
+                index += 2
+                continue
+            if tok.startswith((">", "1>", "2>", "&>")):
+                index += 1
+                continue
+            payloads.append(tok.split(">", 1)[0])
+        else:
+            payloads.append(tok)
+        index += 1
+    fn = _render_printf_payload if head == "printf" else _render_echo_payload
+    return fn(payloads)
+
+
+def _pipe_preserves_stdout(segs: list[ShellSegment], idx: int) -> bool:
+    if idx + 1 >= len(segs) or segs[idx + 1].op not in PIPE_OPS:
+        return True
+    if idx + 2 < len(segs) and segs[idx + 2].op in PIPE_OPS:
+        return False
+    nxt = segs[idx + 1]
+    if nxt.redirs_out or nxt.redirs_in:
+        return False
+    args = skip_launcher_prefix(nxt.tokens)
+    return bool(args) and PurePosixPath(args[0]).name == "tee"
+
+
+def _piped_tee_payloads(segs: list[ShellSegment], idx: int) -> list[str]:
+    cur = segs[idx]
+    args = skip_launcher_prefix(cur.tokens)
+    if (
+        not args
+        or PurePosixPath(args[0]).name != "tee"
+        or cur.op not in PIPE_OPS
+        or cur.redirs_in
+        or idx == 0
+        or segs[idx - 1].redirs_out
+    ):
+        return []
+    prev = segs[idx - 1]
+    return _segment_stdout_payloads(prev.tokens, prev.redir_tokens)
+
+
+@dataclass
+class _GithubEnvCollector:
+    added: set[str] = field(default_factory=set)
+    cleared: set[str] = field(default_factory=set)
+    heredoc: tuple[str, str, bool, bool, bool] | None = None
+    braces: list[tuple[bool, list[tuple[list[str], bool, bool, bool]]]] = field(
+        default_factory=list
+    )
+
+    def apply(self, texts: list[str], *, uncond: bool, truncate: bool = False) -> None:
+        if truncate:
+            self.added.clear()
+            if uncond:
+                self.cleared.clear()
+            self.heredoc = None
+        for text in texts:
+            for line in text.splitlines() or ([""] if text == "" else []):
+                self._apply_line(line, uncond=uncond)
+
+    def _record_value(self, var: str, *, nonempty: bool, uncond: bool) -> None:
+        if var not in MISE_TOKEN_VARS:
+            return
+        if not nonempty:
+            self.added.discard(var)
+            self.cleared.add(var)
+        elif uncond:
+            self.cleared.discard(var)
+            self.added.add(var)
+
+    def _apply_line(self, line: str, *, uncond: bool) -> None:
+        if self.heredoc is not None:
+            var, delim, uncond_ne, any_ne, open_uncond = self.heredoc
+            if line == delim:
+                self.heredoc = None
+                if open_uncond and uncond and uncond_ne:
+                    self._record_value(var, nonempty=True, uncond=True)
+                elif not any_ne or (open_uncond and not uncond_ne):
+                    self._record_value(var, nonempty=False, uncond=uncond)
+                return
+            if line.strip():
+                self.heredoc = (var, delim, uncond_ne or uncond, True, open_uncond)
+            return
+        if hmatch := GITHUB_ENV_HEREDOC_START.match(line):
+            self.heredoc = (hmatch[1], hmatch[2], False, False, uncond)
+        elif amatch := GITHUB_ENV_LINE_ASSIGN.match(line):
+            self._record_value(
+                amatch[1], nonempty=bool(amatch[2].strip()), uncond=uncond
+            )
+
+    def _close_brace(
+        self, seg: list[str], redir_tokens: set[int], *, stdout_ok: bool
+    ) -> None:
+        if not self.braces:
+            return
+        brace_uncond, entries = self.braces.pop()
+        outer_mode = _github_env_redirect_mode(seg, redir_tokens)
+        outer_gh = bool(outer_mode)
+        if outer_mode == "truncate":
+            empty: list[str] = []
+            entries = [(empty, brace_uncond, True, True), *entries]
+        for texts, ok, is_direct, trunc in entries:
+            eff = brace_uncond and ok
+            if self.braces:
+                if is_direct or outer_gh:
+                    self.braces[-1][1].append((texts, eff, True, trunc))
+                elif stdout_ok:
+                    self.braces[-1][1].append((texts, eff, False, False))
+            elif is_direct or outer_gh:
+                self.apply(texts, uncond=eff, truncate=trunc)
+
+    def flush_unclosed_direct(self) -> None:
+        for brace_uncond, entries in self.braces:
+            for texts, ok, is_direct, trunc in entries:
+                if is_direct:
+                    self.apply(texts, uncond=brace_uncond and ok, truncate=trunc)
+        self.braces.clear()
+
+    def collect_segment(
+        self,
+        seg: list[str],
+        redir_tokens: set[int],
+        heredoc: list[str],
+        *,
+        piped_payloads: list[str],
+        uncond: bool,
+        stdout_ok: bool,
+    ) -> None:
+        if seg[0] == "}":
+            self._close_brace(seg, redir_tokens, stdout_ok=stdout_ok)
+            return
+        payloads = _segment_stdout_payloads(seg, redir_tokens)
+        if gh_mode := _github_env_redirect_mode(seg, redir_tokens):
+            extra = heredoc if any("<<" in token for token in seg) else []
+            texts = [*(payloads or piped_payloads), *extra]
+            trunc = gh_mode == "truncate"
+            if self.braces:
+                self.braces[-1][1].append((texts, uncond, True, trunc))
+            else:
+                self.apply(texts, uncond=uncond, truncate=trunc)
+        elif self.braces and stdout_ok:
+            self.braces[-1][1].append((payloads, uncond, False, False))
+
+
+def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
+    while segment:
+        head = segment[0]
+        if head == "time":
+            after = skip_time_flags(segment, 1)
+            if after < len(segment) and segment[after] in (BLOCK_OPENERS | {"{", "!"}):
+                segment = segment[after:]
+                continue
+            break
+        if head in BLOCK_OPENERS:
+            depth += 1
+        elif head in BLOCK_CLOSERS:
+            depth = max(0, depth - 1)
+        elif head not in BLOCK_BRANCHES and head not in {"then", "do", "!"}:
+            break
+        segment = segment[1:]
+    return segment, depth
+
+
+def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
+    if "GITHUB_ENV" not in script:
+        return set(), set()
+    collector = _GithubEnvCollector()
+    depth = 0
+    for _, logical, heredoc_body in logical_shell_lines(script):
+        segments = split_shell_segments(logical)
+        pipe_cond = False
+        for idx, cur in enumerate(segments):
+            if cur.op not in PIPE_OPS:
+                pipe_cond = cur.op in {"&&", "||"}
+            segment, depth = _update_control_depth(cur.tokens, depth)
+            while segment and segment[0] == "{":
+                collector.braces.append((depth == 0 and not pipe_cond, []))
+                segment, depth = _update_control_depth(segment[1:], depth)
+            if segment:
+                drop = len(cur.tokens) - len(segment)
+                seg_redirs = {i - drop for i in cur.redir_tokens if i >= drop}
+                uncond = depth == 0 and not pipe_cond
+                stdout_ok = not cur.redirs_out and _pipe_preserves_stdout(segments, idx)
+                collector.collect_segment(
+                    segment,
+                    seg_redirs,
+                    heredoc_body,
+                    piped_payloads=_piped_tee_payloads(segments, idx),
+                    uncond=uncond,
+                    stdout_ok=stdout_ok,
+                )
+    collector.flush_unclosed_direct()
+    return collector.added, collector.cleared
 
 
 def _job_mise_token_hits(
     name: str, text: str, job_name: object, job: dict[str, object], wf_env: object
 ) -> list[str]:
-    from workflow_shell import (
-        effective_env_tokens,
-        first_unauthenticated_mise,
-        script_github_env_tokens,
-    )
-
     if not isinstance(steps := job.get("steps"), list):
         return []
     hits: list[str] = []
@@ -272,7 +606,7 @@ def _job_mise_token_hits(
                 f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
                 "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
             )
-        step_added, step_cleared = script_github_env_tokens(run_text)
+        step_added, step_cleared = _script_github_env_tokens(run_text)
         for is_add, names in ((False, step_cleared), (True, step_added)):
             for var in names:
                 events_by_var.setdefault(var, []).append((cond, is_add))

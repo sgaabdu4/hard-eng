@@ -814,3 +814,92 @@ def test_pipe_subshell_multiline_and_truncate_and_attached_brace_close() -> None
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", attached_close_redirect)) == 1
     )
+
+
+def test_heredoc_and_noclobber_quoted_summary_tee_and_clear_truncation() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    heredoc_and_continuation = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          cat <<'SCRIPT' >/dev/null &&\n"
+        "          cat <<'CONFIG'\n"
+        "          hello\n"
+        "          CONFIG\n"
+        "          SCRIPT\n"
+        "            mise install\n",
+    )
+    noclobber_overwrite = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          set -o noclobber\n"
+        '          echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV"\n'
+        "          printf 'MISE_DATA_DIR=/tmp/mise\\n' >| \"$GITHUB_ENV\"\n"
+        "      - run: mise install\n",
+    )
+    quoted_summary_example = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV"\n'
+        "          printf '%s\\n' 'echo MISE_DATA_DIR=/tmp/mise >$GITHUB_ENV' >> \"$GITHUB_STEP_SUMMARY\"\n"
+        "      - run: mise install\n",
+    )
+    tee_replace_with_token = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=$OLD" >> "$GITHUB_ENV"\n'
+        '          printf \'%s\\n\' "GITHUB_TOKEN=$CI_TOKEN" \'MISE_DATA_DIR=/tmp/mise\' | tee "$GITHUB_ENV" "$RUNNER_TEMP/setup.env"\n'
+        "      - run: mise install\n",
+    )
+    tee_append_with_token = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          printf \'%s\\n\' "GITHUB_TOKEN=$CI_TOKEN" | tee -a "$GITHUB_ENV" "$RUNNER_TEMP/setup.env"\n'
+        "      - run: mise install\n",
+    )
+    tee_stdin_null_to_gh_env = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          printf \'%s\\n\' "GITHUB_TOKEN=$CI_TOKEN" | tee "$GITHUB_ENV" </dev/null\n'
+        "      - run: mise install\n",
+    )
+    cond_piped_tee_to_gh_env = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          false && printf \'%s\\n\' "GITHUB_TOKEN=$CI_TOKEN" | tee "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    uncond_truncate_drops_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          echo "MISE_DATA_DIR=/tmp/mise" > "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    cond_truncate_keeps_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          if [ "$EVENT" = push ]; then echo "MISE_DATA_DIR=/tmp/mise" > "$GITHUB_ENV"; fi\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", heredoc_and_continuation)) == 1
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", noclobber_overwrite)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", quoted_summary_example) == []
+    assert mise_token_hits(".github/workflows/ci.yml", tee_replace_with_token) == []
+    assert mise_token_hits(".github/workflows/ci.yml", tee_append_with_token) == []
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", tee_stdin_null_to_gh_env)) == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", cond_piped_tee_to_gh_env)) == 1
+    )
+    assert (
+        mise_token_hits(".github/workflows/ci.yml", uncond_truncate_drops_clear) == []
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", cond_truncate_keeps_clear)) == 1
+    )
