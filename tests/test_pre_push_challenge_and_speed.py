@@ -463,6 +463,7 @@ def test_secret_history_groups_preserves_security_refusals(tmp_path: Path) -> No
         ("lint", ["env", "SHELLCHECK_OPTS=--severity=error", "shellcheck", "setup.sh"]),
         ("dead-code", ["vulture", ".", "--min-confidence", "100"]),
         ("declarations", ["deptry", ".", "--ignore", "DEP001"]),
+        ("declarations", ["deptry", ".", "--extend-exclude", "[unclosed"]),
     ):
         cfg = json.loads((root_sc / "hard-eng.gates.json").read_text())
         cfg["shared"] = [g for g in cfg["shared"] if g.get("name") != "bad"]
