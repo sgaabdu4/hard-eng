@@ -113,20 +113,6 @@ def _committed_change(
     return status, [entry for entry in parts[index:] if entry]
 
 
-def _has_blob(root: Path, revision: str, name: str) -> bool:
-    spec = f"{revision}:{name}"
-    return (
-        subprocess.run(
-            ["git", "cat-file", "-e", spec],
-            cwd=root,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-        == 0
-    )
-
-
 def _resolve_change(
     root: Path,
     point: str,
@@ -197,6 +183,80 @@ def configured_packages(root: Path, *, revision: str | None = None) -> dict[str,
     return {group["path"]: group for group in config["packages"]}
 
 
+def _revision_source_id(root: Path, ref: str) -> str | None:
+    from update import COMMIT_ID
+
+    text = held_text(root, ref, SOURCE_FILE)
+    if text is None:
+        return None
+    try:
+        value = json.loads(text).get("revision")
+    except (ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and COMMIT_ID.fullmatch(value) else None
+
+
+def _revision_update_since(
+    root: Path, point: str, revision: str
+) -> tuple[str, str] | None:
+    from update import REPAIR_SUBJECT
+
+    installed = _revision_source_id(root, revision)
+    previous = _revision_source_id(root, point)
+    if installed is None or previous is None:
+        return None
+    if installed != previous:
+        return installed, previous
+    try:
+        subjects = _git_output(
+            root, "log", "--format=%s", f"{point}..{revision}"
+        ).splitlines()
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return (installed, previous) if REPAIR_SUBJECT in subjects else None
+
+
+def _revision_update_written(
+    root: Path,
+    point: str,
+    names: set[str],
+    found: tuple[str, str],
+    revision: str,
+) -> set[str]:
+    import tempfile
+
+    from ci_setup import setup_written
+    from update import proven_installed, shared_sources
+
+    with tempfile.TemporaryDirectory(prefix="hard-eng-rev-update-") as temporary:
+        tree = Path(temporary) / "rev"
+        worktree = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
+        try:
+            subprocess.run(
+                [*worktree, "add", "--quiet", "--detach", str(tree), revision],
+                cwd=root,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+        except (subprocess.CalledProcessError, OSError):
+            return set()
+        try:
+            installed = proven_installed(tree, point, names, *found)
+            if not installed:
+                return set()
+            sources = shared_sources(*found)
+            return installed | setup_written(tree, point, names - installed, sources)
+        finally:
+            subprocess.run(
+                [*worktree, "remove", "--force", str(tree)],
+                cwd=root,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+
+
 def update_written(
     root: Path,
     point: str,
@@ -216,10 +276,11 @@ def update_written(
 
     if not any(maybe_installed(name) for name in names):
         return set()
-    if revision is not None and not (
-        _has_blob(root, revision, SOURCE_FILE) and _tip(root, "HEAD") == revision
-    ):
-        return set()
+    if revision is not None:
+        found = found or _revision_update_since(root, point, revision)
+        if found is None:
+            return set()
+        return _revision_update_written(root, point, names, found, revision)
     if (found := found or update_since(root, point)) is None:
         return set()
     installed = proven_installed(root, point, names, *found)

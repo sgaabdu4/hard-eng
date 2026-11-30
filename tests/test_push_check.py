@@ -580,6 +580,16 @@ CI_WORKFLOW = {
         "    steps:\n      - run: python3 .hooks/hard-eng.py check --base origin/main\n"
     )
 }
+FILES_SCAN: dict[str, object] = {
+    "name": "secrets-files",
+    "role": "secrets-files",
+    "command": [
+        *("gitleaks", "dir", ".", "--redact=100", "--no-banner"),
+        *("--report-format", "sarif"),
+        *("--report-path", "coverage/gitleaks-files.sarif"),
+    ],
+    "report": {"type": "gitleaks", "path": "coverage/gitleaks-files.sarif"},
+}
 HISTORY_SCAN: dict[str, object] = {
     "name": "secrets-history",
     "role": "secrets-history",
@@ -635,21 +645,11 @@ def leaves_checks_to_ci(
     shipping_policy["pre_push_checks"] = key
     shipping_policy["pre_push_mutation_seconds"] = mutation
     monkeypatch.delenv("CI", raising=False)
-    files_gate: dict[str, object] = {
-        "name": "secrets-files",
-        "role": "secrets-files",
-        "command": [
-            *("gitleaks", "dir", ".", "--redact=100", "--no-banner"),
-            *("--report-format", "sarif"),
-            *("--report-path", "coverage/gitleaks-files.sarif"),
-        ],
-        "report": {"type": "gitleaks", "path": "coverage/gitleaks-files.sarif"},
-    }
     return Pushed(
         runner,
         tmp_path,
         shipping_policy,
-        [files_gate, HISTORY_SCAN, *WORKFLOW_GATES],
+        [FILES_SCAN, HISTORY_SCAN, *WORKFLOW_GATES],
         CI_WORKFLOW,
     )
 

@@ -558,9 +558,17 @@ EXCLUDED_PUSH_BRANCHES = frozenset(
 )
 
 
-def branch_point(root: Path, revision: str, base_branch: str) -> str | None:
-    """Local merge base of `revision` with `origin/<base_branch>` or `<base_branch>`, using 0 network calls."""
-    for reference in (f"origin/{base_branch}", base_branch):
+def branch_point(
+    root: Path,
+    revision: str,
+    base_branch: str,
+    fallback_base: str | None = None,
+) -> str | None:
+    """Local merge base of `revision` with `origin/<base_branch>`, `<base_branch>`, or `fallback_base`, using 0 network calls."""
+    candidates = [f"origin/{base_branch}", base_branch]
+    if fallback_base is not None:
+        candidates.append(fallback_base)
+    for reference in candidates:
         try:
             point = git_text(root, "merge-base", revision, reference)
         except (subprocess.CalledProcessError, OSError):
@@ -598,7 +606,7 @@ def enforce_push_challenge(
         or target == f"refs/heads/{policy['base']}"
     ):
         return
-    point = branch_point(root, revision, policy["base"])
+    point = branch_point(root, revision, policy["base"], fallback_base=base)
     if point is None:
         return
     status, counts = _committed_change(root, point, revision)

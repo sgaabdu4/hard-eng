@@ -6,6 +6,7 @@ from types import ModuleType
 from unittest.mock import Mock
 
 import challenge
+import change_size
 import gate_config
 import gate_runner
 import gitleaks_scan
@@ -15,11 +16,13 @@ import pytest
 import requirement_registry
 import ship_actions
 import tool_setup
+import update
 from conftest import commit, default_policy, git, init, record_challenge
 from shipping import ShippingError, ShippingPolicy
 from test_gate_speed import counted_git, started
 from test_push_check import (
     CI_WORKFLOW,
+    FILES_SCAN,
     HISTORY_SCAN,
     WORKFLOW_GATES,
     Pushed,
@@ -31,6 +34,7 @@ from test_push_check import (
     stub_snapshot,
     update_line,
 )
+from test_updates import select_release
 
 
 def _complete_branch(
@@ -370,6 +374,9 @@ def _ci_secret_repo(
     scan_git_history: bool = True,
     history_command: list[str] | None = None,
     with_workflow: bool = True,
+    with_files_scan: bool = True,
+    with_workflow_gates: bool = True,
+    packages: list[dict[str, object]] | None = None,
 ) -> tuple[Path, str]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     root = tmp_path / "repo"
@@ -380,10 +387,15 @@ def _ci_secret_repo(
     gate_entry = dict(HISTORY_SCAN)
     if history_command is not None:
         gate_entry["command"] = history_command
+    shared: list[dict[str, object]] = [gate_entry]
+    if with_files_scan:
+        shared.append(dict(FILES_SCAN))
+    if with_workflow and with_workflow_gates:
+        shared.extend(dict(item) for item in WORKFLOW_GATES)
     config: dict[str, object] = {
-        "packages": [],
+        "packages": packages or [],
         "shipping": policy,
-        "shared": [gate_entry],
+        "shared": shared,
     }
     if not scan_git_history:
         config["scan_git_history"] = False
@@ -596,3 +608,110 @@ def test_commit_secrets_check_command_keeps_references_and_listings_active(
     assert code == 0
     assert seen_active == [(True, True)]
     assert "references" not in KEPT and "listings" not in KEPT
+
+
+def test_pre_push_enforces_challenge_on_single_branch_clone_using_fallback_base(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, base, revision = _complete_branch(
+        tmp_path, completed_plan, plan_text=completed_plan
+    )
+    # Simulate a single-branch clone with no local main or origin/main ref.
+    git(root, "branch", "-D", "main")
+    assert challenge.branch_point(root, revision, "main") is None
+    assert challenge.branch_point(root, revision, "main", fallback_base=base) == base
+    started_snap = no_snapshot(monkeypatch)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    with pytest.raises(ValueError, match="has no independent review"):
+        ship_actions.pre_push(root)
+    started_snap.assert_not_called()
+    record_challenge(root, revision, base, outcome="clean")
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+
+
+def test_secret_history_groups_keeps_non_root_package_history_gate_on_all(
+    tmp_path: Path,
+) -> None:
+    sub_gate: dict[str, object] = {
+        "name": "sub-secrets-history",
+        "role": "secrets-history",
+        "command": [
+            *("gitleaks", "git", ".", "--redact=100", "--no-banner"),
+            "--log-opts=--all",
+            *("--report-format", "sarif"),
+            *("--report-path", "coverage/sub-gitleaks-history.sarif"),
+        ],
+        "report": {"type": "gitleaks", "path": "coverage/sub-gitleaks-history.sarif"},
+    }
+    root, base = _ci_secret_repo(
+        tmp_path, packages=[{"path": "packages/sub", "checks": [sub_gate]}]
+    )
+    sub_dir = root / "packages/sub"
+    sub_dir.mkdir(parents=True)
+    (sub_dir / "README.md").write_text("sub\n")
+    groups = gitleaks_scan.secret_history_groups(root, base)
+    by_path = {group["path"]: group["checks"][0]["command"] for group in groups}
+    assert f"--log-opts={base}..HEAD" in by_path["."]
+    assert "--log-opts=--all" in by_path["packages/sub"]
+    assert f"--log-opts={base}..HEAD" not in by_path["packages/sub"]
+
+
+def test_secret_history_groups_refuses_missing_required_shared_roles(
+    tmp_path: Path,
+) -> None:
+    root_no_files, base_no_files = _ci_secret_repo(
+        tmp_path / "no-files", with_files_scan=False
+    )
+    with pytest.raises(ValueError, match="missing mandatory checks: secrets-files"):
+        gitleaks_scan.secret_history_groups(root_no_files, base_no_files)
+    with pytest.raises(ValueError, match="missing mandatory checks: secrets-files"):
+        gitleaks_scan.commit_secret_scan(root_no_files, base_no_files, 60.0)
+
+    root_no_wf_gates, base_no_wf_gates = _ci_secret_repo(
+        tmp_path / "no-wf-gates", with_workflow_gates=False
+    )
+    with pytest.raises(ValueError, match="missing mandatory checks:"):
+        gitleaks_scan.secret_history_groups(root_no_wf_gates, base_no_wf_gates)
+
+
+def test_size_verdict_revision_update_written_handles_non_head_and_dirty_tree(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = release
+    point = git(target, "rev-parse", "HEAD").strip()
+    git(target, "update-ref", "refs/heads/main", point)
+    git(target, "switch", "-qc", "feature")
+    select_release(source, monkeypatch)
+    update.update(target)
+    rev = git(target, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    expected = (True, "only files the verified Hard Eng update wrote")
+    assert change_size.size_verdict(target, revision=rev, point=point) == expected
+
+    # Dirty working-tree edits to installer-owned files do not change rev's verdict.
+    hook = target / ".hooks/hard-eng.py"
+    marker = target / ".hooks/hard-eng-source.json"
+    clean_hook, clean_marker = hook.read_text(), marker.read_text()
+    hook.write_text("# uncommitted tamper\n")
+    marker.write_text('{"revision": "0"}\n')
+    assert change_size.size_verdict(target, revision=rev, point=point) == expected
+    hook.write_text(clean_hook)
+    marker.write_text(clean_marker)
+
+    # Pushing rev while checked out on main (non-HEAD) keeps the exact same exemption.
+    git(target, "switch", "-q", "main")
+    assert change_size.size_verdict(target, revision=rev, point=point) == expected
+
+    # Tampering in a commit cannot be hidden by reverting the working tree to clean.
+    git(target, "switch", "-q", "feature")
+    hook.write_text(clean_hook + "\n# committed tamper\n")
+    tampered_rev = commit(target, "tamper with hook").strip()
+    hook.write_text(clean_hook)
+    assert (
+        change_size.size_verdict(target, revision=tampered_rev, point=point)[0] is False
+    )
