@@ -448,14 +448,9 @@ def configure_javascript(
             if not is_generated_project_typecheck(gate)
         ]
     elif "typecheck" in scripts:
-        from gate_hygiene import normalize_gate_command, unique_gate_name
+        from gate_hygiene import has_package_typecheck, unique_gate_name
 
-        cache: dict[Path, dict[str, object]] = {}
-        target = normalize_gate_command([manager, "run", "typecheck"], directory, cache)
-        if not any(
-            normalize_gate_command(gate["command"], directory, cache) == target
-            for gate in package["checks"]
-        ):
+        if not has_package_typecheck(package["checks"], directory, manager):
             used = {gate["name"].strip() for gate in package["checks"]}
             package["checks"].append(
                 {
