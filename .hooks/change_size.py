@@ -492,7 +492,11 @@ def _big_without_update(
     packages: dict[str, Group],
     revision: str,
 ) -> tuple[bool, str] | None:
-    from local_edits import dart_migration_yaml, maybe_setup_written
+    from local_edits import (
+        is_ambiguous_setup_yaml,
+        matched_setup_yaml,
+        maybe_setup_written,
+    )
 
     kinds = dict(zip(status[1::2], status[0::2], strict=False))
     has_dart = any(g.get("language") == "dart" for g in packages.values()) or any(
@@ -507,16 +511,12 @@ def _big_without_update(
         root, point, status, counts, untracked, definite, packages, revision
     ):
         return big
-    ambiguous = (
-        sorted(
-            name
-            for name in names - definite
-            if not maybe_setup_written(name, kinds.get(name, ""))
-        )
-        if has_dart
-        else []
+    ambiguous = sorted(
+        name
+        for name in names - definite
+        if is_ambiguous_setup_yaml(name, kinds.get(name, ""), has_dart=has_dart)
     )
-    extra = set(ambiguous) - dart_migration_yaml(root, revision, ambiguous)
+    extra = set(ambiguous) - matched_setup_yaml(root, revision, ambiguous)
     return (
         _big_subset(
             root, point, status, counts, untracked, definite | extra, packages, revision

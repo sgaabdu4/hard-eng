@@ -277,7 +277,12 @@ def validate_shards(gate: Gate) -> None:
 
 
 def validate_gate(
-    gate: Gate, directory: Path, report_paths: set[Path], language: str | None = None
+    gate: Gate,
+    directory: Path,
+    report_paths: set[Path],
+    language: str | None = None,
+    *,
+    check_dead_code: bool = True,
 ) -> None:
     if (
         not isinstance(gate, dict)
@@ -314,27 +319,24 @@ def validate_gate(
         raise ValueError(
             f"{gate['name']}: put the executable in command; separate tool fields are unsupported"
         )
-    from freshness import validate_gate_holds
-
-    validate_gate_holds(gate)
-    from gitleaks_scan import validate_current_files_gate
-
-    validate_current_files_gate(gate.get("role"), command)
     from command_words import direct
-    from gitleaks_scan import validate_config_variables
-
-    validate_config_variables(command)
-    found = direct(command, directory)
-    parts = [found] if found else []
     from deno_setup import validate_deno_command
+    from freshness import validate_gate_holds
+    from gitleaks_scan import validate_config_variables, validate_current_files_gate
     from python_dead_code import validate_dead_code_command
     from ruff_settings import validate_ruff_command
     from rust_settings import validate_rust_command
 
+    validate_gate_holds(gate)
+    validate_current_files_gate(gate.get("role"), command)
+    validate_config_variables(command)
+    found = direct(command, directory)
+    parts = [found] if found else []
     validate_ruff_command(parts, directory, gate.get("role"))
     validate_rust_command(parts)
     validate_deno_command(command, gate.get("role"), directory, language)
-    validate_dead_code_command(command, directory, gate.get("role"))
+    if check_dead_code:
+        validate_dead_code_command(command, directory, gate.get("role"))
     validate_named_output(gate, command, directory, report)
 
 

@@ -473,6 +473,14 @@ def test_secret_history_groups_preserves_security_refusals(tmp_path: Path) -> No
     with pytest.raises(ShippingError, match="workflow"):
         gitleaks_scan.secret_history_groups(root_wf, base_wf)
 
+    root_sc, base_sc = _ci_secret_repo(tmp_path / "sc")
+    cfg = json.loads((root_sc / "hard-eng.gates.json").read_text())
+    sc_cmd = ["env", "SHELLCHECK_OPTS=--severity=error", "shellcheck", "setup.sh"]
+    cfg["shared"].append({"name": "sh", "role": "lint", "command": sc_cmd})
+    (root_sc / "hard-eng.gates.json").write_text(json.dumps(cfg))
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        gitleaks_scan.secret_history_groups(root_sc, base_sc)
+
 
 def test_adr_checks_skip_full_tree_scans_when_no_adr_exists(tmp_path: Path) -> None:
     root = tmp_path / "repo"
@@ -870,54 +878,44 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     dart_yaml = "app/test/support/shared_test_options.yaml"
-    target, point = _update_branch_with_shipping(
-        release,
-        monkeypatch,
-        seed_files={
-            dart_yaml: "plugins:\n  flutter_skill_lints: ^1.0.0\n",
-            ".github/mcp.json": '{"mcpServers": {}}\n',
-        },
-    )
+    seed = {dart_yaml: "plugins:\n  flutter_skill_lints: ^1.0.0\n", **MCP}
+    target, point = _update_branch_with_shipping(release, monkeypatch, seed_files=seed)
     assert not (target / ".github/mcp.json").exists()
-    _write_files(
-        target,
-        {
-            dart_yaml: "plugins:\n  flutter_skill_lints: ^2.0.0\n",
-            "apps/web/.semgrepignore": "dist/\n",
-            "features/task/PLAN.md": completed_plan,
-        },
-    )
+    edits = {
+        dart_yaml: "plugins:\n  flutter_skill_lints: ^2.0.0\n",
+        "apps/web/.semgrepignore": "dist/\n",
+        "features/task/PLAN.md": completed_plan,
+    }
+    _write_files(target, edits)
     rev = commit(target, "update dart yaml, retire github mcp, add pkg ignore").strip()
     assert not local_edits.maybe_setup_written(dart_yaml, "M")
     assert local_edits.maybe_setup_written(dart_yaml, "M", has_dart=True)
-    for rel_p, kind, want in (
+    cases = [
         (".github/mcp.json", "D", True),
         ("apps/web/.semgrepignore", "A", True),
         ("app/analysis_options.yaml", "A", True),
         ("app/pubspec.yaml", "A", True),
-        (".github/workflows/deploy.yml", "A", False),
-        (".github/workflows/deploy.yml", "M", True),
-        ("deploy/k8s/production.yaml", "A", False),
-        ("deploy/k8s/production.yaml", "M", False),
-    ):
-        assert local_edits.maybe_setup_written(rel_p, kind) is want
+        (WF, "A", False),
+        (WF, "M", True),
+        (K8S, "A", False),
+        (K8S, "M", False),
+    ]
+    assert all(local_edits.maybe_setup_written(p, k) is w for p, k, w in cases)
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    real_setup_written = ci_setup.setup_written
+    real_sw = ci_setup.setup_written
     setup_paths = {dart_yaml, "apps/web/.semgrepignore"}
 
     def _sw(r: Path, b: str, n: set[str], s: tuple[Path, Path]) -> set[str]:
-        return real_setup_written(r, b, n, s) | (setup_paths & n)
+        return real_sw(r, b, n, s) | (setup_paths & n)
 
     monkeypatch.setattr(ci_setup, "setup_written", _sw)
-    dart_pkgs: dict[str, gate_config.Group] = {
+    pkgs: dict[str, gate_config.Group] = {
         "app": {"path": "app", "language": "dart", "checks": []}
     }
-    small, reason = change_size.size_verdict(
-        target, revision=rev, point=point, packages=dart_pkgs
-    )
-    assert small is True, reason
+    assert change_size.size_verdict(target, revision=rev, point=point, packages=pkgs)[0]
 
 
+WF = ".github/workflows/deploy.yml"
 K8S = "deploy/k8s/production.yaml"
 MCP = {".github/mcp.json": '{"mcpServers": {}}\n'}
 PUB = {"app/pubspec.yaml": "name: app\n"}
@@ -927,6 +925,7 @@ MK_B = (
     "plugins:\n  - search\nnav:\n  - G: guides/riverpod_lint.md\n  - riverpod_lint: x\n"
     + BIG
 )
+WF_S = {**MCP, WF: "name: D\non: [push]\n"}
 TEN_S = {f"d/m{i}.yaml": "k: 1\n" for i in range(10)}
 TEN_E = {
     **{f"d/m{i}.yaml": "k: 2\n" for i in range(10)},
@@ -938,7 +937,8 @@ TEN_E = {
 @pytest.mark.parametrize(
     ("edits", "seed_files", "max_grep"),
     [
-        ({".github/workflows/deploy.yml": "name: D\non: [push]\n"}, None, 0),
+        ({WF: "name: D\non: [push]\n"}, None, 0),
+        ({WF: "name: D\non: [push]\nenv:\n" + BIG}, WF_S, 1),
         ({K8S: "apiVersion: v1\nkind: ConfigMap\n"}, None, 0),
         ({K8S: K8S_B}, {**MCP, K8S: "apiVersion: v1\n"}, 0),
         ({K8S: K8S_B, **PUB}, {**MCP, K8S: "apiVersion: v1\n"}, 1),
