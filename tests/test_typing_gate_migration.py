@@ -696,6 +696,31 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
         colliding_root, after_cfg, repository_files(colliding_root)
     )
 
+    mise_root = _js_repo_with_gates(
+        tmp_path / "mise-typecheck",
+        shipping_policy,
+        typecheck_script="tsc --noEmit",
+        types_gates=[
+            {
+                "name": "types",
+                "role": "types",
+                "parallel": True,
+                "command": list(old_cmd),
+            },
+            {
+                "name": "project-typecheck-2",
+                "role": "project-typecheck",
+                "command": ["mise", "run", "typecheck"],
+            },
+        ],
+    )
+    installer.install(mise_root)
+    assert any(
+        g["name"] == "project-typecheck-2"
+        and g["command"] == ["mise", "run", "typecheck"]
+        for g in _load_package_checks(mise_root)
+    )
+
 
 @pytest.mark.parametrize(
     ("language", "path", "role", "strict_name", "project_name", "custom_cmd"),
