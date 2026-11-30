@@ -535,9 +535,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
     init(root)
     files = {
         "packages/api/package.json": (
-            '{"name": "@workspace/api", "exports": "./src/parse.ts"}\n'
+            '{"name": "@workspace/api", '
+            '"exports": {".": "./src/parse.ts", "./parser": "./src/parser.ts", "./alias": "./src/alias.ts"}}\n'
         ),
         "packages/api/src/parse.ts": "export const parse = (s: string) => s;\n",
+        "packages/api/src/parser.ts": "export const parseCjs = (s: string) => s;\n",
+        "packages/api/src/alias.ts": "export const parseAlias = (s: string) => s;\n",
         "packages/addon/package.json": (
             '{"name": "@workspace/addon", '
             '"exports": {"node-addons": "./src/native.mjs", "default": "./src/portable.mjs"}}\n'
@@ -564,6 +567,12 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
             'import { syncRun } from "@workspace/syncpkg"; import type from from "../src/from_only.ts";\n'
             "fc.assert(fc.property(fc.string(), (s) => parse(helper(run(syncRun(type(s))))) === s));\n"
         ),
+        "apps/web/tests/cts_type_only.test.cts": (
+            'const fc = require("fast-check");\n'
+            'import type Parser = require("@workspace/api/parser");\n'
+            'export import type Alias = require("@workspace/api/alias");\n'
+            "fc.assert(fc.property(fc.string(), (s: string) => s.length >= 0));\n"
+        ),
     }
     for rel, text in files.items():
         target = root / rel
@@ -573,6 +582,8 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
 
     for rel, body in {
         "packages/api/src/parse.ts": "export const parse = (s: string) => s.trim();\n",
+        "packages/api/src/parser.ts": "export const parseCjs = (s: string) => s.trim();\n",
+        "packages/api/src/alias.ts": "export const parseAlias = (s: string) => s.trim();\n",
         "packages/addon/src/native.mjs": "export const run = (s) => s.trim();\n",
         "packages/addon/src/portable.mjs": "export const run = (s) => s.trim();\n",
         "packages/syncpkg/src/esm.mjs": "export const syncRun = (s) => s.trim();\n",
@@ -592,6 +603,8 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
     )
     for rel, expected in {
         "packages/api/src/parse.ts": True,
+        "packages/api/src/parser.ts": False,
+        "packages/api/src/alias.ts": False,
         "packages/addon/src/native.mjs": True,
         "packages/addon/src/portable.mjs": False,
         "packages/syncpkg/src/esm.mjs": True,
