@@ -806,6 +806,7 @@ REPAIR_FILES = RULE_FILES | {
     "hard-eng.gates.json",
     ".github/workflows/hard-eng.yml",
     ".gitlab-ci.yml",
+    agent_hooks.CODEX_RULES_FILE,
 }
 INSTALLED_FILES = {
     SOURCE_FILE,

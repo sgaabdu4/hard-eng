@@ -9,7 +9,12 @@ from pathlib import Path, PurePosixPath
 from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
 
 TAKING_FILES = frozenset(
-    (".hooks/browser.py", ".hooks/ui_measure.py", ".hooks/tool_setup.py")
+    (
+        ".hooks/browser.py",
+        ".hooks/ui_measure.py",
+        ".hooks/tool_setup.py",
+        ".hooks/bun_reach.py",
+    )
 )
 TOOL_FILES = frozenset(
     (

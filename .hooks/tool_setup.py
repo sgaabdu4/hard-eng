@@ -6,7 +6,6 @@ import json
 import os
 import platform
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
+from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
 from gate_config import Gate, Group
 from project_setup import package_script_invocation
@@ -750,6 +750,7 @@ def _install_and_export(
     environment["PATH"] = os.pathsep.join(
         [str(mise.parent), environment.get("PATH", os.defpath)]
     )
+    link_bun_outside_mise(storage, environment)
     command = [
         "env",
         "MISE_NPM_PACKAGE_MANAGER=bun",
@@ -798,57 +799,6 @@ def _install_and_export(
     broken = broken_tools(retry, data_directory, timeout)
     if broken:
         raise ValueError("; ".join(reason for _, reason in broken.values()))
-
-
-def bun_node(storage: Path, environment: dict[str, str]) -> None:
-    """Run `#!/usr/bin/env node` tools on Bun, so checks prove the Bun runtime."""
-    bun = shutil.which("bun", path=environment.get("PATH"))
-    if bun is None:
-        return
-    shims = storage / "bun-node"
-    search = os.pathsep.join(
-        entry
-        for entry in environment.get("PATH", "").split(os.pathsep)
-        if Path(entry).parent != shims
-    )
-    node = shutil.which("node", path=search)
-    script = "#!/bin/sh\n"
-    if node is not None:
-        # Under Bun, miniflare's typegen fetch reaches a real parked domain, not workerd.
-        script += (
-            'case "$*" in *node_modules/.bin/wrangler*|*node_modules/wrangler/*|'
-            "*node_modules/.bin/miniflare*|*node_modules/miniflare/*) "
-            f'exec {shlex.quote(node)} "$@";; esac\n'
-        )
-        # Under Bun, React Doctor waits 30 s for an idle worker before it exits.
-        script += (
-            'case "$*" in *npm-react-doctor/*|*node_modules/.bin/react-doctor*|'
-            f'*node_modules/react-doctor/*) exec {shlex.quote(node)} "$@";; esac\n'
-        )
-    # Node runs a piped script when no script or -e/-p is named; Bun prints help and exits 0.
-    script += (
-        "piped=1\nvalue=0\n"
-        'for argument in "$@"; do\n  [ "$value" = 1 ] && { value=0; continue; }\n'
-        '  case "$argument" in\n'
-        "    -r|--require|--import|--loader) value=1;;\n"
-        "    -e*|-p*|-c|-i|-h|-v|-|--eval*|--print*|--check|--interactive|--help"
-        "|--version|--test*) piped=0;;\n    -*) ;;\n    *) piped=0;;\n  esac\ndone\n"
-        'if [ "$piped" = 1 ]; then\n  source=$(cat)\n  [ -z "$source" ] && exit 0\n'
-        f'  printf "%s\\n" "$source" | {shlex.quote(bun)} "$@" -\n  exit $?\nfi\n'
-    )
-    script += f'exec {shlex.quote(bun)} "$@"\n'
-    import hashlib
-
-    # Another Hard Eng revision in this checkout, such as a pushed update, writes its own.
-    directory = shims / hashlib.sha256(script.encode()).hexdigest()[:16]
-    directory.mkdir(parents=True, exist_ok=True)
-    shim = directory / "node"
-    if shim.is_symlink() or not shim.is_file() or shim.read_text() != script:
-        replace_file(shim, script, 0o755)
-    for target in (environment, os.environ):
-        target["PATH"] = os.pathsep.join(
-            [str(directory), target.get("PATH", os.defpath)]
-        )
 
 
 def replace_file(

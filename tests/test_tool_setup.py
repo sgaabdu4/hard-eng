@@ -712,7 +712,7 @@ def test_checkouts_on_different_revisions_keep_their_own_shims(
     old_launcher = old / "mise-launcher/2026.9.13/node_modules"
     shutil.copytree(SOURCE / ".hooks", tmp_path / "a/.hooks")
     shutil.copytree(SOURCE / ".hooks", tmp_path / "b/.hooks")
-    other = tmp_path / "b/.hooks/tool_setup.py"
+    other = tmp_path / "b/.hooks/bun_reach.py"
     other.write_text(
         other.read_text().replace(
             'script = "#!/bin/sh\\n"', 'script = "#!/bin/sh\\n# other revision\\n"'

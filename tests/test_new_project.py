@@ -342,3 +342,30 @@ def test_the_flutter_scaffold_loses_the_template_comment_of_its_runner_tests(
             "",
         )
         assert "//" not in path.read_text()
+
+
+def test_a_new_vite_project_meets_the_whole_project_ui_rule_once_ui_paths_are_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-UI-SOURCE: the scaffold's screen styles hold typed colours; the starter's own screen replaces them, so only the project's own design record is still asked for."""
+    import ui_whole
+    import whole_project
+
+    files = {
+        "package.json": "{}",
+        ".oxlintrc.json": "{}",
+        "src/App.css": ".counter {\n  color: #aa3bff;\n  padding: 5px 10px;\n}\n",
+        "src/index.css": ":root {\n  --text: #6b6375;\n}\nh1 {\n  font-size: 56px;\n}\n",
+        "src/assets/react.svg": "<svg/>\n",
+        "public/icons.svg": "<svg/>\n",
+    }
+    created(tmp_path, monkeypatch, "vite", files)
+    texts = whole_project.text_files(tmp_path, whole_project.listed_names(tmp_path))
+    found = ui_whole.ui_findings_whole(tmp_path, texts, ["src/**"], ["src/ui/**"])
+    assert found == [
+        "UI-LIBRARY.md is missing. Run `python3 .hooks/hard-eng.py ui-library --write`",
+        "DESIGN.md is missing; add it with the front matter of the design tokens",
+    ]
+    for name in ("src/App.css", "src/index.css", "src/assets/react.svg"):
+        assert not (tmp_path / name).exists()
+    assert "src/ui/button.tsx" in texts

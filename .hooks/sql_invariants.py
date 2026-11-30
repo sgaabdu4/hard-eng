@@ -1,6 +1,5 @@
 """Deterministic PostgreSQL and Supabase DDL invariant checks over replayed migrations."""
 
-import json
 import posixpath
 import re
 import tomllib
@@ -151,17 +150,11 @@ def _scope_invariant_hits(
 
 
 def _supabase_exposed_schemas(name: str, text: str) -> frozenset[str]:
+    """The schemas the config exposes; raises ValueError or TypeError when the config cannot be read."""
+    from untrusted_input import jsonc_config
+
     schemas = {"public"}
-    try:
-        data: object = (
-            tomllib.loads(text)
-            if name.endswith(".toml")
-            else json.loads(code_without_comments(text, ".js"))
-        )
-    except (tomllib.TOMLDecodeError, ValueError):
-        return DEFAULT_EXPOSED_SCHEMAS
-    if not isinstance(data, dict):
-        return DEFAULT_EXPOSED_SCHEMAS
+    data = tomllib.loads(text) if name.endswith(".toml") else jsonc_config(name, text)
     api = data.get("api")
     raw = api.get("schemas") if isinstance(api, dict) else None
     if raw is None:
@@ -371,6 +364,27 @@ def sql_invariant_findings(
     return [message for _, _, message in hits]
 
 
+def _supabase_exposed_by_folder(
+    texts: dict[str, str],
+) -> tuple[dict[str, frozenset[str]], list[str]]:
+    """Each Supabase folder with the schemas that any of its config files exposes, plus one finding for each config that cannot be read."""
+    exposed: dict[str, frozenset[str]] = {}
+    unreadable: list[str] = []
+    for name in sorted(texts):
+        if not is_supabase_config(PurePosixPath(name)):
+            continue
+        try:
+            schemas = _supabase_exposed_schemas(name, texts[name])
+        except (ValueError, TypeError) as error:
+            unreadable.append(
+                f"{name}:1 cannot be read, so the schemas that its API exposes are unknown: {error}"
+            )
+            schemas = DEFAULT_EXPOSED_SCHEMAS
+        folder = PurePosixPath(name).parent.as_posix()
+        exposed[folder] = exposed.get(folder, frozenset()) | schemas
+    return exposed, unreadable
+
+
 def sql_project_checks(
     root: Path, texts: dict[str, str], changed: set[str] | None = None
 ) -> tuple[list[str], list[str]]:
@@ -382,12 +396,13 @@ def sql_project_checks(
         and not name.startswith(UNOWNED)
         and not is_test_path(PurePosixPath(name))
     ]
+    supabase_exposed, unreadable = _supabase_exposed_by_folder(texts)
     if not sql_files:
-        return [], []
+        return [], unreadable
     skipped = generated_sources(root, sql_files)
     ordered = [(name, texts[name]) for name in sorted(sql_files) if name not in skipped]
     if not ordered:
-        return [], []
+        return [], unreadable
     active_rls, states = replay_sql_files(ordered)
     rls_hits = [
         f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
@@ -396,13 +411,6 @@ def sql_project_checks(
     grouped_files: dict[str, list[tuple[str, str]]] = {}
     for name, text in ordered:
         grouped_files.setdefault(sql_project_scope(name), []).append((name, text))
-    supabase_exposed = {
-        PurePosixPath(name).parent.as_posix(): _supabase_exposed_schemas(
-            name, texts[name]
-        )
-        for name in texts
-        if is_supabase_config(PurePosixPath(name))
-    }
     total_scopes = len(states)
     sqlite_scopes = {
         scope
@@ -426,4 +434,4 @@ def sql_project_checks(
         sqlite_scopes=sqlite_scopes,
         changed_sql=changed_sql,
     )
-    return rls_hits, invariants
+    return rls_hits, [*unreadable, *invariants]
