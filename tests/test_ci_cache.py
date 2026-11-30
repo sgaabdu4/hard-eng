@@ -548,3 +548,53 @@ def test_time_double_dash_subshell_case_and_system_time_flags() -> None:
     assert len(mise_token_hits(".github/workflows/ci.yml", sys_time_ao)) == 1
     assert len(mise_token_hits(".github/workflows/ci.yml", sys_time_env_unset)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", sys_time_inline_token) == []
+
+
+def test_timed_brace_pipeline_and_redirected_github_env_group() -> None:
+    timed_pipe = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          time { export GITHUB_TOKEN="$CI_TOKEN"; mise install; } | tee setup.log\n'
+        "          mise exec -- pytest\n",
+    )
+    timed_dd_pipe = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          time -p -- { export GITHUB_TOKEN="$CI_TOKEN"; mise install; } | tee setup.log\n'
+        "          mise exec -- pytest\n",
+    )
+    timed_group_other_file = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          time { echo "GITHUB_TOKEN=$CI_TOKEN" >> "$RUNNER_TEMP/container.env"; '
+        'echo "MISE_DATA_DIR=/tmp/mise"; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    plain_group_other_file = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { echo "GITHUB_TOKEN=$CI_TOKEN" >> "$RUNNER_TEMP/container.env"; '
+        'echo "MISE_DATA_DIR=/tmp/mise"; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    timed_group_piped_inner = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          time { echo "GITHUB_TOKEN=$CI_TOKEN" | cat > "$RUNNER_TEMP/container.env"; '
+        'echo "MISE_DATA_DIR=/tmp/mise"; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    timed_group_stdout_ok = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          time { echo "GITHUB_TOKEN=$CI_TOKEN"; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", timed_pipe)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", timed_dd_pipe)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", timed_group_other_file)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", plain_group_other_file)) == 1
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", timed_group_piped_inner)) == 1
+    )
+    assert mise_token_hits(".github/workflows/ci.yml", timed_group_stdout_ok) == []
