@@ -537,6 +537,65 @@ def test_js_equivalent_case_and_bun_launcher_types_gates_are_not_duplicated(
     validate_gate_hygiene(tmp_path, {"packages": [package], "shared": []}, set())
 
 
+def test_bun_x_no_install_types_gate_subsumes_plain_project_typecheck(
+    installer: ModuleType, tmp_path: Path, shipping_policy: ShippingPolicy
+) -> None:
+    """Setup neither adds nor retains a redundant `project-typecheck` when `types` uses `bun x --no-install tsc`."""
+    old_cmd = ["bun", "x", "--no-install", *_old_js_types_command("tsc")]
+    cases: tuple[tuple[str, list[Gate]], ...] = (
+        ("without-existing", []),
+        (
+            "with-existing",
+            [
+                {
+                    "name": "project-typecheck",
+                    "role": "project-typecheck",
+                    "parallel": True,
+                    "command": ["bun", "run", "typecheck"],
+                }
+            ],
+        ),
+    )
+    for case, extra_gates in cases:
+        root = _js_repo_with_gates(
+            tmp_path / case,
+            shipping_policy,
+            typecheck_script="tsc --noEmit",
+            types_gates=[
+                {
+                    "name": "types",
+                    "role": "types",
+                    "parallel": True,
+                    "command": list(old_cmd),
+                },
+                *extra_gates,
+            ],
+        )
+        installer.install(root)
+        checks = _load_package_checks(root)
+        assert not any(g.get("role") == "project-typecheck" for g in checks)
+        types_gates = [g for g in checks if "types" in g.get("role", "")]
+        assert len(types_gates) == 1
+        assert types_gates[0]["command"] == [
+            "bun",
+            "x",
+            "--no-install",
+            *_js_template_types_command(),
+        ]
+        config = parse_config((root / "hard-eng.gates.json").read_text())
+        validate_group(root, config["packages"][0], set())
+        validate_required_checks(root, config, repository_files(root))
+        config["packages"][0]["checks"].append(
+            {
+                "name": "project-typecheck",
+                "role": "project-typecheck",
+                "command": ["bun", "run", "typecheck"],
+            }
+        )
+        with pytest.raises(ValueError, match="subsumed by strict `types`"):
+            validate_gate_hygiene(root, config, {(".", "javascript")})
+
+
 @pytest.mark.parametrize(
     ("language", "path", "role", "strict_name", "project_name", "custom_cmd"),
     [
