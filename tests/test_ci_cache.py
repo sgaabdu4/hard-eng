@@ -435,3 +435,9 @@ def test_github_env_multiline_heredoc_for_other_key_does_not_credit_token() -> N
         )
         == 1
     )
+    until_case_subst = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          NODE_VERSION="$(until case "$RUNNER_OS" in Linux|macOS) mise latest node ;; *) false ;; esac; do sleep 1; done)"\n',
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", until_case_subst)) == 1

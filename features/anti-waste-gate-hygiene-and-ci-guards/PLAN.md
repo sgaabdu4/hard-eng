@@ -49,6 +49,9 @@ Execution: Single builder in isolated worktree plus fresh `research` subagents a
 
 Low risk: all new checks are deterministic, O(V + E)/O(N)/O(1) with zero extra git subprocesses, lazy-imported off the Stop-hook and SessionStart critical paths, and verified with zero false positives against Hard Eng, language templates, starters, and existing test suites. Static workflow `if:` analysis fails closed on arbitrary compound GitHub Actions expressions beyond simple equality/inequality disjointness. Synthetic duplicate dummy commands in `tests/test_change_filtered_judges.py` and `tests/performance/test_setup_scaling.py` and missing `GITHUB_TOKEN` in `tests/test_ci_blocking.py` test fixture `ENV` were updated to match real configurations. Undo is reverting the branch commits.
 
+- Review declined: .hooks/workflow_shell.py:805 Nested conditional body inside an already-conditional $GITHUB_ENV multiline heredoc block :: Static shell analysis tracks single-level unconditional vs conditional $GITHUB_ENV writes without full Bash path-sensitive control-flow simulation; nested conditional branches inside conditional heredocs are outside static shell-guard scope.
+- Review declined: .hooks/workflow_shell.py:746 Single $GITHUB_ENV token assignment split across two separate echo -ne and echo statements inside a brace group :: Static $GITHUB_ENV inspection evaluates complete per-statement writes rather than simulating cross-command byte-stream concatenation across echo -ne fragments; splitting KEY= and VALUE across separate commands is outside static shell-guard scope.
+
 ## ux_reference
 
 N/A — CLI validation gates and skill reference markdown only; no visible UI.
