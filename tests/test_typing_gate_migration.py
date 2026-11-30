@@ -683,6 +683,19 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
         colliding_root, colliding_cfg, repository_files(colliding_root)
     )
 
+    manifest = json.loads((colliding_root / "package.json").read_text())
+    manifest["scripts"]["typecheck"] = "tsc --noEmit"
+    (colliding_root / "package.json").write_text(json.dumps(manifest))
+    installer.install(colliding_root)
+    after_names = [g["name"] for g in _load_package_checks(colliding_root)]
+    assert "project-typecheck" in after_names
+    assert "project-typecheck-2" not in after_names
+    after_cfg = parse_config((colliding_root / "hard-eng.gates.json").read_text())
+    validate_group(colliding_root, after_cfg["packages"][0], set())
+    validate_required_checks(
+        colliding_root, after_cfg, repository_files(colliding_root)
+    )
+
 
 @pytest.mark.parametrize(
     ("language", "path", "role", "strict_name", "project_name", "custom_cmd"),

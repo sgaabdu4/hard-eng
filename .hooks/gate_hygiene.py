@@ -730,6 +730,22 @@ def unique_gate_name(base: str, used: set[str]) -> str:
     return f"{candidate}-{suffix}"
 
 
+def is_generated_project_typecheck(gate: Gate) -> bool:
+    """True when gate is an uncustomized `project-typecheck` (or numbered copy) running `run typecheck`."""
+    name = gate.get("name", "")
+    suffix = name.removeprefix("project-typecheck-")
+    numbered = (
+        name.startswith("project-typecheck-") and suffix.isascii() and suffix.isdigit()
+    )
+    return (
+        (name == "project-typecheck" or numbered)
+        and gate.get("role") == "project-typecheck"
+        and gate["command"][1:] == ["run", "typecheck"]
+        and gate.get("parallel") in (None, True)
+        and set(gate) <= {"name", "role", "command", "parallel"}
+    )
+
+
 def _tsc_boolean_flags(args: Sequence[str]) -> dict[str, bool] | None:
     """Parse pure boolean tsc/tsgo CLI flags (case-insensitive names, lowercase values)."""
     flags: dict[str, bool] = {}
