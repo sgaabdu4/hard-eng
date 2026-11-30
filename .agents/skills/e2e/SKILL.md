@@ -12,16 +12,13 @@ Select by actual surface + explicit browser/device requirements. Reuse the proje
 ```mermaid
 flowchart LR
   S{Surface} -->|Web UI| B[Existing browser E2E]
-  B -->|Recorded proof needed| V[Product Walkthrough: recorded E2E]
-  S -->|Polished web video requested| D[Product Walkthrough: video delivery]
+  B -->|Recorded proof needed| V[The runner's own video or trace of that test]
   S -->|Flutter + Riverpod| F[building-flutter-apps skill]
   S -->|Other Flutter| I[Existing Flutter integration + device tools]
   F -->|Recorded proof needed| G[Recorded proof: references/flutter.md]
   I -->|Recorded proof needed| G
   S -->|Native / React Native / desktop| N[Platform + device runner]
   S -->|API / worker / CLI / pure Dart| A[Real request / event / command boundary]
-  click V "../product-walkthrough-video/SKILL.md"
-  click D "../product-walkthrough-video/SKILL.md"
   click G "references/flutter.md"
 ```
 

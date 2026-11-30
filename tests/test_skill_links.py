@@ -12,7 +12,7 @@ from types import ModuleType
 
 import pytest
 import yaml
-from conftest import SOURCE
+from conftest import SOURCE, init, skill_folders
 from test_setup import repository
 
 FENCE = re.compile(r"^\s*(?:`{3,}|~{3,})\s*([\w-]*)")
@@ -67,18 +67,29 @@ def anchors(text: str) -> set[str]:
 
 def skill_paths(root: Path) -> set[str]:
     """Case-exact installed paths; symlinked skills keep their .agents/skills path."""
-    found: set[str] = set()
-    for directory, names, files in os.walk(root / ".agents/skills", followlinks=True):
-        relative = Path(directory).relative_to(root)
-        found.add(relative.as_posix())
-        found.update((relative / name).as_posix() for name in names + files)
+    found = {".agents/skills"}
+    for skill in skill_folders(root):
+        for directory, names, files in os.walk(skill, followlinks=True):
+            relative = Path(directory).relative_to(root)
+            found.add(relative.as_posix())
+            found.update((relative / name).as_posix() for name in names + files)
     return found
+
+
+def skill_documents(root: Path) -> list[Path]:
+    """The Markdown files of the skills in a checkout's own tree: a linked skill belongs to its submodule, and a folder that is not a skill is never opened."""
+    return [
+        document
+        for skill in skill_folders(root)
+        if not skill.is_symlink()
+        for document in sorted(skill.glob("**/*.md"))
+    ]
 
 
 def link_failures(root: Path) -> list[str]:
     failures = [
         f"{skill.name}: SKILL.md is missing; is its submodule initialized?"
-        for skill in sorted((root / ".agents/skills").iterdir())
+        for skill in skill_folders(root)
         if not (skill / "SKILL.md").is_file()
     ]
     paths = skill_paths(root)
@@ -101,7 +112,7 @@ def link_failures(root: Path) -> list[str]:
 def frontmatter_failures(root: Path) -> list[str]:
     """Hosts silently drop metadata they cannot read, so the skill stops triggering."""
     failures: list[str] = []
-    for skill in sorted((root / ".agents/skills").iterdir()):
+    for skill in skill_folders(root):
         path = skill / "SKILL.md"
         if not path.is_file():
             continue
@@ -159,7 +170,7 @@ REFERENCE_BYTES = 36000
 def size_failures(root: Path) -> list[str]:
     """Symlinked skills come from submodules that own their own size."""
     failures: list[str] = []
-    for skill in sorted((root / ".agents/skills").iterdir()):
+    for skill in skill_folders(root):
         if skill.is_symlink():
             continue
         for document in sorted(skill.rglob("*.md")):
@@ -225,7 +236,7 @@ def test_documented_commands_and_flags_exist() -> None:
     documents = [
         SOURCE / "AGENTS.md",
         SOURCE / "README.md",
-        *(SOURCE / ".agents/skills").glob("**/*.md"),
+        *skill_documents(SOURCE),
     ]
     assert command_failures(SOURCE, documents) == []
 
@@ -253,6 +264,26 @@ def test_an_unknown_command_or_flag_in_docs_fails(tmp_path: Path) -> None:
 
 def test_distributed_skill_links_resolve() -> None:
     assert link_failures(SOURCE) == []
+
+
+def test_a_leftover_folder_that_git_ignores_is_not_a_skill_and_a_broken_link_still_is(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    skills = root / ".agents/skills"
+    (skills / "kept").mkdir(parents=True)
+    (skills / "kept/SKILL.md").write_text("---\nname: kept\n---\n")
+    (skills / ".gitignore").write_text("/removed/\n")
+    package = skills / "removed/node_modules/tool"
+    package.mkdir(parents=True)
+    (package / "README.md").write_text("[guide](CONTRIBUTING.md)\n")
+    (skills / "linked").symlink_to("../skill-sources/missing")
+    assert [entry.name for entry in skill_folders(root)] == ["kept", "linked"]
+    assert link_failures(root) == [
+        "linked: SKILL.md is missing; is its submodule initialized?"
+    ]
+    assert skill_documents(root) == [skills / "kept/SKILL.md"]
 
 
 def test_installed_skill_links_resolve_without_stack_skills(

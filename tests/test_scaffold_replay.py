@@ -1,6 +1,7 @@
 """A verified update is proven from its tree, even when the base held edited scaffold files."""
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
@@ -12,14 +13,21 @@ import pytest
 import shipping
 import tool_setup
 import update
-from conftest import SOURCE, commit, default_policy, git, load_module
+from conftest import (
+    SOURCE,
+    assert_skill_removed,
+    commit,
+    default_policy,
+    git,
+    load_module,
+)
 from coverage_sources import require_listed_sources
 from gate_config import parse_config, repository_files
 from test_update_pr_refusal import loading_project
 from test_updates import fixed_revision
 from ui_whole import add_ui_library
 
-SKILL_LOCK = ".agents/skills/marketing-video/bun.lock"
+SKILL_FILE = ".agents/skills/client-report/assets/starter.html"
 WORKFLOW = ".github/workflows/hard-eng.yml"
 GENERATED_RUNNER = (
     "${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}"
@@ -32,10 +40,10 @@ def edited_base(target: Path) -> tuple[str, str]:
     original = workflow.read_text()
     assert GENERATED_RUNNER in original
     workflow.write_text(original.replace(GENERATED_RUNNER, "ubuntu-latest"))
-    lock = target / SKILL_LOCK
-    shipped = lock.read_text()
-    lock.write_text(shipped.replace("1.", "2.", 1))
-    assert lock.read_text() != shipped
+    copy = target / SKILL_FILE
+    shipped = copy.read_text()
+    copy.write_text(shipped.replace("1.", "2.", 1))
+    assert copy.read_text() != shipped
     return commit(target, "project copy of a skill file"), shipped
 
 
@@ -44,15 +52,67 @@ def test_update_that_restores_edited_skill_files_is_proven(
 ) -> None:
     source, target, _ = release
     base, shipped = edited_base(target)
-    (target / SKILL_LOCK).write_text(shipped)
+    (target / SKILL_FILE).write_text(shipped)
     commit(target, "restore the shipped skill file")
     revision = commit(source, "verified update")
     monkeypatch.setattr(update, "latest_verified", fixed_revision(revision))
     update.update(target)
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    assert git(target, "diff", "--name-only", base, "--", SKILL_LOCK) == SKILL_LOCK
+    assert git(target, "diff", "--name-only", base, "--", SKILL_FILE) == SKILL_FILE
     assert update.check_scaffold_update(target, base)
     assert GENERATED_RUNNER in (target / WORKFLOW).read_text()
+
+
+def test_update_removes_a_skill_that_the_new_release_no_longer_ships(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = release
+    skill = ".agents/skills/client-report"
+    link = ".claude/skills/client-report"
+    installed = set(git(target, "ls-files", "--", skill, link).splitlines())
+    assert link in installed
+    assert skill + "/SKILL.md" in installed
+    shutil.rmtree(source / skill)
+    revision = commit(source, "release without the skill")
+    monkeypatch.setattr(update, "latest_verified", fixed_revision(revision))
+    update.update(target)
+    assert_skill_removed(target, skill, installed)
+
+
+def test_files_that_a_removed_skill_hid_stay_hidden_after_the_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The removed recorder skill had its own `.gitignore` for the packages and recordings that its setup made; the update that removes it keeps those files out of git."""
+    source, target, _ = release
+    skill = ".agents/skills/product-walkthrough-video"
+    removed_ignore = source / ".agents/skills/.gitignore"
+    shipped = removed_ignore.read_text()
+    removed_ignore.unlink()
+    (source / skill).mkdir()
+    (source / skill / "SKILL.md").write_text("---\nname: recorder\n---\n")
+    (source / skill / ".gitignore").write_text("node_modules/\nartifacts/\n")
+    with_skill = commit(source, "earlier release that still ships the skill")
+    monkeypatch.setattr(update, "latest_verified", fixed_revision(with_skill))
+    update.update(target)
+    package = target / skill / "node_modules/tool/index.js"
+    video = target / skill / "artifacts/run.webm"
+    for made in (package, video):
+        made.parent.mkdir(parents=True)
+        made.write_text("made by the skill's setup\n")
+    assert git(target, "status", "--porcelain") == ""
+    shutil.rmtree(source / skill)
+    removed_ignore.write_text(shipped)
+    without_skill = commit(source, "release without the skill")
+    monkeypatch.setattr(update, "latest_verified", fixed_revision(without_skill))
+    base = git(target, "rev-parse", "HEAD")
+    update.update(target)
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    assert update.check_scaffold_update(target, base)
+    assert not (target / skill / "SKILL.md").exists()
+    assert not (target / ".claude/skills/product-walkthrough-video").is_symlink()
+    assert package.is_file()
+    assert video.is_file()
+    assert git(target, "status", "--porcelain") == ""
 
 
 COORDINATOR = ".agents/skills/trello-coordinator/"

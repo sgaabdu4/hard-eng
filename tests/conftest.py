@@ -172,6 +172,44 @@ def commit(root: Path, message: str) -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+def skill_folders(root: Path) -> list[Path]:
+    """Each skill of a checkout: a folder, or a link to one that a submodule owns, also when the link is broken. A plain file in the skills folder is not a skill, and neither is a folder that git ignores, such as what the setup of a removed skill left behind."""
+    names = sorted(
+        entry.name
+        for entry in (root / ".agents/skills").iterdir()
+        if entry.is_symlink() or entry.is_dir()
+    )
+    ignored = subprocess.run(
+        ["git", "check-ignore", *(f".agents/skills/{name}" for name in names)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.splitlines()
+    return [
+        root / ".agents/skills" / name
+        for name in names
+        if f".agents/skills/{name}" not in ignored
+    ]
+
+
+def assert_skill_removed(target: Path, skill: str, installed: set[str]) -> None:
+    """The head commit deleted each installed file of one skill and its link, and kept the other skills."""
+    deleted = git(
+        target,
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "--diff-filter=D",
+        "-r",
+        "HEAD",
+    )
+    assert set(deleted.splitlines()) == installed
+    assert not (target / skill).exists()
+    assert not (target / ".claude/skills" / Path(skill).name).is_symlink()
+    assert (target / ".claude/skills/he/SKILL.md").is_file()
+
+
 def init(root: Path) -> None:
     """A run reads the index once; each test builds its own repository, so a new one forgets the proofs."""
     import generated_marks
