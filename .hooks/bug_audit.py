@@ -10,7 +10,13 @@ from pathlib import Path, PurePosixPath
 from gate_config import SOURCE_FILE
 from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
-from source_scan import JAVASCRIPT, code_without_comments, without_literals
+from source_scan import (
+    JAVASCRIPT,
+    blank_spans,
+    code_without_comments,
+    scanned_spans,
+    without_literals,
+)
 
 BUG_COMMIT_RE = re.compile(
     r"\b(?:fix(?:e[ds]|ing)?|bug(?:fix)?|regress(?:ion|ed|es)?|revert(?:ed|s)?|hotfix)\b"
@@ -43,6 +49,7 @@ JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""
 JS_REQUIRE_STR_RE = re.compile(r"""\brequire\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)""")
 TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
+JS_IMPORT_BEFORE_STR_RE = re.compile(r"(?:\b(?:from|import)\s*|\brequire\s*\(\s*)$")
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
@@ -295,42 +302,10 @@ def _git_bug_commits(
 
 GENERIC_STEMS = frozenset({"index", "__init__", "mod", "main", "lib", "app", "init"})
 IMPORT_STOPWORDS = frozenset(
-    {
-        "import",
-        "from",
-        "export",
-        "require",
-        "use",
-        "pub",
-        "crate",
-        "super",
-        "self",
-        "package",
-        "dart",
-        "src",
-        "lib",
-        "app",
-        "tests",
-        "test",
-        "const",
-        "let",
-        "var",
-        "default",
-        "type",
-        "types",
-        "hypothesis",
-        "strategies",
-        "given",
-        "settings",
-        "fast",
-        "check",
-        "proptest",
-        "quickcheck",
-        "glados",
-        "pytest",
-        "vitest",
-        "jest",
-    }
+    ("import", "from", "export", "require", "use", "pub", "crate", "super", "self")
+    + ("package", "dart", "src", "lib", "app", "tests", "test", "const", "let", "var")
+    + ("default", "type", "types", "hypothesis", "strategies", "given", "settings")
+    + ("fast", "check", "proptest", "quickcheck", "glados", "pytest", "vitest", "jest")
 )
 TEST_STEM_SUFFIXES = (
     ".test",
@@ -341,11 +316,7 @@ TEST_STEM_SUFFIXES = (
     ".props",
     ".pbt",
     ".properties",
-    "_prop",
-    "_props",
-    "_pbt",
-    "_properties",
-)
+) + ("_prop", "_props", "_pbt", "_properties")
 
 
 def _normalized_test_stem(path: str) -> str:
@@ -499,11 +470,24 @@ def _js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
     return out
 
 
+def _clean_js_for_imports(text: str, suffix: str) -> str:
+    spans = (
+        (start, close)
+        for is_comment, start, close, _ in scanned_spans(text, suffix)
+        if is_comment
+        or text[start : start + 1] == "`"
+        or not JS_IMPORT_BEFORE_STR_RE.search(text, max(0, start - 32), start)
+    )
+    return blank_spans(text, spans)
+
+
 def _import_statements(name: str, text: str) -> list[str]:
     suffix = PurePosixPath(name).suffix.lower()
     if suffix in {".py", ".pyi"}:
         cleaned = HASH_COMMENT_RE.sub("", text)
-    elif suffix == ".rs" or suffix in JAVASCRIPT:
+    elif suffix in JAVASCRIPT:
+        cleaned = _clean_js_for_imports(text, suffix)
+    elif suffix == ".rs":
         cleaned = code_without_comments(text, suffix)
     else:
         cleaned = text
@@ -566,8 +550,6 @@ def _test_uses_bun(
     specs = {spec.strip().lower() for spec, _ in js_specs}
     if specs & {"bun:test", "bun"}:
         return True
-    if "node:test" in specs:
-        return False
     if not bun_dirs:
         return False
     if "" in bun_dirs:
