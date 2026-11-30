@@ -159,6 +159,7 @@ REF_CONNECTORS = re.compile(
     r"^[\s,.;:()+/&-]*(?:(?:and|or)[\s,.;:()+/&-]*)*$", re.IGNORECASE
 )
 LEADING_PROOF_PREFIX = re.compile(r"\s*(?:new\s+)?", re.IGNORECASE)
+COLON_PROOF_PREFIX = re.compile(r":\s*(?:new\s+)?$", re.IGNORECASE)
 LEADING_BULLET = re.compile(r"^\s*[-*+]\s+")
 LEADING_NUMBER = re.compile(r"^\s*(\d+)[.)]\s+")
 THEMATIC_BREAK = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
@@ -223,13 +224,21 @@ def _normalize_final_tail(tail: str) -> str:
     return TEST_REFERENCE.sub("<TEST_REF>", tail)
 
 
+def _normalize_colon_row(line: str) -> str:
+    for match in TEST_REFERENCE.finditer(line):
+        head, rest = line[: match.start()], line[match.start() :]
+        if COLON_PROOF_PREFIX.search(head) and (span := _leading_proof_span(rest)):
+            return f"{head}<TEST_REFS>{rest[span[1] :]}"
+    return line
+
+
 def normalize_acceptance_line(line: str) -> str:
-    """Normalize proof test references after `→` on a checkbox row: contiguous non-semicolon proof runs between arrows and test references after the final arrow; prose before an arrow and unmatched inter-arrow prose stay strict."""
+    """Normalize proof test references on a checkbox row: after `→`, contiguous non-semicolon proof runs between arrows and test references after the final arrow; on a row with no `→`, the first contiguous non-semicolon run that a colon introduces. Prose before an arrow or a colon, prose after a colon run and unmatched inter-arrow prose stay strict."""
     if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
         return line
     arrows = list(ACCEPTANCE_ARROW.finditer(line))
     if not arrows:
-        return line
+        return _normalize_colon_row(line)
     parts = [line[: arrows[0].end()]]
     for index, arrow in enumerate(arrows):
         if index + 1 < len(arrows):
@@ -257,7 +266,7 @@ def words_without_acceptance_refs(text: str) -> list[str] | None:
 
 
 def plan_text_unchanged(before: str | None, after: str) -> bool:
-    """The same words, or a Complete plan whose only change is the targets after `→` on its checkboxes."""
+    """The same words, or a Complete plan whose only change is the proof targets on its checkboxes."""
     if before is None:
         return False
     if plan_words(before) == plan_words(after):

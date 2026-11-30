@@ -18,6 +18,7 @@ from plans import (
     SMALL_SIZE,
     _git_output,
     _is_test,
+    _validate_shipping,
     acceptance_tests,
     default_branch_point,
     is_documentation,
@@ -685,11 +686,12 @@ def held_text(root: Path, reference: str, name: str) -> str | None:
         return None
 
 
-def fails_todays_rules(path: Path) -> bool:
+def fails_todays_rules(root: Path, path: Path) -> bool:
     if plan_status(path.read_text()) != "Complete":
         return False
     try:
         validate_plan(path)
+        _validate_shipping(root, path, "Complete")
     except ValueError:
         return True
     return False
@@ -703,7 +705,7 @@ def held_words(root: Path, reference: str, name: str) -> list[str] | None:
 def verified_test_ref_repair(
     root: Path, references: set[str], name: str, changed: set[str]
 ) -> bool:
-    """True when an old Complete plan changed only the targets after `→` on its checkboxes, whatever the form of the plan, and every new or affected target exists."""
+    """True when an old Complete plan changed only the proof targets on its checkboxes, whatever the form of the plan, and every new or affected target exists."""
     from plan_tests import missing_tests
 
     current = (root / name).read_text()
@@ -750,7 +752,7 @@ def reformatted_plans(root: Path, base: str | None, changed: set[str]) -> set[st
         for name in changed
         if is_plan_path(Path(name))
         and (root / name).is_file()
-        and fails_todays_rules(root / name)
+        and fails_todays_rules(root, root / name)
     ]
     if not failing or default_branch_point(root) is None:
         return set()
