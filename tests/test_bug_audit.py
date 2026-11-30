@@ -557,15 +557,19 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "packages/syncpkg/src/esm.mjs": "export const syncRun = (s) => s;\n",
         "packages/syncpkg/src/native.mjs": "export const syncRun = (s) => s;\n",
         "packages/syncpkg/src/fallback.mjs": "export const syncRun = (s) => s;\n",
-        "packages/codecs/package.json": (
+        "components/codecs/package.json": (
             '{"name": "@workspace/codecs", '
             '"exports": {"./decoder": "./src/decoder.mjs"}}\n'
         ),
-        "packages/codecs/src/decoder.mjs": "export const decodePkg = (s) => s;\n",
+        "components/codecs/src/decoder.mjs": "export const decodePkg = (s) => s;\n",
+        "components/rawpkg/package.json": '{"name": "@workspace/rawpkg"}\n',
+        "components/rawpkg/src/decoder.mjs": "export const decodeRaw = (s) => s;\n",
+        "components/rawpkg/src/decoder.cjs": "module.exports = { decodeRaw: (s) => s };\n",
         "apps/web/package.json": (
             '{"name": "@workspace/web", "imports": {'
             '"#parse-data": "./src/decoder.mjs", '
             '"#decode": {"node": "@workspace/codecs/decoder", "default": "./src/decoder-shim.mjs"}, '
+            '"#raw": "@workspace/rawpkg/src/decoder.mjs", '
             '"#parser": "./src/cjs_decoder.cjs"}}\n'
         ),
         "apps/web/tsconfig.json": (
@@ -591,6 +595,7 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
             'import { syncRun } from "@workspace/syncpkg"; import type from from "../src/from_only.ts";\n'
             'import { decodeHash } from "#parse-data";\n'
             'import { decodePkg } from "#decode";\n'
+            'import { decodeRaw } from "#raw";\n'
             'import { cleanUtil } from "@app/utilities.js";\n'
             "import type * as\n"
             "  NsParser\n"
@@ -598,7 +603,7 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
             "import * as\n"
             "  parser\n"
             '  from "../src/legacy/decode.ts";\n'
-            "fc.assert(fc.property(fc.string(), (s) => parse(helper(run(syncRun(type(cleanUtil(decodePkg(decodeHash(parser.decode(s))))))))) === s));\n"
+            "fc.assert(fc.property(fc.string(), (s) => parse(helper(run(syncRun(type(cleanUtil(decodeRaw(decodePkg(decodeHash(parser.decode(s)))))))))) === s));\n"
         ),
         "apps/web/tests/cts_type_only.test.cts": (
             'const fc = require("fast-check");\n'
@@ -634,7 +639,9 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/secret.ts": "export type Secret = string;\nexport const sec = 2;\n",
         "apps/web/src/type.ts": "export default (s: string) => s.trim();\n",
         "apps/web/src/from_only.ts": "export type from = string;\nexport const f = 2;\n",
-        "packages/codecs/src/decoder.mjs": "export const decodePkg = (s) => s.trim();\n",
+        "components/codecs/src/decoder.mjs": "export const decodePkg = (s) => s.trim();\n",
+        "components/rawpkg/src/decoder.mjs": "export const decodeRaw = (s) => s.trim();\n",
+        "components/rawpkg/src/decoder.cjs": "module.exports = { decodeRaw: (s) => s.trim() };\n",
         "apps/web/src/legacy/decode.ts": "export const decode = (s: string) => s.trim();\n",
         "apps/web/src/parser.ts": "export const parseLocal = (s: string) => s.trim();\n",
         "apps/web/src/decoder.mjs": "export const decodeHash = (s) => s.trim();\n",
@@ -660,7 +667,9 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "packages/syncpkg/src/esm.mjs": True,
         "packages/syncpkg/src/native.mjs": False,
         "packages/syncpkg/src/fallback.mjs": False,
-        "packages/codecs/src/decoder.mjs": True,
+        "components/codecs/src/decoder.mjs": True,
+        "components/rawpkg/src/decoder.mjs": True,
+        "components/rawpkg/src/decoder.cjs": False,
         "apps/web/src/a.ts": False,
         "apps/web/src/ok.ts": True,
         "apps/web/src/secret.ts": False,

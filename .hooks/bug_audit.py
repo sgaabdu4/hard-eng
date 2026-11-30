@@ -603,6 +603,8 @@ def _build_pbt_test_meta(
         else JsPkgManifest()
     )
     meta = _parse_pbt_test_meta(name, text, manifest)
+    if pkg_dir:
+        meta.pkg_root = pkg_dir.lower()
     meta.uses_bun = test_uses_bun(name, meta.js_pkg_imports, bun_dirs)
     if pkg_dir is not None and meta.js_pkg_imports:
         _resolve_local_js_specs(meta, pkg_dir, manifest)
@@ -658,7 +660,8 @@ def _target_module_parts(
     pkg_segs = tuple(
         s.lower() for s in IDENT_RE.findall(PurePosixPath(prod_pkg).name.lower())
     )
-    rel = [p.lower() for p in PurePosixPath(path).parts[2:]]
+    pkg_depth = len(PurePosixPath(prod_pkg).parts)
+    rel = [p.lower() for p in PurePosixPath(path).parts[pkg_depth:]]
     if not rel:
         return pkg_segs, ()
     rel[-1] = PurePosixPath(rel[-1]).stem
@@ -687,6 +690,25 @@ class ProdTarget:
     manifest: JsPkgManifest = field(default_factory=JsPkgManifest)
 
 
+def _match_unexported_js_subpath(
+    raw_subpath: str, mod_parts: tuple[str, ...], target: ProdTarget
+) -> bool:
+    if target.pkg is None:
+        return False
+    rel = posixpath.normpath(raw_subpath)
+    if rel == ".." or rel.startswith("../"):
+        return False
+    norm = f"{target.pkg}/{rel}".lower()
+    if PurePosixPath(norm).suffix in CODE_SUFFIXES:
+        return norm == target.path.lower()
+    if norm.removesuffix("/index") in target.target_paths:
+        return True
+    sub_parts = _strip_src_prefix(
+        tuple(p for p in rel.removesuffix("/index").split("/") if p), "js"
+    )
+    return sub_parts == mod_parts
+
+
 def _js_pkg_import_matches(
     spec: str,
     cond: str,
@@ -705,12 +727,9 @@ def _js_pkg_import_matches(
     )
     if matched_exports:
         return resolved is not None and _export_norm_matches(resolved, target)
-    if not raw_subpath:
+    if target.manifest.exports or not raw_subpath:
         return False
-    sub_parts = _strip_src_prefix(
-        tuple(p for p in raw_subpath.removesuffix("/index").split("/") if p), "js"
-    )
-    return sub_parts == mod_parts
+    return _match_unexported_js_subpath(raw_subpath, mod_parts, target)
 
 
 def _py_rs_module_matches(
@@ -766,10 +785,14 @@ def _file_pbt_coverage(
 ) -> tuple[bool, list[str]]:
     exact_stem, import_keys, target_paths = _target_keys(path)
     prod_lang = _lang_family(path)
-    prod_pkg = _package_root(path)
+    pkg_dir = nearest_pkg_dir(path, pkg_dirs) if prod_lang == "js" else None
+    prod_pkg = (pkg_dir.lower() if pkg_dir else None) or _package_root(path)
+    manifest_dir = (
+        pkg_dir if pkg_dir else (pkg_dirs.get(prod_pkg, prod_pkg) if prod_pkg else None)
+    )
     manifest = (
-        get_manifest(root, pkg_dirs.get(prod_pkg, prod_pkg), manifest_cache)
-        if prod_lang == "js" and prod_pkg is not None
+        get_manifest(root, manifest_dir, manifest_cache)
+        if prod_lang == "js" and manifest_dir is not None
         else JsPkgManifest()
     )
     target = ProdTarget(
