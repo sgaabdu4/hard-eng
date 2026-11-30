@@ -443,6 +443,8 @@ def _vulture_hits(
     directory: Path,
     location: str,
     text: str | None = None,
+    *,
+    check_excludes: bool = True,
 ) -> list[str]:
     hits: list[str] = []
     place = _make_placer(location, "tool.vulture", text)
@@ -459,7 +461,7 @@ def _vulture_hits(
         hits.append(f"{place('make_whitelist')} enables vulture make_whitelist")
     hits += _vulture_ignore_hits(config, directory, place)
     exclude = _string_list(config.get("exclude"))
-    if exclude:
+    if check_excludes and exclude:
         dropped = [
             rel
             for rel in package_python_files(directory)
@@ -713,9 +715,11 @@ def _deptry_hits(
     directory: Path,
     location: str,
     text: str | None = None,
+    *,
+    check_excludes: bool = True,
 ) -> list[str]:
-    hits: list[str] = []
     place = _make_placer(location, "tool.deptry", text)
+    hits: list[str] = []
     ignore = cast("tuple[str, ...]", config.get("ignore", ()))
     if ignore:
         hits.append(f"{place('ignore')} ignores deptry rules {', '.join(ignore)}")
@@ -727,7 +731,7 @@ def _deptry_hits(
         )
     custom_exclude = cast("tuple[str, ...]", config.get("exclude", ()))
     extend_exclude = cast("tuple[str, ...]", config.get("extend_exclude", ()))
-    if custom_exclude or extend_exclude:
+    if check_excludes and (custom_exclude or extend_exclude):
         non_default = [
             rel
             for rel in package_python_files(directory)
@@ -768,7 +772,9 @@ def settings_switch_offs(root: Path, name: str, text: str) -> list[str]:
     return hits
 
 
-def _validate_vulture_args(v_args: list[str], directory: Path) -> list[str]:
+def _validate_vulture_args(
+    v_args: list[str], directory: Path, *, check_excludes: bool = True
+) -> list[str]:
     cli = parse_vulture_cli(v_args)
     found: list[str] = []
     if unknown := _string_list(cli.get("unknown_flags")):
@@ -780,11 +786,15 @@ def _validate_vulture_args(v_args: list[str], directory: Path) -> list[str]:
         found.append("vulture --config points outside the package")
     else:
         resolved = resolve_vulture_config(directory, v_args)
-        found += _vulture_hits(resolved, directory, "vulture gate")
+        found += _vulture_hits(
+            resolved, directory, "vulture gate", check_excludes=check_excludes
+        )
     return found
 
 
-def _validate_deptry_args(d_args: list[str], directory: Path) -> list[str]:
+def _validate_deptry_args(
+    d_args: list[str], directory: Path, *, check_excludes: bool = True
+) -> list[str]:
     cli = parse_deptry_cli(d_args)
     found: list[str] = []
     if unknown := _string_list(cli.get("unknown_flags")):
@@ -794,19 +804,27 @@ def _validate_deptry_args(d_args: list[str], directory: Path) -> list[str]:
         found.append("deptry --config points outside the package")
     else:
         resolved = resolve_deptry_config(directory, d_args)
-        found += _deptry_hits(resolved, directory, "deptry gate")
+        found += _deptry_hits(
+            resolved, directory, "deptry gate", check_excludes=check_excludes
+        )
     return found
 
 
 def validate_dead_code_command(
-    command: list[str], directory: Path, _role: object = None
+    command: list[str],
+    directory: Path,
+    _role: object = None,
+    *,
+    check_excludes: bool = True,
 ) -> None:
     """Refuse Vulture or Deptry gate commands whose CLI flags or config weaken checks."""
     found: list[str] = []
     if (v_args := vulture_command(command)) is not None:
-        found += _validate_vulture_args(v_args, directory)
+        found += _validate_vulture_args(
+            v_args, directory, check_excludes=check_excludes
+        )
     if (d_args := deptry_command(command)) is not None:
-        found += _validate_deptry_args(d_args, directory)
+        found += _validate_deptry_args(d_args, directory, check_excludes=check_excludes)
     if found:
         raise ValueError(
             "HE-NO-SWITCH-OFF: A vulture or deptry gate must not weaken or ignore findings: "

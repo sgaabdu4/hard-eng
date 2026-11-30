@@ -403,9 +403,7 @@ def _ci_secret_repo(
         config["scan_git_history"] = False
     (root / "hard-eng.gates.json").write_text(json.dumps(config))
     if with_workflow:
-        for name, text in CI_WORKFLOW.items():
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(text)
+        _write_files(root, CI_WORKFLOW)
     base = commit(root, "base").strip()
     (root / "change.py").write_text("value = 1\n")
     commit(root, "change")
@@ -420,20 +418,16 @@ def test_commit_secret_scan_skips_load_groups_and_uses_offline_outside_ci(
     expected_offline: bool,
 ) -> None:
     root, base = _ci_secret_repo(tmp_path)
-    if ci_env:
-        monkeypatch.setenv("CI", ci_env)
-    else:
-        monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(
-        gate_config,
-        "load_groups",
-        Mock(side_effect=AssertionError("load_groups must not run")),
+    monkeypatch.setenv("CI", ci_env) if ci_env else monkeypatch.delenv(
+        "CI", raising=False
     )
+    bad = Mock(side_effect=AssertionError("load_groups must not run"))
+    monkeypatch.setattr(gate_config, "load_groups", bad)
     batch = Mock()
     monkeypatch.setattr(tool_setup, "provision_batch", batch)
     ran: list[list[gate_config.Group]] = []
 
-    def fake_run(groups: list[gate_config.Group], _timeout: float, _base: None) -> bool:
+    def fake_run(groups: list[gate_config.Group], _t: float, _b: None) -> bool:
         ran.append(groups)
         return False
 
@@ -443,8 +437,6 @@ def test_commit_secret_scan_skips_load_groups_and_uses_offline_outside_ci(
     assert batch.call_args.kwargs == {"offline": expected_offline}
     assert len(ran) == 1 and len(ran[0]) == 1
     assert f"--log-opts={base}..HEAD" in ran[0][0]["checks"][0]["command"]
-
-    # Default provision_tools(offline=None) preserves 2-arg provision_batch callers.
     two_arg = Mock()
     monkeypatch.setattr(tool_setup, "provision_batch", two_arg)
     tool_setup.provision_tools(root, ran[0], 60.0)
@@ -457,14 +449,7 @@ def test_secret_history_groups_preserves_security_refusals(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
         gitleaks_scan.secret_history_groups(root_off, base_off)
 
-    bad_cmd = [
-        "gitleaks",
-        "git",
-        ".",
-        "--log-opts=HEAD~1..HEAD",
-        "--report-path",
-        "coverage/gitleaks-history.sarif",
-    ]
+    bad_cmd = ["gitleaks", "git", ".", "--log-opts=HEAD~1..HEAD", "--report-path", "g"]
     root_cmd, base_cmd = _ci_secret_repo(tmp_path / "cmd", history_command=bad_cmd)
     with pytest.raises(ValueError, match="--log-opts=--all"):
         gitleaks_scan.secret_history_groups(root_cmd, base_cmd)
@@ -474,12 +459,17 @@ def test_secret_history_groups_preserves_security_refusals(tmp_path: Path) -> No
         gitleaks_scan.secret_history_groups(root_wf, base_wf)
 
     root_sc, base_sc = _ci_secret_repo(tmp_path / "sc")
-    cfg = json.loads((root_sc / "hard-eng.gates.json").read_text())
-    sc_cmd = ["env", "SHELLCHECK_OPTS=--severity=error", "shellcheck", "setup.sh"]
-    cfg["shared"].append({"name": "sh", "role": "lint", "command": sc_cmd})
-    (root_sc / "hard-eng.gates.json").write_text(json.dumps(cfg))
-    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
-        gitleaks_scan.secret_history_groups(root_sc, base_sc)
+    for role, bad in (
+        ("lint", ["env", "SHELLCHECK_OPTS=--severity=error", "shellcheck", "setup.sh"]),
+        ("dead-code", ["vulture", ".", "--min-confidence", "100"]),
+        ("declarations", ["deptry", ".", "--ignore", "DEP001"]),
+    ):
+        cfg = json.loads((root_sc / "hard-eng.gates.json").read_text())
+        cfg["shared"] = [g for g in cfg["shared"] if g.get("name") != "bad"]
+        cfg["shared"].append({"name": "bad", "role": role, "command": bad})
+        (root_sc / "hard-eng.gates.json").write_text(json.dumps(cfg))
+        with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+            gitleaks_scan.secret_history_groups(root_sc, base_sc)
 
 
 def test_adr_checks_skip_full_tree_scans_when_no_adr_exists(tmp_path: Path) -> None:
@@ -878,16 +868,22 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     dart_yaml = "app/test/support/shared_test_options.yaml"
-    seed = {dart_yaml: "plugins:\n  flutter_skill_lints: ^1.0.0\n", **MCP}
+    wf_mig = ".github/workflows/ci.yml"
+    seed = {
+        dart_yaml: "plugins:\n  flutter_skill_lints: ^1.0.0\n",
+        wf_mig: "env:\n  MISE_DATA_DIR: ${{ runner.temp }}/hard-eng-tools/mise\n",
+        **MCP,
+    }
     target, point = _update_branch_with_shipping(release, monkeypatch, seed_files=seed)
     assert not (target / ".github/mcp.json").exists()
     edits = {
         dart_yaml: "plugins:\n  flutter_skill_lints: ^2.0.0\n",
+        wf_mig: "env:\n  MISE_DATA_DIR: /opt/cache/mise\n",
         "apps/web/.semgrepignore": "dist/\n",
         "features/task/PLAN.md": completed_plan,
     }
     _write_files(target, edits)
-    rev = commit(target, "update dart yaml, retire github mcp, add pkg ignore").strip()
+    rev = commit(target, "update dart yaml, workflow marker, mcp, pkg ignore").strip()
     assert not local_edits.maybe_setup_written(dart_yaml, "M")
     assert local_edits.maybe_setup_written(dart_yaml, "M", has_dart=True)
     cases = [
@@ -903,7 +899,7 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
     assert all(local_edits.maybe_setup_written(p, k) is w for p, k, w in cases)
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
     real_sw = ci_setup.setup_written
-    setup_paths = {dart_yaml, "apps/web/.semgrepignore"}
+    setup_paths = {dart_yaml, wf_mig, "apps/web/.semgrepignore"}
 
     def _sw(r: Path, b: str, n: set[str], s: tuple[Path, Path]) -> set[str]:
         return real_sw(r, b, n, s) | (setup_paths & n)
