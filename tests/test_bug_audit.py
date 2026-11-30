@@ -562,6 +562,8 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/secret.ts": "export type Secret = string;\nexport const sec = 1;\n",
         "apps/web/src/type.ts": "export default (s: string) => s;\n",
         "apps/web/src/from_only.ts": "export type from = string;\nexport const f = 1;\n",
+        "apps/web/src/legacy/decode.ts": "export const decode = (s: string) => s;\n",
+        "apps/web/src/parser.ts": "export const parseLocal = (s: string) => s;\n",
         "apps/web/tests/mixed.test.ts": (
             'import fc from "fast-check";\n'
             'import type { Foo } from "../src/a"; import { parse } from "@workspace/api";\n'
@@ -571,7 +573,10 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
             "import type * as\n"
             "  NsParser\n"
             '  from "@workspace/api/ns";\n'
-            "fc.assert(fc.property(fc.string(), (s) => parse(helper(run(syncRun(type(s))))) === s));\n"
+            "import * as\n"
+            "  parser\n"
+            '  from "../src/legacy/decode.ts";\n'
+            "fc.assert(fc.property(fc.string(), (s) => parse(helper(run(syncRun(type(parser.decode(s)))))) === s));\n"
         ),
         "apps/web/tests/cts_type_only.test.cts": (
             'const fc = require("fast-check");\n'
@@ -606,6 +611,8 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/secret.ts": "export type Secret = string;\nexport const sec = 2;\n",
         "apps/web/src/type.ts": "export default (s: string) => s.trim();\n",
         "apps/web/src/from_only.ts": "export type from = string;\nexport const f = 2;\n",
+        "apps/web/src/legacy/decode.ts": "export const decode = (s: string) => s.trim();\n",
+        "apps/web/src/parser.ts": "export const parseLocal = (s: string) => s.trim();\n",
     }.items():
         (root / rel).write_text(body)
     commit(root, "fix: trim parsers, helpers, and addon outputs")
@@ -629,5 +636,7 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/secret.ts": False,
         "apps/web/src/type.ts": True,
         "apps/web/src/from_only.ts": False,
+        "apps/web/src/legacy/decode.ts": True,
+        "apps/web/src/parser.ts": False,
     }.items():
         assert by_path[rel]["has_pbt"] is expected, rel
