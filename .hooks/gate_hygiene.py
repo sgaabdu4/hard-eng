@@ -701,3 +701,120 @@ def validate_gate_hygiene(
     normalized_by_gate = _check_duplicate_commands(groups, scripts_cache)
     _check_subsumed_typecheck(config, normalized_by_gate)
     _check_redundant_workspace_services(root, config, manifests, normalized_by_gate)
+
+
+def unique_gate_name(base: str, used: set[str]) -> str:
+    """Return base if unused (stripped), else base-2, base-3, ..."""
+    candidate = base.strip()
+    if candidate not in used:
+        return candidate
+    suffix = 2
+    while f"{candidate}-{suffix}" in used:
+        suffix += 1
+    return f"{candidate}-{suffix}"
+
+
+def _accepted_typing_commands(
+    package: Group, required: Gate, extra: list[list[str]]
+) -> list[list[str]]:
+    accepted = [required["command"], *extra]
+    if (
+        package.get("language") == "javascript"
+        and required.get("role") == "types"
+        and required["command"][:1] == ["tsc"]
+    ):
+        accepted.append(["tsgo", *required["command"][1:]])
+    return accepted
+
+
+def _is_superseded_strict_copy(
+    gate: Gate,
+    required: Gate,
+    strict_name: str,
+    accepted: list[list[str]],
+) -> bool:
+    if (
+        required.get("role") != "types"
+        or gate.get("role") != "project-types"
+        or gate["name"].strip() not in {required["name"], strict_name}
+    ):
+        return False
+    from untrusted_input import upgraded_typescript_command
+
+    return upgraded_typescript_command(gate["command"]) in accepted
+
+
+def _dedupe_demoted_matching_names(
+    checks: list[Gate], matching: Gate, required: Gate
+) -> None:
+    target = matching["name"].strip()
+    project_role = "project-" + required.get("role", "")
+    used = {gate["name"].strip() for gate in checks}
+    for gate in checks:
+        if (
+            gate is not matching
+            and gate.get("role") == project_role
+            and gate["name"].strip() == target
+        ):
+            renamed = unique_gate_name("project-" + required["name"], used)
+            gate["name"] = renamed
+            used.add(renamed)
+
+
+def _add_strict_typing_gate(package: Group, required: Gate) -> None:
+    from untrusted_input import retire_covered_annotations
+
+    role = required.get("role", "")
+    strict_name = "strict-" + required["name"]
+    demoted: list[Gate] = []
+    for gate in package["checks"]:
+        if gate.get("role") == role:
+            gate["role"] = "project-" + role
+            demoted.append(gate)
+    if role == "annotations":
+        retire_covered_annotations(package, required)
+    remaining = {id(gate) for gate in package["checks"]}
+    counts: dict[str, int] = {}
+    for gate in package["checks"]:
+        name = gate["name"].strip()
+        counts[name] = counts.get(name, 0) + 1
+    reserved = set(counts) | {strict_name}
+    for gate in demoted:
+        if id(gate) in remaining and gate["name"].strip() == strict_name:
+            counts[strict_name] -= 1
+            if counts[strict_name] == 0:
+                del counts[strict_name]
+            renamed = unique_gate_name("project-" + required["name"], reserved)
+            gate["name"] = renamed
+            reserved.add(renamed)
+            counts[renamed] = counts.get(renamed, 0) + 1
+    required["name"] = unique_gate_name(strict_name, set(counts))
+    package["checks"].append(required)
+
+
+def reconcile_typing_gate(
+    package: Group, required: Gate, extra_accepted: list[list[str]] | None = None
+) -> None:
+    """Promote a matching typing gate or demote existing ones and append strict-<name> with unique names."""
+    accepted = _accepted_typing_commands(package, required, extra_accepted or [])
+    matching = next(
+        (gate for gate in package["checks"] if gate["command"] in accepted),
+        None,
+    )
+    if matching is None:
+        _add_strict_typing_gate(package, required)
+        return
+    matching["role"] = required.get("role", "")
+    strict_name = "strict-" + required["name"]
+    # Earlier installs could leave copies or a strict gate beside the owner.
+    package["checks"][:] = [
+        gate
+        for gate in package["checks"]
+        if gate is matching
+        or (
+            gate["command"] != matching["command"]
+            and (gate["name"], gate["command"]) != (strict_name, required["command"])
+            and not _is_superseded_strict_copy(gate, required, strict_name, accepted)
+        )
+    ]
+    _dedupe_demoted_matching_names(package["checks"], matching, required)
