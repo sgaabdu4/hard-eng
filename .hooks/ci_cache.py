@@ -17,6 +17,7 @@ from workflow_shell import (
     ShellSegment,
     effective_env_tokens,
     first_unauthenticated_mise,
+    is_non_stdout_fd_prefix,
     logical_shell_lines,
     skip_launcher_prefix,
     skip_time_flags,
@@ -286,13 +287,18 @@ def _command_non_redir_args(
     while index < len(args):
         tok = args[index]
         if (offset + index) in redir_tokens:
-            if tok in REDIR_WORD_OPS:
+            prefix, rest = tok.split(">", 1)
+            if tok in REDIR_WORD_OPS or (
+                is_non_stdout_fd_prefix(prefix) and rest in {"", "|", ">"}
+            ):
                 index += 2
                 continue
-            if tok.startswith((">", "1>", "2>", "&>")):
+            if tok.startswith((">", "1>", "2>", "&>")) or is_non_stdout_fd_prefix(
+                prefix
+            ):
                 index += 1
                 continue
-            kept.append(tok.split(">", 1)[0])
+            kept.append(prefix)
         else:
             kept.append(tok)
         index += 1
@@ -320,23 +326,26 @@ def _github_env_redirect_state(
     for i, tok in enumerate(segment):
         if i not in redir_tokens:
             continue
-        prefix = tok.split(">", 1)[0]
-        if prefix.isdigit() and prefix != "1":
+        prefix, rest = tok.split(">", 1)
+        non_stdout = is_non_stdout_fd_prefix(prefix)
+        is_append = tok.endswith(GITHUB_ENV_APPEND_SUFFIXES) or (
+            rest == ">"
+            and i + 1 < len(segment)
+            and segment[i + 1] in GITHUB_ENV_TARGETS
+        )
+        is_trunc = not is_append and (
+            tok.endswith(GITHUB_ENV_TRUNC_SUFFIXES)
+            or (
+                rest in {"", "|"}
+                and i + 1 < len(segment)
+                and segment[i + 1] in GITHUB_ENV_TARGETS
+            )
+        )
+        if is_trunc:
+            truncated = True
+        if non_stdout:
             continue
-        if tok.endswith(GITHUB_ENV_APPEND_SUFFIXES) or (
-            tok in {">>", "1>>", "&>>"}
-            and i + 1 < len(segment)
-            and segment[i + 1] in GITHUB_ENV_TARGETS
-        ):
-            writes = True
-        elif tok.endswith(GITHUB_ENV_TRUNC_SUFFIXES) or (
-            tok in {">", ">|", "1>", "1>|", "&>"}
-            and i + 1 < len(segment)
-            and segment[i + 1] in GITHUB_ENV_TARGETS
-        ):
-            writes, truncated = True, True
-        else:
-            writes = False
+        writes = is_append or is_trunc
     head, kept = _command_non_redir_args(segment, redir_tokens)
     if head == "tee":
         tee_writes, tee_trunc = _tee_writes_github_env(kept)
@@ -591,6 +600,8 @@ def _step_github_env_boundary(
     cases: list[str],
     subshell_conds: list[bool],
 ) -> tuple[int, bool]:
+    if op in {";", "&"}:
+        return depth, False
     if op in {";;", ";&", ";;&"}:
         if cases:
             cases[-1] = "pattern"
@@ -644,7 +655,7 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
                     piped_payloads=_piped_tee_payloads(segments, idx),
                     uncond=uncond,
                     stdout_ok=stdout_ok,
-                    can_clear=not cur.redirs_in,
+                    can_clear=not cur.redirs_file_in,
                 )
     collector.flush_unclosed_direct()
     return collector.added, collector.cleared

@@ -323,7 +323,14 @@ class ShellSegment:
     substs: list[str] = field(default_factory=list)
     redirs_out: bool = False
     redirs_in: bool = False
+    redirs_file_in: bool = False
     redir_tokens: set[int] = field(default_factory=set)
+
+
+def is_non_stdout_fd_prefix(prefix: str) -> bool:
+    return (prefix.isdigit() and prefix != "1") or (
+        prefix.startswith("{") and prefix.endswith("}") and prefix[1:-1].isidentifier()
+    )
 
 
 def _push_shell_op(
@@ -331,7 +338,7 @@ def _push_shell_op(
     cur: ShellSegment,
     out: list[ShellSegment],
 ) -> ShellSegment:
-    if cur.tokens or cur.substs or (op == "(" and cur.op in CONT_OPS):
+    if cur.tokens or cur.substs or (op == "(" and cur.op):
         out.append(cur)
     if op in {"(", ")", ";;", ";&", ";;&"}:
         out.append(ShellSegment(op, []))
@@ -351,17 +358,25 @@ def _is_shell_op_at(line: str, i: int) -> bool:
 
 
 def _track_unquoted_redir(
-    char: str, word: list[str], saw_gt: bool, saw_lt: bool, cur: ShellSegment
+    line: str,
+    index: int,
+    word: list[str],
+    saw_gt: bool,
+    saw_lt: bool,
+    cur: ShellSegment,
 ) -> tuple[bool, bool]:
+    char = line[index]
     if char == ">" and not saw_gt and not (word and word[-1] == "<"):
         prefix = "".join(word)
-        if prefix in {"", "1", "&"} or not prefix.isdigit():
+        if not is_non_stdout_fd_prefix(prefix):
             cur.redirs_out = True
         return True, saw_lt
     if char == "<" and not saw_lt:
         prefix = "".join(word)
         if prefix in {"", "0"} or not prefix.isdigit():
             cur.redirs_in = True
+        if line[index : index + 2] not in {"<<", "<&"}:
+            cur.redirs_file_in = True
         return saw_gt, True
     return saw_gt, saw_lt
 
@@ -418,7 +433,7 @@ def split_shell_segments(line: str) -> list[ShellSegment]:
             cur.tokens.append("}")
             word.clear()
             saw_gt, saw_lt = False, False
-        saw_gt, saw_lt = _track_unquoted_redir(char, word, saw_gt, saw_lt, cur)
+        saw_gt, saw_lt = _track_unquoted_redir(line, index, word, saw_gt, saw_lt, cur)
         word.append(char)
         index += 1
     if word is not None:
