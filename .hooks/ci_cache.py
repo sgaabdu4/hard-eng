@@ -600,8 +600,8 @@ class _GithubEnvCollector:
             )
             for e in entries
         ]
-        if (redir.writes or (self.braces and stdout_ok)) and hs_texts:
-            scaled.append(_BraceEntry(hs_texts, False, redir.writes))
+        if redir.writes and hs_texts:
+            scaled.append(_BraceEntry(hs_texts, False, True))
         if redir.truncated:
             trunc_clear = (
                 brace_uncond
