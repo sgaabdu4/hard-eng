@@ -341,6 +341,28 @@ BUN_REQUIRE_EXTS = (
     ".mts",
     ".json",
 )
+BUN_PKG_IMPORT_EXTS = (
+    ".mjs",
+    ".jsx",
+    ".mts",
+    ".js",
+    ".cjs",
+    ".tsx",
+    ".ts",
+    ".cts",
+    ".json",
+)
+BUN_PKG_REQUIRE_EXTS = (
+    ".jsx",
+    ".cjs",
+    ".js",
+    ".mjs",
+    ".mts",
+    ".tsx",
+    ".ts",
+    ".cts",
+    ".json",
+)
 NODE_CJS_EXTS = (".js", ".json")
 TS_FALLBACK_EXTS = (".ts", ".tsx", ".mts", ".cts", ".jsx", ".mjs", ".cjs")
 TS_EXT_REMAP: dict[str, tuple[str, ...]] = {
@@ -394,9 +416,13 @@ def resolve_extensionless_js(
     uses_bun: bool = False,
     dir_only: bool = False,
     cond: str = "import",
+    is_pkg: bool = False,
 ) -> str | None:
     if uses_bun:
-        exts = BUN_REQUIRE_EXTS if cond == "require" else BUN_IMPORT_EXTS
+        if is_pkg:
+            exts = BUN_PKG_REQUIRE_EXTS if cond == "require" else BUN_PKG_IMPORT_EXTS
+        else:
+            exts = BUN_REQUIRE_EXTS if cond == "require" else BUN_IMPORT_EXTS
         return _first_matching_ext(norm, head_files_low, exts, dir_only)
     return _first_matching_ext(
         norm, head_files_low, NODE_CJS_EXTS, dir_only

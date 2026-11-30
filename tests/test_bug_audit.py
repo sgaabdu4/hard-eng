@@ -604,6 +604,9 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
             'import { dupWalk } from "dup-scurry";\n'
             "fc.assert(fc.property(fc.string(), (s) => dupWalk(s) === s));\n"
         ),
+        "components/buncodecs/package.json": '{"name": "@workspace/buncodecs"}\n',
+        "components/buncodecs/src/decoder.mjs": "export const bunDec = (s) => s;\n",
+        "components/buncodecs/src/decoder.mts": "export const bunDec = (s: string) => s;\n",
         "apps/bunpkg/bun.lock": "{}\n",
         "apps/bunpkg/src/parse-util.js": "export const p = (s) => s;\n",
         "apps/bunpkg/src/parse-util.cjs": "module.exports = { p: (s) => s };\n",
@@ -612,8 +615,9 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/bunpkg/tests/bun_ext.test.ts": (
             'import fc from "fast-check";\n'
             'import { p } from "../src/parse-util";\n'
+            'import { bunDec } from "@workspace/buncodecs/src/decoder";\n'
             'const { r } = require("../src/req-util");\n'
-            "fc.assert(fc.property(fc.string(), (s) => p(r(s)) === s));\n"
+            "fc.assert(fc.property(fc.string(), (s) => p(bunDec(r(s))) === s));\n"
         ),
         "src/decoder.js": "module.exports = { rootDec: (s) => s };\n",
         "examples/legacy/package.json": '{"type": "commonjs"}\n',
@@ -698,6 +702,8 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/parse-data.mjs": "export const parseData = (s) => s.trim();\n",
         "src/root_scurry.js": "export const dupWalk = (s) => s.trim();\n",
         "examples/vendored/src/vendored_scurry.js": "export const dupWalk = (s) => s.trim();\n",
+        "components/buncodecs/src/decoder.mjs": "export const bunDec = (s) => s.trim();\n",
+        "components/buncodecs/src/decoder.mts": "export const bunDec = (s: string) => s.trim();\n",
         "apps/bunpkg/src/parse-util.js": "export const p = (s) => s.trim();\n",
         "apps/bunpkg/src/parse-util.cjs": "module.exports = { p: (s) => s.trim() };\n",
         "apps/bunpkg/src/req-util.js": "export const r = (s) => s.trim();\n",
@@ -746,6 +752,8 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "apps/web/src/parse-data.mjs": False,
         "src/root_scurry.js": False,
         "examples/vendored/src/vendored_scurry.js": True,
+        "components/buncodecs/src/decoder.mjs": True,
+        "components/buncodecs/src/decoder.mts": False,
         "apps/bunpkg/src/parse-util.js": True,
         "apps/bunpkg/src/parse-util.cjs": False,
         "apps/bunpkg/src/req-util.js": False,
