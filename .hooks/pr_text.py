@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -743,6 +744,56 @@ def _ui_form_problems(
     return problems
 
 
+def _read_remote(root: Path, owner: str, name: str, plan: str, ref: str) -> str:
+    from shipping import gh
+
+    endpoint = (
+        f"repos/{owner}/{name}/contents/{quote(plan, safe='/')}"
+        f"?ref={quote(ref, safe='')}"
+    )
+    return gh(root, "api", "-H", "Accept: application/vnd.github.raw", endpoint)
+
+
+def _merge_base_ref(
+    root: Path, owner: str, name: str, base_sha: str, head_sha: str
+) -> str:
+    from shipping import gh
+
+    if not head_sha or head_sha == base_sha:
+        return base_sha
+    endpoint = (
+        f"repos/{owner}/{name}/compare/"
+        f"{quote(base_sha, safe='')}...{quote(head_sha, safe='')}"
+    )
+    try:
+        data = json.loads(gh(root, "api", endpoint))
+    except (OSError, ValueError):
+        return base_sha
+    merge_base = _at(data, "merge_base_commit", "sha") if isinstance(data, dict) else ""
+    return merge_base if isinstance(merge_base, str) and merge_base else base_sha
+
+
+def _remote_base_reader(
+    root: Path, owner: str, name: str, head_sha: str, base_sha: str
+) -> Callable[[str], str | None] | None:
+    if not base_sha:
+        return None
+    lock = threading.Lock()
+    resolved: list[str] = []
+
+    def _read(plan: str) -> str | None:
+        with lock:
+            if not resolved:
+                resolved.append(_merge_base_ref(root, owner, name, base_sha, head_sha))
+            ref = resolved[0]
+        try:
+            return _read_remote(root, owner, name, plan, ref)
+        except (OSError, ValueError):
+            return None
+
+    return _read
+
+
 def ui_problems(
     root: Path,
     repository: str,
@@ -752,7 +803,7 @@ def ui_problems(
     base_sha: str = "",
 ) -> list[str]:
     """List all screen-evidence form faults of a PR that changes a UI file."""
-    from shipping import ShippingError, gh
+    from shipping import ShippingError
     from ui_proof import changed_files
 
     owner, _, name = repository.partition("/")
@@ -762,25 +813,12 @@ def ui_problems(
     except ShippingError as error:
         return [f"The list of files that the PR changes is unavailable ({error})"]
 
-    def read_remote(plan: str, ref: str) -> str:
-        endpoint = (
-            f"repos/{owner}/{name}/contents/{quote(plan, safe='/')}"
-            f"?ref={quote(ref, safe='')}"
-        )
-        return gh(root, "api", "-H", "Accept: application/vnd.github.raw", endpoint)
-
-    def read_remote_base(plan: str) -> str | None:
-        try:
-            return read_remote(plan, base_sha)
-        except (OSError, ValueError):
-            return None
-
     return _ui_form_problems(
         files,
         body,
         patterns,
-        lambda plan: read_remote(plan, head_sha),
-        read_before=read_remote_base if base_sha else None,
+        lambda plan: _read_remote(root, owner, name, plan, head_sha),
+        read_before=_remote_base_reader(root, owner, name, head_sha, base_sha),
     )
 
 
