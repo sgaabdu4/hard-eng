@@ -384,3 +384,13 @@ def unescape_js_string(raw: str) -> str:
             out.append(raw[idx])
             idx += 1
     return "".join(out)
+
+
+def newline_offsets(text: str) -> list[int]:
+    """Byte/char offsets of each newline in text for O(log N) line lookup."""
+    offsets: list[int] = []
+    pos = text.find("\n")
+    while pos != -1:
+        offsets.append(pos)
+        pos = text.find("\n", pos + 1)
+    return offsets

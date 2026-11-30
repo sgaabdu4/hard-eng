@@ -17,6 +17,18 @@ from conftest import gate
 SOURCE = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 10, 13, 45, tzinfo=UTC)
 WAIT = ["--exclude-newer", "2026-11-08T00:00:00Z"]
+ISOLATED_TOOL_ENV = (
+    "HARD_ENG_TOOLS_DIR",
+    "MISE_STATE_DIR",
+    "MISE_DATA_DIR",
+    "MISE_CACHE_DIR",
+)
+
+
+def isolate_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ISOLATED_TOOL_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
 
 
 def fixed_cutoff(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,7 +98,7 @@ def launch(
     environment = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(("MISE_", "BUN_", "NPM_CONFIG_"))
+        if not name.startswith(("MISE_", "BUN_", "NPM_CONFIG_", "HARD_ENG_TOOLS_DIR"))
     }
     return subprocess.Popen(
         [
@@ -233,7 +245,7 @@ def test_tools_are_provisioned_outside_a_project_that_pins_bun(
     project.mkdir()
     (project / "package.json").write_text('{"packageManager": "bun@1.3.0"}')
     use_installed_mise(tmp_path, monkeypatch)
-    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    isolate_runner(tmp_path, monkeypatch)
     native = Mock(return_value=subprocess.CompletedProcess([], 0, '{"PATH": ""}', ""))
     monkeypatch.setattr(subprocess, "run", native)
     react: Group = {
@@ -257,7 +269,7 @@ def test_tool_installs_borrow_the_gh_sign_in_for_github_downloads(
 
     use_installed_mise(tmp_path, monkeypatch)
     monkeypatch.delenv("MISE_GITHUB_CREDENTIAL_COMMAND", raising=False)
-    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    isolate_runner(tmp_path, monkeypatch)
     tools = tmp_path / "tools"
     tools.mkdir()
     if gh_installed:
@@ -388,22 +400,9 @@ def test_parallel_scanners_run_the_version_found_once_before_them(
 ) -> None:
     import tool_setup
 
-    calls = tmp_path / "calls.txt"
-    uvx = tmp_path / "bin/uvx"
-    uvx.parent.mkdir()
-    uvx.write_text(
-        "#!/bin/sh\n"
-        f'echo "$*" >> {calls}\n'
-        'for a in "$@"; do case "$a" in *@latest) echo "${a%@latest} 9.9.9";; esac; done\n'
-    )
-    uvx.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{uvx.parent}:{os.environ['PATH']}")
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-    monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
-    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
-    fixed_cutoff(monkeypatch)
+    calls = fake_uvx(tmp_path, monkeypatch, "check")
     tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
-    assert calls.read_text().splitlines() == [
+    assert sorted(calls.read_text().splitlines()) == [
         f"--exclude-newer {WAIT[1]} ruff@latest --version",
         f"--exclude-newer {WAIT[1]} semgrep@latest --version",
     ]
@@ -423,7 +422,7 @@ def fake_uvx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: str) -> Path
     )
     uvx.chmod(0o755)
     monkeypatch.setenv("PATH", f"{uvx.parent}:{os.environ['PATH']}")
-    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    isolate_runner(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", argv])
     monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
     fixed_cutoff(monkeypatch)
@@ -657,7 +656,7 @@ def test_missing_bun_names_how_to_install_it(tmp_path: Path) -> None:
     environment = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(("MISE_", "BUN_", "NPM_CONFIG_"))
+        if not name.startswith(("MISE_", "BUN_", "NPM_CONFIG_", "HARD_ENG_TOOLS_DIR"))
     }
     result = subprocess.run(
         [sys.executable, "-c", PROVISION, str(SOURCE / ".hooks"), str(tmp_path)],
@@ -841,7 +840,7 @@ def test_push_copies_and_tools_stay_out_of_a_hidden_temporary_folder(
     monkeypatch.setattr(tool_setup.tempfile, "gettempdir", lambda: str(hidden))
     monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
     monkeypatch.setattr(tool_setup, "HELD", [])
-    for name in ("RUNNER_TEMP", "MISE_DATA_DIR", "BUN_INSTALL_CACHE_DIR"):
+    for name in ("RUNNER_TEMP", "BUN_INSTALL_CACHE_DIR", *ISOLATED_TOOL_ENV):
         monkeypatch.delenv(name, raising=False)
     root = tmp_path / "project"
     init(root)
@@ -939,7 +938,7 @@ def provision_biome(
     )
     for name in [name for name in os.environ if name.startswith("MISE_")]:
         monkeypatch.delenv(name)
-    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    isolate_runner(tmp_path, monkeypatch)
     monkeypatch.setenv("PATH", os.environ["PATH"])
     biome: Group = {
         "path": ".",

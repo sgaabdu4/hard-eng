@@ -11,11 +11,7 @@ import subprocess
 import tokenize
 from pathlib import Path, PurePosixPath
 
-from gate_config import (
-    ALL_ZERO_OBJECT_ID,
-    changed_files,
-    initial_point,
-)
+from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
 from plans import default_branch_point
@@ -34,14 +30,7 @@ from workflow_blocking import hard_eng_workflow, workflow_hits
 DIRECTIVE_PAIR = re.compile(r"([\w-]+)=(\S*)")
 DISABLED_CALL = re.compile(r"\.disabled\(")
 QUOTE_OR_BACKSLASH = re.compile(r"[\\'\"]")
-UI_SUFFIXES = (
-    ".css",
-    ".scss",
-    ".less",
-    ".html",
-    ".vue",
-    ".svelte",
-    ".astro",
+UI_SUFFIXES = (".css", ".scss", ".less", ".html", ".vue", ".svelte", ".astro") + (
     ".jsx",
     ".tsx",
     ".js",
@@ -589,7 +578,9 @@ def assertion_lines(name: str, lines: list[tuple[int, str]]) -> list[tuple[int, 
 WORD = re.compile(r"[A-Za-z_]\w*")
 LITERAL = re.compile(r"\"(\\.|[^\"\\\n])*\"|'(\\.|[^'\\\n])*'|`(\\.|[^`\\\n])*`")
 TEST_START = re.compile(
-    r"^\s*((async\s+)?def\s|class\s|(Deno\.test|it|test|testWidgets|describe|group)(\.\w+)?\()"
+    r"^\s*((async\s+)?def\s|class\s|(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s"
+    r"|(Deno\.test|it|test|testWidgets|describe|group)(?:\.\w+)*\("
+    r"|Glados\d*(?:<[^>]*>)?\((?:[^()]|\([^()]*\))*\)\.test\()"
 )
 PYTHON_FUNCTION = re.compile(r"^\s*(?:async\s+)?def\s")
 PYTHON_BLOCK = re.compile(r"^\s*(?:(?:async\s+)?def|class)\s")
@@ -683,8 +674,9 @@ REMOVAL = re.compile(
 
 
 TEST_NAME = re.compile(
-    r"\s*(?:async\s+)?(?:def|class)\s+(\w+)"
-    r"|\s*[\w.]+(?:\.each\b.*?\)\s*)?\(\s*(['\"`])(.*?)\2",
+    r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:def|class|fn)\s+(\w+)"
+    r"|\s*(?:[\w.]+|Glados\d*(?:<[^>]*>)?\((?:[^()]|\([^()]*\))*\)\.test)"
+    r"(?:\.(?:each|prop)\b.*?\)\s*)?\(\s*(['\"`])(.*?)\2",
     re.DOTALL,
 )
 
@@ -916,19 +908,25 @@ def added_switch_offs(
     added: dict[str, list[tuple[int, str]]],
     names: list[str],
     skipped: set[str],
+    removed: dict[str, list[tuple[int, str]]] | None = None,
+    base: str | None = None,
 ) -> list[str]:
-    found = security_switch_offs(root, added)
+    from pbt_guards import pbt_added_hits
+
+    found = security_switch_offs(root, added) + pbt_added_hits(
+        root, added, removed, base, skipped
+    )
     for name in names:
         if name not in skipped:
             found += pattern_switch_offs(root, name, added.get(name, []), "adds")
     return found
 
 
-def whole_refusals(root: Path) -> list[str]:
+def whole_refusals(root: Path, changed: set[str] | None = None) -> list[str]:
     from whole_project import validate_whole_project
 
     try:
-        validate_whole_project(root)
+        validate_whole_project(root, changed=changed)
     except ValueError as error:
         return [str(error)]
     return []
@@ -973,9 +971,11 @@ def validate_suppressions(
     names = scoped_names(added, removed)
     skipped = generated_sources(root, names)
     lost, gained = assertion_balance(root, added, removed, skipped)
+    found = (
+        [] if full else added_switch_offs(root, added, names, skipped, removed, point)
+    )
     if len(lost) > gained and base and (whole := whole_branch_balance(root, point)):
         point, lost, gained = whole
-    found = [] if full else added_switch_offs(root, added, names, skipped)
     if len(lost) > gained:
         found.append(
             f"tests lose {len(lost) - gained} assertion lines net "
@@ -987,12 +987,13 @@ def validate_suppressions(
             "for it(), test() and testWidgets(). An assertion in a test that stays "
             "must stay or get an equal check"
         )
+    changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
-    refusals += whole_refusals(root) if full else []
+    refusals += whole_refusals(root, changed) if full else []
     if refusals:
         raise ValueError("\n".join(refusals))
     if not empty:
         ui_source_check(root, added)
         if screens:
             text_walls_check(root, point, joins, added, removed)
-    return files | added.keys() | removed.keys()
+    return changed

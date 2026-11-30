@@ -27,6 +27,7 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
         "role": "deployment",
         "parallel": True,
         "command": ["trivy", "config", "."],
+        "report": {"type": "trivy", "path": "coverage/trivy.json"},
     }
     container: Gate = {
         "name": "containers",
@@ -94,11 +95,12 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
         ]
     )
     assert [gate["name"] for _, gate in ordered_root_js] == [
+        "actionlint",
         "tests",
         "security",
-        "actionlint",
         "deployment",
     ]
+    assert not gate_schedule.waits((root_js, tests), (shared, workflows), {})
     assert gate_schedule.waits((root_js, tests), (shared, deployment), {})
     assert gate_schedule.waits((root_js_slash, tests), (shared, deployment), {})
     assert gate_schedule.waits((root_js_slash, tests), (shared, security), {})
@@ -140,11 +142,11 @@ def test_deployment_scans_and_jscpd_do_not_stall_parallel_scheduling() -> None:
     ordered_writer = gate_schedule.gate_order(
         [(app, tests), (shared, writing_scan), (app, perf), (shared, security)]
     )
-    assert [gate["name"] for _, gate in ordered_writer] == [
-        "tests",
-        "security",
-        "performance",
-        "security",
+    assert ordered_writer == [
+        (app, tests),
+        (shared, writing_scan),
+        (shared, security),
+        (app, perf),
     ]
     for name in (
         "hard-eng.gates.json",
@@ -216,6 +218,184 @@ def test_semgrep_options_scales_default_jobs_with_cpu_count(
     assert "--jobs=6" in scaled_eq
     custom = hot_paths.semgrep_options(root, group, custom_gate, custom_gate["command"])
     assert custom[custom.index("--jobs") + 1] == "1"
+
+
+def test_semgrep_dedups_covered_child_packages_and_keeps_uncovered_ones(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    for rel, text in {
+        "root_tool.ts": "export const ok = 1;\n",
+        "apps/web/src/app.ts": "export const web = 1;\n",
+        "apps/web/sub/nested.ts": "export const nested = 1;\n",
+        "apps/swift/Runner/App.swift": "let x = 1\n",
+        "services/api/main.py": "x = 1\n",
+        "packages/bracket[1]/index.ts": "export const b = 1;\n",
+    }.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+
+    def sec_gate(*configs: str, targets: list[str] | None = None) -> Gate:
+        cfg_args = [part for cfg in configs for part in ("--config", cfg)]
+        return {
+            "name": "security",
+            "role": "security",
+            "command": ["semgrep", "scan", *cfg_args, "--json", *(targets or ["."])],
+        }
+
+    parent_gate = sec_gate("p/javascript", "p/typescript")
+    parent: Group = {"path": ".", "checks": [parent_gate]}
+    web: Group = {
+        "path": "apps/web",
+        "checks": [sec_gate("p/javascript", "p/typescript", "p/react")],
+    }
+    web_nested: Group = {
+        "path": "apps/web/sub",
+        "checks": [sec_gate("p/javascript", "p/typescript")],
+    }
+    narrow_swift: Group = {
+        "path": "apps/swift",
+        "checks": [
+            sec_gate("p/javascript", "p/typescript", targets=["Runner", "RunnerTests"])
+        ],
+    }
+    api_subset: Group = {
+        "path": "services/api",
+        "checks": [sec_gate("p/python")],
+    }
+    bracket_child: Group = {
+        "path": "packages/bracket[1]",
+        "checks": [sec_gate("p/javascript", "p/typescript")],
+    }
+    every = [parent, web, web_nested, narrow_swift, api_subset, bracket_child]
+    cmd = hot_paths.semgrep_options(
+        root, parent, parent_gate, parent_gate["command"], every=every, selected=every
+    )
+    assert "--exclude=/apps/web/" in cmd
+    assert "--exclude=/apps/web/sub/" not in cmd
+    assert "--exclude=/packages/bracket\\[1\\]/" in cmd
+    assert "--exclude=/apps/swift/" not in cmd
+    assert "--exclude=/services/api/" not in cmd
+    # Backwards-compatible default every=None adds no child excludes.
+    compat = hot_paths.semgrep_options(
+        root, parent, parent_gate, parent_gate["command"]
+    )
+    assert "--exclude=/apps/web/" not in compat
+
+
+def test_semgrep_returns_covered_only_when_zero_files_remain_and_children_selected(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "package.json").write_text('{"private": true}\n')
+    (root / "README.md").write_text("# Monorepo\n")
+    (root / "apps/web/src").mkdir(parents=True)
+    (root / "apps/web/src/index.ts").write_text("export const v = 1;\n")
+    parent_gate: Gate = {
+        "name": "security",
+        "role": "security",
+        "command": [
+            "semgrep",
+            "scan",
+            "--config",
+            "p/javascript",
+            "--config",
+            "p/typescript",
+            "--json",
+            ".",
+        ],
+    }
+    parent: Group = {"path": ".", "checks": [parent_gate]}
+    child: Group = {"path": "apps/web", "checks": [parent_gate]}
+    every = [parent, child]
+    assert (
+        hot_paths.semgrep_options(
+            root,
+            parent,
+            parent_gate,
+            parent_gate["command"],
+            every=every,
+            selected=every,
+        )
+        == []
+    )
+    # If the child is NOT in selected, keep scanning so validate_semgrep gets source content.
+    unselected = hot_paths.semgrep_options(
+        root,
+        parent,
+        parent_gate,
+        parent_gate["command"],
+        every=every,
+        selected=[parent],
+    )
+    assert unselected and "--exclude=/apps/web/" not in unselected
+
+
+def test_real_semgrep_skips_covered_child_only_and_scans_parent(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    from reports import validate_semgrep
+
+    root = tmp_path / "repo"
+    init(root)
+    slow = "import re\n\n\ndef slow(text: str) -> list[str]:\n    return re.findall(r'a+', text)\n"
+    (root / "workspace/app").mkdir(parents=True)
+    (root / "workspace/root_ok.py").write_text(
+        "def ok(x: int) -> int:\n    return x + 1\n"
+    )
+    (root / "workspace/app/slow.py").write_text(slow)
+    (root / "workspace/other/app").mkdir(parents=True)
+    (root / "workspace/other/app/ok.py").write_text(
+        "def ok(x: int) -> int:\n    return x\n"
+    )
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    gate: Gate = {
+        "name": "security",
+        "role": "security",
+        "command": [
+            "semgrep",
+            "scan",
+            "--error",
+            "--metrics=off",
+            "--time",
+            "--json",
+            "--output",
+            "semgrep.json",
+            ".",
+        ],
+    }
+    parent: Group = {"path": "workspace", "checks": [gate]}
+    child: Group = {"path": "workspace/app", "checks": [gate]}
+    from tool_setup import command_uv_env, managed_command
+
+    cmd = hot_paths.semgrep_options(
+        root,
+        parent,
+        gate,
+        managed_command(gate["command"], root / "workspace"),
+        every=[parent, child],
+        selected=[parent, child],
+    )
+    assert "--exclude=/workspace/app/" in cmd
+    done = subprocess.run(
+        cmd,
+        cwd=root / "workspace",
+        env=command_uv_env(cmd),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    report = root / "workspace/semgrep.json"
+    validate_semgrep(report, root / "workspace")
+    scanned = set(json.loads(report.read_text())["paths"]["scanned"])
+    assert "root_ok.py" in scanned
+    assert "other/app/ok.py" in scanned
+    assert "app/slow.py" not in scanned
 
 
 def test_ship_ready_runs_independent_queries_in_parallel(
@@ -331,8 +511,16 @@ def test_clears_reports_tracks_report_directory_and_places_each_scan_right_after
         "command": ["pytest", "--cov-report=json:coverage/coverage.json"],
         "report": {"type": "coverage", "coverage": "coverage/coverage.json"},
     }
+    reported_secrets: Gate = {
+        **secrets,
+        "name": "secrets-files",
+        "role": "secrets-files",
+        "report": {"type": "gitleaks", "path": "coverage/gitleaks-files.sarif"},
+    }
     assert gate_schedule.waits((admin_js, admin_tests), (shared, admin_semgrep), {})
     assert gate_schedule.waits((admin_js, custom_tests), (shared, custom_semgrep), {})
+    assert gate_schedule.waits((root_js, root_tests), (shared, reported_secrets), {})
+    assert not gate_schedule.waits((root_js, root_tests), (shared, secrets), {})
     assert not gate_schedule.waits((root_js, root_tests), (nested_py, py_tests), {})
     assert not gate_schedule.waits((admin_js, admin_tests), (shared, secrets), {})
     ordered = gate_schedule.gate_order(
@@ -341,13 +529,228 @@ def test_clears_reports_tracks_report_directory_and_places_each_scan_right_after
             (root_js, fallow),
             (admin_js, admin_tests),
             (shared, secrets),
+            (shared, reported_secrets),
             (shared, admin_semgrep),
         ]
     )
     assert [gate["name"] for _, gate in ordered] == [
-        "root-tests",
         "secrets-history",
+        "root-tests",
+        "secrets-files",
         "root-fallow",
         "admin-tests",
         "admin-semgrep",
     ]
+
+
+def test_read_only_roles_metadata_scans_and_sixteen_core_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for role in (
+        "boundaries",
+        "project-typecheck",
+        "project-types",
+        "project-annotations",
+        "project-typing-style",
+    ):
+        assert not gate_schedule.writes({"name": role, "role": role, "command": ["x"]})
+    web: Group = {"path": "apps/web", "checks": []}
+    api: Group = {"path": "apps/api", "checks": []}
+    shared: Group = {"path": ".", "checks": []}
+    build: Gate = {"name": "build", "role": "build", "command": ["bun", "run", "build"]}
+    codegen: Gate = {"name": "codegen", "role": "codegen", "command": ["gen"]}
+    perf: Gate = {"name": "perf", "role": "performance", "command": ["pytest"]}
+    sec_web: Gate = {
+        "name": "web-sec",
+        "role": "security",
+        "parallel": True,
+        "command": ["semgrep"],
+    }
+    sec_api: Gate = {
+        "name": "api-sec",
+        "role": "security",
+        "parallel": True,
+        "command": ["semgrep"],
+    }
+    meta: list[Gate] = [
+        {"name": role, "role": role, "parallel": True, "command": ["x"]}
+        for role in (
+            "secrets-history",
+            "vulnerabilities",
+            "freshness",
+            "workflows",
+            "ci-security",
+        )
+    ]
+    ordered = gate_schedule.gate_order(
+        [
+            (web, perf),
+            (web, build),
+            (web, codegen),
+            (web, sec_web),
+            (api, sec_api),
+            *((shared, gate) for gate in meta),
+        ]
+    )
+    names = [gate["name"] for _, gate in ordered]
+    assert names[-1] == "perf"
+    assert names.index("api-sec") < names.index("build")
+    assert names.index("web-sec") > names.index("codegen")
+    for role in (
+        "secrets-history",
+        "vulnerabilities",
+        "freshness",
+        "workflows",
+        "ci-security",
+    ):
+        assert not gate_schedule.waits(
+            (web, build),
+            (shared, {"name": role, "role": role, "parallel": True, "command": ["x"]}),
+            {},
+        )
+    ordered_build_only = gate_schedule.gate_order(
+        [(web, build), *((shared, gate) for gate in meta)]
+    )
+    assert [gate["name"] for _, gate in ordered_build_only] == [
+        *(gate["name"] for gate in meta),
+        "build",
+    ]
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    barrier = threading.Barrier(8, timeout=5)
+    pkgs: list[Group] = [
+        {
+            "path": f"pkg-{i}",
+            "depends_on": [],
+            "checks": [{"name": "tests", "role": "tests", "command": ["x"]}],
+        }
+        for i in range(8)
+    ]
+    assert (
+        gate_schedule.run_checks(
+            [(pkg, pkg["checks"][0]) for pkg in pkgs],
+            lambda _g, _gate: (barrier.wait(), False)[1],
+            pkgs,
+        )
+        is False
+    )
+
+
+def test_semgrep_does_not_exclude_child_with_narrower_max_target_bytes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "root.py").write_text("x = 1\n")
+    for sub in (
+        "apps/eq_small",
+        "apps/space_small",
+        "apps/dataflow_small",
+        "apps/bad_limit",
+        "apps/unlimited",
+        "apps/baseline",
+        "apps/default_child",
+    ):
+        (root / sub).mkdir(parents=True)
+        (root / sub / "app.py").write_text("y = 2\n")
+
+    def gate_with(*extra: str) -> Gate:
+        return {
+            "name": "security",
+            "role": "security",
+            "command": ["semgrep", "scan", "--config", "p/python", *extra, "."],
+        }
+
+    parent_gate = gate_with()
+    parent: Group = {"path": ".", "checks": [parent_gate]}
+    children: list[Group] = [
+        {"path": "apps/eq_small", "checks": [gate_with("--max-target-bytes=10000")]},
+        {
+            "path": "apps/space_small",
+            "checks": [gate_with("--max-target-bytes", "10000")],
+        },
+        {
+            "path": "apps/dataflow_small",
+            "checks": [gate_with("--dataflow-traces", "--max-target-bytes=10000")],
+        },
+        {"path": "apps/bad_limit", "checks": [gate_with("--max-target-bytes=abc")]},
+        {"path": "apps/unlimited", "checks": [gate_with("--max-target-bytes=0")]},
+        {
+            "path": "apps/baseline",
+            "checks": [gate_with("--baseline-commit", "origin/main")],
+        },
+        {"path": "apps/default_child", "checks": [gate_with()]},
+    ]
+    every = [parent, *children]
+    cmd = hot_paths.semgrep_options(
+        root, parent, parent_gate, parent_gate["command"], every=every, selected=every
+    )
+    assert "--exclude=/apps/unlimited/" in cmd
+    assert "--exclude=/apps/default_child/" in cmd
+    for kept in ("eq_small", "space_small", "dataflow_small", "bad_limit", "baseline"):
+        assert f"--exclude=/apps/{kept}/" not in cmd
+    unlimited_parent_gate = gate_with("--max-target-bytes=0")
+    unlimited_parent: Group = {"path": ".", "checks": [unlimited_parent_gate]}
+    unlimited_cmd = hot_paths.semgrep_options(
+        root,
+        unlimited_parent,
+        unlimited_parent_gate,
+        unlimited_parent_gate["command"],
+        every=[unlimited_parent, *children],
+        selected=[unlimited_parent, *children],
+    )
+    assert "--exclude=/apps/unlimited/" in unlimited_cmd
+    assert "--exclude=/apps/default_child/" not in unlimited_cmd
+
+
+def test_parallel_coverage_reader_writing_outside_coverage_still_waits_for_js_tests() -> (
+    None
+):
+    app: Group = {"path": "apps/web", "language": "javascript", "checks": []}
+    tests: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "command": ["bun", "test"],
+        "report": {
+            "type": "js-tests",
+            "tests": "coverage/junit.xml",
+            "coverage": "coverage/coverage-final.json",
+        },
+    }
+    fallow_cli: Gate = {
+        "name": "fallow-cli",
+        "role": "dead-code-duplicates",
+        "parallel": True,
+        "command": [
+            "bun",
+            "x",
+            "fallow@latest",
+            "--coverage",
+            "coverage/coverage-final.json",
+        ],
+        "report": {"type": "fallow", "path": "reports/fallow.json"},
+    }
+    fallow_implicit: Gate = {
+        "name": "fallow-implicit",
+        "role": "dead-code-duplicates",
+        "parallel": True,
+        "command": ["bun", "x", "fallow@latest"],
+        "report": {"type": "fallow", "path": "reports/fallow-implicit.json"},
+    }
+    custom_reader: Gate = {
+        "name": "coverage-audit",
+        "role": "lint",
+        "parallel": True,
+        "command": ["node", "audit.mjs", "--input=coverage/lcov.info"],
+        "report": {"type": "custom", "path": "reports/audit.json"},
+    }
+    biome: Gate = {
+        "name": "lint",
+        "role": "lint",
+        "parallel": True,
+        "command": ["biome", "check", "."],
+    }
+    assert gate_schedule.waits((app, tests), (app, fallow_cli), {})
+    assert gate_schedule.waits((app, fallow_cli), (app, tests), {})
+    assert gate_schedule.waits((app, tests), (app, fallow_implicit), {})
+    assert gate_schedule.waits((app, tests), (app, custom_reader), {})
+    assert not gate_schedule.waits((app, tests), (app, biome), {})

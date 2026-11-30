@@ -70,8 +70,15 @@ def test_release_cutoff_floors_to_the_utc_day() -> None:
 
 
 def _configure_scanner_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    for name in (
+        "CI",
+        "UV_CACHE_DIR",
+        "HARD_ENG_TOOLS_DIR",
+        "MISE_STATE_DIR",
+        "MISE_DATA_DIR",
+        "MISE_CACHE_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
     return str(tmp_path / "runner/hard-eng-tools/uv-cache")
 
@@ -438,3 +445,136 @@ def test_broken_tool_reinstall_uninstalls_only_the_broken_version(
     assert os.environ["PATH"].split(os.pathsep)[0] == str(
         (installs / "2.0.2/bin").resolve()
     )
+
+
+def test_pin_python_scanners_runs_concurrently_and_records_deterministic_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    barrier = threading.Barrier(2, timeout=5)
+
+    def probe(name: str, _offline: bool, _timeout: float) -> str:
+        barrier.wait()
+        return "2.0.0" if name == "semgrep" else "1.0.0"
+
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
+    monkeypatch.setattr(tool_setup, "scanner_version", probe)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    monkeypatch.delenv("HARD_ENG_TOOLS_DIR", raising=False)
+    for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
+    assert list(tool_setup.SCANNER_VERSIONS.items()) == [
+        ("ruff", "1.0.0"),
+        ("semgrep", "2.0.0"),
+    ]
+
+
+def test_provision_tools_skips_uv_when_already_provided_by_mise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mise_data = tmp_path / "mise/data"
+    mise_bin = mise_data / "installs/uv/0.9.0/bin"
+    other_bin = tmp_path / "system/bin"
+    for folder in (mise_bin, other_bin):
+        folder.mkdir(parents=True)
+        exe = folder / "uv"
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        exe.chmod(0o755)
+    from gate_config import Group
+
+    seen: list[list[str]] = []
+
+    def fake_batch(batch: list[str], _timeout: float) -> None:
+        seen.append(list(batch))
+
+    def fake_pin(_names: list[str], _timeout: float) -> None:
+        return None
+
+    monkeypatch.setattr(tool_setup, "provision_batch", fake_batch)
+    monkeypatch.setattr(tool_setup, "pin_python_scanners", fake_pin)
+    groups: list[Group] = [
+        {"path": ".", "checks": [{"name": "lock", "command": ["uv", "sync"]}]}
+    ]
+
+    monkeypatch.setenv("MISE_DATA_DIR", str(mise_data))
+    monkeypatch.setenv("PATH", f"{mise_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("__MISE_DIFF", raising=False)
+    tool_setup.provision_tools(tmp_path, groups, 30)
+    assert seen == [["uv@latest"]]
+
+    seen.clear()
+    monkeypatch.setenv("__MISE_DIFF", "1")
+    tool_setup.provision_tools(tmp_path, groups, 30)
+    assert seen == []
+
+    seen.clear()
+    monkeypatch.delenv("__MISE_DIFF", raising=False)
+    monkeypatch.setenv("CI", "true")
+    tool_setup.provision_tools(tmp_path, groups, 30)
+    assert seen == []
+
+    seen.clear()
+    monkeypatch.setenv("PATH", f"{other_bin}{os.pathsep}{os.environ['PATH']}")
+    tool_setup.provision_tools(tmp_path, groups, 30)
+    assert seen == [["uv@latest"]]
+
+
+def test_persistent_tool_folder_precedence_and_consumers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conftest import SOURCE, load_module
+
+    readers = load_module("text_readers_persistent", SOURCE / ".hooks/text_readers.py")
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    outside = tmp_path / "persistent/mise-state"
+    outside.mkdir(parents=True)
+    custom = tmp_path / "custom-tools"
+
+    for key in (
+        "HARD_ENG_TOOLS_DIR",
+        "MISE_STATE_DIR",
+        "MISE_DATA_DIR",
+        "MISE_CACHE_DIR",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("RUNNER_TEMP", str(runner_temp))
+
+    assert tool_setup.persistent_tool_folder() == runner_temp / "hard-eng-tools"
+    assert (
+        tool_setup.scanner_store()
+        == runner_temp / "hard-eng-tools/scanner-versions.json"
+    )
+    assert readers.tool_folder() == runner_temp / "hard-eng-tools"
+
+    monkeypatch.setenv("MISE_DATA_DIR", str(runner_temp / "hard-eng-tools/mise/data"))
+    assert tool_setup.persistent_tool_folder() == runner_temp / "hard-eng-tools"
+
+    monkeypatch.setenv("MISE_STATE_DIR", str(outside))
+    assert tool_setup.persistent_tool_folder() == outside / "hard-eng"
+    assert tool_setup.scanner_store() == outside / "hard-eng/scanner-versions.json"
+    assert readers.tool_folder() == outside / "hard-eng"
+
+    monkeypatch.setenv("HARD_ENG_TOOLS_DIR", str(custom))
+    assert tool_setup.persistent_tool_folder() == custom
+    assert tool_setup.scanner_store() == custom / "scanner-versions.json"
+    assert readers.tool_folder() == custom
+
+    seen_launchers: list[Path | None] = []
+
+    def fake_provision_latest(
+        _batch: list[str],
+        _storage: Path,
+        _env: dict[str, str],
+        _timeout: float,
+        launchers: Path | None = None,
+    ) -> None:
+        seen_launchers.append(launchers)
+
+    monkeypatch.setattr(tool_setup, "provision_latest", fake_provision_latest)
+    tool_setup.provision_batch(["aqua:gitleaks/gitleaks@latest"], 30, offline=False)
+    assert seen_launchers == [custom / "mise-launcher"]

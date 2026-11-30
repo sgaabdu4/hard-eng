@@ -268,20 +268,9 @@ def package_script_invocation(
 
 def native_typecheck(scripts: JsonObject, checks: list[Gate]) -> bool:
     """A plain `tsc --noEmit` script repeats the native strict check on the same tsconfig."""
-    selects = {"-p", "--project", "-b", "--build"}
-    plain = str(scripts.get("typecheck", "")).split() == ["tsc", "--noEmit"]
-    return (
-        plain
-        and not {"pretypecheck", "posttypecheck"} & scripts.keys()
-        and any(
-            gate.get("role") == "types"
-            and gate["command"][0] == "tsc"
-            and not any(
-                argument.split("=")[0] in selects for argument in gate["command"]
-            )
-            for gate in checks
-        )
-    )
+    from gate_hygiene import native_typecheck_subsumed
+
+    return native_typecheck_subsumed(scripts, checks)
 
 
 def javascript_manager(directory: Path) -> tuple[str, list[str], str]:
@@ -468,25 +457,19 @@ def retire_boundary_gate(root: Path, package: Group, changes: dict[str, str]) ->
 
 
 def adapt_boundaries(package: Group) -> None:
+    command = ["dart-decimate", "check", ".", "--boundary-violations", "--strict"]
     if package.get("language") == "dart" and any(
         dart_scan_includes_boundaries(gate) for gate in package["checks"]
     ):
         generated = [
-            {
-                "name": name,
-                "role": "boundaries",
-                "command": [
-                    "dart-decimate",
-                    "check",
-                    ".",
-                    "--boundary-violations",
-                    "--strict",
-                ],
-            }
+            {"name": name, "role": "boundaries", "command": command}
             for name in ("import-boundaries", "lint:boundaries")
         ]
         package["checks"] = [
-            gate for gate in package["checks"] if gate not in generated
+            gate
+            for gate in package["checks"]
+            if {k: v for k, v in gate.items() if k != "parallel"} not in generated
+            or gate.get("parallel") not in (None, True)
         ]
         return
     if package.get("language") == "dart" and not any(
@@ -496,13 +479,8 @@ def adapt_boundaries(package: Group) -> None:
             {
                 "name": "lint:boundaries",
                 "role": "boundaries",
-                "command": [
-                    "dart-decimate",
-                    "check",
-                    ".",
-                    "--boundary-violations",
-                    "--strict",
-                ],
+                "parallel": True,
+                "command": command,
             }
         )
 
@@ -970,6 +948,7 @@ def adapt_javascript(directory: Path, package: Group, manager: str) -> None:
             {
                 "name": "react-doctor",
                 "role": "react",
+                "parallel": True,
                 "command": [
                     "react-doctor",
                     "--scope",

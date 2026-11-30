@@ -826,3 +826,45 @@ def test_the_project_config_passes_in_any_spelling_of_its_path(
     ):
         with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
             checked(extra)
+
+
+def test_copy_scan_tree_hardlinks_regular_files_copies_symlinks_and_falls_back_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    project = repository(tmp_path)
+    (project / "second.txt").write_text("second\n")
+    (project / "alias.txt").symlink_to("tracked.txt")
+    git(project, "add", "second.txt", "alias.txt")
+    git(project, "commit", "-qm", "add regular and symlink")
+
+    snap = tmp_path / "snap-same-fs"
+    snap.mkdir()
+    cache = gitleaks_scan.ScanCache()
+    gitleaks_scan.copy_scan_tree(project, snap, cache=cache)
+    assert cache.linkable is True
+    assert (snap / "tracked.txt").stat().st_ino == (
+        project / "tracked.txt"
+    ).stat().st_ino
+    assert (snap / "second.txt").stat().st_ino == (project / "second.txt").stat().st_ino
+    assert not (snap / "alias.txt").is_symlink()
+    assert (snap / "alias.txt").stat().st_ino != (project / "tracked.txt").stat().st_ino
+    assert (snap / "alias.txt").read_text() == "committed\n"
+
+    attempts = 0
+
+    def cross_fs(_src: object, _dst: object) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise OSError(errno.EXDEV, "Cross-device link")
+
+    monkeypatch.setattr(gitleaks_scan.os, "link", cross_fs)
+    snap2 = tmp_path / "snap-cross-fs"
+    snap2.mkdir()
+    cache2 = gitleaks_scan.ScanCache()
+    gitleaks_scan.copy_scan_tree(project, snap2, cache=cache2)
+    assert cache2.linkable is False
+    assert attempts == 1
+    assert (snap2 / "tracked.txt").read_text() == "committed\n"
+    assert (snap2 / "second.txt").read_text() == "second\n"

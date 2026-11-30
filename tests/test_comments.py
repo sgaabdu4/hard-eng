@@ -189,14 +189,24 @@ def pre_push_repo(tmp_path: Path, shipping_policy: ShippingPolicy) -> Path:
     return root
 
 
+def pre_push_feature(
+    tmp_path: Path, completed_plan: str, shipping_policy: ShippingPolicy
+) -> tuple[Path, str]:
+    root = pre_push_repo(tmp_path, shipping_policy)
+    base = git(root, "rev-parse", "main").strip()
+    git(root, "switch", "-qc", "feature")
+    (root / "PLAN.md").write_text(completed_plan)
+    return root, base
+
+
 def test_pre_push_rejects_a_pushed_comment_block(
     tmp_path: Path, completed_plan: str, shipping_policy: ShippingPolicy
 ) -> None:
-    root = pre_push_repo(tmp_path, shipping_policy)
-    git(root, "switch", "-qc", "feature")
-    (root / "PLAN.md").write_text(completed_plan)
+    from conftest import record_challenge
+
+    root, base = pre_push_feature(tmp_path, completed_plan, shipping_policy)
     (root / "app.py").write_text("# narrates\n# the next line\nx = 1\n")
-    commit(root, "add app")
+    record_challenge(root, commit(root, "add app").strip(), base)
     push = ["git", "push", "-q", "origin", "feature"]
     rejected = subprocess.run(
         push, cwd=root, capture_output=True, text=True, check=False
@@ -205,6 +215,7 @@ def test_pre_push_rejects_a_pushed_comment_block(
     assert "app.py:1 holds a 2-line comment block" in rejected.stderr
     (root / "app.py").write_text("# why x starts at one\nx = 1\n")
     git(root, "commit", "-qam", "compress the comment")
+    record_challenge(root, git(root, "rev-parse", "HEAD").strip(), base)
     accepted = subprocess.run(
         push, cwd=root, capture_output=True, text=True, check=False
     )

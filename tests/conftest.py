@@ -183,6 +183,18 @@ def init(root: Path) -> None:
         config.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
 
 
+def seed_repo(tmp_path: Path, files: dict[str, str], name: str = "repo") -> Path:
+    root = tmp_path / name
+    root.parent.mkdir(parents=True, exist_ok=True)
+    init(root)
+    for rel, content in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    commit(root, "seed")
+    return root
+
+
 def change(tmp_path: Path, name: str, before: str, after: str) -> Path:
     root = tmp_path / "repo"
     root.parent.mkdir(exist_ok=True)
@@ -741,3 +753,33 @@ def line_coverage(
         directory,
         reports.expected_coverage(path, kind, directory, expected),
     )
+
+
+def record_challenge(
+    root: Path,
+    revision: str,
+    covers: str | None,
+    outcome: str = "clean",
+    output_text: str = "",
+    reviewer: str = "codex",
+) -> Path:
+    common = Path(
+        git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    )
+    folder = common / "hard-eng/challenge"
+    folder.mkdir(parents=True, exist_ok=True)
+    output = folder / f"{revision}.txt"
+    output.write_text(output_text or f"VERDICT: {outcome}\n")
+    record = folder / f"{revision}.json"
+    record.write_text(
+        json.dumps(
+            {
+                "reviewer": reviewer,
+                "revision": revision,
+                "outcome": outcome,
+                "covers": covers,
+                "output": str(output),
+            }
+        )
+    )
+    return record

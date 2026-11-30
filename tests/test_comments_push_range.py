@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 from comments import validate_suppressions
-from conftest import commit, git, init
+from conftest import commit, git, init, record_challenge
 from shipping import ShippingPolicy
-from test_comments import pre_push_repo
+from test_comments import pre_push_feature
 
 OFF = "A change must not switch a check off"
 KEPT = "def test_kept():\n    assert a() == 1\n    assert b() == 2\n"
@@ -89,16 +89,15 @@ def test_the_loss_message_names_the_range_it_judged(tmp_path: Path) -> None:
 def test_pre_push_accepts_a_test_the_branch_added_then_deleted(
     tmp_path: Path, completed_plan: str, shipping_policy: ShippingPolicy
 ) -> None:
-    root = pre_push_repo(tmp_path, shipping_policy)
-    git(root, "switch", "-qc", "feature")
-    (root / "PLAN.md").write_text(completed_plan)
+    root, base = pre_push_feature(tmp_path, completed_plan, shipping_policy)
     (root / "tests").mkdir()
     (root / "tests/test_new.py").write_text(ADDED)
-    commit(root, "add a test")
+    record_challenge(root, commit(root, "add a test").strip(), base)
     push = ["git", "push", "-q", "origin", "feature"]
     first = subprocess.run(push, cwd=root, capture_output=True, text=True, check=False)
     assert first.returncode == 0, first.stderr[-2000:]
     (root / "tests/test_new.py").unlink()
     git(root, "commit", "-qam", "delete the test")
+    record_challenge(root, git(root, "rev-parse", "HEAD").strip(), base)
     second = subprocess.run(push, cwd=root, capture_output=True, text=True, check=False)
     assert second.returncode == 0, second.stderr[-2000:]

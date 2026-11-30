@@ -11,7 +11,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -19,13 +18,8 @@ from pathlib import Path
 from typing import IO
 
 from fallow_report import native_scanner_command
-from gate_config import Gate, GateConfig, Group, has_workflows, require_roles
-from project_setup import (
-    is_deployment_file,
-    package_script_invocation,
-    project_shell_scripts,
-    require_listed_shell_scripts,
-)
+from gate_config import Gate, Group
+from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
 DIGIT_RUN = re.compile(r"\d+")
@@ -41,10 +35,7 @@ ACTIVATION_NOTE = re.compile(
     r"(?:To install and activate, run:\n(?: +mise use .*\n)*)?"
 )
 
-NATIVE_SCANNERS = {
-    "dart-decimate": "dart-decimate",
-    "react-doctor": "React Doctor",
-}
+NATIVE_SCANNERS = {"dart-decimate": "dart-decimate", "react-doctor": "React Doctor"}
 PACKAGES = {
     "uv": "uv",
     "gitleaks": "aqua:gitleaks/gitleaks",
@@ -54,6 +45,7 @@ PACKAGES = {
     "trivy": "aqua:aquasecurity/trivy",
     "biome": "npm:@biomejs/biome",
     "tsc": "npm:typescript",
+    "tsgo": "npm:@typescript/native-preview",
     "fallow": "npm:fallow",
     "dart-decimate": "npm:dart-decimate",
     "react-doctor": "npm:react-doctor",
@@ -98,7 +90,8 @@ ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 # Vulture cannot see a route or a model field that a framework calls; uvx installs this scanner, which fails on a finding only with its flag.
 OTHER_ROLE_TOOLS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
-    ("python", "dead-code"): (("uvx", "skylos"), "--strict")
+    ("python", "dead-code"): (("uvx", "skylos"), "--strict"),
+    ("javascript", "types"): (("tsgo",), ""),
 }
 SCANNER_VERSIONS: dict[str, str] = {}
 # The platform package installs without the npm-only preinstall of @jdxcode/mise.
@@ -155,61 +148,6 @@ def ensure_python_runtime() -> None:
             ) from error
 
 
-def require_shared_roles(
-    root: Path, config: GateConfig, files: list[Path], secrets: bool
-) -> set[str]:
-    """Files decide the mandatory shared roles; a gate that names a role's tool fills it."""
-    required = {"secrets-files", "secrets-history"} if secrets else set()
-    if has_workflows(root, files):
-        required.update({"workflows", "ci-security"})
-    if next(project_shell_scripts(root, files), None) is not None:
-        required.add("shell")
-    if any(is_deployment_file(path) for path in files):
-        required.add("deployment")
-    roles = {gate.get("role", "") for gate in config["shared"]}
-    for gate in config["shared"]:
-        command = gate["command"]
-        require_role_tool("shared", gate, command)
-        roles.update(
-            role
-            for role, tool in ROLE_TOOLS["shared"].items()
-            if Path(command[0]).name == tool[0]
-        )
-        if Path(command[0]).name == "trivy" and "config" in command[1:]:
-            roles.add("deployment")
-    require_roles("shared", required, roles)
-    require_listed_shell_scripts(root, files, config["shared"])
-    return roles
-
-
-def entry_point_names(directory: Path) -> list[str]:
-    """Functions the project's console scripts call, which vulture cannot see being used."""
-    try:
-        project = tomllib.loads((directory / "pyproject.toml").read_text())["project"]
-    except (OSError, KeyError, tomllib.TOMLDecodeError):
-        return []
-    targets = [
-        target
-        for table in ("scripts", "gui-scripts")
-        for target in project.get(table, {}).values()
-        if isinstance(target, str)
-    ]
-    return sorted(
-        {
-            target.split(":")[-1].split("[")[0].split(".")[-1].strip()
-            for target in targets
-        }
-        - {""}
-    )
-
-
-def with_entry_points(command: list[str], directory: Path) -> list[str]:
-    names = entry_point_names(directory)
-    if command[0] != "vulture" or not names:
-        return command
-    return [*command, "--ignore-names", ",".join(names)]
-
-
 def require_role_tool(language: str, gate: Gate, command: list[str]) -> None:
     """A required check that writes no report proves itself only by the tool it names."""
     role = str(gate.get("role"))
@@ -223,7 +161,7 @@ def require_role_tool(language: str, gate: Gate, command: list[str]) -> None:
     other, flag = OTHER_ROLE_TOOLS.get((language, role), (tool, ""))
     if not any(
         tuple(words[at : at + len(accepted)]) == accepted
-        for accepted in (tool, *([other] if flag in words else []))
+        for accepted in (tool, *([other] if not flag or flag in words else []))
         for at in range(len(words))
     ):
         raise ValueError(
@@ -281,6 +219,8 @@ def managed_command(
 ) -> list[str]:
     command = uvx_scanner(command)
     if directory is not None:
+        from python_setup import with_entry_points
+
         command = with_entry_points(
             managed_scanner_command(command, directory), directory
         )
@@ -313,12 +253,9 @@ def managed_scanner_command(command: list[str], directory: Path) -> list[str]:
                 f"Configure the {scanner} gate in its explicit package directory"
             )
         if any(value in arguments for value in ("&&", "||", ";", "|", ">", "2>")):
-            if scanner == "Fallow":
-                raise ValueError(
-                    "Fallow audit must be one native invocation with its arguments"
-                )
+            label = "Fallow audit" if scanner == "Fallow" else scanner
             raise ValueError(
-                f"{scanner} must be one native invocation with its arguments"
+                f"{label} must be one native invocation with its arguments"
             )
         return invocation
     return command
@@ -354,7 +291,25 @@ def gate_scanner(group: Group, gate: Gate, scanner: str | None) -> str | None:
     }.get((group.get("language", ""), gate.get("role", "")), scanner)
 
 
-def provision_tools(root: Path, groups: list[Group], timeout: float) -> None:
+def _uv_from_mise() -> bool:
+    mise_data = os.environ.get("MISE_DATA_DIR")
+    if not mise_data or not (
+        "__MISE_DIFF" in os.environ or os.environ.get("CI") == "true"
+    ):
+        return False
+    uv = shutil.which("uv")
+    return uv is not None and Path(uv).resolve().is_relative_to(
+        Path(mise_data).resolve()
+    )
+
+
+def provision_tools(
+    root: Path,
+    groups: list[Group],
+    timeout: float,
+    *,
+    offline: bool | None = None,
+) -> None:
     commands = [
         uvx_scanner(
             package_script_invocation(
@@ -374,11 +329,16 @@ def provision_tools(root: Path, groups: list[Group], timeout: float) -> None:
         for argument in command[1:]
         if argument in PACKAGES
     )
+    if "uv" in executables and _uv_from_mise():
+        executables.discard("uv")
     selected = sorted(
         PACKAGES[name] + "@latest" for name in executables & PACKAGES.keys()
     )
     if selected:
-        provision_batch(selected, timeout)
+        if offline is None:
+            provision_batch(selected, timeout)
+        else:
+            provision_batch(selected, timeout, offline=offline)
     pin_python_scanners(sorted(executables & MANAGED_PYTHON_SCANNERS), timeout)
 
 
@@ -386,16 +346,18 @@ def scanner_version(
     name: str, offline: bool, timeout: float, now: datetime | None = None
 ) -> str | None:
     """The scanner's latest version, or None when it cannot run."""
-    wait = ["--exclude-newer", release_cutoff(now)]
+    flags = ["--offline"] if offline else []
+    command = [
+        "uvx",
+        *flags,
+        "--exclude-newer",
+        release_cutoff(now),
+        f"{name}@latest",
+        "--version",
+    ]
     try:
         done = subprocess.run(
-            [
-                "uvx",
-                *(["--offline"] if offline else []),
-                *wait,
-                name + "@latest",
-                "--version",
-            ],
+            command,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -413,10 +375,23 @@ def shared_tool_folder() -> Path:
     return Path(os.environ.get("RUNNER_TEMP") or temporary_root()) / "hard-eng-tools"
 
 
+def persistent_tool_folder() -> Path:
+    """Tool folder that survives across CI jobs when the runner exports persistent dirs."""
+    if custom := os.environ.get("HARD_ENG_TOOLS_DIR"):
+        return Path(custom)
+    if runner_temp := os.environ.get("RUNNER_TEMP"):
+        temp = Path(runner_temp).resolve()
+        for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
+            if (val := os.environ.get(key)) and not Path(val).resolve().is_relative_to(
+                temp
+            ):
+                return Path(val) / "hard-eng"
+    return shared_tool_folder()
+
+
 def scanner_store() -> Path:
     """The file, shared by every checkout, that holds the versions of one cutoff day."""
-    shared = shared_tool_folder()
-    return shared / "scanner-versions.json"
+    return persistent_tool_folder() / "scanner-versions.json"
 
 
 def stored_scanner_versions(cutoff: str) -> dict[str, str]:
@@ -445,22 +420,39 @@ def lost_scanner_note(output: str) -> str:
     return NOT_INSTALLED.format(error=f"{before.split()[-1]} is not in uv's cache")
 
 
+def _resolve_scanner(name: str, quick: bool, timeout: float) -> str | None:
+    version = scanner_version(name, quick, timeout)
+    if version is None and quick:
+        version = scanner_version(name, False, timeout)
+        if version is None:
+            raise ValueError(NOT_INSTALLED.format(error=f"{name} could not be run"))
+    return version
+
+
 def pin_python_scanners(names: list[str], timeout: float) -> None:
-    """Resolve each scanner's latest version once, serially, so parallel gates run it
-    pinned instead of each refreshing uv's shared interpreter cache at once.
-    A quick check reuses the versions that a lookup of the same cutoff hour stored."""
-    cutoff = release_cutoff()
+    """Resolve each scanner's latest version once before parallel gates run it pinned.
+    A quick check reuses the versions that a lookup of the same cutoff day stored."""
+    cutoff, quick = release_cutoff(), quick_mode()
     stored = stored_scanner_versions(cutoff)
-    found = False
+    pending: list[str] = []
     for name in names:
-        if quick_mode() and name in stored:
+        if quick and name in stored:
             SCANNER_VERSIONS[name] = stored[name]
-            continue
-        version = scanner_version(name, quick_mode(), timeout)
-        if version is None and quick_mode():
-            version = scanner_version(name, False, timeout)
-            if version is None:
-                raise ValueError(NOT_INSTALLED.format(error=f"{name} could not be run"))
+        else:
+            pending.append(name)
+
+    def resolve(name: str) -> str | None:
+        return _resolve_scanner(name, quick, timeout)
+
+    if len(pending) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(len(pending), 4)) as pool:
+            resolved = list(pool.map(resolve, pending))
+    else:
+        resolved = [resolve(name) for name in pending]
+    found = False
+    for name, version in zip(pending, resolved, strict=True):
         if version:
             SCANNER_VERSIONS[name] = stored[name] = version
             found = True
@@ -491,8 +483,10 @@ def provision_batch(
     # Two days avoids newly broken releases.
     batch = [bun_age(tool, RELEASE_AGE_SECONDS) for tool in batch]
     shared = shared_tool_folder()
+    persistent = persistent_tool_folder()
     # Checkouts on other Hard Eng revisions rewrite these files while this one runs.
     storage = shared if "RUNNER_TEMP" in os.environ else checkout_storage(shared)
+    launchers = (persistent if persistent != shared else storage) / "mise-launcher"
     environment = os.environ.copy()
     for name, directory in {
         "MISE_DATA_DIR": storage / "mise/data",
@@ -509,15 +503,15 @@ def provision_batch(
         )
     if quick_mode() if offline is None else offline:
         try:
-            if use_installed_tools(batch, storage, environment, timeout):
+            if use_installed_tools(batch, storage, environment, timeout, launchers):
                 return
             print("Install missing native tools: " + ", ".join(batch), flush=True)
-            provision_latest(batch, storage, environment, timeout)
+            provision_latest(batch, storage, environment, timeout, launchers)
         except (subprocess.SubprocessError, OSError, ValueError) as error:
             raise ValueError(NOT_INSTALLED.format(error=error)) from error
         return
     print("Prepare latest native tools: " + ", ".join(batch), flush=True)
-    provision_latest(batch, storage, environment, timeout)
+    provision_latest(batch, storage, environment, timeout, launchers)
 
 
 def temporary_root() -> Path:
@@ -621,10 +615,14 @@ def held_launcher(launchers: Path) -> Generator[Path | None]:
 
 
 def use_installed_tools(
-    batch: list[str], storage: Path, environment: dict[str, str], timeout: float
+    batch: list[str],
+    storage: Path,
+    environment: dict[str, str],
+    timeout: float,
+    launchers: Path | None = None,
 ) -> bool:
     """Resolve already-installed tool versions without any network request."""
-    with held_launcher(storage / "mise-launcher") as launcher:
+    with held_launcher(launchers or storage / "mise-launcher") as launcher:
         if launcher is None:
             return False
         storage.mkdir(parents=True, exist_ok=True)
@@ -727,9 +725,15 @@ def run_mise(
 
 
 def provision_latest(
-    batch: list[str], storage: Path, environment: dict[str, str], timeout: float
+    batch: list[str],
+    storage: Path,
+    environment: dict[str, str],
+    timeout: float,
+    launchers: Path | None = None,
 ) -> None:
-    with mise_launcher(storage / "mise-launcher", environment, timeout) as mise:
+    with mise_launcher(
+        launchers or storage / "mise-launcher", environment, timeout
+    ) as mise:
         storage.mkdir(parents=True, exist_ok=True)
         with (storage / "install.lock").open("a") as install:
             fcntl.flock(install, fcntl.LOCK_EX)

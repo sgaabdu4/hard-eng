@@ -35,7 +35,7 @@ from dart_boundaries import (
 from debt import OUTPUTS, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
-from gate_config import Gate, Group, Report, nonproduction_source
+from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
 from project_files import keeping, stop_keeping
 from project_setup import package_script_arguments as test_arguments
@@ -200,9 +200,10 @@ def prepare_command(
     command = prepare_deno_command(
         directory, command, gate.get("role"), group, every_group(groups)
     )
-    command = ignoring_settings(
-        without_fixes(semgrep_options(ROOT, group, gate, command))
-    )
+    command = semgrep_options(ROOT, group, gate, command, every_group(groups), groups)
+    if not command:
+        return []
+    command = ignoring_settings(without_fixes(command))
     if command[0] == "biome" and "." in command:
         from project_setup import javascript_files
 
@@ -690,7 +691,7 @@ def check(
 
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)
-    parse_config((ROOT / "hard-eng.gates.json").read_text())
+    config = parse_config((ROOT / "hard-eng.gates.json").read_text())
     if shard == "merge":
         from shards import proven_shard
 
@@ -742,7 +743,7 @@ def check(
         if shard != "merge":
             provision_tools(ROOT, groups, timeout)
             if not quick:
-                judge_settings(groups, timeout)
+                judge_settings(groups, timeout, config)
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
         save_installed(lock, installed, ROOT)
@@ -759,14 +760,17 @@ def check(
         return int(failed)
 
 
-def judge_settings(groups: list[Group], timeout: float) -> None:
+def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> None:
     """The full check judges what the tools print and what the ignore file hides, once they are installed; each group is judged against every group of the project, not only the changed ones."""
-    from gate_config import load_groups
     from gitleaks_entries import validate_entries
     from resolved_settings import validate_resolved
 
+    all_groups: list[Group] = [
+        *config["packages"],
+        {"path": ".", "checks": config["shared"]},
+    ]
     validate_entries(ROOT, timeout)
-    validate_resolved(ROOT, groups, timeout, load_groups(ROOT))
+    validate_resolved(ROOT, groups, timeout, all_groups, defer_gate_judges=True)
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
@@ -783,11 +787,13 @@ def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
         CHANGED_DART.update(changed_dart(ROOT, groups, changed_files(ROOT, base)))
 
 
-def impact(base: str, languages: LanguageFilter = NO_LANGUAGES) -> int:
+def impact(
+    base: str, languages: LanguageFilter = NO_LANGUAGES, shard: str | None = None
+) -> int:
     """Tell CI the runner, the tools and whether Swift is affected, before tools."""
     from ci_jobs import impact_outputs
 
-    return impact_outputs(ROOT, base, proven_elsewhere, languages)
+    return impact_outputs(ROOT, base, proven_elsewhere, languages, shard)
 
 
 def pre_push() -> int:
@@ -834,8 +840,9 @@ def check_command(args: "Namespace") -> int:
         from gitleaks_scan import commit_secret_scan
         from push_text import push_text_checks
 
-        judged = push_text_checks(ROOT, args.base)
-        return commit_secret_scan(ROOT, args.base, gate_budget(ROOT)) or judged
+        with keeping("references", "listings"):
+            judged = push_text_checks(ROOT, args.base)
+            return commit_secret_scan(ROOT, args.base, gate_budget(ROOT)) or judged
     return check(
         base=args.base,
         plan_stage=args.plan_stage,
@@ -867,78 +874,20 @@ def main() -> int:
     checks.add_argument("--base", help="Git base; unknown impact runs all checks")
     checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
     add_scope_options(checks)
-    impacts = add_language_filters(
-        commands.add_parser(
-            "impact",
-            help="Print docs_only, tools, runner and apple for the change, for CI jobs",
+    impacts = add_shard_option(
+        add_language_filters(
+            commands.add_parser(
+                "impact",
+                help="Print docs_only, tools, runner and apple for the change, for CI jobs",
+            )
         )
     )
     impacts.add_argument("--base", required=True)
-    commands.add_parser("pre-push", help="Verify the actual commits being pushed")
-    commands.add_parser("adopt", help="Record old findings once as shrink-only debt")
-    usage = commands.add_parser(
-        "ci-usage", help="Report billed GitHub Actions minutes by workflow and job"
-    )
-    usage.add_argument("--repo", help="owner/name; defaults to origin")
-    usage.add_argument("--days", type=int, default=14)
-    usage.add_argument(
-        "--runs", type=int, help="Use the newest N runs instead of --days"
-    )
-    commands.add_parser(
-        "hot-paths",
-        help="List known slow patterns in the named files, else the whole repository",
-    ).add_argument("paths", nargs="*")
+    from deliver import add_deliver_commands
+
+    add_deliver_commands(commands.add_parser)
     add_text_commands(commands.add_parser)
     add_browser_command(commands.add_parser)
-    mutating = commands.add_parser(
-        "mutation",
-        help="Report changed lines whose tests miss small deliberate bugs",
-    )
-    mutating.add_argument("--base", required=True)
-    mutating.add_argument("--seconds", type=float, help="Stop after this many seconds")
-    mutating.add_argument(
-        "--in-place",
-        action="store_true",
-        help="Mutate this checkout, which must be disposable, instead of a snapshot",
-    )
-    updating = commands.add_parser(
-        "update",
-        help="Install the newest CI-verified Hard Eng revision and record the result",
-    )
-    updating.add_argument(
-        "--apply", action="store_true", help="Run inside the supervising update process"
-    )
-    commands.add_parser(
-        "update-pr",
-        help="Push the prepared Hard Eng update branch, open its PR and merge it once its checks pass; --no-merge prints the merge command instead",
-    ).add_argument("--no-merge", dest="merge", action="store_false")
-    challenging = commands.add_parser(
-        "challenge",
-        help="Have the other agent CLI review this branch read-only and record the result",
-    )
-    challenging.add_argument(
-        "--base", help="Git comparison base; defaults to the merge base"
-    )
-    challenging.add_argument(
-        "--host",
-        choices=("claude", "codex", "agy"),
-        help="The running agent, only when it cannot be detected",
-    )
-    commands.add_parser(
-        "gap-issue", help="File a Hard Eng issue for a check it lacks"
-    ).add_argument("text", help="the missing check, described generically")
-    shipping = commands.add_parser(
-        "ship", help="Verify PR delivery or perform guarded shipping actions"
-    )
-    shipping.add_argument(
-        "--plan", help="Task plan; optional only when `check` reports Size: small"
-    )
-    shipping.add_argument("--pr", required=True)
-    shipping.add_argument(
-        "--stage", choices=("ready", "merge", "delivered", "cleanup"), default="ready"
-    )
-    shipping.add_argument("--worktree", help="Task worktree in the same repository")
-    shipping.add_argument("--merge-method", choices=("rebase",), default="rebase")
     for event in ("session", "stop"):
         hook = commands.add_parser(event, help=f"Handle a native {event} hook")
         hook.add_argument("agent", choices=("claude", "codex", "agy"))
@@ -946,7 +895,7 @@ def main() -> int:
     if args.command == "check":
         return check_command(args)
     if args.command == "impact":
-        return impact(args.base, language_filter(args))
+        return impact(args.base, language_filter(args), args.shard)
     if args.command == "mutation":
         from ship_actions import mutate
 
@@ -955,8 +904,18 @@ def main() -> int:
         from update_runner import update_main
 
         return update_main(ROOT, args.command == "update-pr", args.apply, args.merge)
-    if args.command in {
+    if args.command in DELIVER_COMMANDS:
+        return deliver(args)
+    from agent_hooks import handle_event
+
+    return handle_event(ROOT, args.command, args.agent)
+
+
+DELIVER_COMMANDS = frozenset(
+    {
         "adopt",
+        "bloat-audit",
+        "bug-audit",
         "challenge",
         "ship",
         "gap-issue",
@@ -965,11 +924,8 @@ def main() -> int:
         "pr-text",
         "text-walls",
         "ui-library",
-    }:
-        return deliver(args)
-    from agent_hooks import handle_event
-
-    return handle_event(ROOT, args.command, args.agent)
+    }
+)
 
 
 def run() -> None:

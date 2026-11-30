@@ -277,7 +277,12 @@ def validate_shards(gate: Gate) -> None:
 
 
 def validate_gate(
-    gate: Gate, directory: Path, report_paths: set[Path], language: str | None = None
+    gate: Gate,
+    directory: Path,
+    report_paths: set[Path],
+    language: str | None = None,
+    *,
+    check_excludes: bool = True,
 ) -> None:
     if (
         not isinstance(gate, dict)
@@ -314,27 +319,25 @@ def validate_gate(
         raise ValueError(
             f"{gate['name']}: put the executable in command; separate tool fields are unsupported"
         )
+    from command_words import direct
+    from deno_setup import validate_deno_command
     from freshness import validate_gate_holds
+    from gitleaks_scan import validate_config_variables, validate_current_files_gate
+    from python_dead_code import validate_dead_code_command
+    from ruff_settings import validate_ruff_command
+    from rust_settings import validate_rust_command
 
     validate_gate_holds(gate)
-    from gitleaks_scan import validate_current_files_gate
-
     validate_current_files_gate(gate.get("role"), command)
-    from command_words import direct
-    from gitleaks_scan import validate_config_variables
-
     validate_config_variables(command)
     found = direct(command, directory)
     parts = [found] if found else []
-    from ruff_settings import validate_ruff_command
-
     validate_ruff_command(parts, directory, gate.get("role"))
-    from rust_settings import validate_rust_command
-
     validate_rust_command(parts)
-    from deno_setup import validate_deno_command
-
     validate_deno_command(command, gate.get("role"), directory, language)
+    validate_dead_code_command(
+        command, directory, gate.get("role"), check_excludes=check_excludes
+    )
     validate_named_output(gate, command, directory, report)
 
 
@@ -777,8 +780,8 @@ def validate_required_checks(
     manifests = package_manifests(root, files)
     validate_manifest_groups(root, config, manifests)
     from coverage_sources import require_listed_sources
+    from dependency_graph import require_shared_roles
     from swift_setup import require_swift_groups
-    from tool_setup import require_shared_roles
 
     require_swift_groups(root, config, files)
     # Session start keeps its speed: `check` alone judges what this round added.
@@ -787,34 +790,29 @@ def validate_required_checks(
     if basic and starting:
         return
     shared_roles = require_shared_roles(root, config, files, secrets=not basic)
-    if basic:
-        return
-    workspace_languages = dict(manifests)
+    packages, langs = config["packages"], dict(manifests)
     by_directory = {
         (
-            (root / group["path"]).resolve(),
-            group.get("language")
-            or workspace_languages.get(str(Path(group["path"])), ""),
-        ): group
-        for group in config["packages"]
+            (root / g["path"]).resolve(),
+            g.get("language") or langs.get(str(Path(g["path"])), ""),
+        ): g
+        for g in packages
     }
-    deno_shared_roles = {
-        gate.get("role", "")
-        for gate in config["shared"]
-        if isinstance(gate, dict)
-        and isinstance(gate.get("command"), list)
-        and gate["command"][:1] == ["deno"]
+    deno_roles = {
+        g.get("role", "")
+        for g in config["shared"]
+        if isinstance(g, dict)
+        and isinstance(cmd := g.get("command"), list)
+        and cmd[:1] == ["deno"]
     }
-    for group in config["packages"]:
+    for group in packages:
         validate_package_services(
-            root,
-            group,
-            by_directory,
-            workspace_languages,
-            shared_roles,
-            config["packages"],
-            deno_shared_roles,
+            root, group, by_directory, langs, shared_roles, packages, deno_roles
         )
+    if not starting:
+        from gate_hygiene import validate_gate_hygiene
+
+        validate_gate_hygiene(root, config, manifests)
 
 
 def _inherited_workspace_roles(

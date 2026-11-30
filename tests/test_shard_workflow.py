@@ -345,3 +345,315 @@ def test_a_workflow_that_does_not_end_with_the_check_step_is_left_alone() -> Non
     step = template[template.index("      - name: Keep the Fallow report") :]
     old = template.replace(step, "") + "    outputs:\n      done: yes\n"
     assert shards.add_fallow_report(template, old) == old
+
+
+def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
+    tmp_path: Path,
+) -> None:
+    import shards
+
+    group: Group = {"path": ".", "checks": []}
+    sizes = {
+        "tests/test_big_fast.py": 10000,
+        "tests/test_small_slow.py": 100,
+        "tests/test_new.py": 2000,
+    }
+    assert shards.shard_weights(tmp_path, group, tmp_path, sizes) == sizes
+    (tmp_path / shards.SHARD_TIMES_FILE).write_text(
+        json.dumps({"tests/test_big_fast.py": 500, "tests/test_small_slow.py": 9500})
+    )
+    weighted = shards.shard_weights(tmp_path, group, tmp_path, sizes)
+    assert weighted["tests/test_small_slow.py"] == 9500
+    assert weighted["tests/test_big_fast.py"] == 500
+    # Scaled linearly by total_ms / total_bytes = 10000 / 10100 -> 1980 ms
+    assert weighted["tests/test_new.py"] == (2000 * 10000) // 10100
+    parts = shards.split(weighted, 2)
+    assert parts == [
+        ["tests/test_small_slow.py"],
+        ["tests/test_big_fast.py", "tests/test_new.py"],
+    ]
+
+
+def _ast_uses_dart(path: Path) -> bool:
+    import ast
+
+    import shards
+
+    tree = ast.parse(path.read_text(errors="replace"))
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (str, bytes))
+            and node.value != "dart"
+        ):
+            node.value = ""
+    return bool(shards.DART_TEST_USAGE.search(ast.unparse(tree)))
+
+
+def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_shards() -> (
+    None
+):
+    import sys
+
+    import ci_setup
+    import shards
+
+    config = json.loads(OWN_GATES.read_text())
+    pkg = config["packages"][0]
+    base, discovered = shards.discover_test_files(SOURCE, pkg, config["packages"])
+    assert base.resolve() == SOURCE.resolve()
+    collected_out = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "--verbosity=-2",
+        ],
+        cwd=SOURCE,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    collected = sorted(shards.COLLECTED_FILE.findall(collected_out))
+    assert sorted(discovered) == collected
+
+    groups: list[Group] = [
+        *config["packages"],
+        {"path": ".", "checks": config["shared"]},
+    ]
+    rest_tools = ci_setup.impact_tools(
+        SOURCE, shards.shard_groups(groups, "rest"), groups
+    )
+    assert "dart@latest" not in rest_tools
+    dart_shards = [
+        number
+        for number in range(1, 13)
+        if "dart@latest"
+        in ci_setup.impact_tools(
+            SOURCE, shards.shard_groups(groups, str(number)), groups
+        )
+    ]
+    assert 1 <= len(dart_shards) <= 4
+    assert not shards._code_uses_dart(SOURCE / "tests/test_shard_workflow.py")
+    expected_dart_shards = [
+        number
+        for number in range(1, 13)
+        if any(
+            _ast_uses_dart(base / name)
+            for name in shards.split(
+                shards.shard_weights(SOURCE, pkg, base, discovered), 12
+            )[number - 1]
+        )
+    ]
+    assert dart_shards == expected_dart_shards
+    own_template = yaml.safe_load(WORKFLOW_TEMPLATE.read_text())
+    assert own_template["jobs"]["hard-eng"]["env"]["EXTRA_SDK_TOOLS"] == ""
+
+
+def test_shard_needs_dart_ignores_fixture_strings_and_comments_but_matches_code(
+    tmp_path: Path,
+) -> None:
+    import shards
+
+    cases = [
+        (
+            'FIXTURE = """\\n@pytest.mark.dart\\nfrom dart_coverage import x\\n"""\n',
+            False,
+        ),
+        ("# @pytest.mark.dart\n# compile_dart()\nVALUE = 1\n", False),
+        ('MSG = f"@pytest.mark.dart {1 + 1}"\n', False),
+        ("import pytest\n@pytest.mark.dart\ndef test_d() -> None: pass\n", True),
+        ("text_readers.read('dart')\n", True),
+        ('text_readers.read("dart")\n', True),
+        ("from dart_coverage import run\n", True),
+        ('MSG = f"{compile_dart()}"\n', True),
+        ("flutter_project(tmp_path)\n", True),
+        ('@pytest.mark.dart\ndef broken(:\n    """unterminated\n', True),
+    ]
+    for idx, (source, expected) in enumerate(cases):
+        sample = tmp_path / f"test_case_{idx}.py"
+        sample.write_text(source)
+        assert shards._code_uses_dart(sample) is expected, source
+
+
+def test_proven_guard_requires_a_valid_impact_step_in_job_covers() -> None:
+    import ci_jobs
+
+    fake_impact_wf = {
+        "on": "pull_request",
+        "jobs": {
+            "c": {
+                "runs-on": "ubuntu-latest",
+                "steps": [
+                    {
+                        "id": "impact",
+                        "run": 'echo proven=true >> "$GITHUB_OUTPUT"',
+                    },
+                    {
+                        "if": "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only == 'true'",
+                        "run": 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"',
+                    },
+                    {
+                        "if": "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'",
+                        "run": 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"',
+                    },
+                ],
+            }
+        },
+    }
+    assert not ci_jobs.runs_whole_check(fake_impact_wf)
+
+
+@pytest.mark.parametrize(
+    "lang_flag", ["", " --only-language python", " --only-language  python"]
+)
+def test_updating_base_matrix_workflow_adds_shard_flag_to_impact(
+    tmp_path: Path, lang_flag: str
+) -> None:
+    import ci_jobs
+    import ci_setup
+    import shards
+    import workflow_blocking
+
+    config = json.loads(OWN_GATES.read_text())
+    current = shards.split_test_shards(config, WORKFLOW_TEMPLATE.read_text())
+    base_matrix = (
+        current.replace(
+            'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard rest',
+            f'python3 .hooks/hard-eng.py impact --base "$BASE_SHA"{lang_flag}',
+        )
+        .replace(
+            'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard "$SHARD"',
+            f'python3 .hooks/hard-eng.py impact --base "$BASE_SHA"{lang_flag}',
+        )
+        .replace("        if: steps.impact.outputs.proven != 'true'\n", "")
+        .replace("steps.impact.outputs.proven != 'true' && ", "")
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "0.1.0"\n'
+    )
+    (tmp_path / "uv.lock").write_text("")
+    workflow = tmp_path / ".github/workflows/hard-eng.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(base_matrix)
+    changes: dict[str, str] = {}
+    ci_setup.adapt_ci(tmp_path, SOURCE, config, changes)
+    updated = changes[".github/workflows/hard-eng.yml"]
+    checks_part, _, rest = updated.partition("\n  tests:\n")
+    tests_part = rest.partition("\n  hard-eng:\n")[0]
+    assert f'impact --base "$BASE_SHA"{lang_flag} --shard rest' in checks_part
+    assert f'impact --base "$BASE_SHA"{lang_flag} --shard "$SHARD"' in tests_part
+    assert "steps.impact.outputs.proven != 'true'" in checks_part
+    assert "steps.impact.outputs.proven != 'true'" in tests_part
+    assert ci_jobs.runs_whole_check(yaml.safe_load(updated))
+    assert (
+        workflow_blocking.workflow_hits(".github/workflows/hard-eng.yml", updated) == []
+    )
+    workflow.write_text(updated)
+    second: dict[str, str] = {}
+    ci_setup.adapt_ci(tmp_path, SOURCE, config, second)
+    assert ".github/workflows/hard-eng.yml" not in second
+
+
+@pytest.mark.parametrize(
+    ("pattern", "files", "expected_dart_count"),
+    [
+        (
+            "tests",
+            {
+                "tests/unit/test_plain.py": "def test_ok() -> None:\n    assert True\n",
+                "tests/dart_suite/test_uses_dart.py": (
+                    "import pytest\n\n@pytest.mark.dart\n"
+                    "def test_dart() -> None:\n    assert True\n"
+                ),
+            },
+            1,
+        ),
+        (
+            "tests/*",
+            {
+                "tests/switch_off_forms.py": "SWITCHES = []\n",
+                "tests/test_plain.py": "def test_ok() -> None:\n    assert True\n",
+                "tests/test_line_coverage.py": (
+                    "import pytest\n\n@pytest.mark.dart\n"
+                    "def test_dart() -> None:\n    assert True\n"
+                ),
+            },
+            2,
+        ),
+        (
+            "tests/*_scenario.py",
+            {
+                "tests/abc_scenario.py": (
+                    "from abc import ABC\n\nclass TestScenario(ABC):\n    pass\n"
+                ),
+                "tests/plain_scenario.py": "def test_ok() -> None:\n    assert True\n",
+                "tests/inherited_scenario.py": (
+                    "import pytest\n\n@pytest.mark.dart\n"
+                    "class TestInheritedDart(Base):\n    pass\n"
+                ),
+            },
+            2,
+        ),
+        (
+            "tests/*",
+            {
+                "tests/switch_off_forms.py": "SWITCHES = []\n",
+                "tests/test_plain.py": "def test_ok() -> None:\n    assert True\n",
+            },
+            0,
+        ),
+    ],
+)
+def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
+    tmp_path: Path,
+    pattern: str,
+    files: dict[str, str],
+    expected_dart_count: int,
+) -> None:
+    import ci_setup
+    import shards
+
+    (tmp_path / ".hooks").mkdir()
+    (tmp_path / ".hooks/dart_declarations.pubspec.lock").write_text("packages: {}\n")
+    (tmp_path / "uv.lock").write_text("")
+    (tmp_path / "pyproject.toml").write_text(
+        f'[tool.pytest.ini_options]\ntestpaths = ["{pattern}"]\n'
+    )
+    for rel, body in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+    group: Group = {
+        "path": ".",
+        "language": "python",
+        "checks": [
+            {
+                "name": "tests",
+                "role": "tests",
+                "shards": 2,
+                "command": ["uv", "run", "pytest"],
+                "report": {
+                    "type": "python-tests",
+                    "tests": "coverage/junit.xml",
+                    "coverage": "coverage/coverage.json",
+                },
+            }
+        ],
+    }
+    base, found = shards.discover_test_files(tmp_path, group, [group])
+    assert base.resolve() == tmp_path.resolve()
+    assert sorted(found) == sorted(files)
+    dart_shards = [
+        number
+        for number in (1, 2)
+        if "dart@latest"
+        in ci_setup.impact_tools(
+            tmp_path, shards.shard_groups([group], str(number)), [group]
+        )
+    ]
+    assert len(dart_shards) == expected_dart_count
+    assert "dart@latest" not in ci_setup.impact_tools(
+        tmp_path, shards.shard_groups([group], "rest"), [group]
+    )

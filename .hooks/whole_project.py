@@ -22,6 +22,7 @@ from comments import (
     pattern_switch_offs,
     security_hits,
 )
+from dependency_graph import is_workflow
 from fallow_settings import SETTINGS_FILES, settings_switch_offs
 from flutter_screens import flutter_packages
 from generated_marks import copy_findings, generated_sources
@@ -256,6 +257,10 @@ def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]
         found += settings_switch_offs(root, name, text)
     if base in RUFF_FILES:
         found += ruff_switch_offs(root, name, text)
+    if base == "pyproject.toml":
+        from python_dead_code import settings_switch_offs as dead_code_switch_offs
+
+        found += dead_code_switch_offs(root, name, text)
     if base in {"deno.json", "deno.jsonc"}:
         from deno_setup import deno_settings_switch_offs
 
@@ -263,9 +268,14 @@ def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]
     return found
 
 
-def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
+def switch_offs(
+    root: Path, texts: dict[str, str], skipped: set[str] | None = None
+) -> list[str]:
+    from pbt_guards import pbt_file_hits
+
     owned = [name for name in texts if not name.startswith(UNOWNED)]
-    skipped = generated_sources(root, owned)
+    if skipped is None:
+        skipped = generated_sources(root, owned)
     found: list[str] = []
     for name in (name for name in owned if name not in skipped):
         text = texts[name]
@@ -283,6 +293,7 @@ def switch_offs(root: Path, texts: dict[str, str]) -> list[str]:
             found += security_hits(root, name, lines, "holds", entries)
         found += pattern_switch_offs(root, name, lines, "holds")
         found += config_switch_offs(root, name, base, text)
+        found += pbt_file_hits(name, text, "holds", root=root, texts=texts)
     return found
 
 
@@ -429,41 +440,46 @@ def ui_hits(root: Path, texts: dict[str, str]) -> list[str]:
     return ui_findings_whole(root, texts, policy["ui_paths"], policy["ui_library"])
 
 
-def rls_auth_hits(root: Path, texts: dict[str, str]) -> list[str]:
-    sql_files = [
+def workflow_mise_token_hits(texts: dict[str, str], skipped: set[str]) -> list[str]:
+    workflows = [
         name
         for name in texts
-        if name.endswith(".sql")
+        if is_workflow(name)
+        and name not in skipped
         and not name.startswith(UNOWNED)
-        and not is_test_path(PurePosixPath(name))
+        and "mise" in texts[name]
     ]
-    if not sql_files:
+    if not workflows:
         return []
-    from supabase_rls import rls_hits_for_files
+    from ci_cache import mise_token_hits
 
-    skipped = generated_sources(root, sql_files)
-    ordered = [(name, texts[name]) for name in sorted(sql_files) if name not in skipped]
     return [
-        f"{name}:{line} calls {call} inside CREATE/ALTER POLICY without (SELECT {call})"
-        for name, line, call in rls_hits_for_files(ordered)
+        hit for name in sorted(workflows) for hit in mise_token_hits(name, texts[name])
     ]
 
 
-def validate_whole_project(root: Path) -> None:
+def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
+    from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
+    from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
+    from sql_invariants import SQL_INVARIANT_HEADER, sql_project_checks
     from supabase_setup import RLS_AUTH_HEADER
 
     names = listed_names(root)
     texts = text_files(root, names)
+    owned = [name for name in texts if not name.startswith(UNOWNED)]
+    skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
+    rls_hits, sql_hits = sql_project_checks(root, texts, changed)
     kinds = [
         (
             SWITCH_OFF_HEADER,
             [
-                *switch_offs(root, texts),
+                *switch_offs(root, texts, skipped),
                 *linked_settings(root, names),
                 *copy_findings(root),
             ],
         ),
+        (FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
         (MARKER_HEADER, excuse_markers(root, texts, sources)),
         (
             COMMENT_HEADER,
@@ -475,8 +491,14 @@ def validate_whole_project(root: Path) -> None:
             ],
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
-        (RLS_AUTH_HEADER, rls_auth_hits(root, texts)),
+        (RLS_AUTH_HEADER, rls_hits),
+        (SQL_INVARIANT_HEADER, sql_hits),
+        (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
     ]
+    if mise_hits := workflow_mise_token_hits(texts, skipped):
+        from ci_cache import MISE_TOKEN_HEADER
+
+        kinds.append((MISE_TOKEN_HEADER, mise_hits))
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])
         for header, found in kinds

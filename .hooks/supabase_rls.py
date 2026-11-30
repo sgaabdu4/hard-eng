@@ -6,13 +6,19 @@ from pathlib import PurePosixPath
 from supabase_sql_ddl import (
     PolicyHit,
     PolicyState,
+    SchemaState,
     TableKey,
     apply_ddl_statement,
-    executed_sql_bodies,
     paren_pairs,
+    record_active_policy,
+    rename_active_policy,
+    resolve_table_key,
 )
+from supabase_sql_exec import executed_sql_bodies
 
 DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+SQL_COMMENT_STOP = re.compile(r"--|/\*|['\"$]")
+SQL_DIALECT_STOP = re.compile(r"--|/\*|['\"`$]|\[")
 SQL_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DO_OR_EXEC = re.compile(r"\b(?:do|execute)\b", re.IGNORECASE)
 RLS_AUTH_FUNCTIONS = frozenset({"uid", "jwt", "role"})
@@ -181,6 +187,78 @@ def _skip_dollar_quote(text: str, index: int, tag: str) -> tuple[int, int]:
     close = text.find(tag, index + len(tag))
     end = len(text) if close < 0 else close + len(tag)
     return end, text.count("\n", index, end)
+
+
+def _skip_sql_quote(text: str, at: int, tok: str) -> int:
+    bs = tok == "'" and at > 0 and text[at - 1] in "eE"
+    return _skip_quoted(text, at, tok, backslash=bs)[0]
+
+
+def _advance_sql_literal(text: str, at: int, tok: str) -> int:
+    if tok in ("'", '"'):
+        return _skip_sql_quote(text, at, tok)
+    if dtag := DOLLAR_TAG.match(text, at):
+        return _skip_dollar_quote(text, at, dtag[0])[0]
+    return at + 1
+
+
+def _strip_bracket_end(text: str, at: int, bounds: list[int]) -> int | None:
+    if at < bounds[1]:
+        return None
+    close = text.find("]", at + 1, bounds[0])
+    if close >= 0:
+        return close + 1
+    bounds[1] = bounds[0]
+    return None
+
+
+def _strip_sql_span_end(
+    text: str,
+    at: int,
+    tok: str,
+    strip_strings: bool,
+    strip_idents: bool,
+    bounds: list[int],
+) -> int | None:
+    if tok == "--":
+        return bounds[0]
+    if tok == "/*":
+        return _skip_block_comment(text, at)[0]
+    if not strip_strings:
+        return None
+    if tok == "'" or (strip_idents and tok in ('"', "`")):
+        return _skip_sql_quote(text, at, tok)
+    if strip_idents and tok == "[":
+        return _strip_bracket_end(text, at, bounds)
+    return None
+
+
+def sql_without_comments(
+    text: str, *, strip_strings: bool = False, strip_idents: bool = True
+) -> str:
+    """Strip SQL -- and nested /* */ comments (and optionally quoted literals/identifiers) in strict O(N) time."""
+    if not strip_strings and "--" not in text and "/*" not in text:
+        return text
+    stop = SQL_DIALECT_STOP if strip_strings and strip_idents else SQL_COMMENT_STOP
+    out: list[str] = []
+    pos, last = 0, 0
+    bounds = [-1, -1]
+    while match := stop.search(text, pos):
+        at, tok = match.start(), match[0]
+        if at > bounds[0]:
+            nl = text.find("\n", at)
+            bounds[0] = len(text) if nl < 0 else nl
+        if (
+            end := _strip_sql_span_end(
+                text, at, tok, strip_strings, strip_idents, bounds
+            )
+        ) is not None:
+            out.extend((text[last:at], " "))
+            pos = last = end
+        else:
+            pos = _advance_sql_literal(text, at, tok)
+    out.append(text[last:])
+    return "".join(out)
 
 
 def _decode_pg_hex(raw: str, idx: int, max_digits: int) -> tuple[str, int] | None:
@@ -545,7 +623,10 @@ def _is_cached_scalar_select(
 
 
 def _policy_table_name(
-    tokens: list[tuple[str, str, int]], start: int
+    tokens: list[tuple[str, str, int]],
+    start: int,
+    state: SchemaState | None = None,
+    known: dict[TableKey, set[str]] | None = None,
 ) -> TableKey | None:
     idx = start + 2
     while idx + 1 < len(tokens):
@@ -559,7 +640,7 @@ def _policy_table_name(
                 and tokens[idx + 3][0] in {"WORD", "IDENT"}
             ):
                 return tokens[idx + 1][1], tokens[idx + 3][1]
-            return "public", tokens[idx + 1][1]
+            return resolve_table_key(None, tokens[idx + 1][1], state, known)
         idx += 1
     return None
 
@@ -617,13 +698,13 @@ def _policy_outer_columns(
 
 def _policy_start_index(tokens: list[tuple[str, str, int]]) -> int | None:
     if (
-        len(tokens) >= 7
+        len(tokens) >= 5
         and tokens[0][0] == "WORD"
         and tokens[0][1] in {"create", "alter"}
         and tokens[1][:2] == ("WORD", "policy")
     ):
         return 0
-    for idx in range(1, len(tokens) - 6):
+    for idx in range(1, len(tokens) - 4):
         if (
             tokens[idx - 1][0] == "WORD"
             and tokens[idx - 1][1] in PLPGSQL_STMT_STARTS
@@ -715,13 +796,14 @@ def _apply_policy_statement(
     untracked: list[PolicyHit],
     file_name: str,
     line_offset: int,
+    state: SchemaState | None = None,
 ) -> None:
     start = _policy_start_index(tokens)
     if start is None:
         return
     verb = tokens[start][1]
     pname = tokens[start + 2][1] if tokens[start + 2][0] in {"WORD", "IDENT"} else None
-    policy_table = _policy_table_name(tokens, start)
+    policy_table = _policy_table_name(tokens, start, state, table_columns)
     tracked_key = (
         (policy_table, pname)
         if policy_table is not None and pname and pname != "dyn_ident"
@@ -731,11 +813,24 @@ def _apply_policy_statement(
         verb == "alter"
         and tracked_key is not None
         and policy_table is not None
+        and pname is not None
         and (new_name := _policy_rename_target(tokens, start))
     ):
         if old := policies.pop(tracked_key, None):
             policies[(policy_table, new_name)] = old
+        if state is not None:
+            rename_active_policy(state, policy_table, pname, new_name)
         return
+    if (
+        verb == "create"
+        and tracked_key is not None
+        and policy_table is not None
+        and pname is not None
+        and state is not None
+    ):
+        record_active_policy(
+            state, policy_table, pname, file_name, tokens[start][2] + line_offset
+        )
     pairs = paren_pairs(tokens)
     outer_cols = set(table_columns.get(policy_table, set())) if policy_table else set()
     outer_cols |= _policy_outer_columns(tokens, start, pairs, policy_table)
@@ -775,6 +870,8 @@ def _apply_policy_statement(
     if verb == "create":
         policies[tracked_key] = (using_hits or [], check_hits or [])
         return
+    if state is not None and policy_table is not None and pname is not None:
+        state.policy_names_by_table.setdefault(policy_table, set()).add(pname)
     prev_using, prev_check = policies.get(tracked_key, ([], []))
     policies[tracked_key] = (
         prev_using if using_hits is None else using_hits,
@@ -789,20 +886,22 @@ def _scan_sql_in_place(
     known: dict[TableKey, set[str]],
     policies: PolicyState,
     untracked: list[PolicyHit],
+    state: SchemaState | None = None,
 ) -> None:
     lowered = text.lower()
     has_policy = "policy" in lowered
-    has_table = "table" in lowered and (
-        "create" in lowered or "alter" in lowered or "drop" in lowered
-    )
+    has_ddl_verb = "create" in lowered or "alter" in lowered or "drop" in lowered
+    has_table = "table" in lowered and has_ddl_verb
+    has_view = state is not None and "view" in lowered and has_ddl_verb
+    has_schema = state is not None and "schema" in lowered and has_ddl_verb
     has_exec = DO_OR_EXEC.search(text) is not None
-    if not (has_table or has_policy or has_exec):
+    if not (has_table or has_policy or has_view or has_schema or has_exec):
         return
     for stmt in _sql_statements(text):
-        apply_ddl_statement(stmt, known, policies)
+        apply_ddl_statement(stmt, known, policies, state, file_name, line_offset)
         if has_policy:
             _apply_policy_statement(
-                stmt, known, policies, untracked, file_name, line_offset
+                stmt, known, policies, untracked, file_name, line_offset, state
             )
         if has_exec:
             for body, body_line in executed_sql_bodies(stmt):
@@ -813,6 +912,7 @@ def _scan_sql_in_place(
                     known,
                     policies,
                     untracked,
+                    state,
                 )
 
 
@@ -827,7 +927,7 @@ def _collect_active_hits(
     return active
 
 
-def _supabase_project_scope(name: str) -> str:
+def sql_project_scope(name: str) -> str:
     """Group SQL files by migration root (supabase, migrations, migration, drizzle) or parent dir so sibling databases stay isolated."""
     path = PurePosixPath(name)
     parts = path.parts
@@ -847,22 +947,34 @@ def _natural_sql_key(item: tuple[str, str]) -> list[tuple[int, int, str]]:
     ]
 
 
+def replay_sql_files(
+    files: list[tuple[str, str]],
+) -> tuple[list[PolicyHit], dict[str, SchemaState]]:
+    """Replay SQL files once in natural migration order per DB scope, returning active RLS auth hits and schema states."""
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    for name, text in files:
+        grouped.setdefault(sql_project_scope(name), []).append((name, text))
+    active: list[PolicyHit] = []
+    states: dict[str, SchemaState] = {}
+    for scope, scope_files in grouped.items():
+        known: dict[TableKey, set[str]] = {}
+        policies: PolicyState = {}
+        untracked: list[PolicyHit] = []
+        state = SchemaState()
+        for name, text in sorted(scope_files, key=_natural_sql_key):
+            state.search_path = ("public",)
+            _scan_sql_in_place(text, name, 0, known, policies, untracked, state)
+        active.extend(_collect_active_hits(policies, untracked))
+        states[scope] = state
+    active.sort(key=lambda item: (item[0], item[1]))
+    return active, states
+
+
 def rls_hits_for_files(
     files: list[tuple[str, str]], wanted: set[str] | None = None
 ) -> list[tuple[str, int, str]]:
     """Replay SQL files in natural migration order per database scope, returning active uncached RLS auth calls."""
-    grouped: dict[str, list[tuple[str, str]]] = {}
-    for name, text in files:
-        grouped.setdefault(_supabase_project_scope(name), []).append((name, text))
-    active: list[PolicyHit] = []
-    for scope_files in grouped.values():
-        known: dict[TableKey, set[str]] = {}
-        policies: PolicyState = {}
-        untracked: list[PolicyHit] = []
-        for name, text in sorted(scope_files, key=_natural_sql_key):
-            _scan_sql_in_place(text, name, 0, known, policies, untracked)
-        active.extend(_collect_active_hits(policies, untracked))
-    active.sort(key=lambda item: (item[0], item[1]))
+    active, _ = replay_sql_files(files)
     return [item for item in active if wanted is None or item[0] in wanted]
 
 

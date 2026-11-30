@@ -2,13 +2,14 @@
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from gate_config import (
     SOURCE_FILE,
@@ -436,10 +437,268 @@ def scaled_semgrep_jobs(command: list[str]) -> list[str]:
     return scaled
 
 
+SEMGREP_VALUE_OPTIONS = frozenset(
+    {
+        "--config",
+        "-c",
+        "--jobs",
+        "-j",
+        "--output",
+        "-o",
+        "--timeout",
+        "--exclude",
+        "--include",
+        "--exclude-rule",
+        "--severity",
+        "--lang",
+        "-l",
+        "--max-memory",
+        "--max-target-bytes",
+        "--metrics",
+        "--baseline-commit",
+        "--timeout-threshold",
+        "--interfile-timeout",
+        "--max-lines-per-finding",
+        "--max-chars-per-line",
+        "--exclude-product",
+    }
+)
+NARROW_SEMGREP_OPTIONS = frozenset(
+    {
+        "--include",
+        "--exclude",
+        "--severity",
+        "--lang",
+        "-l",
+        "--baseline-commit",
+        "--exclude-minified-files",
+        "--exclude-product",
+    }
+)
+SEMGREP_DEFAULT_MAX_TARGET_BYTES = 1_000_000
+STANDARD_SEMGREP_PACKS = frozenset(
+    {"p/python", "p/javascript", "p/typescript", "p/react", "p/nextjs"}
+)
+SCANNABLE_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".pyi",
+        *JS_SUFFIXES,
+        ".html",
+        ".htm",
+        ".vue",
+        ".svelte",
+        ".dart",
+        ".swift",
+        ".rs",
+        ".sql",
+        ".prisma",
+        ".plist",
+    }
+)
+
+
+def _semgrep_scan_index(command: list[str]) -> int:
+    index = command.index("scan") if "scan" in command else 0
+    if not index or Path(command[index - 1]).name.split("@")[0] != "semgrep":
+        return 0
+    return index
+
+
+def _normalize_semgrep_config(value: str, directory: Path) -> str:
+    if value == "auto" or value.startswith(("p/", "r/", "s/", "http://", "https://")):
+        return value
+    return str((directory / value).resolve())
+
+
+class _SemgrepArgs(NamedTuple):
+    configs: set[str]
+    targets: list[str]
+    excluded_rules: set[str]
+    narrowed: bool
+    max_target_bytes: float | None
+    no_git_ignore: bool
+
+
+def _parse_max_target_bytes(value: str) -> float | None:
+    text = value.strip()
+    if not text or not text.isascii() or not text.isdecimal():
+        return None
+    limit = int(text)
+    return math.inf if limit == 0 else float(limit)
+
+
+def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
+    start = _semgrep_scan_index(command)
+    configs: set[str] = set()
+    targets: list[str] = []
+    excluded_rules: set[str] = set()
+    narrowed = False
+    max_target_bytes: float | None = float(SEMGREP_DEFAULT_MAX_TARGET_BYTES)
+    no_git_ignore = False
+    args = command[start + 1 :] if start else []
+    index = 0
+    while index < len(args):
+        part = args[index]
+        if part == "--":
+            targets.extend(args[index + 1 :])
+            break
+        if not part.startswith("-") or part == "-":
+            targets.append(part)
+            index += 1
+            continue
+        flag, has_eq, value = part.partition("=")
+        take_next = (
+            not has_eq
+            and flag in SEMGREP_VALUE_OPTIONS
+            and index + 1 < len(args)
+            and not args[index + 1].startswith("-")
+        )
+        value = args[index + 1] if take_next else value
+        index += 2 if take_next else 1
+        if flag in {"--config", "-c"}:
+            configs.add(_normalize_semgrep_config(value, directory))
+        elif flag == "--exclude-rule":
+            excluded_rules.add(value)
+        elif flag == "--max-target-bytes":
+            if max_target_bytes is not None:
+                max_target_bytes = (
+                    _parse_max_target_bytes(value) if (has_eq or take_next) else None
+                )
+        elif flag == "--no-git-ignore":
+            no_git_ignore = True
+        elif flag in NARROW_SEMGREP_OPTIONS:
+            narrowed = True
+    return _SemgrepArgs(
+        configs, targets, excluded_rules, narrowed, max_target_bytes, no_git_ignore
+    )
+
+
+def _child_covers_semgrep(parent: _SemgrepArgs, child: Group, child_dir: Path) -> bool:
+    if parent.max_target_bytes is None:
+        return False
+    for gate in child["checks"]:
+        if gate.get("role") != "security":
+            continue
+        found = _semgrep_scan_args(gate["command"], child_dir)
+        if (
+            found.targets == ["."]
+            and not found.narrowed
+            and parent.configs <= found.configs
+            and found.excluded_rules <= parent.excluded_rules
+            and found.max_target_bytes is not None
+            and found.max_target_bytes >= parent.max_target_bytes
+            and (not parent.no_git_ignore or found.no_git_ignore)
+        ):
+            return True
+    return False
+
+
+def _covered_semgrep_children(
+    root: Path, base: Path, parent: _SemgrepArgs, groups: list[Group]
+) -> list[Path]:
+    matches = sorted(
+        {
+            child_dir
+            for child in groups
+            if (child_dir := (root / child["path"]).resolve()) != base
+            and child_dir.is_relative_to(base)
+            and _child_covers_semgrep(parent, child, child_dir)
+        }
+    )
+    return [
+        child
+        for child in matches
+        if not any(other != child and child.is_relative_to(other) for other in matches)
+    ]
+
+
+def _standard_configs_only(configs: set[str], root: Path) -> bool:
+    security_dir = str((root / ".agents/skills/he/security").resolve())
+    return all(
+        config in STANDARD_SEMGREP_PACKS or config == security_dir for config in configs
+    )
+
+
+def _has_scannable_files(
+    root: Path,
+    directory: Path,
+    names: list[str],
+    excluded: tuple[str, ...],
+    configs: set[str],
+) -> bool:
+    known_only = _standard_configs_only(configs, root)
+    for name in names:
+        if any(name.startswith(prefix) for prefix in excluded):
+            continue
+        if known_only and Path(name).suffix not in SCANNABLE_SUFFIXES:
+            continue
+        try:
+            if (directory / name).stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _semgrep_child_excludes(
+    root: Path,
+    directory: Path,
+    gate: Gate,
+    names: list[str],
+    installed: list[str],
+    prefix: str,
+    every: list[Group] | None,
+    selected: list[Group] | None,
+) -> list[str] | None:
+    if not every:
+        return []
+    base = directory.resolve()
+    parent = _semgrep_scan_args(gate["command"], base)
+    covered = _covered_semgrep_children(root, base, parent, every)
+    if not covered:
+        return []
+    chosen = set(
+        covered
+        if selected is None
+        else _covered_semgrep_children(root, base, parent, selected)
+    )
+    installed_prefixes = tuple(installed) if base == root.resolve() else ()
+    prefixes = tuple(
+        child.relative_to(base).as_posix().rstrip("/") + "/" for child in covered
+    )
+    if not _has_scannable_files(
+        root, directory, names, (*installed_prefixes, *prefixes), parent.configs
+    ):
+        if set(covered) <= chosen:
+            return None
+        covered = [child for child in covered if child in chosen]
+        kept = tuple(
+            child.relative_to(base).as_posix().rstrip("/") + "/" for child in covered
+        )
+        if not covered or not _has_scannable_files(
+            root, directory, names, (*installed_prefixes, *kept), parent.configs
+        ):
+            return []
+    return [
+        "--exclude=/"
+        + GLOB_SPECIAL.sub(
+            r"\\\g<0>",
+            prefix + child.relative_to(base).as_posix().rstrip("/") + "/",
+        )
+        for child in covered
+    ]
+
+
 def semgrep_options(
-    root: Path, group: Group, gate: Gate, command: list[str]
+    root: Path,
+    group: Group,
+    gate: Gate,
+    command: list[str],
+    every: list[Group] | None = None,
+    selected: list[Group] | None = None,
 ) -> list[str]:
-    """Add Hard Eng's rules to security scans, skip generated files, scale default jobs, give each rule no clock of its own."""
+    """Add Hard Eng's rules to security scans, skip generated files and covered child packages, scale default jobs, give each rule no clock of its own."""
     directory = root / group["path"]
     if gate.get("role") == "security" and "p/python" in command:
         index = command.index("p/python") + 1
@@ -451,8 +710,8 @@ def semgrep_options(
             "python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1",
             *command[index:],
         ]
-    index = command.index("scan") if "scan" in command else 0
-    if not index or Path(command[index - 1]).name.split("@")[0] != "semgrep":
+    index = _semgrep_scan_index(command)
+    if not index:
         return command
     if gate.get("role") == "security":
         names = [
@@ -464,8 +723,19 @@ def semgrep_options(
         skipped = [
             "/" + GLOB_SPECIAL.sub(r"\\\g<0>", prefix + name) for name in unowned
         ]
-        installed = [f"--exclude=/{name}" for name in installed_paths(root)]
-        rules = ["--config", rules_skipping(skipped, directory), *installed]
+        installed_list = installed_paths(root)
+        child_excludes = _semgrep_child_excludes(
+            root, directory, gate, names, installed_list, prefix, every, selected
+        )
+        if child_excludes is None:
+            return []
+        installed = [f"--exclude=/{name}" for name in installed_list]
+        rules = [
+            "--config",
+            rules_skipping(skipped, directory),
+            *installed,
+            *child_excludes,
+        ]
         # --strict fails valid code Semgrep parses only in part; the report check prints those gaps.
         rest = [part for part in command[index + 1 :] if part != "--strict"]
         command = [*command[: index + 1], *rules, *rest]

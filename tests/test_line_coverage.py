@@ -25,6 +25,7 @@ def test_coverage_requires_unexecuted_files_and_merges_lcov(tmp_path: Path) -> N
         reports.lcov_coverage(path, tmp_path)
 
 
+@pytest.mark.dart
 def test_dart_coverage_allows_export_barrels_but_requires_executable_files(
     tmp_path: Path,
 ) -> None:

@@ -78,6 +78,30 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "--body-file", help="Check a local PR body file without GitHub"
     )
     pr_text.add_argument("--base", help="Git comparison base for --body-file")
+    bloat = add_parser(
+        "bloat-audit",
+        help="List ranked test-only modules, thin wrappers and pass-through review candidates",
+    )
+    bloat.add_argument("paths", nargs="*")
+    bloat.add_argument("--limit", type=int, default=25)
+    bloat.add_argument("--json", action="store_true", dest="as_json")
+    audit = add_parser(
+        "bug-audit",
+        help="Rank surviving bug-fix files that lack property-based tests",
+    )
+    audit.add_argument("--since", help="Only inspect commits after this Git ref")
+    audit.add_argument(
+        "--limit",
+        type=int,
+        default=50,
+        help="Maximum bug-fix commits to inspect (default: 50)",
+    )
+    audit.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Print machine-readable JSON output",
+    )
 
 
 def add_scope_options(checks: ArgumentParser) -> None:
@@ -205,7 +229,11 @@ def bootstrap_bun(
 
 
 def impact_outputs(
-    root: Path, base: str, proven: Callable[[str], bool], languages: LanguageFilter
+    root: Path,
+    base: str,
+    proven: Callable[[str], bool],
+    languages: LanguageFilter,
+    shard: str | None = None,
 ) -> int:
     """Tell CI the runner, the tools and whether Swift is affected, before tools exist."""
     from ci_setup import impact_tools, push_base, require_ci_base
@@ -218,7 +246,13 @@ def impact_outputs(
     with redirect_stdout(sys.stderr), suppress(OSError, subprocess.SubprocessError):
         done = proven(base)
     if done:
-        print("docs_only=true\nrunner=" + impact_runner([]) + "\napple=false")
+        if shard is not None and shard.isdecimal():
+            from shards import mark_shard
+
+            mark_shard(root, shard, True)
+        print(
+            "docs_only=true\nproven=true\nrunner=" + impact_runner([]) + "\napple=false"
+        )
         if bun := bootstrap_bun([]):
             print(f"bun={bun}")
         return 0
@@ -230,13 +264,17 @@ def impact_outputs(
     with redirect_stdout(sys.stderr):
         selected = affected_groups(root, groups, base)
         needed = language_groups(selected, languages)
+        if shard is not None:
+            from shards import shard_groups
+
+            needed = shard_groups(needed, shard)
     docs_only = (
         bool(config["packages"])
         and len(selected) == 1
         and all(gate.get("role") in DOCS_ROLES for gate in selected[0]["checks"])
     )
     print(f"docs_only={str(docs_only).lower()}")
-    tools = impact_tools(root, needed)
+    tools = impact_tools(root, needed, groups)
     print("tools=" + " ".join(tools))
     print("runner=" + impact_runner(selected))
     print(f"apple={str(has_swift(selected)).lower()}")
@@ -357,7 +395,7 @@ def migrate_swift_runner(config: GateConfig, content: str) -> str:
 
 
 BUN_LATEST = re.compile(
-    r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n        with:\n          bun-version: )latest$"
+    r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n(?:        if: [^\n]*\n)?        with:\n          bun-version: )latest$"
 )
 BUN_VERSION = "${{ steps.impact.outputs.bun || 'latest' }}"
 
@@ -413,7 +451,8 @@ def load_checked_policy(
         )
 
 
-PAIRED_CONDITION = re.compile(r"[\w.\-]+ != 'true'")
+PROVEN_GUARD = "steps.impact.outputs.proven != 'true' && "
+PAIRED_CONDITION = re.compile(r"([\w.\-]+) != 'true'")
 
 
 def workflow_jobs(workflow: object) -> dict[object, object]:
@@ -594,20 +633,47 @@ def step_runs_check(job: object, step: object, scope: str = "") -> bool:
     )
 
 
+def _valid_impact_step(steps: list[object]) -> bool:
+    from workflow_blocking import step_hits
+
+    return any(
+        isinstance(step, dict)
+        and step.get("id") == "impact"
+        and ".hooks/hard-eng.py impact " in str(step.get("run", ""))
+        and not step_hits(step)
+        for step in steps
+    )
+
+
+def _paired_match(
+    condition: str, conditions: set[str | None], valid_impact: bool
+) -> bool:
+    if condition.startswith(PROVEN_GUARD):
+        if not valid_impact:
+            return False
+        prefix = PROVEN_GUARD
+    else:
+        prefix = ""
+    match = PAIRED_CONDITION.fullmatch(condition.removeprefix(prefix))
+    return match is not None and f"{prefix}{match[1]} == 'true'" in conditions
+
+
 def job_covers(
     name: object, job: object, jobs: dict[object, object], scope: str
 ) -> bool:
     """An always-running job whose steps for `scope` cover every case: one has no `if`, or two have the `== 'true'` and `!= 'true'` forms of one condition."""
-    steps = job.get("steps") if isinstance(job, dict) else None
+    raw_steps = job.get("steps") if isinstance(job, dict) else None
+    steps: list[object] = (
+        raw_steps if isinstance(raw_steps, list) and job_always_runs(name, jobs) else []
+    )
     conditions = {
         skips_a_run(step)
-        for step in (steps if job_always_runs(name, jobs) else None) or []
-        if step_runs_check(job, step, scope)
+        for step in steps
+        if isinstance(step, dict) and step_runs_check(job, step, scope)
     }
+    valid_impact = _valid_impact_step(steps)
     return None in conditions or any(
-        isinstance(c, str)
-        and PAIRED_CONDITION.fullmatch(c)
-        and c.replace("!= 'true'", "== 'true'") in conditions
+        isinstance(c, str) and _paired_match(c, conditions, valid_impact)
         for c in conditions
     )
 

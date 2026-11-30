@@ -12,7 +12,10 @@ ON = "on:\n  push:\n  pull_request:\n  workflow_call:\n"
 CHECK = 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"'
 IMPACT = 'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" >> "$GITHUB_OUTPUT" || echo docs_only=false >> "$GITHUB_OUTPUT"'
 MISE = 'bun x --package="$MISE_PACKAGE" mise --no-config exec uv@latest -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"'
-ENV = f"        env:\n          BASE_SHA: {BASE}\n"
+ENV = (
+    f"        env:\n          BASE_SHA: {BASE}\n"
+    "          GITHUB_TOKEN: ${{ github.token }}\n"
+)
 
 
 def launcher(name: str = "PROJECT_MISE_BINARY", second: str | None = None) -> str:
@@ -97,6 +100,12 @@ REFUSED = {
     ),
     "docs only after impact": workflow(
         f'{IMPACT}\necho docs_only=true >> "$GITHUB_OUTPUT"\n{CHECK}'
+    ),
+    "proven after impact": workflow(
+        f'{IMPACT}\necho proven=true >> "$GITHUB_OUTPUT"\n{CHECK}'
+    ),
+    "proven equals true step if": workflow(
+        step="        if: steps.impact.outputs.proven == 'true'\n"
     ),
     "check deleted": workflow("echo nothing"),
     "on narrowed": workflow(on="on:\n  workflow_dispatch:\n"),
@@ -184,6 +193,17 @@ PASSED = {
     "impact and check": workflow(f"{IMPACT}\n{CHECK}"),
     "docs only step": workflow(
         step="        if: steps.impact.outputs.docs_only == 'true'\n"
+    ),
+    "proven guarded docs only step": workflow(
+        step="        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only == 'true'\n"
+    ),
+    "proven guarded full check step": workflow(
+        step="        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'\n"
+    ),
+    "impact with shard": workflow(
+        'python3 .hooks/hard-eng.py impact --base "$BASE_SHA" --shard "$SHARD" >> "$GITHUB_OUTPUT" || echo docs_only=false >> "$GITHUB_OUTPUT"\n'
+        + CHECK
+        + ' --shard "$SHARD"'
     ),
     "shard": workflow(CHECK + ' --shard "$SHARD"'),
     "other steps are free": workflow(
