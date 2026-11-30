@@ -136,6 +136,67 @@ def test_a_project_opts_in_by_declaring_environments_never_by_its_hosting_files(
     assert any("src/app.ts:1 reads environment variables" in f for f in findings)
 
 
+def _declare_environments(root: Path, envs: list[str] | None) -> None:
+    policy: dict[str, object] = {
+        "base": "main",
+        "checks": ["ci"],
+        "ui_paths": [],
+        "config_owners": ["src/config.ts"],
+    }
+    if envs is not None:
+        policy["environments"] = envs
+    _write(root, "hard-eng.gates.json", json.dumps({"shipping": policy}))
+
+
+def test_a_staging_first_project_passes_without_a_production_environment(
+    tmp_path: Path,
+) -> None:
+    """A project that declares only local and staging is not asked for production."""
+    _make_clean_hosted_repo(tmp_path, with_staging=True)
+    production = (tmp_path / "environments/production.json").read_text(encoding="utf-8")
+    (tmp_path / "environments/production.json").unlink()
+    _declare_environments(tmp_path, ["local", "staging"])
+    _commit_all(tmp_path, "staging first")
+    assert env_config.env_config_findings(tmp_path) == []
+
+    _write(tmp_path, "environments/production.json", production)
+    findings = env_config.env_config_findings(tmp_path)
+    assert findings == [
+        "environments/production.json:1 is not listed in shipping.environments"
+    ]
+
+    _declare_environments(tmp_path, ["local", "staging", "production"])
+    assert env_config.env_config_findings(tmp_path) == []
+    _write(
+        tmp_path,
+        "environments/production.json",
+        (tmp_path / "environments/staging.json").read_text(encoding="utf-8"),
+    )
+    findings = env_config.env_config_findings(tmp_path)
+    assert any("production needs its own isolated" in f for f in findings)
+
+
+def test_environment_files_without_a_declared_list_still_need_production(
+    tmp_path: Path,
+) -> None:
+    _make_clean_hosted_repo(tmp_path, with_staging=True)
+    (tmp_path / "environments/production.json").unlink()
+    _declare_environments(tmp_path, None)
+    _commit_all(tmp_path, "no declared list")
+    missing = (
+        "environments/production.json:1 is missing; create non-secret config for the "
+        "production environment, or list this project's environments in shipping.environments"
+    )
+    assert env_config.env_config_findings(tmp_path) == [missing]
+
+    (tmp_path / "environments/local.json").unlink()
+    findings = env_config.env_config_findings(tmp_path)
+    assert (
+        "environments/local.json:1 is missing; create non-secret config for the local environment"
+        in findings
+    )
+
+
 def _write_empty_envs_gates(root: Path) -> None:
     _write(
         root,
@@ -212,8 +273,13 @@ def test_shipping_policy_rejects_bad_environments_and_owner_globs() -> None:
         env_config.validate_shipping_env_keys(
             {**base_raw, "environments": ["local", "local", "production"]}
         )
-    with pytest.raises(shipping.ShippingError, match='both "local" and "production"'):
-        env_config.validate_shipping_env_keys({**base_raw, "environments": ["local"]})
+    with pytest.raises(shipping.ShippingError, match='must include "local"'):
+        env_config.validate_shipping_env_keys(
+            {**base_raw, "environments": ["staging", "production"]}
+        )
+    env_config.validate_shipping_env_keys(
+        {**base_raw, "environments": ["local", "staging"]}
+    )
     with pytest.raises(shipping.ShippingError, match="stay inside the repository"):
         env_config.validate_shipping_env_keys(
             {**base_raw, "config_owners": ["../outside.ts"]}
