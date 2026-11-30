@@ -443,3 +443,37 @@ def test_github_env_multiline_heredoc_for_other_key_does_not_credit_token() -> N
     assert len(mise_token_hits(".github/workflows/ci.yml", until_case_subst)) == 1
     time_dash_mise = workflow("ubuntu-latest", "      - run: time -- mise install\n")
     assert len(mise_token_hits(".github/workflows/ci.yml", time_dash_mise)) == 1
+
+
+def test_time_wrapper_flags_inline_tokens_and_case_command_substitutions() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    time_clears_token = workflow(
+        "ubuntu-latest", "      - run: time GITHUB_TOKEN= mise install\n", job_env
+    )
+    time_dash_clears_token = workflow(
+        "ubuntu-latest", "      - run: time -- GITHUB_TOKEN= mise install\n", job_env
+    )
+    time_inline_token = workflow(
+        "ubuntu-latest", '      - run: time GITHUB_TOKEN="$CI_TOKEN" mise install\n'
+    )
+    time_p_inline_token = workflow(
+        "ubuntu-latest", '      - run: time -p GITHUB_TOKEN="$CI_TOKEN" mise install\n'
+    )
+    time_p_no_token = workflow("ubuntu-latest", "      - run: time -p mise install\n")
+    time_case_subst = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          NODE_VERSION="$(time case "$RUNNER_OS" in Linux|macOS) mise latest node ;; *) false ;; esac)"\n',
+    )
+    time_p_case_subst = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          NODE_VERSION="$(time -p case "$RUNNER_OS" in Linux|macOS) mise latest node ;; *) false ;; esac)"\n',
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_clears_token)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_dash_clears_token)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", time_inline_token) == []
+    assert mise_token_hits(".github/workflows/ci.yml", time_p_inline_token) == []
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_p_no_token)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_case_subst)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_p_case_subst)) == 1
