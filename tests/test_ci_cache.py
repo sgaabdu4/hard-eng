@@ -477,3 +477,74 @@ def test_time_wrapper_flags_inline_tokens_and_case_command_substitutions() -> No
     assert len(mise_token_hits(".github/workflows/ci.yml", time_p_no_token)) == 1
     assert len(mise_token_hits(".github/workflows/ci.yml", time_case_subst)) == 1
     assert len(mise_token_hits(".github/workflows/ci.yml", time_p_case_subst)) == 1
+
+
+def test_time_double_dash_subshell_case_and_system_time_flags() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    time_dd_case = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          NODE_VERSION="$(time -- case "$RUNNER_OS" in Linux|macOS) mise latest node ;; esac)"\n',
+    )
+    time_p_dd_case = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          NODE_VERSION="$(time -p -- case "$RUNNER_OS" in Linux|macOS) mise latest node ;; esac)"\n',
+    )
+    timed_case_subshell_leak = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          NODE_VERSION="$(\n'
+        "            (\n"
+        '              time -p case "$RUNNER_OS" in\n'
+        "                Linux) true ;;\n"
+        "              esac\n"
+        '              export GITHUB_TOKEN="$CI_TOKEN"\n'
+        "              mise latest node\n"
+        "            )\n"
+        "            mise latest python\n"
+        '          )"\n',
+    )
+    timed_case_subshell_ok = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          NODE_VERSION="$(\n'
+        "            (\n"
+        '              time -- case "$RUNNER_OS" in\n'
+        "                Linux) true ;;\n"
+        "              esac\n"
+        '              export GITHUB_TOKEN="$CI_TOKEN"\n'
+        "              mise latest node\n"
+        "            )\n"
+        '          )"\n',
+    )
+    sys_time_l = workflow(
+        "macos-latest", "      - run: /usr/bin/time -l mise install\n"
+    )
+    sys_time_fo = workflow(
+        "ubuntu-latest",
+        "      - run: /usr/bin/time -f '%e' -o timing.txt mise install\n",
+    )
+    sys_time_ao = workflow(
+        "macos-latest", "      - run: /usr/bin/time -ao timing.txt mise install\n"
+    )
+    sys_time_env_unset = workflow(
+        "macos-latest",
+        "      - run: /usr/bin/time -l env -u GITHUB_TOKEN mise install\n",
+        job_env,
+    )
+    sys_time_inline_token = workflow(
+        "macos-latest",
+        '      - run: GITHUB_TOKEN="$CI_TOKEN" /usr/bin/time -l mise install\n',
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_dd_case)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", time_p_dd_case)) == 1
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", timed_case_subshell_leak)) == 1
+    )
+    assert mise_token_hits(".github/workflows/ci.yml", timed_case_subshell_ok) == []
+    assert len(mise_token_hits(".github/workflows/ci.yml", sys_time_l)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", sys_time_fo)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", sys_time_ao)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", sys_time_env_unset)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", sys_time_inline_token) == []
