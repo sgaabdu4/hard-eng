@@ -569,8 +569,10 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         ),
         "apps/web/tests/cts_type_only.test.cts": (
             'const fc = require("fast-check");\n'
-            'import type Parser = require("@workspace/api/parser");\n'
-            'export import type Alias = require("@workspace/api/alias");\n'
+            "import type Parser =\n"
+            '  require("@workspace/api/parser");\n'
+            "export import type Alias\n"
+            '  = require("@workspace/api/alias");\n'
             "fc.assert(fc.property(fc.string(), (s: string) => s.length >= 0));\n"
         ),
     }
