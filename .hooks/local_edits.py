@@ -140,8 +140,10 @@ def _grep_revision(
     return {entry.removeprefix(prefix) for entry in listed.stdout.split("\0") if entry}
 
 
-def matched_setup_yaml(root: Path, revision: str, paths: list[str]) -> set[str]:
-    """Subset of modified YAML `paths` at `revision` carrying setup-migrated markers."""
+def matched_setup_yaml(
+    root: Path, point: str, revision: str, paths: list[str]
+) -> set[str]:
+    """Subset of modified YAML `paths` carrying setup-migrated markers (base `point` for workflows, `revision` for Dart)."""
     workflows = [
         name
         for name in paths
@@ -149,7 +151,7 @@ def matched_setup_yaml(root: Path, revision: str, paths: list[str]) -> set[str]:
     ]
     dart_yaml = [name for name in paths if name not in set(workflows)]
     return _grep_revision(
-        root, revision, WORKFLOW_MIGRATION_RE, workflows
+        root, point, WORKFLOW_MIGRATION_RE, workflows
     ) | _grep_revision(root, revision, DART_PLUGIN_KEY_RE, dart_yaml)
 
 

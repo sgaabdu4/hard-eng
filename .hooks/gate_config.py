@@ -282,7 +282,7 @@ def validate_gate(
     report_paths: set[Path],
     language: str | None = None,
     *,
-    check_dead_code: bool = True,
+    check_excludes: bool = True,
 ) -> None:
     if (
         not isinstance(gate, dict)
@@ -335,8 +335,9 @@ def validate_gate(
     validate_ruff_command(parts, directory, gate.get("role"))
     validate_rust_command(parts)
     validate_deno_command(command, gate.get("role"), directory, language)
-    if check_dead_code:
-        validate_dead_code_command(command, directory, gate.get("role"))
+    validate_dead_code_command(
+        command, directory, gate.get("role"), check_excludes=check_excludes
+    )
     validate_named_output(gate, command, directory, report)
 
 

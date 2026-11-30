@@ -516,7 +516,7 @@ def _big_without_update(
         for name in names - definite
         if is_ambiguous_setup_yaml(name, kinds.get(name, ""), has_dart=has_dart)
     )
-    extra = set(ambiguous) - matched_setup_yaml(root, revision, ambiguous)
+    extra = set(ambiguous) - matched_setup_yaml(root, point, revision, ambiguous)
     return (
         _big_subset(
             root, point, status, counts, untracked, definite | extra, packages, revision

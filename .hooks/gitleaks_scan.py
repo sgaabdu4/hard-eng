@@ -547,7 +547,7 @@ def secret_history_groups(root: Path, base: str | None) -> list[Group]:
     report_paths: set[Path] = set()
     root_resolved = root.resolve()
     for gate in config["shared"]:
-        validate_gate(gate, root_resolved, report_paths, check_dead_code=False)
+        validate_gate(gate, root_resolved, report_paths, check_excludes=False)
     shared_roles = {gate.get("role") for gate in config["shared"]}
     secrets = bool(config["packages"]) or (
         not ({"secrets-files", "secrets-history"} <= shared_roles)
