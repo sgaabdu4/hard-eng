@@ -21,6 +21,7 @@ MISE_FLAGS_WITH_VALUE = frozenset(
 )
 SHELL_OPERATORS = frozenset({"&&", "||", ";", "|", "&", "(", ")"})
 PIPE_OPS = frozenset({"|", "|&"})
+CONT_OPS = frozenset({"|", "|&", "&&", "||"})
 BLOCK_OPENERS = frozenset({"if", "case", "for", "while", "until"})
 BLOCK_BRANCHES = frozenset({"elif", "else"})
 BLOCK_CLOSERS = frozenset({"fi", "esac", "done"})
@@ -33,8 +34,12 @@ TIME_VALUE_LONG = frozenset({"--format", "--output"})
 TWO_WORD_LAUNCHERS = frozenset({("bun", "x"), ("pnpm", "dlx")})
 HEREDOC_DELIM_STOPS = frozenset({" ", "\t", ";", "&", "|", "(", ")", "<", ">", "#"})
 GITHUB_ENV_TARGETS = frozenset({"$GITHUB_ENV", "${GITHUB_ENV}"})
-GITHUB_ENV_SUFFIXES = tuple(
-    f"{r}{t}" for r in (">", ">>") for t in ("$GITHUB_ENV", "${GITHUB_ENV}")
+GITHUB_ENV_APPEND_SUFFIXES = (">>$GITHUB_ENV", ">>${GITHUB_ENV}")
+GITHUB_ENV_TRUNC_SUFFIXES = (
+    ">$GITHUB_ENV",
+    ">|$GITHUB_ENV",
+    ">${GITHUB_ENV}",
+    ">|${GITHUB_ENV}",
 )
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
@@ -234,7 +239,7 @@ def _unclosed_cmd_subst_depth(line: str) -> int:
     return 0
 
 
-def _pipe_continuation_cut(line: str) -> int | None:
+def _op_continuation_cut(line: str) -> int | None:
     index, last_op, cut = 0, "", len(line)
     while index < len(line):
         char = line[index]
@@ -250,14 +255,14 @@ def _pipe_continuation_cut(line: str) -> int | None:
         elif char == "$" and line[index : index + 2] == "$(":
             index, _ = _scan_cmd_subst_end(line, index + 2)
             last_op = ""
-        elif char == "|":
+        elif char in {"|", "&"}:
             op = _read_shell_op(line, index)
-            last_op = op if op in PIPE_OPS else ""
+            last_op = op if op in CONT_OPS else ""
             index += len(op)
         else:
             last_op = ""
             index += 1
-    return cut if last_op in PIPE_OPS else None
+    return cut if last_op in CONT_OPS else None
 
 
 def _join_logical_line(raw: list[str], index: int) -> tuple[int, str]:
@@ -270,7 +275,7 @@ def _join_logical_line(raw: list[str], index: int) -> tuple[int, str]:
         elif _unclosed_cmd_subst_depth("".join(parts)) > 0:
             index += 1
             parts.append("\n" + raw[index])
-        elif (cut := _pipe_continuation_cut(parts[-1])) is not None:
+        elif (cut := _op_continuation_cut(parts[-1])) is not None:
             parts[-1] = parts[-1][:cut]
             index += 1
             if (nxt := raw[index].strip()) and not nxt.startswith("#"):
@@ -328,7 +333,7 @@ def _push_shell_op(
     cur: _ShellSegment,
     out: list[_ShellSegment],
 ) -> _ShellSegment:
-    if cur.tokens or cur.substs:
+    if cur.tokens or cur.substs or (op == "(" and cur.op in CONT_OPS):
         out.append(cur)
     if op in {"(", ")", ";;", ";&", ";;&"}:
         out.append(_ShellSegment(op, []))
@@ -399,6 +404,14 @@ def _split_shell_segments(line: str) -> list[_ShellSegment]:
         if (nxt := _consume_shell_atom(line, index, word, cur.substs)) is not None:
             index = nxt
             continue
+        if (
+            not cur.tokens
+            and word == ["}"]
+            and (char in {">", "<"} or line[index : index + 2] == "&>")
+        ):
+            cur.tokens.append("}")
+            word.clear()
+            saw_gt, saw_lt = False, False
         saw_gt, saw_lt = _track_unquoted_redir(char, word, saw_gt, saw_lt, cur)
         word.append(char)
         index += 1
@@ -731,20 +744,36 @@ def effective_env_tokens(*mappings: object) -> set[str]:
     }
 
 
-def _segment_redirects_to_github_env(segment: list[str]) -> bool:
+def _github_env_redirect_mode(segment: list[str]) -> str:
+    mode = ""
     for i, tok in enumerate(segment):
-        if tok.endswith(GITHUB_ENV_SUFFIXES) or (
-            tok in {">", ">>", "1>", "1>>", "&>", "&>>"}
+        if tok.endswith(GITHUB_ENV_APPEND_SUFFIXES) or (
+            tok in {">>", "1>>", "&>>"}
             and i + 1 < len(segment)
             and segment[i + 1] in GITHUB_ENV_TARGETS
         ):
-            return True
+            mode = "append"
+        elif tok.endswith(GITHUB_ENV_TRUNC_SUFFIXES) or (
+            tok in {">", ">|", "1>", "1>|", "&>"}
+            and i + 1 < len(segment)
+            and segment[i + 1] in GITHUB_ENV_TARGETS
+        ):
+            mode = "truncate"
+    if mode:
+        return mode
     args = _skip_launcher_prefix(segment)
-    return (
-        bool(args)
+    if (
+        args
         and PurePosixPath(args[0]).name == "tee"
         and any(t in GITHUB_ENV_TARGETS for t in args[1:])
-    )
+    ):
+        appends = any(
+            t == "--append"
+            or (t.startswith("-") and not t.startswith("--") and "a" in t[1:])
+            for t in args[1:]
+        )
+        return "append" if appends else "truncate"
+    return ""
 
 
 def _unescape_printf_text(text: str) -> str:
@@ -838,11 +867,14 @@ class _GithubEnvCollector:
     added: set[str] = field(default_factory=set)
     cleared: set[str] = field(default_factory=set)
     heredoc: tuple[str, str, bool, bool, bool] | None = None
-    braces: list[tuple[bool, list[tuple[list[str], bool, bool]]]] = field(
+    braces: list[tuple[bool, list[tuple[list[str], bool, bool, bool]]]] = field(
         default_factory=list
     )
 
-    def apply(self, texts: list[str], *, uncond: bool) -> None:
+    def apply(self, texts: list[str], *, uncond: bool, truncate: bool = False) -> None:
+        if truncate:
+            self.added.clear()
+            self.heredoc = None
         for text in texts:
             for line in text.splitlines() or ([""] if text == "" else []):
                 self._apply_line(line, uncond=uncond)
@@ -881,16 +913,27 @@ class _GithubEnvCollector:
         if not self.braces:
             return
         brace_uncond, entries = self.braces.pop()
-        outer_gh = _segment_redirects_to_github_env(seg)
-        for texts, ok, is_direct in entries:
+        outer_mode = _github_env_redirect_mode(seg)
+        outer_gh = bool(outer_mode)
+        if outer_mode == "truncate":
+            empty: list[str] = []
+            entries = [(empty, brace_uncond, True, True), *entries]
+        for texts, ok, is_direct, trunc in entries:
             eff = brace_uncond and ok
             if self.braces:
                 if is_direct or outer_gh:
-                    self.braces[-1][1].append((texts, eff, True))
+                    self.braces[-1][1].append((texts, eff, True, trunc))
                 elif stdout_ok:
-                    self.braces[-1][1].append((texts, eff, False))
+                    self.braces[-1][1].append((texts, eff, False, False))
             elif is_direct or outer_gh:
-                self.apply(texts, uncond=eff)
+                self.apply(texts, uncond=eff, truncate=trunc)
+
+    def flush_unclosed_direct(self) -> None:
+        for brace_uncond, entries in self.braces:
+            for texts, ok, is_direct, trunc in entries:
+                if is_direct:
+                    self.apply(texts, uncond=brace_uncond and ok, truncate=trunc)
+        self.braces.clear()
 
     def collect_segment(
         self, seg: list[str], heredoc: list[str], *, uncond: bool, stdout_ok: bool
@@ -899,15 +942,16 @@ class _GithubEnvCollector:
             self._close_brace(seg, stdout_ok=stdout_ok)
             return
         payloads = _segment_stdout_payloads(seg)
-        if _segment_redirects_to_github_env(seg):
+        if gh_mode := _github_env_redirect_mode(seg):
             extra = heredoc if any("<<" in token for token in seg) else []
             texts = [*payloads, *extra]
+            trunc = gh_mode == "truncate"
             if self.braces:
-                self.braces[-1][1].append((texts, uncond, True))
+                self.braces[-1][1].append((texts, uncond, True, trunc))
             else:
-                self.apply(texts, uncond=uncond)
+                self.apply(texts, uncond=uncond, truncate=trunc)
         elif self.braces and stdout_ok:
-            self.braces[-1][1].append((payloads, uncond, False))
+            self.braces[-1][1].append((payloads, uncond, False, False))
 
 
 def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
@@ -947,4 +991,5 @@ def script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
                 collector.collect_segment(
                     segment, heredoc_body, uncond=uncond, stdout_ok=stdout_ok
                 )
+    collector.flush_unclosed_direct()
     return collector.added, collector.cleared

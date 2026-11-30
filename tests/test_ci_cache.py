@@ -734,3 +734,83 @@ def test_pipe_stderr_multiline_pipe_nested_brace_clear_and_tee_stdin() -> None:
     assert len(mise_token_hits(".github/workflows/ci.yml", nested_brace_clear)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", nested_brace_passthrough) == []
     assert len(mise_token_hits(".github/workflows/ci.yml", tee_stdin_redirect)) == 1
+
+
+def test_pipe_subshell_multiline_and_truncate_and_attached_brace_close() -> None:
+    pipe_subshell_leak = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          time {\n"
+        '            export GITHUB_TOKEN="$CI_TOKEN"\n'
+        "            mise install\n"
+        "          } |& (tee setup.log; printf 'Setup complete\\n')\n"
+        "          mise exec -- pytest\n",
+    )
+    multiline_and_in_group = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          {\n"
+        '            [ "$GITHUB_EVENT_NAME" = push ] &&\n'
+        '              { echo "GITHUB_TOKEN=$CI_TOKEN"; }\n'
+        '          } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    multiline_and_top_level = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          [ "$GITHUB_EVENT_NAME" = push ] &&\n'
+        '            { echo "GITHUB_TOKEN=$CI_TOKEN"; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    nested_truncate_overwrite = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          {\n"
+        '            echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV"\n'
+        '            { echo MISE_DATA_DIR=/tmp/mise; } > "$GITHUB_ENV"\n'
+        '          } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    flat_truncate_overwrite = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV"\n'
+        '          echo MISE_DATA_DIR=/tmp/mise > "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    truncate_with_own_token = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { echo "GITHUB_TOKEN=$CI_TOKEN"; echo MISE_DATA_DIR=/tmp/mise; } > "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    attached_close_redirect = workflow(
+        "ubuntu-latest",
+        '      - run: echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV"\n'
+        "      - run: |\n"
+        "          {\n"
+        "            { echo diag; } >&2\n"
+        '            echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "          }>/dev/null\n"
+        "      - run: mise install\n",
+    )
+    sub_hits = mise_token_hits(".github/workflows/ci.yml", pipe_subshell_leak)
+    assert len(sub_hits) == 1
+    sub_line = (
+        pipe_subshell_leak.splitlines().index("          mise exec -- pytest") + 1
+    )
+    assert f":{sub_line} " in sub_hits[0]
+    assert len(mise_token_hits(".github/workflows/ci.yml", multiline_and_in_group)) == 1
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", multiline_and_top_level)) == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", nested_truncate_overwrite)) == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", flat_truncate_overwrite)) == 1
+    )
+    assert mise_token_hits(".github/workflows/ci.yml", truncate_with_own_token) == []
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", attached_close_redirect)) == 1
+    )
