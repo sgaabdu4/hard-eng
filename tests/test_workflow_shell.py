@@ -187,3 +187,44 @@ def test_default_expr_brace_hs_heredoc_or_later_log_fail_and_step_summary() -> N
         mise_token_hits(".github/workflows/ci.yml", writable_step_summary_under_or)
         == []
     )
+
+
+def test_skipped_brace_truncate_and_chronological_brace_herestrings() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    skipped_brace_body_truncate = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          { echo "MISE_DATA_DIR=/tmp/mise" > "$GITHUB_ENV"; } > "$RUNNER_TEMP/cache/setup.log" || echo "No log"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    brace_hs_before_token = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          { cat; printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"; } >> \"$GITHUB_ENV\" <<< 'GITHUB_TOKEN='\n"
+        "      - run: mise install\n",
+    )
+    brace_hs_after_token = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          { printf 'GITHUB_TOKEN=%s\\n' \"$CI_TOKEN\"; cat; } >> \"$GITHUB_ENV\" <<< 'GITHUB_TOKEN='\n"
+        "      - run: mise install\n",
+    )
+    brace_literal_hs_drops_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "          { cat; echo MISE_CACHE_DIR=/tmp/mise-cache; } > \"$GITHUB_ENV\" <<< 'MISE_DATA_DIR=/tmp/mise'\n"
+        "      - run: mise install\n",
+        job_env,
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", skipped_brace_body_truncate))
+        == 1
+    )
+    assert mise_token_hits(".github/workflows/ci.yml", brace_hs_before_token) == []
+    assert len(mise_token_hits(".github/workflows/ci.yml", brace_hs_after_token)) == 1
+    assert (
+        mise_token_hits(".github/workflows/ci.yml", brace_literal_hs_drops_clear) == []
+    )
