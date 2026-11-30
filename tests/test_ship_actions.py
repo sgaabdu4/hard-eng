@@ -442,6 +442,10 @@ def test_initial_push_uses_current_remote_base_and_exact_revision(
     git(root, "add", ".")
     git(root, "commit", "-qm", "current completed task")
     revision = git(root, "rev-parse", "HEAD").strip()
+    if not missing_base:
+        from conftest import record_challenge
+
+        record_challenge(root, revision, old_base)
     (root / "task.txt").write_text("uncommitted and must not be checked")
     monkeypatch.setattr(
         sys,
@@ -853,7 +857,7 @@ def test_new_branch_behind_its_base_is_judged_on_its_own_changes(
     ):
         git(root, "config", key, value)
     git(root, "branch", "-M", "main")
-    commit(root, "base with a Ready plan")
+    branch_start = commit(root, "base with a Ready plan").strip()
     git(root, "init", "--bare", "-q", str(remote))
     git(root, "remote", "add", "origin", str(remote))
     git(root, "switch", "-qc", "feature")
@@ -861,6 +865,9 @@ def test_new_branch_behind_its_base_is_judged_on_its_own_changes(
     (root / "features/own/PLAN.md").write_text(completed_plan)
     (root / "app.py").write_text("print('own work')\n")
     revision = commit(root, "own work").strip()
+    from conftest import record_challenge
+
+    record_challenge(root, revision, branch_start)
     git(root, "switch", "-q", "main")
     plan.write_text(plan.read_text() + "\nThe base moved on.\n")
     commit(root, "base edit after branching")

@@ -1,6 +1,5 @@
 """Guard the mutations following verified PR delivery."""
 
-import json
 import os
 import plistlib
 import posixpath
@@ -16,15 +15,20 @@ from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path, PurePosixPath
 from xml.parsers.expat import ExpatError
 
-from challenge import shipping_note
+from challenge import known, shipping_note
 from gate_config import Group
 from process_group import (
     STOP_SIGNAL,
     exit_when_stopped,
-    passed_minutes,
-    passed_note,
     policy_at,
     report_gate_edits,
+)
+from push_text import (
+    package_in_submodule,
+    push_check,
+    runner_text,
+    spared,
+    warn_push_budget,
 )
 from ship_record import SETTING_NAMES, forget_ship, record_ship
 from shipping import (
@@ -110,11 +114,22 @@ def rebase_problem(root: Path, repository: str, base: str, head: str) -> str | N
 
 def remote_base(root: Path, branch: str | None) -> str | None:
     """The remote base revision, or None when the remote has no branches yet."""
-    destination = git(root, "remote", "get-url", "--push", "origin").strip()
-    if not git(root, "ls-remote", "--heads", destination).strip():
-        return None
+    push_url = git(root, "remote", "get-url", "--push", "origin").strip()
     reference = f"refs/heads/{branch}" if branch else "HEAD"
-    advertised = git(root, "ls-remote", "--exit-code", "origin", reference).split()
+    same_remote = bool(branch) and (
+        git(root, "remote", "get-url", "origin").strip() == push_url
+    )
+    advertised = (
+        git(root, "ls-remote", "--heads", "origin", reference).split()
+        if same_remote
+        else []
+    )
+    if not advertised:
+        if not git(root, "ls-remote", "--heads", push_url).strip():
+            return None
+        if same_remote:
+            raise ShippingError(f"git query failed: {reference} not found")
+        advertised = git(root, "ls-remote", "--exit-code", "origin", reference).split()
     if (
         len(advertised) != 2
         or advertised[1] != reference
@@ -122,8 +137,19 @@ def remote_base(root: Path, branch: str | None) -> str | None:
     ):
         raise ValueError("Cannot resolve the current remote base")
     revision = advertised[0]
-    git(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", revision)
+    if not known(root, revision):
+        git(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", revision)
     return revision
+
+
+def _cached_remote_base(
+    root: Path, branch: str, cache: dict[str, str | None] | None
+) -> str | None:
+    if cache is None:
+        return remote_base(root, branch)
+    if branch not in cache:
+        cache[branch] = remote_base(root, branch)
+    return cache[branch]
 
 
 def stop_number(code: int) -> int | None:
@@ -421,7 +447,8 @@ def snapshot(
                 env=environment,
                 check=True,
             )
-            drop_derived_data(checkout)
+            if prepare:
+                drop_derived_data(checkout)
 
 
 def drop_derived_data(checkout: Path) -> None:
@@ -463,7 +490,12 @@ def mutate(
 
 
 def push_base(
-    root: Path, branch: str, target: str, remote: str, revision: str
+    root: Path,
+    branch: str,
+    target: str,
+    remote: str,
+    revision: str,
+    remote_tips: dict[str, str | None] | None = None,
 ) -> str | None:
     """Diff base for one pushed ref; None checks everything on a remote's first push."""
     if set(remote) != {"0"}:
@@ -477,7 +509,7 @@ def push_base(
         with suppress(ShippingError):
             git(root, "merge-base", "--is-ancestor", remote, revision)
             return remote
-    base = remote_base(root, branch)
+    base = _cached_remote_base(root, branch, remote_tips)
     if base is None:
         print("The remote has no branches yet; checking everything for its first push.")
     elif target == f"refs/heads/{branch}":
@@ -491,63 +523,35 @@ def push_base(
     return base
 
 
-def spared(root: Path, revision: str, base: str | None) -> bool:
-    """Say so when a full check passed on this exact commit and base."""
-    minutes = None if base is None else passed_minutes(root, revision, base)
-    if minutes is not None:
-        print(passed_note(minutes), flush=True)
-    return minutes is not None
-
-
-def runner_text(checkout: Path) -> str:
-    """The script text of a pushed revision; an older revision has no runner module."""
-    hooks = checkout / ".hooks"
-    modules = (hooks / name for name in ("gate_runner.py", "ci_jobs.py"))
-    return (hooks / "hard-eng.py").read_text() + "".join(
-        module.read_text() for module in modules if module.is_file()
-    )
-
-
-def push_check(runner: str, base: str | None, quick: bool) -> list[str]:
-    """The check for a push; a pass that stands in for the full check leaves a quick one."""
-    if quick:
-        return ["check", "--base", str(base), "--quick"]
-    # A pushed revision older than these options runs its full check.
-    narrow = [
-        option
-        for option in ("--without-dependents", "--related-tests")
-        if option in runner
-    ]
-    return ["check", *(["--base", base, *narrow] if base else [])]
-
-
 def warn_ssh(root: Path) -> None:
     from forge import GITLAB_SSH_PREFIX
 
     with suppress(ShippingError):
         remote = git(root, "remote", "get-url", "--push", "origin")
         if GITHUB_SSH_PREFIX.match(remote):
-            print(
-                "Hard Eng: origin pushes to GitHub over SSH, which can drop the idle "
-                "connection while these checks run (push exit 141 after they pass). "
-                "Switch to HTTPS: git remote set-url origin https://github.com/<owner>/<repo>.git",
-                flush=True,
-            )
+            forge, url = "GitHub", "https://github.com/<owner>/<repo>.git"
         elif GITLAB_SSH_PREFIX.match(remote):
-            print(
-                "Hard Eng: origin pushes to GitLab over SSH, which can drop the idle "
-                "connection while these checks run (push exit 141 after they pass). "
-                "Switch to HTTPS: git remote set-url origin https://<host>/<group>/<repo>.git",
-                flush=True,
-            )
+            forge, url = "GitLab", "https://<host>/<group>/<repo>.git"
+        else:
+            return
+        print(
+            f"Hard Eng: origin pushes to {forge} over SSH, which can drop the idle "
+            "connection while these checks run (push exit 141 after they pass). "
+            f"Switch to HTTPS: git remote set-url origin {url}",
+            flush=True,
+        )
 
 
-def base_leaves_checks_to_ci(root: Path, policy: ShippingPolicy) -> bool:
+def base_leaves_checks_to_ci(
+    root: Path,
+    policy: ShippingPolicy,
+    remote_tips: dict[str, str | None] | None = None,
+) -> bool:
     """True only when the remote base tip's own policy also says "ci" for this base; the pushed commit cannot switch itself on."""
     if policy["pre_push_checks"] != "ci":
         return False
     try:
-        tip = remote_base(root, policy["base"])
+        tip = _cached_remote_base(root, policy["base"], remote_tips)
     except (ShippingError, ValueError):
         return False
     held = None if tip is None else policy_at(root, tip)
@@ -587,26 +591,6 @@ def push_checks(
     return int(report_gate_edits(checkout, environment))
 
 
-def package_in_submodule(root: Path, revision: str) -> bool:
-    """A package of the pushed gates file that sits in a submodule needs its files in the copy."""
-    try:
-        config = json.loads(git(root, "show", f"{revision}:hard-eng.gates.json"))
-        listing = git(root, "ls-tree", "-r", "-z", revision)
-    except (ShippingError, ValueError):
-        return True
-    modules = [
-        Path(entry.partition("\t")[2])
-        for entry in listing.split("\0")
-        if entry.startswith("160000 ")
-    ]
-    return any(
-        ".." in Path(package["path"]).parts
-        or Path(os.path.normpath(package["path"])).is_relative_to(module)
-        for package in config.get("packages", [])
-        for module in modules
-    )
-
-
 def pre_push(root: Path) -> int:
     exit_when_stopped()
     try:
@@ -618,7 +602,11 @@ def pre_push(root: Path) -> int:
 
 
 def check_pushes(root: Path) -> int:
+    from challenge import enforce_push_challenge
+
     started, mutating = time.monotonic(), 0.0
+    remote_tips: dict[str, str | None] = {}
+    base_environment: dict[str, str] | None = None
     for line in sys.stdin:
         fields = line.split()
         if len(fields) != 4:
@@ -630,15 +618,20 @@ def check_pushes(root: Path) -> int:
             else pushed_policy(root, revision)
         )
         assert policy is not None
-        base = push_base(root, policy["base"], fields[2], fields[3], revision)
+        base = push_base(
+            root, policy["base"], fields[2], fields[3], revision, remote_tips
+        )
         if set(revision) == {"0"}:
             continue
+        enforce_push_challenge(root, revision, fields[2], policy, base)
         passed = spared(root, revision, base)
         if passed and not policy["pre_push_mutation_seconds"]:
             continue
-        warn_ssh(root)
-        environment = snapshot_environment(root)
-        ci = base_leaves_checks_to_ci(root, policy)
+        if base_environment is None:
+            warn_ssh(root)
+            base_environment = snapshot_environment(root)
+        environment = base_environment.copy()
+        ci = base_leaves_checks_to_ci(root, policy, remote_tips)
         scan_only = (
             ci
             and (base is None or not policy["pre_push_mutation_seconds"])
@@ -658,14 +651,7 @@ def check_pushes(root: Path) -> int:
                     checkout, [*arguments, "--seconds", str(limit)], environment
                 )
                 mutating += time.monotonic() - began
-        elapsed = time.monotonic() - started - mutating
-        if elapsed > policy["pre_push_seconds"]:
-            print(
-                f"Hard Eng warning: pre-push checks passed in {elapsed:.0f}s, over the "
-                f"{policy['pre_push_seconds']:.0f}s pre_push_seconds budget; the push "
-                "continues. The elapsed time of each gate above shows what to speed up.",
-                flush=True,
-            )
+        warn_push_budget(time.monotonic() - started - mutating, policy)
     print(f"Pre-push verification: {time.monotonic() - started:.2f}s")
     return 0
 

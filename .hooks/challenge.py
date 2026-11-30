@@ -8,11 +8,15 @@ import subprocess
 import tempfile
 from contextlib import nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from change_size import size_verdict
+from change_size import _committed_change, plan_words, size_verdict
 from models import HOSTS, challenge_order_for, cli_flags, trusted_base_ref
-from plans import default_branch_point
+from plans import default_branch_point, is_plan_path, plan_status
 from process_group import run_in_group
+
+if TYPE_CHECKING:
+    from shipping import ShippingPolicy
 
 TIMEOUT_SECONDS = 1800
 VERDICTS = {"VERDICT: clean": "clean", "VERDICT: findings": "findings"}
@@ -231,15 +235,32 @@ def earlier_reviews(root: Path, revision: str) -> list[tuple[str, str, str]]:
     return [(commit, *found[commit]) for commit in found]
 
 
+def _blob_text(root: Path, revision: str, name: str) -> str | None:
+    spec = f"{revision}:{name}"
+    result = subprocess.run(
+        ["git", "cat-file", "blob", spec],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
 def declined_findings(root: Path, point: str, revision: str) -> list[str]:
     """The `finding :: reason` part of each `Review declined:` line in the plans this branch changes."""
-    names = git_text(root, "diff", "--name-only", point, revision).splitlines()
+    names = git_text(
+        root, "diff", "--name-only", "--no-renames", "-z", point, revision
+    ).split("\0")
     prefix = "Review declined:"
     lines = [
         line.strip().lstrip("-* ").strip()
         for name in names
-        if Path(name).name == "PLAN.md" and (root / name).is_file()
-        for line in (root / name).read_text(errors="replace").splitlines()
+        if name
+        and is_plan_path(Path(name))
+        and (text := _blob_text(root, revision, name)) is not None
+        for line in text.splitlines()
     ]
     return [
         line.removeprefix(prefix).strip()
@@ -461,15 +482,21 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
     return 1 if outcome.startswith("not done") else 0
 
 
-def unanswered_findings(root: Path, record: dict[str, str], revision: str) -> list[str]:
+def unanswered_findings(
+    root: Path,
+    record: dict[str, str],
+    revision: str,
+    *,
+    point: str | None = None,
+) -> list[str]:
     """The `file:line` of each finding in the reviewer's text that no `Review declined:` line in the plans names."""
     output = Path(record.get("output", ""))
     text = output.read_text(errors="replace") if output.is_file() else ""
     found = dict.fromkeys(
         match[1] for line in text.splitlines() if (match := FINDING_START.match(line))
     )
-    point = default_branch_point(root)
-    declined = declined_findings(root, point, revision) if point else []
+    branch_start = default_branch_point(root) if point is None else point
+    declined = declined_findings(root, branch_start, revision) if branch_start else []
     if not found:
         return [] if declined else ["findings that name no file and line"]
     answered = {
@@ -480,9 +507,15 @@ def unanswered_findings(root: Path, record: dict[str, str], revision: str) -> li
     return [item for item in found if item not in answered]
 
 
-def shipping_note(root: Path, revision: str) -> str | None:
+def shipping_note(
+    root: Path,
+    revision: str,
+    *,
+    point: str | None = None,
+    verdict: tuple[bool, str] | None = None,
+) -> str | None:
     """The line shipping prints for a big change; raises when its review is missing."""
-    small, reason = size_verdict(root)
+    small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
     path = store(root, revision).with_suffix(".json")
@@ -492,16 +525,16 @@ def shipping_note(root: Path, revision: str) -> str | None:
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
     record = json.loads(path.read_text())
-    point = default_branch_point(root)
-    if point is not None and record.get("covers") != point:
+    branch_start = default_branch_point(root) if point is None else point
+    if branch_start is not None and record.get("covers") != branch_start:
         raise ValueError(
             f"This change is big ({reason}) and the review of revision {revision} does not "
-            f"cover the whole branch from {point}. Run `python3 .hooks/hard-eng.py challenge` first."
+            f"cover the whole branch from {branch_start}. Run `python3 .hooks/hard-eng.py challenge` first."
         )
     if record["outcome"].startswith("not done"):
         return f"independent review {record['outcome']}"
     if record["outcome"] == "findings" and (
-        open_findings := unanswered_findings(root, record, revision)
+        open_findings := unanswered_findings(root, record, revision, point=branch_start)
     ):
         raise ValueError(
             f"The independent review of revision {revision} found problems that nothing answers: "
@@ -513,3 +546,73 @@ def shipping_note(root: Path, revision: str) -> str | None:
     if fresh := record.get("fresh"):
         return f"{fresh_review(record['reviewer']).capitalize()} (other agents failed: {fresh}): {record['outcome']}"
     return f"Independent review by {record['reviewer']}: {record['outcome']}"
+
+
+EXCLUDED_PUSH_BRANCHES = frozenset(
+    {
+        "refs/heads/main",
+        "refs/heads/master",
+        "refs/heads/develop",
+        "refs/heads/hard-eng/update",
+    }
+)
+
+
+def branch_point(root: Path, revision: str, base_branch: str) -> str | None:
+    """Local merge base of `revision` with `origin/<base_branch>` or `<base_branch>`, using 0 network calls."""
+    for reference in (f"origin/{base_branch}", base_branch):
+        try:
+            point = git_text(root, "merge-base", revision, reference)
+        except (subprocess.CalledProcessError, OSError):
+            continue
+        return None if point == revision else point
+    return None
+
+
+def _edited_complete_plan(
+    root: Path, point: str, revision: str, kind: str, name: str
+) -> bool:
+    after = _blob_text(root, revision, name)
+    if after is None or plan_status(after) != "Complete":
+        return False
+    if kind[:1] != "A":
+        before = _blob_text(root, point, name)
+        if before is not None and plan_words(before) == plan_words(after):
+            return False
+    return True
+
+
+def enforce_push_challenge(
+    root: Path,
+    revision: str,
+    target: str,
+    policy: "ShippingPolicy",
+    base: str | None,
+) -> None:
+    """Refuse pushing a big change with an edited Complete plan unless `challenge` passed for `revision`."""
+    if (
+        set(revision) == {"0"}
+        or base is None
+        or not target.startswith("refs/heads/")
+        or target in EXCLUDED_PUSH_BRANCHES
+        or target == f"refs/heads/{policy['base']}"
+    ):
+        return
+    point = branch_point(root, revision, policy["base"])
+    if point is None:
+        return
+    status, counts = _committed_change(root, point, revision)
+    changed_plans = [
+        (kind, name)
+        for kind, name in zip(status[0::2], status[1::2], strict=False)
+        if kind[:1] != "D" and is_plan_path(Path(name))
+    ]
+    if not changed_plans or not any(
+        _edited_complete_plan(root, point, revision, kind, name)
+        for kind, name in changed_plans
+    ):
+        return
+    verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
+    if verdict[0]:
+        return
+    shipping_note(root, revision, point=point, verdict=verdict)

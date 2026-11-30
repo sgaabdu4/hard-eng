@@ -873,10 +873,14 @@ def decision_prefixes(content: str) -> list[str]:
 
 
 def accepted_decisions(root: Path) -> list[tuple[str, str, list[str]]]:
+    if not (root / "docs/adr").is_dir():
+        return []
+    args = (*GIT_LISTING[1:], "ls-files", "--cached", "--others", "--exclude-standard")
+    names = _git_output(root, *args, "-z", "--", "docs/adr").split("\0")
     found = []
-    for path in repository_files(root):
-        name = path.relative_to(root).as_posix()
-        if ADR_NAME.fullmatch(name):
+    for name in sorted(set(names) - {""}):
+        path = root / name
+        if ADR_NAME.fullmatch(name) and path.is_file() and not path.is_symlink():
             content = path.read_text(errors="replace")
             prefixes = decision_prefixes(content)
             if prefixes and decision_field(content, "Status") == "Accepted":
@@ -917,22 +921,23 @@ def validate_decisions(root: Path, base: str | None = None) -> None:
                     f"{name} needs an 'Applies to:' line under Status listing path "
                     "prefixes in backticks, such as Applies to: `src/payments/`"
                 )
-    before: list[str] = []
-    try:
-        before = _git_output(root, "ls-tree", "-r", "--name-only", "-z", point).split(
-            "\0"
-        )
-    except (subprocess.CalledProcessError, OSError):
-        pass
-    now = [path.relative_to(root).as_posix() for path in repository_files(root)]
-    for name, _, prefixes in accepted_decisions(root):
-        found += [
-            f"{name}: this change removes the last file under {prefix}; update the "
-            "decision's 'Applies to:' line or mark it Superseded"
-            for prefix in prefixes
-            if any(file.startswith(prefix) for file in before)
-            and not any(file.startswith(prefix) for file in now)
-        ]
+    if accepted := accepted_decisions(root):
+        before: list[str] = []
+        try:
+            before = _git_output(
+                root, "ls-tree", "-r", "--name-only", "-z", point
+            ).split("\0")
+        except (subprocess.CalledProcessError, OSError):
+            pass
+        now = [path.relative_to(root).as_posix() for path in repository_files(root)]
+        for name, _, prefixes in accepted:
+            found += [
+                f"{name}: this change removes the last file under {prefix}; update the "
+                "decision's 'Applies to:' line or mark it Superseded"
+                for prefix in prefixes
+                if any(file.startswith(prefix) for file in before)
+                and not any(file.startswith(prefix) for file in now)
+            ]
     if found:
         raise ValueError(
             "HE-ADR-SCOPE: Decision records are out of date: " + "; ".join(found)

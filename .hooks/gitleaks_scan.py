@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import IO
 
-from gate_config import Group
+from gate_config import Gate, Group
 from process_group import run_in_group
 from project_files import GIT_LISTING
 
@@ -451,26 +451,86 @@ def zizmor_config(directory: Path, temporary: Path) -> str:
     return str(path)
 
 
+def _validated_history_group(
+    root: Path,
+    root_resolved: Path,
+    group: Group,
+    base: str | None,
+    report_paths: set[Path],
+) -> Group | None:
+    from gate_config import validate_gate
+
+    if (
+        not isinstance(group, dict)
+        or not isinstance(group.get("path"), str)
+        or not isinstance(group.get("checks"), list)
+    ):
+        raise TypeError("Each gate group must contain a path and checks list")
+    checks = [
+        gate
+        for gate in group["checks"]
+        if isinstance(gate, dict) and gate.get("role") == "secrets-history"
+    ]
+    if not checks:
+        return None
+    directory = (root / group["path"]).resolve()
+    if not directory.is_relative_to(root_resolved) or not directory.is_dir():
+        raise ValueError(
+            f"Gate directory must exist inside the project: {group['path']}"
+        )
+    validated: list[Gate] = []
+    for gate in checks:
+        validate_gate(gate, directory, report_paths, group.get("language"))
+        validated.append(
+            {**gate, "command": new_commits_command(gate["command"], root, base)}
+        )
+    return {**group, "checks": validated}
+
+
+def secret_history_groups(root: Path, base: str | None) -> list[Group]:
+    """Validate and select only secrets-history gates without scanning every file in the repository."""
+    from gate_config import parse_config
+
+    config = parse_config((root / "hard-eng.gates.json").read_text())
+    if config.get("scan_git_history", True) is not True:
+        raise ValueError(
+            "HE-NO-SWITCH-OFF: The Git-history secret scan must stay on: remove scan_git_history "
+            "from hard-eng.gates.json. Move each history finding to an exact line in the root "
+            ".gitleaksignore (the full check judges each line), or fix it at its cause; never suppress."
+        )
+    if "shipping" in config:
+        from ci_jobs import load_checked_policy
+
+        load_checked_policy(root, config)
+    report_paths: set[Path] = set()
+    root_resolved = root.resolve()
+    candidates: list[Group] = [
+        *config["packages"],
+        {"path": ".", "checks": config["shared"]},
+    ]
+    return [
+        validated
+        for group in candidates
+        if (
+            validated := _validated_history_group(
+                root, root_resolved, group, base, report_paths
+            )
+        )
+        is not None
+    ]
+
+
 def commit_secret_scan(root: Path, base: str | None, timeout: float) -> int:
     """Only the secret scan of the commits since base: the part of a push that CI cannot do, as it starts after the push."""
     from ci_setup import push_base, require_ci_base
-    from gate_config import load_groups
     from gate_runner import run_gates
     from tool_setup import provision_tools
 
     require_ci_base(base, root)
     base = push_base(root, base)
-    groups: list[Group] = [
-        {
-            **group,
-            "checks": [
-                g for g in group["checks"] if g.get("role") == "secrets-history"
-            ],
-        }
-        for group in load_groups(root, base)
-    ]
+    groups = secret_history_groups(root, base)
     if not any(group["checks"] for group in groups):
         print("Hard Eng: the commit secret scan did not run; no secrets-history gate.")
         return 1
-    provision_tools(root, groups, timeout)
+    provision_tools(root, groups, timeout, offline=os.environ.get("CI") != "true")
     return int(run_gates(groups, timeout, None) is not False)

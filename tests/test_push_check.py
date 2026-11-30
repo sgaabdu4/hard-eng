@@ -17,7 +17,15 @@ from unittest.mock import Mock
 
 import pytest
 import ship_actions
-from conftest import commit, configure, default_policy, gate, git, init
+from conftest import (
+    commit,
+    configure,
+    default_policy,
+    gate,
+    git,
+    init,
+    record_challenge,
+)
 from shipping import ShippingError, ShippingPolicy
 
 
@@ -279,7 +287,9 @@ class Pushed:
         (self.root / "task.txt").write_text(text)
         git(self.root, "add", ".")
         git(self.root, "commit", "-qm", f"task {text}")
-        return git(self.root, "rev-parse", "HEAD").strip()
+        revision = git(self.root, "rev-parse", "HEAD").strip()
+        record_challenge(self.root, revision, self.base)
+        return revision
 
     def check(
         self,
@@ -434,6 +444,7 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
     if row == "amended":
         git(pushed.root, "commit", "--amend", "-qm", "task amended")
         revision = git(pushed.root, "rev-parse", "HEAD").strip()
+        record_challenge(pushed.root, revision, pushed.base)
     assert pushed.push(monkeypatch, revision, old) == 0
     assert pushed.runs() == before + 1
 
@@ -762,6 +773,9 @@ def watch_checkout_setup(
     """A post-checkout hook that leaves a marker, and a spy on the setup of the pushed copy."""
     pushed.add_submodule(pushed.root)
     git(pushed.root, "commit", "-qm", "add a component")
+    record_challenge(
+        pushed.root, git(pushed.root, "rev-parse", "HEAD").strip(), pushed.base
+    )
     marker = pushed.root / ".git/post-checkout-ran"
     hook = pushed.root / ".git/hooks/post-checkout"
     hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")

@@ -301,7 +301,13 @@ def _uv_from_mise() -> bool:
     )
 
 
-def provision_tools(root: Path, groups: list[Group], timeout: float) -> None:
+def provision_tools(
+    root: Path,
+    groups: list[Group],
+    timeout: float,
+    *,
+    offline: bool | None = None,
+) -> None:
     commands = [
         uvx_scanner(
             package_script_invocation(
@@ -327,7 +333,10 @@ def provision_tools(root: Path, groups: list[Group], timeout: float) -> None:
         PACKAGES[name] + "@latest" for name in executables & PACKAGES.keys()
     )
     if selected:
-        provision_batch(selected, timeout)
+        if offline is None:
+            provision_batch(selected, timeout)
+        else:
+            provision_batch(selected, timeout, offline=offline)
     pin_python_scanners(sorted(executables & MANAGED_PYTHON_SCANNERS), timeout)
 
 
