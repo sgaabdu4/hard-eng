@@ -747,12 +747,19 @@ def test_size_verdict_revision_update_written_handles_non_head_and_dirty_tree(
 
 
 def _update_branch_with_shipping(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    seed_files: dict[str, str] | None = None,
 ) -> tuple[Path, str]:
     source, target, _ = release
     gates = json.loads((target / "hard-eng.gates.json").read_text())
     gates["shipping"] = default_policy()
     (target / "hard-eng.gates.json").write_text(json.dumps(gates))
+    for rel, body in (seed_files or {}).items():
+        seeded = target / rel
+        seeded.parent.mkdir(parents=True, exist_ok=True)
+        seeded.write_text(body)
     point = commit(target, "add shipping policy").strip()
     git(target, "update-ref", "refs/heads/main", point)
     git(target, "switch", "-qc", "feature")
@@ -767,14 +774,20 @@ def _refuse_complete_beside_update(
     rel: str,
     content: str,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    seed_files: dict[str, str] | None = None,
+    extra_files: dict[str, str] | None = None,
 ) -> tuple[Path, str, str]:
-    target, point = _update_branch_with_shipping(release, monkeypatch)
+    target, point = _update_branch_with_shipping(
+        release, monkeypatch, seed_files=seed_files
+    )
     (target / "features/task").mkdir(parents=True, exist_ok=True)
     (target / "features/task/PLAN.md").write_text(completed_plan)
-    extra = target / rel
-    extra.parent.mkdir(parents=True, exist_ok=True)
-    extra.write_text(content)
-    rev = commit(target, f"add {rel} beside update").strip()
+    for path_str, body in {rel: content, **(extra_files or {})}.items():
+        extra = target / path_str
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_text(body)
+    rev = commit(target, f"change {rel} beside update").strip()
     started_snap = no_snapshot(monkeypatch)
     push_input(monkeypatch, update_line("feature", rev, point))
     with (
@@ -819,33 +832,26 @@ def test_pre_push_refuses_shallow_clone_missing_base_history(
     git(seed, "remote", "add", "origin", str(bare))
     git(seed, "push", "-q", "origin", "main", "feature")
     shallow = tmp_path / "shallow"
-    git(
-        tmp_path,
-        "clone",
-        "--depth=1",
-        "--single-branch",
-        "-b",
-        "feature",
-        bare.as_uri(),
-        str(shallow),
-    )
+    clone_args = ("clone", "--depth=1", "--single-branch", "-b", "feature")
+    git(tmp_path, *clone_args, bare.as_uri(), str(shallow))
     assert git(shallow, "rev-parse", "--is-shallow-repository").strip() == "true"
     git(shallow, "config", "user.email", "test@example.com")
     git(shallow, "config", "user.name", "Test")
     (shallow / "app.py").write_text("x = 2\n")
     follow_rev = commit(shallow, "shallow follow-up").strip()
+    shallow_err = (
+        r"shallow clone.*git fetch --unshallow.*"
+        r"git fetch origin main:refs/remotes/origin/main"
+    )
     started_snap = no_snapshot(monkeypatch)
-    push_input(monkeypatch, update_line("feature", follow_rev, first_rev))
-    with pytest.raises(ValueError, match="shallow clone"):
-        ship_actions.pre_push(shallow)
+    for covers in (None, first_rev):
+        if covers is not None:
+            record_challenge(shallow, follow_rev, covers, outcome="clean")
+        push_input(monkeypatch, update_line("feature", follow_rev, first_rev))
+        with pytest.raises(ValueError, match=shallow_err):
+            ship_actions.pre_push(shallow)
     started_snap.assert_not_called()
-    # Even a local clean challenge covering only the parent commit is refused while shallow.
-    record_challenge(shallow, follow_rev, first_rev, outcome="clean")
-    push_input(monkeypatch, update_line("feature", follow_rev, first_rev))
-    with pytest.raises(ValueError, match="shallow clone"):
-        ship_actions.pre_push(shallow)
-    started_snap.assert_not_called()
-    # Once unshallowed with base history, single-commit coverage still fails until base matches.
+    # Running the two suggested commands restores base history; single-commit coverage still fails.
     git(shallow, "fetch", "--unshallow", "-q")
     git(shallow, "fetch", "-q", "origin", "main:refs/remotes/origin/main")
     push_input(monkeypatch, update_line("feature", follow_rev, first_rev))
@@ -877,28 +883,30 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
     update.update(target)
     assert not copilot_mcp.exists()
     included.write_text("analyzer:\n  plugins:\n    - new_plugin\n")
-    pkg_ignore = target / "apps/web/.semgrepignore"
-    pkg_ignore.parent.mkdir(parents=True, exist_ok=True)
-    pkg_ignore.write_text("dist/\n")
-    (target / "features/task").mkdir(parents=True, exist_ok=True)
-    (target / "features/task/PLAN.md").write_text(completed_plan)
+    for rel_p, body in (
+        ("apps/web/.semgrepignore", "dist/\n"),
+        ("features/task/PLAN.md", completed_plan),
+    ):
+        (target / rel_p).parent.mkdir(parents=True, exist_ok=True)
+        (target / rel_p).write_text(body)
     rev = commit(target, "update dart yaml, retire github mcp, add pkg ignore").strip()
-    setup_paths = {
-        "app/test/support/shared_test_options.yaml",
-        "apps/web/.semgrepignore",
-    }
-    assert local_edits.maybe_setup_written(
-        "app/test/support/shared_test_options.yaml", "M"
-    )
-    assert local_edits.maybe_setup_written(".github/mcp.json", "D") is True
-    assert local_edits.maybe_setup_written("apps/web/.semgrepignore", "A") is True
-    assert local_edits.maybe_setup_written("app/analysis_options.yaml", "A") is True
-    assert local_edits.maybe_setup_written("app/pubspec.yaml", "A") is True
-    assert local_edits.maybe_setup_written(".github/workflows/deploy.yml", "A") is False
-    assert local_edits.maybe_setup_written(".github/workflows/deploy.yml", "M") is True
-    assert local_edits.maybe_setup_written("deploy/k8s/production.yaml", "A") is False
+    dart_yaml = "app/test/support/shared_test_options.yaml"
+    assert not local_edits.maybe_setup_written(dart_yaml, "M")
+    assert local_edits.maybe_setup_written(dart_yaml, "M", has_dart=True)
+    for rel_p, kind, want in (
+        (".github/mcp.json", "D", True),
+        ("apps/web/.semgrepignore", "A", True),
+        ("app/analysis_options.yaml", "A", True),
+        ("app/pubspec.yaml", "A", True),
+        (".github/workflows/deploy.yml", "A", False),
+        (".github/workflows/deploy.yml", "M", True),
+        ("deploy/k8s/production.yaml", "A", False),
+        ("deploy/k8s/production.yaml", "M", False),
+    ):
+        assert local_edits.maybe_setup_written(rel_p, kind) is want
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
     real_setup_written = ci_setup.setup_written
+    setup_paths = {dart_yaml, "apps/web/.semgrepignore"}
 
     def fake_setup_written(
         root: Path, base: str, names: set[str], sources: tuple[Path, Path]
@@ -906,21 +914,27 @@ def test_verified_update_touching_included_dart_yaml_stays_small(
         return real_setup_written(root, base, names, sources) | (setup_paths & names)
 
     monkeypatch.setattr(ci_setup, "setup_written", fake_setup_written)
-    small, reason = change_size.size_verdict(target, revision=rev, point=point)
+    dart_pkgs: dict[str, gate_config.Group] = {
+        "app": {"path": "app", "language": "dart", "checks": []}
+    }
+    small, reason = change_size.size_verdict(
+        target, revision=rev, point=point, packages=dart_pkgs
+    )
     assert small is True, reason
 
 
+K8S_PATH = "deploy/k8s/production.yaml"
+K8S_SEED = {".github/mcp.json": '{"mcpServers": {}}\n', K8S_PATH: "apiVersion: v1\n"}
+K8S_BIG = "apiVersion: v1\ndata:\n" + "".join(f"  k{i}: v{i}\n" for i in range(25))
+
+
 @pytest.mark.parametrize(
-    ("rel", "content"),
+    ("rel", "content", "seed_files", "extra_files"),
     [
-        (
-            ".github/workflows/deploy.yml",
-            "name: Deploy\non: [workflow_dispatch]\njobs: {}\n",
-        ),
-        (
-            "deploy/k8s/production.yaml",
-            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: prod\n",
-        ),
+        (".github/workflows/deploy.yml", "name: Deploy\non: [push]\n", None, None),
+        (K8S_PATH, "apiVersion: v1\nkind: ConfigMap\n", None, None),
+        (K8S_PATH, K8S_BIG, K8S_SEED, None),
+        (K8S_PATH, K8S_BIG, K8S_SEED, {"app/pubspec.yaml": "name: app\n"}),
     ],
 )
 def test_adding_deploy_workflow_beside_update_refuses_with_zero_worktree_calls(
@@ -928,9 +942,19 @@ def test_adding_deploy_workflow_beside_update_refuses_with_zero_worktree_calls(
     completed_plan: str,
     rel: str,
     content: str,
+    seed_files: dict[str, str] | None,
+    extra_files: dict[str, str] | None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _refuse_complete_beside_update(release, completed_plan, rel, content, monkeypatch)
+    _refuse_complete_beside_update(
+        release,
+        completed_plan,
+        rel,
+        content,
+        monkeypatch,
+        seed_files=seed_files,
+        extra_files=extra_files,
+    )
 
 
 def test_secret_history_groups_skips_ls_files_or_uses_cached_only(

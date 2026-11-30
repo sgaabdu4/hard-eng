@@ -587,11 +587,12 @@ def _has_complete_plan_at(root: Path, revision: str) -> bool:
     )
 
 
-def _check_shallow_boundary(root: Path, revision: str) -> None:
+def _check_shallow_boundary(root: Path, revision: str, base_branch: str) -> None:
     if _is_shallow(root) and _has_complete_plan_at(root, revision):
         raise ValueError(
             "Cannot verify branch history for challenge on a shallow clone; "
-            "run `git fetch --unshallow` or fetch the base branch first."
+            "run `git fetch --unshallow` and "
+            f"`git fetch origin {base_branch}:refs/remotes/origin/{base_branch}` first."
         )
 
 
@@ -620,7 +621,7 @@ def branch_point(
                 pass
             else:
                 return None if point == revision else point
-    _check_shallow_boundary(root, revision)
+    _check_shallow_boundary(root, revision, base_branch)
     return None
 
 

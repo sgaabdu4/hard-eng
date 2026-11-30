@@ -1,3 +1,4 @@
+import re
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -112,7 +113,10 @@ SETUP_ROOT_FILES = frozenset(
 )
 
 
-def maybe_setup_written(name: str, kind: str = "") -> bool:
+DART_ANALYSIS_KEY = re.compile(r"(?m)^(?:analyzer|plugins|linter|include):")
+
+
+def maybe_setup_written(name: str, kind: str = "", *, has_dart: bool = False) -> bool:
     """Whether `name` is a path Hard Eng's update or setup can write."""
     from update import maybe_installed
 
@@ -128,12 +132,8 @@ def maybe_setup_written(name: str, kind: str = "") -> bool:
         or (path.name.startswith("tsconfig.") and path.suffix in {".json", ".jsonc"})
     ):
         return True
-    if (
-        kind[:1] == "M"
-        and path.suffix in {".yaml", ".yml"}
-        and path.parts[0] != ".gitlab"
-    ):
-        return path.parts[0] != ".github" or path.parent == PurePosixPath(
-            ".github/workflows"
-        )
+    if kind[:1] == "M" and path.suffix in {".yml", ".yaml"}:
+        if path.parent == PurePosixPath(".github/workflows"):
+            return True
+        return has_dart and path.parts[0] not in {".github", ".gitlab"}
     return False
