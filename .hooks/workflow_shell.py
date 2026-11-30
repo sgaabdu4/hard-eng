@@ -256,43 +256,38 @@ def _unclosed_cmd_subst_depth(line: str) -> int:
 
 def _logical_shell_lines(script: str) -> list[tuple[int, str, list[str]]]:
     """Join backslash continuations and multiline $(...), separating heredoc bodies."""
-    raw_lines = script.splitlines()
-    logical_lines: list[tuple[int, str, list[str]]] = []
-    pending_heredocs: deque[tuple[str, bool, list[str]]] = deque()
+    raw = script.splitlines()
+    out: list[tuple[int, str, list[str]]] = []
+    pending: deque[tuple[str, bool, list[str]]] = deque()
     index = 0
-    while index < len(raw_lines):
-        if pending_heredocs:
-            delim, strip_tabs, body = pending_heredocs[0]
-            candidate = (
-                raw_lines[index].lstrip("\t") if strip_tabs else raw_lines[index]
-            )
-            if candidate == delim:
-                pending_heredocs.popleft()
+    while index < len(raw):
+        if pending:
+            delim, strip_tabs, body = pending[0]
+            cand = raw[index].lstrip("\t") if strip_tabs else raw[index]
+            if cand == delim:
+                pending.popleft()
             else:
-                body.append(candidate)
+                body.append(cand)
             index += 1
             continue
-        start = index
-        parts = [raw_lines[index]]
-        while index + 1 < len(raw_lines):
+        start, parts = index, [raw[index]]
+        while index + 1 < len(raw):
             if _has_line_continuation(parts[-1]):
                 parts[-1] = parts[-1][:-1]
                 index += 1
-                parts.append(raw_lines[index])
+                parts.append(raw[index])
             elif _unclosed_cmd_subst_depth("".join(parts)) > 0:
                 index += 1
-                parts.append("\n" + raw_lines[index])
+                parts.append("\n" + raw[index])
             else:
                 break
         joined = "".join(parts)
-        stripped = joined.strip()
-        if stripped and not stripped.startswith("#"):
+        if (stripped := joined.strip()) and not stripped.startswith("#"):
             heredoc_body: list[str] = []
-            for delim, strip_tabs in _find_heredocs(joined):
-                pending_heredocs.append((delim, strip_tabs, heredoc_body))
-            logical_lines.append((start, stripped, heredoc_body))
+            pending.extend((d, st, heredoc_body) for d, st in _find_heredocs(joined))
+            out.append((start, stripped, heredoc_body))
         index += 1
-    return logical_lines
+    return out
 
 
 def _read_shell_op(line: str, index: int) -> str:
@@ -305,15 +300,15 @@ def _read_shell_op(line: str, index: int) -> str:
 
 def _push_shell_op(
     op: str,
-    segment: list[str],
+    seg: list[str],
     substs: list[str],
-    preceding_op: str,
-    segments: list[tuple[str, list[str], list[str]]],
+    prev: str,
+    out: list[tuple[str, list[str], list[str]]],
 ) -> tuple[list[str], list[str], str]:
-    if segment or substs:
-        segments.append((preceding_op, segment, substs))
+    if seg or substs:
+        out.append((prev, seg, substs))
     if op in {"(", ")", ";;", ";&", ";;&"}:
-        segments.append((op, [], []))
+        out.append((op, [], []))
         return [], [], ""
     return [], [], op
 
@@ -333,28 +328,25 @@ def _consume_shell_atom(
 
 
 def _split_shell_segments(line: str) -> list[tuple[str, list[str], list[str]]]:
-    segments: list[tuple[str, list[str], list[str]]] = []
-    segment: list[str] = []
+    out: list[tuple[str, list[str], list[str]]] = []
+    seg: list[str] = []
     substs: list[str] = []
     word: list[str] | None = None
-    preceding_op = ""
-    index = 0
+    prev, index = "", 0
     while index < len(line):
         char = line[index]
         if char == "#" and word is None:
             break
         if char.isspace() or char in SHELL_OPERATORS:
             if word is not None:
-                segment.append("".join(word))
+                seg.append("".join(word))
                 word = None
             if char in SHELL_OPERATORS:
                 op = _read_shell_op(line, index)
-                segment, substs, preceding_op = _push_shell_op(
-                    op, segment, substs, preceding_op, segments
-                )
+                seg, substs, prev = _push_shell_op(op, seg, substs, prev, out)
                 index += len(op)
-                continue
-            index += 1
+            else:
+                index += 1
             continue
         word = [] if word is None else word
         if (next_index := _consume_shell_atom(line, index, word, substs)) is not None:
@@ -363,10 +355,10 @@ def _split_shell_segments(line: str) -> list[tuple[str, list[str], list[str]]]:
         word.append(char)
         index += 1
     if word is not None:
-        segment.append("".join(word))
-    if segment or substs:
-        segments.append((preceding_op, segment, substs))
-    return segments
+        seg.append("".join(word))
+    if seg or substs:
+        out.append((prev, seg, substs))
+    return out
 
 
 def _skip_flags(tokens: list[str], index: int) -> int:
@@ -474,9 +466,7 @@ def _segment_unauthenticated_mise(
     if PurePosixPath(args[0]).name in {"sh", "bash"} and "-c" in args[1:]:
         pos = args.index("-c")
         if pos + 1 < len(args):
-            return (
-                _first_unauthenticated_mise(args[pos + 1], effective_tokens) is not None
-            )
+            return bool(_first_unauthenticated_mise(args[pos + 1], effective_tokens))
     if effective_tokens or not _is_mise_head(args[0], mise_vars):
         return False
     index = 1
@@ -512,6 +502,12 @@ class _ShellState:
         if not pop:
             cleared.clear()
 
+    def discard(self, names: set[str]) -> None:
+        self.assigned.difference_update(names)
+        self.exported.difference_update(names)
+        for scope in self.scopes:
+            scope.difference_update(names)
+
     def step_block(self, head: str) -> bool:
         if head in BLOCK_OPENERS:
             self.scopes.append(set())
@@ -530,17 +526,14 @@ class _ShellState:
 
 
 def _record_token_assignment(
-    var: str, val: str, state: _ShellState, *, export: bool, conditional: bool
+    var: str, val: str, state: _ShellState, *, export: bool, cond: bool
 ) -> None:
     if var not in MISE_TOKEN_VARS:
         return
     if val.strip() == "":
-        state.assigned.discard(var)
-        state.exported.discard(var)
-        for scope in state.scopes:
-            scope.discard(var)
+        state.discard({var})
         return
-    if conditional:
+    if cond:
         return
     is_new = var not in (state.exported if export else state.assigned)
     state.assigned.add(var)
@@ -550,18 +543,14 @@ def _record_token_assignment(
         state.scopes[-1].add(var)
 
 
-def _apply_export_segment(
-    args: list[str], state: _ShellState, *, conditional: bool
-) -> None:
+def _apply_export_segment(args: list[str], state: _ShellState, *, cond: bool) -> None:
     for arg in args:
         if arg.startswith("-"):
             continue
         if "=" in arg:
             var, val = arg.split("=", 1)
-            _record_token_assignment(
-                var, val, state, export=True, conditional=conditional
-            )
-        elif not conditional and arg in state.assigned:
+            _record_token_assignment(var, val, state, export=True, cond=cond)
+        elif not cond and arg in state.assigned:
             if state.scopes and arg not in state.exported:
                 state.scopes[-1].add(arg)
             state.exported.add(arg)
@@ -576,8 +565,14 @@ def _consume_control_keywords(segment: list[str], state: _ShellState) -> list[st
                 continue
             break
         if segment[0] == "time":
-            segment = segment[_skip_time_flags(segment, 1) :]
-        elif state.step_block(segment[0]):
+            after = _skip_time_flags(segment, 1)
+            while after < len(segment) and segment[after] == "!":
+                after += 1
+            if after < len(segment) and segment[after] in BLOCK_OPENERS:
+                segment = segment[after:]
+                continue
+            break
+        if state.step_block(segment[0]):
             segment = segment[1:]
         else:
             break
@@ -598,20 +593,16 @@ def _update_shell_token_state(
                 state.allexport = False
         return True
     if segment[0] == "unset":
-        targets = set(segment[1:])
-        state.assigned.difference_update(targets)
-        state.exported.difference_update(targets)
-        for scope in state.scopes:
-            scope.difference_update(targets)
+        state.discard(set(segment[1:]))
         return True
     if segment[0] == "export":
-        _apply_export_segment(segment[1:], state, conditional=conditional)
+        _apply_export_segment(segment[1:], state, cond=conditional)
         return True
     if all(ENV_ASSIGN.match(word) for word in segment):
         for word in segment:
             var, val = word.split("=", 1)
             _record_token_assignment(
-                var, val, state, export=state.allexport, conditional=conditional
+                var, val, state, export=state.allexport, cond=conditional
             )
         return True
     return False
@@ -774,16 +765,26 @@ def _segment_stdout_payloads(segment: list[str]) -> list[str]:
     )
 
 
+def _segment_redirects_stdout(segment: list[str]) -> bool:
+    for tok in segment:
+        if ">" in tok:
+            prefix = tok.split(">", 1)[0]
+            if prefix in {"", "1", "&"} or not prefix.isdigit():
+                return True
+    return False
+
+
 @dataclass
 class _GithubEnvCollector:
     added: set[str] = field(default_factory=set)
     cleared: set[str] = field(default_factory=set)
     heredoc: tuple[str, str, bool, bool, bool] | None = None
+    brace: tuple[bool, list[tuple[list[str], bool]]] | None = None
 
     def apply(self, texts: list[str], *, unconditional: bool) -> None:
         for text in texts:
             for line in text.splitlines() or ([""] if text == "" else []):
-                self._apply_line(line, unconditional=unconditional)
+                self._apply_line(line, uncond=unconditional)
 
     def _record_value(self, var: str, *, nonempty: bool, unconditional: bool) -> None:
         if var not in MISE_TOKEN_VARS:
@@ -795,39 +796,56 @@ class _GithubEnvCollector:
             self.cleared.discard(var)
             self.added.add(var)
 
-    def _apply_line(self, line: str, *, unconditional: bool) -> None:
+    def _apply_line(self, line: str, *, uncond: bool) -> None:
         if self.heredoc is not None:
             var, delim, uncond_ne, any_ne, open_uncond = self.heredoc
             if line == delim:
                 self.heredoc = None
-                if open_uncond and unconditional and uncond_ne:
+                if open_uncond and uncond and uncond_ne:
                     self._record_value(var, nonempty=True, unconditional=True)
                 elif not any_ne or (open_uncond and not uncond_ne):
-                    self._record_value(var, nonempty=False, unconditional=unconditional)
+                    self._record_value(var, nonempty=False, unconditional=uncond)
                 return
             if line.strip():
-                self.heredoc = (
-                    var,
-                    delim,
-                    uncond_ne or unconditional,
-                    True,
-                    open_uncond,
-                )
+                self.heredoc = (var, delim, uncond_ne or uncond, True, open_uncond)
             return
         if hmatch := GITHUB_ENV_HEREDOC_START.match(line):
-            self.heredoc = (hmatch[1], hmatch[2], False, False, unconditional)
+            self.heredoc = (hmatch[1], hmatch[2], False, False, uncond)
         elif amatch := GITHUB_ENV_LINE_ASSIGN.match(line):
             self._record_value(
-                amatch[1], nonempty=bool(amatch[2].strip()), unconditional=unconditional
+                amatch[1], nonempty=bool(amatch[2].strip()), unconditional=uncond
             )
+
+    def collect_segment(
+        self, seg: list[str], heredoc: list[str], *, uncond: bool, piped: bool
+    ) -> None:
+        if seg[0] == "}":
+            if self.brace is not None and _segment_redirects_to_github_env(seg):
+                brace_uncond, entries = self.brace
+                for texts, ok in entries:
+                    self.apply(texts, unconditional=brace_uncond and ok)
+            self.brace = None
+            return
+        payloads = _segment_stdout_payloads(seg)
+        if _segment_redirects_to_github_env(seg):
+            extra = heredoc if any("<<" in token for token in seg) else []
+            ok = (self.brace[0] and uncond) if self.brace else uncond
+            self.apply([*payloads, *extra], unconditional=ok)
+        elif (
+            self.brace is not None and not piped and not _segment_redirects_stdout(seg)
+        ):
+            self.brace[1].append((payloads, uncond))
 
 
 def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
     while segment:
         head = segment[0]
         if head == "time":
-            segment = segment[_skip_time_flags(segment, 1) :]
-            continue
+            after = _skip_time_flags(segment, 1)
+            if after < len(segment) and segment[after] in (BLOCK_OPENERS | {"{", "!"}):
+                segment = segment[after:]
+                continue
+            break
         if head in BLOCK_OPENERS:
             depth += 1
         elif head in BLOCK_CLOSERS:
@@ -838,44 +856,23 @@ def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], in
     return segment, depth
 
 
-def _collect_github_env_segment(
-    segment: list[str],
-    heredoc_body: list[str],
-    unconditional: bool,
-    brace_state: tuple[bool, list[tuple[list[str], bool]]] | None,
-    collector: _GithubEnvCollector,
-) -> tuple[bool, list[tuple[list[str], bool]]] | None:
-    if segment[0] == "}":
-        if brace_state is not None and _segment_redirects_to_github_env(segment):
-            brace_uncond, entries = brace_state
-            for texts, ok in entries:
-                collector.apply(texts, unconditional=brace_uncond and ok)
-        return None
-    payloads = _segment_stdout_payloads(segment)
-    if brace_state is not None:
-        brace_state[1].append((payloads, unconditional))
-    elif _segment_redirects_to_github_env(segment):
-        extra = heredoc_body if any("<<" in token for token in segment) else []
-        collector.apply([*payloads, *extra], unconditional=unconditional)
-    return brace_state
-
-
 def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
     if "GITHUB_ENV" not in script:
         return set(), set()
     collector = _GithubEnvCollector()
     depth = 0
-    brace_state: tuple[bool, list[tuple[list[str], bool]]] | None = None
     for _, logical, heredoc_body in _logical_shell_lines(script):
-        for op, raw_segment, _ in _split_shell_segments(logical):
+        segments = _split_shell_segments(logical)
+        for idx, (op, raw_segment, _) in enumerate(segments):
             segment, depth = _update_control_depth(raw_segment, depth)
             if segment and segment[0] == "{":
-                brace_state = (depth == 0 and op not in {"&&", "||"}, [])
+                collector.brace = (depth == 0 and op not in {"&&", "||"}, [])
                 segment, depth = _update_control_depth(segment[1:], depth)
             if segment:
                 uncond = depth == 0 and op not in {"&&", "||"}
-                brace_state = _collect_github_env_segment(
-                    segment, heredoc_body, uncond, brace_state, collector
+                piped = idx + 1 < len(segments) and segments[idx + 1][0] == "|"
+                collector.collect_segment(
+                    segment, heredoc_body, uncond=uncond, piped=piped
                 )
     return collector.added, collector.cleared
 
