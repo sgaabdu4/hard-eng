@@ -16,16 +16,11 @@ from gate_config import (
     validate_group,
     validate_required_checks,
 )
-from gate_hygiene import validate_gate_hygiene
+from gate_hygiene import reconcile_project_typecheck, validate_gate_hygiene
 from shipping import ShippingPolicy
 from untrusted_input import strict_typing_rules
 
-DEAD_CODE_FLAGS = [
-    "--allowUnreachableCode",
-    "false",
-    "--allowUnusedLabels",
-    "false",
-]
+DEAD_CODE_FLAGS = ["--allowUnreachableCode", "false", "--allowUnusedLabels", "false"]
 
 
 def _js_template_types_command() -> list[str]:
@@ -720,7 +715,7 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
                 **_pt("project-typecheck", ["pnpm", "run", "typecheck"]),
                 "parallel": True,
             },
-            _pt("project-typecheck", ["/usr/local/bin/bun", "run", "typecheck"]),
+            _pt("project-typecheck", ["bun", "run", "typecheck"]),
         ]
     )
     (mise_root / "hard-eng.gates.json").write_text(json.dumps(hook_cfg))
@@ -732,8 +727,16 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
     ]
     assert pt_pairs == [
         ("project-typecheck", ["mise", "run", "typecheck"], None),
-        ("project-typecheck-2", ["/usr/local/bin/bun", "run", "typecheck"], None),
+        ("project-typecheck-2", ["bun", "run", "typecheck"], None),
     ]
+    ordered: list[Gate] = [
+        _pt("project-typecheck", ["pnpm", "run", "typecheck"]),
+        {"name": "tests", "role": "tests", "command": ["bun", "test"]},
+        _pt("project-typecheck-2", ["bun", "run", "typecheck"]),
+    ]
+    reconcile_project_typecheck(ordered, mise_root, "bun")
+    assert [g["name"] for g in ordered] == ["project-typecheck", "tests"]
+    assert ordered[0]["command"] == ["bun", "run", "typecheck"]
 
 
 @pytest.mark.parametrize(

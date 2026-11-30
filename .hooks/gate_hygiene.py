@@ -809,13 +809,7 @@ def reconcile_project_typecheck(
     if not covered:
         generated = [gate for gate in checks if is_generated_project_typecheck(gate)]
         if generated:
-            keeper = min(
-                generated,
-                key=lambda gate: (
-                    Path(gate["command"][0]).name != manager,
-                    bool(gate.get("parallel")),
-                ),
-            )
+            keeper = min(generated, key=lambda gate: bool(gate.get("parallel")))
             if Path(keeper["command"][0]).name != manager:
                 keeper["command"] = [manager, "run", "typecheck"]
     checks[:] = [
