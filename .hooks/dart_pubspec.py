@@ -306,19 +306,29 @@ def _find_safe_uv_config(
 
 
 def _config_cache_in_checkout(
-    cfg_path: str, root_resolved: Path, root_id: tuple[int, int] | None
+    cfg_path: str,
+    root_resolved: Path,
+    root_id: tuple[int, int] | None,
+    empty_cwd: str,
 ) -> bool:
+    cfg = Path(cfg_path)
     try:
-        data = tomllib.loads(Path(cfg_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = tomllib.loads(cfg.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
         return False
+    except (OSError, ValueError):
+        return True
     raw_cache = data.get("cache-dir")
     if not isinstance(raw_cache, str) or not raw_cache:
         return False
-    rel_to_cfg = str(Path(cfg_path).parent / Path(raw_cache).expanduser())
-    return (
-        _resolve_env_path(raw_cache, root_resolved, root_id) is None
-        or _resolve_env_path(rel_to_cfg, root_resolved, root_id) is None
+    cache_path = Path(raw_cache).expanduser()
+    candidates = (
+        raw_cache,
+        str(cfg.parent / cache_path),
+        str(Path(empty_cwd) / cache_path),
+    )
+    return any(
+        _resolve_env_path(cand, root_resolved, root_id) is None for cand in candidates
     )
 
 
@@ -332,7 +342,7 @@ def _apply_cache_guard(
     if (
         safe_config is None
         or "UV_CACHE_DIR" in env
-        or not _config_cache_in_checkout(safe_config, root_resolved, root_id)
+        or not _config_cache_in_checkout(safe_config, root_resolved, root_id, empty_cwd)
     ):
         return env
     return {**env, "UV_CACHE_DIR": str(Path(empty_cwd) / "uv-cache")}
