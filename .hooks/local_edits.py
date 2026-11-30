@@ -112,16 +112,28 @@ SETUP_ROOT_FILES = frozenset(
 )
 
 
-DART_MIGRATION_PLUGINS = ("flutter_skill_lints", "riverpod_lint")
+DART_PLUGIN_KEY_RE = (
+    r"(^[[:space:]]+|plugins:[[:space:]]*\{[^}]*)"
+    r"(flutter_skill_lints|riverpod_lint)[[:space:]]*:"
+)
 
 
 def dart_migration_yaml(root: Path, revision: str, paths: list[str]) -> set[str]:
     """Subset of `paths` at `revision` containing a Dart plugin key that setup migrates."""
     if not paths:
         return set()
-    flags = [item for plugin in DART_MIGRATION_PLUGINS for item in ("-e", plugin)]
     specs = [f":(literal){name}" for name in paths]
-    command = ["git", "grep", "-l", "-z", "-F", *flags, revision, "--", *specs]
+    command = [
+        "git",
+        "grep",
+        "-l",
+        "-z",
+        "-E",
+        DART_PLUGIN_KEY_RE,
+        revision,
+        "--",
+        *specs,
+    ]
     try:
         listed = subprocess.run(
             command, cwd=root, capture_output=True, text=True, check=False

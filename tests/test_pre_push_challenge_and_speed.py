@@ -927,7 +927,10 @@ K8S_SEED = {**MCP_SEED, K8S_PATH: "apiVersion: v1\n"}
 MKDOCS_SEED = {**MCP_SEED, "mkdocs.yml": "plugins:\n  - search\n"}
 BIG_YAML = "".join(f"  k{i}: v{i}\n" for i in range(25))
 K8S_BIG = "apiVersion: v1\ndata:\n" + BIG_YAML
-MKDOCS_BIG = "plugins:\n  - search\nextra:\n" + BIG_YAML
+MKDOCS_BIG = (
+    "plugins:\n  - search\nnav:\n  - Guide: guides/riverpod_lint.md\n"
+    "  - riverpod_lint: guides/riverpod_lint.md\nextra:\n" + BIG_YAML
+)
 TEN_YAML_SEED = {f"deploy/m{i}.yaml": "k: 1\n" for i in range(10)}
 TEN_YAML_EDIT = {
     **{f"deploy/m{i}.yaml": "k: 2\n" for i in range(10)},
