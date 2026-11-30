@@ -57,10 +57,23 @@ TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
 JS_IMPORT_BEFORE_STR_RE = re.compile(
     r"(?:(?<![.\w$])(?:from|import)|(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\()$"
 )
-JS_DANGLING_FROM_RE = re.compile(
-    r"(?:(?<![.\w$])(?:from|import|export|type|as)|(?<![\w$])require|(?<![=!<>])=|[,*])\s*$"
+JS_LINE_JOIN_PAIRS = (
+    (re.compile(r"(?:(?<![.\w$])(?:from|import)|[(])\s*$"), re.compile(r"""^['"]""")),
+    (
+        re.compile(
+            r"(?:^\s*|[=(,;:]\s*|\b(?:return|await|default)\s+|module\s*\.\s*)require\s*$"
+        ),
+        re.compile(r"^\("),
+    ),
+    (re.compile(r"(?<![=!<>])=\s*$"), re.compile(r"^(?:module\s*\.\s*)?require\b")),
 )
-JS_CONT_HEAD_RE = re.compile(r"""^\s*(?:from(?:\s*$|\s*['"])|as\s+[\w$]|=(?![=>]))""")
+JS_TAIL_BARE_KW_RE = re.compile(
+    r"^\s*(?:(?:export\s+)?import(?:\s+type)?|export(?:\s+type)?)\s*$|[,*]\s*$"
+)
+JS_HEAD_CONT_RE = re.compile(r"""^(?:from(?:\s*$|\s*['"])|as\s+[\w$]|=(?![=>]))""")
+JS_HEAD_STMT_RE = re.compile(
+    r"^(?:const|let|var|function|class|return|if|for|while|switch|try|throw)\b"
+)
 PY_FROM_IMPORT_RE = re.compile(r"^\s*from\s+([A-Za-z_][\w.]*)\s+import\s+\(?([^)]+)\)?")
 PY_MOD_IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)")
 RS_USE_STMT_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+)")
@@ -101,24 +114,8 @@ CODE_SUFFIXES = frozenset(
     + (".yml", ".ini", ".cfg")
 )
 LOW_SUFFIXES = frozenset(
-    {
-        ".css",
-        ".scss",
-        ".less",
-        ".html",
-        ".jsx",
-        ".tsx",
-        ".vue",
-        ".svelte",
-        ".astro",
-        ".json",
-        ".jsonc",
-        ".toml",
-        ".yaml",
-        ".yml",
-        ".ini",
-        ".cfg",
-    }
+    (".css", ".scss", ".less", ".html", ".jsx", ".tsx", ".vue", ".svelte", ".astro")
+    + (".json", ".jsonc", ".toml", ".yaml", ".yml", ".ini", ".cfg")
 )
 LOW_PATH_PARTS = frozenset(
     {
@@ -463,20 +460,24 @@ def _next_non_empty_lines(lines: list[str]) -> list[str]:
     return nxt
 
 
+def _js_tail_continues(tail: str, next_ne: str) -> bool:
+    if any(t.search(tail) and h.match(next_ne) for t, h in JS_LINE_JOIN_PAIRS):
+        return True
+    return bool(
+        JS_HEAD_CONT_RE.match(next_ne)
+        or (JS_TAIL_BARE_KW_RE.search(tail) and not JS_HEAD_STMT_RE.match(next_ne))
+    )
+
+
 def _line_continues(last_ne: str, next_ne: str, is_js: bool) -> bool:
     if last_ne.endswith("\\"):
         return True
-    if not is_js:
+    if not is_js or not next_ne:
         return False
-    if JS_DANGLING_FROM_RE.search(last_ne):
-        return True
     tail = last_ne.rsplit(";", 1)[-1]
-    return (
-        bool(tail.strip())
-        and '"' not in tail
-        and "'" not in tail
-        and JS_CONT_HEAD_RE.match(next_ne) is not None
-    )
+    if not tail.strip() or '"' in tail or "'" in tail:
+        return False
+    return _js_tail_continues(tail, next_ne)
 
 
 def _import_statements(name: str, text: str) -> list[str]:
