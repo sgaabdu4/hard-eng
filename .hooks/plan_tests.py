@@ -158,6 +158,7 @@ ACCEPTANCE_ARROW = re.compile(r"(?:→|->)")
 REF_CONNECTORS = re.compile(
     r"^[\s,.;:()+/&-]*(?:(?:and|or)[\s,.;:()+/&-]*)*$", re.IGNORECASE
 )
+LEADING_PROOF_PREFIX = re.compile(r"\s*(?:new\s+)?", re.IGNORECASE)
 LEADING_BULLET = re.compile(r"^\s*[-*+]\s+")
 LEADING_NUMBER = re.compile(r"^\s*(\d+)[.)]\s+")
 THEMATIC_BREAK = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
@@ -198,45 +199,44 @@ def plan_words(text: str) -> list[str]:
     return [word for line in text.splitlines() for word in _line_words(line)]
 
 
-def _is_ref_continuation(part: str) -> bool:
-    return bool(
-        TEST_REFERENCE.search(part)
-        and REF_CONNECTORS.fullmatch(TEST_REFERENCE.sub("", part))
-    )
+def _leading_proof_span(text: str) -> tuple[int, int] | None:
+    start = end = -1
+    for match in TEST_REFERENCE.finditer(text):
+        if start < 0:
+            if not LEADING_PROOF_PREFIX.fullmatch(text[: match.start()]):
+                return None
+            start, end = match.start(), match.end()
+        elif REF_CONNECTORS.fullmatch(text[end : match.start()]):
+            end = match.end()
+        else:
+            break
+    return (start, end) if start >= 0 else None
 
 
-def _normalize_clause(clause: str) -> str:
-    arrows = list(ACCEPTANCE_ARROW.finditer(clause))
-    if not arrows:
-        return clause
-    cut = arrows[-1].end()
-    tail = clause[cut:]
+def _normalize_final_tail(tail: str) -> str:
     if not TEST_REFERENCE.search(tail):
-        return clause
-    if _is_ref_continuation(tail):
-        return clause[:cut] + " <TEST_REFS>"
-    return clause[:cut] + TEST_REFERENCE.sub("<TEST_REF>", tail)
+        return tail
+    if REF_CONNECTORS.fullmatch(TEST_REFERENCE.sub("", tail)):
+        return " <TEST_REFS>"
+    return TEST_REFERENCE.sub("<TEST_REF>", tail)
 
 
 def normalize_acceptance_line(line: str) -> str:
-    if (
-        not CHECKBOX_REST.match(line)
-        or not TEST_REFERENCE.search(line)
-        or not ACCEPTANCE_ARROW.search(line)
-    ):
+    if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
         return line
-    merged: list[str] = []
-    for part in line.split(";"):
-        if (
-            merged
-            and ACCEPTANCE_ARROW.search(merged[-1])
-            and not ACCEPTANCE_ARROW.search(part)
-            and _is_ref_continuation(part)
-        ):
-            merged[-1] += ";" + part
+    arrows = list(ACCEPTANCE_ARROW.finditer(line))
+    if not arrows:
+        return line
+    parts = [line[: arrows[0].end()]]
+    for index, arrow in enumerate(arrows):
+        if index + 1 < len(arrows):
+            between = line[arrow.end() : arrows[index + 1].start()]
+            if span := _leading_proof_span(between):
+                between = f"{between[: span[0]]}<TEST_REFS>{between[span[1] :]}"
+            parts.append(between + arrows[index + 1].group())
         else:
-            merged.append(part)
-    return ";".join(_normalize_clause(clause) for clause in merged)
+            parts.append(_normalize_final_tail(line[arrow.end() :]))
+    return "".join(parts)
 
 
 def words_without_acceptance_refs(text: str) -> list[str] | None:

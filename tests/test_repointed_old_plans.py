@@ -670,6 +670,30 @@ def test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_
         is True
     )
 
+    single_arrow_semi_prose = (
+        "- [x] Unknown commit refuses → `tests/a.py::test_one` refuses; "
+        "`tests/b.py::test_two` still refuses, unchanged."
+    )
+    semi_prose_base = completed_plan.replace(ROW, single_arrow_semi_prose)
+    assert (
+        plan_text_unchanged(
+            semi_prose_base, semi_prose_base.replace("test_two", "test_two_new")
+        )
+        is True
+    )
+
+    period_multi = (
+        "- [x] Rule A → `tests/a.py::test_one`. "
+        "Proposal B → new `tests/b.py::test_two`."
+    )
+    period_base = completed_plan.replace(ROW, period_multi)
+    assert (
+        plan_text_unchanged(
+            period_base, period_base.replace("test_one", "test_one_new")
+        )
+        is True
+    )
+
     no_arrow = completed_plan.replace(
         ROW, "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job."
     )
