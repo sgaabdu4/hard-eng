@@ -321,8 +321,8 @@ def _tee_writes_github_env(args: list[str]) -> tuple[bool, bool]:
 
 def _github_env_redirect_state(
     segment: list[str], redir_tokens: set[int]
-) -> tuple[bool, bool]:
-    writes, truncated = False, False
+) -> tuple[bool, bool, bool]:
+    writes, truncated, safe_clear, saw_other = False, False, False, False
     for i, tok in enumerate(segment):
         if i not in redir_tokens:
             continue
@@ -343,6 +343,9 @@ def _github_env_redirect_state(
         )
         if is_trunc:
             truncated = True
+            safe_clear = safe_clear or not saw_other
+        elif not is_append:
+            saw_other = True
         if non_stdout:
             continue
         writes = is_append or is_trunc
@@ -350,8 +353,24 @@ def _github_env_redirect_state(
     if head == "tee":
         tee_writes, tee_trunc = _tee_writes_github_env(kept)
         writes = writes or tee_writes
-        truncated = truncated or tee_trunc
-    return writes, truncated
+        if tee_trunc:
+            truncated = True
+            safe_clear = safe_clear or not saw_other
+    return writes, truncated, safe_clear
+
+
+def _herestring_payloads(seg: list[str], hs_tokens: set[int]) -> list[str]:
+    args = skip_launcher_prefix(seg)
+    if not args or PurePosixPath(args[0]).name not in {"cat", "tee"}:
+        return []
+    out: list[str] = []
+    for i in sorted(hs_tokens):
+        tok = seg[i]
+        if tok in {"<<<", "0<<<"} and i + 1 < len(seg):
+            out.append(seg[i + 1])
+        elif "<<<" in tok:
+            out.append(tok.split("<<<", 1)[1])
+    return out
 
 
 def _unescape_printf_text(text: str) -> str:
@@ -511,10 +530,15 @@ class _GithubEnvCollector:
         if not self.braces:
             return
         brace_uncond, entries = self.braces.pop()
-        outer_writes, outer_trunc = _github_env_redirect_state(seg, redir_tokens)
+        outer_writes, outer_trunc, safe_clear = _github_env_redirect_state(
+            seg, redir_tokens
+        )
         if outer_trunc:
             empty: list[str] = []
-            entries = [(empty, brace_uncond, True, True, can_clear), *entries]
+            entries = [
+                (empty, brace_uncond, True, True, can_clear and safe_clear),
+                *entries,
+            ]
         for texts, ok, is_direct, trunc, clr in entries:
             eff = brace_uncond and ok
             if self.braces:
@@ -541,6 +565,7 @@ class _GithubEnvCollector:
         self,
         seg: list[str],
         redir_tokens: set[int],
+        hs_tokens: set[int],
         heredoc: list[str],
         *,
         piped_payloads: list[str],
@@ -554,14 +579,18 @@ class _GithubEnvCollector:
             )
             return
         payloads = _segment_stdout_payloads(seg, redir_tokens)
-        writes, trunc = _github_env_redirect_state(seg, redir_tokens)
+        writes, trunc, safe_clear = _github_env_redirect_state(seg, redir_tokens)
         if writes or trunc:
-            extra = heredoc if writes and any("<<" in token for token in seg) else []
-            texts = [*(payloads or piped_payloads), *extra] if writes else []
+            extra_hd = heredoc if writes and any("<<" in token for token in seg) else []
+            extra_hs = _herestring_payloads(seg, hs_tokens) if writes else []
+            texts = (
+                [*(payloads or piped_payloads), *extra_hd, *extra_hs] if writes else []
+            )
+            clear_ok = can_clear and safe_clear
             if self.braces:
-                self.braces[-1][1].append((texts, uncond, True, trunc, can_clear))
+                self.braces[-1][1].append((texts, uncond, True, trunc, clear_ok))
             else:
-                self.apply(texts, uncond=uncond, truncate=trunc, clear_clears=can_clear)
+                self.apply(texts, uncond=uncond, truncate=trunc, clear_clears=clear_ok)
         elif self.braces and stdout_ok:
             self.braces[-1][1].append((payloads, uncond, False, False, False))
 
@@ -646,11 +675,13 @@ def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
             if segment:
                 drop = len(cur.tokens) - len(segment)
                 seg_redirs = {i - drop for i in cur.redir_tokens if i >= drop}
+                seg_hs = {i - drop for i in cur.herestring_tokens if i >= drop}
                 uncond = depth == 0 and not pipe_cond
                 stdout_ok = not cur.redirs_out and _pipe_preserves_stdout(segments, idx)
                 collector.collect_segment(
                     segment,
                     seg_redirs,
+                    seg_hs,
                     heredoc_body,
                     piped_payloads=_piped_tee_payloads(segments, idx),
                     uncond=uncond,

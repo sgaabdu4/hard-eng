@@ -57,3 +57,43 @@ def test_stderr_truncate_heredoc_overwrite_semicolon_subshell_and_named_fd() -> 
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", named_fd_truncates_gh_env)) == 1
     )
+
+
+def test_prior_redir_before_truncate_and_herestring_overwrite() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    prior_redir_before_stderr_trunc = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          : > "$RUNNER_TEMP/cache/setup.log" 2>"$GITHUB_ENV" || echo "No setup log"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    herestring_clear_overwrite = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "          cat > \"$GITHUB_ENV\" <<< 'GITHUB_TOKEN='\n"
+        "      - run: mise install\n",
+        job_env,
+    )
+    herestring_append_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          cat >> \"$GITHUB_ENV\" <<< 'GITHUB_TOKEN='\n"
+        "      - run: mise install\n",
+        job_env,
+    )
+    assert (
+        len(
+            mise_token_hits(".github/workflows/ci.yml", prior_redir_before_stderr_trunc)
+        )
+        == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", herestring_clear_overwrite))
+        == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", herestring_append_clear)) == 1
+    )
