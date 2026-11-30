@@ -33,8 +33,17 @@ SHELL_KEYWORDS = frozenset(
     {"if", "then", "elif", "else", "while", "until", "do", "fi", "!", "{"}
 )
 LAUNCHER_VALUE_FLAGS = frozenset({"-p", "--package", "-u", "--unset", "-C", "--cwd"})
+TIME_NO_ARG_SHORT = frozenset({"a", "h", "l", "p", "q", "v"})
+TIME_VALUE_LONG = frozenset({"--format", "--output"})
+TWO_WORD_LAUNCHERS = frozenset({("bun", "x"), ("pnpm", "dlx")})
 HEREDOC_DELIM_STOPS = frozenset({" ", "\t", ";", "&", "|", "(", ")", "<", ">", "#"})
 GITHUB_ENV_TARGETS = frozenset({"$GITHUB_ENV", "${GITHUB_ENV}"})
+GITHUB_ENV_SUFFIXES = (
+    ">$GITHUB_ENV",
+    ">>$GITHUB_ENV",
+    ">${GITHUB_ENV}",
+    ">>${GITHUB_ENV}",
+)
 IMMUTABLE_IF_CONTEXTS = ("github.", "matrix.", "runner.", "inputs.")
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
@@ -49,21 +58,16 @@ SIMPLE_IF_CMP = re.compile(
 
 
 def _has_line_continuation(line: str) -> bool:
-    stripped = line.lstrip()
+    s = line.lstrip()
     return (
-        bool(stripped)
-        and not stripped.startswith("#")
-        and line.endswith("\\")
+        bool(s)
+        and not s.startswith("#")
         and (len(line) - len(line.rstrip("\\"))) % 2 == 1
     )
 
 
 def _consume_quoted(
-    line: str,
-    index: int,
-    quote: str,
-    word: list[str],
-    substs: list[str] | None = None,
+    line: str, index: int, quote: str, word: list[str], substs: list[str] | None = None
 ) -> int:
     index += 1
     while index < len(line):
@@ -96,7 +100,7 @@ def _finish_case_word(token: list[str], cases: list[str], cmd_start: bool) -> bo
     if word == "esac" and cases:
         cases.pop()
         return True
-    return cmd_start and (word in SHELL_KEYWORDS or word in {"time", "-p"})
+    return cmd_start and (word in SHELL_KEYWORDS or word in {"time", "-p", "--"})
 
 
 def _scan_subst_operator(
@@ -375,11 +379,17 @@ def _skip_flags(tokens: list[str], index: int) -> int:
 
 
 def _skip_time_flags(tokens: list[str], index: int) -> int:
-    while index < len(tokens) and tokens[index] in {"-p", "--"}:
+    while index < len(tokens) and tokens[index].startswith("-"):
         flag = tokens[index]
-        index += 1
         if flag == "--":
-            break
+            return index + 1
+        takes_value = flag in TIME_VALUE_LONG or (
+            len(flag) >= 2
+            and flag[1] != "-"
+            and flag[-1] in {"f", "o"}
+            and all(ch in TIME_NO_ARG_SHORT for ch in flag[1:-1])
+        )
+        index += 2 if takes_value else 1
     return index
 
 
@@ -397,10 +407,7 @@ def _skip_launcher_prefix(tokens: list[str]) -> list[str]:
         if base in {"env", "command", "exec", "sudo", "nohup", "bunx", "npx"}:
             index = _skip_flags(tokens, index + 1)
             continue
-        if index + 1 < len(tokens) and (base, tokens[index + 1]) in {
-            ("bun", "x"),
-            ("pnpm", "dlx"),
-        }:
+        if index + 1 < len(tokens) and (base, tokens[index + 1]) in TWO_WORD_LAUNCHERS:
             index = _skip_flags(tokens, index + 2)
             continue
         break
@@ -505,6 +512,22 @@ class _ShellState:
         if not pop:
             cleared.clear()
 
+    def step_block(self, head: str) -> bool:
+        if head in BLOCK_OPENERS:
+            self.scopes.append(set())
+            if head == "case":
+                self.cases.append("word")
+            return True
+        if head in BLOCK_BRANCHES:
+            self.clear_top_scope()
+            return True
+        if head in BLOCK_CLOSERS:
+            self.clear_top_scope(pop=True)
+            if head == "esac" and self.cases:
+                self.cases.pop()
+            return True
+        return head in SHELL_KEYWORDS
+
 
 def _record_token_assignment(
     var: str, val: str, state: _ShellState, *, export: bool, conditional: bool
@@ -519,14 +542,11 @@ def _record_token_assignment(
         return
     if conditional:
         return
-    was_assigned = var in state.assigned
-    was_exported = var in state.exported
+    is_new = var not in (state.exported if export else state.assigned)
     state.assigned.add(var)
     if export:
         state.exported.add(var)
-    if state.scopes and (
-        (export and not was_exported) or (not export and not was_assigned)
-    ):
+    if state.scopes and is_new:
         state.scopes[-1].add(var)
 
 
@@ -549,25 +569,21 @@ def _apply_export_segment(
 
 def _consume_control_keywords(segment: list[str], state: _ShellState) -> list[str]:
     while segment:
-        head = segment[0]
-        if head in BLOCK_OPENERS:
-            state.scopes.append(set())
-            if head == "case":
-                state.cases.append("word")
-        elif head in BLOCK_BRANCHES:
-            state.clear_top_scope()
-        elif head in BLOCK_CLOSERS:
-            state.clear_top_scope(pop=True)
-            if head == "esac" and state.cases:
-                state.cases.pop()
-        elif head not in SHELL_KEYWORDS:
+        if state.cases and state.cases[-1] != "body":
+            if state.cases[-1] == "pattern" and segment[0] == "esac":
+                state.step_block("esac")
+                segment = segment[1:]
+                continue
             break
-        segment = segment[1:]
-    if state.cases and state.cases[-1] == "word":
-        if "in" in segment:
-            state.cases[-1] = "pattern"
-        return []
-    return [] if state.cases and state.cases[-1] == "pattern" else segment
+        if segment[0] == "time":
+            segment = segment[_skip_time_flags(segment, 1) :]
+        elif state.step_block(segment[0]):
+            segment = segment[1:]
+        else:
+            break
+    if state.cases and state.cases[-1] == "word" and "in" in segment:
+        state.cases[-1] = "pattern"
+    return [] if state.cases and state.cases[-1] != "body" else segment
 
 
 def _update_shell_token_state(
@@ -631,10 +647,7 @@ def _first_unauthenticated_mise(
             mise_vars.add(match[1])
             continue
         for op, raw_segment, substs in _split_shell_segments(logical):
-            if any(
-                _first_unauthenticated_mise(inner, set(state.exported)) is not None
-                for inner in substs
-            ):
+            if any(_first_unauthenticated_mise(s, set(state.exported)) for s in substs):
                 return offset, logical
             if not raw_segment:
                 state = _apply_shell_boundary(op, state, subshell_stack)
@@ -651,38 +664,29 @@ def _first_unauthenticated_mise(
 
 
 def _effective_env_tokens(*mappings: object) -> set[str]:
-    merged = {
-        key: value
-        for mapping in mappings
-        if isinstance(mapping, Mapping)
-        for key, value in mapping.items()
-        if isinstance(key, str)
-    }
+    merged: dict[str, object] = {}
+    for mapping in mappings:
+        if isinstance(mapping, Mapping):
+            merged.update({k: v for k, v in mapping.items() if isinstance(k, str)})
     return {
-        name
-        for name in MISE_TOKEN_VARS
-        if merged.get(name) is not None and str(merged[name]).strip() != ""
+        n
+        for n in MISE_TOKEN_VARS
+        if merged.get(n) is not None and str(merged[n]).strip() != ""
     }
 
 
 def _segment_redirects_to_github_env(segment: list[str]) -> bool:
-    if any(
-        (
-            token in {">", ">>"}
-            and index + 1 < len(segment)
-            and segment[index + 1] in GITHUB_ENV_TARGETS
-        )
-        or token.endswith(
-            (">$GITHUB_ENV", ">>$GITHUB_ENV", ">${GITHUB_ENV}", ">>${GITHUB_ENV}")
-        )
-        for index, token in enumerate(segment)
-    ):
-        return True
+    for i, tok in enumerate(segment):
+        is_redir = tok in {">", ">>"} and i + 1 < len(segment)
+        if tok.endswith(GITHUB_ENV_SUFFIXES) or (
+            is_redir and segment[i + 1] in GITHUB_ENV_TARGETS
+        ):
+            return True
     args = _skip_launcher_prefix(segment)
     return (
         bool(args)
         and PurePosixPath(args[0]).name == "tee"
-        and any(token in GITHUB_ENV_TARGETS for token in args[1:])
+        and any(tok in GITHUB_ENV_TARGETS for tok in args[1:])
     )
 
 
@@ -695,8 +699,7 @@ def _unescape_printf_text(text: str) -> str:
 
 def _render_printf_pass(fmt: str, values: list[str], pos: int) -> tuple[str, int, bool]:
     parts: list[str] = []
-    cursor = 0
-    consumed = False
+    cursor, consumed = 0, False
     for match in PRINTF_SPEC.finditer(fmt):
         parts.append(_unescape_printf_text(fmt[cursor : match.start()]))
         spec = match[0]
@@ -749,9 +752,7 @@ def _render_echo_payload(payloads: list[str]) -> list[str]:
 
 def _segment_stdout_payloads(segment: list[str]) -> list[str]:
     args = _skip_launcher_prefix(segment)
-    if not args:
-        return []
-    head = PurePosixPath(args[0]).name
+    head = PurePosixPath(args[0]).name if args else ""
     if head not in {"echo", "printf"}:
         return []
     payloads: list[str] = []
@@ -799,13 +800,10 @@ class _GithubEnvCollector:
             var, delim, uncond_ne, any_ne, open_uncond = self.heredoc
             if line == delim:
                 self.heredoc = None
-                if var in MISE_TOKEN_VARS:
-                    if open_uncond and unconditional and uncond_ne:
-                        self.cleared.discard(var)
-                        self.added.add(var)
-                    elif not any_ne or (open_uncond and not uncond_ne):
-                        self.added.discard(var)
-                        self.cleared.add(var)
+                if open_uncond and unconditional and uncond_ne:
+                    self._record_value(var, nonempty=True, unconditional=True)
+                elif not any_ne or (open_uncond and not uncond_ne):
+                    self._record_value(var, nonempty=False, unconditional=unconditional)
                 return
             if line.strip():
                 self.heredoc = (
@@ -827,6 +825,9 @@ class _GithubEnvCollector:
 def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
     while segment:
         head = segment[0]
+        if head == "time":
+            segment = segment[_skip_time_flags(segment, 1) :]
+            continue
         if head in BLOCK_OPENERS:
             depth += 1
         elif head in BLOCK_CLOSERS:
@@ -847,10 +848,8 @@ def _collect_github_env_segment(
     if segment[0] == "}":
         if brace_state is not None and _segment_redirects_to_github_env(segment):
             brace_uncond, entries = brace_state
-            for entry_payloads, entry_uncond in entries:
-                collector.apply(
-                    entry_payloads, unconditional=brace_uncond and entry_uncond
-                )
+            for texts, ok in entries:
+                collector.apply(texts, unconditional=brace_uncond and ok)
         return None
     payloads = _segment_stdout_payloads(segment)
     if brace_state is not None:
@@ -940,24 +939,21 @@ def _job_mise_token_hits(
         run_text = step["run"]
         raw_if = step.get("if")
         cond = (str(raw_if).strip() or None) if raw_if is not None else None
+        gh_env = _inherited_github_env(events_by_var, cond)
         base_tokens = _effective_env_tokens(
-            workflow_env,
-            job.get("env"),
-            _inherited_github_env(events_by_var, cond),
-            step.get("env"),
+            workflow_env, job.get("env"), gh_env, step.get("env")
         )
         if found := _first_unauthenticated_mise(run_text, base_tokens):
             offset, hit_line = found
             raw_lines = run_text.splitlines()
             raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
-            first_line = next(
-                (s for r in raw_lines if (s := r.strip()) and not s.startswith("#")),
-                "",
+            first = next(
+                (s for r in raw_lines if (s := r.strip()) and not s.startswith("#")), ""
             )
             line_no = next(
                 (
                     text.count("\n", 0, pos) + 1
-                    for target in (raw_hit, first_line)
+                    for target in (raw_hit, first)
                     if target and (pos := text.find(target)) >= 0
                 ),
                 1,
@@ -990,10 +986,9 @@ def mise_token_hits(name: str, text: str) -> list[str]:
     jobs = data.get("jobs") if isinstance(data, dict) else None
     if not isinstance(jobs, dict):
         return []
-    workflow_env = data.get("env")
     return [
         hit
         for job_name, job in jobs.items()
         if isinstance(job, dict)
-        for hit in _job_mise_token_hits(name, text, job_name, job, workflow_env)
+        for hit in _job_mise_token_hits(name, text, job_name, job, data.get("env"))
     ]
