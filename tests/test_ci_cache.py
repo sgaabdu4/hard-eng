@@ -307,6 +307,16 @@ def test_command_substitution_inspects_mise_and_isolates_exports() -> None:
         "          mise latest node)\n"
         "          mise install\n",
     )
+    comment_apostrophe_subst = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          NODE_VERSION=\"$(# Query mise's registry\n"
+        '          mise latest node)"\n',
+    )
+    case_inside_subst = workflow(
+        "ubuntu-latest",
+        '      - run: NODE_VERSION="$(case "$RUNNER_OS" in Linux) mise latest node ;; esac)"\n',
+    )
     authenticated_subst = workflow(
         "ubuntu-latest",
         "      - run: |\n"
@@ -319,6 +329,10 @@ def test_command_substitution_inspects_mise_and_isolates_exports() -> None:
     assert (
         len(mise_token_hits(".github/workflows/ci.yml", multiline_leaked_export)) == 1
     )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", comment_apostrophe_subst)) == 1
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", case_inside_subst)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", authenticated_subst) == []
 
 
@@ -357,6 +371,26 @@ def test_github_env_multiline_heredoc_for_other_key_does_not_credit_token() -> N
         "      - run: mise install\n",
         "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n",
     )
+    conditional_heredoc_body = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          { echo 'GITHUB_TOKEN<<EOF'; if [ \"$EVENT\" = push ]; then "
+        'echo "$TOKEN"; fi; echo \'EOF\'; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    printf_literal_backslash_n = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          printf \'%s\\n\' \'TEST_CONFIG={"text":"example\\nGITHUB_TOKEN=dummy"}\' >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
     assert len(mise_token_hits(".github/workflows/ci.yml", other_key_heredoc)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", token_heredoc) == []
     assert len(mise_token_hits(".github/workflows/ci.yml", empty_token_heredoc)) == 1
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", conditional_heredoc_body)) == 1
+    )
+    assert (
+        len(mise_token_hits(".github/workflows/ci.yml", printf_literal_backslash_n))
+        == 1
+    )

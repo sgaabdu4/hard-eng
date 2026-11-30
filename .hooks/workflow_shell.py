@@ -60,6 +60,7 @@ MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\
 GITHUB_ENV_LINE_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 GITHUB_ENV_HEREDOC_START = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)<<(\S+)$")
 PRINTF_SPEC = re.compile(r"%(?:%|[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[a-zA-Z])")
+PRINTF_ESCAPE = re.compile(r"\\(\\|r\\n|n)")
 SIMPLE_IF_CMP = re.compile(
     r"^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*(==|!=)\s*('(?:[^']|'')*'|true|false|-?\d+)\s*$",
     re.IGNORECASE,
@@ -100,33 +101,85 @@ def _consume_quoted(
     return index
 
 
-def _consume_cmd_subst(
-    line: str, index: int, word: list[str], substs: list[str] | None = None
-) -> int:
-    word.append("$(")
-    index += 2
-    inner_start = index
+def _finish_case_word(token: list[str], cases: list[str]) -> None:
+    if not token:
+        return
+    word = "".join(token)
+    token.clear()
+    if word == "case" and (not cases or cases[-1] != "pattern"):
+        cases.append("word")
+    elif word == "in" and cases and cases[-1] == "word":
+        cases[-1] = "pattern"
+    elif word == "esac" and cases:
+        cases.pop()
+
+
+def _scan_subst_operator(
+    line: str, index: int, depth: int, cases: list[str]
+) -> tuple[int, int]:
+    if line[index : index + 3] == ";;&":
+        if cases:
+            cases[-1] = "pattern"
+        return index + 3, depth
+    if line[index : index + 2] in {";;", ";&"}:
+        if cases:
+            cases[-1] = "pattern"
+        return index + 2, depth
+    char = line[index]
+    if char == "(":
+        if not (cases and cases[-1] == "pattern"):
+            depth += 1
+        return index + 1, depth
+    if char == ")":
+        if cases and cases[-1] == "pattern":
+            cases[-1] = "body"
+        else:
+            depth -= 1
+        return index + 1, depth
+    return index + 1, depth
+
+
+def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
     depth = 1
+    cases: list[str] = []
+    token: list[str] = []
     while index < len(line) and depth > 0:
         char = line[index]
         if char in {"'", '"'}:
-            start = index
+            _finish_case_word(token, cases)
             index = _consume_quoted(line, index, char, [])
-            word.append(line[start:index])
             continue
         if char == "\\" and index + 1 < len(line):
-            word.append(line[index : index + 2])
+            token.append(line[index + 1])
             index += 2
             continue
-        if char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-        word.append(char)
+        if char == "#" and not token:
+            nl = line.find("\n", index)
+            index = len(line) if nl < 0 else nl + 1
+            continue
+        if char == "$" and line[index : index + 2] == "$(":
+            _finish_case_word(token, cases)
+            index, closed = _scan_cmd_subst_end(line, index + 2)
+            if not closed:
+                return index, False
+            continue
+        if char.isspace() or char in SHELL_OPERATORS:
+            _finish_case_word(token, cases)
+            index, depth = _scan_subst_operator(line, index, depth, cases)
+            continue
+        token.append(char)
         index += 1
-    if substs is not None and depth == 0:
-        substs.append(line[inner_start : index - 1])
-    return index
+    return index, depth == 0
+
+
+def _consume_cmd_subst(
+    line: str, index: int, word: list[str], substs: list[str] | None = None
+) -> int:
+    end, closed = _scan_cmd_subst_end(line, index + 2)
+    word.append(line[index:end])
+    if substs is not None and closed:
+        substs.append(line[index + 2 : end - 1])
+    return end
 
 
 def _read_heredoc_delimiter(line: str, index: int) -> tuple[str, int]:
@@ -182,7 +235,6 @@ def _find_heredocs(line: str) -> list[tuple[str, bool]]:
 
 
 def _unclosed_cmd_subst_depth(line: str) -> int:
-    depth = 0
     in_double = False
     index = 0
     while index < len(line):
@@ -196,20 +248,18 @@ def _unclosed_cmd_subst_depth(line: str) -> int:
         if char == '"':
             in_double = not in_double
         elif (
-            char == "#"
-            and not in_double
-            and depth == 0
-            and (index == 0 or line[index - 1].isspace())
+            char == "#" and not in_double and (index == 0 or line[index - 1].isspace())
         ):
-            break
-        elif char == "$" and line[index : index + 2] == "$(":
-            depth += 1
-            index += 2
+            nl = line.find("\n", index)
+            index = len(line) if nl < 0 else nl + 1
             continue
-        elif depth > 0 and char in {"(", ")"}:
-            depth += 1 if char == "(" else -1
+        elif char == "$" and line[index : index + 2] == "$(":
+            index, closed = _scan_cmd_subst_end(line, index + 2)
+            if not closed:
+                return 1
+            continue
         index += 1
-    return depth
+    return 0
 
 
 def _logical_shell_lines(script: str) -> list[tuple[int, str, list[str]]]:
@@ -631,6 +681,32 @@ def _segment_redirects_to_github_env(segment: list[str]) -> bool:
     )
 
 
+def _unescape_printf_text(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        return "\\" if match[1] == "\\" else "\n"
+
+    return PRINTF_ESCAPE.sub(replace, text)
+
+
+def _render_printf_pass(fmt: str, values: list[str], pos: int) -> tuple[str, int, bool]:
+    parts: list[str] = []
+    cursor = 0
+    consumed = False
+    for match in PRINTF_SPEC.finditer(fmt):
+        parts.append(_unescape_printf_text(fmt[cursor : match.start()]))
+        spec = match[0]
+        if spec == "%%":
+            parts.append("%")
+        else:
+            consumed = True
+            val = values[pos] if pos < len(values) else ""
+            pos += 1
+            parts.append(_unescape_printf_text(val) if spec.endswith("b") else val)
+        cursor = match.end()
+    parts.append(_unescape_printf_text(fmt[cursor:]))
+    return "".join(parts), pos, consumed
+
+
 def _render_printf_payload(tokens: list[str]) -> list[str]:
     if not tokens or tokens[0] == "-v":
         return []
@@ -641,20 +717,24 @@ def _render_printf_payload(tokens: list[str]) -> list[str]:
     fmt, values, pos = tokens[0], tokens[1:], 0
     rendered: list[str] = []
     while True:
-        consumed = False
-
-        def replace(match: re.Match[str]) -> str:
-            nonlocal pos, consumed
-            if match[0] == "%%":
-                return "%"
-            consumed = True
-            val = values[pos] if pos < len(values) else ""
-            pos += 1
-            return val
-
-        rendered.append(PRINTF_SPEC.sub(replace, fmt))
+        chunk, pos, consumed = _render_printf_pass(fmt, values, pos)
+        rendered.append(chunk)
         if not consumed or pos >= len(values):
             return rendered
+
+
+def _render_echo_payload(payloads: list[str]) -> list[str]:
+    interpret_escapes = False
+    while payloads and payloads[0] in {"-n", "-e", "-E"}:
+        flag = payloads.pop(0)
+        if flag == "-e":
+            interpret_escapes = True
+        elif flag == "-E":
+            interpret_escapes = False
+    if not payloads:
+        return []
+    joined = " ".join(payloads)
+    return [_unescape_printf_text(joined) if interpret_escapes else joined]
 
 
 def _segment_stdout_payloads(segment: list[str]) -> list[str]:
@@ -676,11 +756,11 @@ def _segment_stdout_payloads(segment: list[str]) -> list[str]:
             continue
         payloads.append(token.split(">>", 1)[0].split(">", 1)[0])
         index += 1
-    if head == "printf":
-        return _render_printf_payload(payloads)
-    while payloads and payloads[0] in {"-n", "-e", "-E"}:
-        payloads.pop(0)
-    return [" ".join(payloads)] if payloads else []
+    return (
+        _render_printf_payload(payloads)
+        if head == "printf"
+        else _render_echo_payload(payloads)
+    )
 
 
 @dataclass
@@ -691,8 +771,7 @@ class _GithubEnvCollector:
 
     def apply(self, texts: list[str], *, unconditional: bool) -> None:
         for text in texts:
-            normalized = text.replace("\\r\\n", "\n").replace("\\n", "\n")
-            lines = normalized.splitlines()
+            lines = text.splitlines()
             if not lines and text == "":
                 lines = [""]
             for line in lines:
@@ -714,10 +793,12 @@ class _GithubEnvCollector:
             if line == delim:
                 self.heredoc = None
                 self._record_value(
-                    var, nonempty=has_nonempty, unconditional=open_uncond
+                    var,
+                    nonempty=has_nonempty,
+                    unconditional=open_uncond and unconditional,
                 )
                 return
-            if line.strip() != "":
+            if unconditional and line.strip() != "":
                 self.heredoc = (var, delim, True, open_uncond)
             return
         if hmatch := GITHUB_ENV_HEREDOC_START.match(line):
