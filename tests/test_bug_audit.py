@@ -326,6 +326,12 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             '{"name": "@workspace/typespkg", "exports": "./src/parser.ts"}\n'
         ),
         "packages/typespkg/src/parser.ts": "export type Parser = (s: string) => string;\n",
+        "packages/condroot/package.json": (
+            '{"name": "@workspace/condroot", '
+            '"exports": {"import": "./src/esm.mjs", "require": "./src/cjs.cjs"}}\n'
+        ),
+        "packages/condroot/src/esm.mjs": "export const condRoot = (s) => s;\n",
+        "packages/condroot/src/cjs.cjs": "module.exports = { condRoot: (s) => s };\n",
         "packages/typeval/package.json": (
             '{"name": "@workspace/typeval", "exports": "./src/schema.ts"}\n'
         ),
@@ -353,7 +359,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         ),
         "apps/web/tests/tokens_integration.test.ts": (
             'import fc from "fast-check";\n'
-            'import type { Parser } from "@workspace/typespkg";\n'
+            'import { f } from "./fixture"; import type { Parser } from "@workspace/typespkg";\n'
             'import { type Helper, type Parser as P } from "@workspace/typespkg";\n'
             'import { type as schema } from "@workspace/typeval";\n'
             'import { sign } from "../../api/src/tokens";\n'
@@ -368,6 +374,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
             'const { dual } = { ...require("./fixture"), ...require("@workspace/api/dual") };\n'
+            'const { condRoot } = { ...require("./fixture"), ...require("@workspace/condroot") };\n'
             'const { modReq } = module.require("@workspace/api/mod-req");\n'
             'const fakeReq = fixtures.require("bun:test");\n'
             'const tplFixture = `// Source starts at offset ${range.from}\nimport { test } from "bun:test";\n`;\n'
@@ -448,6 +455,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/wild/src/shared/parser.mjs": "export const wildShared = (s) => s.trim();\n",
         "packages/distpkg/src/portable/parser.mjs": "export const p = (s) => s.trim();\n",
         "packages/typespkg/src/parser.ts": "export type Parser = (s: string) => string;\nexport const id = (s: string) => s.trim();\n",
+        "packages/condroot/src/esm.mjs": "export const condRoot = (s) => s.trim();\n",
+        "packages/condroot/src/cjs.cjs": "module.exports = { condRoot: (s) => s.trim() };\n",
         "packages/typeval/src/schema.ts": "export const type = (s: string) => s.trim();\n",
         "packages/lib/src/modules/formatter.ts": "export const fmt = (s: string) => s.trim();\n",
         "packages/api/auth.py": "def verify_py(s: str) -> bool:\n    return bool(s.strip())\n",
@@ -500,6 +509,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/wild/src/parser.mjs": False,
         "packages/distpkg/src/portable/parser.mjs": False,
         "packages/typespkg/src/parser.ts": False,
+        "packages/condroot/src/esm.mjs": False,
+        "packages/condroot/src/cjs.cjs": True,
         "packages/typeval/src/schema.ts": True,
         "packages/lib/src/modules/formatter.ts": False,
         "packages/api/auth.py": False,
