@@ -8,12 +8,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-MISE_TOKEN_HEADER = (
-    "CI mise token: Each workflow `run:` step that invokes `mise` must set "
-    "GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND "
-    "(in workflow, job or step `env:`, or inline) so runners do not hit "
-    "GitHub's anonymous API rate limit."
-)
 MISE_TOKEN_VARS = frozenset(
     {"GITHUB_TOKEN", "MISE_GITHUB_TOKEN", "MISE_GITHUB_CREDENTIAL_COMMAND"}
 )
@@ -26,6 +20,7 @@ MISE_FLAGS_WITH_VALUE = frozenset(
     {"-C", "--cd", "-E", "--env", "--profile", "-j", "--jobs"}
 )
 SHELL_OPERATORS = frozenset({"&&", "||", ";", "|", "&", "(", ")"})
+PIPE_OPS = frozenset({"|", "|&"})
 BLOCK_OPENERS = frozenset({"if", "case", "for", "while", "until"})
 BLOCK_BRANCHES = frozenset({"elif", "else"})
 BLOCK_CLOSERS = frozenset({"fi", "esac", "done"})
@@ -41,17 +36,12 @@ GITHUB_ENV_TARGETS = frozenset({"$GITHUB_ENV", "${GITHUB_ENV}"})
 GITHUB_ENV_SUFFIXES = tuple(
     f"{r}{t}" for r in (">", ">>") for t in ("$GITHUB_ENV", "${GITHUB_ENV}")
 )
-IMMUTABLE_IF_CONTEXTS = ("github.", "matrix.", "runner.", "inputs.")
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MISE_ARRAY_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\([^)]*\bmise\b[^)]*\)$")
 GITHUB_ENV_LINE_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 GITHUB_ENV_HEREDOC_START = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)<<(\S+)$")
 PRINTF_SPEC = re.compile(r"%(?:%|[-+#0 ]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[a-zA-Z])")
 PRINTF_ESCAPE = re.compile(r"\\(\\|r\\n|n)")
-SIMPLE_IF_CMP = re.compile(
-    r"^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*(==|!=)\s*('(?:[^']|'')*'|true|false|-?\d+)\s*$",
-    re.IGNORECASE,
-)
 
 
 def _has_line_continuation(line: str) -> bool:
@@ -117,7 +107,7 @@ def _scan_subst_operator(
             cases[-1] = "body"
             return index + 1, depth, True
         return index + 1, depth - 1, False
-    if op in {";", "&", "|", "&&", "||", "\n"}:
+    if op in {";", "&", "|", "|&", "&&", "||", "\n"}:
         return index + len(op), depth, True
     return index + 1, depth, cmd_start
 
@@ -244,8 +234,54 @@ def _unclosed_cmd_subst_depth(line: str) -> int:
     return 0
 
 
+def _pipe_continuation_cut(line: str) -> int | None:
+    index, last_op, cut = 0, "", len(line)
+    while index < len(line):
+        char = line[index]
+        if char in {"'", '"'}:
+            index, last_op = _consume_quoted(line, index, char, []), ""
+        elif char == "\\" and index + 1 < len(line):
+            index, last_op = index + 2, ""
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            cut = index
+            break
+        elif char.isspace():
+            index += 1
+        elif char == "$" and line[index : index + 2] == "$(":
+            index, _ = _scan_cmd_subst_end(line, index + 2)
+            last_op = ""
+        elif char == "|":
+            op = _read_shell_op(line, index)
+            last_op = op if op in PIPE_OPS else ""
+            index += len(op)
+        else:
+            last_op = ""
+            index += 1
+    return cut if last_op in PIPE_OPS else None
+
+
+def _join_logical_line(raw: list[str], index: int) -> tuple[int, str]:
+    parts = [raw[index]]
+    while index + 1 < len(raw):
+        if _has_line_continuation(parts[-1]):
+            parts[-1] = parts[-1][:-1]
+            index += 1
+            parts.append(raw[index])
+        elif _unclosed_cmd_subst_depth("".join(parts)) > 0:
+            index += 1
+            parts.append("\n" + raw[index])
+        elif (cut := _pipe_continuation_cut(parts[-1])) is not None:
+            parts[-1] = parts[-1][:cut]
+            index += 1
+            if (nxt := raw[index].strip()) and not nxt.startswith("#"):
+                parts.append(" " + raw[index])
+        else:
+            break
+    return index, "".join(parts)
+
+
 def _logical_shell_lines(script: str) -> list[tuple[int, str, list[str]]]:
-    """Join backslash continuations and multiline $(...), separating heredoc bodies."""
+    """Join backslash, pipe, and multiline $(...) continuations, separating heredocs."""
     raw = script.splitlines()
     out: list[tuple[int, str, list[str]]] = []
     pending: deque[tuple[str, bool, list[str]]] = deque()
@@ -260,18 +296,8 @@ def _logical_shell_lines(script: str) -> list[tuple[int, str, list[str]]]:
                 body.append(cand)
             index += 1
             continue
-        start, parts = index, [raw[index]]
-        while index + 1 < len(raw):
-            if _has_line_continuation(parts[-1]):
-                parts[-1] = parts[-1][:-1]
-                index += 1
-                parts.append(raw[index])
-            elif _unclosed_cmd_subst_depth("".join(parts)) > 0:
-                index += 1
-                parts.append("\n" + raw[index])
-            else:
-                break
-        joined = "".join(parts)
+        start = index
+        index, joined = _join_logical_line(raw, index)
         if (stripped := joined.strip()) and not stripped.startswith("#"):
             heredoc_body: list[str] = []
             pending.extend((d, st, heredoc_body) for d, st in _find_heredocs(joined))
@@ -283,41 +309,56 @@ def _logical_shell_lines(script: str) -> list[tuple[int, str, list[str]]]:
 def _read_shell_op(line: str, index: int) -> str:
     if line[index : index + 3] == ";;&":
         return ";;&"
-    if line[index : index + 2] in {"&&", "||", ";;", ";&"}:
+    if line[index : index + 2] in {"&&", "||", ";;", ";&", "|&"}:
         return line[index : index + 2]
     return line[index]
 
 
+@dataclass(slots=True)
+class _ShellSegment:
+    op: str
+    tokens: list[str]
+    substs: list[str] = field(default_factory=list)
+    redirs_out: bool = False
+    redirs_in: bool = False
+
+
 def _push_shell_op(
     op: str,
-    seg: list[str],
-    substs: list[str],
-    prev: str,
-    redirs: bool,
-    out: list[tuple[str, list[str], list[str], bool]],
-) -> tuple[list[str], list[str], str, bool]:
-    if seg or substs:
-        out.append((prev, seg, substs, redirs))
+    cur: _ShellSegment,
+    out: list[_ShellSegment],
+) -> _ShellSegment:
+    if cur.tokens or cur.substs:
+        out.append(cur)
     if op in {"(", ")", ";;", ";&", ";;&"}:
-        out.append((op, [], [], False))
-        return [], [], "", False
-    return [], [], op, False
+        out.append(_ShellSegment(op, []))
+        return _ShellSegment("", [])
+    return _ShellSegment(op, [])
 
 
 def _is_shell_op_at(line: str, i: int) -> bool:
     c = line[i]
-    return c in SHELL_OPERATORS and (
-        c != "&" or (line[i : i + 2] != "&>" and (i == 0 or line[i - 1] != ">"))
+    if c not in SHELL_OPERATORS:
+        return False
+    return c != "&" or (
+        line[i : i + 2] != "&>" and (i == 0 or line[i - 1] not in {">", "<"})
     )
 
 
-def _track_unquoted_gt(
-    char: str, word: list[str], saw_gt: bool, redirs: bool
+def _track_unquoted_redir(
+    char: str, word: list[str], saw_gt: bool, saw_lt: bool, cur: _ShellSegment
 ) -> tuple[bool, bool]:
-    if char != ">" or saw_gt:
-        return saw_gt, redirs
-    prefix = "".join(word)
-    return True, redirs or prefix in {"", "1", "&"} or not prefix.isdigit()
+    if char == ">" and not saw_gt and not (word and word[-1] == "<"):
+        prefix = "".join(word)
+        if prefix in {"", "1", "&"} or not prefix.isdigit():
+            cur.redirs_out = True
+        return True, saw_lt
+    if char == "<" and not saw_lt:
+        prefix = "".join(word)
+        if prefix in {"", "0"} or not prefix.isdigit():
+            cur.redirs_in = True
+        return saw_gt, True
+    return saw_gt, saw_lt
 
 
 def _consume_shell_atom(
@@ -334,40 +375,37 @@ def _consume_shell_atom(
     return None
 
 
-def _split_shell_segments(line: str) -> list[tuple[str, list[str], list[str], bool]]:
-    out: list[tuple[str, list[str], list[str], bool]] = []
-    seg: list[str] = []
-    substs: list[str] = []
+def _split_shell_segments(line: str) -> list[_ShellSegment]:
+    out: list[_ShellSegment] = []
+    cur = _ShellSegment("", [])
     word: list[str] | None = None
-    prev, index, saw_gt, redirs = "", 0, False, False
+    index, saw_gt, saw_lt = 0, False, False
     while index < len(line):
         char = line[index]
         if char == "#" and word is None:
             break
         if char.isspace() or _is_shell_op_at(line, index):
             if word is not None:
-                seg.append("".join(word))
-                word, saw_gt = None, False
+                cur.tokens.append("".join(word))
+                word, saw_gt, saw_lt = None, False, False
             if _is_shell_op_at(line, index):
                 op = _read_shell_op(line, index)
-                seg, substs, prev, redirs = _push_shell_op(
-                    op, seg, substs, prev, redirs, out
-                )
+                cur = _push_shell_op(op, cur, out)
                 index += len(op)
             else:
                 index += 1
             continue
         word = [] if word is None else word
-        if (next_index := _consume_shell_atom(line, index, word, substs)) is not None:
-            index = next_index
+        if (nxt := _consume_shell_atom(line, index, word, cur.substs)) is not None:
+            index = nxt
             continue
-        saw_gt, redirs = _track_unquoted_gt(char, word, saw_gt, redirs)
+        saw_gt, saw_lt = _track_unquoted_redir(char, word, saw_gt, saw_lt, cur)
         word.append(char)
         index += 1
     if word is not None:
-        seg.append("".join(word))
-    if seg or substs:
-        out.append((prev, seg, substs, redirs))
+        cur.tokens.append("".join(word))
+    if cur.tokens or cur.substs:
+        out.append(cur)
     return out
 
 
@@ -468,7 +506,7 @@ def _segment_unauthenticated_mise(
     if PurePosixPath(args[0]).name in {"sh", "bash"} and "-c" in args[1:]:
         pos = args.index("-c")
         if pos + 1 < len(args):
-            return bool(_first_unauthenticated_mise(args[pos + 1], effective_tokens))
+            return bool(first_unauthenticated_mise(args[pos + 1], effective_tokens))
     if effective_tokens or not _is_mise_head(args[0], mise_vars):
         return False
     index = 1
@@ -575,7 +613,7 @@ def _consume_control_keywords(
             segment = segment[_skip_time_flags(segment, 1) :]
         elif segment[0] == "{":
             is_cond = op in {"&&", "||"}
-            braces.append((state.copy(), op == "|", is_cond))
+            braces.append((state.copy(), op in PIPE_OPS, is_cond))
             if is_cond:
                 state.scopes.append(set())
             opened_brace, segment = True, segment[1:]
@@ -643,7 +681,7 @@ def _close_brace_scope(
     return state
 
 
-def _first_unauthenticated_mise(
+def first_unauthenticated_mise(
     script: str, base_tokens: set[str]
 ) -> tuple[int, str] | None:
     if "mise" not in script:
@@ -657,18 +695,22 @@ def _first_unauthenticated_mise(
             mise_vars.add(match[1])
             continue
         segments = _split_shell_segments(logical)
-        for idx, (op, raw, substs, _) in enumerate(segments):
-            if any(_first_unauthenticated_mise(s, set(state.exported)) for s in substs):
+        for idx, cur in enumerate(segments):
+            if any(
+                first_unauthenticated_mise(s, set(state.exported)) for s in cur.substs
+            ):
                 return offset, logical
-            if not raw:
-                state = _apply_shell_boundary(op, state, subshell_stack)
+            if not cur.tokens:
+                state = _apply_shell_boundary(cur.op, state, subshell_stack)
                 continue
-            piped = idx + 1 < len(segments) and segments[idx + 1][0] == "|"
-            segment, opened = _consume_control_keywords(raw, state, op, braces)
+            piped = idx + 1 < len(segments) and segments[idx + 1].op in PIPE_OPS
+            segment, opened = _consume_control_keywords(
+                cur.tokens, state, cur.op, braces
+            )
             if segment and segment[0] == "}":
                 state = _close_brace_scope(state, braces, piped=piped)
                 continue
-            cond = (not opened and op in {"&&", "||", "|"}) or piped
+            cond = (not opened and cur.op in {"&&", "||", "|", "|&"}) or piped
             if not segment or _update_shell_token_state(segment, state, cond=cond):
                 continue
             effective = _effective_segment_tokens(segment, state.exported)
@@ -677,7 +719,7 @@ def _first_unauthenticated_mise(
     return None
 
 
-def _effective_env_tokens(*mappings: object) -> set[str]:
+def effective_env_tokens(*mappings: object) -> set[str]:
     merged: dict[str, object] = {}
     for mapping in mappings:
         if isinstance(mapping, Mapping):
@@ -779,14 +821,15 @@ def _segment_stdout_payloads(segment: list[str]) -> list[str]:
     return fn(payloads)
 
 
-def _pipe_preserves_stdout(
-    segs: list[tuple[str, list[str], list[str], bool]], idx: int
-) -> bool:
-    if idx + 1 >= len(segs) or segs[idx + 1][0] != "|":
+def _pipe_preserves_stdout(segs: list[_ShellSegment], idx: int) -> bool:
+    if idx + 1 >= len(segs) or segs[idx + 1].op not in PIPE_OPS:
         return True
-    if (idx + 2 < len(segs) and segs[idx + 2][0] == "|") or segs[idx + 1][3]:
+    if idx + 2 < len(segs) and segs[idx + 2].op in PIPE_OPS:
         return False
-    args = _skip_launcher_prefix(segs[idx + 1][1])
+    nxt = segs[idx + 1]
+    if nxt.redirs_out or nxt.redirs_in:
+        return False
+    args = _skip_launcher_prefix(nxt.tokens)
     return bool(args) and PurePosixPath(args[0]).name == "tee"
 
 
@@ -795,7 +838,9 @@ class _GithubEnvCollector:
     added: set[str] = field(default_factory=set)
     cleared: set[str] = field(default_factory=set)
     heredoc: tuple[str, str, bool, bool, bool] | None = None
-    brace: tuple[bool, list[tuple[list[str], bool, bool]]] | None = None
+    braces: list[tuple[bool, list[tuple[list[str], bool, bool]]]] = field(
+        default_factory=list
+    )
 
     def apply(self, texts: list[str], *, uncond: bool) -> None:
         for text in texts:
@@ -832,28 +877,37 @@ class _GithubEnvCollector:
                 amatch[1], nonempty=bool(amatch[2].strip()), uncond=uncond
             )
 
+    def _close_brace(self, seg: list[str], *, stdout_ok: bool) -> None:
+        if not self.braces:
+            return
+        brace_uncond, entries = self.braces.pop()
+        outer_gh = _segment_redirects_to_github_env(seg)
+        for texts, ok, is_direct in entries:
+            eff = brace_uncond and ok
+            if self.braces:
+                if is_direct or outer_gh:
+                    self.braces[-1][1].append((texts, eff, True))
+                elif stdout_ok:
+                    self.braces[-1][1].append((texts, eff, False))
+            elif is_direct or outer_gh:
+                self.apply(texts, uncond=eff)
+
     def collect_segment(
         self, seg: list[str], heredoc: list[str], *, uncond: bool, stdout_ok: bool
     ) -> None:
         if seg[0] == "}":
-            if self.brace is not None:
-                brace_uncond, entries = self.brace
-                outer_gh = _segment_redirects_to_github_env(seg)
-                for texts, ok, is_direct in entries:
-                    if is_direct or outer_gh:
-                        self.apply(texts, uncond=brace_uncond and ok)
-            self.brace = None
+            self._close_brace(seg, stdout_ok=stdout_ok)
             return
         payloads = _segment_stdout_payloads(seg)
         if _segment_redirects_to_github_env(seg):
             extra = heredoc if any("<<" in token for token in seg) else []
             texts = [*payloads, *extra]
-            if self.brace is not None:
-                self.brace[1].append((texts, uncond, True))
+            if self.braces:
+                self.braces[-1][1].append((texts, uncond, True))
             else:
                 self.apply(texts, uncond=uncond)
-        elif self.brace is not None and stdout_ok:
-            self.brace[1].append((payloads, uncond, False))
+        elif self.braces and stdout_ok:
+            self.braces[-1][1].append((payloads, uncond, False))
 
 
 def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], int]:
@@ -875,123 +929,22 @@ def _update_control_depth(segment: list[str], depth: int) -> tuple[list[str], in
     return segment, depth
 
 
-def _script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
+def script_github_env_tokens(script: str) -> tuple[set[str], set[str]]:
     if "GITHUB_ENV" not in script:
         return set(), set()
     collector = _GithubEnvCollector()
     depth = 0
     for _, logical, heredoc_body in _logical_shell_lines(script):
         segments = _split_shell_segments(logical)
-        for idx, (op, raw_segment, _, redirs_stdout) in enumerate(segments):
-            segment, depth = _update_control_depth(raw_segment, depth)
-            if segment and segment[0] == "{":
-                collector.brace = (depth == 0 and op not in {"&&", "||"}, [])
+        for idx, cur in enumerate(segments):
+            segment, depth = _update_control_depth(cur.tokens, depth)
+            while segment and segment[0] == "{":
+                collector.braces.append((depth == 0 and cur.op not in {"&&", "||"}, []))
                 segment, depth = _update_control_depth(segment[1:], depth)
             if segment:
-                uncond = depth == 0 and op not in {"&&", "||"}
-                stdout_ok = not redirs_stdout and _pipe_preserves_stdout(segments, idx)
+                uncond = depth == 0 and cur.op not in {"&&", "||"}
+                stdout_ok = not cur.redirs_out and _pipe_preserves_stdout(segments, idx)
                 collector.collect_segment(
                     segment, heredoc_body, uncond=uncond, stdout_ok=stdout_ok
                 )
     return collector.added, collector.cleared
-
-
-def _parse_simple_comparison(
-    cond: str | None,
-) -> tuple[str, str, tuple[str, str]] | None:
-    text = cond.strip() if cond else ""
-    if text.startswith("${{") and text.endswith("}}"):
-        text = text[3:-2].strip()
-    if not (m := SIMPLE_IF_CMP.match(text)):
-        return None
-    lhs, op, raw = m[1].lower(), m[2], m[3]
-    if not lhs.startswith(IMMUTABLE_IF_CONTEXTS):
-        return None
-    if raw.startswith("'"):
-        lit = ("str", raw[1:-1].replace("''", "'").lower())
-    elif raw.lower() in {"true", "false"}:
-        lit = ("bool", raw.lower())
-    else:
-        lit = ("int", str(int(raw)))
-    return lhs, op, lit
-
-
-def _conditions_disjoint(left: str | None, right: str | None) -> bool:
-    first, second = _parse_simple_comparison(left), _parse_simple_comparison(right)
-    if first is None or second is None or first[0] != second[0]:
-        return False
-    if first[1] == "==" and second[1] == "==":
-        return first[2] != second[2]
-    return first[1] != second[1] and first[2] == second[2]
-
-
-def _inherited_github_env(
-    events_by_var: dict[str, list[tuple[str | None, bool]]], cond: str | None
-) -> dict[str, str]:
-    env: dict[str, str] = {}
-    for var, events in events_by_var.items():
-        for event_cond, is_add in events:
-            if is_add:
-                if event_cond is None or (cond is not None and event_cond == cond):
-                    env[var] = "<github_env>"
-            elif not _conditions_disjoint(event_cond, cond):
-                env[var] = ""
-    return env
-
-
-def _job_mise_token_hits(
-    name: str, text: str, job_name: object, job: dict[str, object], wf_env: object
-) -> list[str]:
-    if not isinstance(steps := job.get("steps"), list):
-        return []
-    hits: list[str] = []
-    events_by_var: dict[str, list[tuple[str | None, bool]]] = {}
-    for index, step in enumerate(steps, 1):
-        if not isinstance(step, dict) or not isinstance(
-            run_text := step.get("run"), str
-        ):
-            continue
-        cond = (str(v).strip() or None) if (v := step.get("if")) is not None else None
-        env = _inherited_github_env(events_by_var, cond)
-        tokens = _effective_env_tokens(wf_env, job.get("env"), env, step.get("env"))
-        if found := _first_unauthenticated_mise(run_text, tokens):
-            offset, hit_line = found
-            raw_lines = run_text.splitlines()
-            raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
-            first = next((s for r in raw_lines if (s := r.strip()) and s[0] != "#"), "")
-            targets = (raw_hit, first)
-            pos = next((p for t in targets if t and (p := text.find(t)) >= 0), -1)
-            line_no = text.count("\n", 0, pos) + 1 if pos >= 0 else 1
-            label = step.get("name") or f"#{index}"
-            hits.append(
-                f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
-                "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
-            )
-        step_added, step_cleared = _script_github_env_tokens(run_text)
-        for is_add, names in ((False, step_cleared), (True, step_added)):
-            for var in names:
-                events_by_var.setdefault(var, []).append((cond, is_add))
-    return hits
-
-
-def mise_token_hits(name: str, text: str) -> list[str]:
-    """Refuse workflow `run:` steps invoking `mise` without a GitHub token mise reads."""
-    if "mise" not in text:
-        return []
-    try:
-        import yaml
-    except ImportError:
-        return []
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return []
-    jobs = data.get("jobs") if isinstance(data, dict) else None
-    if not isinstance(jobs, dict):
-        return []
-    return [
-        hit
-        for job_name, job in jobs.items()
-        if isinstance(job, dict)
-        for hit in _job_mise_token_hits(name, text, job_name, job, data.get("env"))
-    ]

@@ -677,3 +677,60 @@ def test_grouped_github_env_order_quoted_gt_and_tee_passthrough() -> None:
     assert mise_token_hits(".github/workflows/ci.yml", tee_passthrough_ok) == []
     assert len(mise_token_hits(".github/workflows/ci.yml", tee_discarded_stdout)) == 1
     assert mise_token_hits(".github/workflows/ci.yml", timed_group_stdout_ok) == []
+
+
+def test_pipe_stderr_multiline_pipe_nested_brace_clear_and_tee_stdin() -> None:
+    pipe_amp_leak = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          time {\n"
+        '            export GITHUB_TOKEN="$CI_TOKEN"\n'
+        "            mise install\n"
+        "          } |& tee setup.log\n"
+        "          mise exec -- pytest\n",
+    )
+    multiline_pipe_leak = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        "          time {\n"
+        '            export GITHUB_TOKEN="$CI_TOKEN"\n'
+        "            mise install\n"
+        "          } |\n"
+        "            tee setup.log\n"
+        "          mise exec -- pytest\n",
+    )
+    nested_brace_clear = workflow(
+        "ubuntu-latest",
+        '      - run: echo "GITHUB_TOKEN=$CI_TOKEN" >> "$GITHUB_ENV"\n'
+        "      - run: |\n"
+        "          {\n"
+        '            echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "            { echo diag; } >&2\n"
+        '          } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    nested_brace_passthrough = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { { echo "GITHUB_TOKEN=$CI_TOKEN"; }; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    tee_stdin_redirect = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          { printf \'GITHUB_TOKEN=%s\\n\' "$CI_TOKEN" | tee "$RUNNER_TEMP/container.env" </dev/null; } >> "$GITHUB_ENV"\n'
+        "      - run: mise install\n",
+    )
+    amp_hits = mise_token_hits(".github/workflows/ci.yml", pipe_amp_leak)
+    assert len(amp_hits) == 1
+    amp_line = pipe_amp_leak.splitlines().index("          mise exec -- pytest") + 1
+    assert f":{amp_line} " in amp_hits[0]
+    nl_hits = mise_token_hits(".github/workflows/ci.yml", multiline_pipe_leak)
+    assert len(nl_hits) == 1
+    nl_line = (
+        multiline_pipe_leak.splitlines().index("          mise exec -- pytest") + 1
+    )
+    assert f":{nl_line} " in nl_hits[0]
+    assert len(mise_token_hits(".github/workflows/ci.yml", nested_brace_clear)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", nested_brace_passthrough) == []
+    assert len(mise_token_hits(".github/workflows/ci.yml", tee_stdin_redirect)) == 1
