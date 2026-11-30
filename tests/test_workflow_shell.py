@@ -134,3 +134,56 @@ def test_prior_redir_before_truncate_and_herestring_overwrite() -> None:
         )
         == 1
     )
+
+
+def test_default_expr_brace_hs_heredoc_or_later_log_fail_and_step_summary() -> None:
+    job_env = "    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    hs_default_expr = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        '          cat > "$GITHUB_ENV" <<< "${RESTORED_ENV:-MISE_DATA_DIR=/tmp/mise}"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    brace_hs_overwrite = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "          { cat; printf '%s\\n' 'MISE_DATA_DIR=/tmp/mise'; } > \"$GITHUB_ENV\" <<< \"$RESTORED_ENV\"\n"
+        "      - run: mise install\n",
+        job_env,
+    )
+    heredoc_or_fallback = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          cat >> "$GITHUB_ENV" 2>"$RUNNER_TEMP/cache/setup.log" <<ENV ||\n'
+        "          GITHUB_TOKEN=$CI_TOKEN\n"
+        "          ENV\n"
+        '            echo "No setup log"\n'
+        "      - run: mise install\n",
+    )
+    later_log_fail_drops_clear = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          echo "GITHUB_TOKEN=" >> "$GITHUB_ENV"\n'
+        "          printf '%s\\n' 'MISE_DATA_DIR=/tmp/mise' > \"$GITHUB_ENV\" "
+        '2>"$RUNNER_TEMP/cache/setup.log" || echo "No setup log"\n'
+        "      - run: mise install\n",
+        job_env,
+    )
+    writable_step_summary_under_or = workflow(
+        "ubuntu-latest",
+        "      - run: |\n"
+        '          cat >> "$GITHUB_ENV" 2>>"$GITHUB_STEP_SUMMARY" '
+        '<<< "GITHUB_TOKEN=$CI_TOKEN" || echo "Setup failed"\n'
+        "      - run: mise install\n",
+    )
+    assert len(mise_token_hits(".github/workflows/ci.yml", hs_default_expr)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", brace_hs_overwrite)) == 1
+    assert len(mise_token_hits(".github/workflows/ci.yml", heredoc_or_fallback)) == 1
+    assert mise_token_hits(".github/workflows/ci.yml", later_log_fail_drops_clear) == []
+    assert (
+        mise_token_hits(".github/workflows/ci.yml", writable_step_summary_under_or)
+        == []
+    )

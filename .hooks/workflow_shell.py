@@ -446,7 +446,7 @@ def split_shell_segments(line: str) -> list[ShellSegment]:
         index += 1
     if word is not None:
         _finish_word(cur, word, saw_gt=saw_gt, saw_hs=saw_hs)
-    if cur.tokens or cur.substs:
+    if cur.tokens or cur.substs or cur.op == "||":
         out.append(cur)
     return out
 
