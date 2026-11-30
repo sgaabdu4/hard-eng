@@ -327,12 +327,27 @@ class _GhEnvRedir:
     other_file: bool = False
 
 
+RUNNER_WRITABLE_TARGETS = frozenset(
+    {
+        "/dev/null",
+        "$GITHUB_STEP_SUMMARY",
+        "${GITHUB_STEP_SUMMARY}",
+        "$GITHUB_OUTPUT",
+        "${GITHUB_OUTPUT}",
+    }
+)
+
+
 def _other_redir_is_file(segment: list[str], index: int, rest: str) -> bool:
     if rest in {"", "|", ">"}:
         target = segment[index + 1] if index + 1 < len(segment) else ""
     else:
         target = rest.lstrip(">|")
-    return bool(target) and not target.startswith("&") and target != "/dev/null"
+    return (
+        bool(target)
+        and not target.startswith("&")
+        and target not in RUNNER_WRITABLE_TARGETS
+    )
 
 
 def _github_env_redirect_state(
@@ -378,10 +393,7 @@ def _github_env_redirect_state(
     return state
 
 
-def _herestring_payloads(seg: list[str], hs_tokens: set[int]) -> list[str]:
-    args = skip_launcher_prefix(seg)
-    if not args or PurePosixPath(args[0]).name not in {"cat", "tee"}:
-        return []
+def _raw_herestring_payloads(seg: list[str], hs_tokens: set[int]) -> list[str]:
     out: list[str] = []
     for i in sorted(hs_tokens):
         tok = seg[i]
@@ -390,6 +402,13 @@ def _herestring_payloads(seg: list[str], hs_tokens: set[int]) -> list[str]:
         elif "<<<" in tok:
             out.append(tok.split("<<<", 1)[1])
     return out
+
+
+def _herestring_payloads(seg: list[str], hs_tokens: set[int]) -> list[str]:
+    args = skip_launcher_prefix(seg)
+    if not args or PurePosixPath(args[0]).name not in {"cat", "tee"}:
+        return []
+    return _raw_herestring_payloads(seg, hs_tokens)
 
 
 def _unescape_printf_text(text: str) -> str:
@@ -501,7 +520,7 @@ class _GithubEnvCollector:
     ) -> None:
         if truncate:
             self.added.clear()
-            if uncond and clear_clears:
+            if clear_clears:
                 self.cleared.clear()
             self.heredoc = None
         for text in texts:
@@ -542,6 +561,7 @@ class _GithubEnvCollector:
         self,
         seg: list[str],
         redir_tokens: set[int],
+        hs_tokens: set[int],
         *,
         stdout_ok: bool,
         can_clear: bool,
@@ -554,21 +574,26 @@ class _GithubEnvCollector:
         group_uncond = brace_uncond and not (
             or_fallback and (redir.other_file or not can_clear)
         )
+        has_hs = bool(hs_tokens)
         if redir.truncated:
             empty: list[str] = []
+            trunc_clear = brace_uncond and can_clear and redir.safe_clear and not has_hs
+            entries = [(empty, group_uncond, True, True, trunc_clear), *entries]
+        if redir.writes and has_hs:
             entries = [
-                (empty, group_uncond, True, True, can_clear and redir.safe_clear),
                 *entries,
+                (_raw_herestring_payloads(seg, hs_tokens), False, True, False, False),
             ]
         for texts, ok, is_direct, trunc, clr in entries:
             eff = group_uncond and ok
+            eff_clr = clr and brace_uncond
             if self.braces:
                 if is_direct or redir.writes:
-                    self.braces[-1][1].append((texts, eff, True, trunc, clr))
+                    self.braces[-1][1].append((texts, eff, True, trunc, eff_clr))
                 elif stdout_ok:
                     self.braces[-1][1].append((texts, eff, False, False, False))
             elif is_direct or redir.writes:
-                self.apply(texts, uncond=eff, truncate=trunc, clear_clears=clr)
+                self.apply(texts, uncond=eff, truncate=trunc, clear_clears=eff_clr)
 
     def flush_unclosed_direct(self) -> None:
         for brace_uncond, entries in self.braces:
@@ -578,7 +603,7 @@ class _GithubEnvCollector:
                         texts,
                         uncond=brace_uncond and ok,
                         truncate=trunc,
-                        clear_clears=clr,
+                        clear_clears=clr and brace_uncond,
                     )
         self.braces.clear()
 
@@ -599,6 +624,7 @@ class _GithubEnvCollector:
             self._close_brace(
                 seg,
                 redir_tokens,
+                hs_tokens,
                 stdout_ok=stdout_ok,
                 can_clear=can_clear,
                 or_fallback=or_fallback,
@@ -617,14 +643,14 @@ class _GithubEnvCollector:
                 else []
             )
             opaque_hs = any(
-                "$" in line and "=" not in line
+                "$" in line and not GITHUB_ENV_LINE_ASSIGN.match(line)
                 for text in extra_hs
                 for line in text.splitlines()
             )
             write_uncond = uncond and not (
                 or_fallback and (redir.other_file or not can_clear)
             )
-            clear_ok = can_clear and redir.safe_clear and not opaque_hs
+            clear_ok = uncond and can_clear and redir.safe_clear and not opaque_hs
             if self.braces:
                 self.braces[-1][1].append(
                     (texts, write_uncond, True, redir.truncated, clear_ok)
