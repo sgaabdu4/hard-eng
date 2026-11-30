@@ -530,7 +530,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
 def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
     tmp_path: Path,
 ) -> None:
-    """Filter semicolon-chained type-only TS imports per statement and resolve Node node-addons exports."""
+    """Filter semicolon-chained type-only TS imports without dropping runtime `import type from`, and honor Node module-sync/node-addons."""
     root = tmp_path / "semicolon-addons"
     init(root)
     files = {
@@ -544,15 +544,25 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         ),
         "packages/addon/src/native.mjs": "export const run = (s) => s;\n",
         "packages/addon/src/portable.mjs": "export const run = (s) => s;\n",
+        "packages/syncpkg/package.json": (
+            '{"name": "@workspace/syncpkg", '
+            '"exports": {"module-sync": "./src/esm.mjs", "node-addons": "./src/native.mjs", "default": "./src/fallback.mjs"}}\n'
+        ),
+        "packages/syncpkg/src/esm.mjs": "export const syncRun = (s) => s;\n",
+        "packages/syncpkg/src/native.mjs": "export const syncRun = (s) => s;\n",
+        "packages/syncpkg/src/fallback.mjs": "export const syncRun = (s) => s;\n",
         "apps/web/src/a.ts": "export type Foo = string;\nexport const a = 1;\n",
         "apps/web/src/ok.ts": "export const helper = (s: string) => s;\n",
         "apps/web/src/secret.ts": "export type Secret = string;\nexport const sec = 1;\n",
+        "apps/web/src/type.ts": "export default (s: string) => s;\n",
+        "apps/web/src/from_only.ts": "export type from = string;\nexport const f = 1;\n",
         "apps/web/tests/mixed.test.ts": (
             'import fc from "fast-check";\n'
             'import type { Foo } from "../src/a"; import { parse } from "@workspace/api";\n'
             'import { helper } from "../src/ok"; import type { Secret } from "../src/secret";\n'
-            'import { run } from "@workspace/addon";\n'
-            "fc.assert(fc.property(fc.string(), (s) => parse(helper(run(s))) === s));\n"
+            'import { run } from "@workspace/addon"; import type from "../src/type.ts";\n'
+            'import { syncRun } from "@workspace/syncpkg"; import type from from "../src/from_only.ts";\n'
+            "fc.assert(fc.property(fc.string(), (s) => parse(helper(run(syncRun(type(s))))) === s));\n"
         ),
     }
     for rel, text in files.items():
@@ -565,9 +575,14 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "packages/api/src/parse.ts": "export const parse = (s: string) => s.trim();\n",
         "packages/addon/src/native.mjs": "export const run = (s) => s.trim();\n",
         "packages/addon/src/portable.mjs": "export const run = (s) => s.trim();\n",
+        "packages/syncpkg/src/esm.mjs": "export const syncRun = (s) => s.trim();\n",
+        "packages/syncpkg/src/native.mjs": "export const syncRun = (s) => s.trim();\n",
+        "packages/syncpkg/src/fallback.mjs": "export const syncRun = (s) => s.trim();\n",
         "apps/web/src/a.ts": "export type Foo = string;\nexport const a = 2;\n",
         "apps/web/src/ok.ts": "export const helper = (s: string) => s.trim();\n",
         "apps/web/src/secret.ts": "export type Secret = string;\nexport const sec = 2;\n",
+        "apps/web/src/type.ts": "export default (s: string) => s.trim();\n",
+        "apps/web/src/from_only.ts": "export type from = string;\nexport const f = 2;\n",
     }.items():
         (root / rel).write_text(body)
     commit(root, "fix: trim parsers, helpers, and addon outputs")
@@ -579,8 +594,13 @@ def test_bug_audit_semicolon_type_imports_and_node_addons_exports(
         "packages/api/src/parse.ts": True,
         "packages/addon/src/native.mjs": True,
         "packages/addon/src/portable.mjs": False,
+        "packages/syncpkg/src/esm.mjs": True,
+        "packages/syncpkg/src/native.mjs": False,
+        "packages/syncpkg/src/fallback.mjs": False,
         "apps/web/src/a.ts": False,
         "apps/web/src/ok.ts": True,
         "apps/web/src/secret.ts": False,
+        "apps/web/src/type.ts": True,
+        "apps/web/src/from_only.ts": False,
     }.items():
         assert by_path[rel]["has_pbt"] is expected, rel

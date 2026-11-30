@@ -49,7 +49,9 @@ JS_IMPORT_STR_RE = re.compile(r"""(?:from\s+|import\s+)['"]([^.'" ][^'"]*)['"]""
 JS_REQUIRE_STR_RE = re.compile(
     r"""(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)"""
 )
-TS_TYPE_ONLY_STMT_RE = re.compile(r"^\s*(?:import|export)\s+type\b")
+TS_TYPE_ONLY_STMT_RE = re.compile(
+    r"""^\s*(?:export\s+type\b|import\s+type(?:\s*[*{]|\s+[\w$]+\s+from\s*['"]))"""
+)
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
 JS_IMPORT_BEFORE_STR_RE = re.compile(
     r"(?:(?<![.\w$])(?:from|import)|(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\()$"
@@ -701,9 +703,9 @@ def _resolve_export_cond(
         return None
     if isinstance(value, dict):
         active = (
-            {cond, "node", "node-addons", "bun", "default"}
+            {cond, "bun", "node-addons", "node", "default"}
             if uses_bun
-            else {cond, "node", "node-addons", "default"}
+            else {cond, "module-sync", "node-addons", "node", "default"}
         )
         for key, subval in value.items():
             if key in active and (
