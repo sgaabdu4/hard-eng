@@ -101,53 +101,56 @@ def _consume_quoted(
     return index
 
 
-def _finish_case_word(token: list[str], cases: list[str]) -> None:
+def _finish_case_word(token: list[str], cases: list[str], cmd_start: bool) -> bool:
     if not token:
-        return
+        return cmd_start
     word = "".join(token)
     token.clear()
-    if word == "case" and (not cases or cases[-1] != "pattern"):
+    if word == "case" and cmd_start and (not cases or cases[-1] != "pattern"):
         cases.append("word")
-    elif word == "in" and cases and cases[-1] == "word":
+        return False
+    if word == "in" and cases and cases[-1] == "word":
         cases[-1] = "pattern"
-    elif word == "esac" and cases:
+        return False
+    if word == "esac" and cases:
         cases.pop()
+        return True
+    return cmd_start and word in SHELL_KEYWORDS
 
 
 def _scan_subst_operator(
-    line: str, index: int, depth: int, cases: list[str]
-) -> tuple[int, int]:
-    if line[index : index + 3] == ";;&":
+    line: str, index: int, depth: int, cases: list[str], cmd_start: bool
+) -> tuple[int, int, bool]:
+    op = _read_shell_op(line, index)
+    if op in {";;&", ";;", ";&"}:
         if cases:
             cases[-1] = "pattern"
-        return index + 3, depth
-    if line[index : index + 2] in {";;", ";&"}:
-        if cases:
-            cases[-1] = "pattern"
-        return index + 2, depth
-    char = line[index]
-    if char == "(":
+        return index + len(op), depth, True
+    if op == "(":
         if not (cases and cases[-1] == "pattern"):
             depth += 1
-        return index + 1, depth
-    if char == ")":
+        return index + 1, depth, True
+    if op == ")":
         if cases and cases[-1] == "pattern":
             cases[-1] = "body"
-        else:
-            depth -= 1
-        return index + 1, depth
-    return index + 1, depth
+            return index + 1, depth, True
+        return index + 1, depth - 1, False
+    if op in {";", "&", "|", "&&", "||", "\n"}:
+        return index + len(op), depth, True
+    return index + 1, depth, cmd_start
 
 
 def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
     depth = 1
     cases: list[str] = []
     token: list[str] = []
+    cmd_start = True
     while index < len(line) and depth > 0:
         char = line[index]
         if char in {"'", '"'}:
-            _finish_case_word(token, cases)
+            _finish_case_word(token, cases, cmd_start)
             index = _consume_quoted(line, index, char, [])
+            cmd_start = False
             continue
         if char == "\\" and index + 1 < len(line):
             token.append(line[index + 1])
@@ -156,16 +159,20 @@ def _scan_cmd_subst_end(line: str, index: int) -> tuple[int, bool]:
         if char == "#" and not token:
             nl = line.find("\n", index)
             index = len(line) if nl < 0 else nl + 1
+            cmd_start = True
             continue
         if char == "$" and line[index : index + 2] == "$(":
-            _finish_case_word(token, cases)
+            _finish_case_word(token, cases, cmd_start)
             index, closed = _scan_cmd_subst_end(line, index + 2)
+            cmd_start = False
             if not closed:
                 return index, False
             continue
         if char.isspace() or char in SHELL_OPERATORS:
-            _finish_case_word(token, cases)
-            index, depth = _scan_subst_operator(line, index, depth, cases)
+            cmd_start = _finish_case_word(token, cases, cmd_start)
+            index, depth, cmd_start = _scan_subst_operator(
+                line, index, depth, cases, cmd_start
+            )
             continue
         token.append(char)
         index += 1
@@ -642,21 +649,18 @@ def _first_unauthenticated_mise(
     return None
 
 
-def _merged_env(*mappings: object) -> dict[str, object]:
-    return {
+def _effective_env_tokens(*mappings: object) -> set[str]:
+    merged = {
         key: value
         for mapping in mappings
         if isinstance(mapping, Mapping)
         for key, value in mapping.items()
         if isinstance(key, str)
     }
-
-
-def _env_mise_tokens(env: Mapping[str, object]) -> set[str]:
     return {
         name
         for name in MISE_TOKEN_VARS
-        if env.get(name) is not None and str(env[name]).strip() != ""
+        if merged.get(name) is not None and str(merged[name]).strip() != ""
     }
 
 
@@ -708,9 +712,9 @@ def _render_printf_pass(fmt: str, values: list[str], pos: int) -> tuple[str, int
 
 
 def _render_printf_payload(tokens: list[str]) -> list[str]:
-    if not tokens or tokens[0] == "-v":
+    if tokens[:1] == ["-v"]:
         return []
-    if tokens[0] == "--":
+    if tokens[:1] == ["--"]:
         tokens = tokens[1:]
     if not tokens:
         return []
@@ -725,12 +729,17 @@ def _render_printf_payload(tokens: list[str]) -> list[str]:
 
 def _render_echo_payload(payloads: list[str]) -> list[str]:
     interpret_escapes = False
-    while payloads and payloads[0] in {"-n", "-e", "-E"}:
-        flag = payloads.pop(0)
-        if flag == "-e":
-            interpret_escapes = True
-        elif flag == "-E":
-            interpret_escapes = False
+    while (
+        payloads
+        and len(payloads[0]) >= 2
+        and payloads[0][0] == "-"
+        and set(payloads[0][1:]) <= {"n", "e", "E"}
+    ):
+        for ch in payloads.pop(0)[1:]:
+            if ch == "e":
+                interpret_escapes = True
+            elif ch == "E":
+                interpret_escapes = False
     if not payloads:
         return []
     joined = " ".join(payloads)
@@ -767,14 +776,11 @@ def _segment_stdout_payloads(segment: list[str]) -> list[str]:
 class _GithubEnvCollector:
     added: set[str] = field(default_factory=set)
     cleared: set[str] = field(default_factory=set)
-    heredoc: tuple[str, str, bool, bool] | None = None
+    heredoc: tuple[str, str, bool, bool, bool] | None = None
 
     def apply(self, texts: list[str], *, unconditional: bool) -> None:
         for text in texts:
-            lines = text.splitlines()
-            if not lines and text == "":
-                lines = [""]
-            for line in lines:
+            for line in text.splitlines() or ([""] if text == "" else []):
                 self._apply_line(line, unconditional=unconditional)
 
     def _record_value(self, var: str, *, nonempty: bool, unconditional: bool) -> None:
@@ -789,26 +795,31 @@ class _GithubEnvCollector:
 
     def _apply_line(self, line: str, *, unconditional: bool) -> None:
         if self.heredoc is not None:
-            var, delim, has_nonempty, open_uncond = self.heredoc
+            var, delim, uncond_ne, any_ne, open_uncond = self.heredoc
             if line == delim:
                 self.heredoc = None
-                self._record_value(
-                    var,
-                    nonempty=has_nonempty,
-                    unconditional=open_uncond and unconditional,
-                )
+                if var in MISE_TOKEN_VARS:
+                    if open_uncond and unconditional and uncond_ne:
+                        self.cleared.discard(var)
+                        self.added.add(var)
+                    elif not any_ne or (open_uncond and not uncond_ne):
+                        self.added.discard(var)
+                        self.cleared.add(var)
                 return
-            if unconditional and line.strip() != "":
-                self.heredoc = (var, delim, True, open_uncond)
+            if line.strip():
+                self.heredoc = (
+                    var,
+                    delim,
+                    uncond_ne or unconditional,
+                    True,
+                    open_uncond,
+                )
             return
         if hmatch := GITHUB_ENV_HEREDOC_START.match(line):
-            self.heredoc = (hmatch[1], hmatch[2], False, unconditional)
-            return
-        if amatch := GITHUB_ENV_LINE_ASSIGN.match(line):
+            self.heredoc = (hmatch[1], hmatch[2], False, False, unconditional)
+        elif amatch := GITHUB_ENV_LINE_ASSIGN.match(line):
             self._record_value(
-                amatch[1],
-                nonempty=amatch[2].strip() != "",
-                unconditional=unconditional,
+                amatch[1], nonempty=bool(amatch[2].strip()), unconditional=unconditional
             )
 
 
@@ -928,13 +939,13 @@ def _job_mise_token_hits(
         run_text = step["run"]
         raw_if = step.get("if")
         cond = (str(raw_if).strip() or None) if raw_if is not None else None
-        merged = _merged_env(
+        base_tokens = _effective_env_tokens(
             workflow_env,
             job.get("env"),
             _inherited_github_env(events_by_var, cond),
             step.get("env"),
         )
-        if found := _first_unauthenticated_mise(run_text, _env_mise_tokens(merged)):
+        if found := _first_unauthenticated_mise(run_text, base_tokens):
             offset, hit_line = found
             raw_lines = run_text.splitlines()
             raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
@@ -975,9 +986,7 @@ def mise_token_hits(name: str, text: str) -> list[str]:
         data = yaml.safe_load(text)
     except yaml.YAMLError:
         return []
-    if not isinstance(data, dict):
-        return []
-    jobs = data.get("jobs")
+    jobs = data.get("jobs") if isinstance(data, dict) else None
     if not isinstance(jobs, dict):
         return []
     workflow_env = data.get("env")
