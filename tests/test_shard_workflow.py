@@ -374,6 +374,22 @@ def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
     ]
 
 
+def _ast_uses_dart(path: Path) -> bool:
+    import ast
+
+    import shards
+
+    tree = ast.parse(path.read_text(errors="replace"))
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value != "dart"
+        ):
+            node.value = ""
+    return bool(shards.DART_TEST_USAGE.search(ast.unparse(tree)))
+
+
 def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_shards() -> (
     None
 ):
@@ -419,8 +435,46 @@ def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_s
         )
     ]
     assert 1 <= len(dart_shards) <= 4
+    assert not shards._code_uses_dart(SOURCE / "tests/test_shard_workflow.py")
+    expected_dart_shards = [
+        number
+        for number in range(1, 13)
+        if any(
+            _ast_uses_dart(base / name)
+            for name in shards.split(
+                shards.shard_weights(SOURCE, pkg, base, discovered), 12
+            )[number - 1]
+        )
+    ]
+    assert dart_shards == expected_dart_shards
     own_template = yaml.safe_load(WORKFLOW_TEMPLATE.read_text())
     assert own_template["jobs"]["hard-eng"]["env"]["EXTRA_SDK_TOOLS"] == ""
+
+
+def test_shard_needs_dart_ignores_fixture_strings_and_comments_but_matches_code(
+    tmp_path: Path,
+) -> None:
+    import shards
+
+    cases = [
+        (
+            'FIXTURE = """\\n@pytest.mark.dart\\nfrom dart_coverage import x\\n"""\n',
+            False,
+        ),
+        ("# @pytest.mark.dart\n# compile_dart()\nVALUE = 1\n", False),
+        ('MSG = f"@pytest.mark.dart {1 + 1}"\n', False),
+        ("import pytest\n@pytest.mark.dart\ndef test_d() -> None: pass\n", True),
+        ("text_readers.read('dart')\n", True),
+        ('text_readers.read("dart")\n', True),
+        ("from dart_coverage import run\n", True),
+        ('MSG = f"{compile_dart()}"\n', True),
+        ("flutter_project(tmp_path)\n", True),
+        ('@pytest.mark.dart\ndef broken(:\n    """unterminated\n', True),
+    ]
+    for idx, (source, expected) in enumerate(cases):
+        sample = tmp_path / f"test_case_{idx}.py"
+        sample.write_text(source)
+        assert shards._code_uses_dart(sample) is expected, source
 
 
 def test_proven_guard_requires_a_valid_impact_step_in_job_covers() -> None:
