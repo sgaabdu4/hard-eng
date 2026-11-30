@@ -367,7 +367,7 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { wildMod } from "@workspace/wild/parser";\n'
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
-            'const { dual } = require("@workspace/api/dual");\n'
+            'const { dual } = { ...require("@workspace/api/dual") };\n'
             'const { modReq } = module.require("@workspace/api/mod-req");\n'
             'const fakeReq = fixtures.require("bun:test");\n'
             'const tplFixture = `// Source starts at offset ${range.from}\nimport { test } from "bun:test";\n`;\n'
