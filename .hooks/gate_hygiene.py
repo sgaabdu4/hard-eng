@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from gate_config import Gate, GateConfig, Group, JsonObject
 
 JS_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun"})
+BUNX_PASSTHROUGH_FLAGS = frozenset({"--bun", "--no-install", "--verbose", "--silent"})
 TYPECHECK_PROJECT_FLAGS = frozenset({"-p", "--project", "-b", "--build"})
 WORKSPACE_SERVICE_ROLES = frozenset({"lockfiles", "vulnerabilities", "freshness"})
 OSV_VALUE_FLAGS = frozenset(
@@ -41,22 +42,37 @@ def _cached_scripts(
     return cache[resolved]
 
 
+def _unwrap_bunx_flags(args: Sequence[str], start: int) -> list[str]:
+    index = start
+    while index < len(args) and args[index] in BUNX_PASSTHROUGH_FLAGS:
+        index += 1
+    if index < len(args) and not args[index].startswith("-"):
+        return list(args[index:])
+    return list(args)
+
+
 def _unwrap_js_runner(command: Sequence[str]) -> list[str]:
     args = list(command)
-    if (
-        len(args) >= 2
-        and Path(args[0]).name in {"bunx", "npx", "pnpx"}
-        and not args[1].startswith("-")
-    ):
+    if not args:
+        return args
+    head = Path(args[0]).name
+    if head == "bunx":
+        return _unwrap_bunx_flags(args, 1)
+    if head == "bun" and args[1:2] == ["x"]:
+        return _unwrap_bunx_flags(args, 2)
+    if len(args) >= 2 and head in {"npx", "pnpx"} and not args[1].startswith("-"):
         return args[1:]
-    if (
-        len(args) >= 3
-        and Path(args[0]).name == "bun"
-        and args[1] == "x"
-        and not args[2].startswith("-")
-    ):
-        return args[2:]
     return args
+
+
+def bun_tsc_arg_start(command: Sequence[str]) -> int | None:
+    """Return the index after bare `tsc`/`tsgo` (directly or via Bun `bunx`/`bun x`), else None."""
+    if not command or Path(command[0]).name in {"npx", "pnpx"}:
+        return None
+    unwrapped = _unwrap_js_runner(command)
+    if not unwrapped or unwrapped[0] not in {"tsc", "tsgo"}:
+        return None
+    return len(command) - len(unwrapped) + 1
 
 
 def _has_enabled_flag(args: Sequence[str], flag: str) -> bool:
@@ -733,8 +749,6 @@ def _tsc_boolean_flags(args: Sequence[str]) -> dict[str, bool] | None:
 
 
 def _bun_tsc_args(command: Sequence[str]) -> list[str] | None:
-    from untrusted_input import bun_tsc_arg_start
-
     start = bun_tsc_arg_start(command)
     return list(command[start:]) if start is not None else None
 

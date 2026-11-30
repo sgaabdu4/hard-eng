@@ -5,7 +5,6 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
 from itertools import takewhile
 from pathlib import Path, PurePosixPath
 
@@ -21,7 +20,6 @@ TSC_DEAD_CODE_FLAGS = (
     ("--allowUnreachableCode", "false"),
     ("--allowUnusedLabels", "false"),
 )
-BUNX_PASSTHROUGH_FLAGS = frozenset({"--bun", "--no-install", "--verbose", "--silent"})
 
 
 LEGACY_BANNED_API = [
@@ -91,29 +89,9 @@ def retire_covered_annotations(package: Group, template: Gate) -> None:
             )
 
 
-def _bunx_start(command: Sequence[str]) -> int:
-    head = Path(command[0]).name
-    if head == "bunx":
-        return 1
-    if head == "bun" and command[1:2] == ["x"]:
-        return 2
-    return 0
-
-
-def bun_tsc_arg_start(command: Sequence[str]) -> int | None:
-    """Return the index after bare `tsc`/`tsgo` (directly or via Bun `bunx`/`bun x`), else None."""
-    if not command:
-        return None
-    start = _bunx_start(command)
-    if start:
-        while start < len(command) and command[start] in BUNX_PASSTHROUGH_FLAGS:
-            start += 1
-    if start < len(command) and command[start] in {"tsc", "tsgo"}:
-        return start + 1
-    return None
-
-
 def _nocheck_insert_index(command: list[str]) -> tuple[int, set[str]] | None:
+    from gate_hygiene import bun_tsc_arg_start
+
     start = bun_tsc_arg_start(command)
     if start is None:
         return None
