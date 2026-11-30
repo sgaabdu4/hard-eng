@@ -325,6 +325,7 @@ class ShellSegment:
     redirs_in: bool = False
     redirs_file_in: bool = False
     redir_tokens: set[int] = field(default_factory=set)
+    herestring_tokens: set[int] = field(default_factory=set)
 
 
 def is_non_stdout_fd_prefix(prefix: str) -> bool:
@@ -363,22 +364,25 @@ def _track_unquoted_redir(
     word: list[str],
     saw_gt: bool,
     saw_lt: bool,
+    saw_hs: bool,
     cur: ShellSegment,
-) -> tuple[bool, bool]:
+) -> tuple[bool, bool, bool]:
     char = line[index]
     if char == ">" and not saw_gt and not (word and word[-1] == "<"):
         prefix = "".join(word)
         if not is_non_stdout_fd_prefix(prefix):
             cur.redirs_out = True
-        return True, saw_lt
+        return True, saw_lt, saw_hs
     if char == "<" and not saw_lt:
         prefix = "".join(word)
         if prefix in {"", "0"} or not prefix.isdigit():
             cur.redirs_in = True
-        if line[index : index + 2] not in {"<<", "<&"}:
+        is_hs = line[index : index + 3] == "<<<"
+        is_heredoc = line[index : index + 2] == "<<" and not is_hs
+        if not is_heredoc and line[index : index + 2] != "<&":
             cur.redirs_file_in = True
-        return saw_gt, True
-    return saw_gt, saw_lt
+        return saw_gt, True, saw_hs or is_hs
+    return saw_gt, saw_lt, saw_hs
 
 
 def _consume_shell_atom(
@@ -395,25 +399,29 @@ def _consume_shell_atom(
     return None
 
 
-def _finish_word(cur: ShellSegment, word: list[str], *, saw_gt: bool) -> None:
+def _finish_word(
+    cur: ShellSegment, word: list[str], *, saw_gt: bool, saw_hs: bool
+) -> None:
     cur.tokens.append("".join(word))
     if saw_gt:
         cur.redir_tokens.add(len(cur.tokens) - 1)
+    if saw_hs:
+        cur.herestring_tokens.add(len(cur.tokens) - 1)
 
 
 def split_shell_segments(line: str) -> list[ShellSegment]:
     out: list[ShellSegment] = []
     cur = ShellSegment("", [])
     word: list[str] | None = None
-    index, saw_gt, saw_lt = 0, False, False
+    index, saw_gt, saw_lt, saw_hs = 0, False, False, False
     while index < len(line):
         char = line[index]
         if char == "#" and word is None:
             break
         if char.isspace() or _is_shell_op_at(line, index):
             if word is not None:
-                _finish_word(cur, word, saw_gt=saw_gt)
-                word, saw_gt, saw_lt = None, False, False
+                _finish_word(cur, word, saw_gt=saw_gt, saw_hs=saw_hs)
+                word, saw_gt, saw_lt, saw_hs = None, False, False, False
             if _is_shell_op_at(line, index):
                 op = _read_shell_op(line, index)
                 cur = _push_shell_op(op, cur, out)
@@ -432,12 +440,14 @@ def split_shell_segments(line: str) -> list[ShellSegment]:
         ):
             cur.tokens.append("}")
             word.clear()
-            saw_gt, saw_lt = False, False
-        saw_gt, saw_lt = _track_unquoted_redir(line, index, word, saw_gt, saw_lt, cur)
+            saw_gt, saw_lt, saw_hs = False, False, False
+        saw_gt, saw_lt, saw_hs = _track_unquoted_redir(
+            line, index, word, saw_gt, saw_lt, saw_hs, cur
+        )
         word.append(char)
         index += 1
     if word is not None:
-        _finish_word(cur, word, saw_gt=saw_gt)
+        _finish_word(cur, word, saw_gt=saw_gt, saw_hs=saw_hs)
     if cur.tokens or cur.substs:
         out.append(cur)
     return out
