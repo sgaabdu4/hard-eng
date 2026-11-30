@@ -290,7 +290,7 @@ def test_a_stop_asks_git_for_no_answer_that_it_holds(repository: Path) -> None:
     (repository / "work.py").write_text("value = 1\n")
     changed = git_starts(stop)
     assert "decision" not in shown[-1]
-    assert len(changed) == 7
+    assert len(changed) == 6
     assert len([command for command in changed if ":(icase)plan.md" in command]) == 1
 
 
