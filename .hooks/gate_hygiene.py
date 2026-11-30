@@ -731,16 +731,18 @@ def unique_gate_name(base: str, used: set[str]) -> str:
 
 
 def is_generated_project_typecheck(gate: Gate) -> bool:
-    """True when gate is an uncustomized `project-typecheck` (or numbered copy) running `run typecheck`."""
+    """True when gate is an uncustomized `project-typecheck` (or numbered copy) running `<js-manager> run typecheck`."""
     name = gate.get("name", "")
     suffix = name.removeprefix("project-typecheck-")
     numbered = (
         name.startswith("project-typecheck-") and suffix.isascii() and suffix.isdigit()
     )
+    command = gate["command"]
     return (
         (name == "project-typecheck" or numbered)
         and gate.get("role") == "project-typecheck"
-        and gate["command"][1:] == ["run", "typecheck"]
+        and command[1:] == ["run", "typecheck"]
+        and command[0] in JS_MANAGERS
         and gate.get("parallel") in (None, True)
         and set(gate) <= {"name", "role", "command", "parallel"}
     )
