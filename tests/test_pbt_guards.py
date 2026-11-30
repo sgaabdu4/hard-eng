@@ -10,18 +10,11 @@ import plan_tests
 import pytest
 import requirement_registry
 import whole_project
-from conftest import SOURCE, commit, init
+from conftest import SOURCE, seed_repo
 
 
 def _repo(tmp_path: Path, name: str, files: dict[str, str]) -> Path:
-    root = tmp_path / name
-    init(root)
-    for rel, content in files.items():
-        target = root / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-    commit(root, "seed")
-    return root
+    return seed_repo(tmp_path, files, name)
 
 
 @pytest.mark.parametrize(

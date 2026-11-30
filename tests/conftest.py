@@ -183,6 +183,18 @@ def init(root: Path) -> None:
         config.write("[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n")
 
 
+def seed_repo(tmp_path: Path, files: dict[str, str], name: str = "repo") -> Path:
+    root = tmp_path / name
+    root.parent.mkdir(parents=True, exist_ok=True)
+    init(root)
+    for rel, content in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    commit(root, "seed")
+    return root
+
+
 def change(tmp_path: Path, name: str, before: str, after: str) -> Path:
     root = tmp_path / "repo"
     root.parent.mkdir(exist_ok=True)
