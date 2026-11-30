@@ -382,7 +382,7 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     ext_xdg = tmp_path / "ext_xdg"
     ext_uv_toml = _write_uv_toml(
         ext_xdg / "uv" / "uv.toml",
-        f'cache-dir = "{(dart_root / "uv-cache").as_posix()}"\n',
+        f'\ufeffcache-dir = "{(dart_root / "uv-cache").as_posix()}"\n',
     )
     root_resolved = dart_root.resolve()
     root_id = dart_pubspec._dir_identity(root_resolved)
@@ -393,8 +393,10 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     monkeypatch.setattr(tempfile, "tempdir", None)
     monkeypatch.setattr(tempfile, "gettempdir", fail_gettempdir)
     monkeypatch.setenv("TMPDIR", str(repo_tmp))
-    assert bloat_audit.audit_repository(dart_root)["files_scanned"] == 1
-    assert list(repo_tmp.iterdir()) == []
+    assert (
+        bloat_audit.audit_repository(dart_root)["files_scanned"] == 1
+        and list(repo_tmp.iterdir()) == []
+    )
 
     captured = _capture_uv_calls(monkeypatch)
     for var in ("UV_CONFIG_FILE", "UV_CACHE_DIR", "UV_NO_CONFIG"):
@@ -402,21 +404,25 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
     monkeypatch.setenv("HOME", str(dart_root))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(ext_xdg))
     dart_pubspec._load_pubspec_dicts_via_uv(dart_root, ["packages/core/pubspec.yaml"])
-    assert list(repo_tmp.iterdir()) == []
     cmd0, env0, cwd0 = captured[0]
-    assert not dart_pubspec._is_under_dir(Path(cwd0).resolve(), root_resolved, root_id)
+    assert list(repo_tmp.iterdir()) == [] and not dart_pubspec._is_under_dir(
+        Path(cwd0).resolve(), root_resolved, root_id
+    )
     assert "TMPDIR" not in env0 and "HOME" not in env0 and "UV_CONFIG_FILE" not in env0
-    assert "--no-config" in cmd0
-    assert cmd0[cmd0.index("--config-file") + 1] == str(ext_uv_toml.resolve())
-    assert env0["UV_CACHE_DIR"] == str(Path(cwd0) / "uv-cache")
+    assert (
+        "--no-config" in cmd0
+        and cmd0[cmd0.index("--config-file") + 1] == str(ext_uv_toml.resolve())
+        and env0["UV_CACHE_DIR"] == str(Path(cwd0) / "uv-cache")
+    )
     for no_cfg_val in ("true", "y", "t"):
         with monkeypatch.context() as mp:
             mp.setenv("UV_NO_CONFIG", no_cfg_val)
             dart_pubspec._load_pubspec_dicts_via_uv(
                 dart_root, ["packages/core/pubspec.yaml"]
             )
-    for cmd, _, _ in captured[1:4]:
-        assert "--no-config" in cmd and "--config-file" not in cmd
+    assert all(
+        "--no-config" in c and "--config-file" not in c for c, _, _ in captured[1:4]
+    )
     explicit_cfg = _write_uv_toml(tmp_path / "explicit_uv.toml")
     with monkeypatch.context() as mp:
         mp.setenv("UV_NO_CONFIG", "true")
@@ -426,6 +432,24 @@ def test_dart_pubspec_avoids_probing_checkout_tmpdir_and_fails_closed(
         )
     assert captured[4][0][captured[4][0].index("--config-file") + 1] == str(
         explicit_cfg.resolve()
+    )
+    guard_cfgs = (
+        _write_uv_toml(
+            tmp_path / "rel_cache_uv.toml",
+            f'cache-dir = "../{dart_root.name}/.uv-cache"\n',
+        ),
+        _write_uv_toml(tmp_path / "bad_uv.toml", "not valid toml = [\n"),
+    )
+    with monkeypatch.context() as mp:
+        mp.setenv("TMPDIR", str(dart_root.parent))
+        for cfg in guard_cfgs:
+            mp.setenv("UV_CONFIG_FILE", str(cfg))
+            dart_pubspec._load_pubspec_dicts_via_uv(
+                dart_root, ["packages/core/pubspec.yaml"]
+            )
+    assert all(
+        env["UV_CACHE_DIR"] == str(Path(cwd) / "uv-cache")
+        for _, env, cwd in captured[5:7]
     )
 
     for var in ("TEMP", "TMP", "SystemRoot"):
