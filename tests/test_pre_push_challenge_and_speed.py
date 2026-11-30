@@ -1,0 +1,598 @@
+"""Prove pre-push enforces challenge on big Complete-plan changes and eliminates O(N)/redundant push work."""
+
+import json
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import Mock
+
+import challenge
+import gate_config
+import gate_runner
+import gitleaks_scan
+import plans
+import push_text
+import pytest
+import requirement_registry
+import ship_actions
+import tool_setup
+from conftest import commit, default_policy, git, init, record_challenge
+from shipping import ShippingError, ShippingPolicy
+from test_gate_speed import counted_git, started
+from test_push_check import (
+    CI_WORKFLOW,
+    HISTORY_SCAN,
+    WORKFLOW_GATES,
+    Pushed,
+    new_branch_line,
+    no_snapshot,
+    project,
+    push_input,
+    recorded_runs,
+    stub_snapshot,
+    update_line,
+)
+
+
+def _complete_branch(
+    tmp_path: Path,
+    completed_plan: str,
+    *,
+    plan_text: str | None = None,
+    base_plan: str | None = None,
+    app_lines: str = "x = 1\n",
+    add_file: bool = True,
+) -> tuple[Path, str, str]:
+    root = project(tmp_path, pre_push_mutation_seconds=0.0)
+    (root / "existing.py").write_text("value = 1\n")
+    if base_plan is not None:
+        (root / "features/old").mkdir(parents=True, exist_ok=True)
+        (root / "features/old/PLAN.md").write_text(base_plan)
+    base = commit(root, "seed base").strip()
+    git(root, "switch", "-qc", "feature")
+    if plan_text is not None:
+        (root / "features/task").mkdir(parents=True, exist_ok=True)
+        (root / "features/task/PLAN.md").write_text(plan_text)
+    if add_file:
+        (root / "app.py").write_text(app_lines)
+    revision = commit(root, "feature work").strip()
+    return root, base, revision
+
+
+@pytest.mark.parametrize("case", ["missing", "wrong-covers", "unanswered-findings"])
+def test_pre_push_refuses_big_complete_change_before_spared_and_snapshot(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    root, base, revision = _complete_branch(
+        tmp_path, completed_plan, plan_text=completed_plan
+    )
+    if case == "wrong-covers":
+        record_challenge(root, revision, "0" * 40)
+    elif case == "unanswered-findings":
+        record_challenge(
+            root,
+            revision,
+            base,
+            outcome="findings",
+            output_text="app.py:1 leaks handle\nVERDICT: findings\n",
+        )
+    spared = Mock(side_effect=AssertionError("spared must not run before challenge"))
+    monkeypatch.setattr(ship_actions, "spared", spared)
+    started_snap = no_snapshot(monkeypatch)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    expected = {
+        "missing": "has no independent review",
+        "wrong-covers": "does not cover the whole branch",
+        "unanswered-findings": "app.py:1",
+    }[case]
+    with pytest.raises(ValueError, match=expected):
+        ship_actions.pre_push(root)
+    spared.assert_not_called()
+    started_snap.assert_not_called()
+    assert len(ship_actions.worktrees(root)) == 1
+
+
+@pytest.mark.parametrize("case", ["clean", "declined-findings", "not-done"])
+def test_pre_push_allows_valid_challenge_outcomes(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    plan_text = completed_plan
+    if case == "declined-findings":
+        plan_text += "\n- Review declined: app.py:1 leak :: closed by caller\n"
+    root, base, revision = _complete_branch(
+        tmp_path, completed_plan, plan_text=plan_text
+    )
+    if case == "clean":
+        record_challenge(root, revision, base, outcome="clean")
+    elif case == "declined-findings":
+        record_challenge(
+            root,
+            revision,
+            base,
+            outcome="findings",
+            output_text="app.py:1 leak\nVERDICT: findings\n",
+        )
+    else:
+        record_challenge(
+            root, revision, base, outcome="not done: codex is not installed"
+        )
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "draft-plan",
+        "ready-plan",
+        "in-progress-plan",
+        "untouched-historical-complete",
+        "reformatted-historical-complete",
+        "deleted-complete-plan",
+    ],
+)
+def test_pre_push_skips_challenge_for_wip_and_unedited_complete_plans(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    if case in {"draft-plan", "ready-plan", "in-progress-plan"}:
+        status = {
+            "draft-plan": "Draft",
+            "ready-plan": "Ready",
+            "in-progress-plan": "In Progress",
+        }[case]
+        root, base, revision = _complete_branch(
+            tmp_path,
+            completed_plan,
+            plan_text=completed_plan.replace("Status: Complete", f"Status: {status}"),
+        )
+    else:
+        root, base, revision = _complete_branch(
+            tmp_path, completed_plan, base_plan=completed_plan, add_file=True
+        )
+        old_plan = root / "features/old/PLAN.md"
+        if case == "reformatted-historical-complete":
+            old_plan.write_text(completed_plan.replace("\n", "\n\n"))
+            revision = commit(root, f"handle {case}").strip()
+        elif case == "deleted-complete-plan":
+            old_plan.unlink()
+            revision = commit(root, f"handle {case}").strip()
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+
+
+@pytest.mark.parametrize("case", ["small", "docs-only"])
+def test_pre_push_skips_challenge_for_small_and_docs_only_changes(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    root, base, _ = _complete_branch(
+        tmp_path, completed_plan, plan_text=completed_plan, add_file=False
+    )
+    if case == "small":
+        (root / "existing.py").write_text("value = 2\n")
+    else:
+        (root / "README.md").write_text("# Docs\n")
+    revision = commit(root, f"make {case} edit").strip()
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("revision", "target", "base_branch", "base"),
+    [
+        ("0" * 40, "refs/heads/feature", "main", "1" * 40),
+        ("a" * 40, "refs/tags/v1.0", "main", "1" * 40),
+        ("a" * 40, "refs/heads/hard-eng/update", "main", "1" * 40),
+        ("a" * 40, "refs/heads/main", "develop", "1" * 40),
+        ("a" * 40, "refs/heads/master", "develop", "1" * 40),
+        ("a" * 40, "refs/heads/develop", "main", "1" * 40),
+        ("a" * 40, "refs/heads/release", "release", "1" * 40),
+        ("a" * 40, "refs/heads/feature", "main", None),
+    ],
+)
+def test_enforce_push_challenge_excludes_refs_and_empty_remote_with_zero_git_calls(
+    tmp_path: Path,
+    revision: str,
+    target: str,
+    base_branch: str,
+    base: str | None,
+) -> None:
+    policy = default_policy()
+    policy["base"] = base_branch
+    with counted_git() as starts:
+        challenge.enforce_push_challenge(tmp_path, revision, target, policy, base)
+    assert starts == []
+
+
+def test_pre_push_reads_pushed_revision_not_working_tree_or_head(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, base, revision = _complete_branch(
+        tmp_path, completed_plan, plan_text=completed_plan
+    )
+    record_challenge(
+        root,
+        revision,
+        base,
+        outcome="findings",
+        output_text="app.py:1 leak\nVERDICT: findings\n",
+    )
+    plan_file = root / "features/task/PLAN.md"
+    # Uncommitted decline and uncommitted Draft status must never bypass challenge.
+    plan_file.write_text(
+        completed_plan.replace("Status: Complete", "Status: Draft")
+        + "\n- Review declined: app.py:1 leak :: uncommitted excuse\n"
+    )
+    started_snap = no_snapshot(monkeypatch)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    with pytest.raises(ValueError, match="app.py:1"):
+        ship_actions.pre_push(root)
+    started_snap.assert_not_called()
+
+    # Commit the decline on feature, then switch HEAD back to main (non-HEAD push).
+    plan_file.write_text(
+        completed_plan + "\n- Review declined: app.py:1 leak :: closed by caller\n"
+    )
+    answered_rev = commit(root, "record decline").strip()
+    record_challenge(
+        root,
+        answered_rev,
+        base,
+        outcome="findings",
+        output_text="app.py:1 leak\nVERDICT: findings\n",
+    )
+    git(root, "switch", "-q", "main")
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", answered_rev, base))
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+
+    # Non-HEAD push of a commit without a challenge record is still refused while on main.
+    git(root, "switch", "-q", "feature")
+    (root / "app.py").write_text("x = 2\n")
+    unreviewed = commit(root, "more work").strip()
+    git(root, "switch", "-q", "main")
+    started_snap = no_snapshot(monkeypatch)
+    push_input(monkeypatch, update_line("feature", unreviewed, base))
+    with pytest.raises(ValueError, match="has no independent review"):
+        ship_actions.pre_push(root)
+    started_snap.assert_not_called()
+
+
+def test_package_in_submodule_is_o1_without_ls_tree(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    init(root)
+
+    def write_gates(packages: list[dict[str, object]]) -> str:
+        (root / "hard-eng.gates.json").write_text(
+            json.dumps({"packages": packages, "shared": []})
+        )
+        return commit(root, "gates").strip()
+
+    # Root-only package: 0 ls-tree, 0 cat-file, 0 config calls.
+    rev_root = write_gates([{"path": ".", "checks": []}])
+    with counted_git() as starts:
+        assert push_text.package_in_submodule(root, rev_root) is False
+    assert started(starts, "ls-tree") == 0
+    assert started(starts, "cat-file") == 0
+    assert started(starts, "config") == 0
+
+    # Nested package, no .gitmodules: 0 ls-tree, 1 cat-file, 0 config calls.
+    rev_no_mod = write_gates([{"path": "apps/web", "checks": []}])
+    with counted_git() as starts:
+        assert push_text.package_in_submodule(root, rev_no_mod) is False
+    assert started(starts, "ls-tree") == 0
+    assert started(starts, "cat-file") == 1
+    assert started(starts, "config") == 0
+
+    # Valid .gitmodules with component submodule.
+    (root / ".gitmodules").write_text(
+        '[submodule "comp"]\n\tpath = component\n\turl = https://example.test/c\n'
+    )
+    rev_miss = write_gates([{"path": "apps/web", "checks": []}])
+    rev_hit = write_gates([{"path": "component/pkg", "checks": []}])
+    rev_parent = write_gates([{"path": "apps/../other", "checks": []}])
+    with counted_git() as starts:
+        assert push_text.package_in_submodule(root, rev_miss) is False
+        assert push_text.package_in_submodule(root, rev_hit) is True
+        assert push_text.package_in_submodule(root, rev_parent) is True
+    assert started(starts, "ls-tree") == 0
+
+    # Empty .gitmodules (no .path entries) returns False.
+    (root / ".gitmodules").write_text("# comment only\n")
+    rev_empty = write_gates([{"path": "apps/web", "checks": []}])
+    assert push_text.package_in_submodule(root, rev_empty) is False
+
+    # Malformed .gitmodules fails closed to True.
+    (root / ".gitmodules").write_text('[submodule "broken\n')
+    rev_bad = write_gates([{"path": "apps/web", "checks": []}])
+    assert push_text.package_in_submodule(root, rev_bad) is True
+
+
+def test_remote_base_caches_and_minimizes_network_round_trips(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shipping_policy["pre_push_checks"] = "ci"
+    shipping_policy["pre_push_mutation_seconds"] = 0.0
+    monkeypatch.delenv("CI", raising=False)
+    pushed = Pushed(
+        runner,
+        tmp_path,
+        shipping_policy,
+        [HISTORY_SCAN, *WORKFLOW_GATES],
+        CI_WORKFLOW,
+    )
+    revision = pushed.task("new branch work")
+    recorded_runs(monkeypatch)
+    with counted_git() as starts:
+        assert pushed.push(monkeypatch, revision) == 0
+    assert started(starts, "ls-remote") == 1, starts
+    assert started(starts, "fetch") == 0, starts
+
+    # A remote commit missing from the local object store still fetches once.
+    peer = tmp_path.parent / f"{tmp_path.name}-peer"
+    git(tmp_path.parent, "clone", "-q", "-b", "main", str(pushed.bare), str(peer))
+    git(peer, "config", "user.name", "Peer")
+    git(peer, "config", "user.email", "peer@example.invalid")
+    (peer / "remote-only.txt").write_text("from peer\n")
+    remote_tip = commit(peer, "peer commit").strip()
+    git(peer, "push", "-q", "origin", "main")
+    with counted_git() as starts:
+        assert ship_actions.remote_base(pushed.root, "main") == remote_tip
+    assert started(starts, "ls-remote") == 1, starts
+    assert started(starts, "fetch") == 1, starts
+
+
+def _ci_secret_repo(
+    tmp_path: Path,
+    *,
+    scan_git_history: bool = True,
+    history_command: list[str] | None = None,
+    with_workflow: bool = True,
+) -> tuple[Path, str]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    root = tmp_path / "repo"
+    init(root)
+    git(root, "branch", "-M", "main")
+    policy = default_policy()
+    policy["pre_push_checks"] = "ci"
+    gate_entry = dict(HISTORY_SCAN)
+    if history_command is not None:
+        gate_entry["command"] = history_command
+    config: dict[str, object] = {
+        "packages": [],
+        "shipping": policy,
+        "shared": [gate_entry],
+    }
+    if not scan_git_history:
+        config["scan_git_history"] = False
+    (root / "hard-eng.gates.json").write_text(json.dumps(config))
+    if with_workflow:
+        for name, text in CI_WORKFLOW.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+    base = commit(root, "base").strip()
+    (root / "change.py").write_text("value = 1\n")
+    commit(root, "change")
+    return root, base
+
+
+@pytest.mark.parametrize(("ci_env", "expected_offline"), [("", True), ("true", False)])
+def test_commit_secret_scan_skips_load_groups_and_uses_offline_outside_ci(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ci_env: str,
+    expected_offline: bool,
+) -> None:
+    root, base = _ci_secret_repo(tmp_path)
+    if ci_env:
+        monkeypatch.setenv("CI", ci_env)
+    else:
+        monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(
+        gate_config,
+        "load_groups",
+        Mock(side_effect=AssertionError("load_groups must not run")),
+    )
+    batch = Mock()
+    monkeypatch.setattr(tool_setup, "provision_batch", batch)
+    ran: list[list[gate_config.Group]] = []
+
+    def fake_run(groups: list[gate_config.Group], _timeout: float, _base: None) -> bool:
+        ran.append(groups)
+        return False
+
+    monkeypatch.setattr(gate_runner, "run_gates", fake_run)
+    assert gitleaks_scan.commit_secret_scan(root, base, 60.0) == 0
+    batch.assert_called_once()
+    assert batch.call_args.kwargs == {"offline": expected_offline}
+    assert len(ran) == 1 and len(ran[0]) == 1
+    assert f"--log-opts={base}..HEAD" in ran[0][0]["checks"][0]["command"]
+
+    # Default provision_tools(offline=None) preserves 2-arg provision_batch callers.
+    two_arg = Mock()
+    monkeypatch.setattr(tool_setup, "provision_batch", two_arg)
+    tool_setup.provision_tools(root, ran[0], 60.0)
+    two_arg.assert_called_once()
+    assert two_arg.call_args.kwargs == {}
+
+
+def test_secret_history_groups_preserves_security_refusals(tmp_path: Path) -> None:
+    root_off, base_off = _ci_secret_repo(tmp_path / "off", scan_git_history=False)
+    with pytest.raises(ValueError, match="HE-NO-SWITCH-OFF"):
+        gitleaks_scan.secret_history_groups(root_off, base_off)
+
+    bad_cmd = [
+        "gitleaks",
+        "git",
+        ".",
+        "--log-opts=HEAD~1..HEAD",
+        "--report-path",
+        "coverage/gitleaks-history.sarif",
+    ]
+    root_cmd, base_cmd = _ci_secret_repo(tmp_path / "cmd", history_command=bad_cmd)
+    with pytest.raises(ValueError, match="--log-opts=--all"):
+        gitleaks_scan.secret_history_groups(root_cmd, base_cmd)
+
+    root_wf, base_wf = _ci_secret_repo(tmp_path / "wf", with_workflow=False)
+    with pytest.raises(ShippingError, match="workflow"):
+        gitleaks_scan.secret_history_groups(root_wf, base_wf)
+
+
+def test_adr_checks_skip_full_tree_scans_when_no_adr_exists(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "src").mkdir()
+    (root / "src/app.py").write_text("x = 1\n")
+    base = commit(root, "base").strip()
+    (root / "src/app.py").write_text("x = 2\n")
+    commit(root, "edit")
+    with counted_git() as starts:
+        assert plans.accepted_decisions(root) == []
+    assert starts == []
+    with counted_git() as starts:
+        plans.validate_decisions(root, base)
+    assert started(starts, "ls-tree") == 0, starts
+    assert started(starts, "ls-files", "-s") == 0, starts
+
+    # Invalid newly added ADR without Applies to: is still refused.
+    (root / "docs/adr").mkdir(parents=True)
+    (root / "docs/adr/0001-bad.md").write_text("# Bad\n\nStatus: Accepted\n")
+    with pytest.raises(ValueError, match="HE-ADR-SCOPE"):
+        plans.validate_decisions(root, base)
+
+    # Valid Accepted ADR still catches removing the last file under its prefix.
+    (root / "docs/adr/0001-bad.md").write_text(
+        "# Scope\n\nStatus: Accepted\nApplies to: `src/`\n\n## Decision\nKeep src.\n"
+    )
+    with counted_git() as starts:
+        assert len(plans.accepted_decisions(root)) == 1
+    assert started(starts, "ls-files", "docs/adr") == 1, starts
+    (root / "src/app.py").unlink()
+    with pytest.raises(ValueError, match="removes the last file under src/"):
+        plans.validate_decisions(root, base)
+
+
+def test_requirement_registry_runs_one_git_grep_and_lists_only_markdown(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "docs").mkdir()
+    req_id = "REQ" + "-PUSH-CHECK"
+    definition = (
+        "Every pushed revision must pass the configured check before merging to main."
+    )
+    (root / "docs/requirements.md").write_text(
+        f"## {req_id} — Push check\n\nProof: check\n{definition}\n"
+    )
+    (root / "src").mkdir()
+    (root / "src/gate.py").write_text(f"RULE = '{req_id}'\n")
+    (root / "tests").mkdir()
+    (root / "tests/test_gate.py").write_text(
+        f'def test_push_check() -> None:\n    """{req_id}."""\n    assert True\n'
+    )
+    commit(root, "requirements")
+    with counted_git() as starts:
+        requirement_registry.validate_requirements(root)
+    assert started(starts, "grep") == 1, starts
+    assert started(starts, "ls-files", ":(icase)*.md") == 1, starts
+    assert started(starts, "ls-files", "-s") == 0, starts
+
+    # Copying the requirement prose into another markdown file is still caught.
+    (root / "docs/notes.md").write_text(f"# Notes\n\n{definition}\n")
+    with pytest.raises(ValueError, match=f"docs/notes.md copies {req_id}"):
+        requirement_registry.validate_requirements(root)
+
+
+def test_scan_only_snapshot_skips_drop_derived_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    (root / "README.md").write_text("fixture\n")
+    revision = commit(root, "base").strip()
+    dropped = Mock()
+    monkeypatch.setattr(ship_actions, "drop_derived_data", dropped)
+    env = ship_actions.snapshot_environment(root)
+    with ship_actions.snapshot(root, revision, env.copy(), prepare=False):
+        pass
+    dropped.assert_not_called()
+    with ship_actions.snapshot(root, revision, env.copy(), prepare=True):
+        pass
+    dropped.assert_called_once()
+
+
+def test_multi_ref_push_hoists_warn_ssh_and_snapshot_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path)
+    base = git(root, "rev-parse", "HEAD").strip()
+    (root / "a.txt").write_text("a")
+    rev_a = commit(root, "a").strip()
+    (root / "b.txt").write_text("b")
+    rev_b = commit(root, "b").strip()
+    stub_snapshot(monkeypatch, tmp_path)
+    warn = Mock()
+    env = Mock(return_value={})
+    monkeypatch.setattr(ship_actions, "warn_ssh", warn)
+    monkeypatch.setattr(ship_actions, "snapshot_environment", env)
+    push_input(
+        monkeypatch,
+        new_branch_line("one", rev_a),
+        update_line("two", rev_b, base),
+    )
+    monkeypatch.setattr(ship_actions, "remote_base", Mock(return_value=base))
+    assert ship_actions.pre_push(root) == 0
+    warn.assert_called_once()
+    env.assert_called_once()
+
+
+def test_commit_secrets_check_command_keeps_references_and_listings_active(
+    runner: ModuleType,
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from argparse import Namespace
+
+    from project_files import KEPT
+
+    root, base = _ci_secret_repo(tmp_path)
+    git(root, "switch", "-qc", "work")
+    (root / "PLAN.md").write_text(completed_plan)
+    (root / "change.py").write_text("value = 2\n")
+    commit(root, "work")
+    seen_active: list[tuple[bool, bool]] = []
+
+    def fake_scan(_root: Path, _base: str | None, _timeout: float) -> int:
+        seen_active.append(("references" in KEPT, "listings" in KEPT))
+        return 0
+
+    monkeypatch.setattr(runner, "ROOT", root)
+    monkeypatch.setattr(gitleaks_scan, "commit_secret_scan", fake_scan)
+    code = runner.check_command(Namespace(commit_secrets=True, base=base, shard=None))
+    assert code == 0
+    assert seen_active == [(True, True)]
+    assert "references" not in KEPT and "listings" not in KEPT

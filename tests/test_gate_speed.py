@@ -830,7 +830,7 @@ def test_stop_after_a_source_edit_starts_few_git_processes(
     base = edited_project(runner, tmp_path, monkeypatch)
     with counted_git() as starts:
         assert runner.check(base=base, quick=True) == 0
-    assert len(starts) == 31, starts
+    assert len(starts) == 28, starts
 
 
 LOAD_AFTER_CHECK = """

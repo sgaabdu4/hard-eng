@@ -840,8 +840,9 @@ def check_command(args: "Namespace") -> int:
         from gitleaks_scan import commit_secret_scan
         from push_text import push_text_checks
 
-        judged = push_text_checks(ROOT, args.base)
-        return commit_secret_scan(ROOT, args.base, gate_budget(ROOT)) or judged
+        with keeping("references", "listings"):
+            judged = push_text_checks(ROOT, args.base)
+            return commit_secret_scan(ROOT, args.base, gate_budget(ROOT)) or judged
     return check(
         base=args.base,
         plan_stage=args.plan_stage,

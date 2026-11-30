@@ -4,8 +4,9 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from gate_config import SOURCE_FILE, repository_files
+from gate_config import SOURCE_FILE, regular_file
 from plans import _git_output, _is_test
+from project_files import GIT_LISTING
 
 RETIRED_STATUS = re.compile(r"(?m)^Status: Retired\b")
 PROOF_KIND = re.compile(r"(?m)^Proof: (check|guidance) *$")
@@ -104,10 +105,14 @@ def covering_test(root: Path, path: str, line: int, text: str) -> str | None:
     return None
 
 
-def requirement_tests(root: Path) -> dict[str, list[Reference]]:
+def requirement_tests(
+    root: Path, references: list[Reference] | None = None
+) -> dict[str, list[Reference]]:
     """Requirement ID to each covering test: path, line, test name as reported."""
     tests: dict[str, list[Reference]] = {}
-    for path, line, text in requirement_references(root):
+    for path, line, text in (
+        requirement_references(root) if references is None else references
+    ):
         name = covering_test(root, path, line, text)
         if name is None:
             continue
@@ -120,7 +125,7 @@ def unproven_requirements(
     root: Path, entries: dict[str, tuple[str, str]], references: list[Reference]
 ) -> list[str]:
     installed = (root / SOURCE_FILE).is_file() or not (root / "setup.py").is_file()
-    tests = requirement_tests(root)
+    tests = requirement_tests(root, references)
     enforced: set[str] = set()
     linked: set[str] = set()
     for path, _, text in references:
@@ -154,10 +159,23 @@ def copied_requirements(root: Path, entries: dict[str, tuple[str, str]]) -> list
         for sentence in SENTENCE_BOUNDARY.split(definition)
         if len(sentence.split()) >= 8
     ]
+    if not sentences:
+        return []
+    listed = _git_output(
+        root,
+        *GIT_LISTING[1:],
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        ":(icase)*.md",
+    ).split("\0")
     errors: list[str] = []
-    for path in repository_files(root):
-        name = path.relative_to(root).as_posix()
-        if path.suffix.lower() != ".md" or name in REQUIREMENT_FILES:
+    for name in sorted(set(listed) - {""}):
+        path = root / name
+        if name in REQUIREMENT_FILES or not regular_file(path):
             continue
         content = f" {normalized_words(path.read_text(errors='replace'))} "
         errors += [

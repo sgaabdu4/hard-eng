@@ -741,3 +741,33 @@ def line_coverage(
         directory,
         reports.expected_coverage(path, kind, directory, expected),
     )
+
+
+def record_challenge(
+    root: Path,
+    revision: str,
+    covers: str | None,
+    outcome: str = "clean",
+    output_text: str = "",
+    reviewer: str = "codex",
+) -> Path:
+    common = Path(
+        git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    )
+    folder = common / "hard-eng/challenge"
+    folder.mkdir(parents=True, exist_ok=True)
+    output = folder / f"{revision}.txt"
+    output.write_text(output_text or f"VERDICT: {outcome}\n")
+    record = folder / f"{revision}.json"
+    record.write_text(
+        json.dumps(
+            {
+                "reviewer": reviewer,
+                "revision": revision,
+                "outcome": outcome,
+                "covers": covers,
+                "output": str(output),
+            }
+        )
+    )
+    return record

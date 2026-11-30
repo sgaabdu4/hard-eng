@@ -99,6 +99,47 @@ def _branch_change(root: Path, point: str) -> tuple[list[str], list[str], list[s
     return status, counts, untracked
 
 
+def _committed_change(
+    root: Path, point: str, revision: str
+) -> tuple[list[str], list[str]]:
+    parts = _git_output(
+        root, "diff", "--raw", "--numstat", "--no-renames", "-z", point, revision, "--"
+    ).split("\0")
+    status: list[str] = []
+    index = 0
+    while index + 1 < len(parts) and parts[index].startswith(":"):
+        status.extend((parts[index].rsplit(" ", 1)[-1], parts[index + 1]))
+        index += 2
+    return status, [entry for entry in parts[index:] if entry]
+
+
+def _has_blob(root: Path, revision: str, name: str) -> bool:
+    spec = f"{revision}:{name}"
+    return (
+        subprocess.run(
+            ["git", "cat-file", "-e", spec],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def _resolve_change(
+    root: Path,
+    point: str,
+    revision: str | None,
+    diff: tuple[list[str], list[str]] | None,
+) -> tuple[list[str], list[str], list[str]]:
+    if diff is not None:
+        return diff[0], diff[1], []
+    if revision is not None:
+        return *_committed_change(root, point, revision), []
+    return _branch_change(root, point)
+
+
 def _counted_lines(counts: list[str], names: set[str]) -> tuple[int, list[str]] | str:
     """Changed lines, the test files that lose lines, or the first reason a file needs a plan."""
     total = 0
@@ -115,16 +156,19 @@ def _counted_lines(counts: list[str], names: set[str]) -> tuple[int, list[str]] 
     return total, sorted(losing)
 
 
-def _removed_check(root: Path, point: str, names: list[str]) -> str | None:
+def _removed_check(
+    root: Path, point: str, names: list[str], *, revision: str | None = None
+) -> str | None:
     """The reason a test file loses more than import lines and empty lines, or None."""
     from comments import DIFF, HASH, SLASH, changed_lines, import_or_empty
 
     for name in names:
         if Path(name).suffix not in HASH | SLASH:
             return f"it removes lines from the test file {name}"
+    target = [point, revision] if revision is not None else [point]
     try:
         diff = subprocess.check_output(
-            [*DIFF, point, "--", *(f":(literal){name}" for name in names)],
+            [*DIFF, *target, "--", *(f":(literal){name}" for name in names)],
             cwd=root,
             text=True,
             errors="replace",
@@ -138,12 +182,17 @@ def _removed_check(root: Path, point: str, names: list[str]) -> str | None:
     return None
 
 
-def configured_packages(root: Path) -> dict[str, Group]:
+def configured_packages(root: Path, *, revision: str | None = None) -> dict[str, Group]:
     try:
-        config = parse_config(
-            (root / "hard-eng.gates.json").read_text(), require_impact_review=False
+        text = (
+            (root / "hard-eng.gates.json").read_text()
+            if revision is None
+            else _git_output(
+                root, "cat-file", "blob", f"{revision}:hard-eng.gates.json"
+            )
         )
-    except (OSError, ValueError, TypeError):
+        config = parse_config(text, require_impact_review=False)
+    except (OSError, ValueError, TypeError, subprocess.CalledProcessError):
         return {}
     return {group["path"]: group for group in config["packages"]}
 
@@ -153,6 +202,8 @@ def update_written(
     point: str,
     names: set[str],
     found: tuple[str, str] | None = None,
+    *,
+    revision: str | None = None,
 ) -> set[str]:
     """Paths a verified Hard Eng update in this branch wrote, scaffold and setup edits alike."""
     from ci_setup import setup_written
@@ -164,6 +215,10 @@ def update_written(
     )
 
     if not any(maybe_installed(name) for name in names):
+        return set()
+    if revision is not None and not (
+        _has_blob(root, revision, SOURCE_FILE) and _tip(root, "HEAD") == revision
+    ):
         return set()
     if (found := found or update_since(root, point)) is None:
         return set()
@@ -288,6 +343,8 @@ def _verdict(
     untracked: list[str],
     names: set[str],
     packages: dict[str, Group],
+    *,
+    revision: str | None = None,
 ) -> tuple[bool, str]:
     def documentation(name: str) -> bool:
         return is_documentation(Path(name), owner_language(packages, name))
@@ -321,7 +378,7 @@ def _verdict(
         return False, f"it changes {len(names)} files, more than {MAX_SMALL_FILES}"
     if total > MAX_SMALL_LINES:
         return False, f"it changes {total} lines, more than {MAX_SMALL_LINES}"
-    if losing and (reason := _removed_check(root, point, losing)):
+    if losing and (reason := _removed_check(root, point, losing, revision=revision)):
         return False, reason
     plural = "file" if len(names) == 1 else "files"
     return True, f"{len(names)} {plural}, {total} changed lines"
@@ -346,23 +403,45 @@ def merge_point(root: Path) -> str | None:
     return None
 
 
-def size_verdict(root: Path) -> tuple[bool, str]:
+def size_verdict(
+    root: Path,
+    *,
+    revision: str | None = None,
+    point: str | None = None,
+    packages: dict[str, Group] | None = None,
+    diff: tuple[list[str], list[str]] | None = None,
+) -> tuple[bool, str]:
     """Whether the whole branch change, not just this session's, is small, and the first reason."""
-    point = merge_point(root) or default_branch_point(root)
-    if point is None:
+    base_point = (
+        point
+        or (merge_point(root) if revision is None else None)
+        or default_branch_point(root)
+    )
+    if base_point is None:
         return False, "the branch point with the default branch cannot be found"
     try:
-        status, counts, untracked = _branch_change(root, point)
+        status, counts, untracked = _resolve_change(root, base_point, revision, diff)
     except (subprocess.CalledProcessError, OSError):
         return False, "the change cannot be measured"
     names = {name for name in status[1::2] + untracked if name}
     if not names:
         return True, NO_CHANGE
-    names -= update_written(root, point, names)
+    names -= update_written(root, base_point, names, revision=revision)
     if not names:
         return True, "only files the verified Hard Eng update wrote"
-    packages = configured_packages(root)
-    return _verdict(root, point, status, counts, untracked, names, packages)
+    resolved_packages = (
+        configured_packages(root, revision=revision) if packages is None else packages
+    )
+    return _verdict(
+        root,
+        base_point,
+        status,
+        counts,
+        untracked,
+        names,
+        resolved_packages,
+        revision=revision,
+    )
 
 
 def judged_point(root: Path) -> str | None:
