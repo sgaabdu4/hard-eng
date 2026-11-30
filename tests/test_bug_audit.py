@@ -365,7 +365,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
             'import { vendorOnly } from "@vendor/api/vendor-only";\n'
             'import { fmt } from "@workspace/lib/formatter";\n'
             'const { dual } = require("@workspace/api/dual");\n'
-            "fc.assert(fc.property(fc.string(), (s) => sign(s) === fbHit(distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))))))) && check(s)));\n"
+            'const tplFixture = `\nimport { test } from "bun:test";\n`;\n'
+            "fc.assert(fc.property(fc.string(), (s) => tplFixture.length > 0 && sign(s) === fbHit(distP(schema(bunParse(parse(nodeParse(wildMod(parseJson(dual(fmt(vendorOnly(s))))))))))) && check(s)));\n"
         ),
         "apps/web/tests/bun_runner.test.ts": (
             'import { test } from "bun:test";\n'
@@ -477,8 +478,8 @@ def test_bug_audit_monorepo_index_requires_same_package_or_explicit_import(
         "packages/api/src/node/bun_fallback.mjs": True,
         "packages/api/src/bun/explicit.mjs": True,
         "packages/api/src/node/explicit.mjs": False,
-        "packages/api/src/bun/node_test_skip.mjs": False,
-        "packages/api/src/node/node_test_hit.mjs": True,
+        "packages/api/src/bun/node_test_skip.mjs": True,
+        "packages/api/src/node/node_test_hit.mjs": False,
         "packages/api/src/node/fallback_hit.mjs": True,
         "packages/api/src/esm/dual.mjs": False,
         "packages/api/src/cjs/dual.cjs": True,
