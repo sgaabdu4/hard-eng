@@ -11,7 +11,9 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 
 ## Required environments
 
-- `environments/local.json` and `environments/production.json` are always required when active.
+- `environments/local.json` is always required when active.
+- When `shipping.environments` is set, it names the project's environments: it must include `"local"`, and each listed name needs its file. A project that has no production yet lists `["local", "staging"]` and adds `"production"` with its first production deploy.
+- When `shipping.environments` is not set, `environments/production.json` is also required.
 - `environments/staging.json` is required when `"staging"` is listed in `shipping.environments`, when `environments/staging.json` exists, or when `trello.json` exists at the repository root.
 - Any extra environment name listed in `shipping.environments` must have a matching `environments/<name>.json`, every tracked `environments/<name>.json` must appear in `shipping.environments` when that key is set, and nested or non-JSON files under `environments/` fail.
 - `environments` and `environments/*` edits always require a plan (protected in `.hooks/change_size.py`).
