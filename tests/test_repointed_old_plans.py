@@ -643,6 +643,33 @@ def test_acceptance_normalization_does_not_mask_test_ref_before_arrow_when_tail_
         is False
     )
 
+    middle_req = (
+        "- [x] Ruff settings fail → `tests/test_strict.py::test_ruff_old`; "
+        "smoke job runs `tests/smoke.py::test_auth`; "
+        "gate flags → `tests/test_setup.py::test_gate_old`."
+    )
+    middle_base = completed_plan.replace(ROW, middle_req)
+    assert (
+        plan_text_unchanged(middle_base, middle_base.replace("test_auth", "test_noop"))
+        is False
+    )
+    assert (
+        plan_text_unchanged(
+            middle_base, middle_base.replace("test_ruff_old", "test_ruff_new")
+        )
+        is True
+    )
+
+    semi_refs = (
+        "- [x] Check both → `tests/a.py::test_one`; `tests/b.py::test_two`; "
+        "gate flags → `tests/c.py::test_three`."
+    )
+    semi_base = completed_plan.replace(ROW, semi_refs)
+    assert (
+        plan_text_unchanged(semi_base, semi_base.replace("test_two", "test_two_new"))
+        is True
+    )
+
     no_arrow = completed_plan.replace(
         ROW, "- [x] Run `tests/smoke.py::test_auth` in src/ smoke job."
     )

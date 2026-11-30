@@ -198,6 +198,13 @@ def plan_words(text: str) -> list[str]:
     return [word for line in text.splitlines() for word in _line_words(line)]
 
 
+def _is_ref_continuation(part: str) -> bool:
+    return bool(
+        TEST_REFERENCE.search(part)
+        and REF_CONNECTORS.fullmatch(TEST_REFERENCE.sub("", part))
+    )
+
+
 def _normalize_clause(clause: str) -> str:
     arrows = list(ACCEPTANCE_ARROW.finditer(clause))
     if not arrows:
@@ -206,22 +213,26 @@ def _normalize_clause(clause: str) -> str:
     tail = clause[cut:]
     if not TEST_REFERENCE.search(tail):
         return clause
-    if REF_CONNECTORS.fullmatch(TEST_REFERENCE.sub("", tail)):
+    if _is_ref_continuation(tail):
         return clause[:cut] + " <TEST_REFS>"
     return clause[:cut] + TEST_REFERENCE.sub("<TEST_REF>", tail)
 
 
 def normalize_acceptance_line(line: str) -> str:
-    if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
+    if (
+        not CHECKBOX_REST.match(line)
+        or not TEST_REFERENCE.search(line)
+        or not ACCEPTANCE_ARROW.search(line)
+    ):
         return line
-    arrows = list(ACCEPTANCE_ARROW.finditer(line))
-    if not arrows:
-        return line
-    if len(arrows) == 1:
-        return _normalize_clause(line)
     merged: list[str] = []
     for part in line.split(";"):
-        if merged and not ACCEPTANCE_ARROW.search(part):
+        if (
+            merged
+            and ACCEPTANCE_ARROW.search(merged[-1])
+            and not ACCEPTANCE_ARROW.search(part)
+            and _is_ref_continuation(part)
+        ):
             merged[-1] += ";" + part
         else:
             merged.append(part)
