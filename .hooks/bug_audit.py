@@ -50,7 +50,8 @@ JS_REQUIRE_STR_RE = re.compile(
     r"""(?:(?<![.\w$])|(?<=\.\.\.))(?:module\s*\.\s*)?require\s*\(\s*['"]([^.'" ][^'"]*)['"]\s*\)"""
 )
 TS_TYPE_ONLY_STMT_RE = re.compile(
-    r"""^\s*(?:export\s+type\b|import\s+type(?:\s*[*{]|\s+[\w$]+\s+from\s*['"]))"""
+    r"^\s*(?:export\s+type\b|"
+    r"""(?:export\s+)?import\s+type(?:\s*[*{]|\s+[\w$]+(?:\s+from\s*['"]|\s*=\s*require\s*\()))"""
 )
 TS_NAMED_ONLY_RE = re.compile(r"^\s*(?:import|export)\s*\{([^}]*)\}\s*from\b")
 JS_IMPORT_BEFORE_STR_RE = re.compile(
