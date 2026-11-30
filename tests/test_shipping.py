@@ -196,6 +196,7 @@ class FakeGitHub:
         self.job: object = None
         self.collaborators: object = [[_OWNER]]
         self.codeowners: dict[str, str] = {}
+        self.base_files: dict[str, str] = {}
         self.comparison: object = {"behind_by": 0}
         self.calls: list[tuple[str, ...]] = []
         self.setting_reads: list[tuple[str, ...]] = []
@@ -230,11 +231,21 @@ class FakeGitHub:
                 raise shipping.ShippingError("gh query failed")
             return self.attachment_response
         endpoint = args[-1]
-        path = endpoint.partition("/contents/")[2].partition("?")[0]
+        path, _, query = endpoint.partition("/contents/")[2].partition("?")
         if path:
-            if path not in self.codeowners:
+            ref = query.partition("ref=")[2].partition("&")[0]
+            base = self.pulls[0].get("base")
+            head = self.pulls[0].get("head")
+            base_sha = str(base.get("sha") or "") if isinstance(base, dict) else ""
+            head_sha = str(head.get("sha") or "") if isinstance(head, dict) else ""
+            store = (
+                self.base_files
+                if ref and base_sha and ref == base_sha and ref != head_sha
+                else self.codeowners
+            )
+            if path not in store:
                 raise shipping.ShippingError("gh query failed")
-            return self.codeowners[path]
+            return store[path]
         payloads = {
             "/files?": self.file_payload,
             "/check-runs?": self.check_payload,

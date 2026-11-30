@@ -1,9 +1,17 @@
 """Whether a test that a plan names as `path::name` exists: one definition form per file kind."""
 
 import re
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from plans import CHECKBOX_REST, _is_test, line_references, plan_status
+from plans import (
+    CHECKBOX_REST,
+    TEST_REFERENCE,
+    _is_test,
+    is_plan_path,
+    line_references,
+    plan_status,
+)
 from source_scan import code_without_comments
 
 ACCEPTANCE_HEADING = re.compile(r"(?m)^## Acceptance \+ steps\s*$")
@@ -144,3 +152,119 @@ def unchanged_plan_test_problem(
                 + ", ".join(f"{found} (line {lines[found]})" for found in missing)
                 + ". Update that plan to the replacement test"
             )
+
+
+ACCEPTANCE_ARROW = re.compile(r"(?:→|->)")
+REF_CONNECTORS = re.compile(
+    r"^[\s,.;:()+/&-]*(?:(?:and|or)[\s,.;:()+/&-]*)*$", re.IGNORECASE
+)
+LEADING_BULLET = re.compile(r"^\s*[-*+]\s+")
+LEADING_NUMBER = re.compile(r"^\s*(\d+)[.)]\s+")
+THEMATIC_BREAK = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+TABLE_RULE = re.compile(r"^:?-+:?$")
+ESCAPED = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|])")
+
+
+def _words(text: str) -> list[str]:
+    """The words of one run of text without the backslashes, and without the `*` and `_` that a formatter moves round a word."""
+    found = []
+    for word in text.split():
+        word = ESCAPED.sub(r"\1", word)
+        if "`" not in word:
+            word = word.strip("*_") or word.strip()
+        if word:
+            found.append(word)
+    return found
+
+
+def _line_words(line: str) -> list[str]:
+    if THEMATIC_BREAK.match(line):
+        return ["---"]
+    if line.lstrip().startswith("|"):
+        found = ["|"]
+        for cell in line.strip().strip("|").split("|"):
+            found += ["---"] if TABLE_RULE.match(cell.strip()) else _words(cell)
+            found.append("|")
+        return found
+    if LEADING_BULLET.match(line):
+        return ["-", *_words(LEADING_BULLET.sub("", line, 1))]
+    if numbered := LEADING_NUMBER.match(line):
+        return [f"{numbered[1]}.", *_words(LEADING_NUMBER.sub("", line, 1))]
+    return _words(line)
+
+
+def plan_words(text: str) -> list[str]:
+    """The words of a plan, the same after a formatter rewraps lines, moves list markers, emphasis marks and escapes, pads a table or redraws its rules."""
+    return [word for line in text.splitlines() for word in _line_words(line)]
+
+
+def normalize_acceptance_line(line: str) -> str:
+    if not CHECKBOX_REST.match(line) or not TEST_REFERENCE.search(line):
+        return line
+    arrows = list(ACCEPTANCE_ARROW.finditer(line))
+    if arrows:
+        cut = arrows[-1].end()
+        tail = line[cut:]
+        if TEST_REFERENCE.search(tail) and REF_CONNECTORS.fullmatch(
+            TEST_REFERENCE.sub("", tail)
+        ):
+            return line[:cut] + " <TEST_REFS>"
+    return TEST_REFERENCE.sub("<TEST_REF>", line)
+
+
+def words_without_acceptance_refs(text: str) -> list[str] | None:
+    """Words of a Complete plan with acceptance test references normalized so test-ref-only repairs match."""
+    if plan_status(text) != "Complete":
+        return None
+    span = acceptance_span(text)
+    if span is None:
+        return None
+    start, end = span
+    body = "\n".join(
+        normalize_acceptance_line(line) for line in text[start:end].splitlines()
+    )
+    return plan_words(f"{text[:start]}\n{body}\n{text[end:]}")
+
+
+def plan_text_unchanged(before: str | None, after: str) -> bool:
+    """The same words, or a Complete plan whose only change is the targets after `→` on its checkboxes."""
+    if before is None:
+        return False
+    if plan_words(before) == plan_words(after):
+        return True
+    kept = words_without_acceptance_refs(after)
+    return kept is not None and kept == words_without_acceptance_refs(before)
+
+
+def plan_item_unchanged(
+    item: Mapping[str, object],
+    after: str,
+    read_before: Callable[[str], Sequence[str | None] | str | None] | None,
+    *,
+    complete_only: bool = False,
+) -> bool:
+    """Whether a PR or diff plan item is an existing plan whose text is unchanged (same words, or Complete with only acceptance test refs repointed)."""
+    if read_before is None or item.get("status") in {"added", "copied", "removed"}:
+        return False
+    if complete_only and plan_status(after) != "Complete":
+        return False
+    if item.get("status") == "renamed":
+        previous = item.get("previous_filename")
+        if not isinstance(previous, str) or not previous:
+            return False
+        old_name = previous
+    else:
+        old_name = str(item["filename"])
+    if not is_plan_path(Path(old_name)):
+        return False
+    before = read_before(old_name)
+    texts = (before,) if before is None or isinstance(before, str) else tuple(before)
+    if not texts:
+        return False
+    return all(
+        plan_text_unchanged(text, after)
+        and (
+            not complete_only or (text is not None and plan_status(text) == "Complete")
+        )
+        for text in texts
+    )

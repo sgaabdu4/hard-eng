@@ -6,9 +6,10 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from gate_config import JsonObject, JsonValue
 from project_files import GIT_LISTING
@@ -304,6 +305,7 @@ def pull_problem(pull: JsonObject, root: Path, number: int) -> str | None:
                 (number, str(_at(pull, "head", "sha") or "")),
                 body,
                 policy["ui_paths"],
+                str(_at(pull, "base", "sha") or ""),
             )
         )
     ):
@@ -325,6 +327,7 @@ def ready_problem(pull: _PullRequest, root: Path, number: int) -> str | None:
             },
             "base": {
                 "ref": pull.base_ref,
+                "sha": pull.base_sha,
                 "repo": {"full_name": pull.base_repository},
             },
             "body": pull.body,
@@ -375,13 +378,21 @@ def _local_changed_files(root: Path, base: str) -> list[dict[str, JsonValue]]:
                 prev, curr = tokens[idx], tokens[idx + 1]
                 idx += 2
                 items.append(
-                    {"filename": curr, "previous_filename": prev, "status": "renamed"}
+                    {
+                        "filename": curr,
+                        "previous_filename": prev,
+                        "status": "copied" if status.startswith("C") else "renamed",
+                    }
                 )
                 seen.add(curr)
             elif idx < len(tokens):
                 curr = tokens[idx]
                 idx += 1
-                kind = "removed" if status == "D" else "modified"
+                kind = (
+                    "added"
+                    if status == "A"
+                    else ("removed" if status == "D" else "modified")
+                )
                 items.append({"filename": curr, "status": kind})
                 seen.add(curr)
     untracked = subprocess.run(
@@ -506,6 +517,11 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
         except ValueError as error:
             problems.append(str(error))
         else:
+            from change_size import held_text
+
+            before_refs = tuple(
+                dict.fromkeys(r for r in (ref, default_branch_point(root)) if r)
+            )
             _attach_local_patches(root, ref, files, policy["ui_paths"])
             problems.extend(
                 _ui_form_problems(
@@ -514,6 +530,10 @@ def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
                     policy["ui_paths"],
                     lambda plan: (root / plan).read_text(),
                     gitlab=_local_gitlab_context(root),
+                    read_before=lambda old_name: [
+                        held_text(root, reference, old_name)
+                        for reference in before_refs
+                    ],
                 )
             )
     if problems:
@@ -604,6 +624,63 @@ def _source_texts(
     return dict(zip(unique, parallel_map(load, unique), strict=True))
 
 
+def _plan_reference_problems(
+    files: list[dict[str, JsonValue]],
+    visible: list[str],
+    body: str,
+    note: bool,
+    read_plan: Callable[[str], str],
+    read_before: Callable[[str], Sequence[str | None] | str | None] | None,
+) -> list[str]:
+    from plan_parent import named_parents
+    from plan_tests import plan_item_unchanged
+    from plans import is_plan_path
+    from project_files import parallel_map
+    from ui_proof import plans_reference_problem, reference_problem
+
+    plan_items = [
+        item
+        for item in files
+        if is_plan_path(Path(str(item["filename"]))) and item.get("status") != "removed"
+    ]
+    if not plan_items:
+        problem = reference_problem("", visible, body, note)
+        return [problem] if problem else []
+
+    def load_one(
+        item: dict[str, JsonValue],
+    ) -> tuple[str, str | None, str | None]:
+        plan = str(item["filename"])
+        try:
+            after = read_plan(plan)
+        except (OSError, ValueError) as error:
+            return (
+                plan,
+                None,
+                f"The plan {plan} cannot be read at the PR head ({error})",
+            )
+        if plan_item_unchanged(item, after, read_before, complete_only=True):
+            return plan, None, None
+        return plan, after, None
+
+    loaded = parallel_map(load_one, plan_items)
+    problems = [err for _, _, err in loaded if err is not None]
+    texts = {plan: text for plan, text, _ in loaded if text is not None}
+    if texts:
+        parents = named_parents(texts)
+        active = [text for plan, text in texts.items() if plan not in parents]
+        problem = (
+            plans_reference_problem(active, visible, body, note)
+            if active
+            else reference_problem("", visible, body, note)
+        )
+        if problem:
+            problems.append(problem)
+    elif not problems and (problem := reference_problem("", visible, body, note)):
+        problems.append(problem)
+    return problems
+
+
 def _ui_form_problems(
     files: list[dict[str, JsonValue]],
     body: str,
@@ -611,10 +688,9 @@ def _ui_form_problems(
     read_plan: Callable[[str], str],
     *,
     gitlab: tuple[str, str | None] | None = None,
+    read_before: Callable[[str], Sequence[str | None] | str | None] | None = None,
 ) -> list[str]:
     from look import block_problem
-    from plan_parent import named_parents
-    from plans import is_plan_path
     from ship_evidence import (
         UI_APPEARANCE_UNCHANGED,
         after_attachment_count,
@@ -623,8 +699,6 @@ def _ui_form_problems(
     from ui_proof import (
         Change,
         file_names,
-        plans_reference_problem,
-        reference_problem,
         ui_names,
         visible_files,
     )
@@ -660,31 +734,12 @@ def _ui_form_problems(
         Change(name, patch, source_texts.get(name)) for name, patch in raw_changes
     ]
     visible = visible_files(changes)
-    note = bool(UI_APPEARANCE_UNCHANGED.search(body))
-    plans = [
-        str(item["filename"])
-        for item in files
-        if is_plan_path(Path(str(item["filename"]))) and item.get("status") != "removed"
-    ]
-    if not plans:
-        if problem := reference_problem("", visible, body, note):
-            problems.append(problem)
+    if not visible:
         return problems
-    texts: dict[str, str] = {}
-    for plan in plans:
-        try:
-            texts[plan] = read_plan(plan)
-        except (OSError, ValueError) as error:
-            problems.append(f"The plan {plan} cannot be read at the PR head ({error})")
-    if texts:
-        parents = named_parents(texts)
-        if problem := plans_reference_problem(
-            [text for plan, text in texts.items() if plan not in parents],
-            visible,
-            body,
-            note,
-        ):
-            problems.append(problem)
+    note = bool(UI_APPEARANCE_UNCHANGED.search(body))
+    problems.extend(
+        _plan_reference_problems(files, visible, body, note, read_plan, read_before)
+    )
     return problems
 
 
@@ -694,6 +749,7 @@ def ui_problems(
     pull: tuple[int, str],
     body: str,
     patterns: list[str],
+    base_sha: str = "",
 ) -> list[str]:
     """List all screen-evidence form faults of a PR that changes a UI file."""
     from shipping import ShippingError, gh
@@ -706,11 +762,26 @@ def ui_problems(
     except ShippingError as error:
         return [f"The list of files that the PR changes is unavailable ({error})"]
 
-    def read_remote_plan(plan: str) -> str:
-        endpoint = f"repos/{owner}/{name}/contents/{plan}?ref={head_sha}"
+    def read_remote(plan: str, ref: str) -> str:
+        endpoint = (
+            f"repos/{owner}/{name}/contents/{quote(plan, safe='/')}"
+            f"?ref={quote(ref, safe='')}"
+        )
         return gh(root, "api", "-H", "Accept: application/vnd.github.raw", endpoint)
 
-    return _ui_form_problems(files, body, patterns, read_remote_plan)
+    def read_remote_base(plan: str) -> str | None:
+        try:
+            return read_remote(plan, base_sha)
+        except (OSError, ValueError):
+            return None
+
+    return _ui_form_problems(
+        files,
+        body,
+        patterns,
+        lambda plan: read_remote(plan, head_sha),
+        read_before=read_remote_base if base_sha else None,
+    )
 
 
 def ui_problem(
@@ -719,7 +790,8 @@ def ui_problem(
     pull: tuple[int, str],
     body: str,
     patterns: list[str],
+    base_sha: str = "",
 ) -> str | None:
     """The screen-evidence form of a PR that changes a UI file; CI has no captures, so it checks forms only."""
-    problems = ui_problems(root, repository, pull, body, patterns)
+    problems = ui_problems(root, repository, pull, body, patterns, base_sha)
     return "\n".join(problems) if problems else None

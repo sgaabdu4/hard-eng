@@ -1,0 +1,64 @@
+# Exclude unedited historical Complete plans from pr-text ux_reference checks
+
+Status: Complete
+
+## Outcome + scope
+
+Exclude historical `Status: Complete` plans whose only change is formatting or acceptance test-reference repointing (`plan_tests.plan_text_unchanged`) when `pr-text` validates `ux_reference`, and unify the same exclusion rule across `pr_text.py`, `gitlab_ship.py`, `ship_scope.py`, and `challenge.py`. Non-goals: weakening `ux_reference` checks on added, non-Complete, or edited plans, changing `local_ui_proof.py` browser/look proof rules, or changing PR body size/diagram checks.
+
+## Sources + coverage
+
+Sources: N/A — GitHub issue #796 and the task brief are the only sources; verified directly against `.hooks/pr_text.py`, `.hooks/local_ui_proof.py`, `.hooks/change_size.py`, `.hooks/plan_tests.py`, `.hooks/gitlab_ship.py`, `.hooks/ship_scope.py`, and `.hooks/challenge.py`.
+Deliverables: None
+
+## Repository context
+
+Owners:
+- `.hooks/plan_tests.py` (`plan_words`, `words_without_acceptance_refs`, `plan_text_unchanged`, and the new `plan_item_unchanged`) owns the rule for unchanged historical plans (moved from `.hooks/change_size.py` to keep `change_size.py` under `HE-FILE-LENGTH`).
+- `.hooks/change_size.py` (`unedited_plans`, `reformatted_plans`, `held_text`) reuses `.hooks/plan_tests.py` for local branch plan filtering.
+- `.hooks/pr_text.py` (`_plan_reference_problems`, `_ui_form_problems`, `ui_problems`, `pull_problem`, `ready_problem`, `_local_pr_text`, `_local_changed_files`) owns GitHub and local PR text checks.
+- `.hooks/gitlab_ship.py` (`_gitlab_before_reader`, `gitlab_mr_text_problem`) owns GitLab MR text checks.
+- `.hooks/ship_scope.py` (`plan_in`) owns delivered-stage plan detection.
+- `.hooks/challenge.py` (`_edited_complete_plan`, `declined_findings`) owns pre-push challenge plan detection.
+
+Same cause: Earlier fix `c5c07f7a8` ("Treat an old Complete plan that only repoints test names as no plan of the change") helped `local_ui_proof.py` (via `unedited_plans`) and `ship_scope.py` (`plan_in`), but did not cover `pr_text.py` (GitHub remote, local `--body-file`, and GitLab MR callers) or `challenge.py` (`_edited_complete_plan` still used `plan_words` alone, and `declined_findings` read all diffed plans). Searched every caller of `plans_reference_problem`, `reference_problem`, `is_plan_path`, `unedited_plans`, `plan_text_unchanged`, and `plan_words` across `.hooks/`; all affected callers are updated together here.
+Single source: Unchanged historical plan detection lives only in `.hooks/plan_tests.py` (`plan_text_unchanged` and `plan_item_unchanged`, re-exported by `.hooks/change_size.py`). Searched `.hooks/` for copies: `.hooks/challenge.py` had a `plan_words` copy in `_edited_complete_plan`, and `.hooks/ship_scope.py` duplicated item status/rename lookup in `plan_in`; both now call `.hooks/plan_tests.py`, and `.hooks/pr_text.py` and `.hooks/gitlab_ship.py` share `_ui_form_problems` calling `plan_item_unchanged`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: None
+Authority: Autonomous: the coordinator brief authorized fixing GitHub issue #796 on a worktree branch and opening a PR to `develop` without merging.
+
+## Acceptance + steps
+
+- [x] Remote GitHub `pr-text` (`pr_text_command`, `event_problem`, and `ready_problem`) excludes a historical `Status: Complete` plan with only acceptance test-ref updates (or renames with test-ref updates) beside an active UI plan, without querying base contents for added plans → `tests/test_repointed_old_plans.py::test_pr_text_remote_excludes_repointed_historical_complete_plan_beside_active_ui_plan`.
+- [x] Local `pr-text --body-file` excludes a test-ref-only historical `Status: Complete` plan matching `local_ui_proof.py`, while still refusing prose edits, added not-applicable Complete plans, non-Complete plans, and `UI appearance: unchanged` with no active plan → `tests/test_repointed_old_plans.py::test_pr_text_local_body_file_excludes_repointed_historical_complete_plan_and_keeps_strict_guards`.
+- [x] Remote `pr-text` still refuses real prose edits, `Ready`→`Complete` edits, format-only non-Complete plans, added not-applicable plans, non-plan files renamed to plan paths, missing/unreadable base copies, and `UI appearance: unchanged` when only unedited historical plans exist → `tests/test_repointed_old_plans.py::test_pr_text_remote_strict_guards_catch_edited_added_non_complete_missing_base_and_no_active_plan`.
+- [x] GitLab `gitlab_mr_text_problem` excludes a test-ref-only historical `Status: Complete` plan and fails closed on edited plans or missing base SHA → `tests/test_repointed_old_plans.py::test_gitlab_mr_text_excludes_repointed_historical_complete_plan_and_enforces_strict_guards`.
+- [x] Pre-push `challenge` (`enforce_push_challenge` and `declined_findings`) ignores a test-ref-only historical `Status: Complete` plan while still catching real edits → `tests/test_repointed_old_plans.py::test_push_challenge_and_declined_findings_ignore_repointed_historical_complete_plan`.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On `origin/develop` (`4fb525bc7`), `uv sync --locked && uv run --no-sync pytest tests/test_pr_text.py tests/test_repointed_old_plans.py tests/test_local_ui_proof.py tests/test_gitlab_ship.py tests/test_pre_push_challenge_and_speed.py tests/test_ui_visible.py tests/test_ui_native_set.py tests/test_ui_quality.py` passed (398 passed).
+Execution: One builder in an isolated worktree: wrote red repro tests first, implemented `plan_item_unchanged` and updated `pr_text.py`, `gitlab_ship.py`, `ship_scope.py`, and `challenge.py`, then ran focused suites, static/quick/Complete checks, and `challenge`.
+
+## Risks + recovery
+
+Comparing full head and base blobs (`read_before` at `base_sha` or local git refs) avoids patch-truncation bypasses and fails closed whenever base content is missing or unreadable. Only `Status: Complete` historical plans (`complete_only=True` in `pr_text.py`) are ever excluded; added, copied, non-Complete, and edited plans stay judged, and an empty active plan list still runs `reference_problem("", visible, body, note)`. Recovery: revert the merge commit on `develop`.
+
+## ux_reference
+
+N/A — Python hook logic in `.hooks/` has no user interface.
+
+## Verification
+
+Result: Passed
+Evidence: Escaped-bug red proof on unpatched `origin/develop` (`4fb525bc7`): `uv run --no-sync pytest tests/test_repointed_old_plans.py --tb=short` failed 5/9 tests (remote `pr-text`, local `--body-file`, and GitLab `gitlab_mr_text_problem` failed with the not-applicable `ux_reference` refusal; remote `only-historical-unchanged-plan-no-active` silently passed; `enforce_push_challenge` raised `has no independent review`). After the fix: `tests/test_repointed_old_plans.py` passed 9/9, focused 12-file pytest suite passed 610/610, extra plan-ownership and UI-evidence suite passed 194/194, `hot-paths` reported 0 findings, and both `check --base origin/develop --plan-stage Complete --quick --without-dependents` and `check --base origin/develop --plan-stage Complete --static --without-dependents` passed (format, lint, annotations, types, complexity, duplicates, declarations, dead-code, secrets-files, and semgrep security 0 findings across 481 files).
+E2E: N/A — CLI and hook logic with no interactive UI journey; tests exercise real git repositories, `pr_text_command`, `event_problem`, `ready_problem`, `gitlab_mr_text_problem`, and `enforce_push_challenge`.
+Real service: Passed — GitHub: read-only `gh api -H "Accept: application/vnd.github.raw" "repos/sgaabdu4/hard-eng/contents/features/update-race/PLAN.md?ref=4fb525bc7"` returned the raw `Status: Complete` plan text, and the same endpoint for `features/nonexistent-796/PLAN.md?ref=4fb525bc7` returned HTTP 404 (matching our fail-closed `None` path); no GitLab test instance is configured in this environment, so GitLab `gitlab_raw_file` uses the unchanged pre-existing endpoint format.
+Retro: Escaped bug #796 happened because `pr_text.py` and `challenge.py` did not share `plan_text_unchanged` when judging changed plan files; moved the shared comparison helpers into `.hooks/plan_tests.py` (`plan_item_unchanged` and `plan_text_unchanged`) and wired every caller (`tests/test_repointed_old_plans.py::test_pr_text_remote_excludes_repointed_historical_complete_plan_beside_active_ui_plan` and siblings). Local checks caught ruff formatting, `SIM102`, `C901` in `gitlab_mr_text_problem`, pyrefly typing, `HE-FILE-LENGTH` on `.hooks/change_size.py` (resolved by moving plan-comparison helpers into `.hooks/plan_tests.py`), and plan-text formatting; existing mechanical gates caught every item immediately.
+
+Delivery target: Merge
+Delivery: Pending — quick/static/Complete checks, local `challenge`, PR to `develop`, and CI.
