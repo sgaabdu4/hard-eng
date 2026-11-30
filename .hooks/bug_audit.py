@@ -7,6 +7,18 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from bug_audit_js import (
+    JsPkgManifest,
+    get_manifest,
+    is_manifest_local_spec,
+    js_pkg_name_matches,
+    nearest_pkg_dir,
+    pkg_json_dirs,
+    resolve_exports_entry,
+    resolve_one_local_js_spec,
+    split_js_spec,
+    test_uses_bun,
+)
 from gate_config import SOURCE_FILE
 from plans import _is_test as is_test_path
 from project_files import GIT_LISTING
@@ -294,6 +306,7 @@ class PbtTestMeta:
     pkg_mod_paths: list[tuple[str, ...]]
     js_pkg_imports: list[tuple[str, str]]
     resolved_rel_paths: set[str]
+    resolved_exact_paths: set[str] = field(default_factory=set)
     uses_bun: bool = False
 
 
@@ -502,45 +515,37 @@ def _iter_import_units(name: str, text: str, lang: str) -> list[str]:
     ]
 
 
-def _collect_js_alias_words(
-    specs: list[tuple[str, str]], imported_words: set[str]
-) -> None:
-    for spec, _ in specs:
-        if not spec.startswith(("@/", "~/", "#", "src/")):
-            continue
-        pure = PurePosixPath(spec.lstrip("#@~").lstrip("/"))
-        stem = (
-            pure.stem.lower()
-            if pure.suffix.lower() in CODE_SUFFIXES
-            else pure.name.lower()
-        )
-        if stem == "index" and pure.parent.name:
-            stem = pure.parent.name.lower()
-        if len(stem) >= 3 and stem not in IMPORT_STOPWORDS:
-            imported_words.add(stem)
+def _add_import_words(line: str, imported_words: set[str]) -> None:
+    imported_words.update(
+        word.lower()
+        for word in IDENT_RE.findall(line)
+        if len(word) >= 3 and word.lower() not in IMPORT_STOPWORDS
+    )
 
 
-def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
+def _parse_pbt_test_meta(name: str, text: str, manifest: JsPkgManifest) -> PbtTestMeta:
     lang = _lang_family(name)
     imported_words: set[str] = set()
     pkg_mod_paths: list[tuple[str, ...]] = []
     js_pkg_imports: list[tuple[str, str]] = []
     resolved_rel: set[str] = set()
     for line in _iter_import_units(name, text, lang):
+        has_rel = False
         for rel_match in REL_IMPORT_RE.finditer(line):
+            has_rel = True
             if resolved := _resolve_rel_import(name, rel_match[1]):
                 resolved_rel.add(resolved)
         if lang == "js":
             specs = _js_pkg_specifiers(line)
             js_pkg_imports.extend(specs)
-            _collect_js_alias_words(specs, imported_words)
+            manifest_local = bool(specs) and all(
+                is_manifest_local_spec(spec, manifest) for spec, _ in specs
+            )
+            if not ((has_rel and not specs) or manifest_local):
+                _add_import_words(line, imported_words)
             continue
-        imported_words.update(
-            word.lower()
-            for word in IDENT_RE.findall(line)
-            if len(word) >= 3 and word.lower() not in IMPORT_STOPWORDS
-        )
-        if not REL_IMPORT_RE.search(line):
+        _add_import_words(line, imported_words)
+        if not has_rel:
             pkg_mod_paths.extend(_py_rust_module_segments(line))
     return PbtTestMeta(
         stem=_normalized_test_stem(name),
@@ -553,25 +558,48 @@ def _parse_pbt_test_meta(name: str, text: str) -> PbtTestMeta:
     )
 
 
-def _test_uses_bun(
-    test_path: str, js_specs: list[tuple[str, str]], bun_dirs: set[str]
-) -> bool:
-    specs = {spec.strip().lower() for spec, _ in js_specs}
-    if specs & {"bun:test", "bun"}:
-        return True
-    if not bun_dirs:
-        return False
-    if "" in bun_dirs:
-        return True
-    return any(
-        anc.as_posix().lower() in bun_dirs
-        for anc in PurePosixPath(test_path).parents
-        if anc != PurePosixPath(".")
+def _resolve_local_js_specs(
+    meta: PbtTestMeta, pkg_dir: str, manifest: JsPkgManifest
+) -> None:
+    for spec, cond in meta.js_pkg_imports:
+        resolved = resolve_one_local_js_spec(
+            spec, cond, pkg_dir, manifest, meta.uses_bun
+        )
+        if not resolved:
+            continue
+        if PurePosixPath(resolved).suffix in CODE_SUFFIXES:
+            meta.resolved_exact_paths.add(resolved)
+        else:
+            meta.resolved_rel_paths.add(resolved.removesuffix("/index"))
+
+
+def _build_pbt_test_meta(
+    root: Path,
+    name: str,
+    text: str,
+    bun_dirs: set[str],
+    pkg_dirs: dict[str, str],
+    manifest_cache: dict[str, JsPkgManifest],
+) -> PbtTestMeta:
+    pkg_dir = nearest_pkg_dir(name, pkg_dirs) if _lang_family(name) == "js" else None
+    manifest = (
+        get_manifest(root, pkg_dir, manifest_cache)
+        if pkg_dir is not None
+        else JsPkgManifest()
     )
+    meta = _parse_pbt_test_meta(name, text, manifest)
+    meta.uses_bun = test_uses_bun(name, meta.js_pkg_imports, bun_dirs)
+    if pkg_dir is not None and meta.js_pkg_imports:
+        _resolve_local_js_specs(meta, pkg_dir, manifest)
+    return meta
 
 
 def _scan_pbt_tests(
-    root: Path, head_files: set[str], bun_dirs: set[str]
+    root: Path,
+    head_files: set[str],
+    bun_dirs: set[str],
+    pkg_dirs: dict[str, str],
+    manifest_cache: dict[str, JsPkgManifest],
 ) -> dict[str, PbtTestMeta]:
     pbt_links: dict[str, PbtTestMeta] = {}
     for name in sorted(head_files):
@@ -587,9 +615,9 @@ def _scan_pbt_tests(
             continue
         text = path.read_text(errors="replace")
         if _has_pbt_construct(name, text):
-            meta = _parse_pbt_test_meta(name, text)
-            meta.uses_bun = _test_uses_bun(name, meta.js_pkg_imports, bun_dirs)
-            pbt_links[name] = meta
+            pbt_links[name] = _build_pbt_test_meta(
+                root, name, text, bun_dirs, pkg_dirs, manifest_cache
+            )
     return pbt_links
 
 
@@ -627,139 +655,10 @@ def _target_module_parts(
     return pkg_segs, mod
 
 
-@dataclass
-class JsPkgManifest:
-    name: str | None = None
-    exports: dict[str, object] = field(default_factory=dict)
-
-
-def _parse_exports_map(raw_exports: object) -> dict[str, object]:
-    if isinstance(raw_exports, (str, list)):
-        return {".": raw_exports}
-    if not isinstance(raw_exports, dict) or not raw_exports:
-        return {}
-    if not any(isinstance(k, str) and k.startswith(".") for k in raw_exports):
-        return {".": raw_exports}
-    return {
-        key.lower(): val
-        for key, val in raw_exports.items()
-        if isinstance(key, str) and (key == "." or key.startswith("./"))
-    }
-
-
-def _load_pkg_manifest(root: Path, prod_pkg: str) -> JsPkgManifest:
-    pkg_json = root / prod_pkg / "package.json"
-    if not pkg_json.is_file() or pkg_json.is_symlink():
-        return JsPkgManifest()
-    try:
-        data = json.loads(pkg_json.read_text(errors="replace"))
-    except ValueError:
-        return JsPkgManifest()
-    if not isinstance(data, dict):
-        return JsPkgManifest()
-    raw_name = data.get("name")
-    name = (
-        raw_name.strip().lower()
-        if isinstance(raw_name, str) and raw_name.strip()
-        else None
-    )
-    return JsPkgManifest(name=name, exports=_parse_exports_map(data.get("exports")))
-
-
-def _resolve_export_leaf(value: str, prod_pkg: str, stem: str | None) -> str | None:
-    if not value.startswith("./"):
-        return None
-    raw = value.replace("*", stem) if stem is not None else value
-    if raw.endswith(".d.ts") or "*" in raw:
-        return None
-    rel = posixpath.normpath(raw)
-    if rel == ".." or rel.startswith("../"):
-        return None
-    return f"{prod_pkg}/{rel}".lower()
-
-
-def _resolve_export_cond(
-    value: object,
-    cond: str,
-    prod_pkg: str,
-    uses_bun: bool,
-    stem: str | None = None,
-) -> str | None:
-    if isinstance(value, str):
-        return _resolve_export_leaf(value, prod_pkg, stem)
-    if isinstance(value, list):
-        for sub in value:
-            if found := _resolve_export_cond(sub, cond, prod_pkg, uses_bun, stem):
-                return found
-        return None
-    if isinstance(value, dict):
-        active = (
-            {cond, "bun", "node-addons", "node", "default"}
-            if uses_bun
-            else {cond, "module-sync", "node-addons", "node", "default"}
-        )
-        for key, subval in value.items():
-            if key in active and (
-                found := _resolve_export_cond(subval, cond, prod_pkg, uses_bun, stem)
-            ):
-                return found
-    return None
-
-
-def _match_wildcard_key(pat: str, export_key: str) -> tuple[int, int, str] | None:
-    if pat.count("*") != 1:
-        return None
-    pre, suf = pat.split("*", 1)
-    if (
-        len(export_key) < len(pre) + len(suf)
-        or not export_key.startswith(pre)
-        or not export_key.endswith(suf)
-    ):
-        return None
-    end = len(export_key) - len(suf) if suf else len(export_key)
-    return len(pre), len(suf), export_key[len(pre) : end]
-
-
-def _resolve_exports_entry(
-    export_key: str,
-    cond: str,
-    prod_pkg: str,
-    exports: dict[str, object],
-    uses_bun: bool,
-) -> tuple[bool, str | None]:
-    if export_key in exports:
-        return True, _resolve_export_cond(exports[export_key], cond, prod_pkg, uses_bun)
-    best: tuple[int, int, str, object] | None = None
-    for pat, val in exports.items():
-        if matched := _match_wildcard_key(pat, export_key):
-            rank = (matched[0], matched[1])
-            if best is None or rank > (best[0], best[1]):
-                best = (rank[0], rank[1], matched[2], val)
-    if best is None:
-        return False, None
-    return True, _resolve_export_cond(best[3], cond, prod_pkg, uses_bun, best[2])
-
-
 def _export_norm_matches(norm_low: str, target: "ProdTarget") -> bool:
     if PurePosixPath(norm_low).suffix in CODE_SUFFIXES:
         return norm_low == target.path.lower()
     return norm_low.removesuffix("/index") in target.target_paths
-
-
-def _split_js_spec(spec: str) -> tuple[str, str]:
-    low = spec.strip().lower()
-    parts = [p for p in low.split("/") if p]
-    if low.startswith("@") and len(parts) >= 2:
-        return f"{parts[0]}/{parts[1]}", "/".join(parts[2:])
-    return (parts[0], "/".join(parts[1:])) if parts else ("", "")
-
-
-def _js_pkg_name_matches(spec_pkg: str, prod_pkg: str, manifest: JsPkgManifest) -> bool:
-    if spec_pkg.startswith("@"):
-        return manifest.name is not None and spec_pkg == manifest.name
-    if manifest.name is not None:
-        return spec_pkg == manifest.name
-    return spec_pkg == PurePosixPath(prod_pkg).name.lower()
 
 
 @dataclass
@@ -782,11 +681,11 @@ def _js_pkg_import_matches(
 ) -> bool:
     if target.pkg is None:
         return False
-    spec_pkg, raw_subpath = _split_js_spec(spec)
-    if not _js_pkg_name_matches(spec_pkg, target.pkg, target.manifest):
+    spec_pkg, raw_subpath = split_js_spec(spec)
+    if not js_pkg_name_matches(spec_pkg, target.pkg, target.manifest):
         return False
     export_key = "." if not raw_subpath else f"./{raw_subpath}"
-    matched_exports, resolved = _resolve_exports_entry(
+    matched_exports, resolved = resolve_exports_entry(
         export_key, cond, target.pkg, target.manifest.exports, uses_bun
     )
     if matched_exports:
@@ -817,7 +716,17 @@ def _py_rs_module_matches(
     return False
 
 
-def _pkg_import_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
+def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
+    if meta.lang != target.lang:
+        return False
+    if target.path.lower() in meta.resolved_exact_paths or (
+        meta.resolved_rel_paths & target.target_paths
+    ):
+        return True
+    if target.pkg == meta.pkg_root:
+        return meta.stem == target.exact_stem or bool(
+            target.import_keys & meta.imported_words
+        )
     if target.pkg is None:
         return False
     pkg_segs, mod_parts = _target_module_parts(target.path, target.pkg, target.lang)
@@ -826,22 +735,10 @@ def _pkg_import_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
             _js_pkg_import_matches(spec, cond, mod_parts, target, meta.uses_bun)
             for spec, cond in meta.js_pkg_imports
         )
-    return target.pkg != meta.pkg_root and any(
+    return any(
         _py_rs_module_matches(segs, pkg_segs, mod_parts, target.lang)
         for segs in meta.pkg_mod_paths
     )
-
-
-def _test_links_target(meta: PbtTestMeta, target: ProdTarget) -> bool:
-    if meta.lang != target.lang:
-        return False
-    if meta.resolved_rel_paths & target.target_paths:
-        return True
-    if target.pkg == meta.pkg_root and (
-        meta.stem == target.exact_stem or bool(target.import_keys & meta.imported_words)
-    ):
-        return True
-    return _pkg_import_links_target(meta, target)
 
 
 def _file_pbt_coverage(
@@ -849,16 +746,17 @@ def _file_pbt_coverage(
     path: str,
     stats: FileBugStats,
     pbt_links: dict[str, PbtTestMeta],
+    pkg_dirs: dict[str, str],
     manifest_cache: dict[str, JsPkgManifest],
 ) -> tuple[bool, list[str]]:
     exact_stem, import_keys, target_paths = _target_keys(path)
     prod_lang = _lang_family(path)
     prod_pkg = _package_root(path)
-    manifest = JsPkgManifest()
-    if prod_lang == "js" and prod_pkg is not None:
-        if prod_pkg not in manifest_cache:
-            manifest_cache[prod_pkg] = _load_pkg_manifest(root, prod_pkg)
-        manifest = manifest_cache[prod_pkg]
+    manifest = (
+        get_manifest(root, pkg_dirs.get(prod_pkg, prod_pkg), manifest_cache)
+        if prod_lang == "js" and prod_pkg is not None
+        else JsPkgManifest()
+    )
     target = ProdTarget(
         path=path,
         lang=prod_lang,
@@ -913,13 +811,14 @@ def audit_bugs(
     }
     if (root / "bun.lock").is_file() or (root / "bun.lockb").is_file():
         bun_dirs.add("")
-    pbt_links = _scan_pbt_tests(root, head_files, bun_dirs)
+    pkg_dirs = pkg_json_dirs(root, head_files)
     manifest_cache: dict[str, JsPkgManifest] = {}
+    pbt_links = _scan_pbt_tests(root, head_files, bun_dirs, pkg_dirs, manifest_cache)
     rows: list[tuple[tuple[object, ...], dict[str, object]]] = []
     for path, stats in by_file.items():
         priority, logic_score = _priority_and_score(path, stats.latest_subject)
         has_pbt, cochanged_hints = _file_pbt_coverage(
-            root, path, stats, pbt_links, manifest_cache
+            root, path, stats, pbt_links, pkg_dirs, manifest_cache
         )
         row: dict[str, object] = {
             "path": path,
