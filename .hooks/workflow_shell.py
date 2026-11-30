@@ -51,7 +51,7 @@ BLOCK_OPENERS = frozenset({"if", "case", "for", "while", "until"})
 BLOCK_BRANCHES = frozenset({"elif", "else"})
 BLOCK_CLOSERS = frozenset({"fi", "esac", "done"})
 SHELL_KEYWORDS = frozenset(
-    {"if", "then", "elif", "else", "while", "until", "do", "fi", "time", "!", "{"}
+    {"if", "then", "elif", "else", "while", "until", "do", "fi", "!", "{"}
 )
 LAUNCHER_VALUE_FLAGS = frozenset({"-p", "--package", "-u", "--unset", "-C", "--cwd"})
 HEREDOC_DELIM_STOPS = frozenset({" ", "\t", ";", "&", "|", "(", ")", "<", ">", "#"})
