@@ -33,6 +33,55 @@ PLAYWRIGHT_SHELL_GUARD = re.compile(
     r"|\|\|\s*[^\n]*\bplaywright\s+install\b",
     re.IGNORECASE,
 )
+IMMUTABLE_IF_CONTEXTS = ("github.", "matrix.", "runner.", "inputs.")
+SIMPLE_IF_CMP = re.compile(
+    r"^\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*(==|!=)\s*('(?:[^']|'')*'|true|false|-?\d+)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _parse_simple_comparison(
+    cond: str | None,
+) -> tuple[str, str, tuple[str, str]] | None:
+    text = cond.strip() if cond else ""
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    if not (m := SIMPLE_IF_CMP.match(text)):
+        return None
+    lhs, op, raw = m[1].lower(), m[2], m[3]
+    if not lhs.startswith(IMMUTABLE_IF_CONTEXTS):
+        return None
+    if raw.startswith("'"):
+        lit = ("str", raw[1:-1].replace("''", "'").lower())
+    elif raw.lower() in {"true", "false"}:
+        lit = ("bool", raw.lower())
+    else:
+        lit = ("int", str(int(raw)))
+    return lhs, op, lit
+
+
+def _conditions_disjoint(left: str | None, right: str | None) -> bool:
+    first, second = _parse_simple_comparison(left), _parse_simple_comparison(right)
+    if first is None or second is None or first[0] != second[0]:
+        return False
+    if first[1] == "==" and second[1] == "==":
+        return first[2] != second[2]
+    return first[1] != second[1] and first[2] == second[2]
+
+
+def inherited_github_env(
+    events_by_var: dict[str, list[tuple[str | None, bool]]], cond: str | None
+) -> dict[str, str]:
+    """Compute token variables inherited from prior steps' $GITHUB_ENV writes."""
+    env: dict[str, str] = {}
+    for var, events in events_by_var.items():
+        for event_cond, is_add in events:
+            if is_add:
+                if event_cond is None or (cond is not None and event_cond == cond):
+                    env[var] = "<github_env>"
+            elif not _conditions_disjoint(event_cond, cond):
+                env[var] = ""
+    return env
 
 
 def tool_directory_messages(relative: str, text: str) -> list[str]:
@@ -181,11 +230,76 @@ def playwright_install_messages(relative: str, text: str) -> list[str]:
     ]
 
 
+MISE_TOKEN_HEADER = (
+    "CI mise token: Each workflow `run:` step that invokes `mise` must set "
+    "GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND "
+    "(in workflow, job or step `env:`, or inline) so runners do not hit "
+    "GitHub's anonymous API rate limit."
+)
+
+
+def _job_mise_token_hits(
+    name: str, text: str, job_name: object, job: dict[str, object], wf_env: object
+) -> list[str]:
+    from workflow_shell import (
+        effective_env_tokens,
+        first_unauthenticated_mise,
+        script_github_env_tokens,
+    )
+
+    if not isinstance(steps := job.get("steps"), list):
+        return []
+    hits: list[str] = []
+    events_by_var: dict[str, list[tuple[str | None, bool]]] = {}
+    for index, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or not isinstance(
+            run_text := step.get("run"), str
+        ):
+            continue
+        cond = (str(v).strip() or None) if (v := step.get("if")) is not None else None
+        env = inherited_github_env(events_by_var, cond)
+        tokens = effective_env_tokens(wf_env, job.get("env"), env, step.get("env"))
+        if found := first_unauthenticated_mise(run_text, tokens):
+            offset, hit_line = found
+            raw_lines = run_text.splitlines()
+            raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
+            first = next((s for r in raw_lines if (s := r.strip()) and s[0] != "#"), "")
+            targets = (raw_hit, first)
+            pos = next((p for t in targets if t and (p := text.find(t)) >= 0), -1)
+            line_no = text.count("\n", 0, pos) + 1 if pos >= 0 else 1
+            label = step.get("name") or f"#{index}"
+            hits.append(
+                f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
+                "without GITHUB_TOKEN, MISE_GITHUB_TOKEN or MISE_GITHUB_CREDENTIAL_COMMAND"
+            )
+        step_added, step_cleared = script_github_env_tokens(run_text)
+        for is_add, names in ((False, step_cleared), (True, step_added)):
+            for var in names:
+                events_by_var.setdefault(var, []).append((cond, is_add))
+    return hits
+
+
 def mise_token_hits(name: str, text: str) -> list[str]:
     """Refuse workflow `run:` steps invoking `mise` without a GitHub token mise reads."""
-    from workflow_shell import mise_token_hits as _mise_token_hits
-
-    return _mise_token_hits(name, text)
+    if "mise" not in text:
+        return []
+    try:
+        import yaml
+    except ImportError:
+        return []
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return []
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    if not isinstance(jobs, dict):
+        return []
+    return [
+        hit
+        for job_name, job in jobs.items()
+        if isinstance(job, dict)
+        for hit in _job_mise_token_hits(name, text, job_name, job, data.get("env"))
+    ]
 
 
 def report_cache_problems(root: Path, changes: dict[str, str]) -> None:
