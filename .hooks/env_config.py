@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 ENV_DIR = "environments"
 ENV_CONFIG_HEADER = (
     "HE-ENV-CONFIG: A project that declares environments keeps non-secret settings per environment in "
-    "environments/<name>.json (local and production always; staging when declared), "
+    "environments/<name>.json (local always, plus each declared environment), "
     "keeps secrets out of Git, and reads environment values through declared config owners; "
     "fix the cause, never suppress it."
 )
@@ -66,10 +66,8 @@ def validate_shipping_env_keys(raw: dict[str, JsonValue]) -> None:
         names = [str(item) for item in envs]
         if len(set(names)) != len(names):
             _bad_policy("shipping environments must be unique")
-        if names and ({"local", "production"} - set(names)):
-            _bad_policy(
-                'shipping environments must include both "local" and "production"'
-            )
+        if names and "local" not in names:
+            _bad_policy('shipping environments must include "local"')
     if "config_owners" in raw:
         _validate_owner_entries(raw["config_owners"])
 
@@ -238,8 +236,13 @@ def validate_env_files(
         present_by_env[stem] = path
     for env in required:
         if env not in present_by_env:
+            or_declare = (
+                ", or list this project's environments in shipping.environments"
+                if declared is None and env == "production"
+                else ""
+            )
             findings.append(
-                f"{ENV_DIR}/{env}.json:1 is missing; create non-secret config for the {env} environment"
+                f"{ENV_DIR}/{env}.json:1 is missing; create non-secret config for the {env} environment{or_declare}"
             )
     if declared is not None:
         for env in sorted(set(present_by_env) - set(declared)):
@@ -284,7 +287,7 @@ def required_environments(
         "trello.json": _present(root, "trello.json"),
     }
     staging = next((reason for reason, holds in reasons.items() if holds), None)
-    required = ["local", "production"]
+    required = ["local"] if declared else ["local", "production"]
     if staging is not None:
         required.append("staging")
     for env in declared or ():
