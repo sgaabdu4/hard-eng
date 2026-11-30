@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TypedDict
 
+import gate_schedule
 from gate_config import (
     SOURCE_FILE,
     Gate,
@@ -417,8 +418,10 @@ def installed_paths(root: Path) -> list[str]:
 
 
 def semgrep_jobs() -> int:
-    """Scale Semgrep's default worker count with CPU cores while capping memory."""
-    return max(2, min(os.cpu_count() or 2, 6))
+    """Scale Semgrep's default worker count with CPU cores and available memory."""
+    return gate_schedule.semgrep_job_budget(
+        os.cpu_count() or 2, gate_schedule.available_memory_bytes()
+    )
 
 
 def scaled_semgrep_jobs(command: list[str]) -> list[str]:

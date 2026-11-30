@@ -13,6 +13,7 @@ import pytest
 import shipping
 from conftest import init
 from gate_config import Gate, Group
+from test_memory_budget import assert_concurrent_serial_packages
 from test_shipping import FakeGitHub, _check, _fixture, _pull
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -168,22 +169,10 @@ def test_heavy_gate_budget_scales_to_four_on_eight_cores(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
-    barrier = threading.Barrier(4, timeout=5)
-    packages: list[Group] = [
-        {
-            "path": f"pkg-{i}",
-            "depends_on": [],
-            "checks": [{"name": "tests", "role": "tests", "command": ["x"]}],
-        }
-        for i in range(4)
-    ]
-    checks = [(pkg, pkg["checks"][0]) for pkg in packages]
-
-    def run(_group: Group, _gate: Gate) -> bool:
-        barrier.wait()
-        return False
-
-    assert gate_schedule.run_checks(checks, run, packages) is False
+    monkeypatch.setattr(
+        gate_schedule, "available_memory_bytes", lambda: 32 * gate_schedule.GIB
+    )
+    assert_concurrent_serial_packages(4)
 
 
 def test_semgrep_options_scales_default_jobs_with_cpu_count(
@@ -208,6 +197,9 @@ def test_semgrep_options_scales_default_jobs_with_cpu_count(
         "command": ["semgrep", "scan", "--jobs", "1", "."],
     }
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(
+        gate_schedule, "available_memory_bytes", lambda: 32 * gate_schedule.GIB
+    )
     scaled = hot_paths.semgrep_options(
         root, group, default_gate, default_gate["command"]
     )
@@ -616,23 +608,10 @@ def test_read_only_roles_metadata_scans_and_sixteen_core_budget(
         "build",
     ]
     monkeypatch.setattr(os, "cpu_count", lambda: 16)
-    barrier = threading.Barrier(8, timeout=5)
-    pkgs: list[Group] = [
-        {
-            "path": f"pkg-{i}",
-            "depends_on": [],
-            "checks": [{"name": "tests", "role": "tests", "command": ["x"]}],
-        }
-        for i in range(8)
-    ]
-    assert (
-        gate_schedule.run_checks(
-            [(pkg, pkg["checks"][0]) for pkg in pkgs],
-            lambda _g, _gate: (barrier.wait(), False)[1],
-            pkgs,
-        )
-        is False
+    monkeypatch.setattr(
+        gate_schedule, "available_memory_bytes", lambda: 64 * gate_schedule.GIB
     )
+    assert_concurrent_serial_packages(8)
 
 
 def test_semgrep_does_not_exclude_child_with_narrower_max_target_bytes(

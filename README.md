@@ -301,7 +301,7 @@ flowchart LR
 | **Deploy configs** | Deployment config scan (such as Trivy). |
 | **Lockfiles** | OSV vulnerability scan. |
 
-- **Parallel execution:** Runs affected packages, dependents, and shared gates concurrently within a CPU budget; scales Semgrep `--jobs` automatically; skips child packages covered by their own Semgrep gate.
+- **Parallel execution:** Runs affected packages, dependents, and shared gates concurrently within CPU and memory budgets; scales Semgrep `--jobs` automatically; skips child packages covered by their own Semgrep gate.
 - **Check reuse:** Reuses passed PR or base-commit checks when file trees match.
 - **Quick CLI:** `python3 .hooks/hard-eng.py check --static` runs analyzers without tests; `python3 .hooks/hard-eng.py ci-usage --runs 150` reports billed GitHub Actions minutes.
 
