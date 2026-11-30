@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/sgaabdu4/hard-eng/main/setup.sh | s
 | --- | --- |
 | Empty | Stops and asks you to rerun with `--new STACK`. |
 | Python, JS/TS, Deno, or Dart/Flutter | Installs rules, skills, hooks, and checks. Preserves your files and reports real conflicts. |
-| Other languages (Rust, Go, Java/Kotlin, Ruby, PHP, .NET, standalone Swift, C/C++, shell) | Installs basic mode: rules, skills, hooks, CI, Gitleaks, Semgrep, and OSV. Rust also adds switch-off and hot-path checks. Prints `Gap:` lines for `gap-issue`. |
+| Other languages (Rust, Go, Java/Kotlin, Ruby, PHP, .NET, standalone Swift, C/C++, shell) | Installs basic mode: rules, skills, hooks, CI, Gitleaks, Semgrep, and OSV (when a supported lockfile exists). Rust also adds switch-off and hot-path checks. Prints `Gap:` lines for `gap-issue`. |
 | Hard Eng already installed | Prepares a one-commit local `hard-eng/update` branch when a newer CI-verified release exists. |
 
 In every repository, setup also:
@@ -149,7 +149,7 @@ A change is **small** when it is documentation-only, or when all four rules hold
 - No edits to dependencies, CI, Hard Eng folders, gate or instruction files, or database/backend configs (`Deno`, `Prisma`, `Appwrite`, `Supabase`, `*.sql`, `migrations/`).
 - No removed test lines (blank lines and non-test imports excluded).
 
-In CI, verified `dependabot[bot]` and `renovate[bot]` PRs editing only manifests and lockfiles skip `PLAN.md` and PR text checks.
+In CI, verified `dependabot[bot]` and `renovate[bot]` PRs skip PR text checks. They also skip `PLAN.md` when editing only dependency manifests and lockfiles.
 
 [HE Plan](.agents/skills/he-plan/SKILL.md) runs five steps:
 
@@ -185,7 +185,7 @@ Related skills: [Research](.agents/skills/research/SKILL.md), [Codebase Design](
 
 [HE Build](.agents/skills/he-build/SKILL.md) implements the approved plan on a task branch, one complete behavior at a time. Each behavior passes focused checks, [actual-diff review](.agents/skills/code-review/SKILL.md), and the planned [E2E](.agents/skills/e2e/SKILL.md) journey.
 
-For visible web changes, run `python3 .hooks/hard-eng.py browser capture` at 390, 768, and 1280 px. It hides emails and phones, draws boxes, and measures the DOM. Pure native Swift (AppKit, UIKit, SwiftUI, `.xib`/`.storyboard`) and Flutter UI changes pass with native captures verified by `python3 .hooks/hard-eng.py look` (plus `meetsGuideline` accessibility widget tests for Flutter). Mixed native-and-web changes, web/server markers, empty UI file lists, or reused web `look` records require measured `browser capture` proof instead.
+For visible web changes, run `python3 .hooks/hard-eng.py browser capture` at 390, 768, and 1280 px. It masks emails and phones in DOM text and form inputs, draws boxes, and measures the DOM. Pure native Swift (AppKit, UIKit, SwiftUI, `.xib`/`.storyboard`) and Flutter UI changes pass with native captures verified by `python3 .hooks/hard-eng.py look` (plus `meetsGuideline` accessibility widget tests for Flutter). Mixed native-and-web changes, web/server markers, empty UI file lists, or reused web `look` records require measured `browser capture` proof instead.
 
 Once all behaviors pass, run the integrated Complete check and record real proof in `PLAN.md`. Only live-deploy E2E proof may stay pending until Ship.
 
@@ -197,8 +197,8 @@ Once all behaviors pass, run the integrated Complete check and record real proof
 | --- | --- |
 | **Local `challenge` before push** | `python3 .hooks/hard-eng.py challenge` runs another agent CLI read-only (Claude: Codex, then Antigravity; Codex: Claude, then Antigravity; Antigravity: Codex, then Claude). `pre-push` blocks big `Complete`-plan pushes without a valid `challenge` and refuses shallow clones. |
 | **PR/MR text check** | Check bodies locally via `python3 .hooks/hard-eng.py pr-text --body-file <file> --base <ref>` (or `--pr`). Requires `Undo:`, `Not checked:`, 2+ Mermaid diagrams (≤13 chars per label line), ≤6,000 visible chars, and ≤600 chars/line in one pass. |
-| **UI evidence & privacy** | Visible changes include before/after captures (including GitLab `/uploads/`) and a fresh hashed `Look review:` block with no local paths. Agents follow [publication privacy](.agents/skills/he-ship/references/checks.md#publication-privacy) to omit secrets, personal data, and private project details. |
-| **Guarded merge & cleanup** | `python3 .hooks/hard-eng.py ship` refuses branches behind base or running stale Hard Eng. It merges the verified SHA (rebase by default, merge commit for release/hotfix/join PRs, or allowed fallback), checks live delivery, and cleans up after merge. |
+| **UI evidence & privacy** | Visible changes attach before/after captures (including GitLab `/uploads/`) and a fresh hashed `Look review:` block with no local paths. Byte-identical web refactors use `N/A — unchanged` local links without separate attachments or a `Look review:` block. Agents follow [publication privacy](.agents/skills/he-ship/references/checks.md#publication-privacy) to omit secrets, personal data, and private project details. |
+| **Guarded merge & cleanup** | `python3 .hooks/hard-eng.py ship` refuses branches behind base or running stale Hard Eng. It merges the verified SHA (rebase by default on GitHub, project merge settings on GitLab, merge commit for release/hotfix/join PRs, or allowed fallback), checks live delivery, and cleans up after merge. |
 | **Commit cap** | PRs into the shipping base hold at most 100 commits. Non-quick checks warn from 80 ([HE-PR-COMMITS](.agents/skills/he/references/requirements.md#he-pr-commits)). |
 
 ## 5. Learn
@@ -240,7 +240,7 @@ Checks run only for affected packages, their dependents, and shared gates. The s
 <summary>CI, runners, sharding, and cache details</summary>
 
 - **Merge enforcement:** Require the `hard-eng` check on GitHub rulesets or enable **Pipelines must succeed** on protected GitLab branches (`--no-verify` bypasses local hooks).
-- **Pytest CI sharding:** Setting `"shards": 2..16` on a pytest gate splits CI on GitHub Actions and GitLab CI. Jobs run as `hard-eng-checks` (`--shard rest`), parallel `hard-eng-tests` (`--shard N`), and `hard-eng` (`--shard merge`). Shards install the Dart SDK only when their tests use Dart.
+- **Pytest CI sharding:** Setting `"shards": 2..16` on a pytest gate splits CI on GitHub Actions and GitLab CI. Jobs run as `hard-eng-checks` (`--shard rest`), parallel `hard-eng-tests` (`--shard N`), and `hard-eng` (`--shard merge`). On GitHub Actions, shards install the Dart SDK only when their tests use Dart.
 - **Self-hosted runners:** Generated GitHub workflows default to `ubuntu-latest` (and `macos-latest` for Swift). Private repos may set `CI_RUNS_ON` or `CI_MACOS_RUNS_ON`; keep both unset in public repos.
 - **Swift job split:** Flutter repos with custom Swift split into `hard-eng-linux`, `hard-eng-apple` (only when Swift changes), and aggregator `hard-eng`.
 - **Caches and bootstrap:** Workflows pin Bun, reuse pre-exported `MISE_*` and `BUN_INSTALL_CACHE_DIR` caches, install Python scanners in parallel, and keep `mise` authenticated via `GITHUB_TOKEN`.
@@ -269,7 +269,7 @@ Hard Eng ships 20 skills under `.agents/skills/` (15 installed everywhere, 5 con
 | **Core workflow (5)** | [he](.agents/skills/he/SKILL.md), [he-plan](.agents/skills/he-plan/SKILL.md), [he-build](.agents/skills/he-build/SKILL.md), [he-ship](.agents/skills/he-ship/SKILL.md), [he-learn](.agents/skills/he-learn/SKILL.md) |
 | **Quality & design (6)** | [research](.agents/skills/research/SKILL.md), [codebase-design](.agents/skills/codebase-design/SKILL.md), [code-review](.agents/skills/code-review/SKILL.md), [security-review](.agents/skills/security-review/SKILL.md), [e2e](.agents/skills/e2e/SKILL.md), [writing-great-skills](.agents/skills/writing-great-skills/SKILL.md) |
 | **Visual, docs & video (4)** | [visual-artifact](.agents/skills/visual-artifact/SKILL.md), [client-report](.agents/skills/client-report/SKILL.md), [product-walkthrough-video](.agents/skills/product-walkthrough-video/SKILL.md) *(manual)*, [marketing-video](.agents/skills/marketing-video/SKILL.md) *(manual)* |
-| **Conditional stack/ops (5)** | [appwrite-backend](.agents/skills/appwrite-backend/SKILL.md), [supabase-backend](.agents/skills/supabase-backend/SKILL.md), [building-flutter-apps](.agents/skills/building-flutter-apps/SKILL.md), [gitlab](.agents/skills/gitlab/SKILL.md), [trello-coordinator](.agents/skills/trello-coordinator/SKILL.md) |
+| **Conditional stack/ops (5)** | [appwrite-backend](https://github.com/sgaabdu4/appwrite-backend/blob/master/skills/appwrite-backend/SKILL.md), [supabase-backend](.agents/skills/supabase-backend/SKILL.md), [building-flutter-apps](https://github.com/sgaabdu4/building-flutter-apps/blob/main/skills/building-flutter-apps/SKILL.md), [gitlab](.agents/skills/gitlab/SKILL.md), [trello-coordinator](.agents/skills/trello-coordinator/SKILL.md) |
 
 ## Rules and enforcement
 
@@ -280,7 +280,7 @@ Skills guide the agent; hooks and checks enforce what machines can verify. Plan 
 | **Session start** | Reports last update status and starts background updates plus idle branch and Rust build cleanup. |
 | **Shell / tool hooks** | Blocks main-session foreground sleep polling ([HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll)) and unguarded `gh`/`glab` merges (PreToolUse + Codex rules). In Claude Code, adds preview notes to Artifact calls and warns after 3 repeated tool failures. |
 | **Agent stops** | Validates plan handoff and runs quick checks on this session's changes. |
-| **`git push`** | Runs local `challenge` on big `Complete`-plan branches, then full isolated worktree checks—or commit-history secrets, plan/text checks, and local UI proof when `pre_push_checks` is `"ci"`—plus mutation reports when budgeted. |
+| **`git push`** | Blocks direct pushes to base, enforces local `challenge` on big `Complete`-plan branches, and runs isolated worktree checks. When the branch and remote base set `pre_push_checks` `"ci"`, full checks move to CI while local push runs commit-history secrets plus newly pushed plan and text checks (and quick checks plus mutation when budgeted). |
 | **`git worktree add`** | Syncs ignored local env/settings files, copies ignored hook folders, and initializes submodules. |
 | **CI (GitHub / GitLab)** | Runs affected packages, dependents, and shared scans; blocks merges on any failure. |
 
