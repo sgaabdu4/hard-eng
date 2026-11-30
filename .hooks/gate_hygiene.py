@@ -742,7 +742,7 @@ def is_generated_project_typecheck(gate: Gate) -> bool:
         (name == "project-typecheck" or numbered)
         and gate.get("role") == "project-typecheck"
         and command[1:] == ["run", "typecheck"]
-        and command[0] in JS_MANAGERS
+        and Path(command[0]).name in JS_MANAGERS
         and gate.get("parallel") in (None, True)
         and set(gate) <= {"name", "role", "command", "parallel"}
     )

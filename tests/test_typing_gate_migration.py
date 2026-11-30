@@ -708,6 +708,11 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
                 "command": list(old_cmd),
             },
             {
+                "name": "project-typecheck",
+                "role": "project-typecheck",
+                "command": ["/usr/local/bin/bun", "run", "typecheck"],
+            },
+            {
                 "name": "project-typecheck-2",
                 "role": "project-typecheck",
                 "command": ["mise", "run", "typecheck"],
@@ -715,10 +720,12 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
         ],
     )
     installer.install(mise_root)
+    mise_checks = _load_package_checks(mise_root)
+    assert not any(g["name"] == "project-typecheck" for g in mise_checks)
     assert any(
         g["name"] == "project-typecheck-2"
         and g["command"] == ["mise", "run", "typecheck"]
-        for g in _load_package_checks(mise_root)
+        for g in mise_checks
     )
 
 
