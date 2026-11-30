@@ -383,7 +383,7 @@ def _ast_uses_dart(path: Path) -> bool:
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
+            and isinstance(node.value, (str, bytes))
             and node.value != "dart"
         ):
             node.value = ""
