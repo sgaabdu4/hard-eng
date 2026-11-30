@@ -776,6 +776,23 @@ def _gate_covers_typecheck(
     )
 
 
+def _dedupe_generated_typecheck_names(checks: list[Gate]) -> set[str]:
+    used = {
+        gate["name"].strip()
+        for gate in checks
+        if not is_generated_project_typecheck(gate)
+    }
+    for gate in checks:
+        if not is_generated_project_typecheck(gate):
+            continue
+        name = gate["name"].strip()
+        if name in used:
+            name = unique_gate_name("project-typecheck", used)
+            gate["name"] = name
+        used.add(name)
+    return used
+
+
 def reconcile_project_typecheck(
     checks: list[Gate], directory: Path, manager: str
 ) -> None:
@@ -803,8 +820,8 @@ def reconcile_project_typecheck(
                 kept.append(gate)
                 covered = True
         checks[:] = kept
+    used = _dedupe_generated_typecheck_names(checks)
     if not covered:
-        used = {gate["name"].strip() for gate in checks}
         checks.append(
             {
                 "name": unique_gate_name("project-typecheck", used),

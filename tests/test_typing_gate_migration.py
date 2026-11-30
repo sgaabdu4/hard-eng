@@ -625,18 +625,22 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
 ) -> None:
     """configure_javascript skips adding a duplicate command and picks an unused name when project-typecheck exists."""
     old_cmd = ["bun", "x", "--no-install", *_old_js_types_command("tsc")]
+
+    def _types_gate() -> Gate:
+        return {
+            "name": "types",
+            "role": "types",
+            "parallel": True,
+            "command": list(old_cmd),
+        }
+
     legacy_script = "./node_modules/typescript-legacy/bin/tsc --noEmit"
     reused_root = _js_repo_with_gates(
         tmp_path / "reused-legacy",
         shipping_policy,
         typecheck_script=legacy_script,
         types_gates=[
-            {
-                "name": "types",
-                "role": "types",
-                "parallel": True,
-                "command": list(old_cmd),
-            },
+            _types_gate(),
             {
                 "name": "legacy-types",
                 "role": "project-types",
@@ -661,12 +665,7 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
         shipping_policy,
         typecheck_script=legacy_script,
         types_gates=[
-            {
-                "name": "types",
-                "role": "types",
-                "parallel": True,
-                "command": list(old_cmd),
-            },
+            _types_gate(),
             {
                 "name": "project-typecheck",
                 "role": "project-typecheck",
@@ -695,12 +694,7 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
         shipping_policy,
         typecheck_script="tsc --noEmit",
         types_gates=[
-            {
-                "name": "types",
-                "role": "types",
-                "parallel": True,
-                "command": list(old_cmd),
-            },
+            _types_gate(),
             {
                 "name": "project-typecheck",
                 "role": "project-typecheck",
@@ -726,20 +720,23 @@ def test_configure_javascript_reuses_equivalent_typecheck_and_avoids_duplicate_n
     hook_pkg["scripts"]["pretypecheck"] = "echo gen"
     (mise_root / "package.json").write_text(json.dumps(hook_pkg))
     hook_cfg = json.loads((mise_root / "hard-eng.gates.json").read_text())
+    for gate in hook_cfg["packages"][0]["checks"]:
+        if gate["command"] == ["mise", "run", "typecheck"]:
+            gate["name"] = "project-typecheck"
     hook_cfg["packages"][0]["checks"].append(
         {
             "name": "project-typecheck",
             "role": "project-typecheck",
-            "command": ["npm", "run", "typecheck"],
+            "command": ["pnpm", "run", "typecheck"],
         }
     )
     (mise_root / "hard-eng.gates.json").write_text(json.dumps(hook_cfg))
     installer.install(mise_root)
-    migrated_checks = _validate(mise_root)
-    assert any(
-        g["name"] == "project-typecheck" and g["command"] == ["bun", "run", "typecheck"]
-        for g in migrated_checks
-    )
+    migrated_pairs = {(g["name"], tuple(g["command"])) for g in _validate(mise_root)}
+    assert {
+        ("project-typecheck", ("mise", "run", "typecheck")),
+        ("project-typecheck-2", ("bun", "run", "typecheck")),
+    } <= migrated_pairs
 
 
 @pytest.mark.parametrize(
