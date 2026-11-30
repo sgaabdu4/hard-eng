@@ -48,6 +48,8 @@ Execution: Single builder in isolated worktree on branch `feat/deterministic-del
 
 A repository that previously weakened `vulture` or `deptry`, kept undecorated private `_name` helpers used only by tests, or tracked empty non-`__init__.py` Python files will now fail `check`; the fix is to remove the switch-off or dead code. Checked all `release_canary.py` (`install_new`) flows: Python greenfield starter (`.agents/starters/python`), JS/TS/Flutter scaffolds, and brownfield `itsdangerous` (`672971d66a2ef9f85151e53283113f33d642dabd`) all produce 0 findings under the new checks (0 empty non-`__init__.py` files, 0 test-only private helpers, valid Sphinx `docs/conf.py` handling). Revert the commits on this branch to undo.
 
+- Review declined: .hooks/shards.py:287 Indirect Dart calls hidden inside python -c string literals without @pytest.mark.dart :: Intentional static-detection boundary; _code_uses_dart ignores Python string literals and comments so fixture strings in tests such as tests/test_shard_workflow.py do not trigger unnecessary 267 MB Dart SDK installs, and tests invoking Dart indirectly through subprocess strings declare @pytest.mark.dart.
+
 ## ux_reference
 
 N/A — no visible UI; hook validators, read-only CLI command, gate template, and skill reference only.
