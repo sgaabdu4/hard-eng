@@ -450,7 +450,7 @@ def _is_ts_type_only_import(line: str) -> bool:
 
 
 def _js_pkg_specifiers(line: str) -> list[tuple[str, str]]:
-    if REL_IMPORT_RE.search(line) or _is_ts_type_only_import(line):
+    if _is_ts_type_only_import(line):
         return []
     out = [(m[1], "import") for m in JS_IMPORT_STR_RE.finditer(line)]
     out.extend((m[1], "require") for m in JS_REQUIRE_STR_RE.finditer(line))
