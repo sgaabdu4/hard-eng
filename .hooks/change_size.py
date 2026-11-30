@@ -464,39 +464,6 @@ def merge_point(root: Path) -> str | None:
     return None
 
 
-SETUP_WRITABLE_NAMES = frozenset(
-    {
-        "hard-eng.gates.json",
-        "biome.json",
-        "biome.jsonc",
-        "pyproject.toml",
-        "package.json",
-        "analysis_options.yaml",
-        "pubspec.yaml",
-        "deno.json",
-        "deno.jsonc",
-        "setup.cfg",
-        "fallow.json",
-        "fallow.jsonc",
-        "knip.json",
-        "knip.jsonc",
-        "tsconfig.json",
-        "dart_decimate.yaml",
-    }
-)
-
-
-def _maybe_setup_written(name: str) -> bool:
-    from update import maybe_installed
-
-    path = PurePosixPath(name)
-    return (
-        maybe_installed(name)
-        or path.name in SETUP_WRITABLE_NAMES
-        or any(part.startswith(".") for part in path.parts)
-    )
-
-
 def _big_without_update(
     root: Path,
     point: str,
@@ -507,7 +474,12 @@ def _big_without_update(
     packages: dict[str, Group],
     revision: str,
 ) -> tuple[bool, str] | None:
-    non_update = {name for name in names if not _maybe_setup_written(name)}
+    from local_edits import maybe_setup_written
+
+    kinds = dict(zip(status[1::2], status[0::2], strict=False))
+    non_update = {
+        name for name in names if not maybe_setup_written(name, kinds.get(name, ""))
+    }
     if not non_update:
         return None
     verdict = _verdict(

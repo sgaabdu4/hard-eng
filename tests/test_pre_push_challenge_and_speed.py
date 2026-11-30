@@ -7,9 +7,11 @@ from unittest.mock import Mock
 
 import challenge
 import change_size
+import ci_setup
 import gate_config
 import gate_runner
 import gitleaks_scan
+import local_edits
 import plans
 import push_text
 import pytest
@@ -744,11 +746,9 @@ def test_size_verdict_revision_update_written_handles_non_head_and_dirty_tree(
     )
 
 
-def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
-    release: tuple[Path, Path, str],
-    completed_plan: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _update_branch_with_shipping(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, str]:
     source, target, _ = release
     gates = json.loads((target / "hard-eng.gates.json").read_text())
     gates["shipping"] = default_policy()
@@ -758,10 +758,23 @@ def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
     git(target, "switch", "-qc", "feature")
     select_release(source, monkeypatch)
     update.update(target)
+    return target, point
+
+
+def _refuse_complete_beside_update(
+    release: tuple[Path, Path, str],
+    completed_plan: str,
+    rel: str,
+    content: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, str, str]:
+    target, point = _update_branch_with_shipping(release, monkeypatch)
     (target / "features/task").mkdir(parents=True, exist_ok=True)
     (target / "features/task/PLAN.md").write_text(completed_plan)
-    (target / "app.py").write_text("value = 1\n")
-    rev = commit(target, "big feature beside update").strip()
+    extra = target / rel
+    extra.parent.mkdir(parents=True, exist_ok=True)
+    extra.write_text(content)
+    rev = commit(target, f"add {rel} beside update").strip()
     started_snap = no_snapshot(monkeypatch)
     push_input(monkeypatch, update_line("feature", rev, point))
     with (
@@ -771,6 +784,17 @@ def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
         ship_actions.pre_push(target)
     started_snap.assert_not_called()
     assert started(starts, "worktree", "add") == 0, starts
+    return target, point, rev
+
+
+def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
+    release: tuple[Path, Path, str],
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target, point, rev = _refuse_complete_beside_update(
+        release, completed_plan, "app.py", "value = 1\n", monkeypatch
+    )
 
     # A clean challenge record covering point short-circuits before diff or size_verdict.
     record_challenge(target, rev, point, outcome="clean")
@@ -780,3 +804,126 @@ def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
         )
     assert started(starts, "diff") == 0, starts
     assert started(starts, "worktree") == 0, starts
+
+
+def test_pre_push_refuses_shallow_clone_missing_base_history(
+    tmp_path: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed, release_base, first_rev = _complete_branch(
+        tmp_path, completed_plan, plan_text=completed_plan
+    )
+    bare = tmp_path / "origin.git"
+    git(seed, "init", "--bare", "-q", str(bare))
+    git(seed, "remote", "add", "origin", str(bare))
+    git(seed, "push", "-q", "origin", "main", "feature")
+    shallow = tmp_path / "shallow"
+    git(
+        tmp_path,
+        "clone",
+        "--depth=1",
+        "--single-branch",
+        "-b",
+        "feature",
+        bare.as_uri(),
+        str(shallow),
+    )
+    assert git(shallow, "rev-parse", "--is-shallow-repository").strip() == "true"
+    git(shallow, "config", "user.email", "test@example.com")
+    git(shallow, "config", "user.name", "Test")
+    (shallow / "app.py").write_text("x = 2\n")
+    follow_rev = commit(shallow, "shallow follow-up").strip()
+    started_snap = no_snapshot(monkeypatch)
+    push_input(monkeypatch, update_line("feature", follow_rev, first_rev))
+    with pytest.raises(ValueError, match="shallow clone"):
+        ship_actions.pre_push(shallow)
+    started_snap.assert_not_called()
+    record_challenge(shallow, follow_rev, release_base, outcome="clean")
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", follow_rev, first_rev))
+    assert ship_actions.pre_push(shallow) == 0
+    hard_eng.assert_called_once()
+
+
+def test_verified_update_touching_included_dart_yaml_stays_small(
+    release: tuple[Path, Path, str],
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, target, _ = release
+    included = target / "app/test/support/shared_test_options.yaml"
+    included.parent.mkdir(parents=True, exist_ok=True)
+    included.write_text("analyzer:\n  plugins:\n    - old_plugin\n")
+    point = commit(target, "seed included dart analysis yaml").strip()
+    git(target, "update-ref", "refs/heads/main", point)
+    git(target, "switch", "-qc", "feature")
+    select_release(source, monkeypatch)
+    update.update(target)
+    included.write_text("analyzer:\n  plugins:\n    - new_plugin\n")
+    (target / "features/task").mkdir(parents=True, exist_ok=True)
+    (target / "features/task/PLAN.md").write_text(completed_plan)
+    rev = commit(target, "update dart yaml pin and docs plan").strip()
+    rel = "app/test/support/shared_test_options.yaml"
+    assert local_edits.maybe_setup_written(rel, "M") is True
+    assert local_edits.maybe_setup_written(".github/workflows/deploy.yml", "A") is False
+    assert local_edits.maybe_setup_written(".github/workflows/deploy.yml", "M") is True
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    real_setup_written = ci_setup.setup_written
+
+    def fake_setup_written(
+        root: Path, base: str, names: set[str], sources: tuple[Path, Path]
+    ) -> set[str]:
+        return real_setup_written(root, base, names, sources) | ({rel} & names)
+
+    monkeypatch.setattr(ci_setup, "setup_written", fake_setup_written)
+    small, reason = change_size.size_verdict(target, revision=rev, point=point)
+    assert small is True, reason
+
+
+def test_adding_deploy_workflow_beside_update_refuses_with_zero_worktree_calls(
+    release: tuple[Path, Path, str],
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _refuse_complete_beside_update(
+        release,
+        completed_plan,
+        ".github/workflows/deploy.yml",
+        "name: Deploy\non: [workflow_dispatch]\njobs: {}\n",
+        monkeypatch,
+    )
+
+
+def test_secret_history_groups_skips_ls_files_or_uses_cached_only(
+    tmp_path: Path,
+) -> None:
+    root_with, base_with = _ci_secret_repo(tmp_path / "docs-with-files")
+    with counted_git() as starts:
+        groups = gitleaks_scan.secret_history_groups(root_with, base_with)
+    assert len(groups) == 1
+    assert started(starts, "ls-files") == 0, starts
+
+    root_no_files, base_no_files = _ci_secret_repo(
+        tmp_path / "docs-no-files", with_files_scan=False
+    )
+    with counted_git() as starts:
+        groups = gitleaks_scan.secret_history_groups(root_no_files, base_no_files)
+    assert len(groups) == 1
+    assert started(starts, "ls-files", "--cached") == 1, starts
+    assert started(starts, "ls-files", "--others") == 0, starts
+
+    root_nested, base_nested = _ci_secret_repo(
+        tmp_path / "nested-manifest", with_files_scan=False
+    )
+    pkg = root_nested / "apps/web/package.json"
+    pkg.parent.mkdir(parents=True)
+    pkg.write_text('{"name": "web"}\n')
+    commit(root_nested, "add nested package manifest")
+    with (
+        counted_git() as starts,
+        pytest.raises(ValueError, match="missing mandatory checks: secrets-files"),
+    ):
+        gitleaks_scan.secret_history_groups(root_nested, base_nested)
+    assert started(starts, "ls-files", "--cached") == 1, starts
+    assert started(starts, "ls-files", "--others") == 0, starts

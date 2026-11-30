@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from change_size import _committed_change, plan_words, size_verdict
 from models import HOSTS, challenge_order_for, cli_flags, trusted_base_ref
-from plans import default_branch_point, is_plan_path, plan_status
+from plans import _git_output, default_branch_point, is_plan_path, plan_status
 from process_group import run_in_group
 
 if TYPE_CHECKING:
@@ -559,6 +559,46 @@ EXCLUDED_PUSH_BRANCHES = frozenset(
 )
 
 
+def _is_shallow(root: Path) -> bool:
+    try:
+        return git_text(root, "rev-parse", "--is-shallow-repository") == "true"
+    except (subprocess.CalledProcessError, OSError):
+        return False
+
+
+def _has_complete_plan_at(root: Path, revision: str) -> bool:
+    try:
+        top = _git_output(root, "ls-tree", "--name-only", "-z", revision).split("\0")
+    except (subprocess.CalledProcessError, OSError):
+        return True
+    candidates = [name for name in top if name and is_plan_path(Path(name))]
+    if "features" in top:
+        try:
+            nested = _git_output(
+                root, "ls-tree", "-r", "--name-only", "-z", revision, "--", "features"
+            ).split("\0")
+        except (subprocess.CalledProcessError, OSError):
+            return True
+        candidates.extend(name for name in nested if name and is_plan_path(Path(name)))
+    return any(
+        (text := _blob_text(root, revision, name)) is not None
+        and plan_status(text) == "Complete"
+        for name in candidates
+    )
+
+
+def _check_shallow_boundary(root: Path, revision: str) -> None:
+    if (
+        _is_shallow(root)
+        and not _has_clean_challenge(root, revision, None)
+        and _has_complete_plan_at(root, revision)
+    ):
+        raise ValueError(
+            "Cannot verify branch history for challenge on a shallow clone; "
+            "run `git fetch --unshallow` or fetch the base branch first."
+        )
+
+
 def branch_point(
     root: Path,
     revision: str,
@@ -572,19 +612,23 @@ def branch_point(
         except (subprocess.CalledProcessError, OSError):
             continue
         return None if point == revision else point
-    if resolve_base_tip is None:
-        return None
-    try:
-        tip = resolve_base_tip()
-        if tip is None:
-            return None
-        point = git_text(root, "merge-base", revision, tip)
-    except (subprocess.CalledProcessError, OSError, ValueError):
-        return None
-    return None if point == revision else point
+    if resolve_base_tip is not None:
+        try:
+            tip = resolve_base_tip()
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            tip = None
+        if tip is not None:
+            try:
+                point = git_text(root, "merge-base", revision, tip)
+            except (subprocess.CalledProcessError, OSError):
+                pass
+            else:
+                return None if point == revision else point
+    _check_shallow_boundary(root, revision)
+    return None
 
 
-def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
+def _has_clean_challenge(root: Path, revision: str, point: str | None) -> bool:
     path = store(root, revision).with_suffix(".json")
     if not path.is_file():
         return False
@@ -592,10 +636,16 @@ def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
         record = json.loads(path.read_text())
     except (OSError, ValueError):
         return False
+    covers = record.get("covers") if isinstance(record, dict) else None
+    covered = (
+        covers == point
+        if point is not None
+        else isinstance(covers, str) and bool(covers)
+    )
     return (
         isinstance(record, dict)
         and record.get("outcome") == "clean"
-        and record.get("covers") == point
+        and covered
         and isinstance(record.get("reviewer"), str)
     )
 

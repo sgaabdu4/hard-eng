@@ -505,18 +505,14 @@ def _workflow_files(root: Path) -> list[Path]:
 def _has_package_manifest(root: Path) -> bool:
     from gate_config import LANGUAGES, package_manifests, regular_file
 
+    root_files = [root / name for name in LANGUAGES if regular_file(root / name)]
+    if root_files and package_manifests(root, root_files):
+        return True
+    if not (root / ".git").exists():
+        return False
     patterns = [f"*{name}" for name in LANGUAGES]
     listed = subprocess.run(
-        [
-            *GIT_LISTING,
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            *patterns,
-        ],
+        [*GIT_LISTING, "ls-files", "-z", "--cached", "--", *patterns],
         cwd=root,
         capture_output=True,
         text=True,
@@ -529,9 +525,7 @@ def _has_package_manifest(root: Path) -> bool:
         for name in sorted(set(listed.stdout.split("\0")) - {""})
         if Path(name).name in LANGUAGES and regular_file(root / name)
     ]
-    if not files:
-        return False
-    return bool(package_manifests(root, files))
+    return bool(files and package_manifests(root, files))
 
 
 def secret_history_groups(root: Path, base: str | None) -> list[Group]:
@@ -554,7 +548,11 @@ def secret_history_groups(root: Path, base: str | None) -> list[Group]:
     root_resolved = root.resolve()
     for gate in config["shared"]:
         validate_gate(gate, root_resolved, report_paths)
-    secrets = bool(config["packages"]) or _has_package_manifest(root)
+    shared_roles = {gate.get("role") for gate in config["shared"]}
+    secrets = bool(config["packages"]) or (
+        not ({"secrets-files", "secrets-history"} <= shared_roles)
+        and _has_package_manifest(root)
+    )
     require_shared_roles(root, config, _workflow_files(root), secrets=secrets)
     shared_history: list[Gate] = [
         {**gate, "command": new_commits_command(gate["command"], root, base)}
