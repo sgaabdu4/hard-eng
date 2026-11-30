@@ -325,13 +325,13 @@ More detail: [gates](.agents/skills/he/references/gates.md) · [testing](.agents
 
 ## Bundled skills
 
-20 skills under `.agents/skills/` (15 universal, 5 conditional). Model/effort defaults live in `.agents/models.json` and `.claude/rules/model-roles.md`.
+18 skills under `.agents/skills/` (13 universal, 5 conditional). Model/effort defaults live in `.agents/models.json` and `.claude/rules/model-roles.md`.
 
 | Group | Skills |
 | --- | --- |
 | **Core workflow (5)** | [he](.agents/skills/he/SKILL.md) · [he-plan](.agents/skills/he-plan/SKILL.md) · [he-build](.agents/skills/he-build/SKILL.md) · [he-ship](.agents/skills/he-ship/SKILL.md) · [he-learn](.agents/skills/he-learn/SKILL.md) |
 | **Quality & design (6)** | [research](.agents/skills/research/SKILL.md) · [codebase-design](.agents/skills/codebase-design/SKILL.md) · [code-review](.agents/skills/code-review/SKILL.md) · [security-review](.agents/skills/security-review/SKILL.md) · [e2e](.agents/skills/e2e/SKILL.md) · [writing-great-skills](.agents/skills/writing-great-skills/SKILL.md) |
-| **Visual, docs & video (4)** | [visual-artifact](.agents/skills/visual-artifact/SKILL.md) · [client-report](.agents/skills/client-report/SKILL.md) · [product-walkthrough-video](.agents/skills/product-walkthrough-video/SKILL.md) *(manual)* · [marketing-video](.agents/skills/marketing-video/SKILL.md) *(manual)* |
+| **Visual & docs (2)** | [visual-artifact](.agents/skills/visual-artifact/SKILL.md) · [client-report](.agents/skills/client-report/SKILL.md) |
 | **Conditional stack/ops (5)** | [appwrite-backend](https://github.com/sgaabdu4/appwrite-backend/blob/master/skills/appwrite-backend/SKILL.md) · [supabase-backend](.agents/skills/supabase-backend/SKILL.md) · [building-flutter-apps](https://github.com/sgaabdu4/building-flutter-apps/blob/main/skills/building-flutter-apps/SKILL.md) · [gitlab](.agents/skills/gitlab/SKILL.md) · [trello-coordinator](.agents/skills/trello-coordinator/SKILL.md) |
 
 ## Rules and enforcement
