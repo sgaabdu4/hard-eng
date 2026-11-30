@@ -71,9 +71,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     shipping.add_argument("--merge-method", choices=("rebase",), default="rebase")
 
 
-def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
-    if args.command == "adopt":
-        return adopt()
+def _deliver_audit(root: Path, args: Namespace) -> int | None:
     if args.command == "bloat-audit":
         from bloat_audit import bloat_audit_command
 
@@ -98,6 +96,14 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
         from text_walls import walls_command
 
         return walls_command(root, args.paths, args.stdin)
+    return None
+
+
+def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
+    if args.command == "adopt":
+        return adopt()
+    if (code := _deliver_audit(root, args)) is not None:
+        return code
     if args.command == "pr-text":
         from pr_text import pr_text_command
 
