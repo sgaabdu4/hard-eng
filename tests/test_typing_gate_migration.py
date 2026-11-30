@@ -409,6 +409,30 @@ def test_js_update_heals_already_duplicated_strict_types_from_previous_buggy_rel
         tmp_path, {"packages": [non_project_role_collision], "shared": []}, set()
     )
 
+    pinned_local_tsc = ["./node_modules/.bin/tsc", *old_cmd[1:]]
+    pinned_collision = _js_group(
+        [
+            {
+                "name": "strict-types",
+                "role": "project-types",
+                "command": list(pinned_local_tsc),
+            },
+            {"name": "strict-types", "role": "types", "command": list(new_cmd)},
+        ]
+    )
+    installer.configure_typing_checks(pinned_collision)
+    assert [
+        (gate["name"], gate.get("role"), gate["command"])
+        for gate in pinned_collision["checks"]
+        if "types" in gate.get("role", "")
+    ] == [
+        ("project-types", "project-types", pinned_local_tsc),
+        ("strict-types", "types", new_cmd),
+    ]
+    validate_gate_hygiene(
+        tmp_path, {"packages": [pinned_collision], "shared": []}, set()
+    )
+
 
 @pytest.mark.parametrize(
     ("command", "should_match"),
@@ -424,6 +448,32 @@ def test_js_update_heals_already_duplicated_strict_types_from_previous_buggy_rel
         (
             ["bun", "x", *_old_js_types_command("tsgo")],
             True,
+        ),
+        (
+            ["bun", "x", "--no-install", *_old_js_types_command("tsc")],
+            True,
+        ),
+        (
+            ["bunx", "--bun", "--no-install", *_old_js_types_command("tsgo")],
+            True,
+        ),
+        (
+            ["./node_modules/.bin/tsc", *_old_js_types_command("tsc")[1:]],
+            False,
+        ),
+        (
+            ["bunx", "tsc@5.5.0", *_old_js_types_command("tsc")[1:]],
+            False,
+        ),
+        (
+            [
+                "bun",
+                "x",
+                "-p",
+                "typescript@5.5.0",
+                *_old_js_types_command("tsc"),
+            ],
+            False,
         ),
         (
             ["npx", *_old_js_types_command("tsc")],
@@ -442,6 +492,11 @@ def test_js_update_heals_already_duplicated_strict_types_from_previous_buggy_rel
         "lowercase-allowunusedlabels",
         "bunx-tsc",
         "bun-x-tsgo",
+        "bun-x-no-install-tsc",
+        "bunx-bun-no-install-tsgo",
+        "local-node-modules-tsc",
+        "version-pinned-bunx-tsc",
+        "package-pinned-bun-x-tsc",
         "npx-not-matched",
         "weakened-unreachable-true",
         "extra-skip-lib-check",

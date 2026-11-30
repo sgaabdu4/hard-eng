@@ -733,12 +733,10 @@ def _tsc_boolean_flags(args: Sequence[str]) -> dict[str, bool] | None:
 
 
 def _bun_tsc_args(command: Sequence[str]) -> list[str] | None:
-    if not command or Path(command[0]).name in {"npx", "pnpx"}:
-        return None
-    args = _unwrap_js_runner(command)
-    if not args or Path(args[0]).name.split("@", 1)[0] not in {"tsc", "tsgo"}:
-        return None
-    return args[1:]
+    from untrusted_input import bun_tsc_arg_start
+
+    start = bun_tsc_arg_start(command)
+    return list(command[start:]) if start is not None else None
 
 
 def _matches_typing_command(
@@ -775,6 +773,7 @@ def _is_superseded_strict_copy(
         required.get("role") != "types"
         or gate.get("role") != "project-types"
         or gate["name"].strip() not in {required["name"], strict_name}
+        or gate["command"][:1] not in (["tsc"], ["tsgo"])
     ):
         return False
     from untrusted_input import upgraded_typescript_command
