@@ -117,6 +117,24 @@ def test_the_opening_words_of_each_fail_line_stay_with_its_own_items() -> None:
     assert look_dispute.items_text(found, items) == SEARCH_OWN
 
 
+def test_the_opening_words_of_a_fail_line_stay_when_its_first_item_leaves() -> None:
+    head = 'Design system: Fail — This breaks "Search field":'
+    measured: dict[str, dict[str, object] | None] = {
+        "image-1.png": values(texts=[text_fact("Hint", 9)])
+    }
+    decided = look_records.decide_line(
+        f"{head} image-1.png: Hint [size] too small; {SEARCH} Fix: remove it", measured
+    )
+    assert decided.startswith(f"{head} {SEARCH}; image-1.png: Hint [size]"), decided
+    second = SEARCH.replace("image-1.png", "image-2.png")
+    live = look_records._without_held(
+        f"{head} {SEARCH}; {second} Fix: remove it",
+        {"image-1.png": "a.png", "image-2.png": "b.png"},
+        {"b.png": "image-1.png"},
+    )
+    assert live == f"{head} {second} Fix: remove it"
+
+
 def test_a_fail_that_quotes_a_design_line_or_names_a_token_still_fails_the_screen() -> (
     None
 ):
