@@ -881,28 +881,71 @@ def test_new_branch_behind_its_base_is_judged_on_its_own_changes(
     assert runner.pre_push() == 0
 
 
-def test_push_base_ignores_a_merged_update_branch_left_on_the_remote(
-    tmp_path: Path,
-) -> None:
-    """Diffing from the old tip would charge the update with main's product work."""
+def pushed_branch(tmp_path: Path, name: str) -> tuple[Path, str]:
+    """A project whose `main` is on the remote and whose branch `name` holds one pushed commit."""
     root = tmp_path / "project"
     init(root)
     (root / "app.dart").write_text("void main() {}\n")
     commit(root, "app")
     add_origin(root)
-    git(root, "switch", "-q", "-c", "hard-eng/update")
+    git(root, "push", "-q", "origin", "main")
+    git(root, "switch", "-q", "-c", name)
     (root / "hooks.py").write_text("one = 1\n")
-    stale = commit(root, "Update Hard Eng")
-    git(root, "push", "-q", "origin", "hard-eng/update")
+    tip = commit(root, "Update Hard Eng")
+    git(root, "push", "-q", "origin", name)
+    return root, tip
+
+
+def update_after_landing(tmp_path: Path, merge_commit: bool) -> tuple[Path, str, str]:
+    """The old tip of a landed update branch, and the product commit on `main` that a new update on the same branch name starts from."""
+    root, stale = pushed_branch(tmp_path, "hard-eng/update")
     git(root, "switch", "-q", "main")
-    (root / "hooks.py").write_text("one = 1\n")
-    commit(root, "Update Hard Eng (rebase-merged)")
+    if merge_commit:
+        git(root, "merge", "-q", "--no-ff", "-m", "Merge", "hard-eng/update")
+    else:
+        (root / "hooks.py").write_text("one = 1\n")
+        commit(root, "Update Hard Eng (rebase-merged)")
     (root / "app.dart").write_text("void main() => print(1);\n")
     merged = commit(root, "product work")
     git(root, "push", "-q", "origin", "main")
     git(root, "switch", "-q", "-C", "hard-eng/update", "main")
     (root / "hooks.py").write_text("one = 2\n")
-    update = commit(root, "Update Hard Eng")
-    target = "refs/heads/hard-eng/update"
-    assert ship_actions.push_base(root, "main", target, stale, update) == merged
-    assert ship_actions.push_base(root, "main", target, merged, update) == merged
+    commit(root, "Update Hard Eng")
+    return root, stale, merged
+
+
+UPDATE_REF = "refs/heads/hard-eng/update"
+
+
+def test_push_base_ignores_a_merged_update_branch_left_on_the_remote(
+    tmp_path: Path,
+) -> None:
+    """Diffing from the old tip would charge the update with main's product work."""
+    root, stale, merged = update_after_landing(tmp_path, merge_commit=False)
+    update = git(root, "rev-parse", "HEAD").strip()
+    assert ship_actions.push_base(root, "main", UPDATE_REF, stale, update) == merged
+    assert ship_actions.push_base(root, "main", UPDATE_REF, merged, update) == merged
+
+
+def test_push_base_ignores_an_update_branch_that_landed_by_a_merge_commit(
+    tmp_path: Path,
+) -> None:
+    """The old tip stays an ancestor after a merge commit, so diffing from it would charge the update with every task merged since."""
+    root, stale, merged = update_after_landing(tmp_path, merge_commit=True)
+    update = git(root, "rev-parse", "HEAD").strip()
+    git(root, "merge-base", "--is-ancestor", stale, update)
+    assert ship_actions.push_base(root, "main", UPDATE_REF, stale, update) == merged
+    assert git(root, "diff", "--name-only", merged, update).split() == ["hooks.py"]
+
+
+def test_push_base_of_a_branch_pushed_again_before_it_lands_is_its_remote_tip(
+    tmp_path: Path,
+) -> None:
+    root, first = pushed_branch(tmp_path, "feature")
+    git(root, "rev-parse", "--verify", "refs/remotes/origin/main")
+    (root / "hooks.py").write_text("one = 2\n")
+    second = commit(root, "second")
+    assert (
+        ship_actions.push_base(root, "main", "refs/heads/feature", first, second)
+        == first
+    )
