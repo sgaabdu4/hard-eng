@@ -63,10 +63,17 @@ def test_update_that_restores_edited_skill_files_is_proven(
     assert GENERATED_RUNNER in (target / WORKFLOW).read_text()
 
 
+@pytest.mark.parametrize("reached", ["by its own path", "through a linked folder"])
 def test_update_removes_a_skill_that_the_new_release_no_longer_ships(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, reached: str
 ) -> None:
+    """The background update works in a temporary folder, and on macOS that folder is reached through a link (`/var` for `/private/var`)."""
     source, target, _ = release
+    root = target
+    if reached == "through a linked folder":
+        alias = target.parent.with_name(target.parent.name + "-linked")
+        alias.symlink_to(target.parent, target_is_directory=True)
+        root = alias / target.name
     skill = ".agents/skills/client-report"
     link = ".claude/skills/client-report"
     installed = set(git(target, "ls-files", "--", skill, link).splitlines())
@@ -75,8 +82,86 @@ def test_update_removes_a_skill_that_the_new_release_no_longer_ships(
     shutil.rmtree(source / skill)
     revision = commit(source, "release without the skill")
     monkeypatch.setattr(update, "latest_verified", fixed_revision(revision))
-    update.update(target)
+    update.update(root)
     assert_skill_removed(target, skill, installed)
+
+
+@pytest.mark.parametrize(
+    "changed", ["the skill link", "the skill folder", "a folder inside the skill"]
+)
+def test_a_skill_link_that_the_project_changed_still_stops_the_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    """A link that leads out of the checkout is the project's own: the update stops before it writes, and the files behind the link stay."""
+    source, target, old = release
+    skill = target / ".agents/skills/client-report"
+    link = target / ".claude/skills/client-report"
+    shared = target.parent / "shared/client-report"
+    shared.parent.mkdir()
+    if changed == "the skill link":
+        shutil.copytree(skill, shared)
+        link.unlink()
+        link.symlink_to(shared, target_is_directory=True)
+    elif changed == "the skill folder":
+        skill.rename(shared)
+        skill.symlink_to(shared, target_is_directory=True)
+    else:
+        (skill / "assets").rename(shared)
+        (skill / "assets").symlink_to(shared, target_is_directory=True)
+    commit(target, "project keeps the skill in a shared copy")
+    kept = sorted(path.name for path in shared.rglob("*"))
+    shutil.rmtree(source / ".agents/skills/client-report")
+    revision = commit(source, "release without the skill")
+    monkeypatch.setattr(update, "latest_verified", fixed_revision(revision))
+    refusal = (
+        "Local skill link differs"
+        if changed == "the skill link"
+        else "is reached through a linked folder"
+    )
+    with pytest.raises(ValueError, match=refusal):
+        update.update(target)
+    assert kept
+    assert sorted(path.name for path in shared.rglob("*")) == kept
+    assert json.loads((target / update.SOURCE_FILE).read_text())["revision"] == old
+
+
+@pytest.mark.parametrize(
+    "dropped",
+    ["the whole skill", "the whole skill, cache absent", "one file of the skill"],
+)
+def test_an_update_never_deletes_in_the_cache_behind_a_retired_link(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, dropped: str
+) -> None:
+    """An old install linked each skill to a cache that checkouts shared. When the skill still ships, the update retires the link and writes real files; when the whole skill is dropped, nothing retires the link, so the update stops, also in a checkout where the cache is absent and the link leads nowhere. The cache keeps every file each way."""
+    source, target, old = release
+    skill = target / ".agents/skills/client-report"
+    cache = target.parent / "main/.agents/hard-eng/skills/client-report"
+    cache.parent.mkdir(parents=True)
+    skill.rename(cache)
+    skill.symlink_to(cache, target_is_directory=True)
+    (target / ".claude/skills/client-report").unlink()
+    commit(target, "old install: the skill is a link to the shared cache")
+    assert (cache / "references/build.md").is_file()
+    if dropped == "the whole skill, cache absent":
+        shutil.rmtree(cache)
+    kept = sorted(path.name for path in cache.rglob("*"))
+    if dropped == "one file of the skill":
+        (source / ".agents/skills/client-report/references/build.md").unlink()
+    else:
+        shutil.rmtree(source / ".agents/skills/client-report")
+    revision = commit(source, "release that drops shipped files")
+    monkeypatch.setattr(update, "latest_verified", fixed_revision(revision))
+    if dropped != "one file of the skill":
+        with pytest.raises(ValueError, match="is reached through a linked folder"):
+            update.update(target)
+        assert skill.is_symlink()
+        assert json.loads((target / update.SOURCE_FILE).read_text())["revision"] == old
+    else:
+        update.update(target)
+        assert not skill.is_symlink()
+        assert (skill / "SKILL.md").is_file()
+        assert not (skill / "references/build.md").exists()
+    assert sorted(path.name for path in cache.rglob("*")) == kept
 
 
 def test_files_that_a_removed_skill_hid_stay_hidden_after_the_update(

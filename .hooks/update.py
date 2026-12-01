@@ -346,19 +346,8 @@ def update_plan(
     }
     skills = {path.name for path in (source / ".agents/skills").iterdir()}
     unused = skills - {Path(name).name for name in plan["links"]}
-    for name in scaffold_files(previous) - without_skills(
-        scaffold_files(source), unused
-    ):
-        target = root / name
-        if target.exists():
-            if not replace and (
-                target.is_symlink()
-                or target.read_bytes() != (previous / name).read_bytes()
-            ):
-                raise ValueError(
-                    f"Local scaffold edit in {name}; preserve it and ask before updating"
-                )
-            changes[name] = None
+    from update_drops import dropped
+
     links: dict[str, str | None] = {
         name: target
         for name, target in plan["links"].items()
@@ -368,13 +357,17 @@ def update_plan(
         parent = retired_parent(root, name)
         if parent is not None:
             links[parent.relative_to(root).as_posix()] = None
+    gone = scaffold_files(previous) - without_skills(scaffold_files(source), unused)
+    retiring = {name for name, target in links.items() if target is None}
+    changes.update(dropped(root, previous, gone, replace, retiring))
     removed_skills = {path.name for path in (previous / ".agents/skills").iterdir()} - (
         skills - unused
     )
     for skill in removed_skills:
         name = ".claude/skills/" + skill
         link = root / name
-        if link.is_symlink() and link.resolve() == root / ".agents/skills" / skill:
+        own = root.resolve() / ".agents/skills" / skill
+        if link.is_symlink() and link.resolve() == own:
             links[name] = None
         elif link.exists() or link.is_symlink():
             raise ValueError(f"Local skill link differs: {name}")
