@@ -72,6 +72,10 @@ def agy_read_only_paths(root: Path) -> list[Path]:
 
 
 def agy_read_only_settings(root: Path) -> str:
+    return agy_settings(agy_read_only_paths(root))
+
+
+def agy_settings(readable: list[Path]) -> str:
     return json.dumps(
         {
             "agentMode": "plan",
@@ -85,7 +89,7 @@ def agy_read_only_settings(root: Path) -> str:
                     "execute_url(*)",
                     "download_url(*)",
                 ],
-                "allow": [f"read_file({path}/)" for path in agy_read_only_paths(root)],
+                "allow": [f"read_file({path}/)" for path in readable],
             },
         },
         separators=(",", ":"),
