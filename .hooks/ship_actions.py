@@ -490,6 +490,16 @@ def mutate(
         return run_hard_eng(checkout, arguments, environment)
 
 
+def landed_base(root: Path, remote: str, branch: str, revision: str) -> str | None:
+    """The diff base of a push whose remote tip is already in the base branch: the point where the pushed commit leaves the base branch as this checkout last fetched it. A reused branch name (a merged update branch) then owns only what it adds to the base, however it was merged. None when the tip has not landed or the base branch is not known here. No network call: a stale view of the base branch gives a wider range, never a narrower one."""
+    seen = f"refs/remotes/origin/{branch}"
+    with suppress(ShippingError):
+        git(root, "merge-base", "--is-ancestor", remote, seen)
+        point = git(root, "merge-base", seen, revision).strip()
+        return point if OBJECT_ID.fullmatch(point) else None
+    return None
+
+
 def push_base(
     root: Path,
     branch: str,
@@ -506,7 +516,8 @@ def push_base(
             )
         if set(revision) == {"0"}:
             return remote
-        # A rewritten branch (a merged update branch reused) owns only its own commits.
+        if base := landed_base(root, remote, branch, revision):
+            return base
         with suppress(ShippingError):
             git(root, "merge-base", "--is-ancestor", remote, revision)
             return remote
