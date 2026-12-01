@@ -247,7 +247,7 @@ flowchart TD
 
 Before shipping, Hard Eng verifies:
 
-- **Local `challenge` before push:** `python3 .hooks/hard-eng.py challenge` runs another agent CLI read-only (Claude: Codex, then Antigravity; Codex: Claude, then Antigravity; Antigravity: Codex, then Claude; falls back to a fresh host session). `pre-push` blocks big `Complete`-plan pushes when `challenge` is missing, does not cover the branch, or has unanswered findings (and refuses shallow clones); a valid full-branch `not done` record passes when disclosed in the PR.
+- **`challenge` before push:** inside an agent session, `python3 .hooks/hard-eng.py challenge` first asks the agent whether its harness can start a separate session on another agent or model. That session takes its task from Hard Eng and hands its answer to Hard Eng, and no record is written when the checkout changed during the review. `challenge --local` runs another agent CLI read-only (Claude: Codex, then Antigravity; Codex: Claude, then Antigravity; Antigravity: Codex, then Claude; falls back to a fresh host session). `pre-push` blocks big `Complete`-plan pushes when `challenge` is missing, does not cover the branch, or has unanswered findings (and refuses shallow clones); a valid full-branch `not done` record passes when disclosed in the PR.
 - **PR/MR text check:** Validate locally via `python3 .hooks/hard-eng.py pr-text --body-file <file> --base <ref>` (or `--pr`). Requires `Undo:`, `Not checked:`, 2+ Mermaid diagrams (≤13 chars per label line), ≤6,000 visible chars, and ≤600 chars/line in one pass.
 - **UI evidence & privacy:** Visible changes attach before/after captures (including GitLab `/uploads/`) and a fresh hashed `Look review:` block with no local paths. Byte-identical web refactors record `N/A — unchanged` capture links in `ux_reference` and write `UI appearance: unchanged — <what you compared>` on one line in the PR body (no attachments or `Look review:` block). Agents apply [publication privacy](.agents/skills/he-ship/references/checks.md#publication-privacy).
 - **Guarded merge & cleanup:** `python3 .hooks/hard-eng.py ship` refuses branches behind base or running stale Hard Eng. It merges the verified SHA (rebase on GitHub by default, project merge settings on GitLab, merge commit for release/hotfix/join PRs, or allowed fallback). Then it verifies live delivery and cleans up.
@@ -371,7 +371,7 @@ flowchart LR
 | --- | --- |
 | `python3 .hooks/hard-eng.py check` | Full checks (`--quick`, `--static`, `--plan-stage`, `--base`, `--shard`, `--only-language`, `--skip-language`). |
 | `python3 .hooks/hard-eng.py adopt` | Record pre-existing allowed findings once in `hard-eng.debt.json`. |
-| `python3 .hooks/hard-eng.py challenge` | Cross-agent read-only adversarial review on your branch. |
+| `python3 .hooks/hard-eng.py challenge` | Cross-agent adversarial review on your branch: a separate session of your harness, or the local agent CLIs with `--local`. |
 | `python3 .hooks/hard-eng.py ship` | Guarded PR/MR ready, merge, and delivery checks (GitHub & GitLab). |
 | `python3 .hooks/hard-eng.py pr-text --body-file <file> --base <ref>` | Validate a local PR/MR body file or live `--pr` in one pass. |
 | `python3 .hooks/hard-eng.py browser capture` | Drive `agent-browser` (`--session`, `capture`, `measure`, `signin`). |
