@@ -6,7 +6,7 @@ description: Implement and verify a ready, authorized plan through focused fixes
 # Hard Eng Build
 
 - Baseline (checks before your edits) fails → repair only that, as its own change + PR; no feature edits until it merges ([repair route](../he/references/plan-checks.md#baseline-repair)).
-- Input = Ready + authorized plan from [HE Plan](../he-plan/SKILL.md); check its evidence (passing baseline, UX, blockers), not Status alone. Other missing, pending or contradictory readiness → that owner before production edits. Material scope change → same owner; preserve accepted decisions + completed work. Participation and project context → [HE workflow](../he/references/workflow.md).
+- Input = Ready + authorized plan from [HE Plan](../he-plan/SKILL.md); check its evidence (passing baseline, UX, blockers), not Status alone. A parent's pending design proof holds its screen steps only; no-screen [step plans](../he/references/plan-checks.md#step-plans) build now. Other missing, pending or contradictory readiness → that owner before production edits. Material scope change → same owner; preserve accepted decisions + completed work. Participation and project context → [HE workflow](../he/references/workflow.md).
 - Output = locally implemented + verified behavior, Complete plan (none for a change `check` rates `Size: small`) and explicit Ready for ship handoff. Build adds no authority to commit, push, publish, merge or deploy; delivery is a separate stage.
 
 ## Implement + verify
@@ -38,7 +38,7 @@ flowchart TD
 
 ## Parallel work + integration
 
-- Dispatch only independent complete behaviors with named owners, agreed interfaces and satisfied dependencies, within the task's delegation authorization. Small work stays with one builder. Check actual source and shared effects: generated files, lockfiles, fixtures, ports and databases can contend despite disjoint edit paths.
+- Start every step whose dependencies are met; never queue independent steps one after another. Dispatch only independent complete behaviors with named owners, agreed interfaces and satisfied dependencies, within the task's delegation authorization. Small work stays with one builder. Check actual source and shared effects: generated files, lockfiles, fixtures, ports and databases can contend despite disjoint edit paths.
 - Use isolation when needed; serialize conflicting work and shared Git operations. In a shared checkout, one owner controls each write surface; workers avoid installs, builds or tests that mutate another worker's state. Worktrees do not isolate external resources.
 - Worker results = changed paths, actual commands/results and blockers in the normal handoff. Coordinator inspects the actual diff and shared contracts, integrates in dependency order, and runs required checks on the combined result. Preserve unowned changes. Worker passes or a clean merge do not prove integration.
 

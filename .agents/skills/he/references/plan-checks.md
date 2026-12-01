@@ -43,5 +43,7 @@ flowchart TD
 
 - One effort over several PRs keeps one parent plan, Ready until the last step. Each step PR carries its own Complete plan at `features/<slug>/<step>/PLAN.md` with only that step's boxes, and a `Parent:` line under Status with the parent plan's path.
 - The check needs the parent to exist, sit in a folder above the step's folder, have no `Parent:` line and be Ready or Complete. A Complete parent needs every step Complete.
-- A step PR may add or edit its Ready parent; the Complete stage ignores that parent when the PR holds a Complete step of it.
+- No-screen steps (schema, server code, pipeline, config) do not wait for the screens' design proof. A step may be Ready or Complete under a Draft parent when all of these hold: the parent has `Blockers: None` and its only fault is its `ux_reference`; the step's `ux_reference` is `N/A — <reason>`; `shipping.ui_paths` names the screen files; the change touches no file under `ui_paths` and no `tailwind.config.*`. A change that touches one waits for the parent's design proof, and so does every step of a project without `ui_paths`.
+- Steps that do not depend on each other run side by side, each in its own worktree and PR. State an order only where one step needs another's result.
+- A step PR may add or edit its Ready parent, or its Draft parent under the no-screen rule; the Complete stage ignores that parent when the PR holds a Complete step of it.
 - The last step's PR ticks the parent's boxes from the steps' results and sets the parent Complete.
