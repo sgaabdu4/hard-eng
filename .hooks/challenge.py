@@ -35,7 +35,23 @@ PROMPT = (
     "disprove each material claim, report only concrete failures under realistic inputs "
     "or a bypass of a stated security boundary as file:line findings with the triggering "
     "condition and impact; skip contrived edge cases, style nits and cases "
-    "outside a documented boundary, and edit nothing. Finish with one last "
+    "outside a documented boundary, and edit nothing. Read the whole change before "
+    "you answer, and list every fault you can prove, not only the first. Begin each "
+    "finding with its file:line, then `must fix` (it breaks the intended outcome, a "
+    "project rule or a security boundary) or `worth fixing` (any other real fault, "
+    "and a part that is not needed). Each further place or fault that a finding lists "
+    "starts its own line with its file:line. A fault in behaviour needs a sequence of "
+    "calls or inputs that real use can reach, through a caller in the code, a public "
+    "interface or a documented use: a rare one counts, and one that none of these "
+    "reaches is a contrived edge case. When one mistake sits in several places and "
+    "one kind of fix closes them all, report it as one finding: name the mistake and "
+    "list every place. Faults that need different fixes are separate findings. Also report each "
+    "part that the change adds and the intended outcome does not need, even when it "
+    "works (a branch, a fallback, a mode, an option, a second form of one rule): one "
+    "finding for each part, and its remedy is to remove it, or to narrow it when the "
+    "outcome needs some of it. When a fault lies in such a part, still give the fault "
+    "and its trigger, and give the removal as the remedy, not a repair that keeps the "
+    "part. Finish with one last "
     "line, exactly `VERDICT: clean` or `VERDICT: findings`."
 )
 HISTORY = (
@@ -48,8 +64,43 @@ HISTORY = (
     "so report it again. A point that was repaired or declined stays "
     "settled: reopen it only with new evidence, and name that evidence. When the new diff applies a narrow "
     "fix or heuristic for an earlier finding, skip contrived edge cases, still report open earlier findings "
-    "and limit new ones to concrete failures or security-boundary bypasses.\n{fence}\n{block}\n{fence}"
+    "and limit new ones to concrete failures or security-boundary bypasses. That limit does not cover a "
+    "part that is not needed or a fix to cut back. On this round, list every fault of that focus. "
+    "One more place of a mistake that an earlier finding named is new evidence, "
+    "and it counts in an older line too, as does a fault in code that an earlier fix added. "
+    "When a fault lies in code that an earlier fix changed, "
+    "or is one more such place, name the earlier finding, say whether its fix caused the fault, missed "
+    "this place or moved the fault here, and list every place that remains. A test written in the same "
+    "round as its fix is a claim, not proof: check the fix against the source. When faults lie in code "
+    "that an earlier fix added beyond what its finding needed, report them in one finding: list each "
+    "fault on its own line that begins with its file:line, and give as the remedy to cut that fix back to the smallest one its "
+    "finding needed, not a repair that keeps the added code.\n{fence}\n{block}\n{fence}"
 )
+FIX_RULES = (
+    "Verify each finding against source first: a real one is a fault that the source "
+    "shows and real use can reach, a project rule that the source breaks, or a part "
+    "that the source shows the intended outcome does not need. `must fix` and `worth fixing` both need a fix or a "
+    "decline. Name the mistake and fix every place in the change that has it, in this "
+    "round: each place, or once in the code they share. Fix a fault in a part that "
+    "the intended outcome needs with the smallest correct change: a check in the "
+    "faulty code and a test are fine, and a new mode, option, fallback or stored "
+    "state is not. When the smallest correct fix would need one of those, or the "
+    "intended outcome does not need the part that holds the fault, remove the part "
+    "that holds the fault or ask the user. When you cannot tell whether the outcome "
+    "needs a part, keep it and ask the user. After a fix, trace the failing case and "
+    "the normal path through each changed function and its callers, and remove what "
+    "the fix left unused. For a finding that is disproved, outside a heuristic's "
+    "documented scope, or that the user chose not to repair, add `Review declined: "
+    "<file:line> <finding> :: <reason>` to a plan this branch changes, with every "
+    "file:line of the finding before the `::`."
+)
+ROUNDS = (
+    "This change has had {count} review rounds with findings. Before one more fix "
+    "round, ask of each real finding: does the intended outcome need the part that "
+    "holds the fault? Yes: fix the fault as usual. No: remove the part or ask the "
+    "user, and add no more code to it."
+)
+ROUNDS_FROM = 3
 HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 RESETS = ("branch: Created from", "branch: Reset to")
 FINDING_START = re.compile(r"^(?:[\s>*#`\[\-]|\d+[.)])*([\w./-]+:\d+)")
@@ -529,13 +580,15 @@ def save(
         record["via"] = via
     path.with_suffix(".json").write_text(json.dumps(record))
     announce(reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via)
+    if not via:
+        say_fix(root, revision, outcome)
     return 1 if outcome.startswith("not done") else 0
 
 
 def announce(
     reviewer: str, revision: str, result: tuple[str, str], fresh: str, via: str = ""
 ) -> None:
-    """Say who reviewed a revision, with what result, where the review is, and what to do with findings."""
+    """Say who reviewed a revision, with what result and where the review is."""
     outcome, output = result
     label = (
         fresh_review(reviewer).capitalize()
@@ -546,12 +599,17 @@ def announce(
     if fresh:
         print(f"Fresh {reviewer} session reviewed, because: {fresh}")
     print(f"Reviewer output: {output}")
-    if outcome == "findings":
-        print(
-            "Verify each finding against source; fix only reachable, realistic defects, "
-            "and record `Review declined:` for findings disproved or outside a heuristic's "
-            "documented scope rather than chasing heuristic rewrites."
-        )
+
+
+def say_fix(root: Path, revision: str, outcome: str) -> None:
+    """Tell the working session, never the reviewing one, what to do with findings; from the third review of this branch that ended with findings, ask whether the part they lie in is needed."""
+    if outcome != "findings":
+        return
+    print(FIX_RULES)
+    earlier = [text for _, _, text in earlier_reviews(root, revision)]
+    count = 1 + sum(text.rstrip().endswith("VERDICT: findings") for text in earlier)
+    if count >= ROUNDS_FROM:
+        print(ROUNDS.format(count=count))
 
 
 def unanswered_findings(

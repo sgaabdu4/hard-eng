@@ -20,6 +20,7 @@ from challenge import (
     host_for,
     prompt_for,
     save,
+    say_fix,
     store,
 )
 from plans import default_branch_point
@@ -256,6 +257,7 @@ def shown(root: Path, revision: str) -> bool:
             record.get("fresh", ""),
             record.get("via", ""),
         )
+        say_fix(root, revision, record["outcome"])
     return bool(record)
 
 
