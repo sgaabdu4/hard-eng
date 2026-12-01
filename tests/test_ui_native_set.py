@@ -826,7 +826,7 @@ def test_empty_visible_reused_web_look_record_fails_closed(
         (root / "PLAN.md").read_text(),
         ["https://github.com/user-attachments/assets/new-image"],
         "main",
-        full_read=False,
+        two_reads=False,
     )
     assert problem is not None and "matches no measured capture" in problem
 
@@ -961,7 +961,7 @@ def test_carried_look_from_mixed_origin_commit_fails_closed_for_dart_pr(
         (root / "PLAN.md").read_text(),
         ["https://github.com/user-attachments/assets/new-image"],
         "main",
-        full_read=False,
+        two_reads=False,
     )
     assert problem is not None and "matches no measured capture" in problem
 

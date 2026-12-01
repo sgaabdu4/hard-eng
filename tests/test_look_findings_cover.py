@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import look
-import look_dispute
 import look_records
 import pytest
 import ui_measure
@@ -54,12 +53,15 @@ def head(root: Path) -> str:
 
 
 def findings_over_three(tmp_path: Path, project: Path) -> tuple[list[Path], str]:
-    """Three images; the first look run fails image-2 only. Returns the images and that head, with a new head on top."""
+    """Three images read clean at one head; at the next head a run fails image-2 only. Returns the images and the head of that run, with a new head on top. Image-1 and image-3 have two reads, image-2 has none."""
     (project / ".gitignore").write_text(".hard-eng/\n")
     (project / "src").mkdir()
     (project / "src/form.ts").write_text(SOURCE)
     commit(project, "inputs")
     images = make_images(project, 3)
+    install_agent(tmp_path, "claude", 3, answer(3))
+    assert run_look(project, "claude", images)["outcome"] == "clean"
+    next_head(project)
     install_agent(tmp_path, "claude", 3, answer(3, "image-2.png: the card is cramped"))
     assert run_look(project, "claude", images)["outcome"] == "findings"
     old = head(project)
@@ -80,18 +82,15 @@ def covering(
         look_records.lacks_record(project, digests),
     )
     return look_records.covering_record(
-        project, head(project), dict(zip(digests, keys, strict=True))
+        project,
+        head(project),
+        dict(zip(digests, keys, strict=True)),
+        lambda _record, covered: covered,
     )
 
 
 def record_file(project: Path, old: str, images: list[Path]) -> Path:
     return look.record_path(project, old, [sha(image) for image in images])
-
-
-def edit_record(path: Path, change: dict[str, object]) -> None:
-    record = json.loads(path.read_text())
-    record.update(change)
-    path.write_text(json.dumps(record))
 
 
 def set_rule(project: Path, old: str, images: list[Path], rule: str, line: str) -> None:
@@ -150,31 +149,6 @@ def test_a_fail_item_owns_only_the_image_it_names_first(
     set_rule(project, old, images, "Alignment", line)
     wanted = {sha(image) for number, image in enumerate(images) if number != failing}
     assert covered_images(covering(project, images)) == wanted
-
-
-def test_a_disproved_dispute_covers_only_while_its_cited_bytes_hold(
-    tmp_path: Path, project: Path
-) -> None:
-    images, old = findings_over_three(tmp_path, project)
-    cited = look_dispute.read_cite(project, "src/form.ts:1-2", old)
-    dispute = {
-        "item": "image-3.png: the label is cut off",
-        "cites": [
-            {
-                "path": "src/form.ts",
-                "from": 1,
-                "to": 2,
-                "sha256": hashlib.sha256(cited.text.encode()).hexdigest(),
-            }
-        ],
-        "verdict": "disproved",
-        "relied": "src/form.ts:1",
-    }
-    edit_record(record_file(project, old, images), {"disputes": [dispute]})
-    assert covered_images(covering(project, images)) == {sha(images[0]), sha(images[2])}
-    (project / "src/form.ts").write_text(SOURCE.replace("two", "three"))
-    commit(project, "the cited lines change")
-    assert covering(project, images) is None
 
 
 def test_a_findings_record_never_covers_the_whole_set(

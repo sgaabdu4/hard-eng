@@ -41,6 +41,7 @@ def clean_look_then_new_head(
     install_agent(tmp_path, "claude", 1, good_answer(1))
     extra = ["--plan", "features/kpi-board/PLAN.md"] if plan else None
     run_look(project, "claude", images, extra=extra)
+    run_look(project, "claude", images, extra=extra)
     old = git(project, "rev-parse", "HEAD").strip()
     (project / "notes.txt").write_text("a change that the reviewer never reads\n")
     commit(project, "unrelated change")
@@ -182,6 +183,7 @@ def two_images_with_a_clean_look_of_the_first(
     commit(project, "inputs")
     images = make_images(project, 2)
     install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", images[:1])
     run_look(project, "claude", images[:1])
     old = git(project, "rev-parse", "HEAD").strip()
     (project / "notes.txt").write_text("a change that the reviewer never reads\n")

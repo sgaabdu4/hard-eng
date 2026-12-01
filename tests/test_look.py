@@ -559,7 +559,6 @@ def findings_for_one_image() -> str:
     [
         ("clean", [], True),
         ("findings", [], True),
-        ("clean", ["--all"], True),
         ("not done", [], False),
         ("clean", ["--changed-design"], False),
     ],
@@ -582,6 +581,8 @@ def test_a_second_run_at_the_same_head_keeps_the_first_verdict(
     }
     install_agent(tmp_path, "claude", 1, answers[first])
     record = run_look(project, "codex", images)
+    if first == "clean":
+        record = run_look(project, "codex", images)
     head = git(project, "rev-parse", "HEAD").strip()
     hashes = [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
     path = look.record_path(project, head, hashes)
@@ -592,11 +593,10 @@ def test_a_second_run_at_the_same_head_keeps_the_first_verdict(
         tmp_path, "claude", 1, answers[other if other != "not done" else "clean"]
     )
     log.unlink()
-    flags = [flag for flag in second_flags if flag == "--all"]
     if "--changed-design" in second_flags:
         (project / "DESIGN.md").write_text("# Design\n\n## Overview\nBrand navy.\n")
     capsys.readouterr()
-    code = look.look_command(project, ["--host", "codex", *flags, *map(str, images)])
+    code = look.look_command(project, ["--host", "codex", *map(str, images)])
     out = capsys.readouterr().out
     if kept:
         assert path.read_text() == before
