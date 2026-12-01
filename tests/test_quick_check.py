@@ -1,5 +1,6 @@
 """The quick check runs only the fast gate roles."""
 
+import json
 import threading
 from pathlib import Path
 from types import ModuleType
@@ -7,12 +8,19 @@ from typing import IO, cast
 
 import process_group
 import pytest
-from conftest import configure, gate
+from conftest import SOURCE, configure, gate
 from gate_config import Gate, Group
 from reports import quick_groups
 
 QUICK_ROLES = ("format", "lint", "types")
 SLOW_ROLES = ("complexity", "dead-code", "custom")
+
+
+def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
+    """A skill text that the formatter would change fails the quick check, and not first in CI."""
+    shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
+    kept = quick_groups([cast("Group", {"checks": shared})])[0]["checks"]
+    assert "shipped-format" in {check["name"] for check in kept}
 
 
 def test_quick_set_leaves_out_slow_and_unlabelled_gates(runner: ModuleType) -> None:
