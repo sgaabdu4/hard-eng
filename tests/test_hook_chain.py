@@ -351,6 +351,20 @@ def test_a_new_worktree_matches_the_main_checkout(
     assert (review / ".env").resolve() == (repository / ".env").resolve()
 
 
+def test_a_linked_hook_is_own_when_the_checkout_is_reached_through_a_linked_folder(
+    tmp_path: Path,
+) -> None:
+    """On macOS the temporary folder of an update is reached through a link (`/var` for `/private/var`)."""
+    checkout = tmp_path / "real/checkout"
+    (checkout / ".hooks").mkdir(parents=True)
+    (checkout / ".hooks/hard-eng.py").write_text("")
+    (checkout / "pre-push").symlink_to(".hooks/hard-eng.py")
+    (tmp_path / "linked").symlink_to(tmp_path / "real", target_is_directory=True)
+    reached = tmp_path / "linked/checkout"
+    assert hook_chain.is_own(reached, reached / "pre-push")
+    assert not hook_chain.is_own(reached, reached / ".hooks/hard-eng.py")
+
+
 @pytest.mark.parametrize("option", ["--help", "-h"])
 def test_pre_push_help_prints_the_help(tmp_path: Path, option: str) -> None:
     root = tmp_path / "repo"
