@@ -369,7 +369,9 @@ def _local_look_problem(
     )
 
 
-def _active_plan_texts(root: Path, base: str | None, changed: set[str]) -> list[str]:
+def _active_plan_texts(
+    root: Path, base: str | None, changed: set[str]
+) -> dict[str, str]:
     from change_size import judged_plans, unedited_plans
     from plan_parent import named_parents
     from plans import plan_status
@@ -381,11 +383,11 @@ def _active_plan_texts(root: Path, base: str | None, changed: set[str]) -> list[
         for name in sorted(names - unedited_plans(root, base, names))
     }
     parents = named_parents(texts)
-    return [
-        text
+    return {
+        name: text
         for name, text in texts.items()
         if name not in parents and plan_status(text) == "Complete"
-    ]
+    }
 
 
 def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
@@ -475,9 +477,10 @@ def local_ui_proof_problem(
     if context is None:
         return None
     head, base_branch, patterns, changed, visible, candidates = context
-    plans = _active_plan_texts(root, base, changed)
-    if problem := plans_reference_problem(plans, visible):
+    active = _active_plan_texts(root, base, changed)
+    if problem := plans_reference_problem(active, visible):
         return problem
+    plans = list(active.values())
     if problem := guideline_problem(
         root, [name for name in visible if (root / name).is_file()]
     ):

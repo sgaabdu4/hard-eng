@@ -49,3 +49,39 @@ def test_ci_still_refuses_an_na_plan_that_owns_a_screen_file(
 ) -> None:
     problem = two_plan_ci_problem(tmp_path, monkeypatch, "Owners: src/App.tsx")
     assert "ux_reference says N/A" in str(problem)
+
+
+NA_PLAN = f"## ux_reference\n{NO_UX}\n"
+
+
+def test_the_refusal_names_the_plan_that_it_judges_and_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ui_plan_owner import ONE_PLAN, plans_reference_problem
+
+    owner = str(two_plan_ci_problem(tmp_path, monkeypatch, "Owners: src/App.tsx"))
+    assert (
+        "ux_reference says N/A in features/b/PLAN.md, which is judged on these "
+        "files because its text names them; write the real reference"
+    ) in owner
+    only = str(
+        plans_reference_problem({"features/a/PLAN.md": NA_PLAN}, ["src/App.tsx"])
+    )
+    assert (
+        "ux_reference says N/A in features/a/PLAN.md, the one plan that this "
+        "change judges, so it answers for every changed file of the branch; write"
+    ) in only
+    plans = {"features/a/PLAN.md": NA_PLAN, "features/b/PLAN.md": NA_PLAN}
+    none = str(plans_reference_problem(plans, ["src/App.tsx"]))
+    no_owner = (
+        " in features/a/PLAN.md (no plan of this change names these files, and "
+        "each other plan fails on them too)"
+    )
+    assert f"ux_reference says N/A{no_owner}; write" in none
+    plans["features/b/PLAN.md"] = f"## ux_reference\n{REAL_UX}\n"
+    noted = str(plans_reference_problem(plans, ["src/App.tsx"], "", True))
+    assert f"ux_reference says N/A{no_owner}; write" in noted
+    del plans["features/a/PLAN.md"]
+    alone = str(plans_reference_problem(plans, ["src/App.tsx"], "", True))
+    assert "`UI appearance: unchanged` on a visible change" in alone
+    assert alone.endswith(f"in features/b/PLAN.md, {ONE_PLAN}")

@@ -153,9 +153,13 @@ def reference_section(plan_text: str) -> str:
 
 
 def reference_problem(
-    plan_text: str, visible: list[str], body: str, unchanged_note: bool
+    plan_text: str,
+    visible: list[str],
+    body: str,
+    unchanged_note: bool,
+    judged: str = "",
 ) -> str | None:
-    """A not-applicable ux_reference, or the PR note `UI appearance: unchanged`, on a visible change."""
+    """A not-applicable ux_reference, or the PR note `UI appearance: unchanged`, on a visible change. `judged` names the plan and why it answers for these files."""
     if not visible:
         return None
     reference = reference_section(plan_text)
@@ -164,14 +168,14 @@ def reference_problem(
     )
     if NOT_APPLICABLE.match(reference) and not UNCHANGED_LINE.match(reference):
         return (
-            f"the branch changes what users see ({named}), but ux_reference says N/A; "
+            f"the branch changes what users see ({named}), but ux_reference says N/A{judged}; "
             "write the real reference, or `N/A — unchanged: ![Before](<file>) ![After](<file>) — <screen and state>` "
             "with equal captures of the base and the head"
         )
     if unchanged_note and not UNCHANGED_LINE.match(reference):
         return (
             f"`UI appearance: unchanged` on a visible change ({named}) stands only beside the plan line "
-            "`N/A — unchanged: ![Before](<file>) ![After](<file>) — <screen and state>`"
+            f"`N/A — unchanged: ![Before](<file>) ![After](<file>) — <screen and state>`{judged}"
         )
     return None
 
