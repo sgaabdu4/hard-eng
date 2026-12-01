@@ -170,6 +170,79 @@ def test_draft_stop_blocks_until_the_plan_has_a_valid_handoff(
     assert ("Handoff" if handoff == "Missing" else "ux_reference") in str(response)
 
 
+def stuck_session(repository: Path, completed_plan: str) -> JsonObject:
+    """A recorded session whose Draft plan has no valid handoff."""
+    (repository / "PLAN.md").write_text(draft_plan(completed_plan, "Approval", "None"))
+    hooks = repository / ".hooks"
+    hooks.mkdir()
+    (hooks / "hard-eng.py").write_text("print('Draft check passed')\n")
+    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    payload: JsonObject = {"session_id": "known"}
+    agent_hooks.session_context(repository, payload)
+    return payload
+
+
+def test_an_unchanged_stuck_plan_holds_one_turn_and_then_only_says_so(
+    repository: Path, completed_plan: str
+) -> None:
+    """The same notice for the same files is no new fact; any change to a file holds a turn again."""
+    payload = stuck_session(repository, completed_plan)
+    first = agent_hooks.completion(repository, payload, "codex")
+    again = agent_hooks.completion(repository, payload, "codex")
+    assert first.get("decision") == "block"
+    assert "decision" not in again
+    assert "Planning incomplete" in str(again["systemMessage"])
+    assert "nothing changed since" in str(again["systemMessage"])
+    plan = repository / "PLAN.md"
+    plan.write_text(plan.read_text() + "\nA note.\n")
+    assert agent_hooks.completion(repository, payload, "codex")["decision"] == "block"
+
+
+def test_a_stuck_plan_beside_changed_code_holds_every_turn(
+    repository: Path, completed_plan: str
+) -> None:
+    """Only a session that changed plans alone is let go on the repeat: changed code got no check yet."""
+    payload = stuck_session(repository, completed_plan)
+    (repository / "app.py").write_text("value = 1\n")
+    for _ in range(2):
+        assert (
+            agent_hooks.completion(repository, payload, "codex")["decision"] == "block"
+        )
+
+
+def test_a_plan_that_was_valid_in_between_holds_a_turn_when_it_is_stuck_again(
+    repository: Path, completed_plan: str
+) -> None:
+    payload = stuck_session(repository, completed_plan)
+    plan = repository / "PLAN.md"
+    stuck = plan.read_text()
+    assert agent_hooks.completion(repository, payload, "codex")["decision"] == "block"
+    plan.write_text(draft_plan(completed_plan, "Clarification", "choose the workflow"))
+    assert "decision" not in agent_hooks.completion(repository, payload, "codex")
+    plan.write_text(stuck)
+    assert agent_hooks.completion(repository, payload, "codex")["decision"] == "block"
+
+
+def test_the_same_notice_on_another_base_holds_a_turn_again(tmp_path: Path) -> None:
+    """The files are compared with the session base, so a commit that moves the base is a change."""
+    from settings_merge import planning_hold
+
+    state = tmp_path / "session.json"
+    state.write_text("{}")
+    assert planning_hold(state, "notice", ("a" * 40, {}), True)["decision"] == "block"
+    assert "decision" not in planning_hold(state, "notice", ("a" * 40, {}), True)
+    assert planning_hold(state, "notice", ("b" * 40, {}), True)["decision"] == "block"
+
+
+def test_a_stuck_plan_holds_every_turn_of_a_session_that_has_no_record(
+    repository: Path, completed_plan: str
+) -> None:
+    stuck_session(repository, completed_plan)
+    for _ in range(2):
+        response = agent_hooks.completion(repository, {}, "codex")
+        assert response.get("decision") == "block"
+
+
 def test_clarification_cannot_exempt_an_invalid_approval_plan(
     repository: Path, completed_plan: str
 ) -> None:

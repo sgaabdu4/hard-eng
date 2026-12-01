@@ -15,7 +15,7 @@ from challenge import git_text
 from look_answer import fail_parts, part_item
 from look_facts import FACTS, decided_by_code, fact_key
 from look_records import CODE_STAMP, owner_prefixes
-from look_reviewer import claude_proof, codex_proof, run_first_reviewer
+from look_reviewer import folder_proof, run_first_reviewer
 from plans import split_rule_line
 
 MAX_CITES = 6
@@ -282,11 +282,7 @@ def ask(
         reviewer, _, result, why, _ = run_first_reviewer(host, folder, prompt, root)
         if result is None:
             raise ValueError(f"look: dispute {why}")
-        proof = claude_proof if reviewer == "claude" else codex_proof
-        opened, session, answer = proof(result.stdout)
-        seen = {
-            Path(path).name for path in opened if Path(path).parent.resolve() == folder
-        }
+        seen, session, answer = folder_proof(reviewer, result.stdout, folder)
     unopened = [frame for _, frame, _ in shown if frame not in seen]
     if unopened:
         raise ValueError(

@@ -7,17 +7,30 @@ import subprocess
 import time
 from pathlib import Path
 
-from challenge import host_for, reviewers_for, without_host_markers
+from challenge import agy_settings, host_for, reviewers_for, without_host_markers
 from models import cli_flags, trusted_base_ref
 from process_group import run_in_group
 
 TIMEOUT_SECONDS = 1800
-LOOK_REVIEWERS = ("claude", "codex")
+LOOK_REVIEWERS = ("claude", "codex", "agy")
 
 
 def command(reviewer: str, folder: Path, root: Path | None = None) -> list[str]:
     """The reviewer command; the prompt goes on stdin, since one argument holds at most 131,072 bytes on Linux."""
     flags = cli_flags(reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root))
+    if reviewer == "agy":
+        return [
+            "agy",
+            *flags,
+            "--sandbox",
+            "--disable-slash-commands",
+            "--settings",
+            agy_settings([folder]),
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+        ]
     if reviewer == "codex":
         return [
             "codex",
@@ -133,12 +146,44 @@ def codex_proof(stream: str) -> tuple[dict[str, str], str, str]:
     return opened, thread, answer
 
 
+def agy_read(step: object) -> str:
+    """The path of a finished read_file step that gave the file itself; a read as text reports its line count in `output`."""
+    info = step.get("tool_info") if isinstance(step, dict) else None
+    if (
+        not isinstance(step, dict)
+        or not isinstance(info, dict)
+        or (step.get("state"), step.get("tool_name")) != ("DONE", "read_file")
+        or "output" in info
+        or "error" in info
+    ):
+        return ""
+    asked = info.get("parameters")
+    return str(asked.get("Path") or "") if isinstance(asked, dict) else ""
+
+
+def agy_proof(stream: str) -> tuple[dict[str, str], str, str]:
+    """The image paths that a read_file step finished on, with the read time, the conversation id and the final text."""
+    opened: dict[str, str] = {}
+    session, answer = "", ""
+    for row in rows(stream):
+        if path := agy_read(row.get("step_update")):
+            opened[path] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        result = row.get("result")
+        if isinstance(result, dict):
+            session = str(result.get("conversation_id") or session)
+            if result.get("status") == "SUCCESS":
+                answer = str(result.get("response") or "")
+    return opened, session, answer
+
+
+PROOFS = {"claude": claude_proof, "codex": codex_proof, "agy": agy_proof}
+
+
 def folder_proof(
     reviewer: str, stream: str, folder: Path
 ) -> tuple[dict[str, str], str, str]:
     """The image filenames inside `folder` that the reviewer opened, with read times, session id, and final answer."""
-    proof = claude_proof if reviewer == "claude" else codex_proof
-    opened, session, answer = proof(stream)
+    opened, session, answer = PROOFS[reviewer](stream)
     times = {
         Path(path).name: when
         for path, when in opened.items()
@@ -165,7 +210,9 @@ def run_reviewer(
             command(reviewer, folder, root),
             cwd=folder,
             env=without_host_markers(),
-            input=prompt,
+            input=json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+            if reviewer == "agy"
+            else prompt,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=TIMEOUT_SECONDS,

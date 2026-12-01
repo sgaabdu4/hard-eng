@@ -773,3 +773,53 @@ def test_agy_stop_contract_maps_block_to_continue_and_respects_idle_and_continua
     assert agent_hooks.handle_event(repository, "stop", "agy") == 0
     assert json.loads(capsys.readouterr().out) == {}
     assert seen == [False]
+
+
+AGY_STOP = {
+    "conversationId": "agy-1",
+    "continuationActive": False,
+    "fullyIdle": True,
+    "terminationReason": "NO_TOOL_CALL",
+    "hookEventName": "Stop",
+}
+
+
+def test_an_antigravity_turn_that_the_hook_already_continued_is_not_held_again(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import io
+    from unittest.mock import Mock
+
+    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"conversationId":"agy-1"}'))
+    assert agent_hooks.handle_event(repository, "session", "agy") == 0
+    capsys.readouterr()
+    (repository / "change.txt").write_text("edited\n")
+    monkeypatch.setattr(agent_hooks, "run_check", Mock(return_value=(1, "FAIL lint")))
+
+    def stop(count: object) -> dict[str, object]:
+        payload = {**AGY_STOP, "executionNum": count}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+        assert agent_hooks.handle_event(repository, "stop", "agy") == 0
+        answer: dict[str, object] = json.loads(capsys.readouterr().out)
+        return answer
+
+    def held(count: object) -> bool:
+        answer = stop(count)
+        return answer["decision"] == "continue" and "FAIL lint" in str(answer["reason"])
+
+    assert held(0)
+    assert stop(1) == {}
+    assert stop(2) == {}
+    assert held(0)
+    for no_count in (None, True, "1", -1):
+        assert held(no_count), no_count
+
+
+def test_old_python_ends_an_antigravity_turn_that_the_hook_already_continued() -> None:
+    first = on_old_python("stop", {**AGY_STOP, "executionNum": 0}, "agy")
+    again = on_old_python("stop", {**AGY_STOP, "executionNum": 1}, "agy")
+    assert json.loads(first.stdout)["decision"] == "continue"
+    assert json.loads(again.stdout) == {}
