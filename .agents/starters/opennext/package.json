@@ -20,8 +20,10 @@
   "overrides": {
     "glob": ">=10.5.0",
     "sharp": ">=0.35.5",
+    "terser": "^5.51.3",
     "miniflare": {
-      "undici": "^7.30.1"
+      "undici": "^7.30.1",
+      "ws": "^8.23.0"
     }
   }
 }

@@ -285,7 +285,20 @@ def test_opennext_replaces_the_vulnerable_undici_miniflare_pins() -> None:
     """Miniflare pins undici 7.29.1 (GHSA-4qv8-2p9j-2685); dotenvx keeps its own undici 6."""
     starter = new_project.SOURCE / ".agents/starters/opennext/package.json"
     overrides = json.loads(starter.read_text())["overrides"]
-    assert overrides["miniflare"] == {"undici": "^7.30.1"}
+    assert overrides["miniflare"]["undici"] == "^7.30.1"
+
+
+def test_opennext_replaces_the_vulnerable_ws_miniflare_pins() -> None:
+    """Miniflare pins ws 8.21.0 (GHSA-37g9-w4hg-h9qr); 8.23.0 has the fix."""
+    starter = new_project.SOURCE / ".agents/starters/opennext/package.json"
+    overrides = json.loads(starter.read_text())["overrides"]
+    assert overrides["miniflare"] == {"undici": "^7.30.1", "ws": "^8.23.0"}
+
+
+def test_opennext_replaces_the_vulnerable_terser_its_minifier_pins() -> None:
+    """@node-minify/terser 10.5.0 pins terser 5.46.0 (GHSA-6jpm-p5cq-9q44); 5.51.3 has the fix."""
+    starter = new_project.SOURCE / ".agents/starters/opennext/package.json"
+    assert json.loads(starter.read_text())["overrides"]["terser"] == "^5.51.3"
 
 
 def test_python_locks_the_scaffold_and_adds_tested_starter_code(
