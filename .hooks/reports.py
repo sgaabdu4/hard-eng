@@ -38,6 +38,7 @@ from scan_findings import (
     performance_xcode_findings,
     semgrep_findings,
     trivy_findings,
+    validate_semgrep_log,
 )
 
 SHELL_OPERATOR = re.compile(r"[;&|]")
@@ -973,4 +974,8 @@ FINDING_READERS = {
     "performance-budget": performance_budget_findings,
     "deno-audit": deno_audit_findings,
 }
-SCANNER_LOGS = {"deptry": validate_deptry_log, "trivy": validate_trivy_log}
+SCANNER_LOGS = {
+    "deptry": validate_deptry_log,
+    "trivy": validate_trivy_log,
+    "semgrep": validate_semgrep_log,
+}
