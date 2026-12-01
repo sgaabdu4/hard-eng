@@ -44,7 +44,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     ).add_argument("--no-merge", dest="merge", action="store_false")
     challenging = add_parser(
         "challenge",
-        help="Have the other agent CLI review this branch read-only and record the result",
+        help="Have another agent review this branch and record the result: a separate session of the harness when it can start one, else the local agent programs with --local",
     )
     challenging.add_argument(
         "--base", help="Git comparison base; defaults to the merge base"
@@ -53,6 +53,22 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "--host",
         choices=("claude", "codex", "agy"),
         help="The running agent, only when it cannot be detected",
+    )
+    by_host = challenging.add_mutually_exclusive_group()
+    by_host.add_argument(
+        "--local",
+        action="store_true",
+        help="Use the local agent programs, when the harness cannot start a separate session for the review",
+    )
+    by_host.add_argument(
+        "--task",
+        metavar="TOKEN",
+        help="In the reviewing session: print the review task",
+    )
+    by_host.add_argument(
+        "--answer",
+        metavar="TOKEN",
+        help="In the reviewing session: hand in the review on standard input",
     )
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
@@ -117,9 +133,10 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
 
         return file_gap(root, args.text)
     if args.command == "challenge":
-        from challenge import challenge
+        from challenge_host import host_review
 
-        return challenge(root, args.base, args.host)
+        step = (args.local, args.task or "", args.answer or "")
+        return host_review(root, args.base, args.host, step)
     from ship_actions import run
     from tool_setup import ensure_python_runtime
 
