@@ -130,19 +130,25 @@ def is_settings_name(name: str) -> bool:
     )
 
 
-def linked_folder_hits(root: Path, name: str, names: list[str]) -> list[str]:
-    """A link to a folder that holds a settings file, or a `.cargo` folder link, since the checks read those files by their path."""
+def linked_folder_files(root: Path, name: str, names: list[str]) -> list[str] | None:
+    """The listed files below the folder of the repository that the link `name` leads to, or None when it leads to no such folder. A link to the repository folder itself holds every other listed file."""
     try:
         target = (root / name).resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
-        return []
+        return None
     if not (root / name).is_dir():
+        return None
+    if target == ".":
+        return [other for other in names if other != name]
+    return [other for other in names if other.startswith(target.rstrip("/") + "/")]
+
+
+def linked_folder_hits(root: Path, name: str, names: list[str]) -> list[str]:
+    """A link to a folder that holds a settings file, or a `.cargo` folder link, since the checks read those files by their path."""
+    files = linked_folder_files(root, name, names)
+    if files is None:
         return []
-    held = [
-        other
-        for other in names
-        if other.startswith(target.rstrip("/") + "/") and is_settings_name(other)
-    ]
+    held = [other for other in files if is_settings_name(other)]
     if held or PurePosixPath(name).name == ".cargo":
         inside = f" that holds {held[0]}" if held else ""
         return [
@@ -462,6 +468,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
+    from rule_files import RULE_FILES_HEADER, rule_file_hits
     from sql_invariants import SQL_INVARIANT_HEADER, sql_project_checks
     from supabase_setup import RLS_AUTH_HEADER
 
@@ -492,6 +499,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
             ],
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
+        (RULE_FILES_HEADER, rule_file_hits(root, names)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),

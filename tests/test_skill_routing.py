@@ -107,6 +107,10 @@ ROUTES = [
         "writing-great-skills",
     ),
     (
+        "Our AGENTS.md is bloated; review the project rule file and revise it",
+        "writing-great-skills",
+    ),
+    (
         "Migrate the Appwrite production database and wire the MCP server",
         "appwrite-backend",
     ),
