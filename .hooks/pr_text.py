@@ -637,7 +637,8 @@ def _plan_reference_problems(
     from plan_tests import plan_item_unchanged
     from plans import is_plan_path
     from project_files import parallel_map
-    from ui_proof import plans_reference_problem, reference_problem
+    from ui_plan_owner import plans_reference_problem
+    from ui_proof import reference_problem
 
     plan_items = [
         item

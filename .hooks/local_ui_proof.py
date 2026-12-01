@@ -18,6 +18,7 @@ PLAN_ROUTE_TOKEN = re.compile(
     r"|\b(?:route|page|path|url)\s+(/)(?=$|[\s`),.;:?#])",
     re.IGNORECASE,
 )
+from ui_plan_owner import plans_reference_problem
 from ui_proof import (
     UNCHANGED_LINE,
     Change,
@@ -30,7 +31,6 @@ from ui_proof import (
     matches,
     measured_digest_problem,
     merge_base,
-    plans_reference_problem,
     reference_problem,
     reference_section,
     surface_routes,
