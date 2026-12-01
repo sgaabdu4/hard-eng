@@ -53,6 +53,10 @@ CONTRADICT = (
     "contradict each other; give each rule one verdict, "
     "and write each of its faults as an item of a Fail line"
 )
+NO_ITEM = (
+    "not done: a rule with more than one Fail line needs an item "
+    "`image-N.png: <element> [kind]` before the `Fix:` of each line, and this line has none"
+)
 
 
 def clean_line(line: str) -> str:
@@ -448,8 +452,23 @@ def joined_line(group: list[str]) -> str:
     return f"{label}: Fail — {items} Fix: {'; '.join(fix for _, fix in owned)}"
 
 
+def bare_line(groups: dict[str, list[str]]) -> str:
+    """The first Fail line, of a rule with several lines, that has no item before its fix, or an empty text. Such a line names its frame only in its fix, so the join would have nothing of it to keep but the fix."""
+    return next(
+        (
+            line
+            for group in groups.values()
+            if len(group) > 1
+            for line in group
+            if split_rule_line(line)[1] == "Fail"
+            and not any(part_item(part)[1] for part in fail_parts(line)[0])
+        ),
+        "",
+    )
+
+
 def lines_of_rules(lines: list[str], wanted: list[str]) -> tuple[str, list[str]]:
-    """Why the answer cannot stand, or an empty text, and the lines of the rules in `wanted`, in rule order. It cannot stand when it skips a rule, has a rule line of the wrong form, or gives one rule lines with different verdicts."""
+    """Why the answer cannot stand, or an empty text, and the lines of the rules in `wanted`, in rule order. It cannot stand when it skips a rule, has a rule line of the wrong form, gives one rule lines with different verdicts, or gives one rule several Fail lines of which one has no item (see `bare_line`)."""
     groups = rule_groups(lines, wanted)
     if missing := [name for name in wanted if name not in groups]:
         return f"not done: the reviewer skipped the rule {missing[0]}", []
@@ -457,6 +476,8 @@ def lines_of_rules(lines: list[str], wanted: list[str]) -> tuple[str, list[str]]
         return WRONG_FORM, []
     if mixed := mixed_rule(groups):
         return f"not done: the lines for {mixed} {CONTRADICT}", []
+    if bare := bare_line(groups):
+        return f"{NO_ITEM}: {bare}", []
     return "", [line for name in wanted for line in groups[name]]
 
 

@@ -331,6 +331,22 @@ def test_two_fail_lines_of_one_rule_keep_every_item_and_every_fix() -> None:
     )
 
 
+@pytest.mark.parametrize("position", [0, 1])
+def test_a_fail_line_with_no_item_cannot_join_another_line_of_its_rule(
+    position: int,
+) -> None:
+    bare = "- Hierarchy: Fail. Approve and Reject are both filled. Fix: outline Reject on image-1.png."
+    assert judge_blocks({"Hierarchy": [bare]})[0] == "findings"
+    lines = [TWO_FAULTS[1]]
+    lines.insert(position, bare)
+    outcome, rules = judge_blocks({"Hierarchy": lines})
+    assert outcome.startswith(
+        "not done: a rule with more than one Fail line needs an item "
+    )
+    assert outcome.endswith("Fix: outline Reject on image-1.png.")
+    assert rules == []
+
+
 def test_a_note_takes_no_claim_from_another_fail_line_of_its_rule() -> None:
     reject = "image-1.png: Reject button [judgement]"
     outcome, rules = judge_blocks(
