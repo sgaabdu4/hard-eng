@@ -15,13 +15,16 @@ from plans import usability_rules
 
 FIXTURES = SOURCE / "tests/fixtures/ui_quality"
 PNG = b"\x89PNG\r\n\x1a\n"
-CLAUDE_SCRIPT = """#!/usr/bin/env python3
+FAKE_AGENT_START = """#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
 
 here = Path.cwd()
 Path({log!r}).write_text(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": str(here), "files": sorted(p.name for p in here.iterdir())}}))
-template = Path({template!r}).read_text().splitlines()
+"""
+CLAUDE_SCRIPT = (
+    FAKE_AGENT_START
+    + """template = Path({template!r}).read_text().splitlines()
 answer = Path({answer!r}).read_text()
 images = [here / n for n in {names!r}] if {names!r} is not None else sorted(here.glob("image-*.png"))[: {reads}]
 for line in template:
@@ -31,6 +34,7 @@ for line in template:
     else:
         print(line.replace("{{answer}}", json.dumps(answer)[1:-1]).replace("{{thread}}", "claude-session-0001"))
 """
+)
 CODEX_SCRIPT = """#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -397,7 +401,7 @@ def test_look_passes_models_json_flags_and_supports_agy_host_fallback(
     (tmp_path / "bin/claude").unlink()
     import look_reviewer
 
-    assert look_reviewer.reviewer_attempts("agy", project) == [("codex", False)]
+    assert look_reviewer.reviewer_attempts("agy", project) == [("agy", True)]
     assert look_reviewer.reviewer_attempts("codex", project) == [("codex", True)]
 
 
