@@ -16,17 +16,17 @@ Deliverables: None
 - The refusal names the route: In scope — The delivered refusal names the merge commit, `browser capture` and `look`
 - A capture with findings still refuses: In scope — A capture with findings at the merge commit refuses
 - Ready is unchanged by the route: In scope — The merge commit is judged only at the delivered stage
-- Ready needs one full read: In scope — Ready refuses a branch with no look run that read every image with no reuse
-- The full read can be made: In scope — `look --all` makes the full read, ready then passes, and a full read is not read again
-- A read on the base branch does not count: In scope — A full read from the base branch is not a read on this branch, and the refusal keeps the plan of the rejected review
+- Ready needs one full read: In scope — Ready refuses a branch where an image has fewer than two clean look reads
+- The full read can be made: In scope — A second run makes the second read, ready then passes, and `look --all` reads every image again
+- A read on the base branch does not count: In scope — A read from the base branch is not a read on this branch, and the refusal keeps the plan of the rejected review
 - A merged PR with no attachments gets the route: In scope — A merged PR with no attachments or a deleted screenshot is told the merge commit route
-- The full read is kept: In scope — A later head that changes only a test keeps the full read; one run that read every image needs no second read
+- The full read is kept: In scope — A later head that changes only a test keeps the two reads; one run that read every image does not satisfy ready
 
 ## Repository context
 
 Owners: `.hooks/ui_proof.py` owns `ui_evidence` and `look_problem`; `.hooks/capture_fresh.py` owns `capture_current`, which already counts a capture at a later commit; `.hooks/look_records.py` owns the record search; `.hooks/look.py` owns `look --all`; `.hooks/shipping.py` passes the merge commit to the UI check.
 Same cause: Both faults are a proof that was bound to one moment. The delivered check judged only the merged head, which cannot change, and the ready check accepted a verdict that reused a read that nothing read again. Each now has one named way to get a second read at a moment that can change.
-Single source: The merge commit is judged by the same `ship_problem` as the head, with the commit as an argument. The full read is one function, `full_read_problem`, and the entries of a record already say which image was reused (`carried_from`).
+Single source: The merge commit is judged by the same `ship_problem` as the head, with the commit as an argument. The two reads are checked by one function, `two_reads_problem`, and the entries of a record already say which image was reused (`carried_from`).
 
 ## Decisions + authorization
 
@@ -40,11 +40,11 @@ Authority: Autonomous — the coordinator merges through ship; the builder does 
 - [x] The delivered refusal names the merge commit, `browser capture` and `look` → `tests/test_merged_ui_route.py::test_delivered_refuses_when_the_task_capture_is_gone_and_names_the_merge_commit_route`
 - [x] A capture with findings at the merge commit refuses → `tests/test_merged_ui_route.py::test_delivered_still_refuses_a_merge_commit_capture_with_findings`
 - [x] The merge commit is judged only at the delivered stage → `tests/test_merged_ui_route.py::test_ready_does_not_take_the_merge_commit_route`
-- [x] Ready refuses a branch with no look run that read every image with no reuse → `tests/test_look_full_read.py::test_ready_refuses_a_branch_whose_look_runs_all_reused_an_image`, `tests/test_look_full_read.py::test_ship_ready_refuses_a_reused_look_record_without_a_full_read`
-- [x] `look --all` makes the full read, ready then passes, and a full read is not read again → `tests/test_look_full_read.py::test_look_all_reads_every_image_again_and_ready_then_passes`, `tests/test_look_full_read.py::test_look_all_does_not_reread_a_full_read`, `tests/test_look_full_read.py::test_ship_ready_passes_when_an_earlier_head_of_the_branch_read_every_image`
-- [x] A full read from the base branch is not a read on this branch, and the refusal keeps the plan of the rejected review → `tests/test_look_full_read.py::test_a_full_read_from_the_base_branch_is_not_a_read_on_this_branch`, `tests/test_look_full_read.py::test_the_refusal_keeps_the_plan_of_the_rejected_review`
+- [x] Ready refuses a branch where an image has fewer than two clean look reads → `tests/test_look_full_read.py::test_ready_refuses_an_image_that_a_changing_fix_has_read_once`, `tests/test_look_full_read.py::test_ship_ready_refuses_a_record_that_only_reuses_an_earlier_verdict`
+- [x] A second run makes the second read, ready then passes, and `look --all` reads every image again → `tests/test_look_full_read.py::test_a_rerun_at_the_same_head_reads_only_the_image_with_one_read_and_ready_passes`, `tests/test_look_full_read.py::test_look_all_at_a_clean_head_with_two_reads_sends_every_image`, `tests/test_look_full_read.py::test_ship_ready_passes_when_two_runs_of_the_branch_read_the_image`
+- [x] A read from the base branch is not a read on this branch, and the refusal keeps the plan of the rejected review → `tests/test_look_full_read.py::test_a_read_from_the_base_branch_is_not_a_read_on_this_branch`, `tests/test_look_full_read.py::test_the_refusal_keeps_the_plan_of_the_rejected_review`
 - [x] A merged PR with no attachments or a deleted screenshot is told the merge commit route → `tests/test_merged_ui_route.py::test_a_merged_pr_with_no_attachments_is_told_the_merge_commit_route`, `tests/test_merged_ui_route.py::test_a_merged_pr_with_a_deleted_screenshot_is_told_the_merge_commit_route`
-- [x] A later head that changes only a test keeps the full read; one run that read every image needs no second read → `tests/test_look_full_read.py::test_a_later_head_that_changes_only_a_test_keeps_the_full_read`, `tests/test_look_full_read.py::test_a_single_run_that_read_every_image_needs_no_second_read`
+- [x] A later head that changes only a test keeps the two reads; one run that read every image does not satisfy ready → `tests/test_look_full_read.py::test_a_later_head_that_changes_only_a_test_keeps_the_two_reads`, `tests/test_look_full_read.py::test_a_first_clean_run_does_not_satisfy_ship_ready`
 
 ## Baseline + execution
 
@@ -70,7 +70,7 @@ Result: Passed
 Evidence: Red first for both faults (see Baseline). After the last change: the two new test files (15 tests) and 901 tests across the look, ship, shipping, delivered, UI quality, local UI proof, capture freshness and push check files passed; static gates (format, lint, complexity, annotations, types, dead code, semgrep) and hot-paths clean.
 E2E: N/A — the proof is the real ship and look code with a fake GitHub and a fake reviewer, no app journey changes.
 Real service: N/A — no outside service is called.
-Retro: (1) Fault on the base branch, a merged PR could not reach delivered → `tests/test_merged_ui_route.py::test_delivered_passes_with_a_clean_capture_and_look_at_the_merge_commit`. (2) Fault on the base branch, a reused first read was never read again → `tests/test_look_full_read.py::test_ready_refuses_a_branch_whose_look_runs_all_reused_an_image`.
+Retro: (1) Fault on the base branch, a merged PR could not reach delivered → `tests/test_merged_ui_route.py::test_delivered_passes_with_a_clean_capture_and_look_at_the_merge_commit`. (2) Fault on the base branch, a reused first read was never read again → `tests/test_look_full_read.py::test_ready_refuses_an_image_that_a_changing_fix_has_read_once`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

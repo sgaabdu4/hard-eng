@@ -704,6 +704,7 @@ def test_a_carried_image_does_not_hide_the_failing_image_that_shares_its_name(
     ui_measure.write_record(project, failing, 1280, [], "/kpi", measured=off)
     install_agent(tmp_path, "claude", 1, good_answer(1))
     assert run_look(project, "codex", [held])["outcome"] == "clean"
+    assert run_look(project, "codex", [held])["outcome"] == "clean"
     next_head(project)
     ui_measure.write_record(project, held, 1280, [], "/kpi", measured=values())
     ui_measure.write_record(project, failing, 1280, [], "/kpi", measured=off)
@@ -817,6 +818,7 @@ def test_a_carried_clean_record_ends_the_list_of_an_older_findings_record(
     original = image.read_bytes()
     ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
     install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert run_look(project, "codex", [image])["outcome"] == "clean"
     assert run_look(project, "codex", [image])["outcome"] == "clean"
     next_head(project)
     image.write_bytes(original + b"x")

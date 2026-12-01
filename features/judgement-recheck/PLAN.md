@@ -48,7 +48,7 @@ Decisions made here, each with a reason:
 - [x] Three Fails that cited evidence disproves leave the record and the head turns clean (scripted reviewer; the real reviewer is the live run) → `tests/test_look_dispute.py::test_a_disproved_item_leaves_the_record_and_the_head_turns_clean`
 - [x] A disproved item does not return on a new head → `tests/test_look_dispute.py::test_a_disproved_item_does_not_return_on_a_new_head`
 - [x] An item under two rules is disproved under both → `tests/test_look_dispute.py::test_an_item_under_two_rules_is_disproved_under_both`
-- [x] A clean record that rests on a dispute carries only while the cited bytes hold → `tests/test_look_dispute.py::test_a_clean_record_that_rests_on_a_dispute_carries_only_while_the_cited_bytes_hold`
+- [x] A clean record that rests on a dispute carries only while the cited bytes hold → `tests/test_look_dispute.py::test_a_record_that_a_dispute_cleaned_backs_a_later_head_only_while_the_cited_bytes_hold`
 - [x] The PR proof accepts a record that a dispute cleaned → `tests/test_look_dispute.py::test_the_pr_proof_accepts_a_record_that_a_dispute_cleaned`
 - [x] The reviewer gets only the item, the image, the HEAD bytes of the cited lines and the measured facts → `tests/test_look_dispute.py::test_the_dispute_prompt_of_one_item_holds_only_the_item_the_image_and_the_cited_bytes`
 - [x] A dispute with a missing file, a missing line, no cite, an untracked file, a file edited only in the working tree, a symlink, `--plan` or `--all`, a code item or an owner line is refused and changes nothing → `tests/test_look_dispute.py::test_a_dispute_that_cites_nothing_real_is_refused` and `tests/test_look_dispute.py::test_a_dispute_on_a_code_item_or_an_owner_line_is_refused`
@@ -57,7 +57,7 @@ Decisions made here, each with a reason:
 - [x] `look` loads the YAML runtime first, refuses clearly when it cannot, and never reads a front matter as no tokens without PyYAML → `tests/test_look_no_token_verdicts.py::test_the_prompt_describes_no_check_against_the_token_lists`
 - [x] Two elements with one name get their own keys and their own verdicts → `tests/test_look_claims.py::test_two_elements_with_one_name_get_their_own_keys_and_verdicts`
 - [x] A touch claim is disproved by a gap above 0 and stands at 0; `should touch` and `don't touch` keep the token meaning → `tests/test_look_claims.py::test_a_touch_claim_is_checked_against_the_gap_of_its_pair`
-- [x] A record that carries one image and reviews another keeps the disputes it rests on → `tests/test_look_dispute.py::test_a_record_that_carries_one_image_keeps_the_disputes_it_rests_on`
+- [x] A record that carries an image of a dispute record holds no dispute, since the image has two reads of its own → `tests/test_look_dispute.py::test_a_record_that_carries_an_image_of_a_dispute_record_rests_on_no_dispute`
 - [x] `ship` loads the YAML runtime → `tests/test_tool_environment.py::test_ship_loads_the_yaml_runtime_before_it_runs`
 - [x] A code-failed square claim is failed again on the next head → `tests/test_look_claims.py::test_a_square_claim_is_checked_against_the_corners_of_its_element`
 - [x] A curly apostrophe or `off centred` never flips a claim → `tests/test_look_claims.py::test_a_curly_apostrophe_or_off_centred_never_flips_a_claim`

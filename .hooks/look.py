@@ -641,13 +641,42 @@ def kept_verdict(
     return record if same and len(entries) == len(digests) else None
 
 
-def full_read_wanted(kept: dict[str, object], everything: bool) -> bool:
-    """`--all` may read again a clean verdict of this head that reuses an earlier read, so ship can get its one full read; a findings verdict and a full read stay final."""
-    return (
-        everything
-        and kept.get("outcome") == "clean"
-        and any("carried_from" in item for item in listed_images(kept))
+def held_from(
+    root: Path,
+    head: str,
+    point: str,
+    kept: dict[str, object] | None,
+    wanted: dict[str, str],
+) -> tuple[dict[str, object], set[str]]:
+    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with two counted passes; any other record holds back what `covering_record` covers once it is cut to the images with two counted passes, so a record whose images have two reads is not passed over for one that covers more."""
+    from look_passes import held_back
+    from look_records import covering_record
+
+    if kept:
+        return kept, held_back(root, head, point, kept, set(wanted))
+    found = covering_record(
+        root,
+        head,
+        wanted,
+        lambda record, covered: held_back(root, head, point, record, covered),
     )
+    return found if found else ({}, set())
+
+
+def rerun_refusal(
+    root: Path, head: str, digests: list[str], kept: dict[str, object]
+) -> int:
+    """A findings verdict of a head stays, and so does a clean one whose images all have two counted passes unless `--all` asks to read every image again; a clean one with fewer is run again."""
+    record_path(root, head, digests).touch()
+    print(
+        f"Hard Eng: look: this head already has a {kept['outcome']} verdict for "
+        "these images and inputs; a rerun cannot pick another result. Commit a "
+        "change to an image or an input first."
+    )
+    if kept["outcome"] == "clean":
+        print("To read every image again, add `--all`.")
+        print(f"Paste this into the PR body:\n{block_text(kept)}")
+    return 0 if kept["outcome"] == "clean" else 1
 
 
 def image_files(names: list[str]) -> list[Path]:
@@ -692,9 +721,9 @@ def _submode_result(root: Path, args: argparse.Namespace) -> int | None:
 
 
 def look_command(root: Path, argv: list[str]) -> int:
+    from look_passes import branch_point, second_read_notice, with_passes
     from look_records import (
         combined,
-        covering_record,
         image_keys,
         lacks_record,
         stale_problem,
@@ -715,23 +744,16 @@ def look_command(root: Path, argv: list[str]) -> int:
         raise ValueError(f"look: {stale}")
     lacking = lacks_record(root, digests)
     keys = image_keys(root, scope, design, design_digest, digests, lacking)
+    point = branch_point(root, head)
     kept = kept_verdict(root, head, digests, keys)
-    if kept and not full_read_wanted(kept, args.all):
-        record_path(root, head, digests).touch()
-        print(
-            f"Hard Eng: look: this head already has a {kept['outcome']} verdict for "
-            "these images and inputs; a rerun cannot pick another result. Commit a "
-            "change to an image or an input first."
-        )
-        if kept["outcome"] == "clean":
-            print(f"Paste this into the PR body:\n{block_text(kept)}")
-        return 0 if kept["outcome"] == "clean" else 1
-    found = (
-        None
-        if args.all
-        else covering_record(root, head, dict(zip(digests, keys, strict=True)))
+    base, covered = held_from(
+        root, head, point, kept, dict(zip(digests, keys, strict=True))
     )
-    base, covered = found if found else ({}, set())
+    if kept and (
+        kept["outcome"] != "clean" or (covered >= set(digests) and not args.all)
+    ):
+        return rerun_refusal(root, head, digests, kept)
+    covered = set() if args.all else covered
     pending = [i for i, d in zip(images, digests, strict=True) if d not in covered]
     if pending and not args.all:
         notice = changed_input(
@@ -770,14 +792,17 @@ def look_command(root: Path, argv: list[str]) -> int:
         digests,
         plan_rules(root, Path(args.plan), head) if args.plan else None,
     )
+    with_passes(root, record, head, {d for d in digests if d not in covered}, base)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
     path = record_path(root, head, hashes)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + "\n")
+    if not kept or record["outcome"] in VERDICT_OUTCOMES:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, indent=2) + "\n")
     print(f"Look review by {record['reviewer']} at {head}: {record['outcome']}")
     print(f"Record: {path}")
     if record["outcome"] == "clean":
         print(f"Paste this into the PR body:\n{block_text(record)}")
+        second_read_notice(root, head, point, record)
     elif record["outcome"] == "findings":
         print(FINDINGS_NOTE)
     return 0 if record["outcome"] == "clean" else 1

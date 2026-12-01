@@ -595,10 +595,11 @@ def look_problem(
     after: list[bytes],
     plan_rel: str = "",
     plan_digest: str = "",
-    full_read: str | None = None,
+    two_reads: str | None = None,
 ) -> str | None:
-    """A clean look record for this head that covers each After image, and a PR block that matches it; with `full_read` (the commit where the branch left the base, or empty when unknown), also one look run on this branch that read all of them with no reuse."""
-    from look_records import full_read_problem, records_for
+    """A clean look record for this head that covers each After image, and a PR block that matches it; with `two_reads` (the commit where the branch left the base, or empty when unknown), also two clean look reads of each of them on this branch."""
+    from look_passes import two_reads_problem
+    from look_records import records_for
 
     records = records_for(root, head)
     if not records:
@@ -609,11 +610,11 @@ def look_problem(
     ]
     if None not in problems:
         return problems[0]
-    if full_read is None:
+    if two_reads is None:
         return None
     backing = records[problems.index(None)]
-    return full_read_problem(
-        root, head, backing, [sha256(data) for data in after], full_read
+    return two_reads_problem(
+        root, head, backing, [sha256(data) for data in after], two_reads
     )
 
 
@@ -632,7 +633,7 @@ def evidence_problem(
     routes: Sequence[str] = (),
     plan_rel: str = "",
     plan_digest: str = "",
-    full_read: str | None = None,
+    two_reads: str | None = None,
     changed_ui: Sequence[str] = (),
 ) -> str | None:
     native_paths = list(dict.fromkeys((*visible, *changed_ui)))
@@ -642,7 +643,7 @@ def evidence_problem(
     ) and (problem := measured_problem(root, head, after, routes)):
         return problem
     if problem := look_problem(
-        root, head, body, after, plan_rel, plan_digest, full_read
+        root, head, body, after, plan_rel, plan_digest, two_reads
     ):
         return problem
     if backing_record_is_web(
@@ -673,10 +674,10 @@ def ship_problem(
     base_sha: str | None = None,
     plan_rel: str = "",
     plan_digest: str = "",
-    full_read: bool = False,
+    two_reads: bool = False,
     downloaded: dict[str, bytes] | None = None,
 ) -> str | None:
-    """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `full_read` also needs one look run on this branch, after it left the base, that read every After image with no reuse."""
+    """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `two_reads` also needs two clean look reads of every After image on this branch, after it left the base."""
     from gate_config import generated_sources
     from ship_evidence import UI_APPEARANCE_UNCHANGED
 
@@ -736,7 +737,7 @@ def ship_problem(
         surface_routes(plan_text),
         plan_rel,
         verified_digest,
-        merge_base(root, base_ref, head=head, base_sha=base_sha) if full_read else None,
+        merge_base(root, base_ref, head=head, base_sha=base_sha) if two_reads else None,
         changed_ui,
     )
 
@@ -946,7 +947,7 @@ def ui_evidence(
                     base_sha=getattr(pull, "base_sha", None),
                     plan_rel=plan_rel,
                     plan_digest=plan_digest,
-                    full_read=merged is None,
+                    two_reads=merged is None,
                     downloaded=downloaded,
                 )
             except ValueError as error:

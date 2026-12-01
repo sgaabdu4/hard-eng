@@ -444,6 +444,7 @@ def test_look_keeps_a_carried_capture_and_starts_no_reviewer(
     images = captures(project)
     log = install_agent(tmp_path, "claude", 3, good_answer(3))
     assert run_look(project, "codex", images)["outcome"] == "clean"
+    assert run_look(project, "codex", images)["outcome"] == "clean"
     log.unlink()
     (project / "tests").mkdir()
     (project / "tests/test_x.py").write_text("def test_x() -> None: ...\n")
