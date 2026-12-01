@@ -258,3 +258,202 @@ def test_an_ordinary_document_named_plan_is_not_read_as_a_plan(
     plans = pair()
     plans["docs/rollout/plan.md"] = "# Notes\nStatus: Ready\n"
     assert pr_problem(tmp_path / "a", monkeypatch, plans) is None
+
+
+NO_SCREEN = "N/A — fixture commands have no visual interface."
+IN_REVIEW = "Result: Pending\nEvidence: The boards are in design review."
+UI_POLICY = '{"shipping": {"ui_paths": ["src/ui/**"]}}\n'
+
+
+def design_wait(
+    root: Path, completed_plan: str, policy: str | None = UI_POLICY
+) -> None:
+    """A Draft parent held back by its design proof alone, and a Complete step that claims no screen."""
+    if policy is not None:
+        write(root, "hard-eng.gates.json", policy)
+    parent = completed_plan.replace("Status: Complete", "Status: Draft")
+    step_branch(root, completed_plan, parent.replace(NO_SCREEN, IN_REVIEW))
+    write(root, "server/prices.py", "rate = 1\n")
+
+
+def test_a_step_with_no_screen_passes_while_its_parent_waits_only_on_the_design_proof(
+    repository: Path, completed_plan: str
+) -> None:
+    design_wait(repository, completed_plan)
+    assert check(repository) == "Complete"
+
+
+@pytest.mark.parametrize(
+    "name", ["src/ui/card.tsx", "src/ui/theme.css", "tailwind.config.ts"]
+)
+def test_a_step_that_changes_a_screen_file_waits_for_its_parents_design_proof(
+    repository: Path, completed_plan: str, name: str
+) -> None:
+    design_wait(repository, completed_plan)
+    write(repository, name, "export const shown = 1;\n")
+    with pytest.raises(
+        ValueError, match=f"changes what users see \\({re.escape(name)}\\)"
+    ):
+        check(repository)
+
+
+@pytest.mark.parametrize("policy", [None, '{"shipping": {"ui_paths": []}}\n'])
+def test_a_project_that_names_no_screen_files_keeps_every_step_behind_the_design_proof(
+    repository: Path, completed_plan: str, policy: str | None
+) -> None:
+    design_wait(repository, completed_plan, policy)
+    with pytest.raises(ValueError, match=r"shipping\.ui_paths"):
+        check(repository)
+
+
+def test_a_parent_held_back_by_more_than_its_design_proof_holds_every_step(
+    repository: Path, completed_plan: str
+) -> None:
+    design_wait(repository, completed_plan)
+    parent = (repository / PARENT).read_text()
+    for held in (
+        parent.replace(" → N/A — fixture plan has no product test.", ""),
+        parent.replace("Blockers: None", "Blockers: Which payment provider?"),
+        parent.replace(
+            "## Baseline + execution\nResult: Passed",
+            "## Baseline + execution\nResult: Pending",
+        ),
+    ):
+        assert held != parent
+        write(repository, PARENT, held)
+        with pytest.raises(ValueError, match="Parent .* is Draft; it must be Ready"):
+            check(repository)
+
+
+def test_a_screen_step_still_needs_a_ready_parent(
+    repository: Path, completed_plan: str
+) -> None:
+    design_wait(repository, completed_plan)
+    step = (repository / CHILD).read_text().replace("Status: Complete", "Status: Draft")
+    write(repository, CHILD, step.replace(NO_SCREEN, IN_REVIEW))
+    with pytest.raises(ValueError, match="Parent .* is Draft; it must be Ready"):
+        check(repository)
+
+
+def test_a_plan_that_waits_only_on_its_design_proof_says_that_other_steps_can_start(
+    repository: Path, completed_plan: str
+) -> None:
+    from plans import planning_feedback
+
+    draft = completed_plan.replace("Status: Complete", "Status: Draft")
+    write(repository, PARENT, draft.replace(NO_SCREEN, IN_REVIEW))
+    notice, unfinished = planning_feedback(repository, {PARENT})
+    assert unfinished and "steps that show no screen need not wait" in notice
+    held = draft.replace(NO_SCREEN, IN_REVIEW).replace(
+        "## Baseline + execution\nResult: Passed",
+        "## Baseline + execution\nResult: Pending",
+    )
+    write(repository, PARENT, held)
+    notice, unfinished = planning_feedback(repository, {PARENT})
+    assert unfinished and "need not wait" not in notice
+
+
+def test_a_change_to_the_list_of_screen_files_cannot_hide_a_screen_file(
+    repository: Path, completed_plan: str
+) -> None:
+    """The step deletes a screen and drops its pattern in the same change; the base still names it."""
+    write(repository, "hard-eng.gates.json", '{"shipping": {"ui_paths": ["old/**"]}}\n')
+    write(repository, "old/screen.tsx", "export const shown = 1;\n")
+    released_branch(repository)
+    design_wait(repository, completed_plan)
+    (repository / "old/screen.tsx").unlink()
+    with pytest.raises(ValueError, match=r"changes what users see \(old/screen\.tsx\)"):
+        validate_plans(repository, stage="Complete")
+
+
+def test_a_screen_file_that_the_session_base_names_cannot_be_hidden_either(
+    repository: Path, completed_plan: str
+) -> None:
+    """The screen and its pattern came after the branch point; the session deletes both."""
+    released_branch(repository)
+    both = '{"shipping": {"ui_paths": ["src/ui/**", "old/**"]}}\n'
+    design_wait(repository, completed_plan, both)
+    write(repository, "old/screen.tsx", "export const shown = 1;\n")
+    commit(repository, "a screen after the branch point")
+    write(repository, "hard-eng.gates.json", UI_POLICY)
+    (repository / "old/screen.tsx").unlink()
+    write(repository, "server/rates.py", "rate = 2\n")
+    with pytest.raises(ValueError, match=r"changes what users see \(old/screen\.tsx\)"):
+        validate_plans(repository, base="HEAD", stage="Complete")
+
+
+def test_a_list_of_screen_files_that_cannot_be_read_at_the_base_holds_the_step(
+    repository: Path, completed_plan: str
+) -> None:
+    write(repository, "hard-eng.gates.json", "{broken\n")
+    released_branch(repository)
+    design_wait(repository, completed_plan)
+    with pytest.raises(ValueError, match="screen files at the base cannot be read"):
+        validate_plans(repository, stage="Complete")
+
+
+def test_a_parent_whose_delivery_target_does_not_fit_the_project_holds_every_step(
+    repository: Path, completed_plan: str
+) -> None:
+    design_wait(repository, completed_plan)
+    parent = (repository / PARENT).read_text()
+    write(repository, PARENT, parent + "Delivery target: Deploy\n")
+    with pytest.raises(ValueError, match="Parent .* is Draft; it must be Ready"):
+        check(repository)
+
+
+def mid_build(root: Path, completed_plan: str) -> tuple[str, str]:
+    """A parent that waits on design; gives a Ready step in the middle of its build, and its Draft form."""
+    design_wait(root, completed_plan)
+    step = with_parent(ready_plan(completed_plan))
+    head, last = step.rsplit("Result: Passed", 1)
+    return f"{head}Result: Pending{last}", step.replace(
+        "Status: Ready", "Status: Draft"
+    )
+
+
+@pytest.mark.parametrize(
+    "session_files",
+    [{PARENT, CHILD, "server/prices.py"}, {PARENT, "server/prices.py"}],
+)
+def test_a_ready_step_under_a_parent_that_waits_on_design_is_a_build_in_progress(
+    repository: Path, completed_plan: str, session_files: set[str]
+) -> None:
+    from plans import build_in_progress
+
+    building, draft = mid_build(repository, completed_plan)
+    write(repository, CHILD, building)
+    assert build_in_progress(repository, session_files)
+    write(repository, CHILD, draft)
+    assert not build_in_progress(repository, session_files)
+
+
+def test_a_draft_step_beside_the_build_hides_it_only_when_the_session_edits_it(
+    repository: Path, completed_plan: str
+) -> None:
+    from plans import build_in_progress
+
+    building, draft = mid_build(repository, completed_plan)
+    other = "features/effort/step-2/PLAN.md"
+    write(repository, CHILD, building)
+    write(repository, other, draft)
+    assert build_in_progress(repository, {PARENT, CHILD, "server/prices.py"})
+    assert build_in_progress(repository, {PARENT, "server/prices.py"})
+    assert not build_in_progress(repository, {PARENT, other, "server/prices.py"})
+
+
+def test_a_parent_that_waits_only_on_its_design_proof_holds_no_turn_once_a_step_is_open(
+    repository: Path, completed_plan: str
+) -> None:
+    from plans import planning_feedback
+
+    design_wait(repository, completed_plan)
+    notice, unfinished = planning_feedback(repository, {PARENT, CHILD})
+    assert not unfinished and "its steps that show no screen go on" in notice
+    write(
+        repository,
+        CHILD,
+        (repository / CHILD).read_text().replace("Status: Complete", "Status: Draft"),
+    )
+    notice, unfinished = planning_feedback(repository, {PARENT})
+    assert unfinished and "need not wait" in notice

@@ -12,6 +12,7 @@ from gate_config import (
     changed_files,
     repository_files,
 )
+from plan_parent import carried_by_steps, design_notice, may_ride_along, parent_problem
 from project_files import GIT_LISTING, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
@@ -499,8 +500,8 @@ def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
 
             if held_by_base(root, path):
                 continue
-        unfinished |= stuck
-        messages.append(f"{path.relative_to(root)}: " + "; ".join(errors))
+        unfinished |= (noted := design_notice(root, path, errors, stuck))[1]
+        messages.append(f"{path.relative_to(root)}: {noted[0]}")
     notice = (
         "Hard Eng: Planning incomplete — " + " | ".join(messages) if messages else ""
     )
@@ -511,20 +512,21 @@ def build_in_progress(root: Path, changed: set[str]) -> bool:
     """Ready plans with pending verification are mid-build, not finished."""
     paths = plan_files(root)
     selected = [path for path in paths if str(path.relative_to(root)) in changed]
+
+    def building(text: str) -> bool:
+        sections = plan_sections(text, allow_placeholders=True)
+        return (
+            header_status(text) == "Ready"
+            and field(sections["Verification"], "Result") == "Pending"
+        )
+
     try:
-        contents = [path.read_text() for path in selected or paths]
+        contents = carried_by_steps(root, selected or paths, building)
         # Complete plans are validated as usual; the unfinished ones decide.
         active = [
             text for text in contents if plan_status(text) not in {None, "Complete"}
         ]
-        return bool(active) and all(
-            header_status(text) == "Ready"
-            and field(
-                plan_sections(text, allow_placeholders=True)["Verification"], "Result"
-            )
-            == "Pending"
-            for text in active
-        )
+        return bool(active) and all(building(text) for text in active)
     except (OSError, ValueError, KeyError):
         return False
 
@@ -702,14 +704,13 @@ def _validate_shipping(root: Path, path: Path, status: str) -> None:
             raise ValueError(problem)
 
 
-def plan_stage(root: Path, path: Path, changed: set[str]) -> str:
-    from plan_parent import parent_problem
+def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
     from plan_tests import missing_tests
 
     try:
         edited = str(path.relative_to(root)) in changed
         status = validate_plan(path, changed=edited)
-        parent_problem(root, path)
+        parent_problem(root, path, changed, base)
         if status == "Complete" and edited:
             sections = plan_sections(path.read_text())
             references, requirements = acceptance_tests(sections)
@@ -785,11 +786,11 @@ def _point(root: Path) -> str | None:
 
 
 def plan_stages(
-    root: Path, applicable: list[Path], changed: set[str], asks_size: bool
+    root: Path, applicable: list[Path], scope: tuple[set[str], str], asks_size: bool
 ) -> dict[Path, str]:
     """The stage of each plan; a plan that the change does not hold is named as another task's when it fails."""
     try:
-        return {path: plan_stage(root, path, changed) for path in applicable}
+        return {path: plan_stage(root, path, *scope) for path in applicable}
     except ValueError as error:
         raise ValueError(f"{error}{OTHER_PLAN * asks_size}") from error
 
@@ -804,7 +805,6 @@ def validate_plans(
         plan_not_needed,
         update_needs_no_plan,
     )
-    from plan_parent import may_ride_along
     from plan_tests import unchanged_plan_test_problem
 
     explicit_stage = stage is not None
@@ -839,7 +839,7 @@ def validate_plans(
         raise ValueError(
             "repository changes need an applicable PLAN.md; use the HE Plan template"
         )
-    statuses = plan_stages(root, applicable, changed, asks_size)
+    statuses = plan_stages(root, applicable, (changed, base or "HEAD"), asks_size)
     reached = any(
         STAGES.index(status) >= STAGES.index(stage) for status in statuses.values()
     )
