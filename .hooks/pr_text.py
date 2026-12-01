@@ -670,7 +670,7 @@ def _plan_reference_problems(
     texts = {plan: text for plan, text, _ in loaded if text is not None}
     if texts:
         parents = named_parents(texts)
-        active = [text for plan, text in texts.items() if plan not in parents]
+        active = {plan: text for plan, text in texts.items() if plan not in parents}
         problem = (
             plans_reference_problem(active, visible, body, note)
             if active
