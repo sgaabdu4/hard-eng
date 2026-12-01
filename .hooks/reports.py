@@ -40,6 +40,7 @@ from scan_findings import (
     trivy_findings,
     validate_semgrep_log,
 )
+from semgrep_report import validate_semgrep
 
 SHELL_OPERATOR = re.compile(r"[;&|]")
 WARNINGS_LINE = re.compile(r"^Warnings$", re.MULTILINE)
@@ -387,55 +388,6 @@ def osv_unfixed_only(path: Path) -> bool:
     from osv_report import osv_unfixed_only as unfixed_only
 
     return unfixed_only(path)
-
-
-def validate_semgrep(path: Path, directory: Path | None = None) -> None:
-    try:
-        report = json.loads(path.read_text())
-        if results := report["results"]:
-            raise ValueError(
-                f"Semgrep reports {len(results)} findings; fix each as its message says: "
-                + "; ".join(
-                    f"{item['path']}:{item['start']['line']} {item['extra']['message']}"
-                    for item in results[:30]
-                )
-            )
-        from hot_paths import require_parsed
-
-        require_parsed(report["errors"], directory)
-        if report["skipped_rules"] != [] or report["paths"].get("skipped", []) != []:
-            raise ValueError("Semgrep reports skipped analysis")
-        scanned, timing = report["paths"]["scanned"], report["time"]
-        for values in (scanned, timing["rules"]):
-            if (
-                not isinstance(values, list)
-                or not values
-                or not all(isinstance(value, str) and value.strip() for value in values)
-            ):
-                raise ValueError(
-                    "Semgrep requires scanned files and executed rules (--time)"
-                )
-        if timeouts := timing.get("fixpoint_timeouts", []):
-            paths = {(t.get("location") or {}).get("path") for t in timeouts}
-            named = ", ".join(sorted(p for p in paths if p))
-            raise ValueError(
-                f"Semgrep ran out of time on {named}. If a file holds big tables of "
-                "text constants, move them to a data module, then run the same check again"
-                if named
-                else "Semgrep ran out of time and named no file; run the same check again"
-            )
-        targets = timing["targets"]
-        if not isinstance(targets, list) or {t["path"] for t in targets} != set(
-            scanned
-        ):
-            raise ValueError("Semgrep timing scope does not match scanned files")
-        sizes = [target["num_bytes"] for target in targets]
-        if not all(type(size) is int and size >= 0 for size in sizes) or not sum(sizes):
-            raise ValueError("Semgrep report contains no source content")
-    except (KeyError, TypeError, AttributeError) as error:
-        raise ValueError(
-            "Semgrep report is incomplete or malformed; use --time"
-        ) from error
 
 
 def validate_import_linter(path: Path) -> None:
