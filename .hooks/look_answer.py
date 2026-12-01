@@ -333,6 +333,14 @@ def is_same(note: str) -> bool:
     return " ".join(note.split()).lower().rstrip(".").rstrip() == "same"
 
 
+def with_opening(parts: list[str], live: list[str]) -> list[str]:
+    """The parts of a Fail line that stay, with the opening words of the line before the first one when the part that held them left; those words are the reason, and often the DESIGN.md source, of every item."""
+    opening = part_item(parts[0])[0].strip() if parts else ""
+    if not opening or not live or live[0].strip() == parts[0].strip():
+        return live
+    return [f"{opening} {live[0].strip()}", *live[1:]]
+
+
 def with_note(part: str, note: str) -> str:
     """The part with the note after its kind tag replaced; its image, tag and element stay."""
     found = ITEM_START.search(part)

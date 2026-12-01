@@ -12,7 +12,7 @@ from typing import NamedTuple, cast
 
 import look
 from challenge import git_text
-from look_answer import fail_parts, part_item
+from look_answer import fail_parts, part_item, with_opening
 from look_facts import FACTS, decided_by_code, fact_key
 from look_records import CODE_STAMP, owner_prefixes
 from look_reviewer import folder_proof, run_first_reviewer
@@ -308,9 +308,8 @@ def decided(
     )
     rules = cast(list[str], record["rules"])
     for found in founds:
-        kept = [part.strip() for part in found.parts if held(part) not in items]
-        if kept and found.why and held(found.parts[0]) in items:
-            kept[0] = f"{found.why} {kept[0]}"
+        stay = [part.strip() for part in found.parts if held(part) not in items]
+        kept = with_opening(found.parts, stay)
         gone = [held(part) for part in found.parts if held(part) in items]
         rules[found.index] = (
             f"{found.label}: Fail — {'; '.join(kept)} {found.fix}"
