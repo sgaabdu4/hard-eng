@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
+from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
 from project_files import GIT_LISTING, keeping
 
@@ -63,27 +64,7 @@ def configure_instructions(
     instructions = {
         "AGENTS.md": (source / "AGENTS.md").read_text().rstrip(),
     }
-    listed = subprocess.check_output(
-        [
-            "git",
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--",
-            ":(glob)**/CLAUDE.md",
-            ":(glob)**/CLAUDE.local.md",
-            ":(glob,exclude)**/node_modules/**",
-            ":(glob,exclude)**/vendor/**",
-            ":(glob,exclude)**/.venv/**",
-            ":(glob,exclude)**/.dart_tool/**",
-            ":(glob,exclude)**/build/**",
-            ":(glob,exclude).agents/**",
-            ":(glob,exclude).hard-eng/**",
-        ],
-        cwd=root,
-        text=True,
-    ).split("\0")
+    listed = claude_files(root)
     retired: list[str] = []
     replacing: list[str] = []
     for name in sorted(
