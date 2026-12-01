@@ -272,7 +272,7 @@ def refuse_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(https_open, "open_https", reached)
 
 
-@pytest.mark.parametrize("path", ["passed", "unchanged", "planning", "repeat"])
+@pytest.mark.parametrize("path", ["passed", "unchanged", "planning", "repeat", "said"])
 @pytest.mark.parametrize(
     ("result", "note"),
     [
@@ -299,9 +299,14 @@ def test_reply_end_never_reaches_github_or_blocks_on_freshness(
             .replace("Blockers: None", "Blockers: Need an answer")
             .replace("Handoff: Approval", "Handoff: Clarification")
         )
+    elif path == "said":
+        plan = repository / "features/draft/PLAN.md"
+        plan.parent.mkdir(parents=True)
+        stuck = plan_document().replace("Status: Complete", "Status: Draft")
+        plan.write_text(stuck.replace("Handoff: Approval\n", ""))
     elif path != "unchanged":
         (repository / "change.txt").write_text("local work")
-    if path == "repeat":
+    if path in {"repeat", "said"}:
         agent_hooks.completion(repository, {"session_id": "known"})
     output = agent_hooks.completion(repository, {"session_id": "known"})
     assert output.get("decision") != "block"

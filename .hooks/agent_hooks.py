@@ -837,7 +837,7 @@ def unchanged_notice(root: Path, notice: str) -> JsonObject:
 def completion(root: Path, payload: JsonObject, agent: str | None = None) -> JsonObject:
     from plans import planning_feedback, planning_only
     from project_files import background
-    from settings_merge import paused_turn
+    from settings_merge import paused_turn, planning_clear, planning_hold
 
     if (paused := paused_turn(payload)) is not None:
         return paused
@@ -862,12 +862,10 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
         )
         notice, unfinished = planning_feedback(root, set(changed.splitlines()))
         if unfinished:
-            return {
-                "decision": "block",
-                "systemMessage": notice,
-                "reason": notice
-                + ". Only authorized planning/verification; ask real blockers. No authority to implement, expand scope or edit read-only work → report + stop.",
-            }
+            only = planning_only(root, set(changed.splitlines()))
+            held = planning_hold(state, notice, (base, current), only)
+            return held if "decision" in held else with_freshness(root, held)
+        planning_clear(state)
         if not changed.strip() and recorded:
             return unchanged_notice(root, notice)
         if notice and planning_only(root, set(changed.splitlines())):
