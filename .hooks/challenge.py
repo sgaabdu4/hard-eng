@@ -488,6 +488,20 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
         else:
             reviewer = candidates[0]
             outcome = "not done: " + "; ".join(reasons)
+    return save(root, (revision, covers), reviewer, (outcome, output), fresh)
+
+
+def save(
+    root: Path,
+    reviewed: tuple[str, str | None],
+    reviewer: str,
+    result: tuple[str, str],
+    fresh: str = "",
+    via: str = "",
+) -> int:
+    """Store the review of a revision, keep an earlier completed one over a run that was not done, and say what to do with findings."""
+    revision, covers = reviewed
+    outcome, output = result
     path = store(root, revision)
     path.parent.mkdir(parents=True, exist_ok=True)
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
@@ -511,23 +525,33 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
     }
     if fresh:
         record["fresh"] = fresh
+    if via:
+        record["via"] = via
     path.with_suffix(".json").write_text(json.dumps(record))
+    announce(reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via)
+    return 1 if outcome.startswith("not done") else 0
+
+
+def announce(
+    reviewer: str, revision: str, result: tuple[str, str], fresh: str, via: str = ""
+) -> None:
+    """Say who reviewed a revision, with what result, where the review is, and what to do with findings."""
+    outcome, output = result
     label = (
         fresh_review(reviewer).capitalize()
         if fresh
-        else f"Independent review by {reviewer}"
+        else f"Independent review by {reviewer}" + (f" in a {via}" if via else "")
     )
     print(f"{label} at {revision}: {outcome}")
     if fresh:
         print(f"Fresh {reviewer} session reviewed, because: {fresh}")
-    print(f"Reviewer output: {path.with_suffix('.txt')}")
+    print(f"Reviewer output: {output}")
     if outcome == "findings":
         print(
             "Verify each finding against source; fix only reachable, realistic defects, "
             "and record `Review declined:` for findings disproved or outside a heuristic's "
             "documented scope rather than chasing heuristic rewrites."
         )
-    return 1 if outcome.startswith("not done") else 0
 
 
 def unanswered_findings(
@@ -591,9 +615,16 @@ def shipping_note(
             "fix it in a commit, or add the plan line `Review declined: <file:line> <finding> :: <reason>`; "
             "a decline answers each file:line that it names before the `::`."
         )
-    if fresh := record.get("fresh"):
-        return f"{fresh_review(record['reviewer']).capitalize()} (other agents failed: {fresh}): {record['outcome']}"
-    return f"Independent review by {record['reviewer']}: {record['outcome']}"
+    return f"{reviewed_by(record)}: {record['outcome']}"
+
+
+def reviewed_by(record: dict[str, str]) -> str:
+    """Who reviewed, for the line that shipping prints: a fresh session of the same agent and a session of the host harness are named as such."""
+    reviewer, via = record["reviewer"], record.get("via")
+    if not (fresh := record.get("fresh")):
+        return f"Independent review by {reviewer}" + (f" in a {via}" if via else "")
+    why = fresh if via else f"other agents failed: {fresh}"
+    return f"{fresh_review(reviewer).capitalize()} ({why})"
 
 
 EXCLUDED_PUSH_BRANCHES = frozenset(
