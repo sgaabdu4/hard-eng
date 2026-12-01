@@ -1,0 +1,150 @@
+"""The review ends in few rounds: the reviewer lists every fault and one mistake in several places once, asks what the outcome does not need, and the working session fixes every place and adds no machinery."""
+
+from pathlib import Path
+
+import challenge
+import challenge_host
+import pytest
+from conftest import commit, fake_cli, git
+from test_challenge import FINDING, big, first_review, prompt_of, prompt_sent
+from test_challenge_host import ASKER, CODEX, asked, session
+from test_ship_review_findings import declined_plan, review_with
+
+PLACES = (
+    "1. src/a.py:3 `must fix` the list is read while it is empty\n"
+    "src/b.py:9 the same read\n"
+    "- `src/c.py:12` `worth fixing` a fallback that the outcome does not need\n"
+    "VERDICT: findings"
+)
+
+
+def test_the_reviewer_reads_the_whole_change_and_reports_one_mistake_in_several_places_once(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert "list every fault you can prove, not only the first" in prompt
+    assert "a sequence of calls or inputs that real use can reach" in prompt
+    assert "name the mistake and list every place" in prompt
+    assert "Faults that need different fixes are separate findings" in prompt
+    assert "Begin each finding with its file:line, then `must fix`" in prompt
+    assert (
+        "Each further place or fault that a finding lists starts its own line with its file:line"
+        in prompt
+    )
+
+
+def test_the_reviewer_asks_which_parts_the_outcome_does_not_need(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert (
+        "each part that the change adds and the intended outcome does not need, even when it works"
+        in prompt
+    )
+    assert "its remedy is to remove it" in prompt
+    assert "still give the fault and its trigger" in prompt
+    assert "not a repair that keeps the part" in prompt
+
+
+def next_round(branch: Path, tmp_path: Path, value: int, output: str = FINDING) -> Path:
+    """One more commit and one more review of it; the log of the reviewer program."""
+    (branch / "extra.py").write_text(f"value = {value}\n")
+    commit(branch, f"repair {value}")
+    log = fake_cli(tmp_path / "bin", "codex", output)
+    assert challenge.challenge(branch, None, None) == 0
+    return log
+
+
+def test_a_re_review_names_what_a_fix_left_behind_and_can_ask_to_cut_a_fix_back(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_review(branch, tmp_path, monkeypatch)
+    prompt = prompt_of(next_round(branch, tmp_path, 4, "VERDICT: clean"))
+    assert "caused the fault, missed this place or moved the fault here" in prompt
+    assert "list every place that remains" in prompt
+    assert "list each fault on its own line that begins with its file:line" in prompt
+    assert "list every fault of that focus." in prompt
+    assert "not of the whole change" not in prompt
+    assert "cut that fix back to the smallest one its finding needed" in prompt
+
+
+def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first_review(branch, tmp_path, monkeypatch)
+    shown = capsys.readouterr().out
+    assert "Verify each finding against source first" in shown
+    assert "fix every place in the change that has it" in shown
+    assert "a check in the faulty code and a test are fine" in shown
+    assert "a new mode, option, fallback or stored state is not" in shown
+    assert "every file:line of the finding before the `::`" in shown
+    assert "`must fix` and `worth fixing` both need a fix or a decline" in shown
+    assert "cannot tell whether the outcome needs a part, keep it" in shown
+    assert "review rounds with findings" not in shown
+
+
+def test_the_third_round_with_findings_asks_whether_the_part_is_needed(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first_review(branch, tmp_path, monkeypatch)
+    next_round(branch, tmp_path, 3, "VERDICT: clean")
+    next_round(branch, tmp_path, 4)
+    assert "review rounds with findings" not in capsys.readouterr().out
+    next_round(branch, tmp_path, 5)
+    third = capsys.readouterr().out
+    assert "This change has had 3 review rounds with findings" in third
+    assert "does the intended outcome need the part" in third
+    assert "Yes: fix the fault as usual" in third
+    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD"))
+    assert (
+        "This change has had 3 review rounds with findings" in capsys.readouterr().out
+    )
+    next_round(branch, tmp_path, 6, "VERDICT: clean")
+    assert "review rounds with findings" not in capsys.readouterr().out
+
+
+def test_the_reviewing_session_gets_no_fix_rules_and_the_working_session_does(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    token = asked(branch, monkeypatch, capsys)
+    session(monkeypatch, CODEX)
+    assert challenge_host.task(branch, token) == 0
+    capsys.readouterr()
+    assert challenge_host.answer(branch, token, FINDING) == 0
+    handed_in = capsys.readouterr().out
+    assert "in a host session" in handed_in
+    assert "Verify each finding against source first" not in handed_in
+    session(monkeypatch, ASKER)
+    assert challenge_host.shown(branch, git(branch, "rev-parse", "HEAD"))
+    assert "Verify each finding against source first" in capsys.readouterr().out
+
+
+def test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    big(branch)
+    head = review_with(branch, tmp_path, monkeypatch, PLACES)
+    assert "every file:line of the finding before the `::`" in capsys.readouterr().out
+    with pytest.raises(ValueError, match=r"src/a\.py:3, src/b\.py:9, src/c\.py:12\."):
+        challenge.shipping_note(branch, head)
+    fallback = "src/c.py:12 the fallback :: the plan needs it"
+    declined_plan(branch, "src/a.py:3 the empty read :: no caller passes one", fallback)
+    head = review_with(branch, tmp_path, monkeypatch, PLACES)
+    with pytest.raises(ValueError, match=r"answers: src/b\.py:9\. Reviewer output"):
+        challenge.shipping_note(branch, head)
+    declined_plan(
+        branch, "src/a.py:3 src/b.py:9 the empty read :: no caller passes one", fallback
+    )
+    head = review_with(branch, tmp_path, monkeypatch, PLACES)
+    assert (
+        challenge.shipping_note(branch, head) == "Independent review by codex: findings"
+    )
