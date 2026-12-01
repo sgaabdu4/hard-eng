@@ -119,9 +119,11 @@ def paused_turn(payload: JsonObject) -> JsonObject | None:
         or payload.get("terminationReason") == "USER_CANCELED"
     ):
         return {}
+    count = payload.get("executionNum")
     if (
         payload.get("stop_hook_active") is True
         or payload.get("continuationActive") is True
+        or (type(count) is int and count > 0)
     ):
         return {
             "systemMessage": "Report blockers honestly; don't claim a pass; no stop-hook loop."
