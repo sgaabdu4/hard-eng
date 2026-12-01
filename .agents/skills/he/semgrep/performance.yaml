@@ -161,27 +161,32 @@ rules:
     message: Select only the columns this code reads instead of the whole row.
     paths: *paths
     patterns:
-      - pattern-not-inside: &rust-not-cfg-test-mod-m |
+      - &rust-not-cfg-test-mod-m
+        pattern-not-inside: |
           #[cfg(test)]
           mod $M {
             ...
           }
-      - pattern-not-inside: &rust-not-cfg-test-tests |
+      - &rust-not-cfg-test-tests
+        pattern-not-inside: |
           #[cfg(test)]
           mod tests {
             ...
           }
-      - pattern-not-inside: &rust-not-cfg-test-test |
+      - &rust-not-cfg-test-test
+        pattern-not-inside: |
           #[cfg(test)]
           mod test {
             ...
           }
-      - pattern-not-inside: &rust-not-cfg-test-fn |
+      - &rust-not-cfg-test-fn
+        pattern-not-inside: |
           #[cfg(test)]
           fn $F(...) {
             ...
           }
-      - pattern-not-inside: &rust-not-test-fn |
+      - &rust-not-test-fn
+        pattern-not-inside: |
           #[test]
           fn $F(...) {
             ...
@@ -10985,11 +10990,11 @@ rules:
     message: This parses the same URL on every pass. Parse it once before the loop, or compare the strings directly.
     paths: *paths
     patterns:
-      - pattern-not-inside: *rust-not-cfg-test-mod-m
-      - pattern-not-inside: *rust-not-cfg-test-tests
-      - pattern-not-inside: *rust-not-cfg-test-test
-      - pattern-not-inside: *rust-not-cfg-test-fn
-      - pattern-not-inside: *rust-not-test-fn
+      - *rust-not-cfg-test-mod-m
+      - *rust-not-cfg-test-tests
+      - *rust-not-cfg-test-test
+      - *rust-not-cfg-test-fn
+      - *rust-not-test-fn
       - pattern-either:
           - patterns:
               - pattern-inside: for $I in $C { ... }
@@ -11169,11 +11174,11 @@ rules:
     message: A JSON column, or a read of one key from it. Store each key as a real column, or a list as a child table.
     paths: *paths
     patterns:
-      - pattern-not-inside: *rust-not-cfg-test-mod-m
-      - pattern-not-inside: *rust-not-cfg-test-tests
-      - pattern-not-inside: *rust-not-cfg-test-test
-      - pattern-not-inside: *rust-not-cfg-test-fn
-      - pattern-not-inside: *rust-not-test-fn
+      - *rust-not-cfg-test-mod-m
+      - *rust-not-cfg-test-tests
+      - *rust-not-cfg-test-test
+      - *rust-not-cfg-test-fn
+      - *rust-not-test-fn
       - pattern: '"$SQL"'
       - metavariable-regex:
           metavariable: $SQL
@@ -11640,11 +11645,11 @@ rules:
           fn $F(...) {
             ...
           }
-      - pattern-not-inside: *rust-not-cfg-test-mod-m
-      - pattern-not-inside: *rust-not-cfg-test-tests
-      - pattern-not-inside: *rust-not-cfg-test-test
-      - pattern-not-inside: *rust-not-cfg-test-fn
-      - pattern-not-inside: *rust-not-test-fn
+      - *rust-not-cfg-test-mod-m
+      - *rust-not-cfg-test-tests
+      - *rust-not-cfg-test-test
+      - *rust-not-cfg-test-fn
+      - *rust-not-test-fn
       - pattern-either:
           - patterns:
               - pattern-not-inside: "static $S: $T = LazyLock::new(...);"
