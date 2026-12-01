@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import cast
 
 from challenge import store
-from look_answer import KIND_TAG, Item, fail_parts, part_item
+from look_answer import KIND_TAG, Item, fail_parts, part_item, with_opening
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from plans import split_rule_line, usability_rules
@@ -517,7 +517,8 @@ def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> s
     if len(live) == len(parts):
         return line
     head = line.partition(": Fail")[0]
-    return f"{head}: Fail — {'; '.join(live)} {fix}" if live else f"{head}: Pass"
+    kept = "; ".join(with_opening(parts, live))
+    return f"{head}: Fail — {kept} {fix}" if live else f"{head}: Pass"
 
 
 def _lost_stamp(part: str) -> bool:
@@ -720,7 +721,7 @@ def sort_parts(
             passed.append(f"{item.frame}: {item.element} [{item.kind}] {decided[1]}")
         else:
             failed.append(code_item(item, decided[1]))
-    return kept, passed, failed, fix
+    return with_opening(parts, kept), passed, failed, fix
 
 
 def decide_line(line: str, measured: dict[str, dict[str, object] | None]) -> str:

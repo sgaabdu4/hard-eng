@@ -67,6 +67,74 @@ def test_a_design_system_fail_with_no_source_is_refused() -> None:
         assert refused(loose), loose
 
 
+def test_a_quote_in_one_fail_line_is_no_source_for_the_items_of_another() -> None:
+    quoted = (
+        'This breaks the "Search field" rule: image-1.png: Search [judgement] '
+        "has a text button beside it Fix: remove the button"
+    )
+    bare = f"{ITEM} sits far from the title {MOVE}"
+    assert stands(quoted)
+    assert refused(bare)
+    for first, second in ((bare, quoted), (quoted, bare)):
+        outcome, rules = judged(f"{first}\n- Design system: Fail — {second}")
+        assert outcome.startswith("not done: "), outcome
+        assert "cites no source" in outcome
+        assert rules == []
+
+
+SEARCH = "image-1.png: Search [judgement] has a text button beside it"
+QUOTED = f'The search bar breaks "Search field": {SEARCH} Fix: remove the button'
+SEARCH_OWN = f'{SEARCH} (The search bar breaks "Search field")'
+
+
+def design_line(first: str, measured: dict[str, object] | None = None) -> str:
+    outcome, rules = judged(
+        f"{first}\n- Design system: Fail — {QUOTED}", DESIGN, measured
+    )
+    assert outcome == "findings", outcome
+    return next(line for line in rules if line.startswith("Design system:"))
+
+
+def test_each_fail_line_of_a_rule_is_read_on_its_own_before_the_lines_join() -> None:
+    source = 'breaks "no text button beside it"'
+    same = (
+        f"image-1.png: Add a landlord [judgement] {source}; "
+        "image-1.png: Add a tenant [judgement] same Fix: use an icon"
+    )
+    assert design_line(same) == (
+        f"Design system: Fail — image-1.png: Add a landlord [judgement] {source}; "
+        f"image-1.png: Add a tenant [judgement] {source}; {SEARCH_OWN} "
+        "Fix: use an icon; remove the button"
+    )
+
+
+def test_the_opening_words_of_each_fail_line_stay_with_its_own_items() -> None:
+    measured = values(texts=[text_fact("Hint", 9)])
+    first = 'This breaks "Primary button": image-1.png: Hint [size] too small Fix: enlarge it'
+    line = design_line(first, measured)
+    assert SEARCH_OWN in look_records.decide_line(line, {"image-1.png": measured})
+    found, items = look_dispute.locate({"rules": [line]}, SEARCH_OWN)
+    assert look_dispute.items_text(found, items) == SEARCH_OWN
+
+
+def test_the_opening_words_of_a_fail_line_stay_when_its_first_item_leaves() -> None:
+    head = 'Design system: Fail — This breaks "Search field":'
+    measured: dict[str, dict[str, object] | None] = {
+        "image-1.png": values(texts=[text_fact("Hint", 9)])
+    }
+    decided = look_records.decide_line(
+        f"{head} image-1.png: Hint [size] too small; {SEARCH} Fix: remove it", measured
+    )
+    assert decided.startswith(f"{head} {SEARCH}; image-1.png: Hint [size]"), decided
+    second = SEARCH.replace("image-1.png", "image-2.png")
+    live = look_records._without_held(
+        f"{head} {SEARCH}; {second} Fix: remove it",
+        {"image-1.png": "a.png", "image-2.png": "b.png"},
+        {"b.png": "image-1.png"},
+    )
+    assert live == f"{head} {second} Fix: remove it"
+
+
 def test_a_fail_that_quotes_a_design_line_or_names_a_token_still_fails_the_screen() -> (
     None
 ):

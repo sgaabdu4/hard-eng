@@ -42,9 +42,6 @@ SURFACE_ROUTES = re.compile(
 )
 ROUTE_TOKEN = re.compile(r"/[^\s,]*")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
-PLAN_PATH_TOKEN = re.compile(
-    r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.*-]+)+/?|[A-Za-z0-9_.-]+/"
-)
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
 STRING_LITERAL = re.compile(r"""(["'])(?:(?!\1)[^\\\n]|\\.)+\1""")
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
@@ -156,9 +153,13 @@ def reference_section(plan_text: str) -> str:
 
 
 def reference_problem(
-    plan_text: str, visible: list[str], body: str, unchanged_note: bool
+    plan_text: str,
+    visible: list[str],
+    body: str,
+    unchanged_note: bool,
+    judged: str = "",
 ) -> str | None:
-    """A not-applicable ux_reference, or the PR note `UI appearance: unchanged`, on a visible change."""
+    """A not-applicable ux_reference, or the PR note `UI appearance: unchanged`, on a visible change. `judged` names the plan and why it answers for these files."""
     if not visible:
         return None
     reference = reference_section(plan_text)
@@ -167,48 +168,16 @@ def reference_problem(
     )
     if NOT_APPLICABLE.match(reference) and not UNCHANGED_LINE.match(reference):
         return (
-            f"the branch changes what users see ({named}), but ux_reference says N/A; "
+            f"the branch changes what users see ({named}), but ux_reference says N/A{judged}; "
             "write the real reference, or `N/A — unchanged: ![Before](<file>) ![After](<file>) — <screen and state>` "
             "with equal captures of the base and the head"
         )
     if unchanged_note and not UNCHANGED_LINE.match(reference):
         return (
             f"`UI appearance: unchanged` on a visible change ({named}) stands only beside the plan line "
-            "`N/A — unchanged: ![Before](<file>) ![After](<file>) — <screen and state>`"
+            f"`N/A — unchanged: ![Before](<file>) ![After](<file>) — <screen and state>`{judged}"
         )
     return None
-
-
-def plan_owns_visible(text: str, visible: list[str]) -> list[str]:
-    """The visible files that the plan names, by path, by folder or by glob."""
-    tokens = set(PLAN_PATH_TOKEN.findall(text))
-    owned: list[str] = []
-    for name in visible:
-        if name in text or any(
-            (token.endswith("/") and name.startswith(token))
-            or fnmatch.fnmatchcase(name, token)
-            for token in tokens
-        ):
-            owned.append(name)
-    return owned
-
-
-def plans_reference_problem(
-    plans: list[str], visible: list[str], body: str = "", unchanged_note: bool = False
-) -> str | None:
-    """The reference problem of the changed plans on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough."""
-    if not plans:
-        return None
-    for text in plans:
-        owned = plan_owns_visible(text, visible)
-        if (len(plans) == 1 or owned) and (
-            problem := reference_problem(text, owned or visible, body, unchanged_note)
-        ):
-            return problem
-    problems = [
-        reference_problem(text, visible, body, unchanged_note) for text in plans
-    ]
-    return None if None in problems else problems[0]
 
 
 def browser_record_files(root: Path) -> list[tuple[Path, dict[str, object]]]:

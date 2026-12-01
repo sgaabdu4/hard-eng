@@ -57,9 +57,9 @@ def test_a_repointed_or_reformatted_old_complete_plan_is_no_active_plan(
     root, old, base = repository(tmp_path, completed_plan)
     (root / NAME).write_text(old.replace("test_old", "test_kept"))
     assert unedited_plans(root, base, {NAME}) == {NAME}
-    assert _active_plan_texts(root, base, {NAME}) == []
+    assert _active_plan_texts(root, base, {NAME}) == {}
     (root / NAME).write_text(old.replace("\n## ", "\n\n## "))
-    assert _active_plan_texts(root, base, {NAME}) == []
+    assert _active_plan_texts(root, base, {NAME}) == {}
 
 
 def test_a_colon_row_without_an_arrow_repoints_as_unchanged(
@@ -117,7 +117,7 @@ def test_a_really_edited_old_complete_plan_is_still_an_active_plan(
     )
     (root / NAME).write_text(edited)
     assert unedited_plans(root, base, {NAME}) == set()
-    assert _active_plan_texts(root, base, {NAME}) == [edited]
+    assert _active_plan_texts(root, base, {NAME}) == {NAME: edited}
 
 
 def files_of(*items: tuple[str, str]) -> list[dict[str, JsonValue]]:

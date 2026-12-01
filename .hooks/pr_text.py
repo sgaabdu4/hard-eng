@@ -637,7 +637,8 @@ def _plan_reference_problems(
     from plan_tests import plan_item_unchanged
     from plans import is_plan_path
     from project_files import parallel_map
-    from ui_proof import plans_reference_problem, reference_problem
+    from ui_plan_owner import plans_reference_problem
+    from ui_proof import reference_problem
 
     plan_items = [
         item
@@ -669,7 +670,7 @@ def _plan_reference_problems(
     texts = {plan: text for plan, text, _ in loaded if text is not None}
     if texts:
         parents = named_parents(texts)
-        active = [text for plan, text in texts.items() if plan not in parents]
+        active = {plan: text for plan, text in texts.items() if plan not in parents}
         problem = (
             plans_reference_problem(active, visible, body, note)
             if active
