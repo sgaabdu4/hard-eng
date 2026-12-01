@@ -166,7 +166,9 @@ def test_a_fail_line_must_name_the_frame_it_shows(
         assert "names no frame" in str(record["outcome"])
 
 
-def judge_blocks(blocks: dict[str, list[str]]) -> tuple[str, list[str]]:
+def judge_blocks(
+    blocks: dict[str, list[str]], keys: look_answer.Keys | None = None
+) -> tuple[str, list[str]]:
     lines = [
         line
         for name in judged_rule_names()
@@ -176,7 +178,7 @@ def judge_blocks(blocks: dict[str, list[str]]) -> tuple[str, list[str]]:
         [*lines, "Image image-1.png: a card with a title", "VERDICT: findings"]
     )
     outcome, rules, _ = look_answer.judge(
-        answer, ["image-1.png"], {"image-1.png": True}
+        answer, ["image-1.png"], {"image-1.png": True}, keys=keys
     )
     return outcome, rules
 
@@ -311,3 +313,86 @@ def test_a_real_reviewer_answer_shape_is_read_as_its_file_name_says(path: Path) 
     else:
         assert outcome == expected, outcome
         assert len(rules) == len(judged_rule_names())
+
+
+TWO_FAULTS = [
+    "- Hierarchy: Fail. image-1.png: Save and Cancel [judgement] both filled. Fix: make Cancel outlined.",
+    "- Hierarchy: Fail. image-1.png: Plan badge [judgement] louder than the title. Fix: tone the badge down.",
+]
+
+
+def test_two_fail_lines_of_one_rule_keep_every_item_and_every_fix() -> None:
+    outcome, rules = judge_blocks({"Hierarchy": TWO_FAULTS})
+    assert outcome == "findings"
+    assert next(line for line in rules if line.startswith("Hierarchy:")) == (
+        "Hierarchy: Fail — image-1.png: Save and Cancel [judgement] both filled; "
+        "image-1.png: Plan badge [judgement] louder than the title "
+        "Fix: make Cancel outlined; tone the badge down"
+    )
+
+
+def test_a_note_takes_no_claim_from_another_fail_line_of_its_rule() -> None:
+    reject = "image-1.png: Reject button [judgement]"
+    outcome, rules = judge_blocks(
+        {
+            "Hierarchy": [
+                f"- Hierarchy: Fail. Approve and Reject are both filled. {reject}. Fix: outline Reject.",
+                f"- Hierarchy: Fail. {reject} uses a loud accent colour. Fix: tone it down.",
+            ]
+        }
+    )
+    assert outcome == "findings"
+    assert next(line for line in rules if line.startswith("Hierarchy:")) == (
+        f"Hierarchy: Fail — {reject} (Approve and Reject are both filled); "
+        f"{reject} uses a loud accent colour Fix: outline Reject; tone it down"
+    )
+    same = "- Hierarchy: Fail. image-1.png: Plan badge [judgement] same. Fix: tone it."
+    outcome, rules = judge_blocks({"Hierarchy": [TWO_FAULTS[0], same]})
+    assert outcome.startswith("not done: `image-1.png: Plan badge [judgement] same.`")
+    assert "says only `same`" in outcome
+    assert rules == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [TWO_FAULTS[0], "- Hierarchy: Pass. one focus"],
+        ["- Hierarchy: Pass. one focus", TWO_FAULTS[0]],
+        ["- Hierarchy: Pass. one focus", "- Hierarchy: N/A. no buttons"],
+    ],
+)
+def test_lines_of_one_rule_with_different_verdicts_are_not_done_and_name_the_rule(
+    lines: list[str],
+) -> None:
+    outcome, rules = judge_blocks({"Hierarchy": lines})
+    assert outcome.startswith("not done: the lines for Hierarchy contradict each other")
+    assert rules == []
+
+
+@pytest.mark.parametrize("position", [0, 1])
+def test_an_unkeyed_measured_item_in_any_fail_line_of_a_rule_is_refused(
+    position: int,
+) -> None:
+    lines = [TWO_FAULTS[0]]
+    lines.insert(
+        position,
+        "- Hierarchy: Fail. image-1.png: Hint [size] too small. Fix: make it larger.",
+    )
+    keys = {"image-1.png": {"size": frozenset({"Email address"})}}
+    outcome, rules = judge_blocks({"Hierarchy": lines}, keys)
+    assert outcome.startswith("not done: `image-1.png: Hint [size]` names no key")
+    assert rules == []
+
+
+def test_the_prompt_asks_for_every_fault_of_every_rule_in_one_reply(
+    tmp_path: Path, project: Path
+) -> None:
+    _, _, prompt = first_prompt(tmp_path, project)
+    for words in (
+        "A rule can have more than one fault.",
+        "in this one reply",
+        "is read together with the first",
+        "never leave a fault that these images show for a later run",
+        "Every run on the same images must find the same set.",
+    ):
+        assert words in prompt, words
