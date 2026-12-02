@@ -712,24 +712,6 @@ def passed_branch_point(root: Path) -> str | None:
     return point
 
 
-def _ui_evidence(
-    root: Path,
-    pull: _PullRequest,
-    files: list[dict[str, JsonValue]],
-    policy: ShippingPolicy,
-    plan: Path | None,
-    merged: str | None,
-) -> None:
-    from ui_proof import check_attachment, ui_evidence
-
-    try:
-        ui_evidence(
-            root, pull, files, policy["ui_paths"], plan, check_attachment, merged
-        )
-    except ValueError as error:
-        raise ShippingError(str(error)) from error
-
-
 def _root_and_branch(root: Path, require_branch: bool) -> tuple[Path, str, str]:
     resolved = root.resolve()
     actual = Path(git(root, "rev-parse", "--show-toplevel").strip()).resolve()

@@ -19,7 +19,6 @@ from shipping import (
     _pull,
     _PullRequest,
     _stage_checks,
-    _ui_evidence,
     load_policy,
 )
 
@@ -203,6 +202,24 @@ def run_parallel_when(
         job = pool.submit(background)
         foreground()
         job.result()
+
+
+def _ui_evidence(
+    root: Path,
+    pull: _PullRequest,
+    files: list[dict[str, JsonValue]],
+    policy: ShippingPolicy,
+    plan: Path | None,
+    merged: str | None,
+) -> None:
+    from ui_proof import check_attachment, ui_evidence
+
+    try:
+        ui_evidence(
+            root, pull, files, policy["ui_paths"], plan, check_attachment, merged
+        )
+    except ValueError as error:
+        raise ShippingError(str(error)) from error
 
 
 def verify_stage_files_and_checks(
