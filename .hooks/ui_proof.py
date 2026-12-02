@@ -338,6 +338,19 @@ def _unchanged_width_problem(
     return None
 
 
+def pair_stems(source: Path, found: re.Match[str]) -> tuple[list[str], str]:
+    """The capture names of the plan's unchanged pair, or the first link that names no capture in `.hard-eng/browser`."""
+    folder = (source / ".hard-eng/browser").resolve()
+    stems = []
+    for link in (found[1], found[2]):
+        path = (source / link).resolve()
+        name = CAPTURE_NAME.fullmatch(path.name)
+        if path.parent != folder or name is None:
+            return [], link
+        stems.append(name[1])
+    return stems, ""
+
+
 def unchanged_problem(
     root: Path,
     reference: str,
@@ -356,14 +369,11 @@ def unchanged_problem(
     if found is None:
         return None
     source = evidence or root
-    folder = (source / ".hard-eng/browser").resolve()
-    stems = []
-    for link in (found[1], found[2]):
-        path = (source / link).resolve()
-        name = CAPTURE_NAME.fullmatch(path.name)
-        if path.parent != folder or name is None:
-            return f"the unchanged pair must name captures in .hard-eng/browser, not {link}"
-        stems.append(name[1])
+    stems, wrong = pair_stems(source, found)
+    if wrong:
+        return (
+            f"the unchanged pair must name captures in .hard-eng/browser, not {wrong}"
+        )
     by_image = {
         str(record["image"]): (path, record)
         for path, record in browser_record_files(source)
@@ -674,6 +684,31 @@ def evidence_problem(
     return None
 
 
+def visible_changes(
+    root: Path, files: Sequence[Mapping[str, object]], patterns: list[str]
+) -> tuple[list[Change], list[str]]:
+    """The PR's changed UI files, and the names of those that can change what a screen shows, generated sources left out."""
+    from gate_config import generated_sources
+
+    changes = [
+        Change(
+            name,
+            patch
+            if isinstance(patch := item.get("patch") if is_new else None, str)
+            else None,
+            (root / name).read_text(errors="replace")
+            if (root / name).is_file()
+            else None,
+        )
+        for item in files
+        for name, is_new in ui_names(item, patterns)
+    ]
+    visible = visible_files(changes)
+    return changes, [
+        name for name in visible if name not in generated_sources(root, visible)
+    ]
+
+
 def ship_problem(
     root: Path,
     head: str,
@@ -691,24 +726,9 @@ def ship_problem(
     downloaded: dict[str, bytes] | None = None,
 ) -> str | None:
     """What the PR lacks of screen evidence for its visible changes; None when the checks pass. `count_reads` also needs a clean look read of every After image on this branch, after it left the base."""
-    from gate_config import generated_sources
     from ship_evidence import UI_APPEARANCE_UNCHANGED
 
-    changes = [
-        Change(
-            name,
-            patch
-            if isinstance(patch := item.get("patch") if is_new else None, str)
-            else None,
-            (root / name).read_text(errors="replace")
-            if (root / name).is_file()
-            else None,
-        )
-        for item in files
-        for name, is_new in ui_names(item, patterns)
-    ]
-    visible = visible_files(changes)
-    visible = [name for name in visible if name not in generated_sources(root, visible)]
+    changes, visible = visible_changes(root, files, patterns)
     note = bool(UI_APPEARANCE_UNCHANGED.search(body))
     if problem := reference_problem(plan_text, visible, body, note):
         return problem
@@ -873,41 +893,6 @@ class Described(Protocol):
     def base_ref(self) -> str: ...
 
 
-def merged_problem(
-    root: Path,
-    pull: Described,
-    merged: str,
-    problem: str,
-    judged_at: Callable[[str], str | None],
-    after_urls: list[str],
-    downloaded: dict[str, bytes] | None = None,
-) -> str | None:
-    """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit; else the head's problem, the route and what each commit lacked."""
-    from ship_evidence import later_base_commits
-
-    notes: list[str] = []
-    if merged != pull.head_sha:
-        at_merge = judged_at(merged)
-        if at_merge is None:
-            return None
-        if at_merge != problem:
-            notes.append(f"At the merge commit: {at_merge}")
-    try:
-        digests = {sha256(data) for data in _download_all(root, after_urls, downloaded)}
-    except ValueError:
-        digests = set()
-    later, refused = later_base_commits(
-        root, merged, pull.base_ref, pull.head_sha, digests
-    )
-    for commit in later:
-        at_later = judged_at(commit)
-        if at_later is None:
-            return None
-        notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
-    route = MERGE_ROUTE.format(commit=merged[:12])
-    return " ".join([f"{problem}. {route}", *notes, *refused])
-
-
 def ui_evidence(
     root: Path,
     pull: Described,
@@ -942,17 +927,17 @@ def ui_evidence(
     final = urls[len(urls) // 2 :]
     after = [url for url in final if kinds[url].startswith("image/")]
     videos = sum(kinds[url].startswith("video/") for url in final)
-    from ship_evidence import keep_captures, kept_captures
+    from ship_evidence import keep_captures, kept_captures, merged_problem
 
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
     downloaded: dict[str, bytes] = {}
     kept = kept_captures(root, pull.head_sha) if merged else None
 
-    def judged_at(commit: str) -> str | None:
+    def judged_at(commit: str, saved: Path | None = None) -> str | None:
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
         with (
             retry_native_heads(commit, pull.head_sha, merged),
-            captures_from(kept if commit == pull.head_sha else None),
+            captures_from(saved),
         ):
             try:
                 return ship_problem(
@@ -976,13 +961,13 @@ def ui_evidence(
                     raise
                 return str(error)
 
-    problem = judged_at(pull.head_sha)
+    problem = judged_at(pull.head_sha, kept)
     if problem and merged:
         problem = merged_problem(
             root, pull, merged, problem, judged_at, after, downloaded
         )
     elif not problem and not merged:
-        digests = [sha256(data) for data in downloaded.values()]
-        keep_captures(root, pull.head_sha, digests, plan_text)
+        digests = {sha256(data) for data in downloaded.values()}
+        keep_captures(root, pull, digests, files, patterns, plan_text)
     if problem:
         raise ValueError(f"UI evidence: {problem}")
