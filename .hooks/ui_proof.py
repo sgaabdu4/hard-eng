@@ -5,7 +5,9 @@ import hashlib
 import json
 import re
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol, cast
@@ -50,6 +52,7 @@ UNCHANGED_LINE = re.compile(
     r"N/A — unchanged: !\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — \S"
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
+_KEPT_CAPTURES: ContextVar[Path | None] = ContextVar("_KEPT_CAPTURES", default=None)
 MERGE_ROUTE = (
     "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
@@ -180,8 +183,18 @@ def reference_problem(
     return None
 
 
+@contextmanager
+def captures_from(folder: Path | None) -> Generator[None]:
+    """Read the capture records from `folder` (see ship_evidence.kept_captures) instead of a checkout's `.hard-eng/browser`, when it is set."""
+    token = _KEPT_CAPTURES.set(folder)
+    try:
+        yield
+    finally:
+        _KEPT_CAPTURES.reset(token)
+
+
 def browser_record_files(root: Path) -> list[tuple[Path, dict[str, object]]]:
-    folder = root / ".hard-eng/browser"
+    folder = _KEPT_CAPTURES.get() or root / ".hard-eng/browser"
     found: list[tuple[Path, dict[str, object]]] = []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         try:
@@ -929,12 +942,26 @@ def ui_evidence(
     final = urls[len(urls) // 2 :]
     after = [url for url in final if kinds[url].startswith("image/")]
     videos = sum(kinds[url].startswith("video/") for url in final)
+    from capture_fresh import merge_change_problem
+    from ship_evidence import keep_captures, kept_captures
+
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
     downloaded: dict[str, bytes] = {}
+    kept = kept_captures(root, pull.head_sha) if merged else None
 
     def judged_at(commit: str) -> str | None:
+        at_head = commit == pull.head_sha
+        if (
+            merged
+            and at_head
+            and (changed := merge_change_problem(root, commit, merged, patterns))
+        ):
+            return changed
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
-        with retry_native_heads(commit, pull.head_sha, merged):
+        with (
+            retry_native_heads(commit, pull.head_sha, merged),
+            captures_from(kept if at_head else None),
+        ):
             try:
                 return ship_problem(
                     root,
@@ -962,5 +989,8 @@ def ui_evidence(
         problem = merged_problem(
             root, pull, merged, problem, judged_at, after, downloaded
         )
+    elif not problem and not merged:
+        digests = [sha256(data) for data in downloaded.values()]
+        keep_captures(root, pull.head_sha, digests, plan_text)
     if problem:
         raise ValueError(f"UI evidence: {problem}")
