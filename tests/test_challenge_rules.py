@@ -133,14 +133,23 @@ def test_a_point_on_a_route_path_is_checked_again_and_a_decline_answers_it(
     assert challenge.unanswered_findings(branch, record, head) == []
 
 
-def test_a_second_run_at_the_same_commit_is_a_closing_round_too(
-    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("first", [FINDING, "VERDICT: clean"])
+def test_a_second_run_at_the_same_commit_shows_its_review_and_starts_no_reviewer(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    first: str,
 ) -> None:
-    first_review(branch, tmp_path, monkeypatch)
+    first_review(branch, tmp_path, monkeypatch, first)
     log = fake_cli(tmp_path / "bin", "codex", NEW + "VERDICT: findings")
-    assert challenge.challenge(branch, None, None) == 0
-    assert "This is a closing round" in prompt_of(log)
-    assert record_of(branch)["outcome"] == "clean"
+    log.unlink()
+    capsys.readouterr()
+    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
+    assert not log.exists()
+    assert f"Independent review by codex at {git(branch, 'rev-parse', 'HEAD')}" in (
+        capsys.readouterr().out
+    )
 
 
 def test_a_closing_round_gets_the_whole_last_review_and_every_point_of_a_cut_one(
@@ -150,7 +159,7 @@ def test_a_closing_round_gets_the_whole_last_review_and_every_point_of_a_cut_one
     first = f"src/a.py:3 `must fix` the list is empty\n{steps}VERDICT: findings"
     first_review(branch, tmp_path, monkeypatch, first)
     assert steps in prompt_of(next_round(branch, tmp_path, 4, first))
-    long = f"{'x' * 30_000}\nsrc/b.py:9 `must fix` a late point\nVERDICT: findings"
+    long = f"{'x' * 100_000}\nsrc/b.py:9 `must fix` a late point\nVERDICT: findings"
     next_round(branch, tmp_path, 5, long.replace("src/b.py:9", "src/a.py:3"))
     prompt = prompt_of(next_round(branch, tmp_path, 6, "VERDICT: clean"))
     assert "That review is cut for size. Its points: src/a.py:3" in prompt

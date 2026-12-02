@@ -126,6 +126,7 @@ ROUNDS = (
 )
 ROUNDS_FROM = 3
 HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
+CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
@@ -400,24 +401,11 @@ def newest_decisions(declined: list[str]) -> list[str]:
     return declined
 
 
-def last_review(
-    root: Path, revision: str, earlier: list[tuple[str, str, str]]
-) -> tuple[str, str, str] | None:
-    """(commit, reviewer, text) of the review that decides the kind of the next round: the completed review of this revision, when a run at the same commit follows it, else the newest earlier one."""
-    path = store(root, revision).with_suffix(".json")
-    if path.is_file():
-        record = json.loads(path.read_text())
-        text = Path(record.get("output", ""))
-        if not record["outcome"].startswith("not done") and text.is_file():
-            return revision, record["reviewer"], text.read_text(errors="replace")
-    return earlier[0] if earlier else None
-
-
-def closing_points(last: tuple[str, str, str] | None) -> list[str]:
-    """The file:line of each finding line of the last review, when it ended with findings that name a file and line; the next round is then a closing round, which may only report points under these again."""
-    if last is None or not last[2].rstrip().endswith("VERDICT: findings"):
+def closing_points(reviews: list[tuple[str, str, str]]) -> list[str]:
+    """The file:line of each finding line of the newest earlier review, when it ended with findings that name a file and line; the next round is then a closing round, which may only report points under these again."""
+    if not reviews or not reviews[0][2].rstrip().endswith("VERDICT: findings"):
         return []
-    lines = last[2].splitlines()
+    lines = reviews[0][2].splitlines()
     return [found[1] for line in lines if (found := FINDING_START.match(line))]
 
 
@@ -426,10 +414,10 @@ def closing_prompt(
 ) -> str:
     """The prompt of a closing round, with the last review and the plan decisions fenced in; a review that is cut for size is followed by every file:line of it, so no point is hidden. Prints what it passed."""
     commit, reviewer, text = last
-    points = closing_points(last)
+    points = closing_points([last])
     declined = newest_decisions(declined)
     parts = ["Decisions recorded in the plans:", *declined] if declined else []
-    shown = clip(text, HISTORY_BYTES - DECLINED_BYTES)
+    shown = clip(text, CLOSING_BYTES)
     parts.append(f"Review by {reviewer} at {commit}:\n{shown}")
     if shown != text:
         parts.append("That review is cut for size. Its points: " + ", ".join(points))
@@ -480,9 +468,8 @@ def prompt_for(root: Path, point: str, revision: str) -> str:
     """The review prompt with the earlier reviews and plan decisions fenced in; prints what it passed."""
     reviews = earlier_reviews(root, revision)
     declined = declined_findings(root, point, revision)
-    last_one = last_review(root, revision, reviews)
-    if last_one and closing_points(last_one):
-        return closing_prompt((point, revision), last_one, declined)
+    if closing_points(reviews):
+        return closing_prompt((point, revision), reviews[0], declined)
     prompt = PROMPT.format(point=point, revision=revision)
     last = point
     if reviews or declined:
@@ -646,8 +633,7 @@ def save(
     revision, covers = reviewed
     outcome, output = result
     done = not outcome.startswith("not done")
-    last = last_review(root, revision, earlier_reviews(root, revision))
-    closing = closing_points(last) if done else []
+    closing = closing_points(earlier_reviews(root, revision)) if done else []
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
     path = store(root, revision)

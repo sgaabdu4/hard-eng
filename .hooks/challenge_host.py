@@ -390,9 +390,12 @@ def host_review(
 
         return answer(root, handed, sys.stdin.read())
     if local or not session_marks():
-        if reviews_here(root, git_text(root, "rev-parse", "HEAD")):
+        revision = git_text(root, "rev-parse", "HEAD")
+        if reviews_here(root, revision):
             raise refusal("this session reviews this revision, so it starts no review")
         for path, _ in own_requests(root):
             path.unlink()
+        if base is None and shown(root, revision):
+            return 0
         return challenge(root, base, host)
     return ask(root, base, host)
