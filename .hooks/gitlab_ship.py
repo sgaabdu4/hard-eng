@@ -11,6 +11,7 @@ from urllib.parse import quote, urlparse
 
 from agent_hooks import reject_attribution
 from forge import (
+    gitlab_mr,
     gitlab_origin,
     glab,
     glab_api,
@@ -27,6 +28,7 @@ from gitlab_tools import (
     sniff_media_type,
     split_http_response,
 )
+from merge_landing import authorize_merge, prove_merged, request, send_merge
 from shipping import (
     _SHA,
     PendingCheck,
@@ -47,6 +49,7 @@ from shipping import (
     git,
     load_policy,
     newest_run,
+    require_open,
     wait_for_delivered_checks,
 )
 
@@ -84,12 +87,7 @@ def fetch_gitlab_pull(
 ) -> tuple[_PullRequest, dict[str, JsonValue]]:
     """Fetch a GitLab MR, project settings, and commit count as a normalized _PullRequest."""
     enc = project_api_path(project)
-    mr = _object(
-        glab_api_json(
-            root, f"projects/{enc}/merge_requests/{iid}", "MR query", hostname=host
-        ),
-        "MR response",
-    )
+    mr = _object(gitlab_mr(root, host, project, iid), "MR response")
     proj = gitlab_project(root, host, project)
     commits = glab_api_items(
         root,
@@ -595,8 +593,6 @@ def _gitlab_ready_state(
     project: str,
     iid: int,
 ) -> None:
-    from merge_landing import require_open
-
     require_open(pull, "MR")
     if branch != pull.head_ref or local_head != pull.head_sha:
         raise ShippingError("local task branch or HEAD does not match MR")
@@ -799,12 +795,11 @@ def merge_gitlab(
     target: Path, plan: Path | None, shipment: Shipment, method: str
 ) -> Shipment:
     """Merge a verified GitLab MR with --auto-merge=false --yes --sha, then verify delivery."""
-    if shipment.delivery_target.strip().upper() == "PR":
-        raise ValueError("The plan authorizes PR delivery, not merging")
-    parsed = parse_gitlab_mr_url(shipment.pr_url)
-    if parsed is None:
+    authorize_merge(shipment.delivery_target)
+    found = request(shipment.pr_url)
+    if found.noun != "MR":
         raise ShippingError("MR URL must be an https GitLab merge request URL")
-    host, project, iid = parsed
+    host, project, iid = found.parts
     args = [
         "mr",
         "merge",
@@ -817,15 +812,10 @@ def merge_gitlab(
         shipment.head_sha,
         *(["--squash"] if method == "squash" else []),
     ]
-    from merge_landing import prove_merged, send_merge
-
-    send_merge(
-        target,
-        shipment.pr_url,
-        shipment.head_sha,
-        lambda: glab(target, *args, hostname=host),
+    how = send_merge(
+        target, found, shipment.head_sha, lambda: glab(target, *args, hostname=host)
     )
-    return prove_merged(target, plan, shipment.pr_url, verify_gitlab)
+    return prove_merged(target, plan, found, verify_gitlab, how)
 
 
 def _gitlab_before_reader(

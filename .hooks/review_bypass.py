@@ -91,7 +91,7 @@ class Noted:
         self, kind: object, error: BaseException | None, trace: object
     ) -> None:
         if isinstance(error, ShippingError) and self.note:
-            raise type(error)(f"{error}\n{self.note}") from error
+            error.args = (f"{error}\n{self.note}",)
 
 
 def _dict(value: JsonValue) -> dict[str, JsonValue]:

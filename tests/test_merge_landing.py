@@ -2,14 +2,18 @@
 
 import time
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock
 
+import gitlab_ship
 import pytest
 import ship_actions
 import shipping
-from merge_landing import NotOpen
-from shipping import Shipment, ShippingError
+from ship_record import record_ship
+from shipping import ShippingError
 from test_gitlab_ship import gitlab_merge_world
+from test_shipping import _PR_URL, FakeGitHub, _native
+from test_shipping_delivered import _PUSH_SUITE, _delivered_fake, _run_of
 
 GITLAB_LIMIT = (
     "glab query failed: glab: rate limited by burst_traffic_per_user_free_plan"
@@ -77,6 +81,12 @@ def test_a_rate_limit_waits_and_tries_the_merge_again_a_bounded_number_of_times(
     assert len(merge_calls(calls)) == tries
     assert waits == [15.0, 30.0, 60.0][: tries - 1]
     assert state["state"] == ("merged" if limited < tries else "opened")
+    if limited >= tries:
+        after = calls[calls.index(merge_calls(calls)[0]) :]
+        assert all(
+            call[1:3] == ("mr", "merge") or call[-1].endswith("/merge_requests/19")
+            for call in after
+        )
 
 
 def test_a_new_merge_run_proves_a_merge_that_landed_at_the_reviewed_head(
@@ -86,17 +96,27 @@ def test_a_new_merge_run_proves_a_merge_that_landed_at_the_reviewed_head(
     monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
     assert ship_actions.run(repo, None, url, "ready", None, None) == 0
     state["state"] = "merged"
-    assert ship_actions.run(repo, None, url, "merge", None, "rebase") == 0
+    calls.clear()
+    with pytest.raises(ShippingError, match="MR must be open and ready for review"):
+        ship_actions.run(repo, None, url, "ready", None, None)
+    ready_reads = len(calls)
+    calls.clear()
+    assert ship_actions.run(repo, None, url, "delivered", None, None) == 0
+    delivered_reads = len(calls)
+    calls.clear()
+    assert ship_actions.run(repo, None, f"{url}/", "merge", None, "rebase") == 0
     assert merge_calls(calls) == []
-    assert f"PASS ship merge: {url} at {state['head']}" in capsys.readouterr().out
+    assert len(calls) == ready_reads + delivered_reads
+    assert f"PASS ship merge: {url}/ at {state['head']}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
-    ("merged_state", "other_head", "reviewed", "message"),
+    ("merged_state", "other_head", "record", "message"),
     [
-        ("merged", True, True, "MR was merged at e{40}, not at the reviewed head"),
-        ("closed", False, True, "MR was closed without merge"),
-        ("merged", False, False, "no passed ship ready is recorded for that head"),
+        ("merged", True, "ready", "MR was merged at e{40}, not at the reviewed head"),
+        ("closed", False, "ready", "MR was closed without merge"),
+        ("merged", False, "join", "MR must be open and ready for review"),
+        ("merged", False, "PR", "The plan authorizes PR delivery, not merging"),
     ],
 )
 def test_a_merge_run_still_refuses_a_request_that_ship_did_not_review(
@@ -104,17 +124,71 @@ def test_a_merge_run_still_refuses_a_request_that_ship_did_not_review(
     monkeypatch: pytest.MonkeyPatch,
     merged_state: str,
     other_head: bool,
-    reviewed: bool,
+    record: str,
     message: str,
 ) -> None:
     repo, url, state, calls = gitlab_merge_world(tmp_path, monkeypatch)
     monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
-    if reviewed:
-        ship_actions.run(repo, None, url, "ready", None, None)
+    ship_actions.run(repo, None, url, "ready", None, None)
+    if record != "ready":
+        method, target = ("join", "Merge") if record == "join" else ("rebase", "PR")
+        record_ship(repo, 19, state["head"], method, target)
     state.update(state=merged_state, head="e" * 40 if other_head else state["head"])
-    with pytest.raises(ShippingError, match=message):
+    with pytest.raises(ValueError, match=message):
         ship_actions.run(repo, None, url, "merge", None, "rebase")
     assert merge_calls(calls) == []
+
+
+def test_a_merge_with_no_ready_record_is_refused_and_its_named_step_proves_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, url, state, calls = gitlab_merge_world(tmp_path, monkeypatch)
+    state["state"] = "merged"
+    step = "no passed ship ready is recorded for that head; prove it with ship --stage delivered"
+    with pytest.raises(ShippingError, match=step):
+        ship_actions.run(repo, None, url, "merge", None, "rebase")
+    assert ship_actions.run(repo, None, url, "delivered", None, None) == 0
+    assert merge_calls(calls) == []
+    assert f"PASS ship delivered: {url} at {state['head']}" in capsys.readouterr().out
+
+
+def test_an_open_draft_gets_the_ready_refusal_with_no_extra_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, url, state, calls = gitlab_merge_world(tmp_path, monkeypatch)
+    state["draft"] = "yes"
+    reads = list[int]()
+    for stage in ("ready", "merge"):
+        calls.clear()
+        with pytest.raises(ShippingError, match="MR must be open and ready for review"):
+            ship_actions.run(repo, None, url, stage, None, "rebase")
+        reads.append(len(calls))
+    assert reads[0] == reads[1]
+    assert merge_calls(calls) == []
+
+
+@pytest.mark.parametrize("in_run", [True, False])
+def test_a_failed_delivery_after_a_confirmed_merge_says_the_forge_shows_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_run: bool
+) -> None:
+    def land_then_fail(state: dict[str, str]) -> None:
+        state["state"] = "merged"
+        raise ShippingError("glab query failed: connection reset by peer")
+
+    repo, url, state, calls = gitlab_merge_world(tmp_path, monkeypatch, land_then_fail)
+    monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
+    if not in_run:
+        ship_actions.run(repo, None, url, "ready", None, None)
+        state["state"] = "merged"
+    unreachable = ShippingError(
+        "merge commit is not reachable from current remote base"
+    )
+    monkeypatch.setattr(gitlab_ship, "_delivered", Mock(side_effect=unreachable))
+    confirmed = "The forge shows the merge at the reviewed head; post-merge delivery"
+    with pytest.raises(ShippingError, match=confirmed) as raised:
+        ship_actions.run(repo, None, url, "merge", None, "rebase")
+    assert "Merge command succeeded" not in str(raised.value)
+    assert len(merge_calls(calls)) == (1 if in_run else 0)
 
 
 @pytest.mark.parametrize("unreadable", [False, True])
@@ -138,32 +212,37 @@ def test_a_failed_merge_of_a_request_that_stays_open_or_cannot_be_read_still_fai
 
 
 def test_github_waits_out_a_rate_limit_and_a_new_run_proves_a_landed_merge(
-    delivered_worktree: tuple[Path, Shipment],
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     waits: list[float],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    root, shipment = delivered_worktree
-    head = shipment.head_sha
-    pull = Mock(merged=False, state="open", head_sha=head)
-    monkeypatch.setattr(shipping, "_pull", Mock(return_value=pull))
-    remote = Mock(side_effect=[ShippingError(GITHUB_LIMIT), "Merged"])
-    verified = Mock(side_effect=[shipment, shipment])
-    monkeypatch.setattr(ship_actions, "gh", remote)
-    monkeypatch.setattr(ship_actions, "verify", verified)
-    target = str(shipment.root)
-    assert (
-        ship_actions.run(root, "PLAN.md", shipment.pr_url, "merge", target, "rebase")
-        == 0
+    fixture = _delivered_fake(
+        tmp_path, monkeypatch, [_run_of(_PUSH_SUITE, 1, "success")]
     )
-    assert remote.call_count == 2
+    _native(fixture.root, "branch", "-m", "feature/shipping")
+    pull = cast(FakeGitHub, shipping.gh).pulls[0]
+    merged = dict(pull)
+    pull.update(state="open", merged=False, merged_at=None, merge_commit_sha=None)
+    monkeypatch.setattr(ship_actions, "shipping_note", Mock(return_value=None))
+    sent = list[tuple[str, ...]]()
+
+    def merge(_root: Path, *args: str) -> str:
+        sent.append(args)
+        if len(sent) == 1:
+            raise ShippingError(GITHUB_LIMIT)
+        pull.update(merged)
+        return "Merged"
+
+    monkeypatch.setattr(ship_actions, "gh", merge)
+    for tries in (2, 0):
+        sent.clear()
+        assert (
+            ship_actions.run(fixture.root, "PLAN.md", _PR_URL, "merge", None, "rebase")
+            == 0
+        )
+        assert len(sent) == tries
+        assert (
+            f"PASS ship merge: {_PR_URL} at {fixture.head}" in capsys.readouterr().out
+        )
     assert waits == [15.0]
-    pull.configure_mock(merged=True, state="closed")
-    remote.reset_mock()
-    refused = NotOpen("PR must be open and ready for review")
-    verified.side_effect = [refused, shipment]
-    assert (
-        ship_actions.run(root, "PLAN.md", shipment.pr_url, "merge", target, "rebase")
-        == 0
-    )
-    remote.assert_not_called()
-    assert verified.call_args.args[-1] == "delivered"

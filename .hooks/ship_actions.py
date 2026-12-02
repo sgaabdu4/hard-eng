@@ -18,7 +18,14 @@ from xml.parsers.expat import ExpatError
 
 from challenge import known, shipping_note
 from gate_config import Group
-from merge_landing import prove_merged, send_merge, stage_proof
+from merge_landing import (
+    SENT,
+    authorize_merge,
+    prove_merged,
+    request,
+    send_merge,
+    stage_proof,
+)
 from process_group import (
     STOP_SIGNAL,
     exit_when_stopped,
@@ -876,17 +883,17 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
         from gitlab_ship import merge_gitlab
 
         return merge_gitlab(target, plan, shipment, method)
-    if shipment.delivery_target == "PR":
-        raise ValueError("The plan authorizes PR delivery, not merging")
+    authorize_merge(shipment.delivery_target)
+    found, how = request(shipment.pr_url), SENT
     try:
         if method == "join":
             from join_merge import merge_join
 
             merge_join(shipment)
         else:
-            send_merge(
+            how = send_merge(
                 target,
-                shipment.pr_url,
+                found,
                 shipment.head_sha,
                 lambda: gh(
                     target,
@@ -911,7 +918,7 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
         ):
             raise ShippingError(problem) from failure
         raise
-    return prove_merged(target, plan, shipment.pr_url, verify)
+    return prove_merged(target, plan, found, verify, how)
 
 
 def require_stage_options(

@@ -375,6 +375,12 @@ def glab_api_json(
     )
 
 
+def gitlab_mr(root: Path, host: str, project: str, iid: int) -> JsonValue:
+    """One read of a merge request alone."""
+    endpoint = f"projects/{project_api_path(project)}/merge_requests/{iid}"
+    return glab_api_json(root, endpoint, "MR query", hostname=host)
+
+
 def glab_api_items(
     root: Path,
     endpoint: str,
