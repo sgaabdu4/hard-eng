@@ -149,6 +149,24 @@ def _api_router(
     return fake_glab
 
 
+def _bytes_router(
+    responses: dict[tuple[str | None, str], bytes],
+) -> Callable[..., bytes]:
+    def fake_glab_bytes(
+        _root: Path,
+        endpoint: str,
+        *,
+        hostname: str | None = None,
+        extra: tuple[str, ...] = (),
+        timeout: float = 120.0,
+    ) -> bytes:
+        del timeout
+        raw = responses[(hostname, endpoint)]
+        return raw if "--include" in extra else raw.partition(b"\r\n\r\n")[2]
+
+    return fake_glab_bytes
+
+
 def _base_gitlab_responses(
     enc: str, namespace: str, base_sha: str, head_sha: str, pid: int = 100
 ) -> dict[str, object]:
@@ -470,20 +488,7 @@ def test_gitlab_pr_text_update_pr_ci_usage_and_ui_attachments(
             f"projects/42/uploads/{h2}/fake.png",
         ): b"HTTP/2.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 22\r\n\r\n<html>not a png</html>",
     }
-
-    def fake_glab_bytes(
-        _root: Path,
-        endpoint: str,
-        *,
-        hostname: str | None = None,
-        extra: tuple[str, ...] = (),
-        timeout: float = 120.0,
-    ) -> bytes:
-        del timeout
-        raw = byte_responses[(hostname, endpoint)]
-        return raw if "--include" in extra else raw.partition(b"\r\n\r\n")[2]
-
-    monkeypatch.setattr(gitlab_ship, "glab_api_bytes", fake_glab_bytes)
+    monkeypatch.setattr(gitlab_ship, "glab_api_bytes", _bytes_router(byte_responses))
     assert (
         gitlab_ship.check_gitlab_attachment(repo, port_url, host="gitlab.corp:8443")
         == "image/png"
