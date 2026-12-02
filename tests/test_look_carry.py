@@ -324,7 +324,7 @@ def test_each_earlier_fail_is_rechecked_one_by_one(
     (project / "notes.txt").write_text("a change\n")
     commit(project, "a change")
     fails = (
-        {"Alignment": "image-1.png: badge and meta apart"}
+        {"Alignment": "image-1.png: merge badge and meta into one line"}
         if alignment == "Fail"
         else {}
     )

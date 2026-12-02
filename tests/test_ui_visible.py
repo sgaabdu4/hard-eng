@@ -668,7 +668,7 @@ def test_swift_public_site_css_fails_closed_while_bundled_resources_and_carried_
             (root / "PLAN.md").read_text(),
             ["https://github.com/user-attachments/assets/new-image"],
             "main",
-            two_reads=False,
+            count_reads=False,
         )
         is None
     )

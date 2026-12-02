@@ -59,8 +59,9 @@ def image_keys(
     design_digest: str,
     digests: list[str],
     unmeasured: bool,
+    decisions: list[str] | None = None,
 ) -> list[str]:
-    """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents and the plan scope that the reviewer reads."""
+    """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that the reviewer reads. A decision counts by its words, not by its place in the plan."""
     import look
 
     names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
@@ -68,7 +69,9 @@ def image_keys(
     shared = look.sha256(
         json.dumps(
             [
-                look.prompt_for([], design, scope=scope, unmeasured=unmeasured),
+                look.prompt_for(
+                    [], design, scope=scope, unmeasured=unmeasured, decisions=decisions
+                ),
                 design_digest,
             ]
         ).encode()
@@ -116,6 +119,7 @@ def carried_record(
             if isinstance(plan, str) and plan
             else ("", "", "")
         )
+        decisions = look.plan_decisions(root, Path(rel), head) if rel else []
     except ValueError:
         return None
     entries = look.listed_images(record)
@@ -130,12 +134,15 @@ def carried_record(
         look.design_hash(root, design_rev),
         [str(item["sha256"]) for item in entries],
         lacks_record(evidence or root, [str(item["sha256"]) for item in entries]),
+        decisions,
     )
     if keys != [item["inputs"] for item in entries]:
         return None
     carried = {**record, "carried_from": record.get("head"), "head": head}
     if rel:
         carried["plan_sha256"] = digest
+    if decisions:
+        carried["decisions"] = decisions
     return carried
 
 

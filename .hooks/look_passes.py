@@ -1,11 +1,11 @@
-"""The clean reads of each look image: every run that sends an image to the reviewer and finds no Fail on it adds one commit id to the `passes` of its entry. Ship ready needs two reads that count, and `look` holds an image back only when it has two."""
+"""The clean reads of each look image: every run that sends an image to the reviewer and finds no counted Fail on it adds one commit id to the `passes` of its entry. Ship ready needs one read that counts at the current content of each image, and `look` holds an image back only when it has one."""
 
 from pathlib import Path
 from typing import cast
 
 from look_records import _same, branch_records, failing_images, on_branch
 
-NEEDED = 2
+NEEDED = 1
 VERDICTS = ("clean", "findings")
 
 
@@ -22,13 +22,16 @@ def branch_point(root: Path, head: str) -> str:
     return "" if point == head else point
 
 
+def on_this_branch(root: Path, head: str, point: str, commit: str) -> bool:
+    """True for a commit that `head` holds and that is not `point` or before it."""
+    return on_branch(root, commit, head) and not (
+        point and on_branch(root, commit, point)
+    )
+
+
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
-    """How many of these passes are reads on this branch: a commit that `head` holds, and that is not `point` or before it."""
-    on = {
-        commit: on_branch(root, commit, head)
-        and not (point and on_branch(root, commit, point))
-        for commit in set(passes)
-    }
+    """How many of these passes are reads on this branch."""
+    on = {commit: on_this_branch(root, head, point, commit) for commit in set(passes)}
     return sum(on[commit] for commit in passes)
 
 
@@ -106,6 +109,21 @@ def with_passes(
         item["passes"] = passes
 
 
+def with_cleared(record: dict[str, object], head: str) -> None:
+    """After a dispute by a Decision line, give the pass of this head to each image that its own run read and that no counted Fail names any more."""
+    failing = _failing(record)
+    for item in cast(list[dict[str, object]], record["images"]):
+        passes = cast(list[str], item.get("passes", []))
+        if (
+            item.get("read") is True
+            and "carried_from" not in item
+            and failing is not None
+            and item.get("sha256") not in failing
+            and head not in passes
+        ):
+            item["passes"] = [*passes, head]
+
+
 def held_back(
     root: Path, head: str, point: str, base: dict[str, object], covered: set[str]
 ) -> set[str]:
@@ -123,33 +141,31 @@ def held_back(
 
 
 def short_images(root: Path, head: str, point: str, record: dict[str, object]) -> int:
-    """How many images of a record have fewer than two counted passes."""
+    """How many images of a record have no counted pass."""
     return sum(
         counted(root, head, point, cast(list[str], item.get("passes", []))) < NEEDED
         for item in cast(list[dict[str, object]], record["images"])
     )
 
 
-def second_read_notice(
-    root: Path, head: str, point: str, record: dict[str, object]
-) -> None:
-    """Print the step that gives more clean reads when a clean record has images with fewer than two counted passes."""
+def read_notice(root: Path, head: str, point: str, record: dict[str, object]) -> None:
+    """Print the step that gives a clean read when a clean record has images with no counted pass."""
     if short := short_images(root, head, point, record):
         total = len(cast(list[object], record["images"]))
         print(
-            f"Hard Eng: look: {short} of {total} images have fewer than two clean "
-            "reads. Run `look` on the same images again."
+            f"Hard Eng: look: {short} of {total} images have no clean read at their "
+            "current content. Run `look` on the same images again."
         )
 
 
-def two_reads_problem(
+def clean_read_problem(
     root: Path,
     head: str,
     backing: dict[str, object],
     digests: list[str],
     point: str,
 ) -> str | None:
-    """None when each of these After images has two counted passes in the record that backs the head: two clean reads on this branch, each by a look run after the branch left the base at `point`."""
+    """None when each of these After images has a counted pass in the record that backs the head: a clean read on this branch at its current content, by a look run after the branch left the base at `point`."""
     entries = {
         str(item.get("sha256")): item
         for item in cast(list[dict[str, object]], backing.get("images", []))
@@ -173,7 +189,7 @@ def two_reads_problem(
     )
     again = " --all" if held else ""
     return (
-        f"Look review: {len(short)} of {len(wanted)} After images lack a second clean read on this branch; "
+        f"Look review: {len(short)} of {len(wanted)} After images lack a clean read on this branch; "
         f"run `python3 .hooks/hard-eng.py look{scope}{again} <After images>` again, "
         "paste its block into the PR body, then run ready again"
     )
