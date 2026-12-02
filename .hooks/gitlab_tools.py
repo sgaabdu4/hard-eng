@@ -16,6 +16,7 @@ from forge import (
     glab,
     glab_api_items,
     glab_host_env,
+    glab_read,
     glab_repo_arg,
     is_gitlab_ci,
     parse_gitlab_mr_url,
@@ -497,21 +498,25 @@ def glab_api_bytes(
     """Run `glab api` in binary mode for non-UTF-8 attachment payloads."""
     host_args = ["--hostname", hostname] if hostname and ":" not in hostname else []
     cmd = ["glab", "api", *host_args, *extra, endpoint]
-    try:
-        result = subprocess.run(
-            cmd,
-            cwd=root,
-            capture_output=True,
-            timeout=timeout,
-            env=glab_host_env(hostname),
-            check=False,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise ShippingError(f"glab timed out after {timeout:g} seconds") from error
-    except OSError as error:
-        raise ShippingError("glab query unavailable") from error
-    if result.returncode != 0:
-        stderr = result.stderr.decode("utf-8", errors="replace").strip()
-        reason = stderr.rpartition("\n")[2]
-        raise ShippingError(f"glab query failed: {reason}".removesuffix(": "))
-    return result.stdout
+
+    def read() -> bytes:
+        try:
+            result = subprocess.run(
+                cmd,
+                cwd=root,
+                capture_output=True,
+                timeout=timeout,
+                env=glab_host_env(hostname),
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ShippingError(f"glab timed out after {timeout:g} seconds") from error
+        except OSError as error:
+            raise ShippingError("glab query unavailable") from error
+        if result.returncode != 0:
+            stderr = result.stderr.decode("utf-8", errors="replace").strip()
+            reason = stderr.rpartition("\n")[2]
+            raise ShippingError(f"glab query failed: {reason}".removesuffix(": "))
+        return result.stdout
+
+    return glab_read(read)

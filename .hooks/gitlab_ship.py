@@ -80,12 +80,16 @@ def gitlab_project(root: Path, host: str, project: str) -> dict[str, JsonValue]:
 
 
 def fetch_gitlab_pull(
-    root: Path, host: str, project: str, iid: int
+    root: Path,
+    host: str,
+    project: str,
+    iid: int,
+    proj: dict[str, JsonValue] | None = None,
 ) -> tuple[_PullRequest, dict[str, JsonValue]]:
-    """Fetch a GitLab MR, project settings, and commit count as a normalized _PullRequest."""
+    """Fetch a GitLab MR, project settings (unless given), and commit count as a normalized _PullRequest."""
     enc = project_api_path(project)
     mr = _object(gitlab_mr(root, host, project, iid), "MR response")
-    proj = gitlab_project(root, host, project)
+    proj = gitlab_project(root, host, project) if proj is None else proj
     commits = glab_api_items(
         root,
         f"projects/{enc}/merge_requests/{iid}/commits",
@@ -508,27 +512,23 @@ def _validated_upload_target(url: str, *, host: str | None = None) -> tuple[str,
     return url_host, endpoint
 
 
-def check_gitlab_attachment(root: Path, url: str, *, host: str | None = None) -> str:
-    """Verify a GitLab MR upload exists via the REST uploads API and serves image/video."""
+def check_gitlab_attachment(
+    root: Path, url: str, *, host: str | None = None
+) -> tuple[str, bytes]:
+    """Read a GitLab MR upload once via the REST uploads API; its image or video type and its bytes."""
     target_host, endpoint = _validated_upload_target(url, host=host)
-    extra = ("--method", "GET", "--include")
     try:
         raw = glab_api_bytes(
             root,
             endpoint,
             hostname=target_host,
-            extra=(*extra, "-H", "Range: bytes=0-63"),
-            timeout=30.0,
+            extra=("--method", "GET", "--include"),
+            timeout=120.0,
         )
-    except ShippingError:
-        try:
-            raw = glab_api_bytes(
-                root, endpoint, hostname=target_host, extra=extra, timeout=30.0
-            )
-        except ShippingError as error:
-            raise ShippingError(
-                f"UI evidence attachment is unavailable: {url} ({error})"
-            ) from error
+    except ShippingError as error:
+        raise ShippingError(
+            f"UI evidence attachment is unavailable: {url} ({error})"
+        ) from error
     header_text, body = split_http_response(raw)
     statuses = HTTP_STATUS_LINE.findall(header_text)
     if not statuses or not 200 <= int(statuses[-1]) < 300:
@@ -545,28 +545,9 @@ def check_gitlab_attachment(root: Path, url: str, *, host: str | None = None) ->
             raise ShippingError("UI evidence attachment is not image or video")
         content_type = sniffed
     lengths = CONTENT_LENGTH_HEADER.findall(header_text)
-    if lengths and int(lengths[-1]) <= 0:
+    if not body or (lengths and int(lengths[-1]) <= 0):
         raise ShippingError("UI evidence attachment has invalid length")
-    return content_type
-
-
-def download_gitlab_attachment(root: Path, url: str) -> bytes:
-    target_host, endpoint = _validated_upload_target(url)
-    try:
-        data = glab_api_bytes(
-            root,
-            endpoint,
-            hostname=target_host,
-            extra=("--method", "GET"),
-            timeout=120.0,
-        )
-    except ShippingError as error:
-        raise ShippingError(
-            f"UI evidence attachment cannot be downloaded: {url}"
-        ) from error
-    if not data:
-        raise ShippingError(f"UI evidence attachment cannot be downloaded: {url}")
-    return data
+    return content_type, body
 
 
 def gitlab_raw_file(
@@ -589,6 +570,7 @@ def _gitlab_ready_state(
     host: str,
     project: str,
     iid: int,
+    files: list[dict[str, JsonValue]],
 ) -> None:
     require_open(pull, "MR")
     if branch != pull.head_ref or local_head != pull.head_sha:
@@ -602,7 +584,7 @@ def _gitlab_ready_state(
 
     found = route(root, pull, policy["base"])
     if problem := (
-        gitlab_mr_text_problem(pull, root, host, project, iid)
+        gitlab_mr_text_problem(pull, root, host, project, iid, files)
         or body_problem(pull.body)
         or (None if found in ("release", "join") else commits_problem(pull.commits))
     ):
@@ -646,7 +628,7 @@ def _verify_gitlab_files(
     stage: str,
     host: str,
     project: str,
-    iid: int,
+    files: list[dict[str, JsonValue]],
     merged_sha: str | None,
 ) -> None:
     from ship_scope import plan_in
@@ -654,7 +636,6 @@ def _verify_gitlab_files(
 
     if not (policy["ui_paths"] or (stage == "delivered" and resolved_plan is None)):
         return
-    files = gitlab_changed_files(resolved_root, host, project, iid)
     if (
         stage == "delivered"
         and resolved_plan is None
@@ -665,6 +646,12 @@ def _verify_gitlab_files(
         )
     if not policy["ui_paths"]:
         return
+    fetched: dict[str, bytes] = {}
+
+    def check(root: Path, url: str) -> str:
+        kind, fetched[url] = check_gitlab_attachment(root, url, host=host)
+        return kind
+
     try:
         ui_evidence(
             resolved_root,
@@ -672,9 +659,10 @@ def _verify_gitlab_files(
             files,
             policy["ui_paths"],
             resolved_plan,
-            lambda r, u: check_gitlab_attachment(r, u, host=host),
+            check,
             merged_sha,
             gitlab=(host, project),
+            fetched=fetched,
         )
     except ValueError as error:
         raise ShippingError(str(error)) from error
@@ -701,6 +689,11 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
     _clean(resolved_root)
     pull, proj = fetch_gitlab_pull(resolved_root, host, project, iid)
     resolved_plan, target = _resolve_gitlab_scope(resolved_root, plan, pull, policy)
+    files = (
+        gitlab_changed_files(resolved_root, host, project, iid)
+        if policy["ui_paths"] or (stage == "delivered" and resolved_plan is None)
+        else []
+    )
     reject_attribution(resolved_root, "pr", pull.body, "MR description", ShippingError)
     if not base_matches(resolved_root, pull, policy["base"]):
         raise ShippingError("MR target branch does not match shipping policy")
@@ -714,7 +707,15 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
     with Noted(rule_note):
         if stage == "ready":
             _gitlab_ready_state(
-                resolved_root, pull, policy, branch, local_head, host, project, iid
+                resolved_root,
+                pull,
+                policy,
+                branch,
+                local_head,
+                host,
+                project,
+                iid,
+                files,
             )
             revision, merged_sha = pull.head_sha, None
         else:
@@ -728,7 +729,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
             stage,
             host,
             project,
-            iid,
+            files,
             merged_sha,
         )
         _stage_gitlab_checks(
@@ -736,7 +737,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
         )
         if stage == "delivered" and target == "Deploy":
             _delivery(resolved_root, policy, revision, url)
-        current, _ = fetch_gitlab_pull(resolved_root, host, project, iid)
+        current, _ = fetch_gitlab_pull(resolved_root, host, project, iid, proj)
         if _pull_changed(pull, current):
             raise ShippingError("MR changed during shipping verification")
         if stage == "ready":
@@ -805,7 +806,12 @@ def _gitlab_before_reader(
 
 
 def gitlab_mr_text_problem(
-    pull: _PullRequest, root: Path, host: str, project: str, iid: int
+    pull: _PullRequest,
+    root: Path,
+    host: str,
+    project: str,
+    iid: int,
+    files: list[dict[str, JsonValue]] | None = None,
 ) -> str | None:
     """Run Hard Eng's PR text + UI form rules against a GitLab MR."""
     from pr_text import _ui_form_problems, body_problems
@@ -822,7 +828,8 @@ def gitlab_mr_text_problem(
     problems = body_problems(pull.body)
     if policy is not None and policy["ui_paths"]:
         try:
-            files = gitlab_changed_files(root, host, project, iid)
+            if files is None:
+                files = gitlab_changed_files(root, host, project, iid)
         except ShippingError as error:
             problems.append(
                 f"The list of files that the MR changes is unavailable ({error})"

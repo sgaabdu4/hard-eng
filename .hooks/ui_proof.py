@@ -850,13 +850,9 @@ def check_attachment(root: Path, url: str) -> str:
 
 
 def download(root: Path, url: str) -> bytes:
-    """The raw bytes of a PR attachment, fetched with the user's own forge sign-in."""
+    """The raw bytes of a GitHub PR attachment, fetched with the user's own sign-in."""
     from shipping import ShippingError
 
-    if urlparse(url).hostname != "github.com":
-        from gitlab_ship import download_gitlab_attachment
-
-        return download_gitlab_attachment(root, url)
     try:
         result = subprocess.run(
             ["gh", "api", "--method", "GET", url],
@@ -902,6 +898,7 @@ def ui_evidence(
     check_attachment: Callable[[Path, str], str],
     merged: str | None = None,
     gitlab: tuple[str, str | None] | None = None,
+    fetched: Mapping[str, bytes] | None = None,
 ) -> None:
     """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
     from ship_evidence import attachment_urls
@@ -930,7 +927,7 @@ def ui_evidence(
     from ship_evidence import keep_captures, kept_captures, merged_problem
 
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
-    downloaded: dict[str, bytes] = {}
+    downloaded = {url: fetched[url] for url in after} if fetched is not None else {}
     kept = kept_captures(root, pull.head_sha) if merged else None
 
     def judged_at(commit: str, saved: Path | None = None) -> str | None:
