@@ -74,6 +74,7 @@ def test_the_reviewer_sorts_each_point_and_leaves_out_the_remote_and_the_unneede
     assert "two sessions that act in the same second" in prompt
     assert "a case that does not fail in normal work; leave it out" in prompt
     assert "needs no fix and no answer" in prompt
+    assert "the outcome does not need is no such point: it is real" in prompt
     assert "a rare one counts" not in prompt
 
 
@@ -86,6 +87,7 @@ def test_the_round_after_findings_only_checks_the_points_of_the_last_review(
     assert "a new point does not count, in old code or in a fix" in prompt
     assert "src/a.py:3 breaks when the list is empty" in prompt
     assert "sort it again into the three kinds" in prompt
+    assert "stays open until it is removed or declined" in prompt
     assert "list every fault you can prove" not in prompt
 
 
@@ -115,6 +117,46 @@ def test_a_point_that_is_still_open_keeps_the_closing_round_at_findings(
 
 
 @pytest.mark.parametrize(
+    "place", ["app/orders/[id]/page.tsx:42", "app/(shop)/cart/page.tsx:7"]
+)
+def test_a_point_on_a_route_path_is_checked_again_and_a_decline_answers_it(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    point = f"{place} `must fix` the page reads a missing order\nVERDICT: findings"
+    first_review(branch, tmp_path, monkeypatch, point)
+    next_round(branch, tmp_path, 4, point)
+    record = record_of(branch)
+    head = git(branch, "rev-parse", "HEAD")
+    assert challenge.unanswered_findings(branch, record, head) == [place]
+    declined_plan(branch, f"{place} the missing order :: the route guards it")
+    head = git(branch, "rev-parse", "HEAD")
+    assert challenge.unanswered_findings(branch, record, head) == []
+
+
+def test_a_second_run_at_the_same_commit_is_a_closing_round_too(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_review(branch, tmp_path, monkeypatch)
+    log = fake_cli(tmp_path / "bin", "codex", NEW + "VERDICT: findings")
+    assert challenge.challenge(branch, None, None) == 0
+    assert "This is a closing round" in prompt_of(log)
+    assert record_of(branch)["outcome"] == "clean"
+
+
+def test_a_closing_round_gets_the_whole_last_review_and_every_point_of_a_cut_one(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps = "It fails when f() is called twice.\n"
+    first = f"src/a.py:3 `must fix` the list is empty\n{steps}VERDICT: findings"
+    first_review(branch, tmp_path, monkeypatch, first)
+    assert steps in prompt_of(next_round(branch, tmp_path, 4, first))
+    long = f"{'x' * 30_000}\nsrc/b.py:9 `must fix` a late point\nVERDICT: findings"
+    next_round(branch, tmp_path, 5, long.replace("src/b.py:9", "src/a.py:3"))
+    prompt = prompt_of(next_round(branch, tmp_path, 6, "VERDICT: clean"))
+    assert "That review is cut for size. Its points: src/a.py:3" in prompt
+
+
+@pytest.mark.parametrize(
     "first", ["VERDICT: clean", "It breaks somewhere.\nVERDICT: findings"]
 )
 def test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open(
@@ -124,6 +166,7 @@ def test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open(
     prompt = prompt_of(next_round(branch, tmp_path, 4, "VERDICT: clean"))
     assert "This is a closing round" not in prompt
     assert "list every fault you can prove" in prompt
+    assert "A review that ended clean settled every point before it" in prompt
 
 
 def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery(
