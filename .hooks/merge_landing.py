@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from forge import gitlab_mr, parse_gitlab_mr_url
+from forge import gitlab_mr, glab, glab_repo_arg, parse_gitlab_mr_url
 from merge_guard import record_for
 from shipping import (
     NotOpen,
@@ -128,6 +128,33 @@ def prove_merged(
             f"{error}. Inspect the {found.noun} before retrying and do not claim "
             "that the merge was undone."
         ) from error
+
+
+def merge_gitlab(
+    target: Path, plan: Path | None, shipment: Shipment, method: str, verify: Verify
+) -> Shipment:
+    """Merge a verified GitLab MR with --auto-merge=false --yes --sha, then verify delivery."""
+    authorize_merge(shipment.delivery_target)
+    found = request(shipment.pr_url)
+    if found.noun != "MR":
+        raise ShippingError("MR URL must be an https GitLab merge request URL")
+    host, project, iid = found.parts
+    args = [
+        "mr",
+        "merge",
+        str(iid),
+        "--repo",
+        glab_repo_arg(host, project),
+        "--auto-merge=false",
+        "--yes",
+        "--sha",
+        shipment.head_sha,
+        *(["--squash"] if method == "squash" else []),
+    ]
+    how = send_merge(
+        target, found, shipment.head_sha, lambda: glab(target, *args, hostname=host)
+    )
+    return prove_merged(target, plan, found, verify, how)
 
 
 def merged_before(
