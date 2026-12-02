@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from challenge import store
+from challenge import RESETS, git_text, store
 from look_answer import KIND_TAG, Item, fail_parts, part_item, with_opening
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
@@ -146,10 +146,34 @@ def carried_record(
     return carried
 
 
+def branch_heads(root: Path, head: str) -> set[str]:
+    """The commits that the checked-out branch has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
+    try:
+        branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
+        entries = git_text(
+            root, "reflog", "--format=%H%x00%gs", f"refs/heads/{branch}"
+        ).splitlines()
+    except subprocess.CalledProcessError:
+        return set()
+    heads: set[str] = set()
+    for entry in entries:
+        commit, _, subject = entry.partition("\0")
+        if subject.startswith(RESETS):
+            break
+        heads.add(commit)
+    return heads if head in heads else set()
+
+
+def of_branch(root: Path, commit: str, head: str, heads: set[str]) -> bool:
+    """True for a commit that `head` holds or that the branch of `head` pointed at before a rebase (see `branch_heads`)."""
+    return commit in heads or on_branch(root, commit, head)
+
+
 def branch_records(
     root: Path, head: str, outcomes: tuple[str, ...] = ("clean", "findings")
 ) -> Iterator[tuple[Path, dict[str, object]]]:
     """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
+    heads = branch_heads(root, head)
     for path in _newest_paths(root):
         record = _read_record(path)
         owner = record.get("head") if record else None
@@ -157,7 +181,7 @@ def branch_records(
             record is not None
             and record.get("outcome") in outcomes
             and isinstance(owner, str)
-            and on_branch(root, owner, head)
+            and of_branch(root, owner, head, heads)
         ):
             yield path, record
 

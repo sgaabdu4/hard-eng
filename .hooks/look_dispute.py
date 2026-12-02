@@ -417,9 +417,11 @@ def by_decision(
     record: dict[str, object], items: list[str], found: list[Found], places: list[str]
 ) -> str:
     """Move each item of the group out of its Fail line, as not counted against the cited decisions, and return the reason. Only a judgement item can go against a decision."""
+    from look_answer import reviewer_measured_names
     from ui_measure import MEASURED_KINDS
 
-    if any(
+    labels = {each.label for each in found}
+    if labels & reviewer_measured_names() or any(
         (shown := part_item(each)[1]) is None or shown.kind in MEASURED_KINDS
         for each in items
     ):
@@ -428,7 +430,6 @@ def by_decision(
             "with its measured fact or the markup"
         )
     reason = f"against decision {', '.join(places)}"
-    labels = {each.label for each in found}
     lines, moved = drop_parts(
         cast(list[str], record["rules"]),
         lambda label, part: reason if label in labels and held(part) in items else None,
@@ -484,7 +485,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         if args.measured:
             raise problem("a cite of a Decision line takes no --measured")
         said = by_decision(record, items, found, places)
-        with_cleared(record, head)
+        with_cleared(record, head, {frame_of(each) for each in items})
         entry.update(verdict="decision", relied=", ".join(places))
         record["disputes"] = [*record.get("disputes", []), entry]
         return settled(root, head, path, record, f"Look dispute at {head}: {said}")
