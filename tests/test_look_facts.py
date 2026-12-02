@@ -1,6 +1,7 @@
 """look sends each element's measured facts by name, tags each Fail item with a kind, and lets code decide the measured items it finds."""
 
 from pathlib import Path
+from typing import cast
 
 import pytest
 from conftest import commit
@@ -508,8 +509,9 @@ def test_a_findings_run_ends_with_the_line_about_the_rules(
         return
     assert lines[-1].startswith(NOTE)
     for words in (
-        "also on parts this change did not touch",
-        "contradicts a measured value, the markup or a quoted DESIGN.md line",
+        "Fix every counted Fail",
+        "is not counted and needs no fix",
+        "contradicts a measured value, the markup, a quoted DESIGN.md line or a Decision line of the plan",
         "then dispute that item: `look <images> --dispute '<item>' --cite <path>:<from>-<to> [--measured <key>]`",
         "One dispute covers each item of that element, in every image",
         "No declined, answered or skip line clears a Fail; only the dispute command does",
@@ -808,6 +810,9 @@ def test_a_semicolon_before_the_fix_adds_no_part_and_no_ghost_item() -> None:
 def test_a_carried_clean_record_ends_the_list_of_an_older_findings_record(
     tmp_path: Path, project: Path
 ) -> None:
+    import json
+
+    import look
     import ui_measure
     from test_look import next_head
 
@@ -819,13 +824,21 @@ def test_a_carried_clean_record_ends_the_list_of_an_older_findings_record(
     ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
     install_agent(tmp_path, "claude", 1, good_answer(1))
     assert run_look(project, "codex", [image])["outcome"] == "clean"
-    assert run_look(project, "codex", [image])["outcome"] == "clean"
     next_head(project)
     image.write_bytes(original + b"x")
     ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
     fail = f"image-1.png: the card sits left [judgement] {CITE} Fix: centre it"
     install_agent(tmp_path, "claude", 1, answer_with(fail))
-    assert run_look(project, "codex", [image])["outcome"] == "findings"
+    closing = run_look(project, "codex", [image])
+    assert closing["not_counted"]
+    path = look.record_path(
+        project, str(closing["head"]), [look.sha256(image.read_bytes())]
+    )
+    rules = [
+        f"Design system: Fail — {fail}" if line.startswith("Design system:") else line
+        for line in cast(list[str], closing["rules"])
+    ]
+    path.write_text(json.dumps({**closing, "outcome": "findings", "rules": rules}))
     next_head(project)
     image.write_bytes(original)
     ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())

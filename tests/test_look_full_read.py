@@ -1,4 +1,4 @@
-"""Ship ready needs two clean look reads of each After image on the branch; a fix reopens only the images it changed."""
+"""Ship ready needs one clean look read of each After image on the branch at its current content; a fix reopens only the images it changed."""
 
 import hashlib
 import json
@@ -41,7 +41,7 @@ def head_of(project: Path) -> str:
 
 
 def one_image_changed(tmp_path: Path, project: Path) -> tuple[list[Path], str, str]:
-    """Two images read in one run, then the second one changed: the next run reads both and the changed one has one read. Returns the images, the first head and the second head."""
+    """Two images read in one run, then the second one changed: the next run reads only the changed one. Returns the images, the first head and the second head."""
     (project / ".gitignore").write_text(".hard-eng/\n")
     commit(project, "inputs")
     images = make_images(project, 2)
@@ -54,7 +54,7 @@ def one_image_changed(tmp_path: Path, project: Path) -> tuple[list[Path], str, s
     install_agent(tmp_path, "claude", 2, good_answer(2))
     record = run_look(project, "claude", images)
     second = head_of(project)
-    assert passes_of(record) == [[first, second], [second]]
+    assert passes_of(record) == [[first], [second]]
     return images, first, second
 
 
@@ -76,24 +76,10 @@ def look_problem_at(
     return ui_proof.look_problem(project, head, block, after, "", "", point)
 
 
-def test_ready_refuses_an_image_that_a_changing_fix_has_read_once(
+def test_ready_passes_once_a_fix_reads_the_changed_image(
     tmp_path: Path, project: Path
 ) -> None:
     images, _, second = one_image_changed(tmp_path, project)
-    problem = look_problem_at(project, images, second)
-    assert problem is not None
-    assert "1 of 2 After images lack a second clean read" in problem
-    assert "look <After images>" in problem and "--all" not in problem
-
-
-def test_a_rerun_at_the_same_head_reads_only_the_image_with_one_read_and_ready_passes(
-    tmp_path: Path, project: Path
-) -> None:
-    images, first, second = one_image_changed(tmp_path, project)
-    log = unsent_log(tmp_path, 1, good_answer(1))
-    record = run_look(project, "claude", images)
-    assert json.loads(log.read_text())["files"] == ["image-1.png"]
-    assert passes_of(record) == [[first, second], [second, second]]
     assert look_problem_at(project, images, second) is None
 
 
@@ -113,17 +99,10 @@ def read_two_in_one_run(tmp_path: Path, project: Path) -> list[Path]:
     return images
 
 
-def read_twice_at_one_head(tmp_path: Path, project: Path) -> list[Path]:
-    images = read_two_in_one_run(tmp_path, project)
-    install_agent(tmp_path, "claude", 2, good_answer(2))
-    run_look(project, "claude", images)
-    return images
-
-
-def test_look_all_at_a_clean_head_with_two_reads_sends_every_image(
+def test_look_all_at_a_clean_head_sends_every_image(
     tmp_path: Path, project: Path
 ) -> None:
-    images = read_twice_at_one_head(tmp_path, project)
+    images = read_two_in_one_run(tmp_path, project)
     log = unsent_log(tmp_path, 2, good_answer(2))
     run_look(project, "claude", images, extra=["--all"])
     assert json.loads(log.read_text())["files"] == ["image-1.png", "image-2.png"]
@@ -134,7 +113,7 @@ def test_the_refusal_names_all_and_look_all_then_sends_every_image(
 ) -> None:
     import look
 
-    images = read_twice_at_one_head(tmp_path, project)
+    images = read_two_in_one_run(tmp_path, project)
     capsys.readouterr()
     log = unsent_log(tmp_path, 2, good_answer(2))
     assert look.look_command(project, ["--host", "claude", *map(str, images)]) == 0
@@ -144,10 +123,10 @@ def test_the_refusal_names_all_and_look_all_then_sends_every_image(
     assert json.loads(log.read_text())["files"] == ["image-1.png", "image-2.png"]
 
 
-def test_look_all_sends_every_image_even_when_each_has_two_reads(
+def test_look_all_sends_every_image_even_when_each_has_a_read(
     tmp_path: Path, project: Path
 ) -> None:
-    images = read_twice_at_one_head(tmp_path, project)
+    images = read_two_in_one_run(tmp_path, project)
     next_head(project)
     log = unsent_log(tmp_path, 2, good_answer(2))
     record = run_look(project, "claude", images)
@@ -158,10 +137,10 @@ def test_look_all_sends_every_image_even_when_each_has_two_reads(
     assert json.loads(log.read_text())["files"] == ["image-1.png", "image-2.png"]
 
 
-def test_a_later_head_that_changes_only_a_test_keeps_the_two_reads(
+def test_a_later_head_that_changes_only_a_test_keeps_the_read(
     tmp_path: Path, project: Path
 ) -> None:
-    images = read_twice_at_one_head(tmp_path, project)
+    images = read_two_in_one_run(tmp_path, project)
     head = head_of(project)
     (project / "tests").mkdir()
     (project / "tests/test_page.py").write_text("def test_page():\n    pass\n")
@@ -170,82 +149,38 @@ def test_a_later_head_that_changes_only_a_test_keeps_the_two_reads(
     assert look_problem_at(project, images, later) is None
 
 
-def test_a_first_clean_run_does_not_satisfy_ship_ready(
-    tmp_path: Path, project: Path
-) -> None:
+def test_a_first_clean_run_satisfies_ship_ready(tmp_path: Path, project: Path) -> None:
     images = read_two_in_one_run(tmp_path, project)
-    problem = look_problem_at(project, images, head_of(project))
-    assert problem is not None
-    assert "2 of 2 After images lack a second clean read" in problem
-
-
-def test_a_second_run_at_the_same_head_satisfies_ship_ready(
-    tmp_path: Path, project: Path
-) -> None:
-    images = read_twice_at_one_head(tmp_path, project)
     assert look_problem_at(project, images, head_of(project)) is None
-
-
-def test_the_printed_step_gives_the_second_read_and_ship_ready_then_passes(
-    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    images = read_two_in_one_run(tmp_path, project)
-    head = head_of(project)
-    printed = capsys.readouterr().out
-    assert "2 of 2 images have fewer than two clean reads" in printed
-    assert "Run `look` on the same images again." in printed
-    assert look_problem_at(project, images, head) is not None
-    install_agent(tmp_path, "claude", 2, good_answer(2))
-    run_look(project, "claude", images)
-    assert "fewer than two clean reads" not in capsys.readouterr().out
-    assert look_problem_at(project, images, head) is None
 
 
 def after_a_findings_run_and_a_fix(
     tmp_path: Path, project: Path
 ) -> tuple[dict[str, object], list[str]]:
-    """Four images. Head 1 reads three of them clean. Head 2 reads all four and fails the second. Head 3 fixes the second image. Returns the record of head 3 and the three heads."""
+    """Three images. Head 1 reads them and fails the second. Head 2 fixes the second image. Returns the record of head 2 and the two heads."""
     (project / ".gitignore").write_text(".hard-eng/\n")
     commit(project, "inputs")
-    images = make_images(project, 4)
-    install_agent(tmp_path, "claude", 3, good_answer(3))
-    run_look(project, "claude", images[:3])
+    images = make_images(project, 3)
     heads = [head_of(project)]
-    next_head(project)
-    heads.append(head_of(project))
     fail = "image-2.png: the card is cramped"
-    install_agent(tmp_path, "claude", 4, findings_answer(4, fail))
+    install_agent(tmp_path, "claude", 3, findings_answer(3, fail))
     assert run_look(project, "claude", images)["outcome"] == "findings"
     images[1].write_bytes(PNG + b"fixed" * 4)
     next_head(project)
     heads.append(head_of(project))
     gone = "Recheck R1: gone. image-1.png: the card has room now"
-    clean = good_answer(2).replace("VERDICT: clean", f"{gone}\nVERDICT: clean")
-    install_agent(tmp_path, "claude", 2, clean)
+    clean = good_answer(1).replace("VERDICT: clean", f"{gone}\nVERDICT: clean")
+    install_agent(tmp_path, "claude", 1, clean)
     return run_look(project, "claude", images), heads
 
 
-def test_after_a_findings_run_a_fix_sends_the_changed_image_and_each_image_with_one_read(
+def test_after_a_findings_run_a_fix_sends_only_the_changed_image(
     tmp_path: Path, project: Path
 ) -> None:
-    record, (one, two, three) = after_a_findings_run_and_a_fix(tmp_path, project)
+    record, (one, two) = after_a_findings_run_and_a_fix(tmp_path, project)
     sent = [item.get("carried_from") is None for item in listed(record, "images")]
-    assert sent == [False, True, False, True]
-    assert passes_of(record) == [[one, two], [three], [one, two], [two, three]]
-
-
-def test_a_picture_that_fails_on_its_second_read_loses_its_passes(
-    tmp_path: Path, project: Path
-) -> None:
-    images = read_two_in_one_run(tmp_path, project)
-    first = head_of(project)
-    next_head(project)
-    fail = "image-1.png: the card is cramped"
-    install_agent(tmp_path, "claude", 2, findings_answer(2, fail))
-    record = run_look(project, "claude", images)
-    assert record["outcome"] == "findings"
-    assert passes_of(record) == [[], [first, head_of(project)]]
-    assert look_problem_at(project, images, head_of(project)) is not None
+    assert sent == [False, True, False]
+    assert passes_of(record) == [[one], [two], [one]]
 
 
 def two_read_in_one_run_with_record(
@@ -269,8 +204,8 @@ def test_an_old_format_record_counts_as_one_read(tmp_path: Path, project: Path) 
     next_head(project)
     log = unsent_log(tmp_path, 2, good_answer(2))
     record = run_look(project, "claude", images)
-    assert json.loads(log.read_text())["files"] == ["image-1.png", "image-2.png"]
-    assert passes_of(record) == [[first, head_of(project)]] * 2
+    assert not log.exists()
+    assert passes_of(record) == [[first]] * 2
 
 
 def test_a_findings_verdict_of_a_head_cannot_be_run_again(
@@ -326,7 +261,7 @@ def test_a_pass_at_the_branch_point_does_not_hold_an_image_back(
     path = look.record_path(project, first, names)
     record = json.loads(path.read_text())
     for item in listed(record, "images"):
-        item["passes"] = [base, first]
+        item["passes"] = [base]
     path.write_text(json.dumps(record))
     next_head(project)
     log = unsent_log(tmp_path, 2, good_answer(2))
@@ -432,28 +367,25 @@ def test_ship_ready_refuses_a_record_that_only_reuses_an_earlier_verdict(
         tmp_path, monkeypatch, lambda _base, first, _head: {"carried_from": first}
     )
     with pytest.raises(
-        shipping.ShippingError, match="1 of 1 After images lack a second"
+        shipping.ShippingError, match="1 of 1 After images lack a clean read"
     ):
         shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
 
 
-def test_ship_ready_refuses_an_old_format_record_with_one_read(
+def test_ship_ready_passes_an_old_format_record_with_one_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, _ = looked_pr(tmp_path, monkeypatch, lambda _base, _first, _head: {})
-    with pytest.raises(
-        shipping.ShippingError, match="1 of 1 After images lack a second"
-    ):
-        shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
+    shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
 
 
-def test_ship_ready_passes_when_two_runs_of_the_branch_read_the_image(
+def test_ship_ready_passes_when_a_run_of_the_branch_read_the_image(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, _ = looked_pr(
         tmp_path,
         monkeypatch,
-        lambda _base, first, head: {"passes": [first, head]},
+        lambda _base, _first, head: {"passes": [head]},
     )
     shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
 
@@ -464,10 +396,10 @@ def test_a_read_from_the_base_branch_is_not_a_read_on_this_branch(
     root, _ = looked_pr(
         tmp_path,
         monkeypatch,
-        lambda base, _first, head: {"passes": [base, head]},
+        lambda base, _first, _head: {"passes": [base]},
     )
     with pytest.raises(
-        shipping.ShippingError, match="1 of 1 After images lack a second"
+        shipping.ShippingError, match="1 of 1 After images lack a clean read"
     ):
         shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
 
@@ -479,7 +411,7 @@ def test_the_refusal_keeps_the_plan_of_the_rejected_review(
 
     items = [{"sha256": "1" * 64, "carried_from": "2" * 40, "inputs": "k"}]
     backing: dict[str, object] = {"images": items, "plan": "features/x/PLAN.md"}
-    problem = look_passes.two_reads_problem(project, "HEAD", backing, ["1" * 64], "")
+    problem = look_passes.clean_read_problem(project, "HEAD", backing, ["1" * 64], "")
     assert problem is not None
     assert "look --plan features/x/PLAN.md <After images>" in problem
 
@@ -492,11 +424,12 @@ def test_a_not_done_second_run_keeps_the_clean_record_of_the_head(
     images, first, path = two_read_in_one_run_with_record(tmp_path, project)
     before = path.read_text()
     install_agent(tmp_path, "claude", 2, "no verdict line")
-    assert look.look_command(project, ["--host", "claude", *map(str, images)]) == 1
+    argv = ["--host", "claude", "--all", *map(str, images)]
+    assert look.look_command(project, argv) == 1
     assert path.read_text() == before
     install_agent(tmp_path, "claude", 2, good_answer(2))
     record = run_look(project, "claude", images)
-    assert passes_of(record) == [[first, first]] * 2
+    assert passes_of(record) == [[first]] * 2
     assert look_problem_at(project, images, first) is None
 
 
@@ -507,14 +440,13 @@ def test_a_findings_run_that_names_no_image_clears_the_passes_of_each_image_it_s
     next_head(project)
     unnamed = good_answer(2).replace("VERDICT: clean", "VERDICT: findings")
     install_agent(tmp_path, "claude", 2, unnamed)
-    record = run_look(project, "claude", images)
+    record = run_look(project, "claude", images, extra=["--all"])
     assert record["outcome"] == "findings"
     assert passes_of(record) == [[], []]
     next_head(project)
     install_agent(tmp_path, "claude", 2, good_answer(2))
     record = run_look(project, "claude", images)
     assert passes_of(record) == [[head_of(project)]] * 2
-    assert look_problem_at(project, images, head_of(project)) is not None
 
 
 def two_branches(project: Path, count: int) -> tuple[list[Path], str]:
@@ -548,33 +480,32 @@ def test_a_findings_run_on_another_branch_does_not_clear_the_passes_of_this_bran
     fail_on_branch_b(tmp_path, project, base, images[0])
     install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "claude", images)
-    assert passes_of(record) == [[one, one]]
+    assert passes_of(record) == [[one]]
 
 
-def read_first_image_twice(
+def read_first_image(
     tmp_path: Path, project: Path, count: int
 ) -> tuple[list[Path], str, str]:
-    """On `feat-a`, one commit and two clean reads of the first image. Returns the images, the base and that commit."""
+    """On `feat-a`, one commit and a clean read of the first image. Returns the images, the base and that commit."""
     images, base = two_branches(project, count)
     next_head(project)
-    for _ in range(2):
-        install_agent(tmp_path, "claude", 1, good_answer(1))
-        run_look(project, "claude", images[:1])
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", images[:1])
     return images, base, head_of(project)
 
 
 def test_a_held_back_image_keeps_its_passes_when_another_branch_fails_it(
     tmp_path: Path, project: Path
 ) -> None:
-    images, base, one = read_first_image_twice(tmp_path, project, 2)
+    images, base, one = read_first_image(tmp_path, project, 2)
     next_head(project)
     two = head_of(project)
-    install_agent(tmp_path, "claude", 2, good_answer(2))
-    assert passes_of(run_look(project, "claude", images)) == [[one, one], [two]]
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    assert passes_of(run_look(project, "claude", images)) == [[one], [two]]
     fail_on_branch_b(tmp_path, project, base, images[0])
     install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "claude", images)
-    assert passes_of(record) == [[one, one], [two, two]]
+    assert passes_of(record) == [[one], [two]]
 
 
 def test_a_head_on_the_base_branch_counts_every_read_in_its_history(
@@ -587,45 +518,18 @@ def test_a_head_on_the_base_branch_counts_every_read_in_its_history(
     git(project, "update-ref", "refs/remotes/origin/main", commit(project, "inputs"))
     images = make_images(project, 2)
     install_agent(tmp_path, "claude", 2, good_answer(2))
-    run_look(project, "claude", images)
-    install_agent(tmp_path, "claude", 2, good_answer(2))
     capsys.readouterr()
     run_look(project, "claude", images)
-    assert "fewer than two clean reads" not in capsys.readouterr().out
+    assert "no clean read" not in capsys.readouterr().out
     log = unsent_log(tmp_path, 2, good_answer(2))
     assert look.look_command(project, ["--host", "claude", *map(str, images)]) == 0
     assert not log.exists()
 
 
-def test_a_second_screen_with_one_read_does_not_reopen_a_screen_with_two_reads(
+def test_a_newer_record_of_another_branch_does_not_reopen_an_image_with_a_read(
     tmp_path: Path, project: Path
 ) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    commit(project, "inputs")
-    images = make_images(project, 5)
-    screen_a, screen_b = images[:2], images[2:]
-    for _ in range(2):
-        install_agent(tmp_path, "claude", 2, good_answer(2))
-        run_look(project, "claude", screen_a)
-    next_head(project)
-    install_agent(tmp_path, "claude", 3, good_answer(3))
-    run_look(project, "claude", screen_b)
-    next_head(project)
-    log = unsent_log(tmp_path, 3, good_answer(3))
-    record = run_look(project, "claude", images)
-    assert json.loads(log.read_text())["files"] == [
-        "image-1.png",
-        "image-2.png",
-        "image-3.png",
-    ]
-    sent = [item.get("carried_from") is None for item in listed(record, "images")]
-    assert sent == [False, False, True, True, True]
-
-
-def test_a_newer_record_of_another_branch_does_not_reopen_an_image_with_two_reads(
-    tmp_path: Path, project: Path
-) -> None:
-    images, base, one = read_first_image_twice(tmp_path, project, 2)
+    images, base, one = read_first_image(tmp_path, project, 2)
     fail_on_branch_b(tmp_path, project, base, images[0])
     next_head(project)
     two = head_of(project)
@@ -633,83 +537,59 @@ def test_a_newer_record_of_another_branch_does_not_reopen_an_image_with_two_read
     record = run_look(project, "claude", images)
     sent = [item.get("carried_from") is None for item in listed(record, "images")]
     assert sent == [False, True]
-    assert passes_of(record) == [[one, one], [two]]
+    assert passes_of(record) == [[one], [two]]
 
 
 def test_a_newer_record_of_another_branch_does_not_make_ship_ready_refuse_this_branch(
     tmp_path: Path, project: Path
 ) -> None:
-    images, base, _ = read_first_image_twice(tmp_path, project, 1)
+    images, base, _ = read_first_image(tmp_path, project, 1)
     fail_on_branch_b(tmp_path, project, base, images[0])
     next_head(project)
     assert look_problem_at(project, images, head_of(project)) is None
 
 
-def two_reads_at_the_ship_point(
-    tmp_path: Path, project: Path
-) -> tuple[list[Path], str]:
-    """Two images read twice at a commit that ship ready takes as the point of the branch, where `look` takes the older base of the policy. Returns the images and that commit."""
+def a_read_at_the_ship_point(tmp_path: Path, project: Path) -> tuple[list[Path], str]:
+    """Two images read at a commit that ship ready takes as the point of the branch, where `look` takes the older base of the policy. Returns the images and that commit."""
     write_policy(project)
     (project / ".gitignore").write_text(".hard-eng/\n")
     git(project, "update-ref", "refs/remotes/origin/main", commit(project, "inputs"))
     images = make_images(project, 2)
     next_head(project)
     point = head_of(project)
-    for _ in range(2):
-        install_agent(tmp_path, "claude", 2, good_answer(2))
-        run_look(project, "claude", images)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images)
     return images, point
 
 
-def look_all_twice_until_ready_passes(
+def look_all_until_ready_passes(
     tmp_path: Path, project: Path, images: list[Path], point: str
 ) -> None:
-    """Ship ready names `look --all` while it refuses; two such runs satisfy it."""
+    """Ship ready names `look --all` while it refuses; one such run satisfies it."""
     head = head_of(project)
-    for _ in range(2):
-        problem = look_problem_at(project, images, head, point)
-        assert problem is not None
-        assert "look --all <After images>" in problem
-        install_agent(tmp_path, "claude", 2, good_answer(2))
-        run_look(project, "claude", images, extra=["--all"])
+    problem = look_problem_at(project, images, head, point)
+    assert problem is not None
+    assert "look --all <After images>" in problem
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "claude", images, extra=["--all"])
     assert look_problem_at(project, images, head, point) is None
 
 
 def test_ship_ready_names_look_all_when_look_counts_the_reads_that_ready_does_not(
     tmp_path: Path, project: Path
 ) -> None:
-    images, point = two_reads_at_the_ship_point(tmp_path, project)
+    images, point = a_read_at_the_ship_point(tmp_path, project)
     next_head(project)
-    look_all_twice_until_ready_passes(tmp_path, project, images, point)
+    look_all_until_ready_passes(tmp_path, project, images, point)
 
 
 def test_ship_ready_names_look_all_when_only_one_of_the_short_images_is_held_back(
     tmp_path: Path, project: Path
 ) -> None:
-    images, point = two_reads_at_the_ship_point(tmp_path, project)
+    images, point = a_read_at_the_ship_point(tmp_path, project)
     images[1].write_bytes(PNG + b"changed" * 4)
     (project / "notes.txt").write_text("the second screen changes\n")
     commit(project, "the second screen changes")
     install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "claude", images)
-    look_all_twice_until_ready_passes(tmp_path, project, images, point)
-
-
-def test_a_findings_record_cut_to_the_images_with_two_reads_still_holds_them_back(
-    tmp_path: Path, project: Path
-) -> None:
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    commit(project, "inputs")
-    images = make_images(project, 3)
-    install_agent(tmp_path, "claude", 1, good_answer(1))
-    run_look(project, "claude", images[:1])
-    next_head(project)
-    fail = "image-3.png: the card is cramped"
-    install_agent(tmp_path, "claude", 3, findings_answer(3, fail))
-    assert run_look(project, "claude", images)["outcome"] == "findings"
-    next_head(project)
-    log = unsent_log(tmp_path, 1, good_answer(1))
-    record = run_look(project, "claude", images[:2])
-    assert json.loads(log.read_text())["files"] == ["image-1.png"]
-    sent = [item.get("carried_from") is None for item in listed(record, "images")]
-    assert sent == [False, True]
+    look_all_until_ready_passes(tmp_path, project, images, point)

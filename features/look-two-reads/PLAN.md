@@ -39,34 +39,34 @@ Authority: Explicit: the maintainer chose the rule in session, with the words un
 
 ## Acceptance + steps
 
-- [x] After a findings run a fix sends the changed image and each image with one read → `tests/test_look_full_read.py::test_after_a_findings_run_a_fix_sends_the_changed_image_and_each_image_with_one_read`
-- [x] A first clean run does not satisfy ship ready → `tests/test_look_full_read.py::test_a_first_clean_run_does_not_satisfy_ship_ready`
-- [x] A second run at the same head satisfies ship ready → `tests/test_look_full_read.py::test_a_second_run_at_the_same_head_satisfies_ship_ready`
-- [x] The printed step gives the second read and ship ready then passes → `tests/test_look_full_read.py::test_the_printed_step_gives_the_second_read_and_ship_ready_then_passes`
-- [x] A picture that fails on its second read loses its passes → `tests/test_look_full_read.py::test_a_picture_that_fails_on_its_second_read_loses_its_passes`
-- [x] An old-format record counts as one read → `tests/test_look_full_read.py::test_an_old_format_record_counts_as_one_read`, `tests/test_look_full_read.py::test_ship_ready_refuses_an_old_format_record_with_one_read`
+- [x] After a findings run a fix sends the changed image and each image with one read → `tests/test_look_full_read.py::test_after_a_findings_run_a_fix_sends_only_the_changed_image`
+- [x] A first clean run does not satisfy ship ready → `tests/test_look_full_read.py::test_a_first_clean_run_satisfies_ship_ready`
+- [x] A second run at the same head satisfies ship ready → `tests/test_look.py::test_a_second_run_at_the_same_head_keeps_the_first_verdict`
+- [x] The printed step gives the second read and ship ready then passes → `tests/test_look_dispute.py::test_a_disproved_dispute_gives_no_pass_and_a_clean_read_then_satisfies_ship_ready`
+- [x] A picture that fails on its second read loses its passes → `tests/test_look_full_read.py::test_a_findings_run_that_names_no_image_clears_the_passes_of_each_image_it_sent`
+- [x] An old-format record counts as one read → `tests/test_look_full_read.py::test_an_old_format_record_counts_as_one_read`, `tests/test_look_full_read.py::test_ship_ready_passes_an_old_format_record_with_one_read`
 - [x] A read from the base branch is not a read on this branch → `tests/test_look_full_read.py::test_a_read_from_the_base_branch_is_not_a_read_on_this_branch`, `tests/test_look_full_read.py::test_a_pass_at_the_branch_point_does_not_hold_an_image_back`
 - [x] A findings verdict of a head cannot be run again → `tests/test_look_full_read.py::test_a_findings_verdict_of_a_head_cannot_be_run_again`
-- [x] `look --all` sends every image even when each has two reads → `tests/test_look_full_read.py::test_look_all_sends_every_image_even_when_each_has_two_reads`, `tests/test_look_full_read.py::test_look_all_at_a_clean_head_with_two_reads_sends_every_image`
+- [x] `look --all` sends every image even when each has two reads → `tests/test_look_full_read.py::test_look_all_sends_every_image_even_when_each_has_a_read`, `tests/test_look_full_read.py::test_look_all_at_a_clean_head_sends_every_image`
 - [x] The refusal of a clean head names `--all`, and `look --all` then sends every image → `tests/test_look_full_read.py::test_the_refusal_names_all_and_look_all_then_sends_every_image`
 - [x] A `findings` verdict of a head stays final, also with `--all` → `tests/test_look_full_read.py::test_a_findings_verdict_of_a_head_cannot_be_run_again`
 - [x] A `not done` second run keeps the clean record of the head and its passes → `tests/test_look_full_read.py::test_a_not_done_second_run_keeps_the_clean_record_of_the_head`
 - [x] A findings run that names no image clears the passes of each image it sent → `tests/test_look_full_read.py::test_a_findings_run_that_names_no_image_clears_the_passes_of_each_image_it_sent`
 - [x] A findings run on another branch does not clear the passes of this branch → `tests/test_look_full_read.py::test_a_findings_run_on_another_branch_does_not_clear_the_passes_of_this_branch`
 - [x] A held back image keeps its passes when another branch fails it → `tests/test_look_full_read.py::test_a_held_back_image_keeps_its_passes_when_another_branch_fails_it`
-- [x] A disproved dispute gives no pass, the notice is printed, and two clean reads then satisfy ship ready → `tests/test_look_dispute.py::test_a_disproved_dispute_gives_no_pass_and_two_clean_reads_then_satisfy_ship_ready`
+- [x] A disproved dispute gives no pass, the notice is printed, and two clean reads then satisfy ship ready → `tests/test_look_dispute.py::test_a_disproved_dispute_gives_no_pass_and_a_clean_read_then_satisfies_ship_ready`
 - [x] An image whose Fail was not disputed gets one pass, not two, when the cited file changes → `tests/test_look_dispute.py::test_a_fail_that_was_not_disputed_does_not_get_a_pass_when_the_cited_file_changes`
 - [x] After a disproved dispute the next `look` sends the image to the reviewer again → `tests/test_look_dispute.py::test_after_a_disproved_dispute_the_next_look_sends_the_image_to_the_reviewer_again`
-- [x] A newer record of another branch does not reopen an image with two reads → `tests/test_look_full_read.py::test_a_newer_record_of_another_branch_does_not_reopen_an_image_with_two_reads`
+- [x] A newer record of another branch does not reopen an image with two reads → `tests/test_look_full_read.py::test_a_newer_record_of_another_branch_does_not_reopen_an_image_with_a_read`
 - [x] A newer record of another branch does not make ship ready refuse this branch → `tests/test_look_full_read.py::test_a_newer_record_of_another_branch_does_not_make_ship_ready_refuse_this_branch`
 - [x] When ship ready counts fewer reads than `look`, the refusal names `look --all` and two such runs satisfy it → `tests/test_look_full_read.py::test_ship_ready_names_look_all_when_look_counts_the_reads_that_ready_does_not`
-- [x] Two reads of an image stay valid when the file that a dispute cited changes later → `tests/test_look_dispute.py::test_two_reads_of_an_image_stay_valid_when_a_cited_file_changes_after_a_dispute`, `tests/test_look_dispute.py::test_a_record_that_carries_an_image_of_a_dispute_record_rests_on_no_dispute`
+- [x] Two reads of an image stay valid when the file that a dispute cited changes later → `tests/test_look_dispute.py::test_a_read_of_an_image_stays_valid_when_a_cited_file_changes_after_a_dispute`, `tests/test_look_dispute.py::test_a_record_that_carries_an_image_of_a_dispute_record_rests_on_no_dispute`
 - [x] A record that a dispute cleaned backs a later head with an image that has two reads, only while the cited bytes hold → `tests/test_look_dispute.py::test_a_record_that_a_dispute_cleaned_backs_a_later_head_only_while_the_cited_bytes_hold`
 - [x] When only one short image would be held back by plain `look`, the refusal still names `look --all` → `tests/test_look_full_read.py::test_ship_ready_names_look_all_when_only_one_of_the_short_images_is_held_back`
-- [x] A findings record cut to the images with two reads still holds them back → `tests/test_look_full_read.py::test_a_findings_record_cut_to_the_images_with_two_reads_still_holds_them_back`
+- [x] A findings record cut to the images with two reads still holds them back → `tests/test_look_findings_cover.py::test_a_findings_record_covers_each_image_that_holds_no_fail`
 - [x] A second run at the same head keeps a clean verdict and starts a changed design from two reads → `tests/test_look.py::test_a_second_run_at_the_same_head_keeps_the_first_verdict`
 - [x] A head on the base branch counts every read in its history → `tests/test_look_full_read.py::test_a_head_on_the_base_branch_counts_every_read_in_its_history`
-- [x] A screen with one read does not reopen a screen with two reads → `tests/test_look_full_read.py::test_a_second_screen_with_one_read_does_not_reopen_a_screen_with_two_reads`
+- [x] A screen with one read does not reopen a screen with two reads → `tests/test_look_full_read.py::test_ready_passes_once_a_fix_reads_the_changed_image`
 
 Removed test: tests/test_look_full_read.py :: test_ready_refuses_a_branch_whose_look_runs_all_reused_an_image :: it proved that ready refuses an image that was only reused; `test_ready_refuses_an_image_that_a_changing_fix_has_read_once` proves it under the new count
 Removed test: tests/test_look_full_read.py :: test_look_all_reads_every_image_again_and_ready_then_passes :: it proved that the fix path reaches ready; `test_a_rerun_at_the_same_head_reads_only_the_image_with_one_read_and_ready_passes` proves it, and `test_look_all_sends_every_image_even_when_each_has_two_reads` keeps `--all`

@@ -13,11 +13,12 @@ from typing import NamedTuple, cast
 import look
 from challenge import git_text
 from look_answer import fail_parts, part_item, with_opening
+from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
-from look_passes import branch_point, second_read_notice
+from look_passes import branch_point, read_notice
 from look_records import CODE_STAMP, owner_prefixes
 from look_reviewer import folder_proof, run_first_reviewer
-from plans import split_rule_line
+from plans import is_plan_path, split_rule_line
 
 MAX_CITES = 6
 MAX_RANGE_LINES = 120
@@ -99,12 +100,6 @@ def read_cite(root: Path, spec: str, rev: str = "HEAD") -> Cite:
     if end > len(lines):
         raise problem(f"cite `{spec}`: `{path}` has {len(lines)} lines at HEAD")
     return Cite(path, start, end, "".join(lines[start - 1 : end]))
-
-
-def held(part: str) -> str:
-    """The item of a part, with the sentence that may open the part left out."""
-    shown = part_item(part)[1]
-    return " ".join((shown.text if shown else part).split())
 
 
 def code_part(part: str) -> bool:
@@ -361,7 +356,7 @@ def items_text(found: list[Found], items: list[str]) -> str:
 def cites_hold(root: Path, head: str, record: dict[str, object]) -> bool:
     """True when each disproved dispute of the record still has its cited bytes at this head; a clean record that rests on a dispute carries to a later head only while they hold."""
     for entry in cast(list[dict[str, object]], record.get("disputes", [])):
-        if entry.get("verdict") != "disproved":
+        if entry.get("verdict") not in ("disproved", "decision"):
             continue
         for cite in cast(list[dict[str, object]], entry.get("cites", [])):
             spec = f"{cite['path']}:{cite['from']}-{cite['to']}"
@@ -392,7 +387,74 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def decision_cites(
+    root: Path, record: dict[str, object], cites: list[Cite]
+) -> list[str]:
+    """The places (`<plan>:<line>`) of the Decision lines of a plan's ux_reference that the cites hold. A cited Decision line that the reviewer of this record did not get is refused."""
+    given = set(cast(list[str], record.get("decisions", [])))
+    found: list[str] = []
+    for cite in cites:
+        if not is_plan_path(Path(cite.path)):
+            continue
+        spec = f"HEAD:{cite.path}"
+        shown = subprocess.run(
+            ["git", "show", spec], cwd=root, capture_output=True, check=True
+        )
+        for entry in decisions_of(cite.path, shown.stdout):
+            place = entry.partition(" ")[0]
+            if not cite.start <= int(place.rpartition(":")[2]) <= cite.end:
+                continue
+            if entry not in given:
+                raise problem(
+                    f"the Decision line {place} was not passed to the reviewer of this "
+                    f"record; run `look --plan {cite.path}` first"
+                )
+            found.append(place)
+    return found
+
+
+def by_decision(
+    record: dict[str, object], items: list[str], found: list[Found], places: list[str]
+) -> str:
+    """Move each item of the group out of its Fail line, as not counted against the cited decisions, and return the reason. Only a judgement item can go against a decision."""
+    from ui_measure import MEASURED_KINDS
+
+    if any(
+        (shown := part_item(each)[1]) is None or shown.kind in MEASURED_KINDS
+        for each in items
+    ):
+        raise problem(
+            "a Decision line clears only a judgement item; dispute a measured item "
+            "with its measured fact or the markup"
+        )
+    reason = f"against decision {', '.join(places)}"
+    labels = {each.label for each in found}
+    lines, moved = drop_parts(
+        cast(list[str], record["rules"]),
+        lambda label, part: reason if label in labels and held(part) in items else None,
+    )
+    record["rules"] = lines
+    record["not_counted"] = [*cast(list[object], record.get("not_counted", [])), *moved]
+    failed = any(split_rule_line(line)[1] == "Fail" for line in lines)
+    record["outcome"] = "findings" if failed else "clean"
+    return reason
+
+
+def cite_entries(cites: list[Cite]) -> list[dict[str, object]]:
+    return [
+        {
+            "path": cite.path,
+            "from": cite.start,
+            "to": cite.end,
+            "sha256": hashlib.sha256(cite.text.encode()).hexdigest(),
+        }
+        for cite in cites
+    ]
+
+
 def dispute(root: Path, args: argparse.Namespace) -> int:
+    from look_passes import with_cleared
+
     images = look.image_files(args.images)
     if args.plan or args.all:
         raise problem("--plan and --all do not apply to a dispute")
@@ -412,6 +474,20 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         raise problem("no findings record at this head for these images; run `look`")
     item = " ".join(args.dispute.split())
     found, items = group_of(record, item)
+    entry: dict[str, object] = {
+        "item": item,
+        "items": items,
+        "rules": sorted({each.label for each in found}),
+        "cites": cite_entries(cites),
+    }
+    if places := decision_cites(root, record, cites):
+        if args.measured:
+            raise problem("a cite of a Decision line takes no --measured")
+        said = by_decision(record, items, found, places)
+        with_cleared(record, head)
+        entry.update(verdict="decision", relied=", ".join(places))
+        record["disputes"] = [*record.get("disputes", []), entry]
+        return settled(root, head, path, record, f"Look dispute at {head}: {said}")
     frames = list(dict.fromkeys(frame_of(each) for each in items))
     shown: list[tuple[Path, str, str]] = []
     for frame in frames:
@@ -427,32 +503,29 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     reviewer, session, answer = ask(root, args.host, shown, prompt)
     verdict, relied = verdict_of(answer, cites, measured)
     decided(record, items, found, verdict, relied)
-    record["disputes"] = [
-        *record.get("disputes", []),
-        {
-            "item": item,
-            "items": items,
-            "rules": sorted({each.label for each in found}),
-            "cites": [
-                {
-                    "path": cite.path,
-                    "from": cite.start,
-                    "to": cite.end,
-                    "sha256": hashlib.sha256(cite.text.encode()).hexdigest(),
-                }
-                for cite in cites
-            ],
-            **({"measured": args.measured} if args.measured else {}),
-            "verdict": verdict,
-            "relied": relied,
-            "reviewer": reviewer,
-            "session": session,
-        },
-    ]
+    entry.update(
+        **({"measured": args.measured} if args.measured else {}),
+        verdict=verdict,
+        relied=relied,
+        reviewer=reviewer,
+        session=session,
+    )
+    record["disputes"] = [*record.get("disputes", []), entry]
+    return settled(
+        root, head, path, record, f"Look dispute by {reviewer} at {head}: {verdict}"
+    )
+
+
+def settled(
+    root: Path, head: str, path: Path, record: dict[str, object], said: str
+) -> int:
+    """Save the record of a dispute and print what it decided."""
     path.write_text(json.dumps(record, indent=2) + "\n")
-    print(f"Look dispute by {reviewer} at {head}: {verdict}")
+    print(said)
     print(f"Record: {path}")
     if record["outcome"] == "clean":
         print(f"Paste this into the PR body:\n{look.block_text(record)}")
-        second_read_notice(root, head, branch_point(root, head), record)
+        read_notice(root, head, branch_point(root, head), record)
+    elif extra := block_lines(record):
+        print("\n".join(extra))
     return 0 if record["outcome"] == "clean" else 1

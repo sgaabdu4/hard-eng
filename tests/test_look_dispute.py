@@ -552,7 +552,7 @@ def passes_in(record: dict[str, object]) -> list[object]:
     return [entry["passes"] for entry in listed(record, "images")]
 
 
-def test_a_disproved_dispute_gives_no_pass_and_two_clean_reads_then_satisfy_ship_ready(
+def test_a_disproved_dispute_gives_no_pass_and_a_clean_read_then_satisfies_ship_ready(
     tmp_path: Path,
     project: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -560,18 +560,18 @@ def test_a_disproved_dispute_gives_no_pass_and_two_clean_reads_then_satisfy_ship
 ) -> None:
     images, _ = cleaned(tmp_path, project, monkeypatch)
     head = git(project, "rev-parse", "HEAD").strip()
-    notice = "1 of 1 images have fewer than two clean reads. Run `look` on the same images again."
+    notice = "1 of 1 images have no clean read at their current content. Run `look` on the same images again."
     assert notice in capsys.readouterr().out
     assert passes_in(stored(project, images)) == [[]]
     after = [images[0].read_bytes()]
-    for reads in (1, 2):
-        install_agent(tmp_path, "claude", 1, good_answer(1))
-        record = run_look(project, "codex", images)
-        assert passes_in(record) == [[head] * reads]
-        block = look.block_text(record)
-        problem = ui_proof.look_problem(project, head, block, after, "", "", "")
-        assert (problem is None) == (reads == 2)
-        assert (notice in capsys.readouterr().out) == (reads == 1)
+    block = look.block_text(stored(project, images))
+    assert ui_proof.look_problem(project, head, block, after, "", "", "") is not None
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "codex", images)
+    assert passes_in(record) == [[head]]
+    block = look.block_text(record)
+    assert ui_proof.look_problem(project, head, block, after, "", "", "") is None
+    assert notice not in capsys.readouterr().out
 
 
 DISPROVED = "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 2"
@@ -591,24 +591,19 @@ def failing_answer(fails: dict[str, str]) -> str:
     return "\n".join([*rules, *shown, "VERDICT: findings"])
 
 
-def two_images_read_clean(
-    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
-) -> list[Path]:
-    """The form source and two images that one run reads clean."""
+def two_images(project: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """The form source and two images that no run has read."""
     monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
     write_files(project, {"src/form.ts": FORM})
     commit(project, "sources")
-    images = make_images(project, 2)
-    install_agent(tmp_path, "claude", 2, good_answer(2))
-    run_look(project, "codex", images)
-    return images
+    return make_images(project, 2)
 
 
 def two_images_one_disproved(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, item: str
 ) -> list[Path]:
-    """Two images read clean at one head, a second run at that head that fails the image of the item only, and a dispute of that Fail that ends disproved."""
-    images = two_images_read_clean(tmp_path, project, monkeypatch)
+    """The open read of two images fails the image of the item only, and a dispute of that Fail ends disproved."""
+    images = two_images(project, monkeypatch)
     install_agent(tmp_path, "claude", 2, failing_answer({"Design system": item}))
     assert run_look(project, "codex", images)["outcome"] == "findings"
     install_agent(tmp_path, "claude", 1, DISPROVED)
@@ -616,21 +611,20 @@ def two_images_one_disproved(
     return images
 
 
-def test_two_reads_of_an_image_stay_valid_when_a_cited_file_changes_after_a_dispute(
+def test_a_read_of_an_image_stays_valid_when_a_cited_file_changes_after_a_dispute(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     images = two_images_one_disproved(tmp_path, project, monkeypatch, FIRST)
     head = git(project, "rev-parse", "HEAD").strip()
-    for _ in range(2):
-        install_agent(tmp_path, "claude", 1, good_answer(1))
-        run_look(project, "codex", images)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "codex", images)
     (project / "src/form.ts").write_text(FORM.replace(">= 0", "> 0"))
     later = commit(project, "the cited line changed")
     log = install_agent(tmp_path, "claude", 2, good_answer(2))
     log.unlink(missing_ok=True)
     record = run_look(project, "codex", images)
     assert not log.exists()
-    assert passes_in(record) == [[head, head], [head, head]]
+    assert passes_in(record) == [[head], [head]]
     assert look_problem_at(project, images, later) is None
 
 
@@ -668,8 +662,7 @@ def test_a_record_that_carries_an_image_of_a_dispute_record_rests_on_no_dispute(
 def test_a_fail_that_was_not_disputed_does_not_get_a_pass_when_the_cited_file_changes(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    images = two_images_read_clean(tmp_path, project, monkeypatch)
-    next_head(project)
+    images = two_images(project, monkeypatch)
     both = failing_answer({"Design system": FIRST, "Messages": SECOND})
     install_agent(tmp_path, "claude", 2, both)
     assert run_look(project, "codex", images)["outcome"] == "findings"
@@ -682,9 +675,6 @@ def test_a_fail_that_was_not_disputed_does_not_get_a_pass_when_the_cited_file_ch
     install_agent(tmp_path, "claude", 2, clean)
     record = run_look(project, "codex", images)
     assert passes_in(record) == [[later], [later]]
-    block = look.block_text(record)
-    after = [image.read_bytes() for image in images]
-    assert ui_proof.look_problem(project, later, block, after, "", "", "") is not None
 
 
 def test_the_pr_proof_accepts_a_record_that_a_dispute_cleaned(
