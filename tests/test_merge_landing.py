@@ -1,6 +1,5 @@
 """A merge that lands while its command fails is proved, never sent twice; a rate limit is waited out a bounded number of times."""
 
-import time
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
@@ -29,7 +28,7 @@ def merge_calls(calls: list[tuple[str, ...]]) -> list[tuple[str, ...]]:
 @pytest.fixture
 def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     waited = list[float]()
-    monkeypatch.setattr(time, "sleep", waited.append)
+    monkeypatch.setattr(merge_landing, "sleep", waited.append)
     return waited
 
 
