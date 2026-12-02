@@ -880,6 +880,28 @@ def _download_all(
     return [store[u] for u in urls]
 
 
+def attachment_kinds(
+    root: Path,
+    urls: list[str],
+    check: Callable[[Path, str], str],
+    fetch: Callable[[Path, str], tuple[str, bytes]] | None,
+) -> tuple[dict[str, str], dict[str, bytes]]:
+    """The type of each attachment, and the bytes of each After image that `fetch` read in full; the others get only `check`."""
+    after = set(urls[len(urls) // 2 :])
+    fetched: dict[str, bytes] = {}
+
+    def kind_of(url: str) -> str:
+        if fetch is None or url not in after:
+            return check(root, url)
+        kind, data = fetch(root, url)
+        if kind.startswith("image/"):
+            fetched[url] = data
+        return kind
+
+    unique = list(dict.fromkeys(urls))
+    return dict(zip(unique, parallel_map(kind_of, unique), strict=True)), fetched
+
+
 class Described(Protocol):
     @property
     def body(self) -> str: ...
@@ -898,7 +920,7 @@ def ui_evidence(
     check_attachment: Callable[[Path, str], str],
     merged: str | None = None,
     gitlab: tuple[str, str | None] | None = None,
-    fetched: Mapping[str, bytes] | None = None,
+    fetch: Callable[[Path, str], tuple[str, bytes]] | None = None,
 ) -> None:
     """Raise ValueError when a PR that changes a UI file lacks its screen evidence. `merged` is the merge commit of a PR that is already merged (the delivered stage); without it the stage is ready, which also needs one full look read. A merged PR whose head cannot be captured again is judged a second time at the merge commit."""
     from ship_evidence import attachment_urls
@@ -907,14 +929,7 @@ def ui_evidence(
         urls = attachment_urls(
             pull.body, file_names(files, patterns), patterns, gitlab=gitlab
         )
-        unique_urls = list(dict.fromkeys(urls))
-        kinds = dict(
-            zip(
-                unique_urls,
-                parallel_map(lambda u: check_attachment(root, u), unique_urls),
-                strict=True,
-            )
-        )
+        kinds, fetched = attachment_kinds(root, urls, check_attachment, fetch)
     except ValueError as error:
         if not merged:
             raise
@@ -927,7 +942,7 @@ def ui_evidence(
     from ship_evidence import keep_captures, kept_captures, merged_problem
 
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
-    downloaded = {url: fetched[url] for url in after} if fetched is not None else {}
+    downloaded = {url: fetched[url] for url in after} if fetch is not None else {}
     kept = kept_captures(root, pull.head_sha) if merged else None
 
     def judged_at(commit: str, saved: Path | None = None) -> str | None:

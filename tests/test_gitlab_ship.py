@@ -164,8 +164,8 @@ def _bytes_router(
         del timeout
         if calls is not None:
             calls.append((hostname or "", *extra, endpoint))
-        raw = responses[(hostname, endpoint)]
-        return raw if "--include" in extra else raw.partition(b"\r\n\r\n")[2]
+        assert "--include" in extra
+        return responses[(hostname, endpoint)]
 
     return fake_glab_bytes
 
