@@ -190,16 +190,19 @@ def _base_gitlab_responses(
     }
 
 
-def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def gitlab_merge_world(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on_merge: Callable[[dict[str, str]], None] | None = None,
+) -> tuple[Path, str, dict[str, str], list[tuple[str, ...]]]:
+    """A task repository and a stand-in glab that serves the MR from `state`; the default merge lands."""
     url = "https://git.corp.example/org/sub/repo/-/merge_requests/19"
     repo, base_sha, head_sha = _make_gitlab_repo(
         tmp_path, "https://git.corp.example/org/sub/repo.git"
     )
     enc = "org%2Fsub%2Frepo"
     calls: list[tuple[str, ...]] = []
-    state = {"merged": False}
+    state = {"state": "opened", "head": head_sha}
     responses = {
         **_base_gitlab_responses(enc, "org/sub/repo", base_sha, head_sha, pid=501),
         f"projects/{enc}/pipelines": [
@@ -228,12 +231,9 @@ def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
     router = _api_router(
         responses,
         calls,
-        on_merge=lambda: state.update(merged=True),
+        on_merge=lambda: (on_merge or (lambda now: now.update(state="merged")))(state),
         dynamic_mr=lambda: _fake_mr(
-            base_sha,
-            head_sha,
-            state="merged" if state["merged"] else "opened",
-            merge_commit_sha=None,
+            base_sha, state["head"], state=state["state"], merge_commit_sha=None
         ),
         mr_key=f"projects/{enc}/merge_requests/19",
     )
@@ -246,7 +246,14 @@ def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
     monkeypatch.setattr(forge, "glab", router)
     monkeypatch.setattr(gitlab_ship, "glab", router)
     monkeypatch.setattr(gitlab_ship, "_delivered", fake_delivered)
+    return repo, url, state, calls
 
+
+def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, url, state, calls = gitlab_merge_world(tmp_path, monkeypatch)
+    head_sha = state["head"]
     shipment = shipping.verify(repo, None, url, "ready")
     assert shipment.method == "rebase"
     assert shipment.head_sha == head_sha
