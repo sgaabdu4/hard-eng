@@ -14,7 +14,7 @@ Deliverables: None
 
 - The reviewer reads the whole change, proves each finding by a sequence that real use can reach, and reports one mistake in several places once: In scope — The reviewer reads the whole change and reports one mistake in several places once
 - The reviewer asks which parts the outcome does not need, with removal as the remedy: In scope — The reviewer asks which parts the outcome does not need
-- A later review names what a fix left behind and can ask to cut a fix back: In scope — A re-review names what a fix left behind and can ask to cut a fix back
+- A later review names what a fix left behind and can ask to cut a fix back: In scope — The round after findings only checks the points of the last review, by the rule of `features/review-ends`
 - The working session checks a finding first, fixes every place of the mistake and adds no machinery: In scope — Findings tell the working session to fix every place and add no machinery
 - A weight on each finding: Proposal — two weights, `must fix` and `worth fixing`, written after the file:line so that the merge check still reads the finding, and both still need a fix or a `Review declined:` line, because Hard Eng has no person at the gate who could approve a finding as a follow-up, as that project has; yes — user, answer "yes do what he did then so ours is better" in session, 2026-12-01, to the list of rules that named the weight
 - A limit on the number of rounds: Proposal — no hard limit. That project stops its own fix rounds at a count per run and then waits for a person (the count for review is 0 by default), sets no default limit on rounds that a person asks for, and lets a repository turn on a limit that parks a change and never approves it. Hard Eng has no person in the loop to wait for, so its own rule stands in: from the third round with findings the command prints a question to ask of each real finding, whether the intended outcome needs the part that holds the fault; yes — user, answer "yes do what he did then so ours is better" in session, 2026-12-01, to the summary that named its default as no limit
@@ -48,7 +48,7 @@ Authority: Explicit: the maintainer asked for it in session with the words under
 
 - [x] The reviewer reads the whole change and reports one mistake in several places once → `tests/test_challenge_rules.py::test_the_reviewer_reads_the_whole_change_and_reports_one_mistake_in_several_places_once`
 - [x] The reviewer asks which parts the outcome does not need → `tests/test_challenge_rules.py::test_the_reviewer_asks_which_parts_the_outcome_does_not_need`
-- [x] A re-review names what a fix left behind and can ask to cut a fix back → `tests/test_challenge_rules.py::test_a_re_review_names_what_a_fix_left_behind_and_can_ask_to_cut_a_fix_back`
+- [x] The round after findings only checks the points of the last review, by the rule of `features/review-ends` → `tests/test_challenge_rules.py::test_the_round_after_findings_only_checks_the_points_of_the_last_review`
 - [x] Findings tell the working session to fix every place and add no machinery → `tests/test_challenge_rules.py::test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery`
 - [x] The reviewing session gets no fix rules and the working session does → `tests/test_challenge_rules.py::test_the_reviewing_session_gets_no_fix_rules_and_the_working_session_does`
 - [x] Each place of a weighted finding needs its own answer before ship → `tests/test_challenge_rules.py::test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship`

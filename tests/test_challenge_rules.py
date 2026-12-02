@@ -6,7 +6,14 @@ import challenge
 import challenge_host
 import pytest
 from conftest import commit, fake_cli, git
-from test_challenge import FINDING, big, first_review, prompt_of, prompt_sent
+from test_challenge import (
+    FINDING,
+    big,
+    first_review,
+    prompt_of,
+    prompt_sent,
+    record_of,
+)
 from test_challenge_host import ASKER, CODEX, asked, session
 from test_ship_review_findings import declined_plan, review_with
 
@@ -55,17 +62,68 @@ def next_round(branch: Path, tmp_path: Path, value: int, output: str = FINDING) 
     return log
 
 
-def test_a_re_review_names_what_a_fix_left_behind_and_can_ask_to_cut_a_fix_back(
+NEW = "src/z.py:1 `must fix` a fault that no earlier review named\n"
+
+
+def test_the_reviewer_sorts_each_point_and_leaves_out_the_remote_and_the_unneeded(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert "This is the one open round for this change" in prompt
+    assert "decide which of three kinds it is" in prompt
+    assert "two sessions that act in the same second" in prompt
+    assert "a case that does not fail in normal work; leave it out" in prompt
+    assert "needs no fix and no answer" in prompt
+    assert "a rare one counts" not in prompt
+
+
+def test_the_round_after_findings_only_checks_the_points_of_the_last_review(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first_review(branch, tmp_path, monkeypatch)
     prompt = prompt_of(next_round(branch, tmp_path, 4, "VERDICT: clean"))
-    assert "caused the fault, missed this place or moved the fault here" in prompt
-    assert "list every place that remains" in prompt
-    assert "list each fault on its own line that begins with its file:line" in prompt
-    assert "list every fault of that focus." in prompt
-    assert "not of the whole change" not in prompt
-    assert "cut that fix back to the smallest one its finding needed" in prompt
+    assert "This is a closing round" in prompt
+    assert "a new point does not count, in old code or in a fix" in prompt
+    assert "src/a.py:3 breaks when the list is empty" in prompt
+    assert "sort it again into the three kinds" in prompt
+    assert "list every fault you can prove" not in prompt
+
+
+def test_a_new_point_in_a_closing_round_is_not_counted_and_the_round_is_clean(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_review(branch, tmp_path, monkeypatch)
+    next_round(branch, tmp_path, 4, NEW + "VERDICT: findings")
+    record = record_of(branch)
+    text = Path(record["output"]).read_text()
+    assert record["outcome"] == "clean"
+    assert "Not counted, new in a closing round: src/z.py:1" in text
+    assert text.endswith("VERDICT: clean\n")
+    note = challenge.shipping_note(branch, git(branch, "rev-parse", "HEAD"))
+    assert note == "Independent review by codex: clean, closing round"
+
+
+def test_a_point_that_is_still_open_keeps_the_closing_round_at_findings(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_review(branch, tmp_path, monkeypatch)
+    next_round(branch, tmp_path, 4, NEW + FINDING)
+    record = record_of(branch)
+    head = git(branch, "rev-parse", "HEAD")
+    assert record["outcome"] == "findings"
+    assert challenge.unanswered_findings(branch, record, head) == ["src/a.py:3"]
+
+
+@pytest.mark.parametrize(
+    "first", ["VERDICT: clean", "It breaks somewhere.\nVERDICT: findings"]
+)
+def test_the_round_after_a_clean_review_or_after_points_with_no_place_is_open(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    first_review(branch, tmp_path, monkeypatch, first)
+    prompt = prompt_of(next_round(branch, tmp_path, 4, "VERDICT: clean"))
+    assert "This is a closing round" not in prompt
+    assert "list every fault you can prove" in prompt
 
 
 def test_findings_tell_the_working_session_to_fix_every_place_and_add_no_machinery(
@@ -146,5 +204,6 @@ def test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship(
     )
     head = review_with(branch, tmp_path, monkeypatch, PLACES)
     assert (
-        challenge.shipping_note(branch, head) == "Independent review by codex: findings"
+        challenge.shipping_note(branch, head)
+        == "Independent review by codex: findings, closing round"
     )
