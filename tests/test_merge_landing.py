@@ -6,6 +6,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import gitlab_ship
+import merge_landing
 import pytest
 import ship_actions
 import shipping
@@ -157,6 +158,8 @@ def test_an_open_draft_gets_the_ready_refusal_with_no_extra_read(
 ) -> None:
     repo, url, state, calls = gitlab_merge_world(tmp_path, monkeypatch)
     state["draft"] = "yes"
+    started = Mock(side_effect=AssertionError("the recovery started"))
+    monkeypatch.setattr(merge_landing, "git", started)
     reads = list[int]()
     for stage in ("ready", "merge"):
         calls.clear()
@@ -165,6 +168,7 @@ def test_an_open_draft_gets_the_ready_refusal_with_no_extra_read(
         reads.append(len(calls))
     assert reads[0] == reads[1]
     assert merge_calls(calls) == []
+    started.assert_not_called()
 
 
 @pytest.mark.parametrize("in_run", [True, False])

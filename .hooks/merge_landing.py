@@ -185,6 +185,6 @@ def stage_proof(
     try:
         return verify(root, plan, url, proof), False
     except NotOpen as refused:
-        if stage != "merge":
+        if stage != "merge" or refused.pull.state == "open":
             raise
         return merged_before(root, plan, request(url), refused, verify), True
