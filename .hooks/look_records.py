@@ -158,9 +158,9 @@ def branch_heads(root: Path, head: str) -> set[str]:
     heads: set[str] = set()
     for entry in entries:
         commit, _, subject = entry.partition("\0")
+        heads.add(commit)
         if subject.startswith(RESETS):
             break
-        heads.add(commit)
     return heads if head in heads else set()
 
 

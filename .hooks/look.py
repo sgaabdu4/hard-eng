@@ -611,7 +611,7 @@ def review(
             held=held,
             unmeasured=unmeasured,
             decisions=decisions,
-            ends=ends.note(),
+            ends=ends.note(unmeasured),
         )
         reviewer, fresh, result, problem, skipped = run_first_reviewer(
             host, folder, prompt, root

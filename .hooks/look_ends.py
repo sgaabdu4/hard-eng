@@ -32,6 +32,11 @@ UNTOUCHED_NOTE = (
     "has the same bytes: {names}. Code does not count a [judgement] item on them; an "
     "item of a measured kind still counts."
 )
+MEASURED_NOTE = (
+    " These images have no measured values, so an item under one of these rules also "
+    "counts in every read. Report each one that the images show, also a new one: "
+    "{rules}."
+)
 NO_POINT = (
     "Hard Eng: look: this head has no branch point (the base is not known, or the head "
     "is on the base itself), so no picture counts as untouched."
@@ -102,12 +107,16 @@ class Ends:
             if picture := self.ids.get(str(entry["name"])):
                 entry["picture"] = picture
 
-    def note(self) -> str:
-        """The text that tells the reviewer which images are in a closing read and which ones the change did not touch."""
+    def note(self, unmeasured: bool = False) -> str:
+        """The text that tells the reviewer which images are in a closing read and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count."""
         closing = sorted(self.closing - self.untouched)
         text = CLOSING_NOTE.format(names=", ".join(closing)) if closing else ""
         if self.untouched:
             text += UNTOUCHED_NOTE.format(names=", ".join(sorted(self.untouched)))
+        if text and unmeasured:
+            text += MEASURED_NOTE.format(
+                rules=", ".join(sorted(reviewer_measured_names()))
+            )
         return text
 
 

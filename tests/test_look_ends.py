@@ -160,10 +160,10 @@ def ui_measure_sha(image: Path) -> str:
     return look.sha256(image.read_bytes())
 
 
-def fixed_after_findings(
+def closing_read(
     tmp_path: Path, project: Path, second: str
-) -> dict[str, object]:
-    """A first read fails the cramped card; a fix changes the picture, and the next read answers `second`."""
+) -> tuple[dict[str, object], Path]:
+    """A first read fails the cramped card; a fix changes the picture, and the next read answers `second`. Returns its record and the log of its reviewer."""
     (project / ".gitignore").write_text(".hard-eng/\n")
     commit(project, "inputs")
     images = make_images(project, 1)
@@ -171,8 +171,23 @@ def fixed_after_findings(
     assert run_look(project, "claude", images)["outcome"] == "findings"
     images[0].write_bytes(PNG + b"fixed" * 4)
     next_head(project)
-    install_agent(tmp_path, "claude", 1, second)
-    return run_look(project, "claude", images)
+    log = install_agent(tmp_path, "claude", 1, second)
+    return run_look(project, "claude", images), log
+
+
+def fixed_after_findings(
+    tmp_path: Path, project: Path, second: str
+) -> dict[str, object]:
+    return closing_read(tmp_path, project, second)[0]
+
+
+def test_a_closing_read_of_a_screen_with_no_measure_record_asks_for_each_fault_of_a_measured_rule(
+    tmp_path: Path, project: Path
+) -> None:
+    text = prompt_text(closing_read(tmp_path, project, answer(1, NEW, GONE))[1])
+    asked = text.partition("also counts in every read. Report each one")[2]
+    assert "This is a closing read" in text
+    assert "Widths" in asked and "Accessibility" in asked
 
 
 def test_a_new_judgement_item_in_a_closing_read_is_not_counted_and_the_read_is_clean(
@@ -315,21 +330,23 @@ def test_a_decision_dispute_gives_a_read_only_to_the_picture_that_it_cleared(
     ]
 
 
+@pytest.mark.parametrize("checked_out_again", [False, True])
 def test_closing_reads_earlier_points_and_reads_hold_across_a_rebase(
-    tmp_path: Path, project: Path
+    tmp_path: Path, project: Path, checked_out_again: bool
 ) -> None:
     (project / ".gitignore").write_text(".hard-eng/\n")
     commit(project, "inputs")
     base = git(project, "branch", "--show-current").strip()
-    git(project, "checkout", "-q", "-b", "feat")
+    git(project, "checkout", "-q", "-b", "work")
     next_head(project)
+    git(project, "checkout", "-q", "-b", "feat") if checked_out_again else None
     images = make_images(project, 2)
     install_agent(tmp_path, "claude", 2, answer(2, "image-2.png: the card is cramped"))
     assert run_look(project, "claude", images)["outcome"] == "findings"
     git(project, "checkout", "-q", base)
     (project / "base.txt").write_text("the base moves on\n")
     commit(project, "base change")
-    git(project, "checkout", "-q", "feat")
+    git(project, "checkout", "-q", "feat" if checked_out_again else "work")
     git(project, "rebase", "-q", base)
     images[1].write_bytes(PNG + b"fixed" * 4)
     log = install_agent(tmp_path, "claude", 1, answer(1, NEW, GONE))
