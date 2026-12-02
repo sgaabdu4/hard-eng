@@ -2,6 +2,7 @@
 
 import fnmatch
 import re
+import shutil
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -177,3 +178,39 @@ def later_base_commits(
         else:
             judged.append(commit)
     return judged, refused
+
+
+def kept_captures(root: Path, head: str) -> Path | None:
+    """The folder of the capture records that ready kept for this head, when ready kept any."""
+    from challenge import store
+
+    folder = store(root, head, "browser")
+    return folder if folder.is_dir() else None
+
+
+def keep_captures(root: Path, head: str, digests: list[str], plan_text: str) -> None:
+    """Keep the capture records that ready judged for this head where every checkout of the repository finds them: every width of each capture set of an After image, and both sets of the plan's unchanged pair."""
+    from challenge import store
+    from ui_proof import (
+        CAPTURE_NAME,
+        UNCHANGED_LINE,
+        _stem,
+        browser_record_files,
+        reference_section,
+    )
+
+    items = browser_record_files(root)
+    stems = {_stem(record) for _, record in items if record["sha256"] in digests}
+    if pair := UNCHANGED_LINE.match(reference_section(plan_text)):
+        stems |= {
+            name[1]
+            for link in (pair[1], pair[2])
+            if (name := CAPTURE_NAME.fullmatch(Path(link).name))
+        }
+    folder = store(root, head, "browser")
+    if folder.is_dir():
+        shutil.rmtree(folder)
+    for path, record in items:
+        if _stem(record) in stems:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / path.name).write_bytes(path.read_bytes())

@@ -84,12 +84,26 @@ def merged(
             data = json.loads(record.read_text())
             record.write_text(json.dumps({**data, "commit": taken_at}))
     block = look.block_text(write_look(root, served, after))
+    body = f"{_UI_BODY}\n{block}\n{_UNDO}" if attached else _UNDO
+    mark_merged(monkeypatch, fake, merge, remote_base, body)
+    serve_attachments(monkeypatch, after)
+    return root
+
+
+def mark_merged(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeGitHub,
+    merge: str,
+    remote_base: str,
+    body: str,
+) -> None:
+    """The PR is merged as `merge` with this body, its checks passed there, and the remote base branch points to `remote_base`."""
     fake.pulls[0].update(
         state="closed",
         merged=True,
         merged_at="2026-09-10T11:00:00Z",
         merge_commit_sha=merge,
-        body=f"{_UI_BODY}\n{block}\n{_UNDO}" if attached else _UNDO,
+        body=body,
     )
     fake.check_payload = [
         {
@@ -105,7 +119,6 @@ def merged(
             ],
         }
     ]
-    serve_attachments(monkeypatch, after)
     real_git = shipping.git
 
     def controlled_git(path: Path, *args: str) -> str:
@@ -116,7 +129,6 @@ def merged(
         return real_git(path, *args)
 
     monkeypatch.setattr(shipping, "git", controlled_git)
-    return root
 
 
 def delivered(root: Path) -> shipping.Shipment:
