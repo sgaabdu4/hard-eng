@@ -115,7 +115,8 @@ def test_a_review_fix_after_findings_needs_a_new_review_of_the_head(
     with pytest.raises(ValueError, match=head):
         challenge.shipping_note(branch, head)
     head = review_with(branch, tmp_path, monkeypatch, "VERDICT: clean")
-    assert challenge.shipping_note(branch, head) == "Independent review by codex: clean"
+    note = challenge.shipping_note(branch, head)
+    assert note == "Independent review by codex: clean, closing round"
 
 
 def test_a_decline_for_line_30_does_not_answer_a_finding_at_line_3(
