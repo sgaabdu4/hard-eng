@@ -1,10 +1,10 @@
 """Send the merge of a reviewed head, wait out a rate limit, and prove a merge that landed while its command failed."""
 
 import re
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from time import sleep
 
 from forge import gitlab_mr, glab, glab_repo_arg, parse_gitlab_mr_url
 from merge_guard import record_for
@@ -104,7 +104,7 @@ def send_merge(
         except ShippingError as error:
             pause = next(waits, None) if RATE_LIMIT.search(str(error)) else None
             if pause is not None:
-                time.sleep(pause)
+                sleep(pause)
             if _judged(found, lambda: found.read(root), head, error):
                 return CONFIRMED
             if pause is None:
