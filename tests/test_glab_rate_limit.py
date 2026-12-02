@@ -1,10 +1,9 @@
-"""GitLab reads wait out a rate limit inside one run; writes are sent once; a ready run reads each upload once."""
+"""GitLab reads wait out a rate limit inside one run; writes are sent once; a ready run reads each After image once."""
 
 from __future__ import annotations
 
 import json
 import subprocess
-import time
 from pathlib import Path
 
 import forge
@@ -24,14 +23,19 @@ from test_gitlab_ship import (
     _make_gitlab_repo,
 )
 
-REFUSAL = "glab: rate limited by burst_traffic_per_user_free_plan, retry after {}"
+REFUSAL = (
+    "glab: 429 Too Many Requests (HTTP 429)\n"
+    "glab: rate limited by burst_traffic_per_user_free_plan, retry after {}"
+)
+NO_TIME = "glab: 429 Too Many Requests (HTTP 429)"
 PNG = b"\x89PNG\r\n\x1a\n"
 UPLOAD_HEAD = "HTTP/2.0 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n\r\n"
 
 
 def _sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     slept: list[float] = []
-    monkeypatch.setattr(time, "sleep", slept.append)
+    monkeypatch.setattr(forge, "sleep", slept.append)
+    monkeypatch.setattr(forge, "_GIVEN_UP", [])
     return slept
 
 
@@ -95,7 +99,7 @@ def test_a_rate_limit_without_a_time_backs_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     slept = _sleeps(monkeypatch)
-    answers = iter(["glab: 429 Too Many Requests (HTTP 429)", ""])
+    answers = iter([NO_TIME] * 4 + [""])
 
     def run(command: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
         stderr = next(answers)
@@ -103,11 +107,31 @@ def test_a_rate_limit_without_a_time_backs_off(
 
     monkeypatch.setattr(shipping.subprocess, "run", run)
     assert forge.glab_api_json(tmp_path, "projects/10/pipelines", "pipelines") == []
-    assert len(slept) == 1
-    assert slept[0] > 0
+    assert slept == [10.0, 20.0, 40.0, 80.0]
 
 
+@pytest.mark.parametrize(
+    ("wait", "expected"),
+    [("59s", [59.0] * 4), ("2m0s", [120.0, 120.0])],
+    ids=["five-tries", "300-seconds"],
+)
 def test_a_rate_limit_that_does_not_clear_fails_with_the_forge_error_and_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait: str, expected: list[float]
+) -> None:
+    slept = _sleeps(monkeypatch)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        shipping.subprocess, "run", _refusing_run([wait] * 99, b"{}", calls)
+    )
+    with pytest.raises(shipping.ShippingError) as raised:
+        forge.glab_api_json(tmp_path, "projects/10", "GitLab project")
+    assert "rate limited by burst_traffic_per_user_free_plan" in str(raised.value)
+    assert f"waited {sum(expected):g} seconds" in str(raised.value)
+    assert slept == expected
+    assert len(calls) == len(expected) + 1
+
+
+def test_once_one_read_gives_up_no_other_read_of_the_run_waits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     slept = _sleeps(monkeypatch)
@@ -115,13 +139,15 @@ def test_a_rate_limit_that_does_not_clear_fails_with_the_forge_error_and_the_wai
     monkeypatch.setattr(
         shipping.subprocess, "run", _refusing_run(["59s"] * 99, b"{}", calls)
     )
-    with pytest.raises(shipping.ShippingError) as raised:
-        forge.glab_api_json(tmp_path, "projects/10", "GitLab project")
-    assert "rate limited by burst_traffic_per_user_free_plan" in str(raised.value)
-    assert f"waited {sum(slept):g} seconds" in str(raised.value)
-    assert slept == [59.0] * (forge.READ_TRIES - 1)
-    assert sum(slept) <= forge.READ_WAIT_SECONDS
-    assert len(calls) == forge.READ_TRIES
+    errors = []
+    for endpoint in ("projects/10", "projects/10/merge_requests/19", "projects/11"):
+        with pytest.raises(shipping.ShippingError) as raised:
+            forge.glab_api_json(tmp_path, endpoint, "GitLab read")
+        errors.append(str(raised.value))
+    assert sum(slept) == 236.0
+    assert len(calls) == 7
+    assert errors == [errors[0]] * 3
+    assert "waited 236 seconds over 5 tries" in errors[0]
 
 
 def test_a_read_refused_for_another_reason_is_not_tried_again(
@@ -173,7 +199,7 @@ def test_a_rate_limited_write_is_sent_once(
     ],
     ids=["missing", "not-media", "zero-length", "empty-body"],
 )
-def test_the_one_upload_read_still_refuses_a_missing_wrong_or_empty_upload(
+def test_an_upload_read_still_refuses_a_missing_wrong_or_empty_upload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: bytes, message: str
 ) -> None:
     endpoint = f"projects/42/uploads/{'a' * 32}/shot.png"
@@ -189,9 +215,9 @@ def _no_problem(*_arguments: object) -> None:
     return None
 
 
-def test_a_ready_run_reads_each_upload_once_and_the_merge_request_no_more_than_it_needs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _ui_ready_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, draft: bool = False
+) -> tuple[Path, str, list[tuple[str, ...]], list[tuple[str, ...]], list[object]]:
     repo, _, _ = _make_gitlab_repo(tmp_path, "https://gitlab.com/acme/app.git")
     _git(repo, "checkout", "-q", "main")
     gates = json.loads((repo / "hard-eng.gates.json").read_text())
@@ -203,21 +229,17 @@ def test_a_ready_run_reads_each_upload_once_and_the_merge_request_no_more_than_i
     _git(repo, "checkout", "-q", "feat/gitlab")
     _git(repo, "rebase", "-q", "main")
     head_sha = _git(repo, "rev-parse", "HEAD")
-    pairs = 3
-    uploads = {
-        f"{kind}-{n}.png": f"{n}{'a' if kind == 'before' else 'b'}".ljust(32, "0")
-        for n in range(pairs)
-        for kind in ("before", "after")
-    }
+    names = [f"{kind}-{n}.png" for n in range(3) for kind in ("before", "after")]
+    secret = {name: f"{name[0]}{name[-5]}".ljust(32, "0") for name in names}
     body = VALID_BODY + "".join(
-        f"Before: ![b](/uploads/{uploads[f'before-{n}.png']}/before-{n}.png)\n"
-        f"After: ![a](/uploads/{uploads[f'after-{n}.png']}/after-{n}.png)\n"
-        for n in range(pairs)
+        f"{name[0].upper()}{name[1:-6]}: ![x](/uploads/{secret[name]}/{name})\n"
+        for name in names
     )
+    mr = _fake_mr(base_sha, head_sha, body=body) | {"draft": draft}
     enc = "acme%2Fapp"
     responses = {
         **_base_gitlab_responses(enc, "acme/app", base_sha, head_sha),
-        f"projects/{enc}/merge_requests/19": _fake_mr(base_sha, head_sha, body=body),
+        f"projects/{enc}/merge_requests/19": mr,
         f"projects/{enc}/merge_requests/19/diffs": [
             {
                 "new_path": "app.py",
@@ -227,24 +249,53 @@ def test_a_ready_run_reads_each_upload_once_and_the_merge_request_no_more_than_i
         ],
     }
     byte_responses: dict[tuple[str | None, str], bytes] = {
-        ("gitlab.com", f"projects/{enc}/uploads/{secret}/{name}"): (
-            UPLOAD_HEAD.format(12).encode() + PNG + name.encode()[:4]
+        ("gitlab.com", f"projects/{enc}/uploads/{secret[name]}/{name}"): (
+            UPLOAD_HEAD.format(len(PNG + name.encode())).encode() + PNG + name.encode()
         )
-        for name, secret in uploads.items()
+        for name in names
     }
     calls: list[tuple[str, ...]] = []
     byte_calls: list[tuple[str, ...]] = []
+    judged: list[object] = []
+
+    def judge(*arguments: object) -> None:
+        judged.append(arguments[3])
+
     monkeypatch.setattr(forge, "glab", _api_router(responses, calls))
     monkeypatch.setattr(
         gitlab_ship, "glab_api_bytes", _bytes_router(byte_responses, byte_calls)
     )
     monkeypatch.setattr(look, "block_problem", _no_problem)
-    monkeypatch.setattr(ui_proof, "evidence_problem", _no_problem)
-    url = "https://gitlab.com/acme/app/-/merge_requests/19"
+    monkeypatch.setattr(ui_proof, "evidence_problem", judge)
+    return repo, head_sha, calls, byte_calls, judged
 
-    assert shipping.verify(repo, None, url, "ready").head_sha == head_sha
-    assert sorted(call[-1] for call in byte_calls) == sorted(
-        endpoint for _, endpoint in byte_responses
-    )
-    assert not any("Range: bytes=0-63" in call for call in byte_calls)
+
+MR_URL = "https://gitlab.com/acme/app/-/merge_requests/19"
+
+
+def test_a_ready_run_reads_each_after_image_once_and_judges_those_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, head_sha, calls, byte_calls, judged = _ui_ready_run(tmp_path, monkeypatch)
+    assert shipping.verify(repo, None, MR_URL, "ready").head_sha == head_sha
+    ranged = {
+        call[-1].rsplit("/", 1)[1]: "Range: bytes=0-63" in call for call in byte_calls
+    }
+    assert ranged == {
+        f"{kind}-{n}.png": kind == "before"
+        for n in range(3)
+        for kind in ("before", "after")
+    }
+    assert len(byte_calls) == 6
+    assert judged == [[PNG + f"after-{n}.png".encode() for n in range(3)]]
     assert len(calls) == 12
+
+
+def test_a_draft_is_refused_before_the_changed_files_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _, calls, byte_calls, _ = _ui_ready_run(tmp_path, monkeypatch, draft=True)
+    with pytest.raises(shipping.ShippingError, match="open and ready for review"):
+        shipping.verify(repo, None, MR_URL, "ready")
+    assert not any(call[-1].endswith("/diffs") for call in calls)
+    assert byte_calls == []

@@ -7,10 +7,10 @@ import os
 import re
 import shutil
 import subprocess
-import time
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from time import sleep
 from typing import cast
 from urllib.parse import quote, urlparse
 
@@ -32,6 +32,7 @@ DURATION_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
 READ_TRIES = 5
 READ_WAIT_SECONDS = 300.0
 READ_BACKOFF_SECONDS = 10.0
+_GIVEN_UP: list[str] = []
 
 
 def valid_project_path(raw: str) -> str | None:
@@ -248,7 +249,7 @@ def rate_limit_wait(message: str, tries: int) -> float | None:
 
 
 def glab_read[T](read: Callable[[], T]) -> T:
-    """Run one GitLab read; a rate limit waits and reads again, at most READ_TRIES tries and READ_WAIT_SECONDS of waiting."""
+    """Run one GitLab read; a rate limit waits and reads again, at most READ_TRIES tries and READ_WAIT_SECONDS of waiting. Once one read gives up, every later refusal of the process fails with its error."""
     from shipping import ShippingError
 
     tries, waited = 0, 0.0
@@ -260,11 +261,14 @@ def glab_read[T](read: Callable[[], T]) -> T:
             wait = rate_limit_wait(str(error), tries)
             if wait is None:
                 raise
+            if _GIVEN_UP:
+                raise ShippingError(_GIVEN_UP[0]) from error
             if tries >= READ_TRIES or waited + wait > READ_WAIT_SECONDS:
-                raise ShippingError(
+                _GIVEN_UP.append(
                     f"{error}; waited {waited:g} seconds over {tries} tries"
-                ) from error
-            time.sleep(wait)
+                )
+                raise ShippingError(_GIVEN_UP[0]) from error
+            sleep(wait)
             waited += wait
 
 

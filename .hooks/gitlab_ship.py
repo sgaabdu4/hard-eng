@@ -513,18 +513,29 @@ def _validated_upload_target(url: str, *, host: str | None = None) -> tuple[str,
 
 
 def check_gitlab_attachment(
-    root: Path, url: str, *, host: str | None = None
+    root: Path, url: str, *, host: str | None = None, full: bool = False
 ) -> tuple[str, bytes]:
-    """Read a GitLab MR upload once via the REST uploads API; its image or video type and its bytes."""
+    """Read a GitLab MR upload via the REST uploads API: its image or video type, and its bytes (only the first ones unless `full`)."""
     target_host, endpoint = _validated_upload_target(url, host=host)
+    extra = ("--method", "GET", "--include")
     try:
-        raw = glab_api_bytes(
-            root,
-            endpoint,
-            hostname=target_host,
-            extra=("--method", "GET", "--include"),
-            timeout=120.0,
-        )
+        if full:
+            raw = glab_api_bytes(
+                root, endpoint, hostname=target_host, extra=extra, timeout=120.0
+            )
+        else:
+            try:
+                raw = glab_api_bytes(
+                    root,
+                    endpoint,
+                    hostname=target_host,
+                    extra=(*extra, "-H", "Range: bytes=0-63"),
+                    timeout=30.0,
+                )
+            except ShippingError:
+                raw = glab_api_bytes(
+                    root, endpoint, hostname=target_host, extra=extra, timeout=30.0
+                )
     except ShippingError as error:
         raise ShippingError(
             f"UI evidence attachment is unavailable: {url} ({error})"
@@ -570,8 +581,7 @@ def _gitlab_ready_state(
     host: str,
     project: str,
     iid: int,
-    files: list[dict[str, JsonValue]],
-) -> None:
+) -> list[dict[str, JsonValue]] | None:
     require_open(pull, "MR")
     if branch != pull.head_ref or local_head != pull.head_sha:
         raise ShippingError("local task branch or HEAD does not match MR")
@@ -583,6 +593,9 @@ def _gitlab_ready_state(
     from ship_record import route
 
     found = route(root, pull, policy["base"])
+    files = (
+        gitlab_changed_files(root, host, project, iid) if policy["ui_paths"] else None
+    )
     if problem := (
         gitlab_mr_text_problem(pull, root, host, project, iid, files)
         or body_problem(pull.body)
@@ -595,6 +608,7 @@ def _gitlab_ready_state(
         raise ShippingError(
             f"MR mergeability is not clean ({pull.mergeable_state or 'unknown'})"
         )
+    return files
 
 
 def _resolve_gitlab_scope(
@@ -628,7 +642,8 @@ def _verify_gitlab_files(
     stage: str,
     host: str,
     project: str,
-    files: list[dict[str, JsonValue]],
+    iid: int,
+    files: list[dict[str, JsonValue]] | None,
     merged_sha: str | None,
 ) -> None:
     from ship_scope import plan_in
@@ -636,6 +651,8 @@ def _verify_gitlab_files(
 
     if not (policy["ui_paths"] or (stage == "delivered" and resolved_plan is None)):
         return
+    if files is None:
+        files = gitlab_changed_files(resolved_root, host, project, iid)
     if (
         stage == "delivered"
         and resolved_plan is None
@@ -646,12 +663,6 @@ def _verify_gitlab_files(
         )
     if not policy["ui_paths"]:
         return
-    fetched: dict[str, bytes] = {}
-
-    def check(root: Path, url: str) -> str:
-        kind, fetched[url] = check_gitlab_attachment(root, url, host=host)
-        return kind
-
     try:
         ui_evidence(
             resolved_root,
@@ -659,10 +670,10 @@ def _verify_gitlab_files(
             files,
             policy["ui_paths"],
             resolved_plan,
-            check,
+            lambda r, u: check_gitlab_attachment(r, u, host=host)[0],
             merged_sha,
             gitlab=(host, project),
-            fetched=fetched,
+            fetch=lambda r, u: check_gitlab_attachment(r, u, host=host, full=True),
         )
     except ValueError as error:
         raise ShippingError(str(error)) from error
@@ -689,11 +700,6 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
     _clean(resolved_root)
     pull, proj = fetch_gitlab_pull(resolved_root, host, project, iid)
     resolved_plan, target = _resolve_gitlab_scope(resolved_root, plan, pull, policy)
-    files = (
-        gitlab_changed_files(resolved_root, host, project, iid)
-        if policy["ui_paths"] or (stage == "delivered" and resolved_plan is None)
-        else []
-    )
     reject_attribution(resolved_root, "pr", pull.body, "MR description", ShippingError)
     if not base_matches(resolved_root, pull, policy["base"]):
         raise ShippingError("MR target branch does not match shipping policy")
@@ -706,21 +712,13 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
     )
     with Noted(rule_note):
         if stage == "ready":
-            _gitlab_ready_state(
-                resolved_root,
-                pull,
-                policy,
-                branch,
-                local_head,
-                host,
-                project,
-                iid,
-                files,
+            files = _gitlab_ready_state(
+                resolved_root, pull, policy, branch, local_head, host, project, iid
             )
             revision, merged_sha = pull.head_sha, None
         else:
             revision = _delivered(resolved_root, pull, pull.base_ref, origin_url)
-            merged_sha = revision
+            merged_sha, files = revision, None
         _verify_gitlab_files(
             resolved_root,
             pull,
@@ -729,6 +727,7 @@ def verify_gitlab(root: Path, plan: Path | None, mr_url: str, stage: str) -> Shi
             stage,
             host,
             project,
+            iid,
             files,
             merged_sha,
         )
