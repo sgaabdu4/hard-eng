@@ -14,6 +14,7 @@ import look
 from challenge import git_text
 from look_answer import fail_parts, part_item, with_opening
 from look_facts import FACTS, decided_by_code, fact_key
+from look_passes import branch_point, second_read_notice
 from look_records import CODE_STAMP, owner_prefixes
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import split_rule_line
@@ -453,4 +454,5 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     print(f"Record: {path}")
     if record["outcome"] == "clean":
         print(f"Paste this into the PR body:\n{look.block_text(record)}")
+        second_read_notice(root, head, branch_point(root, head), record)
     return 0 if record["outcome"] == "clean" else 1

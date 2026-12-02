@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -138,12 +139,30 @@ def carried_record(
     return carried
 
 
-def _newest_earlier(paths: list[Path], head: str, own_sets: set[str]) -> list[Path]:
-    """For each image set that this head has no record for, the newest record file of an earlier head."""
+def branch_records(
+    root: Path, head: str, outcomes: tuple[str, ...] = ("clean", "findings")
+) -> Iterator[tuple[Path, dict[str, object]]]:
+    """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
+    for path in _newest_paths(root):
+        record = _read_record(path)
+        owner = record.get("head") if record else None
+        if (
+            record is not None
+            and record.get("outcome") in outcomes
+            and isinstance(owner, str)
+            and on_branch(root, owner, head)
+        ):
+            yield path, record
+
+
+def _newest_earlier(
+    root: Path, paths: list[Path], head: str, own_sets: set[str]
+) -> list[Path]:
+    """For each image set that this head has no record for, the newest record file of an earlier head on its branch."""
     newest: dict[str, tuple[int, Path]] = {}
     for path in paths:
         owner, _, image_set = path.stem.rpartition("-")
-        if owner == head or image_set in own_sets:
+        if owner == head or image_set in own_sets or not on_branch(root, owner, head):
             continue
         mtime = path.stat().st_mtime_ns
         if image_set not in newest or mtime > newest[image_set][0]:
@@ -163,7 +182,7 @@ def record_files(
         ):
             found.append((path, record))
     own_sets = {path.stem.rpartition("-")[2] for path, _ in found}
-    for path in _newest_earlier(paths, head, own_sets):
+    for path in _newest_earlier(root, paths, head, own_sets):
         record = _read_record(path)
         owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
         carried = (
@@ -178,60 +197,6 @@ def record_files(
 
 def records_for(root: Path, head: str) -> list[dict[str, object]]:
     return [record for _, record in record_files(root, head, design_rev=head)]
-
-
-def _read_in_full(record: dict[str, object], wanted: dict[str, object]) -> bool:
-    """Whether a clean record holds each wanted image under its key, read by its own run and not reused from an earlier one."""
-    if record.get("outcome") != "clean":
-        return False
-    entries = {
-        str(item.get("sha256")): item
-        for item in cast(list[dict[str, object]], record.get("images", []))
-    }
-    return all(
-        digest in entries
-        and entries[digest].get("read") is True
-        and "carried_from" not in entries[digest]
-        and entries[digest].get("inputs") == key
-        for digest, key in wanted.items()
-    )
-
-
-def full_read_problem(
-    root: Path,
-    head: str,
-    backing: dict[str, object],
-    digests: list[str],
-    point: str,
-) -> str | None:
-    """None when one clean look run on this branch read every one of these images with no reuse, under the keys of the record that backs the head. A later head with the same keys keeps that read; a run that reused any image does not count, and neither does a run at `point`, the commit where the branch left the base, or before it."""
-    items = cast(list[dict[str, object]], backing.get("images", []))
-    wanted = {
-        str(item["sha256"]): item.get("inputs")
-        for item in items
-        if str(item.get("sha256")) in digests
-    }
-    for path in _record_paths(root):
-        record = _read_record(path)
-        owner = record.get("head") if record else None
-        if (
-            record is not None
-            and isinstance(owner, str)
-            and _read_in_full(record, wanted)
-            and on_branch(root, owner, head)
-            and not (point and on_branch(root, owner, point))
-        ):
-            return None
-    reused = sum(
-        "carried_from" in item for item in items if str(item.get("sha256")) in wanted
-    )
-    plan = backing.get("plan")
-    scope = f" --plan {plan}" if isinstance(plan, str) and plan else ""
-    return (
-        f"Look review: no look run on this branch read all {len(wanted)} After images with no reuse "
-        f"({reused} reuse an earlier verdict); run `python3 .hooks/hard-eng.py look{scope} --all <After images>` once, "
-        "paste its block into the PR body, then run ready again"
-    )
 
 
 def failing_images(record: dict[str, object]) -> set[str] | None:
@@ -272,19 +237,17 @@ def failing_images(record: dict[str, object]) -> set[str] | None:
 
 
 def covering_record(
-    root: Path, head: str, wanted: dict[str, str]
+    root: Path,
+    head: str,
+    wanted: dict[str, str],
+    narrow: Callable[[dict[str, object], set[str]], set[str]],
 ) -> tuple[dict[str, object], set[str]] | None:
-    """The clean or findings record of an earlier head that covers the most images with the wanted key (image digest to key), and the digests it covers. For each digest, only the newest record that holds it with that key decides, in the order of `_newest_paths`: an older record never covers an image that a newer record failed or did not read, and a record of this head holds its images without covering them. A findings record covers only the images that no Fail item names first, and never the whole set."""
-    import look_dispute
-
+    """The clean or findings record of an earlier head on this branch that covers the most images with the wanted key (image digest to key), and the digests it covers. For each digest, only the newest record that holds it with that key decides, in the order of `_newest_paths`: an older record never covers an image that a newer record failed or did not read, and a record of this head holds its images without covering them. A findings record covers only the images that no Fail item names first, and never the whole set. `narrow` cuts the digests that a record covers before the records are ranked."""
     decided: set[str] = set()
     wanted_keys = set(wanted)
     found: list[tuple[int, dict[str, object], set[str]]] = []
-    for path in _newest_paths(root):
-        record = _read_record(path)
-        outcome = record.get("outcome") if record else None
-        if record is None or outcome not in ("clean", "findings"):
-            continue
+    for path, record in branch_records(root, head):
+        outcome = record.get("outcome")
         entries = [
             item
             for item in cast(list[dict[str, object]], record.get("images", []))
@@ -297,15 +260,15 @@ def covering_record(
             decided.update(str(item["sha256"]) for item in entries)
             continue
         failing = set() if outcome == "clean" else failing_images(record)
-        usable = failing is not None and look_dispute.cites_hold(root, head, record)
         covered = {
             str(item["sha256"])
             for item in entries
-            if usable
+            if failing is not None
             and item.get("read") is True
-            and str(item["sha256"]) not in (failing or ())
+            and str(item["sha256"]) not in failing
         }
         decided.update(str(item["sha256"]) for item in entries)
+        covered = narrow(record, covered)
         if covered and not (outcome == "findings" and covered >= wanted_keys):
             found.append((path.stat().st_mtime_ns, record, covered))
     best = max(found, key=lambda row: (len(row[2]), row[0]), default=None)
@@ -399,16 +362,6 @@ def combined(
 ) -> dict[str, object]:
     """One record for all images: each covered image keeps its entry from the earlier record, the others come from the new review."""
     record = dict(fresh if fresh is not None else base)
-    held = [
-        entry
-        for entry in cast(list[dict[str, object]], base.get("disputes", []))
-        if entry.get("verdict") == "disproved"
-    ]
-    if fresh is not None and covered and held:
-        record["disputes"] = [
-            *cast(list[object], record.get("disputes", [])),
-            *({**entry, "carried_from": base.get("head")} for entry in held),
-        ]
     index = _LegacyIndex()
     kept = {
         str(item["sha256"]): {
@@ -427,8 +380,8 @@ def combined(
         for image, digest in zip(images, digests, strict=True)
     ]
     if fresh is None:
-        record.pop("plan", None)
-        record.pop("plan_sha256", None)
+        for key in ("plan", "plan_sha256", "disputes"):
+            record.pop(key, None)
     return record
 
 
@@ -445,16 +398,7 @@ def earlier_findings(
     current = {file: name for name, file, _ in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
     claimed: set[str] = set()
-    for path in _newest_paths(root):
-        record = _read_record(path)
-        owner = record.get("head") if record else None
-        if (
-            record is None
-            or record.get("outcome") not in ("clean", "findings")
-            or not isinstance(owner, str)
-            or not on_branch(root, owner, head)
-        ):
-            continue
+    for _, record in branch_records(root, head):
         entries = cast(list[dict[str, object]], record.get("images", []))
         then = {
             str(item.get("name")): str(item.get("file"))
@@ -786,20 +730,10 @@ def changed_input(
 ) -> str:
     """The notice for the newest clean record of an earlier head on this branch that holds one of these images, when it cannot carry because DESIGN.md or the plan's Outcome + scope changed since; empty when that record still matches or none qualifies."""
     wanted = set(digests)
-    for path in _newest_paths(root):
-        record = _read_record(path)
-        owner = record.get("head") if record else None
-        entries = (
-            cast(list[dict[str, object]], record.get("images", [])) if record else []
-        )
-        if (
-            record is None
-            or record.get("outcome") != "clean"
-            or not isinstance(owner, str)
-            or owner == head
-            or not wanted & {str(item.get("sha256")) for item in entries}
-            or not on_branch(root, owner, head)
-        ):
+    for _, record in branch_records(root, head, ("clean",)):
+        owner = str(record["head"])
+        entries = cast(list[dict[str, object]], record.get("images", []))
+        if owner == head or not wanted & {str(item.get("sha256")) for item in entries}:
             continue
         changed = [
             name

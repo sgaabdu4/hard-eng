@@ -148,6 +148,7 @@ def look_record(head: str, after: bytes, **changes: object) -> dict[str, object]
                 "sha256": sha_of(after),
                 "read": True,
                 "read_at": "2026-11-17T10:00:01Z",
+                "passes": [head, head],
             }
         ],
         "rules": [f"{name}: Pass — checked" for name, _ in usability_rules()],
