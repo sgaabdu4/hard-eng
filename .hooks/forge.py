@@ -8,7 +8,9 @@ import re
 import shutil
 import subprocess
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+from time import sleep
 from typing import cast
 from urllib.parse import quote, urlparse
 
@@ -23,6 +25,14 @@ GITLAB_SSH_PREFIX = re.compile(
     r"^(?:ssh://)?[^@\s/:]+@(?:gitlab\.[^:/\s]+|[^:/\s]+\.gitlab\.[^:/\s]+)[:/]",
     re.IGNORECASE,
 )
+RATE_LIMITED = re.compile(r"\brate limited\b|\(HTTP 429\)")
+RETRY_AFTER = re.compile(r"retry after ((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)")
+DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+DURATION_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+READ_TRIES = 5
+READ_WAIT_SECONDS = 300.0
+READ_BACKOFF_SECONDS = 10.0
+_GIVEN_UP: list[str] = []
 
 
 def valid_project_path(raw: str) -> str | None:
@@ -228,6 +238,40 @@ def glab(
     return _run(root, "glab", args, timeout, env=glab_host_env(hostname))
 
 
+def rate_limit_wait(message: str, tries: int) -> float | None:
+    """Seconds to wait before a refused read runs again: the time glab names, else a backoff; None when the refusal is no rate limit."""
+    if not RATE_LIMITED.search(message):
+        return None
+    if found := RETRY_AFTER.search(message):
+        parts = DURATION_PART.findall(found[1])
+        return max(1.0, sum(float(n) * DURATION_SECONDS[unit] for n, unit in parts))
+    return READ_BACKOFF_SECONDS * 2 ** (tries - 1)
+
+
+def glab_read[T](read: Callable[[], T]) -> T:
+    """Run one GitLab read; a rate limit waits and reads again, at most READ_TRIES tries and READ_WAIT_SECONDS of waiting. Once one read gives up, every later refusal of the process fails with its error."""
+    from shipping import ShippingError
+
+    tries, waited = 0, 0.0
+    while True:
+        tries += 1
+        try:
+            return read()
+        except ShippingError as error:
+            wait = rate_limit_wait(str(error), tries)
+            if wait is None:
+                raise
+            if _GIVEN_UP:
+                raise ShippingError(_GIVEN_UP[0]) from error
+            if tries >= READ_TRIES or waited + wait > READ_WAIT_SECONDS:
+                _GIVEN_UP.append(
+                    f"{error}; waited {waited:g} seconds over {tries} tries"
+                )
+                raise ShippingError(_GIVEN_UP[0]) from error
+            sleep(wait)
+            waited += wait
+
+
 def glab_api(
     root: Path,
     endpoint: str,
@@ -244,7 +288,7 @@ def glab_api(
         *extra,
         endpoint,
     ]
-    return glab(root, *args, hostname=hostname)
+    return glab_read(lambda: glab(root, *args, hostname=hostname))
 
 
 def parse_paginated_json(text: str, description: str) -> list[dict[str, JsonValue]]:
@@ -373,6 +417,12 @@ def glab_api_json(
     return _json(
         glab_api(root, endpoint, hostname=hostname, paginate=paginate), description
     )
+
+
+def gitlab_mr(root: Path, host: str, project: str, iid: int) -> JsonValue:
+    """One read of a merge request alone."""
+    endpoint = f"projects/{project_api_path(project)}/merge_requests/{iid}"
+    return glab_api_json(root, endpoint, "MR query", hostname=host)
 
 
 def glab_api_items(

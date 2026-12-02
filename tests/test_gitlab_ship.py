@@ -12,6 +12,7 @@ import ci_usage
 import forge
 import gitlab_ship
 import gitlab_tools
+import merge_landing
 import pr_text
 import pytest
 import ship_actions
@@ -91,6 +92,7 @@ def _fake_mr(
     head_sha: str,
     *,
     state: str = "opened",
+    draft: bool = False,
     detailed_merge_status: str = "mergeable",
     has_conflicts: bool = False,
     body: str = VALID_BODY,
@@ -101,7 +103,7 @@ def _fake_mr(
     return {
         "iid": 19,
         "state": state,
-        "draft": False,
+        "draft": draft,
         "source_branch": "feat/gitlab",
         "target_branch": "main",
         "sha": head_sha,
@@ -147,6 +149,27 @@ def _api_router(
     return fake_glab
 
 
+def _bytes_router(
+    responses: dict[tuple[str | None, str], bytes],
+    calls: list[tuple[str, ...]] | None = None,
+) -> Callable[..., bytes]:
+    def fake_glab_bytes(
+        _root: Path,
+        endpoint: str,
+        *,
+        hostname: str | None = None,
+        extra: tuple[str, ...] = (),
+        timeout: float = 120.0,
+    ) -> bytes:
+        del timeout
+        if calls is not None:
+            calls.append((hostname or "", *extra, endpoint))
+        assert "--include" in extra
+        return responses[(hostname, endpoint)]
+
+    return fake_glab_bytes
+
+
 def _base_gitlab_responses(
     enc: str, namespace: str, base_sha: str, head_sha: str, pid: int = 100
 ) -> dict[str, object]:
@@ -190,16 +213,19 @@ def _base_gitlab_responses(
     }
 
 
-def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def gitlab_merge_world(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on_merge: Callable[[dict[str, str]], None] | None = None,
+) -> tuple[Path, str, dict[str, str], list[tuple[str, ...]]]:
+    """A task repository and a stand-in glab that serves the MR from `state`; the default merge lands."""
     url = "https://git.corp.example/org/sub/repo/-/merge_requests/19"
     repo, base_sha, head_sha = _make_gitlab_repo(
         tmp_path, "https://git.corp.example/org/sub/repo.git"
     )
     enc = "org%2Fsub%2Frepo"
     calls: list[tuple[str, ...]] = []
-    state = {"merged": False}
+    state = {"state": "opened", "head": head_sha}
     responses = {
         **_base_gitlab_responses(enc, "org/sub/repo", base_sha, head_sha, pid=501),
         f"projects/{enc}/pipelines": [
@@ -228,11 +254,12 @@ def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
     router = _api_router(
         responses,
         calls,
-        on_merge=lambda: state.update(merged=True),
+        on_merge=lambda: (on_merge or (lambda now: now.update(state="merged")))(state),
         dynamic_mr=lambda: _fake_mr(
             base_sha,
-            head_sha,
-            state="merged" if state["merged"] else "opened",
+            state["head"],
+            state=state["state"],
+            draft=state.get("draft") == "yes",
             merge_commit_sha=None,
         ),
         mr_key=f"projects/{enc}/merge_requests/19",
@@ -244,9 +271,16 @@ def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
         return pull.merge_commit_sha or ""
 
     monkeypatch.setattr(forge, "glab", router)
-    monkeypatch.setattr(gitlab_ship, "glab", router)
+    monkeypatch.setattr(merge_landing, "glab", router)
     monkeypatch.setattr(gitlab_ship, "_delivered", fake_delivered)
+    return repo, url, state, calls
 
+
+def test_gitlab_ship_ready_merge_and_delivered_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, url, state, calls = gitlab_merge_world(tmp_path, monkeypatch)
+    head_sha = state["head"]
     shipment = shipping.verify(repo, None, url, "ready")
     assert shipment.method == "rebase"
     assert shipment.head_sha == head_sha
@@ -446,7 +480,8 @@ def test_gitlab_pr_text_update_pr_ci_usage_and_ui_attachments(
         (
             "gitlab.corp:8443",
             f"projects/acme%2Fsub%2Fapp/uploads/{h1}/before.png",
-        ): b"HTTP/2.0 200 OK\r\nContent-Type: image/png\r\nContent-Length: 42\r\n\r\n",
+        ): b"HTTP/2.0 200 OK\r\nContent-Type: image/png\r\nContent-Length: 8\r\n\r\n"
+        + b"\x89PNG\r\n\x1a\n",
         (
             "gitlab.com",
             f"projects/42/uploads/{h1}/shot.png",
@@ -457,31 +492,13 @@ def test_gitlab_pr_text_update_pr_ci_usage_and_ui_attachments(
             f"projects/42/uploads/{h2}/fake.png",
         ): b"HTTP/2.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 22\r\n\r\n<html>not a png</html>",
     }
-
-    def fake_glab_bytes(
-        _root: Path,
-        endpoint: str,
-        *,
-        hostname: str | None = None,
-        extra: tuple[str, ...] = (),
-        timeout: float = 120.0,
-    ) -> bytes:
-        del timeout
-        raw = byte_responses[(hostname, endpoint)]
-        return raw if "--include" in extra else raw.partition(b"\r\n\r\n")[2]
-
-    monkeypatch.setattr(gitlab_ship, "glab_api_bytes", fake_glab_bytes)
-    assert (
-        gitlab_ship.check_gitlab_attachment(repo, port_url, host="gitlab.corp:8443")
-        == "image/png"
-    )
-    assert (
-        gitlab_ship.check_gitlab_attachment(repo, id_url, host="gitlab.com")
-        == "image/png"
-    )
-    assert gitlab_ship.download_gitlab_attachment(repo, id_url).startswith(
-        b"\x89PNG\r\n\x1a\n"
-    )
+    monkeypatch.setattr(gitlab_ship, "glab_api_bytes", _bytes_router(byte_responses))
+    assert gitlab_ship.check_gitlab_attachment(
+        repo, port_url, host="gitlab.corp:8443"
+    ) == ("image/png", b"\x89PNG\r\n\x1a\n")
+    kind, data = gitlab_ship.check_gitlab_attachment(repo, id_url, host="gitlab.com")
+    assert kind == "image/png"
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
     with pytest.raises(shipping.ShippingError, match="not image or video"):
         gitlab_ship.check_gitlab_attachment(repo, bad_url, host="gitlab.com")
     body_443 = (

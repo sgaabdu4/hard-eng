@@ -66,6 +66,19 @@ class PendingCheck(ShippingError):
     """A required check has not concluded yet; it has not failed."""
 
 
+class NotOpen(ShippingError):
+    """The ready proof refused a request that is not open; it keeps the request it read."""
+
+    def __init__(self, noun: str, pull: _PullRequest) -> None:
+        super().__init__(f"{noun} must be open and ready for review")
+        self.pull = pull
+
+
+def require_open(pull: _PullRequest, noun: str) -> None:
+    if pull.state != "open" or pull.draft:
+        raise NotOpen(noun, pull)
+
+
 CHECK_POLL_SECONDS = 15
 
 _CONFIG_KEYS = {
@@ -712,24 +725,6 @@ def passed_branch_point(root: Path) -> str | None:
     return point
 
 
-def _ui_evidence(
-    root: Path,
-    pull: _PullRequest,
-    files: list[dict[str, JsonValue]],
-    policy: ShippingPolicy,
-    plan: Path | None,
-    merged: str | None,
-) -> None:
-    from ui_proof import check_attachment, ui_evidence
-
-    try:
-        ui_evidence(
-            root, pull, files, policy["ui_paths"], plan, check_attachment, merged
-        )
-    except ValueError as error:
-        raise ShippingError(str(error)) from error
-
-
 def _root_and_branch(root: Path, require_branch: bool) -> tuple[Path, str, str]:
     resolved = root.resolve()
     actual = Path(git(root, "rev-parse", "--show-toplevel").strip()).resolve()
@@ -858,15 +853,14 @@ def _ready_state(
     identity: tuple[str, str, int],
 ) -> bool:
     """Verify the open PR; True when only an author-unsatisfiable review blocks it."""
-    if pull.state != "open" or pull.draft:
-        raise ShippingError("PR must be open and ready for review")
+    from ship_record import route
+    from ship_scope import ready_threads_and_text, run_parallel_when
+
+    require_open(pull, "PR")
     if branch != pull.head_ref or local_head != pull.head_sha:
         raise ShippingError("local task branch or HEAD does not match PR")
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
-    from ship_record import route
-    from ship_scope import ready_threads_and_text, run_parallel_when
-
     found = route(root, pull, policy["base"])
     needs_rebase_check = pull.rebaseable is False and found is None
     run_parallel_when(

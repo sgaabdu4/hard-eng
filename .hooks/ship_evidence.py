@@ -1,9 +1,17 @@
 """Select PR attachments from declared, inspected visual comparison evidence."""
 
+from __future__ import annotations
+
 import fnmatch
 import re
+import shutil
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
+
+if TYPE_CHECKING:
+    from ui_proof import Described
 
 BEFORE_AFTER_LABEL = re.compile(r"(?m)^\s*(?:Before|After):")
 UI_APPEARANCE_UNCHANGED = re.compile(
@@ -177,3 +185,91 @@ def later_base_commits(
         else:
             judged.append(commit)
     return judged, refused
+
+
+def kept_captures(root: Path, head: str) -> Path | None:
+    """The folder of the capture records that ready kept for this head, when ready kept any."""
+    from challenge import store
+
+    folder = store(root, head, "browser")
+    return folder if folder.is_dir() else None
+
+
+def merged_problem(
+    root: Path,
+    pull: Described,
+    merged: str,
+    problem: str,
+    judged_at: Callable[[str], str | None],
+    after_urls: list[str],
+    downloaded: dict[str, bytes] | None = None,
+) -> str | None:
+    """What a merged PR lacks when its head cannot be judged: None when the same screen evidence passes at the merge commit, or at a later base commit; else the head's problem, the route and what each commit lacked."""
+    from ui_proof import MERGE_ROUTE, _download_all, sha256
+
+    notes: list[str] = []
+    at_merge = judged_at(merged)
+    if at_merge is None:
+        return None
+    if at_merge != problem:
+        notes.append(f"At the merge commit: {at_merge}")
+    try:
+        digests = {sha256(data) for data in _download_all(root, after_urls, downloaded)}
+    except ValueError:
+        digests = set()
+    later, refused = later_base_commits(
+        root, merged, pull.base_ref, pull.head_sha, digests
+    )
+    for commit in later:
+        at_later = judged_at(commit)
+        if at_later is None:
+            return None
+        notes.append(f"At the later base commit ({commit[:12]}): {at_later}")
+    route = MERGE_ROUTE.format(commit=merged[:12])
+    return " ".join([f"{problem}. {route}", *notes, *refused])
+
+
+def keep_captures(
+    root: Path,
+    pull: Described,
+    digests: set[str],
+    files: Sequence[Mapping[str, object]],
+    patterns: list[str],
+    plan_text: str,
+) -> None:
+    """Keep the capture records that ready judged for this head where every checkout of the repository finds them: every width of each capture set of an After image or of an image of the look record whose block the body holds, and both sets of the unchanged pair when a visible change judged it. Nothing is written when no capture record was judged."""
+    from challenge import store
+    from look import block_text, listed_images
+    from look_records import records_for
+    from ui_proof import (
+        UNCHANGED_LINE,
+        _stem,
+        browser_record_files,
+        pair_stems,
+        reference_section,
+        visible_changes,
+    )
+
+    if digests:
+        text = pull.body.replace("\r\n", "\n")
+        digests |= {
+            str(item["sha256"])
+            for record in records_for(root, pull.head_sha)
+            if block_text(record) in text
+            for item in listed_images(record)
+        }
+    items = browser_record_files(root)
+    stems = {_stem(record) for _, record in items if record["sha256"] in digests}
+    pair = visible_changes(root, files, patterns)[1] and UNCHANGED_LINE.match(
+        reference_section(plan_text)
+    )
+    stems |= set(pair_stems(root, pair)[0] if pair else [])
+    folder = store(root, pull.head_sha, "browser")
+    if folder.is_dir():
+        shutil.rmtree(folder)
+    if not stems:
+        return
+    folder.mkdir(parents=True)
+    for path, record in items:
+        if _stem(record) in stems:
+            (folder / path.name).write_bytes(path.read_bytes())

@@ -18,6 +18,15 @@ from xml.parsers.expat import ExpatError
 
 from challenge import known, shipping_note
 from gate_config import Group
+from merge_landing import (
+    SENT,
+    authorize_merge,
+    merge_gitlab,
+    prove_merged,
+    request,
+    send_merge,
+    stage_proof,
+)
 from process_group import (
     STOP_SIGNAL,
     exit_when_stopped,
@@ -33,7 +42,6 @@ from push_text import (
 )
 from ship_record import SETTING_NAMES, forget_ship, record_ship
 from shipping import (
-    PendingCheck,
     Shipment,
     ShippingError,
     ShippingPolicy,
@@ -873,26 +881,31 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
     from forge import is_gitlab_mr_url
 
     if is_gitlab_mr_url(shipment.pr_url):
-        from gitlab_ship import merge_gitlab
+        from gitlab_ship import verify_gitlab
 
-        return merge_gitlab(target, plan, shipment, method)
-    if shipment.delivery_target == "PR":
-        raise ValueError("The plan authorizes PR delivery, not merging")
+        return merge_gitlab(target, plan, shipment, method, verify_gitlab)
+    authorize_merge(shipment.delivery_target)
+    found, how = request(shipment.pr_url), SENT
     try:
         if method == "join":
             from join_merge import merge_join
 
             merge_join(shipment)
         else:
-            gh(
+            how = send_merge(
                 target,
-                "pr",
-                "merge",
-                shipment.pr_url,
-                f"--{method}",
-                *(["--admin"] if shipment.review_bypass else []),
-                "--match-head-commit",
+                found,
                 shipment.head_sha,
+                lambda: gh(
+                    target,
+                    "pr",
+                    "merge",
+                    shipment.pr_url,
+                    f"--{method}",
+                    *(["--admin"] if shipment.review_bypass else []),
+                    "--match-head-commit",
+                    shipment.head_sha,
+                ),
             )
     except ShippingError as failure:
         if (
@@ -906,19 +919,7 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
         ):
             raise ShippingError(problem) from failure
         raise
-    try:
-        return verify(target, plan, shipment.pr_url, "delivered")
-    except PendingCheck as error:
-        raise ShippingError(
-            f"Merged; base-branch CI has not finished ({error}). Run ship "
-            "--stage delivered once it completes; do not retry the merge."
-        ) from error
-    except ShippingError as error:
-        raise ShippingError(
-            "Merge command succeeded; post-merge delivery verification is pending "
-            f"or failed: {error}. Inspect the PR before retrying and do not claim "
-            "that the merge was undone."
-        ) from error
+    return prove_merged(target, plan, found, verify, how)
 
 
 def require_stage_options(
@@ -967,17 +968,16 @@ def run(
     plan_path = (target / plan).resolve() if plan else None
     if plan_path is not None and not plan_path.is_relative_to(target):
         raise ValueError("Use the selected task's plan inside its worktree")
-    proof_stage = "ready" if stage in {"ready", "merge"} else "delivered"
     if stage in {"ready", "merge"}:
         require_current(target)
     with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
-        shipment = verify(target, plan_path, pr_url, proof_stage)
-    if stage in {"ready", "merge"}:
+        shipment, landed = stage_proof(target, plan_path, pr_url, stage, verify)
+    if stage in {"ready", "merge"} and not landed:
         pass_review(shipment)
     if shipment.rule_note:
         print(shipment.rule_note)
     bypassed = shipment.review_bypass
-    if stage == "merge":
+    if stage == "merge" and not landed:
         shipment = merge(target, plan_path, shipment, shipment.method)
     if stage == "cleanup":
         cleanup(coordinator, shipment)
