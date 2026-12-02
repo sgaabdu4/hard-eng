@@ -6,7 +6,7 @@ from typing import cast
 import look
 import pytest
 import shipping
-from test_merged_ui_route import mark_merged
+from test_merged_ui_route import delivered, mark_merged
 from test_shipping import _PR_URL, _UI_BODY, _UNDO, FakeGitHub, _check, _native
 from test_ui_quality import (
     REAL_UX,
@@ -28,8 +28,9 @@ def merged_after_ready(
     *,
     ready: bool = True,
     proof: str = "head",
+    merge: str = "--no-ff",
 ) -> Path:
-    """Ready runs in a task worktree with its proof there; the main checkout merges the head; the worktree is removed. `proof` is `head` (captures and look at the head), `carried` (both of an earlier commit, and the head only adds a test) or `unchanged` (the plan's unchanged pair). Returns the main checkout."""
+    """Ready runs in a task worktree with its proof there; the main checkout merges the head; the worktree is removed. `proof` is `head` (captures and look at the head), `carried` (both of an earlier commit, and the head only adds a test) or `unchanged` (the plan's unchanged pair); `wider` is `carried` with a look that also reads an image the PR does not attach. `merge` is the git merge flag. Returns the main checkout."""
     unchanged = proof == "unchanged"
     fixture, fake = ship_setup(
         tmp_path,
@@ -44,7 +45,7 @@ def merged_after_ready(
     body = prove(monkeypatch, task, fake, proof)
     if ready:
         shipping.verify(task, task / "PLAN.md", _PR_URL, "ready")
-    _native(main, "merge", "-q", "--no-ff", "-m", "merge", "feature/shipping")
+    _native(main, "merge", "-q", merge, "-m", "merge", "feature/shipping")
     merge = _native(main, "rev-parse", "HEAD")
     _native(main, "update-ref", "refs/remotes/origin/main", merge)
     mark_merged(monkeypatch, fake, merge, merge, body)
@@ -65,8 +66,11 @@ def prove(
         pull["body"] = body = f"{UNCHANGED_NOTE}\n{_UNDO}"
         return body
     after = measured_after(task)
-    record = (carried_look if proof == "carried" else write_look)(task, head, after)
-    if proof == "carried":
+    if proof in ("carried", "wider"):
+        record = carried_look(task, head, after, *other_capture(task, proof))
+    else:
+        record = write_look(task, head, after)
+    if proof in ("carried", "wider"):
         (task / "tests").mkdir()
         (task / "tests/screen.test.ts").write_text("export {};\n")
         _native(task, "add", "--all")
@@ -79,25 +83,39 @@ def prove(
     return body
 
 
-def carried_look(task: Path, head: str, after: bytes) -> dict[str, object]:
-    """A clean look record at `head` that holds the reviewer's inputs of its image, so it carries to a later head that changes none of them."""
+def other_capture(task: Path, proof: str) -> list[bytes]:
+    """With `wider`, a measured capture of another screen state that the look reads and the PR does not attach."""
+    import ui_measure
+
+    if proof != "wider":
+        return []
+    image = task / ".hard-eng/browser/other-390.png"
+    image.write_bytes(b"other-390")
+    ui_measure.write_record(task, image, 390, [], "/account")
+    return [image.read_bytes()]
+
+
+def carried_look(
+    task: Path, head: str, after: bytes, *more: bytes
+) -> dict[str, object]:
+    """A clean look record at `head` of these images that holds the reviewer's inputs of each, so it carries to a later head that changes none of them."""
     import look_records
 
-    digest = sha_of(after)
-    key = look_records.image_keys(
+    digests = [sha_of(data) for data in (after, *more)]
+    keys = look_records.image_keys(
         task,
         "",
         look.design_text(task, head),
         look.design_hash(task, head),
-        [digest],
-        look_records.lacks_record(task, [digest]),
-    )[0]
+        digests,
+        look_records.lacks_record(task, digests),
+    )
     image = cast(list[dict[str, object]], look_record(head, after)["images"])[0]
-    return write_look(task, head, after, images=[{**image, "inputs": key}])
-
-
-def delivered(main: Path) -> shipping.Shipment:
-    return shipping.verify(main, main / "PLAN.md", _PR_URL, "delivered")
+    images = [
+        {**image, "name": f"image-{n}.png", "sha256": digest, "inputs": key}
+        for n, (digest, key) in enumerate(zip(digests, keys, strict=True), 1)
+    ]
+    return write_look(task, head, after, images=images)
 
 
 def test_delivered_passes_from_the_main_checkout_after_the_task_worktree_is_gone(
@@ -138,3 +156,48 @@ def test_delivered_passes_from_the_main_checkout_on_the_unchanged_pair_of_ready(
 ) -> None:
     main = merged_after_ready(tmp_path, monkeypatch, proof="unchanged")
     assert delivered(main).merged_sha == _native(main, "rev-parse", "HEAD")
+
+
+def test_delivered_passes_on_a_carried_look_that_reads_an_image_the_pr_does_not_attach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = merged_after_ready(tmp_path, monkeypatch, proof="wider")
+    assert delivered(main).merged_sha == _native(main, "rev-parse", "HEAD")
+
+
+def test_a_fast_forward_merge_keeps_the_route_of_a_new_capture_at_the_merge_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_proof
+    from challenge import store
+
+    main = merged_after_ready(tmp_path, monkeypatch, merge="--ff-only")
+    head = _native(main, "rev-parse", "HEAD")
+    for kept in store(main, head, "browser").glob("*.json"):
+        kept.write_text(
+            kept.read_text().replace(
+                '"findings": []', '"findings": [{"rule": "text-size"}]'
+            )
+        )
+    with pytest.raises(shipping.ShippingError, match="has findings"):
+        delivered(main)
+    measured_after(main)
+    assert ui_proof.browser_record_files(main)
+    assert delivered(main).merged_sha == head
+
+
+def test_ready_keeps_no_capture_copy_when_no_visible_change_judged_the_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from challenge import store
+
+    fixture, _ = ship_setup(
+        tmp_path,
+        monkeypatch,
+        ux=UNCHANGED_UX,
+        files=[{"filename": "README.md", "patch": "+words"}],
+    )
+    root = fixture.root
+    write_pair(root, _native(root, "rev-parse", "origin/main"), fixture.head)
+    shipping.verify(root, root / "PLAN.md", _PR_URL, "ready")
+    assert not store(root, fixture.head, "browser").exists()
