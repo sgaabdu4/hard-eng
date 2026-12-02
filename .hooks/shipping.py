@@ -858,15 +858,15 @@ def _ready_state(
     identity: tuple[str, str, int],
 ) -> bool:
     """Verify the open PR; True when only an author-unsatisfiable review blocks it."""
-    if pull.state != "open" or pull.draft:
-        raise ShippingError("PR must be open and ready for review")
+    from merge_landing import require_open
+    from ship_record import route
+    from ship_scope import ready_threads_and_text, run_parallel_when
+
+    require_open(pull, "PR")
     if branch != pull.head_ref or local_head != pull.head_sha:
         raise ShippingError("local task branch or HEAD does not match PR")
     if branch == policy["base"] and pull.base_ref == policy["base"]:
         raise ShippingError("shipping requires a task branch distinct from base")
-    from ship_record import route
-    from ship_scope import ready_threads_and_text, run_parallel_when
-
     found = route(root, pull, policy["base"])
     needs_rebase_check = pull.rebaseable is False and found is None
     run_parallel_when(

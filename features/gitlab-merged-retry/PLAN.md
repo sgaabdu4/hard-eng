@@ -1,0 +1,75 @@
+# A merge that lands while its command fails is proved, and a rate limit is waited out
+
+Status: Complete
+
+## Outcome + scope
+
+`ship --stage merge` no longer reports a merge that went through as failed. When the merge command fails on a rate limit, ship waits and sends it again, at most four times in all. Before each new try it reads the request, so it never sends a second merge for one that landed. When the request is merged at the reviewed head, in the same run or in a new run of `ship --stage merge`, ship goes on to the full delivered proof. Non-goals: a new option or mode; a retry of the join merge; a retry of a read; a change of what the ready or delivered proof checks.
+
+## Sources + coverage
+
+Sources: N/A — the request is the only source: the maintainer gave the fault from an installed project on GitLab in session. A merge command there failed with `glab: rate limited by burst_traffic_per_user_free_plan`, one try merged the request, and the next `ship --stage merge` failed with "MR must be open and ready for review".
+Deliverables: None
+
+## Repository context
+
+Owners:
+- `.hooks/merge_landing.py` (new) owns the merge send for both forges: `send_merge` waits out a rate limit and reads the request after each failure, `landed` reads whether the request is merged at the reviewed head, `prove_merged` runs the delivered proof after a merge, and `merged_before` proves a merge that landed before this run.
+- `.hooks/gitlab_ship.py::merge_gitlab` and `.hooks/ship_actions.py::merge` build the merge command and pass it to `send_merge`.
+- `.hooks/ship_actions.py::run` runs the proof of its stage through `merge_landing.stage_proof`. When the ready proof refuses a request that is not open (`NotOpen`, raised by `require_open` in both ready proofs) at stage merge, `stage_proof` calls `merged_before`. Any other refusal stands as before and makes no read.
+
+Same cause: the merge command had one try, and its error was taken as the answer. A command can fail after the forge did the merge: here a rate limit hit `glab` during the merge. The next run then ran the ready proof, which requires an open request, so a merged request could only be refused. The GitHub path has the same shape and the same cause: `ship_actions.merge` sent `gh pr merge` once, and `shipping._ready_state` refuses a merged PR with "PR must be open and ready for review". Both paths share `ship_actions.run` and now share `merge_landing`, so the fix is in that shared code. The join merge is not wrapped: its error can say that the branch protection was not put back, and a retry or a landed check there would hide that.
+
+Single source: the rate limit text, the waits and the post-merge messages live only in `.hooks/merge_landing.py`. The two copies of the post-merge proof, in `merge_gitlab` and in `ship_actions.merge`, are merged into `prove_merged`. The two copies of the open check, in `_gitlab_ready_state` and `shipping._ready_state`, are merged into `require_open`. Searched for a wait helper to reuse: `.hooks/polling.py` is the hook that refuses foreground polling, not a helper; `.hooks/gitlab_tools.py` and `.hooks/forge.py` have none; `.hooks/shipping.py::wait_for_delivered_checks` waits only on a pending check; `.hooks/join_merge.py::_restore` and `.hooks/ci_usage.py::reused_pull_request` each have a loop written around their own call, with their own error text and no read between tries, so neither is a helper that the merge can call.
+
+Escaped bug: the fault is on `main`. The merge tests used a stand-in `glab` and `gh` that always merged and always succeeded, so no test had a merge command that failed after the forge merged, and no test ran `ship --stage merge` on a merged request. The new tests give the stand-in a merge that lands and then fails, a rate limit, and a merged request at a new run.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: None
+Authority: Explicit: the maintainer asked for this fix and its release in session.
+Decisions:
+
+1. A rate limit is an error text that holds "rate limit" or "too many requests", in any letter case. Waits are 15, 30 and 60 seconds, so four tries and at most 105 seconds of waits. Before a new try, the wait comes before the read, since a read right after a rate limit can meet the same limit. After the last try there is no wait, and a failed read there fails the merge.
+2. After any failure of the merge command, ship reads the request once. Merged at the reviewed head: the merge is done. Merged at another head, or closed with no merge: refused with that message. Still open: the error stands, or ship waits and tries again on a rate limit. A failed read fails the merge with both errors.
+3. A new run proves a landed merge only when `ship ready` passed at that head: the record that `ship ready` leaves for the merge hook must say passed at the head of the request, and the local head must be the same. Without that record, a merge by hand at that head would print `PASS ship merge` with no ready proof behind it.
+
+## Acceptance + steps
+
+- [x] A merge that lands while its command fails is proved, with one merge call → `tests/test_merge_landing.py::test_a_merge_that_lands_while_its_command_fails_is_proved_without_a_second_merge`
+- [x] A rate limit is waited out and the merge is sent again, at most four times, with 15, 30 and 60 seconds of waits → `tests/test_merge_landing.py::test_a_rate_limit_waits_and_tries_the_merge_again_a_bounded_number_of_times`
+- [x] A new run of `ship --stage merge` proves a merge that landed at the reviewed head and sends no merge → `tests/test_merge_landing.py::test_a_new_merge_run_proves_a_merge_that_landed_at_the_reviewed_head`
+- [x] A request merged at another head, closed with no merge, or merged with no passed `ship ready` at its head is still refused, and no merge is sent → `tests/test_merge_landing.py::test_a_merge_run_still_refuses_a_request_that_ship_did_not_review`
+- [x] A failed merge of a request that stays open, or that cannot be read, still fails after one merge call → `tests/test_merge_landing.py::test_a_failed_merge_of_a_request_that_stays_open_or_cannot_be_read_still_fails`
+- [x] GitHub waits out a rate limit, and a new run proves a merge that landed → `tests/test_merge_landing.py::test_github_waits_out_a_rate_limit_and_a_new_run_proves_a_landed_merge`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On `origin/develop` (`7cb1ba44d`), the new tests ran against the released code: 9 failed (one merge call where four were due, no wait, and "MR must be open and ready for review" on a new run), and the 2 cases of a request that stays open or cannot be read passed, as they guard the strict side.
+Execution: One session, tests first.
+
+## Risks + recovery
+
+- A forge can name a rate limit in words that the pattern does not hold. Then the merge has one try, as before, and the read after it still finds a merge that landed.
+- A wait of up to 105 seconds holds the merge step. The ship step already waits longer for base checks.
+- The read after a failure is one more call to the forge. When that call fails too, the merge fails with both errors, and the next run of `ship --stage merge` reads the request again.
+- A join merge that fails is not read again in the same run. The next run proves it when it landed and `ship ready` passed at its head; it cannot see whether the branch protection was put back, so the error of the failed run stays the only report of that.
+
+Recovery: revert the commit on `develop`. No stored state changes.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Passed
+Evidence: Red first: 9 of the 11 new cases failed on the released code. With the change the 11 pass, and the ship, merge and shipping tests pass with them, 688 of 688 (`tests/test_merge_landing.py`, `tests/test_gitlab_ship.py`, `tests/test_ship_actions.py`, `tests/test_shipping.py`, `tests/test_shipping_delivered.py`, `tests/test_join_merge.py`, `tests/test_merge_refusal.py`, `tests/test_ship_routes.py`, `tests/test_ship_review_findings.py`, `tests/test_merged_ui_route.py`, `tests/test_shipped_shapes.py`, `tests/test_gitlab_merge_guard.py`, `tests/test_ship_commits.py`, `tests/test_shipping_plan.py`). The 688 ran on the final commit. `tests/test_join_merge.py::test_a_join_that_fails_ship_verification_makes_no_github_call` holds: a ready refusal that is not about an open request makes no read.
+E2E: N/A — no interactive journey; the tests run the ship commands with a stand-in for `glab` and `gh`.
+Real service: Passed — GitLab and GitHub, read only, public requests: `landed` ran one time through the real `glab` 1.133.0 and `gh` reads. On gitlab.com, a merged MR of a public project at its head returned True and at another head was refused with "MR was merged at …, not at the reviewed head …"; an open draft MR returned False; an MR closed with no merge was refused with "MR was closed without merge". On github.com, merged PR 846 of this repository at its head returned True and at another head was refused. Fields that the code reads, against the stand-in: GitLab `state` is `merged`, `opened` or `closed`, `sha` stays the source head after the merge, and `draft` is a boolean, as in the stand-in; GitHub gave state closed, merged true and the head of the PR, as the stand-in does. Not run: the merge itself, because no test project is approved for a merge on either forge. Not caused: the rate limit, because the rule forbids a refusal that can harm other users of the account; the stand-in uses the error text from the installed project.
+Retro: A command that changes state on a remote service can fail after the change was made. Its error tells what the client saw, not what the service did. When a step sends such a command, read the state after a failure before you report it, and test with a stand-in that changes state and then fails.
+
+Delivery target: Merge
+Delivery: Pending — quick, static and Complete checks, PR to `develop`, CI, then a release to `main`.
