@@ -480,6 +480,57 @@ def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
         validate_scanner_log(scanner, log)
 
 
+def complete_log(log: TextIO) -> bool:
+    try:
+        judge_scanner_log("semgrep", log, 0)
+    except ValueError:
+        return False
+    return True
+
+
+def run_settled(
+    owner: tuple[Group, Gate],
+    command: list[str],
+    directory: Path,
+    timeout: float,
+    streams: tuple[IO[str] | None, TextIO],
+    report_path: Path | None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, unchanged, up to three scans; a file fails only when no scan analysed it in full."""
+    from semgrep_report import SCANS, settle, timed_out
+
+    result = run_projects(*owner, command, directory, timeout, *streams)
+    analysed: set[str] = set()
+    scan = 1
+    while (
+        report_path is not None
+        and not result.returncode
+        and (state := timed_out(report_path, directory))
+        and complete_log(streams[1])
+    ):
+        left = state[0] - analysed
+        analysed |= state[1]
+        if not left or scan == SCANS:
+            settle(report_path, left)
+            if left:
+                print(
+                    f"Semgrep ran out of time on {', '.join(sorted(left))} in all {SCANS} scans",
+                    flush=True,
+                )
+            break
+        scan += 1
+        print(
+            f"Semgrep ran out of time on {', '.join(sorted(left))}; "
+            f"scan {scan} of {SCANS} with the same command",
+            flush=True,
+        )
+        streams[1].seek(0)
+        streams[1].truncate()
+        report_path.unlink()
+        result = run_projects(*owner, command, directory, timeout, *streams)
+    return result
+
+
 def run_limited_gate(
     group: Group,
     gate: Gate,
@@ -546,14 +597,13 @@ def run_limited_gate(
                     if capture and report_path is not None
                     else nullcontext()
                 ) as output:
-                    result = run_projects(
-                        group,
-                        gate,
+                    result = run_settled(
+                        (group, gate),
                         command,
                         directory,
                         timeout,
-                        output if capture else log,
-                        log,
+                        (output if capture else log, log),
+                        report_path if scanner == "semgrep" and not capture else None,
                     )
             finally:
                 with output_lock:
