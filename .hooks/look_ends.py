@@ -6,12 +6,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from look_answer import Item, fail_parts, part_item, with_opening
-from look_passes import on_this_branch
-from look_records import CODE_STAMP, branch_records, on_branch
-from plans import split_rule_line
+from look_answer import (
+    Item,
+    fail_parts,
+    part_item,
+    reviewer_measured_names,
+    with_opening,
+)
+from look_records import branch_records, on_branch
+from plans import SECTION_HEADING, split_rule_line
 
-DECISION = re.compile(r"Decision:\s*(\S.*?)\s+[—–]\s+(\S.*)")
+DECISION = re.compile(r"Decision:\s*(\S.*?)\s+—\s+(\S.*)")
 NEW = "new in a closing read"
 UNTOUCHED = "picture not touched by this change"
 NONE_COUNTED = "no counted item; each Fail item is listed under not counted"
@@ -29,8 +34,7 @@ UNTOUCHED_NOTE = (
 )
 NO_POINT = (
     "Hard Eng: look: this head has no branch point (the base is not known, or the head "
-    "is on the base itself), so no picture counts as untouched and every judgement "
-    "item counts."
+    "is on the base itself), so no picture counts as untouched."
 )
 
 
@@ -42,8 +46,8 @@ def decisions_of(rel: str, committed: bytes) -> list[str]:
     found: list[str] = []
     inside = False
     for number, raw in enumerate(lines, 1):
-        if raw.startswith("## "):
-            inside = raw.strip() == "## ux_reference"
+        if heading := SECTION_HEADING.match(raw + "\n"):
+            inside = heading[1].strip() == "ux_reference"
             continue
         line = raw.strip()
         if not inside or not line.startswith("Decision:"):
@@ -74,22 +78,29 @@ def held(part: str) -> str:
 
 @dataclass(frozen=True)
 class Ends:
-    """The frames of this run that are in a closing read, the frames of pictures that the change did not touch, and the earlier points (rule, frame, folded element) that a closing read may keep."""
+    """The frames of this run that are in a closing read, the frames of pictures that the change did not touch, the earlier points (rule, frame, folded element) that a closing read may keep, and the identity of the picture of each frame."""
 
     closing: frozenset[str] = frozenset()
     untouched: frozenset[str] = frozenset()
     points: frozenset[tuple[str, str, str]] = field(default_factory=frozenset)
+    ids: dict[str, str] = field(default_factory=dict)
 
     def reason(self, label: str, item: Item) -> str | None:
-        """Why a judgement item does not count, or None when it counts. An item of a measured kind always counts."""
+        """Why a judgement item does not count, or None when it counts. An item of a measured kind, and an item under a measured rule that the reviewer judges on a screen with no measure record, always counts."""
         from ui_measure import MEASURED_KINDS
 
-        if item.kind in MEASURED_KINDS:
+        if item.kind in MEASURED_KINDS or label in reviewer_measured_names():
             return None
         if item.frame in self.untouched:
             return UNTOUCHED
         point = (label, item.frame, folded(item.element))
         return NEW if item.frame in self.closing and point not in self.points else None
+
+    def mark(self, entries: list[dict[str, object]]) -> None:
+        """Keep the picture of each image entry of the run, so that a later read can tell it."""
+        for entry in entries:
+            if picture := self.ids.get(str(entry["name"])):
+                entry["picture"] = picture
 
     def note(self) -> str:
         """The text that tells the reviewer which images are in a closing read and which ones the change did not touch."""
@@ -100,31 +111,31 @@ class Ends:
         return text
 
 
-def read_files(root: Path, head: str, point: str) -> set[str]:
-    """The file names of the pictures that a run on this branch already read: an entry that its own run read, in a clean or findings record of a head after the branch point."""
+def read_pictures(root: Path, head: str, point: str) -> set[str]:
+    """The pictures that a run on this branch already read: an entry that its own run read, in a clean or findings record of a head after the branch point."""
     found: set[str] = set()
     for _, record in branch_records(root, head):
-        if not on_this_branch(root, head, point, str(record["head"])):
+        if point and on_branch(root, str(record["head"]), point):
             continue
         found.update(
-            str(item.get("file"))
+            str(item.get("picture") or item.get("file"))
             for item in cast(list[dict[str, object]], record.get("images", []))
             if item.get("read") is True and "carried_from" not in item
         )
     return found
 
 
-def untouched(root: Path, point: str, digest: str) -> bool:
+def untouched(
+    root: Path, point: str, digest: str, captures: list[dict[str, object]]
+) -> bool:
     """True when a capture taken from a clean checkout at the branch point or before it has the same bytes as this picture."""
-    from ui_proof import browser_record_files
-
     return bool(point) and any(
         record.get("sha256") == digest
         and record.get("dirty") is False
         and isinstance(commit := record.get("commit"), str)
         and bool(commit)
         and on_branch(root, commit, point)
-        for _, record in browser_record_files(root)
+        for record in captures
     )
 
 
@@ -135,15 +146,28 @@ def ends_of(
     pictures: list[tuple[str, str, str]],
     earlier: list[tuple[str, str]],
 ) -> Ends:
-    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. The file name is the identity of a picture across fixes, since a capture again after a fix keeps its name."""
+    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A picture is its file name, which a capture again after a fix keeps, and the route of its capture when it has one, since every route can take the default name."""
+    from ui_proof import browser_record_files
+
     if not point:
         print(NO_POINT)
-    done = read_files(root, head, point)
+    captures = [record for _, record in browser_record_files(root)]
+    routes = {
+        str(record["sha256"]): str(record.get("route") or "") for record in captures
+    }
+    ids = {
+        name: f"{file} {routes[digest]}" if routes.get(digest) else file
+        for name, file, digest in pictures
+    }
+    done = read_pictures(root, head, point)
     return Ends(
-        closing=frozenset(name for name, file, _ in pictures if file in done),
+        closing=frozenset(name for name, picture in ids.items() if picture in done),
         untouched=frozenset(
-            name for name, _, digest in pictures if untouched(root, point, digest)
+            name
+            for name, _, digest in pictures
+            if untouched(root, point, digest, captures)
         ),
+        ids=ids,
         points=frozenset(
             (label, item.frame, folded(item.element))
             for label, text in earlier
@@ -188,7 +212,7 @@ def without_uncounted(
 
     def reason_of(label: str, part: str) -> str | None:
         item = part_item(part)[1]
-        return None if item is None or CODE_STAMP in part else ends.reason(label, item)
+        return None if item is None else ends.reason(label, item)
 
     lines, moved = drop_parts(rule_lines, reason_of)
     if not moved:

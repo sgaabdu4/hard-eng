@@ -67,8 +67,8 @@ PROMPT = (
     "list several images in one item. Then `Fix: <the change>` "
     "as the last part of the line. A rule can have more than one fault. Report every "
     "fault of every rule that these images show, in this one reply, and never leave a "
-    "fault that these images show for a later run. This is the one open read of each "
-    "image on this branch: a later read may only keep or drop its points. Before you "
+    "fault that these images show for a later run. The first read of an image on a "
+    "branch is its open read: a later read may only keep or drop its points. Before you "
     "report a [judgement] point, decide which of four kinds it is. Real: a user who does "
     "normal work on this screen meets it, or it breaks a rule below; report it. Remote: "
     "it needs a state that normal use does not produce; leave it out. More than the "
@@ -598,6 +598,7 @@ def review(
             else ([], [])
         )
         ends = ends_of(root, head, point, pictures, items) if root and head else Ends()
+        ends.mark(listed)
         earlier = [f"R{number}: {text}" for number, (_, text) in enumerate(items, 1)]
         prompt = prompt_for(
             names,

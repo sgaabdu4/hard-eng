@@ -20,7 +20,7 @@ from test_look import (
     prompt_text,
     run_look,
 )
-from test_look_dispute import dispute, stored
+from test_look_dispute import DISPROVED, FIRST, FORM, dispute, failing_answer, stored
 from test_look_findings_cover import answer
 from test_look_full_read import head_of, look_problem_at, write_policy
 
@@ -81,6 +81,8 @@ def test_every_read_sorts_each_point_and_reports_only_the_real_ones(
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "claude", images)
     prompt = prompt_text(log)
+    assert "The first read of an image on a branch is its open read" in prompt
+    assert "This is the one open read" not in prompt
     for kind in (
         "Real:",
         "Remote:",
@@ -257,11 +259,120 @@ def test_a_measured_item_counts_on_a_picture_in_a_closing_read_or_not_touched() 
 
     measured = "image-1.png: title [size] — code: 11 px is under the 12 px floor"
     line = f"Alignment: Fail — {measured}; {NEW} Fix: change it."
+    widths = (
+        "Widths: Fail — image-1.png: the table is cut off [judgement] Fix: wrap it."
+    )
     for ends in (
         look_ends.Ends(closing=frozenset({"image-1.png"})),
         look_ends.Ends(untouched=frozenset({"image-1.png"})),
     ):
-        outcome, lines, moved = look_ends.without_uncounted("findings", [line], ends)
+        outcome, lines, moved = look_ends.without_uncounted(
+            "findings", [line, widths], ends
+        )
         assert outcome == "findings"
-        assert lines == [f"Alignment: Fail — {measured} Fix: change it."]
+        assert lines == [f"Alignment: Fail — {measured} Fix: change it.", widths]
         assert [entry["item"] for entry in moved] == [NEW]
+
+
+def test_a_decision_cite_does_not_clear_a_measured_rule_that_the_reviewer_judges(
+    tmp_path: Path, project: Path
+) -> None:
+    line = decision_plan(project)
+    images = make_images(project, 1)
+    item = "image-1.png: the table is cut off"
+    answer_text = good_answer(1).replace(
+        "- Widths: Pass — looked at it", f"- Widths: Fail — {item} Fix: wrap it."
+    )
+    install_agent(tmp_path, "claude", 1, answer_text)
+    assert run_look(project, "claude", images, extra=["--plan", PLAN])["outcome"] == (
+        "findings"
+    )
+    with pytest.raises(ValueError, match="only a judgement item"):
+        dispute(project, images, item, [f"{PLAN}:{line}-{line}"])
+
+
+def test_a_decision_dispute_gives_a_read_only_to_the_picture_that_it_cleared(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
+    (project / "src").mkdir()
+    (project / "src/form.ts").write_text(FORM)
+    line = decision_plan(project)
+    images = make_images(project, 2)
+    second = "image-2.png: the close dialog asks for a note"
+    both = failing_answer({"Design system": FIRST, "Messages": second})
+    install_agent(tmp_path, "claude", 2, both)
+    assert run_look(project, "codex", images, extra=["--plan", PLAN])["outcome"] == (
+        "findings"
+    )
+    install_agent(tmp_path, "claude", 1, DISPROVED)
+    assert dispute(project, images, FIRST, ["src/form.ts:2-2"]) == 1
+    assert dispute(project, images, second, [f"{PLAN}:{line}-{line}"]) == 0
+    head = head_of(project)
+    assert [item["passes"] for item in listed(stored(project, images), "images")] == [
+        [],
+        [head],
+    ]
+
+
+def test_closing_reads_earlier_points_and_reads_hold_across_a_rebase(
+    tmp_path: Path, project: Path
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "inputs")
+    base = git(project, "branch", "--show-current").strip()
+    git(project, "checkout", "-q", "-b", "feat")
+    next_head(project)
+    images = make_images(project, 2)
+    install_agent(tmp_path, "claude", 2, answer(2, "image-2.png: the card is cramped"))
+    assert run_look(project, "claude", images)["outcome"] == "findings"
+    git(project, "checkout", "-q", base)
+    (project / "base.txt").write_text("the base moves on\n")
+    commit(project, "base change")
+    git(project, "checkout", "-q", "feat")
+    git(project, "rebase", "-q", base)
+    images[1].write_bytes(PNG + b"fixed" * 4)
+    log = install_agent(tmp_path, "claude", 1, answer(1, NEW, GONE))
+    record = run_look(project, "claude", images)
+    assert json.loads(log.read_text())["files"] == ["image-1.png"]
+    assert "Earlier look findings" in prompt_text(log)
+    assert record["outcome"] == "clean"
+    assert [entry["reason"] for entry in not_counted(record)] == [
+        "new in a closing read"
+    ]
+
+
+def capture(project: Path, route: str, data: bytes) -> list[Path]:
+    """A capture under the default name at the head, of this route."""
+    image = project / ".hard-eng/browser/capture-390.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(data)
+    ui_measure.write_record(project, image, 390, [], route)
+    return [image]
+
+
+def test_the_first_read_of_another_route_under_the_same_name_is_open(
+    tmp_path: Path, project: Path
+) -> None:
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "inputs")
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", capture(project, "/leads", PNG + b"leads"))
+    next_head(project)
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    record = run_look(project, "claude", capture(project, "/deals", PNG + b"deals"))
+    assert record["outcome"] == "findings"
+    assert not_counted(record) == []
+
+
+def test_a_decision_heading_with_two_spaces_is_read_and_an_en_dash_is_refused() -> None:
+    import look_ends
+
+    text = full_plan("Close a lead.", f"Rules:\n- No clutter: Pass — ok\n\n{CHOICE}")
+    spaced = text.replace("## ux_reference", "##  ux_reference")
+    line = spaced.splitlines().index(CHOICE) + 1
+    assert look_ends.decisions_of(PLAN, spaced.encode()) == [f"{PLAN}:{line} {CHOICE}"]
+    with pytest.raises(ValueError, match="Decision line needs"):
+        look_ends.decisions_of(
+            PLAN, text.replace(" — maintainer", " – maintainer").encode()
+        )

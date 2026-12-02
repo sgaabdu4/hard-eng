@@ -322,6 +322,11 @@ def judged_names(unmeasured: bool = False) -> list[str]:
     ]
 
 
+def reviewer_measured_names() -> set[str]:
+    """The measured rules that the reviewer judges only on a screen with no measure record; there the reviewer is their one check."""
+    return set(judged_names(True)) - set(judged_names(False))
+
+
 def judged_lines(unmeasured: bool = False) -> list[str]:
     """The rule lines of the rules that the reviewer decides."""
     wanted = set(judged_names(unmeasured))

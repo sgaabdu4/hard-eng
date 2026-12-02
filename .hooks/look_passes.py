@@ -3,7 +3,14 @@
 from pathlib import Path
 from typing import cast
 
-from look_records import _same, branch_records, failing_images, on_branch
+from look_records import (
+    _same,
+    branch_heads,
+    branch_records,
+    failing_images,
+    of_branch,
+    on_branch,
+)
 
 NEEDED = 1
 VERDICTS = ("clean", "findings")
@@ -22,16 +29,14 @@ def branch_point(root: Path, head: str) -> str:
     return "" if point == head else point
 
 
-def on_this_branch(root: Path, head: str, point: str, commit: str) -> bool:
-    """True for a commit that `head` holds and that is not `point` or before it."""
-    return on_branch(root, commit, head) and not (
-        point and on_branch(root, commit, point)
-    )
-
-
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
-    """How many of these passes are reads on this branch."""
-    on = {commit: on_this_branch(root, head, point, commit) for commit in set(passes)}
+    """How many of these passes are reads on this branch: a commit of the branch of `head` (see `of_branch`) that is not `point` or before it."""
+    heads = branch_heads(root, head)
+    on = {
+        commit: of_branch(root, commit, head, heads)
+        and not (point and on_branch(root, commit, point))
+        for commit in set(passes)
+    }
     return sum(on[commit] for commit in passes)
 
 
@@ -109,13 +114,14 @@ def with_passes(
         item["passes"] = passes
 
 
-def with_cleared(record: dict[str, object], head: str) -> None:
-    """After a dispute by a Decision line, give the pass of this head to each image that its own run read and that no counted Fail names any more."""
+def with_cleared(record: dict[str, object], head: str, frames: set[str]) -> None:
+    """After a dispute by a Decision line, give the pass of this head to each image of these frames that its own run read and that no counted Fail names any more."""
     failing = _failing(record)
     for item in cast(list[dict[str, object]], record["images"]):
         passes = cast(list[str], item.get("passes", []))
         if (
-            item.get("read") is True
+            item.get("name") in frames
+            and item.get("read") is True
             and "carried_from" not in item
             and failing is not None
             and item.get("sha256") not in failing
