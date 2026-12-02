@@ -12,6 +12,7 @@ import ci_usage
 import forge
 import gitlab_ship
 import gitlab_tools
+import merge_landing
 import pr_text
 import pytest
 import ship_actions
@@ -249,7 +250,7 @@ def gitlab_merge_world(
         return pull.merge_commit_sha or ""
 
     monkeypatch.setattr(forge, "glab", router)
-    monkeypatch.setattr(gitlab_ship, "glab", router)
+    monkeypatch.setattr(merge_landing, "glab", router)
     monkeypatch.setattr(gitlab_ship, "_delivered", fake_delivered)
     return repo, url, state, calls
 

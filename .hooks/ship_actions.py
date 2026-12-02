@@ -21,6 +21,7 @@ from gate_config import Group
 from merge_landing import (
     SENT,
     authorize_merge,
+    merge_gitlab,
     prove_merged,
     request,
     send_merge,
@@ -880,9 +881,9 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
     from forge import is_gitlab_mr_url
 
     if is_gitlab_mr_url(shipment.pr_url):
-        from gitlab_ship import merge_gitlab
+        from gitlab_ship import verify_gitlab
 
-        return merge_gitlab(target, plan, shipment, method)
+        return merge_gitlab(target, plan, shipment, method, verify_gitlab)
     authorize_merge(shipment.delivery_target)
     found, how = request(shipment.pr_url), SENT
     try:

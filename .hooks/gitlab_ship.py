@@ -13,11 +13,9 @@ from agent_hooks import reject_attribution
 from forge import (
     gitlab_mr,
     gitlab_origin,
-    glab,
     glab_api,
     glab_api_items,
     glab_api_json,
-    glab_repo_arg,
     parse_gitlab_mr_url,
     project_api_path,
 )
@@ -28,7 +26,6 @@ from gitlab_tools import (
     sniff_media_type,
     split_http_response,
 )
-from merge_landing import authorize_merge, prove_merged, request, send_merge
 from shipping import (
     _SHA,
     PendingCheck,
@@ -789,33 +786,6 @@ def _pull_changed(before: _PullRequest, after: _PullRequest) -> bool:
         "unchecked",
         "preparing",
     }
-
-
-def merge_gitlab(
-    target: Path, plan: Path | None, shipment: Shipment, method: str
-) -> Shipment:
-    """Merge a verified GitLab MR with --auto-merge=false --yes --sha, then verify delivery."""
-    authorize_merge(shipment.delivery_target)
-    found = request(shipment.pr_url)
-    if found.noun != "MR":
-        raise ShippingError("MR URL must be an https GitLab merge request URL")
-    host, project, iid = found.parts
-    args = [
-        "mr",
-        "merge",
-        str(iid),
-        "--repo",
-        glab_repo_arg(host, project),
-        "--auto-merge=false",
-        "--yes",
-        "--sha",
-        shipment.head_sha,
-        *(["--squash"] if method == "squash" else []),
-    ]
-    how = send_merge(
-        target, found, shipment.head_sha, lambda: glab(target, *args, hostname=host)
-    )
-    return prove_merged(target, plan, found, verify_gitlab, how)
 
 
 def _gitlab_before_reader(
