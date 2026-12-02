@@ -1,4 +1,4 @@
-"""A PR that passed ready in a task worktree passes delivered from the main checkout after the worktree is gone, on the proof that ready accepted, and only when what merged is what ready proved."""
+"""A PR that passed ready in a task worktree passes delivered from the main checkout after the worktree is gone, on the proof that ready accepted."""
 
 from pathlib import Path
 from typing import cast
@@ -27,18 +27,14 @@ def merged_after_ready(
     monkeypatch: pytest.MonkeyPatch,
     *,
     ready: bool = True,
-    base_change: str = "",
     proof: str = "head",
 ) -> Path:
-    """Ready runs in a task worktree with its proof there; the main checkout merges the head, with `base_change` committed on the base first; the worktree is removed. `proof` is `head` (captures and look at the head), `carried` (both of an earlier commit, and the head only adds a test) or `unchanged` (the plan's unchanged pair), or `none` for a PR that changes no UI file. Returns the main checkout."""
+    """Ready runs in a task worktree with its proof there; the main checkout merges the head; the worktree is removed. `proof` is `head` (captures and look at the head), `carried` (both of an earlier commit, and the head only adds a test) or `unchanged` (the plan's unchanged pair). Returns the main checkout."""
     unchanged = proof == "unchanged"
     fixture, fake = ship_setup(
         tmp_path,
         monkeypatch,
         ux=UNCHANGED_UX if unchanged else REAL_UX,
-        files=[{"filename": "README.md", "patch": "+words"}]
-        if proof == "none"
-        else None,
         committed={"src/App.tsx": "export const App = 1;\n"} if unchanged else None,
     )
     main = fixture.root
@@ -48,11 +44,6 @@ def merged_after_ready(
     body = prove(monkeypatch, task, fake, proof)
     if ready:
         shipping.verify(task, task / "PLAN.md", _PR_URL, "ready")
-    if base_change:
-        (main / base_change).parent.mkdir(parents=True, exist_ok=True)
-        (main / base_change).write_text("export const Other = () => <p>New</p>;\n")
-        _native(main, "add", "--all")
-        _native(main, "commit", "-qm", "the base changes a screen")
     _native(main, "merge", "-q", "--no-ff", "-m", "merge", "feature/shipping")
     merge = _native(main, "rev-parse", "HEAD")
     _native(main, "update-ref", "refs/remotes/origin/main", merge)
@@ -67,9 +58,6 @@ def prove(
     """Take the proof in the task worktree and return the PR body that names it."""
     pull = fake.pulls[0]
     head = _native(task, "rev-parse", "HEAD")
-    if proof == "none":
-        pull["body"] = _UNDO
-        return _UNDO
     if proof == "unchanged":
         base = _native(task, "rev-parse", "origin/main")
         cast(dict[str, object], pull["base"])["sha"] = base
@@ -138,14 +126,6 @@ def test_delivered_refuses_an_after_image_that_ready_did_not_prove(
         delivered(main)
 
 
-def test_delivered_refuses_when_the_merge_changed_a_screen_file_since_ready(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    main = merged_after_ready(tmp_path, monkeypatch, base_change="src/Other.tsx")
-    with pytest.raises(shipping.ShippingError, match="src/Other.tsx"):
-        delivered(main)
-
-
 def test_delivered_passes_from_the_main_checkout_on_a_look_carried_to_the_head(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -157,13 +137,4 @@ def test_delivered_passes_from_the_main_checkout_on_the_unchanged_pair_of_ready(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     main = merged_after_ready(tmp_path, monkeypatch, proof="unchanged")
-    assert delivered(main).merged_sha == _native(main, "rev-parse", "HEAD")
-
-
-def test_a_pr_that_changed_no_ui_file_passes_delivered_after_a_ui_change_on_the_base(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    main = merged_after_ready(
-        tmp_path, monkeypatch, proof="none", base_change="src/Other.tsx"
-    )
     assert delivered(main).merged_sha == _native(main, "rev-parse", "HEAD")

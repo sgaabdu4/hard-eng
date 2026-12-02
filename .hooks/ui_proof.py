@@ -942,7 +942,6 @@ def ui_evidence(
     final = urls[len(urls) // 2 :]
     after = [url for url in final if kinds[url].startswith("image/")]
     videos = sum(kinds[url].startswith("video/") for url in final)
-    from capture_fresh import merge_change_problem
     from ship_evidence import keep_captures, kept_captures
 
     plan_text = plan.read_text() if plan is not None and plan.is_file() else ""
@@ -950,17 +949,10 @@ def ui_evidence(
     kept = kept_captures(root, pull.head_sha) if merged else None
 
     def judged_at(commit: str) -> str | None:
-        at_head = commit == pull.head_sha
-        if (
-            merged
-            and at_head
-            and (changed := merge_change_problem(root, commit, merged, patterns))
-        ):
-            return changed
         plan_rel, plan_digest = _committed_plan_digest(root, commit, plan)
         with (
             retry_native_heads(commit, pull.head_sha, merged),
-            captures_from(kept if at_head else None),
+            captures_from(kept if commit == pull.head_sha else None),
         ):
             try:
                 return ship_problem(

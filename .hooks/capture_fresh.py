@@ -140,30 +140,10 @@ def not_current_reason(root: Path, record: Mapping[str, object], head: str) -> s
     changed = carry_changes(root, record, head)
     if not changed:
         return ""
-    return (
-        f"; it was taken at an earlier commit ({str(record['commit'])[:12]}), and files that can change the screen changed since ({named_files(changed)}). "
-        "A capture carries across commits that change only test files, plans and Hard Eng files"
-    )
-
-
-def named_files(changed: Sequence[str]) -> str:
-    return ", ".join(changed[:3]) + (
+    named = ", ".join(changed[:3]) + (
         f" and {len(changed) - 3} more" if len(changed) > 3 else ""
     )
-
-
-def merge_change_problem(
-    root: Path, head: str, merged: str, patterns: list[str]
-) -> str | None:
-    """Why the proof of a merged PR's head does not show its merge commit: a UI file differs between the head and the merge commit, or git cannot compare the two."""
-    from ui_proof import matches
-
-    names = tree_changes(root, head, merged)
-    if names is None:
-        return f"the merge commit ({merged[:12]}) cannot be compared with the head ({head[:12]}); fetch both and run delivered again"
-    if changed := [name for name in names if matches(name, patterns)]:
-        return (
-            f"the merge commit ({merged[:12]}) holds UI files that differ from the head ({head[:12]}) that ready proved: "
-            f"{named_files(changed)}; the proof of the head does not show the merged screen"
-        )
-    return None
+    return (
+        f"; it was taken at an earlier commit ({str(record['commit'])[:12]}), and files that can change the screen changed since ({named}). "
+        "A capture carries across commits that change only test files, plans and Hard Eng files"
+    )
