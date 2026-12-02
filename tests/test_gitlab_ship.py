@@ -91,6 +91,7 @@ def _fake_mr(
     head_sha: str,
     *,
     state: str = "opened",
+    draft: bool = False,
     detailed_merge_status: str = "mergeable",
     has_conflicts: bool = False,
     body: str = VALID_BODY,
@@ -101,7 +102,7 @@ def _fake_mr(
     return {
         "iid": 19,
         "state": state,
-        "draft": False,
+        "draft": draft,
         "source_branch": "feat/gitlab",
         "target_branch": "main",
         "sha": head_sha,
@@ -233,7 +234,11 @@ def gitlab_merge_world(
         calls,
         on_merge=lambda: (on_merge or (lambda now: now.update(state="merged")))(state),
         dynamic_mr=lambda: _fake_mr(
-            base_sha, state["head"], state=state["state"], merge_commit_sha=None
+            base_sha,
+            state["head"],
+            state=state["state"],
+            draft=state.get("draft") == "yes",
+            merge_commit_sha=None,
         ),
         mr_key=f"projects/{enc}/merge_requests/19",
     )

@@ -66,6 +66,19 @@ class PendingCheck(ShippingError):
     """A required check has not concluded yet; it has not failed."""
 
 
+class NotOpen(ShippingError):
+    """The ready proof refused a request that is not open; it keeps the request it read."""
+
+    def __init__(self, noun: str, pull: _PullRequest) -> None:
+        super().__init__(f"{noun} must be open and ready for review")
+        self.pull = pull
+
+
+def require_open(pull: _PullRequest, noun: str) -> None:
+    if pull.state != "open" or pull.draft:
+        raise NotOpen(noun, pull)
+
+
 CHECK_POLL_SECONDS = 15
 
 _CONFIG_KEYS = {
@@ -840,7 +853,6 @@ def _ready_state(
     identity: tuple[str, str, int],
 ) -> bool:
     """Verify the open PR; True when only an author-unsatisfiable review blocks it."""
-    from merge_landing import require_open
     from ship_record import route
     from ship_scope import ready_threads_and_text, run_parallel_when
 
