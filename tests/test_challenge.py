@@ -786,7 +786,7 @@ def test_a_later_run_gets_the_earlier_findings_and_focuses_on_the_new_commits(
     prompt = prompt_of(log)
     assert "This is a closing round" in prompt
     assert "src/a.py:3 breaks when the list is empty" in prompt
-    assert f"git diff {reviewed} {head}`" in prompt
+    assert f"git diff {git(branch, 'merge-base', 'HEAD', 'main')} {head}`" in prompt
     assert "stays settled" in prompt
     assert f"Review by codex at {reviewed}" in prompt
 
@@ -904,7 +904,7 @@ def test_a_later_run_is_told_to_report_an_earlier_finding_that_is_still_open(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, prompt = rerun_after_repair(branch, tmp_path, monkeypatch, FINDING)
-    assert "Check each listed point again" in prompt
+    assert "Check each point of that review again" in prompt
     assert "still open" in prompt
 
 
