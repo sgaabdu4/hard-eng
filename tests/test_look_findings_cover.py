@@ -22,7 +22,7 @@ from test_look import (
 
 project = pytest.fixture(look_project)
 
-STILL = "Recheck R1: still shown. image-2.png: the card is cramped"
+GONE = "Recheck R1: gone. image-2.png: the card has room now"
 SOURCE = "export const label = 'one';\nexport const note = 'two';\n"
 
 
@@ -53,14 +53,12 @@ def head(root: Path) -> str:
 
 
 def findings_over_three(tmp_path: Path, project: Path) -> tuple[list[Path], str]:
-    """Three images read clean at one head; at the next head a run fails image-2 only. Returns the images and the head of that run, with a new head on top. Image-1 and image-3 have two reads, image-2 has none."""
+    """The open read of three images fails image-2 only. Returns the images and the head of that run, with a new head on top. Image-1 and image-3 have one read, image-2 has none."""
     (project / ".gitignore").write_text(".hard-eng/\n")
     (project / "src").mkdir()
     (project / "src/form.ts").write_text(SOURCE)
     commit(project, "inputs")
     images = make_images(project, 3)
-    install_agent(tmp_path, "claude", 3, answer(3))
-    assert run_look(project, "claude", images)["outcome"] == "clean"
     next_head(project)
     install_agent(tmp_path, "claude", 3, answer(3, "image-2.png: the card is cramped"))
     assert run_look(project, "claude", images)["outcome"] == "findings"
@@ -93,9 +91,12 @@ def record_file(project: Path, old: str, images: list[Path]) -> Path:
     return look.record_path(project, old, [sha(image) for image in images])
 
 
-def set_rule(project: Path, old: str, images: list[Path], rule: str, line: str) -> None:
+def set_rule(
+    project: Path, old: str, images: list[Path], rule: str, line: str, outcome: str = ""
+) -> None:
     path = record_file(project, old, images)
     record = json.loads(path.read_text())
+    record["outcome"] = outcome or record["outcome"]
     record["rules"] = [
         line if text.startswith(f"{rule}:") else text for text in record["rules"]
     ]
@@ -258,13 +259,13 @@ def full_reread(
 def a_newer_record_that_fails_two(
     tmp_path: Path, project: Path
 ) -> tuple[list[Path], str]:
-    """The older findings record fails one image; a full re-read at a newer head fails two others."""
+    """The older findings record fails one image; a full re-read at a newer head fails two others, one of them a new point that the record of a closing read would not count, so the test sets it."""
     images, _ = findings_over_three(tmp_path, project)
-    still = STILL
+    newer = full_reread(tmp_path, project, images, answer(3, recheck=GONE))
     fails = "image-1.png: the card is cramped; image-2.png: the label is cut off"
-    return images, full_reread(
-        tmp_path, project, images, answer(3, fails, recheck=still)
-    )
+    line = f"Alignment: Fail — {fails} Fix: change it."
+    set_rule(project, newer, images, "Alignment", line, "findings")
+    return images, newer
 
 
 def test_an_older_record_never_covers_an_image_that_a_newer_record_failed(
@@ -291,8 +292,7 @@ def test_a_newer_clean_record_covers_an_image_that_an_older_record_failed(
     tmp_path: Path, project: Path
 ) -> None:
     images, _ = findings_over_three(tmp_path, project)
-    gone = "Recheck R1: gone. image-2.png: the card has room now"
-    newer = full_reread(tmp_path, project, images, answer(3, recheck=gone))
+    newer = full_reread(tmp_path, project, images, answer(3, recheck=GONE))
     found = covering(project, images)
     assert found is not None and found[0]["head"] == newer
     assert found[1] == {sha(image) for image in images}
@@ -302,6 +302,8 @@ def test_a_failed_image_of_this_head_is_not_covered_from_an_older_head(
     tmp_path: Path, project: Path
 ) -> None:
     images, _ = findings_over_three(tmp_path, project)
-    install_agent(tmp_path, "claude", 1, answer(1, "image-1.png: the card is cramped"))
-    assert run_look(project, "claude", [images[0]])["outcome"] == "findings"
+    install_agent(tmp_path, "claude", 1, answer(1))
+    assert run_look(project, "claude", [images[0]])["outcome"] == "clean"
+    line = "Alignment: Fail — image-1.png: the card is cramped Fix: change it."
+    set_rule(project, head(project), [images[0]], "Alignment", line, "findings")
     assert covered_images(covering(project, [images[0], images[2]])) == {sha(images[2])}
