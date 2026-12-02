@@ -151,6 +151,7 @@ def _api_router(
 
 def _bytes_router(
     responses: dict[tuple[str | None, str], bytes],
+    calls: list[tuple[str, ...]] | None = None,
 ) -> Callable[..., bytes]:
     def fake_glab_bytes(
         _root: Path,
@@ -161,6 +162,8 @@ def _bytes_router(
         timeout: float = 120.0,
     ) -> bytes:
         del timeout
+        if calls is not None:
+            calls.append((hostname or "", *extra, endpoint))
         raw = responses[(hostname, endpoint)]
         return raw if "--include" in extra else raw.partition(b"\r\n\r\n")[2]
 
@@ -477,7 +480,8 @@ def test_gitlab_pr_text_update_pr_ci_usage_and_ui_attachments(
         (
             "gitlab.corp:8443",
             f"projects/acme%2Fsub%2Fapp/uploads/{h1}/before.png",
-        ): b"HTTP/2.0 200 OK\r\nContent-Type: image/png\r\nContent-Length: 42\r\n\r\n",
+        ): b"HTTP/2.0 200 OK\r\nContent-Type: image/png\r\nContent-Length: 8\r\n\r\n"
+        + b"\x89PNG\r\n\x1a\n",
         (
             "gitlab.com",
             f"projects/42/uploads/{h1}/shot.png",
@@ -489,17 +493,12 @@ def test_gitlab_pr_text_update_pr_ci_usage_and_ui_attachments(
         ): b"HTTP/2.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 22\r\n\r\n<html>not a png</html>",
     }
     monkeypatch.setattr(gitlab_ship, "glab_api_bytes", _bytes_router(byte_responses))
-    assert (
-        gitlab_ship.check_gitlab_attachment(repo, port_url, host="gitlab.corp:8443")
-        == "image/png"
-    )
-    assert (
-        gitlab_ship.check_gitlab_attachment(repo, id_url, host="gitlab.com")
-        == "image/png"
-    )
-    assert gitlab_ship.download_gitlab_attachment(repo, id_url).startswith(
-        b"\x89PNG\r\n\x1a\n"
-    )
+    assert gitlab_ship.check_gitlab_attachment(
+        repo, port_url, host="gitlab.corp:8443"
+    ) == ("image/png", b"\x89PNG\r\n\x1a\n")
+    kind, data = gitlab_ship.check_gitlab_attachment(repo, id_url, host="gitlab.com")
+    assert kind == "image/png"
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
     with pytest.raises(shipping.ShippingError, match="not image or video"):
         gitlab_ship.check_gitlab_attachment(repo, bad_url, host="gitlab.com")
     body_443 = (
