@@ -382,11 +382,13 @@ def _flatten_script(value: object) -> list[str]:
 
 
 def _merge_job_layer(merged: dict[object, object], layer: dict[object, object]) -> None:
-    parent_vars = merged.get("variables")
-    layer_vars = layer.get("variables")
-    merged.update(layer)
-    if isinstance(parent_vars, dict) and isinstance(layer_vars, dict):
-        merged["variables"] = {**parent_vars, **layer_vars}
+    for key, value in layer.items():
+        parent = merged.get(key)
+        if isinstance(parent, dict) and isinstance(value, dict):
+            combined = {**parent}
+            _merge_job_layer(combined, value)
+            value = combined
+        merged[key] = value
 
 
 def _resolve_job(

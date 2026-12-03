@@ -610,6 +610,20 @@ def test_gitlab_top_level_reference_and_nested_rule_arrays() -> None:
         assert workflow_blocking.workflow_hits(".gitlab-ci.yml", yaml_text), label
 
 
+def test_a_job_merges_every_mapping_of_its_extends_parent_and_a_list_replaces() -> None:
+    text = (
+        ".base:\n  artifacts:\n    when: on_failure\n    paths: [old/]\n"
+        "  cache:\n    key: base\n    policy: pull\n"
+        "e2e:\n  extends: .base\n  artifacts:\n    paths: [test-results/]\n"
+        "  cache:\n    key: own\n  script: [echo]\n"
+    )
+    pipeline = gitlab_ci.gitlab_pipeline(text)
+    assert pipeline is not None
+    job = pipeline[1]["e2e"]
+    assert job["artifacts"] == {"when": "on_failure", "paths": ["test-results/"]}
+    assert job["cache"] == {"key": "own", "policy": "pull"}
+
+
 def test_gitlab_paths_protected_and_hooks_stay_under_limits(tmp_path: Path) -> None:
     assert change_size._is_protected(PurePosixPath(".gitlab-ci.yml")) is True
     assert (
