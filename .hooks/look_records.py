@@ -196,10 +196,20 @@ def _held_by(root: Path, owners: set[str], head: str) -> set[str]:
     if not full:
         return full
     try:
-        beyond = set(git_text(root, "rev-list", *full, f"^{head}").split())
+        beyond = set(
+            git_text(root, "rev-list", "--ignore-missing", *full, f"^{head}").split()
+        )
+        listed = subprocess.run(
+            ["git", "cat-file", "--batch-check"],
+            cwd=root,
+            input="\n".join(full - beyond) + "\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
     except subprocess.CalledProcessError:
         return {owner for owner in full if on_branch(root, owner, head)}
-    return full - beyond
+    return {line.split()[0] for line in listed.splitlines() if " commit " in line}
 
 
 def _newest_earlier(
