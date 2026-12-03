@@ -1,0 +1,261 @@
+"""Screen-flash checks of the browser measure run: a blank main area, a redrawn frame, a page-level loading state, a missing press style and an old session."""
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from test_browser import plain_step, session
+from test_ui_audit_guards import board, measured, open_board, settled, until
+from ui_capture import PRESS_STYLE
+
+
+def test_a_session_opened_with_the_old_hold_script_is_refused(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    old = tmp_path / "old-hold.js"
+    old.write_text(
+        "(() => { Object.defineProperty(window, '__heHold', { value: 150 }); "
+        "Object.defineProperty(window, '__heRequests', { value: [] }); })()"
+    )
+    board(tmp_path, "plain", "")
+    name = session()
+    monkeypatch.setattr(browser, "hold_script_file", lambda: str(old))
+    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
+    try:
+        browser.require(
+            browser.run_tool(tool, folder, name, "open", f"{site}/plain.html")
+        )
+        code = browser.browser_command(
+            tmp_path, ["measure", "--session", name, "--name", "state"]
+        )
+        assert code == 1
+        assert "close session" in capsys.readouterr().err
+    finally:
+        browser.run_tool(tool, folder, name, "close")
+
+
+ROWS = "".join(f"<p>Unit {n}B rent paid on time</p>" for n in range(12))
+SPA_STYLE = (
+    "body{margin:0;font:16px sans-serif}"
+    "button{min-height:44px;min-width:120px;font-size:16px}"
+    f"{PRESS_STYLE}"
+)
+
+
+def spa(tmp_path: Path, name: str, script: str, body: str = "", head: str = "") -> None:
+    (tmp_path / f"pages/{name}.html").write_text(
+        f"<!doctype html><html lang=en><title>Flash</title><style>{SPA_STYLE}</style>"
+        f"<body>{head}<main id=app><h1 style='font-size:24px;font-weight:700'>Board</h1>"
+        f"{ROWS}</main><button id=go>Go</button>{body}"
+        f"<script>const app = document.getElementById('app'); {script}</script></body>"
+    )
+
+
+def flashes(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, *ids: str
+) -> list[tuple[object, object]]:
+    """Open the page, press each button once after the page is quiet and its script has set `window.done` to the press count, then read the measure findings."""
+    page = session()
+    open_board(tmp_path, site, page, name)
+    try:
+        settled(tmp_path, page)
+        for count, button in enumerate(ids or ("go",), 1):
+            plain_step(tmp_path, page, "click", f"#{button}")
+            until(tmp_path, page, f"window.done === {count}")
+        return measured(tmp_path, browser, page)
+    finally:
+        plain_step(tmp_path, page, "close")
+
+
+def test_an_action_that_empties_main_for_two_frames_is_a_blank_main(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "blank",
+        "document.getElementById('go').onclick = () => { app.textContent = ''; "
+        "setTimeout(() => { app.textContent = 'Next page'; window.done = 1; }, 300); };",
+    )
+    assert flashes(tmp_path, site, browser, "blank") == [("blank-main", "main")]
+
+
+def test_an_action_that_keeps_the_old_screen_until_the_next_is_ready_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "kept",
+        "document.getElementById('go').onclick = () => setTimeout(() => "
+        "{ app.innerHTML = '<p>Next page with rows</p>'; window.done = 1; }, 300);",
+    )
+    assert flashes(tmp_path, site, browser, "kept") == []
+
+
+def test_a_replaced_main_that_is_already_full_is_not_blank(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "replaced",
+        "document.getElementById('go').onclick = () => { const next = document.createElement('main'); "
+        "next.id = 'app'; next.textContent = 'Next page with rows'; app.replaceWith(next); "
+        "setTimeout(() => { window.done = 1; }, 300); };",
+    )
+    assert flashes(tmp_path, site, browser, "replaced") == []
+
+
+def test_a_blank_main_finding_fails_the_measure_record(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import measure_verdict
+
+    spa(
+        tmp_path,
+        "blank-record",
+        "document.getElementById('go').onclick = () => { app.textContent = ''; "
+        "setTimeout(() => { app.textContent = 'Next page'; window.done = 1; }, 300); };",
+    )
+    flashes(tmp_path, site, browser, "blank-record")
+    record = json.loads((tmp_path / ".hard-eng/browser/state-768.json").read_text())
+    verdict, text = measure_verdict(
+        tmp_path, str(record["commit"]), [str(record["sha256"])]
+    )
+    assert verdict == "Fail"
+    assert "blank-main" in text
+
+
+HEADER = "<header><nav>Acme Rentals</nav></header>"
+
+
+def test_a_header_redrawn_with_the_same_text_on_navigation_is_a_frame_remount(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "remount",
+        "document.getElementById('go').onclick = () => { const old = document.querySelector('header'); "
+        "const again = old.cloneNode(true); old.remove(); "
+        "setTimeout(() => { document.body.prepend(again); window.done = 1; }, 150); };",
+        head=HEADER,
+    )
+    assert flashes(tmp_path, site, browser, "remount") == [
+        ("frame-remount", "header Acme Rentals")
+    ]
+
+
+def test_a_header_swapped_in_the_same_frame_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "swapped",
+        "document.getElementById('go').onclick = () => { const old = document.querySelector('header'); "
+        "old.replaceWith(old.cloneNode(true)); setTimeout(() => { window.done = 1; }, 300); };",
+        head=HEADER,
+    )
+    assert flashes(tmp_path, site, browser, "swapped") == []
+
+
+LOADING = (
+    '<div role=progressbar aria-label=Loading aria-busy=true style="width:24px;height:24px;background:#00b"></div>'
+    "<p>Loading</p>"
+)
+
+
+def test_a_revisit_that_replaces_content_with_a_loading_state_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "revisit",
+        "const show = (path, html) => { history.pushState({}, '', path); app.innerHTML = html; }; "
+        "document.getElementById('go').onclick = () => { show('/other', '<p>Other page with rows</p>'); window.done = 1; }; "
+        f"document.getElementById('back').onclick = () => {{ show('/revisit.html', '{LOADING}'); window.done = 2; }};",
+        body="<button id=back>Back</button>",
+    )
+    assert flashes(tmp_path, site, browser, "revisit", "go", "back") == [
+        ("page-loading", "/revisit.html")
+    ]
+
+
+def test_an_action_that_keeps_the_path_and_shows_a_loading_state_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "same-path",
+        f"document.getElementById('go').onclick = () => {{ app.innerHTML = '{LOADING}'; window.done = 1; }};",
+    )
+    assert flashes(tmp_path, site, browser, "same-path") == [
+        ("page-loading", "/same-path.html")
+    ]
+
+
+def test_a_revisit_that_shows_cached_rows_and_refreshes_in_place_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "cached",
+        "const home = app.innerHTML; const show = (path, html) => { history.pushState({}, '', path); app.innerHTML = html; }; "
+        "document.getElementById('go').onclick = () => { show('/other', '<p>Other page with rows</p>'); window.done = 1; }; "
+        "document.getElementById('back').onclick = () => { show('/cached.html', home + '<progress></progress>'); "
+        "window.done = 2; };",
+        body="<button id=back>Back</button>",
+    )
+    assert flashes(tmp_path, site, browser, "cached", "go", "back") == []
+
+
+PRESS_PAGE = (
+    "<style>"
+    "#t:active{transform:scale(.98)}#s:active{scale:.98}"
+    ".nest{&:active{opacity:.8}}"
+    "@layer base{#layer:active{background:#ccc}}"
+    "@media (hover:hover){#hover:active{transform:scale(.9)}}"
+    ".wrap{@media (hover:hover){&:active{transform:scale(.9)}}}"
+    "@media (hover:none){#phone:active{transform:scale(.9)}}"
+    "#ring:focus{outline:2px solid #00b}"
+    "a.solid:active{filter:brightness(.9)}"
+    "</style>"
+    "<button id=plain>Plain</button><button id=t>Transform</button><button id=s>Scale</button>"
+    "<button id=nest class=nest>Nested</button><button id=layer>Layer</button>"
+    "<button id=hover>Hover media</button><button id=wrap class=wrap>Nested hover</button>"
+    "<button id=phone>Phone media</button><button id=ring>Focus ring</button>"
+    "<button id=off disabled>Disabled</button><div role=button id=role>Role button</div>"
+    "<a class=solid href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Solid link</a>"
+    "<a class=loose href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Loose link</a>"
+    "<a href='/x'>Text link</a>"
+)
+
+
+def test_press_style_reads_active_rules_as_a_phone_does(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages/press.html").write_text(
+        "<!doctype html><html lang=en><title>Press</title>"
+        "<style>body{margin:0;font:16px sans-serif}button,[role=button]{display:block;min-height:44px;min-width:120px}</style>"
+        f"<body><main><h1 style='font-size:24px;font-weight:700'>Press</h1>{PRESS_PAGE}</main></body>"
+    )
+    name = session()
+    open_board(tmp_path, site, name, "press")
+    try:
+        found = {
+            at
+            for rule, at in measured(tmp_path, browser, name)
+            if rule == "press-style"
+        }
+    finally:
+        plain_step(tmp_path, name, "close")
+    assert found == {
+        "Plain",
+        "Hover media",
+        "Nested hover",
+        "Focus ring",
+        "Role button",
+        "Loose link",
+    }

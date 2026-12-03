@@ -1,0 +1,179 @@
+"""A CI job that keeps browser test output after a failure while it reads a secret is refused, on GitHub and GitLab."""
+
+from pathlib import Path
+
+import gitlab_ci
+import pytest
+from ci_secret_upload import secret_upload_hits
+from conftest import SOURCE
+from test_ci_cache import workflow
+from test_gate_hygiene import _wf, _workflow_repo
+from test_gitlab_ci import _init_repo, _shipping_gates
+from whole_project import validate_whole_project
+
+
+def upload(path: str, condition: str = "failure()") -> str:
+    when = f"        if: {condition}\n" if condition else ""
+    return (
+        f"      - uses: actions/upload-artifact@v7\n{when}"
+        f"        with:\n          name: report\n          path: {path}\n"
+    )
+
+
+SECRET_ENV = "          API_TOKEN: ${{ secrets.API_TOKEN }}\n"
+TEST_STEP = "      - run: npx playwright test\n"
+
+
+@pytest.mark.parametrize(
+    ("condition", "where"),
+    [
+        ("failure()", "step env"),
+        ("always()", "step env"),
+        ("${{ !cancelled() }}", "step env"),
+        ("${{ failure() }}", "step env"),
+        ("failure()", "job env"),
+        ("failure()", "workflow env"),
+        ("failure()", "with"),
+    ],
+)
+def test_a_failure_upload_of_browser_test_output_in_a_job_that_reads_a_secret_is_refused(
+    condition: str, where: str
+) -> None:
+    steps = TEST_STEP + upload("test-results/", condition)
+    job_env = wf_env = ""
+    if where == "step env":
+        steps = (
+            f"      - run: npx playwright test\n        env:\n{SECRET_ENV}"
+            + upload("test-results/", condition)
+        )
+    elif where == "job env":
+        job_env = f"    env:\n{SECRET_ENV}"
+    elif where == "workflow env":
+        wf_env = f"env:\n{SECRET_ENV[2:]}"
+    else:
+        steps = (
+            "      - uses: ./.github/actions/login\n"
+            "        with:\n          password: ${{ secrets.ADMIN_PASSWORD }}\n"
+        ) + steps
+    text = f"{wf_env}" + workflow("ubuntu-latest", steps, job_env)
+    hits = secret_upload_hits(".github/workflows/e2e.yml", text)
+    assert len(hits) == 1, hits
+    assert ".github/workflows/e2e.yml:" in hits[0]
+    assert "test-results/" in hits[0]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["playwright-report/", "blob-report", "traces/", "screenshots/*.png", "videos"],
+)
+def test_each_browser_output_path_is_refused_when_it_uploads_on_failure_with_a_secret(
+    path: str,
+) -> None:
+    text = workflow(
+        "ubuntu-latest",
+        f"      - run: npx playwright test\n        env:\n{SECRET_ENV}" + upload(path),
+    )
+    assert len(secret_upload_hits(".github/workflows/e2e.yml", text)) == 1
+
+
+GITLAB_LEAK = """stages:
+  - test
+e2e:
+  stage: test
+  script:
+    - npx playwright test
+    - ./scripts/sign-in.sh {password}
+  artifacts:
+    when: {when}
+    paths:
+      - test-results/
+"""
+
+
+@pytest.mark.parametrize("when", ["on_failure", "always"])
+@pytest.mark.parametrize("password", ["$ADMIN_PASSWORD", "${ADMIN_PASSWORD}"])
+def test_a_gitlab_job_that_uploads_browser_output_on_failure_while_it_reads_a_variable_is_refused(
+    when: str, password: str
+) -> None:
+    text = GITLAB_LEAK.format(when=when, password=password)
+    hits = secret_upload_hits(".gitlab-ci.yml", text)
+    assert len(hits) == 1, hits
+    assert "job e2e" in hits[0]
+    assert "ADMIN_PASSWORD" in hits[0]
+
+
+def test_hard_eng_templates_and_a_signed_build_upload_pass(tmp_path: Path) -> None:
+    for name in (".github/hard-eng.yml", ".github/workflows/hard-eng.yml"):
+        assert secret_upload_hits(name, (SOURCE / name).read_text()) == []
+    repo = _init_repo(tmp_path / "gitlab")
+    for shards in (0, 3):
+        rendered = gitlab_ci.render_gitlab_ci(
+            repo, _shipping_gates(shards), "main", 180
+        )
+        assert secret_upload_hits(".gitlab-ci.yml", rendered) == []
+    signed = workflow(
+        "windows-latest",
+        "      - run: build.ps1\n        env:\n"
+        "          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}\n"
+        + upload("dist/app.exe", ""),
+    )
+    assert secret_upload_hits(".github/workflows/release.yml", signed) == []
+    assert (
+        secret_upload_hits(
+            ".github/workflows/release.yml",
+            signed.replace("dist/app.exe", "test-results/").replace(
+                "uses: actions/upload-artifact@v7\n",
+                "uses: actions/upload-artifact@v7\n        if: success()\n",
+            ),
+        )
+        == []
+    )
+    no_secret = workflow("ubuntu-latest", TEST_STEP + upload("test-results/"))
+    assert secret_upload_hits(".github/workflows/e2e.yml", no_secret) == []
+    token_only = workflow(
+        "ubuntu-latest",
+        "      - run: npx playwright test\n        env:\n"
+        "          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+        "          OTHER: ${{ github.token }}\n" + upload("test-results/"),
+    )
+    assert secret_upload_hits(".github/workflows/e2e.yml", token_only) == []
+    other_files = workflow(
+        "ubuntu-latest",
+        f"      - run: npx playwright test\n        env:\n{SECRET_ENV}"
+        + upload("coverage/"),
+    )
+    assert secret_upload_hits(".github/workflows/e2e.yml", other_files) == []
+    own_variable = GITLAB_LEAK.format(when="on_failure", password="$PASSWORD").replace(
+        "stages:", "variables:\n  PASSWORD: fixed\nstages:"
+    )
+    assert secret_upload_hits(".gitlab-ci.yml", own_variable) == []
+    predefined = GITLAB_LEAK.format(when="always", password="$CI_JOB_TOKEN")
+    assert secret_upload_hits(".gitlab-ci.yml", predefined) == []
+    shell_names = GITLAB_LEAK.format(when="always", password="$HOME/$$LITERAL")
+    assert secret_upload_hits(".gitlab-ci.yml", shell_names) == []
+    on_success = GITLAB_LEAK.format(when="on_success", password="$ADMIN_PASSWORD")
+    assert secret_upload_hits(".gitlab-ci.yml", on_success) == []
+
+
+def test_a_failure_upload_that_reads_a_secret_is_blocked_by_the_full_check(
+    tmp_path: Path,
+) -> None:
+    content = _wf(
+        "      - run: npx playwright test\n        env:\n"
+        "          API_TOKEN: ${{ secrets.API_TOKEN }}\n"
+        "      - uses: actions/upload-artifact@v7\n        if: failure()\n"
+        "        with:\n          path: test-results/\n"
+    )
+    root = _workflow_repo(tmp_path, "e2e.yml", content)
+    with pytest.raises(
+        ValueError, match=r"(?s)CI secret upload:.*e2e.yml:\d+ job build"
+    ):
+        validate_whole_project(root)
+    gitlab = tmp_path / "repo/.gitlab-ci.yml"
+    gitlab.write_text(
+        "e2e:\n  script:\n    - curl -u admin:$ADMIN_PASSWORD https://example.test\n"
+        "  artifacts:\n    when: on_failure\n    paths:\n      - test-results/\n"
+    )
+    (tmp_path / "repo/.github/workflows/e2e.yml").unlink()
+    with pytest.raises(ValueError, match=r"(?s)CI secret upload:.*job e2e"):
+        validate_whole_project(root)
