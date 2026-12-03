@@ -1147,3 +1147,53 @@ def test_a_header_swapped_in_the_same_frame_passes(
         head=HEADER,
     )
     assert flashes(tmp_path, site, browser, "swapped") == []
+
+
+LOADING = (
+    '<div role=progressbar aria-label=Loading aria-busy=true style="width:24px;height:24px;background:#00b"></div>'
+    "<p>Loading</p>"
+)
+
+
+def test_a_revisit_that_replaces_content_with_a_loading_state_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "revisit",
+        "const show = (path, html) => { history.pushState({}, '', path); app.innerHTML = html; }; "
+        "document.getElementById('go').onclick = () => { show('/other', '<p>Other page with rows</p>'); window.done = 1; }; "
+        f"document.getElementById('back').onclick = () => {{ show('/revisit.html', '{LOADING}'); window.done = 2; }};",
+        body="<button id=back>Back</button>",
+    )
+    assert flashes(tmp_path, site, browser, "revisit", "go", "back") == [
+        ("page-loading", "/revisit.html")
+    ]
+
+
+def test_an_action_that_keeps_the_path_and_shows_a_loading_state_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "same-path",
+        f"document.getElementById('go').onclick = () => {{ app.innerHTML = '{LOADING}'; window.done = 1; }};",
+    )
+    assert flashes(tmp_path, site, browser, "same-path") == [
+        ("page-loading", "/same-path.html")
+    ]
+
+
+def test_a_revisit_that_shows_cached_rows_and_refreshes_in_place_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "cached",
+        "const home = app.innerHTML; const show = (path, html) => { history.pushState({}, '', path); app.innerHTML = html; }; "
+        "document.getElementById('go').onclick = () => { show('/other', '<p>Other page with rows</p>'); window.done = 1; }; "
+        "document.getElementById('back').onclick = () => { show('/cached.html', home + '<progress></progress>'); "
+        "window.done = 2; };",
+        body="<button id=back>Back</button>",
+    )
+    assert flashes(tmp_path, site, browser, "cached", "go", "back") == []

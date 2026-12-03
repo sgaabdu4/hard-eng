@@ -31,6 +31,7 @@ LIMITS = {
     "action_reaction_ms": 1000,
     "blank_frames": 2,
     "remount_window_ms": 1000,
+    "revisit_text_share": 0.5,
 }
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
@@ -119,6 +120,11 @@ const hasText = (el) => {
 };
 const INSIDE = "main,article,section,aside,dialog,[role=main]";
 const BARS = "header,nav,footer";
+const BUSY = "[aria-busy=true],[role=progressbar],progress";
+const drawn = (el) => {
+  const s = getComputedStyle(el), b = el.getBoundingClientRect();
+  return b.width > 1 && b.height > 1 && s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0;
+};
 const barText = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200);
 const barsOf = (node, outer) => {
   if (outer || node.nodeType !== 1) return [];
@@ -126,7 +132,8 @@ const barsOf = (node, outer) => {
   return [...node.querySelectorAll(BARS)].filter((bar) => !bar.parentElement.closest(INSIDE + "," + BARS));
 };
 const removed = [], added = [];
-let hadMain = false, blankRun = null, pending = false, tick = 0;
+const seen = new Set(), longest = new Map();
+let hadMain = false, blankRun = null, busyRun = null, visit = null, lastPath = null, pending = false, tick = 0;
 const watch = (records) => {
   const now = performance.now();
   for (const m of records) {
@@ -157,7 +164,18 @@ const sample = () => {
     if (!blankRun) { blankRun = { kind: "blank", t: now, frames: 0 }; frames.push(blankRun); }
     blankRun.frames++;
   } else blankRun = null;
-  if (blank || removed.length) schedule();
+  const path = location.pathname;
+  if (path !== lastPath) { visit = { revisit: seen.has(path), t: now }; seen.add(path); lastPath = path; }
+  const size = root ? root.textContent.length : 0;
+  const busy = Boolean(root) && [...(root.matches(BUSY) ? [root] : []), ...root.querySelectorAll(BUSY)].some(drawn);
+  if (busy) {
+    if (!busyRun) { busyRun = { kind: "loading", t: now, path, revisit: visit.revisit, visitT: visit.t, before: longest.get(path) || 0, size }; frames.push(busyRun); }
+    busyRun.size = Math.min(busyRun.size, size);
+  } else {
+    busyRun = null;
+    longest.set(path, Math.max(size, longest.get(path) || 0));
+  }
+  if (blank || busy || removed.length) schedule();
 };
 const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(sample); } };
 new MutationObserver(watch).observe(document, { childList: true, subtree: true, characterData: true });
@@ -594,6 +612,8 @@ const firstAction = taken.length ? taken[0].t : Infinity;
 for (const entry of window.__heFrames) {
   if (entry.kind === "blank" && entry.t > firstAction && entry.frames >= LIMITS.blank_frames) found.push({ rule: "blank-main", at: "main", frames: entry.frames });
   if (entry.kind === "remount" && entry.since > firstAction) found.push({ rule: "frame-remount", at: `${entry.tag} ${entry.text}` });
+  const keptPath = (e) => taken.some((c) => c.t > e.visitT && c.t < e.t);
+  if (entry.kind === "loading" && entry.t > firstAction && entry.size < LIMITS.revisit_text_share * entry.before && (entry.revisit ? entry.visitT > firstAction : keptPath(entry))) found.push({ rule: "page-loading", at: entry.path });
 }
 const runs = new Map();
 for (const e of fetches) runs.set(e.key, [...(runs.get(e.key) || []), e]);
