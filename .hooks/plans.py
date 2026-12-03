@@ -945,13 +945,15 @@ def validate_decisions(root: Path, base: str | None = None) -> None:
 
 
 def validate_records(root: Path, base: str | None) -> None:
-    validate_decisions(root, base)
     from commit_attribution import validate_attribution
-
-    validate_attribution(root, base)
     from requirement_registry import validate_requirements
 
-    validate_requirements(root)
+    problems: list[str] = []
+    _collect(problems, lambda: validate_decisions(root, base))
+    _collect(problems, lambda: validate_attribution(root, base))
+    _collect(problems, lambda: validate_requirements(root))
+    if problems:
+        raise ValueError("\n".join(problems))
 
 
 def validate_documents(root: Path) -> None:
