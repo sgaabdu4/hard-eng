@@ -6,7 +6,6 @@ import posixpath
 import re
 import subprocess
 from bisect import bisect_left
-from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -167,7 +166,6 @@ def removed_name_hits(
     return hits
 
 
-@cache
 def starter_lines() -> dict[str, str]:
     """Each line of the starter READMEs in `doc_starters.json` and the starter that holds it first."""
     lines: dict[str, str] = {}
@@ -177,9 +175,8 @@ def starter_lines() -> dict[str, str]:
     return lines
 
 
-def starter_match(text: str) -> tuple[int, list[str]]:
-    """How many different lines of the text are lines of a starter README, and which starters hold them; none below two lines."""
-    known = starter_lines()
+def starter_match(known: dict[str, str], text: str) -> tuple[int, list[str]]:
+    """How many different lines of the text are lines of a starter README (`known`, from `starter_lines`), and which starters hold them; none below two lines."""
     kept = {line for raw in text.splitlines() if (line := raw.strip()) in known}
     if len(kept) < 2:
         return 0, []
@@ -189,6 +186,7 @@ def starter_match(text: str) -> tuple[int, list[str]]:
 def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> list[str]:
     """The READMEs at the root or beside a package manifest that still hold starter text."""
     listed = set(names)
+    known = starter_lines()
     hits = []
     for doc in docs:
         folder, _, base = doc.rpartition("/")
@@ -196,7 +194,7 @@ def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> li
             continue
         if folder and not any(f"{folder}/{name}" in listed for name in MANIFESTS):
             continue
-        count, starters = starter_match(texts[doc])
+        count, starters = starter_match(known, texts[doc])
         if count:
             hits.append(
                 f"{doc}:1 keeps {count} lines of a starter README ({', '.join(starters)}); "
