@@ -19,7 +19,7 @@ import pytest
 import ship_actions
 import update
 import update_pr
-from conftest import SOURCE, add_origin, commit, init
+from conftest import SOURCE, add_origin, commit, hook_files, init
 from shipping import PendingCheck, Shipment, ShippingError, ShippingPolicy, git
 
 
@@ -403,7 +403,7 @@ def test_initial_push_uses_current_remote_base_and_exact_revision(
     git(root, "branch", "-M", "main")
     hooks = root / ".hooks"
     hooks.mkdir()
-    for source in (Path(__file__).resolve().parents[1] / ".hooks").glob("*.py"):
+    for source in hook_files():
         (hooks / source.name).write_bytes(source.read_bytes())
     config: dict[str, object] = {
         "packages": [],
@@ -672,7 +672,7 @@ def test_interrupted_pre_push_removes_its_snapshot(
     sleeper = f"import os, pathlib, subprocess, sys, time\ngate = subprocess.Popen([sys.executable, '-c', {stubborn!r}], stdout=subprocess.PIPE)\ngate.stdout.readline()\npathlib.Path(os.environ['MARKER']).write_text(f'{{gate.pid}} {{os.getcwd()}}')\ntime.sleep(60)\n"
     (root / ".hooks/hard-eng.py").write_text(sleeper)
     revision = commit(root, "slow check").strip()
-    for source in (SOURCE / ".hooks").glob("*.py"):
+    for source in hook_files():
         (root / ".hooks" / source.name).write_bytes(source.read_bytes())
     reset = "import os, signal, sys; signal.signal(signal.SIGHUP, signal.SIG_DFL); os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
     hook = subprocess.Popen(
