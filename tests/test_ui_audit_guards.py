@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 from test_browser import Site, plain_step, session
 from test_ui_quality import pair
-from ui_capture import PRESS_STYLE, WIDTHS, capture
+from ui_capture import PRESS_STYLE, WIDTHS, capture, measure_refusal
 from ui_measure import LIMITS
 
 AUDIT_FAULTS = {
@@ -405,31 +405,6 @@ def test_prefetch_requests_add_no_wave(
         assert measured(tmp_path, browser, name) == findings
     finally:
         plain_step(tmp_path, name, "close")
-
-
-def measure_refusal(
-    tmp_path: Path,
-    site: str,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    hold: str | None,
-) -> tuple[int, str]:
-    """Open a page in a session with this hold script file (or none), then run `browser measure`: its exit code and its error text."""
-    board(tmp_path, "plain", "")
-    name = session()
-    monkeypatch.setattr(browser, "hold_script_file", lambda: hold)
-    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
-    try:
-        browser.require(
-            browser.run_tool(tool, folder, name, "open", f"{site}/plain.html")
-        )
-        code = browser.browser_command(
-            tmp_path, ["measure", "--session", name, "--name", "state"]
-        )
-        return code, capsys.readouterr().err
-    finally:
-        browser.run_tool(tool, folder, name, "close")
 
 
 def test_a_session_without_the_request_delay_is_refused(
