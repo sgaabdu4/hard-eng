@@ -7,13 +7,12 @@ from types import ModuleType
 import pytest
 from test_browser import plain_step, session
 from test_ui_audit_guards import (
-    measure_refusal,
     measured,
     open_board,
     settled,
     until,
 )
-from ui_capture import PRESS_STYLE
+from ui_capture import PRESS_STYLE, measure_refusal
 
 
 def test_a_session_opened_with_the_old_hold_script_is_refused(
