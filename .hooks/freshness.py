@@ -272,6 +272,20 @@ def stale_dependencies(
     )
 
 
+LIVE_CLOCK_TOOLS = {"bun", "poetry"}
+
+
+def age_words(tool: str, now: datetime) -> tuple[str, str]:
+    """How a message names the age that the verdict used: the live two days for Bun and Poetry, the day-floored cutoff for the rest."""
+    if tool in LIVE_CLOCK_TOOLS:
+        return "that is not 2 days old yet", "at least 2 days old"
+    cutoff = (
+        f"{release_cutoff_moment(now):%Y-%m-%d %H:%M} UTC "
+        "(the two-day cutoff counted from the start of the UTC day)"
+    )
+    return f"released after {cutoff}", f"dated at or before {cutoff}"
+
+
 def bun_waiting(directory: Path, recursive: bool) -> Callable[[str], bool]:
     """A release Bun cannot install yet, because a dependency it pins is younger than the wait."""
 
@@ -400,7 +414,7 @@ def validate_freshness(
         if waiting is not None:
             early = [item for item in stale if waiting(item[0])]
             for name, _, target in early:
-                print(f"{name} {target} needs a dependency that is not 2 days old yet")
+                print(f"{name} {target} needs a dependency {age_words(tool, now)[0]}")
             stale = [item for item in stale if item not in early]
     if stale:
         if tool == "deno":
@@ -429,4 +443,4 @@ def validate_freshness(
             + "; ".join(f"{n} {c} → {t}" for n, c, t in stale)
             + f". {step}"
         )
-    print("Every direct dependency is on its newest release at least 2 days old")
+    print(f"Every direct dependency is on its newest release {age_words(tool, now)[1]}")
