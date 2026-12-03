@@ -354,6 +354,13 @@ def test_a_default_variables_block_is_not_a_source_of_local_names() -> None:
     assert len(secret_upload_hits(".gitlab-ci.yml", text)) == 1
 
 
+def test_the_refusal_text_states_which_path_forms_are_read() -> None:
+    from ci_secret_upload import SECRET_UPLOAD_HEADER
+
+    assert "literal upload paths only" in SECRET_UPLOAD_HEADER
+    assert "whole-workspace path counts" in SECRET_UPLOAD_HEADER
+
+
 def test_a_gitlab_artifacts_exclude_is_not_read() -> None:
     text = GITLAB_LEAK.format(when="always", password="$ADMIN_PASSWORD").replace(
         "      - test-results/\n",

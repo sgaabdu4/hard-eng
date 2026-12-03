@@ -7,7 +7,9 @@ SECRET_UPLOAD_HEADER = (
     "CI secret upload: A job that reads a secret must not upload browser test output "
     "(test results, reports, traces, screenshots, videos) when it fails or always runs, "
     "because that output can hold the secret. Remove the upload, or move the steps "
-    "that read the secret to a job that uploads nothing."
+    "that read the secret to a job that uploads nothing. The rule reads literal upload "
+    "paths only: a whole-workspace path counts, and a path from env, an input or a "
+    "GitLab artifacts exclude is not read."
 )
 BROWSER_OUTPUT = (
     "test-results",
