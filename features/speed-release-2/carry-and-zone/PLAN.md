@@ -36,27 +36,27 @@ Authority: see the parent plan.
 ## Acceptance + steps
 
 Review carry:
-- [ ] A clean review carries across a rebase onto a base that gained only Hard Eng files → `tests/test_challenge_carry.py::test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files` (fails on the base).
-- [ ] A review does not carry when the base gained a project file → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_gained_a_project_file`.
-- [ ] A review does not carry when the base changed a review input (`AGENTS.md`, a code-review reference, `.hooks/challenge.py`, `.agents/models.json`, a file `AGENTS.md` links) → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_review_input`.
-- [ ] A review does not carry when the base changed a CI or hook file → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file`.
-- [ ] A review does not carry when the rebase changed one line of the change → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change`.
-- [ ] A review does not carry when a commit message changed → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_a_commit_message_changed`.
-- [ ] A review with findings or not done never carries → `tests/test_challenge_carry.py::test_a_findings_or_not_done_review_never_carries`.
-- [ ] A carried review counts for the push, and ship names where it came from → `tests/test_challenge_carry.py::test_a_carried_review_counts_for_the_push_and_ship_names_where_it_came_from`.
-- [ ] The round after a carry passes the earlier review text once → `tests/test_challenge_carry.py::test_the_round_after_a_carry_passes_the_earlier_review_text_once`.
-- [ ] Ask shows a carried review and opens no request → `tests/test_challenge_host.py::test_ask_shows_a_carried_review_and_opens_no_request`.
+- [x] A clean review carries across a rebase onto a base that gained only Hard Eng files → `tests/test_challenge_carry.py::test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files` (fails on the base).
+- [x] A review does not carry when the base gained a project file → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_gained_a_project_file`.
+- [x] A review does not carry when the base changed a review input (`AGENTS.md`, a code-review reference, `.hooks/challenge.py`, `.agents/models.json`, a file `AGENTS.md` links) → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_review_input`.
+- [x] A review does not carry when the base changed a CI or hook file → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file`.
+- [x] A review does not carry when the rebase changed one line of the change → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change`.
+- [x] A review does not carry when a commit message changed → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_a_commit_message_changed`.
+- [x] A review with findings or not done never carries → `tests/test_challenge_carry.py::test_a_findings_or_not_done_review_never_carries`.
+- [x] A carried review counts for the push, and ship names where it came from → `tests/test_challenge_carry.py::test_a_carried_review_counts_for_the_push_and_ship_names_where_it_came_from`.
+- [x] The round after a carry passes the earlier review text once → `tests/test_challenge_carry.py::test_the_round_after_a_carry_passes_the_earlier_review_text_once`.
+- [x] Ask shows a carried review and opens no request → `tests/test_challenge_host.py::test_ask_shows_a_carried_review_and_opens_no_request`.
 
 Branch point:
-- [ ] A base at the branch point shows the finished review and opens no request → `tests/test_challenge_host.py::test_a_base_at_the_branch_point_shows_the_finished_review_and_opens_no_request` (fails on the base).
+- [x] A base at the branch point shows the finished review and opens no request → `tests/test_challenge_host.py::test_a_base_at_the_branch_point_shows_the_finished_review_and_opens_no_request` (fails on the base).
 
 Test zone:
-- [ ] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_a_tests_gate_runs_in_a_far_off_zone` (the gate prints `+1400`, which also proves the zone data exists).
-- [ ] A zone set in the environment is replaced → `tests/test_gitleaks_env.py::test_a_zone_set_in_the_environment_is_replaced`.
-- [ ] The testing rules name clock, zone and locale faults → N/A — rule text in `.agents/skills/he/references/testing.md` (set clocks and zones inside the test, pin date formats through one helper, real iPhone limits stay stated), no behavior to test; `tests/test_skill_links.py` keeps the file under the size limit.
+- [x] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_a_tests_gate_runs_in_a_far_off_zone` (the gate prints `+1400`, which also proves the zone data exists).
+- [x] A zone set in the environment is replaced → `tests/test_gitleaks_env.py::test_a_zone_set_in_the_environment_is_replaced`.
+- [x] The testing rules name clock, zone and locale faults → N/A — rule text in `.agents/skills/he/references/testing.md` (set clocks and zones inside the test, pin date formats through one helper, real iPhone limits stay stated), no behavior to test; `tests/test_skill_links.py` keeps the file under the size limit.
 
 Speed:
-- [ ] A quiet Stop loads no review module and starts no more git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) pass unchanged.
+- [x] A quiet Stop loads no review module and starts no more git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) pass unchanged.
 
 ## Baseline + execution
 
