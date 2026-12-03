@@ -265,6 +265,20 @@ def test_a_list_filtered_to_one_row_and_then_refreshed_in_place_passes(
     assert flashes(tmp_path, site, browser, "refresh", "go", "go") == []
 
 
+def test_a_one_frame_clear_before_a_spinner_does_not_reset_the_baseline(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "clear",
+        "document.getElementById('go').onclick = () => { app.textContent = ''; "
+        f"requestAnimationFrame(() => requestAnimationFrame(() => {{ app.innerHTML = '{LOADING}'; window.done = 1; }})); }};",
+    )
+    assert flashes(tmp_path, site, browser, "clear") == [
+        ("page-loading", "/clear.html")
+    ]
+
+
 def test_a_busy_marker_from_before_the_click_does_not_hide_a_later_loading_state(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
