@@ -91,7 +91,9 @@ e2e:
 
 
 @pytest.mark.parametrize("when", ["on_failure", "always"])
-@pytest.mark.parametrize("password", ["$ADMIN_PASSWORD", "${ADMIN_PASSWORD}"])
+@pytest.mark.parametrize(
+    "password", ["$ADMIN_PASSWORD", "${ADMIN_PASSWORD}", "${#ADMIN_PASSWORD}"]
+)
 def test_a_gitlab_job_that_uploads_browser_output_on_failure_while_it_reads_a_variable_is_refused(
     when: str, password: str
 ) -> None:

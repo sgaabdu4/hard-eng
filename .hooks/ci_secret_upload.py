@@ -25,7 +25,7 @@ ASSIGNED = re.compile(
     r"(?:^|[\s;&|(])(?:export\s+|local\s+)?([A-Za-z_]\w*)=", re.MULTILINE
 )
 LOOP_VARIABLE = re.compile(r"\bfor\s+([A-Za-z_]\w*)\s+in\b")
-VARIABLE_READ = re.compile(r"\$(?:\{([A-Za-z_]\w*)|([A-Za-z_]\w*))")
+VARIABLE_READ = re.compile(r"\$(?:\{[#!]?([A-Za-z_]\w*)|([A-Za-z_]\w*))")
 PREDEFINED_VARIABLES = ("CI_", "GITLAB_", "RUNNER_")
 SHELL_VARIABLES = frozenset(
     ("CI", "HOME", "PATH", "PWD", "OLDPWD", "USER", "SHELL", "TMPDIR", "TERM", "LANG")
