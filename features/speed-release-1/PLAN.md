@@ -24,6 +24,7 @@ Deliverables: None
 - Commit warning missing on CI-only pushes: In scope — A CI-only push warns near the commit cap and still passes
 - Push copies filling the disk: In scope — A new push copy removes copies whose owner ended and keeps live or starting ones
 - Freshness flips on one commit: In scope — A release that turns two days old during the day keeps its verdict until 00:00 UTC
+- Bun freshness on the day floor: Proposal — not built; Bun stays on the live clock: real `bun outdated` on 14 packages changes its Latest column with the age value even with no release in the age band, so a day-floored age would still flip during the day; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Ship git fetch on large repositories: In scope — Both fetches get a 120 s limit; other git calls keep 30 s
 
 ## Repository context
@@ -36,7 +37,7 @@ Owners:
 - Freshness: `.hooks/freshness.py` (`stale_dependencies`, `pub_waiting`, `bun_waiting`), `.hooks/tool_setup.py` (`release_cutoff`).
 - Ship git: `.hooks/shipping.py` (`git`, `_GIT_TIMEOUT`, `_remote_base`).
 Same cause: Proof lost on rebase has three owners: the review record per revision (later release, see coverage), look records via `on_branch`, and capture freshness via `TAKING_FILES`. The look carry already keys on content (`look_records.py` `carried_record`); only its branch test is wrong. The day-floored cutoff already exists for tool installs (`tool_setup.release_cutoff`); freshness reuses it.
-Single source: Release cutoff: one owner, `tool_setup.release_cutoff_moment`, used by tool installs, `freshness.py` and the Bun gate rewrite. Bun version for CI: the impact output `bun` with `latest` fallback, same as GitHub. Searched `.hooks` for `datetime.now(UTC) - ` and `RELEASE_AGE_SECONDS`; Poetry's `POETRY_SOLVER_MIN_RELEASE_AGE` is a solver setting with no cutoff value to share (stated limit).
+Single source: Release cutoff: one owner, `tool_setup.release_cutoff_moment`, used by tool installs and `freshness.py` (Bun and Poetry keep their own live-clock ages: stated limits). Bun version for CI: the impact output `bun` with `latest` fallback, same as GitHub. Searched `.hooks` for `datetime.now(UTC) - ` and `RELEASE_AGE_SECONDS`; Poetry's `POETRY_SOLVER_MIN_RELEASE_AGE` is a solver setting with no cutoff value to share (stated limit).
 
 ## Decisions + authorization
 
@@ -59,8 +60,8 @@ C. Capture freshness:
 - [ ] Every hook file a capture reaches is in `TAKING_FILES` or the named install-only set → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` (changed).
 
 D. Update worktree and settings:
-- [ ] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_pr.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
-- [ ] An unmerged clean update worktree is still refused → `tests/test_update_pr.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
+- [ ] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_worktree.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
+- [ ] An unmerged clean update worktree is still refused → `tests/test_update_worktree.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
 - [ ] An update from a release that reads `ui_library` adds the default key → `tests/test_scaffold_replay.py::test_an_update_from_a_release_that_reads_ui_library_adds_the_default_key`.
 - [ ] The replayed update counts that key as written by setup → `tests/test_scaffold_replay.py::test_the_replayed_update_counts_the_added_ui_library_as_setup_written`.
 
@@ -71,8 +72,8 @@ E. GitLab (issue 852):
 - [ ] Real `glab mr update --attach` returns links that the evidence parser accepts → N/A — a real GitLab run, not a test; its result goes on the Real service line of Verification.
 
 F. Push refusals:
-- [ ] A push with both records missing names both in one refusal → `tests/test_pre_push_challenge_and_speed.py::test_pre_push_lists_missing_review_and_look_records_in_one_refusal`.
-- [ ] A dirty tree still names only the review → `tests/test_pre_push_challenge_and_speed.py::test_pre_push_names_only_the_review_when_the_tree_is_dirty`.
+- [ ] A push with both records missing names both in one refusal → `tests/test_pre_push_look.py::test_pre_push_lists_missing_review_and_look_records_in_one_refusal`.
+- [ ] A dirty tree still names only the review → `tests/test_pre_push_look.py::test_pre_push_names_only_the_review_when_the_tree_is_dirty`.
 - [ ] A CI-only push lists every failed record at once → `tests/test_push_check.py::test_left_to_ci_push_lists_every_failed_record_in_one_refusal`.
 - [ ] A CI-only push warns near the commit cap and still passes → `tests/test_push_check.py::test_a_ci_push_warns_when_the_branch_nears_the_commit_cap`.
 
@@ -81,8 +82,7 @@ G. Push copies:
 - [ ] The update sweep scans the visible temp root when TMPDIR is hidden → `tests/test_storage_hygiene.py::test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden`.
 
 H. Freshness:
-- [ ] A release that turns two days old during the day keeps its verdict until 00:00 UTC → `tests/test_freshness.py::test_a_release_that_turns_two_days_old_mid_day_keeps_its_verdict_until_utc_midnight`.
-- [ ] The Bun gate's release age reaches back to the start of the UTC day → `tests/test_storage_hygiene.py::test_bun_outdated_wait_reaches_back_to_the_start_of_the_utc_day`; real `bun outdated` compared before and after on one input set.
+- [ ] A release that turns two days old during the day keeps its verdict until 00:00 UTC → `tests/test_freshness_cutoff.py::test_a_release_that_turns_two_days_old_mid_day_keeps_its_verdict_until_utc_midnight`.
 
 I. Ship git:
 - [ ] Both fetches get a 120 s limit; other git calls keep 30 s → `tests/test_shipping_delivered.py::test_delivered_fetch_gets_its_own_longer_limit`.
