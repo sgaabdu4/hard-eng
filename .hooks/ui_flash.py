@@ -24,6 +24,7 @@ let hadMain = false, blankRun = null, busyRun = null, visit = null, lastPath = n
 const watch = (records) => {
   const now = performance.now();
   for (const m of records) {
+    if (m.type === "attributes") continue;
     const outer = m.target.nodeType === 1 && Boolean(m.target.closest(INSIDE + "," + BARS));
     for (const node of m.removedNodes) for (const el of barsOf(node, outer)) removed.push({ tag: el.tagName, id: el.id, text: barText(el), t: now, tick });
     for (const node of m.addedNodes) for (const el of barsOf(node, outer)) added.push({ el, t: now, tick });
@@ -61,7 +62,7 @@ const sample = () => {
     busyRun.size = Math.min(busyRun.size, size);
   } else {
     busyRun = null;
-    settled.set(path, size);
+    if (!blank) settled.set(path, size);
   }
   if (blank || busy || removed.length) schedule();
 };
