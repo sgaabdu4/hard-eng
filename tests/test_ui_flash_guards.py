@@ -13,6 +13,7 @@ from test_ui_audit_guards import (
     until,
 )
 from ui_capture import PRESS_STYLE, measure_refusal
+from ui_measure import LIMITS
 
 
 def test_a_session_opened_with_the_old_hold_script_is_refused(
@@ -316,6 +317,39 @@ def test_no_finding_or_record_field_holds_an_address_from_a_bar_a_path_or_a_cont
     record = (tmp_path / ".hard-eng/browser/state-768.json").read_text().lower()
     assert "jane" not in record
     assert "example.test" not in record
+
+
+def test_a_header_back_after_the_window_and_a_link_to_a_new_document_are_not_judged(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    gap = LIMITS["remount_window_ms"] + 300
+    spa(
+        tmp_path,
+        "limits",
+        "document.getElementById('go').onclick = () => { const old = document.querySelector('header'); "
+        "const again = old.cloneNode(true); old.remove(); "
+        f"setTimeout(() => {{ document.body.prepend(again); window.done = 1; }}, {gap}); }};",
+        body="<a id=next href=dest.html style='display:inline-block;min-height:44px;min-width:60px'>Next</a>",
+        head=HEADER,
+    )
+    spa(
+        tmp_path,
+        "dest",
+        "app.textContent = ''; setTimeout(() => { app.textContent = 'Next page'; window.done = 2; }, 300);",
+    )
+    assert flashes(tmp_path, site, browser, "limits", "go", "next") == []
+
+
+def test_both_rule_texts_state_the_one_document_and_the_remount_window_limits() -> None:
+    from conftest import SOURCE
+
+    for path in (
+        ".agents/skills/he-plan/references/ux.md",
+        ".agents/skills/e2e/references/browser.md",
+    ):
+        text = (SOURCE / path).read_text()
+        assert "inside one document" in text, path
+        assert f"{LIMITS['remount_window_ms'] // 1000} s" in text, path
 
 
 PRESS_PAGE = (
