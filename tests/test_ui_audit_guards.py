@@ -1115,3 +1115,35 @@ def test_a_blank_main_finding_fails_the_measure_record(
     )
     assert verdict == "Fail"
     assert "blank-main" in text
+
+
+HEADER = "<header><nav>Acme Rentals</nav></header>"
+
+
+def test_a_header_redrawn_with_the_same_text_on_navigation_is_a_frame_remount(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "remount",
+        "document.getElementById('go').onclick = () => { const old = document.querySelector('header'); "
+        "const again = old.cloneNode(true); old.remove(); "
+        "setTimeout(() => { document.body.prepend(again); window.done = 1; }, 150); };",
+        head=HEADER,
+    )
+    assert flashes(tmp_path, site, browser, "remount") == [
+        ("frame-remount", "header Acme Rentals")
+    ]
+
+
+def test_a_header_swapped_in_the_same_frame_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "swapped",
+        "document.getElementById('go').onclick = () => { const old = document.querySelector('header'); "
+        "old.replaceWith(old.cloneNode(true)); setTimeout(() => { window.done = 1; }, 300); };",
+        head=HEADER,
+    )
+    assert flashes(tmp_path, site, browser, "swapped") == []
