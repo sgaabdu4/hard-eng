@@ -212,6 +212,47 @@ def test_a_test_rule_takes_its_line_from_the_plan(
     assert stored(failed)["States"].startswith("States: Fail — test: ")
 
 
+@pytest.mark.parametrize(
+    ("finding", "owner"),
+    [
+        ("blank-main", "States"),
+        ("frame-remount", "States"),
+        ("page-loading", "States"),
+        ("press-style", "Design system"),
+    ],
+)
+def test_a_screen_flash_finding_fails_the_line_of_the_rule_that_owns_it(
+    tmp_path: Path, project: Path, finding: str, owner: str
+) -> None:
+    import ui_measure
+
+    plan = project / "features/kpi-board/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    ux = (
+        "Surface: Existing — /kpi, rendered by app\nRules:\n"
+        "- States: Pass — tests/test_kpi.py::test_empty_board_says_what_next\n"
+        "- Time: N/A — no times on this screen"
+    )
+    plan.write_text(full_plan("A KPI board with one card.", ux))
+    commit(project, "plan")
+    images = make_images(project, 1)
+    ui_measure.write_record(
+        project, images[0], 1280, [{"rule": finding, "at": "main"}], "/kpi"
+    )
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(
+        project, "codex", images, extra=["--plan", "features/kpi-board/PLAN.md"]
+    )
+    assert record["outcome"] == "findings"
+    lines = stored(record)
+    assert lines[owner].startswith(f"{owner}: Fail — measured: ")
+    assert finding in lines[owner]
+    others = {"States", "Design system"} - {owner}
+    for name in others:
+        assert "Fail" not in lines[name]
+    assert lines["Time"] == "Time: N/A — test: no times on this screen"
+
+
 def test_a_rule_with_measured_and_judgement_still_goes_to_the_reviewer(
     tmp_path: Path, project: Path
 ) -> None:
