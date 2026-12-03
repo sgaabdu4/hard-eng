@@ -26,6 +26,7 @@ from conftest import (
     init,
     record_challenge,
 )
+from push_text import PUSH_TARGET
 from shipping import ShippingError, ShippingPolicy
 from test_push_text_checks import push_check, work_branch
 
@@ -653,6 +654,21 @@ def leaves_checks_to_ci(
         [FILES_SCAN, HISTORY_SCAN, *WORKFLOW_GATES],
         CI_WORKFLOW,
     )
+
+
+def test_a_follow_up_ci_push_names_the_base_tip_for_the_commit_warning(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pushed = leaves_checks_to_ci(runner, tmp_path, shipping_policy, monkeypatch)
+    first = pushed.task("first")
+    second = pushed.task("second")
+    run = Mock(return_value=0)
+    monkeypatch.setattr(ship_actions, "run_hard_eng", run)
+    assert pushed.push(monkeypatch, second, first) == 0
+    assert run.call_args.args[2].get(PUSH_TARGET) == pushed.base
 
 
 def turn_key_on(pushed: Pushed, message: str = "turn the key on") -> str:

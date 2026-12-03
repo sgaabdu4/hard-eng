@@ -34,6 +34,7 @@ from process_group import (
     report_gate_edits,
 )
 from push_text import (
+    PUSH_TARGET,
     package_in_submodule,
     push_check,
     runner_text,
@@ -551,11 +552,13 @@ def push_checks(
     policy: ShippingPolicy,
     ci: bool,
     passed: bool,
+    target: str | None = None,
 ) -> int:
     """The checks of one pushed revision; CI runs the full check when the base leaves it there, so only the commit secret scan stays."""
     if ci:
         scan = ["check", "--commit-secrets", *(["--base", base] if base else [])]
-        if returncode := run_hard_eng(checkout, scan, environment):
+        named = {PUSH_TARGET: target} if target and target != base else {}
+        if returncode := run_hard_eng(checkout, scan, environment | named):
             return returncode
         print(
             'Hard Eng: the full check is left to CI (shipping pre_push_checks "ci"); '
@@ -645,7 +648,13 @@ def check_pushes(root: Path) -> int:
             root, revision, environment, not scan_only, fields[0]
         ) as checkout:
             if returncode := push_checks(
-                checkout, environment, base, policy, ci, passed
+                checkout,
+                environment,
+                base,
+                policy,
+                ci,
+                passed,
+                remote_tips.get(policy["base"]) if ci else None,
             ):
                 if (number := stop_number(returncode)) is not None:
                     print(stopped_line(number), flush=True)
