@@ -9,7 +9,7 @@ SECRET_UPLOAD_HEADER = (
     "because that output can hold the secret. Remove the upload, or move the steps "
     "that read the secret to a job that uploads nothing. The rule reads literal upload "
     "paths only: a whole-workspace path counts, and a path from env, an input or a "
-    "GitLab artifacts exclude is not read."
+    "GitLab artifacts exclude is not read. A one-command assignment such as `NAME=value cmd` is read as if it set the name for the rest of the script."
 )
 BROWSER_OUTPUT = (
     "test-results",

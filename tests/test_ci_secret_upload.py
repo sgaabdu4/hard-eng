@@ -371,6 +371,18 @@ def test_the_refusal_text_states_which_path_forms_are_read() -> None:
     assert "whole-workspace path counts" in SECRET_UPLOAD_HEADER
 
 
+def test_a_one_command_assignment_is_read_as_setting_the_name_and_the_text_says_so() -> (
+    None
+):
+    from ci_secret_upload import SECRET_UPLOAD_HEADER
+
+    text = GITLAB_LEAK.format(when="always", password="$PW").replace(
+        "  script:\n", "  script:\n    - PW=fixture npx vitest run\n"
+    )
+    assert secret_upload_hits(".gitlab-ci.yml", text) == []
+    assert "`NAME=value cmd` is read as if it set the name" in SECRET_UPLOAD_HEADER
+
+
 def test_a_gitlab_artifacts_exclude_is_not_read() -> None:
     text = GITLAB_LEAK.format(when="always", password="$ADMIN_PASSWORD").replace(
         "      - test-results/\n",
