@@ -1,6 +1,6 @@
 # Remove repeat CI rounds that installed projects lose to Hard Eng
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -51,46 +51,46 @@ Authority: Human-loop: the maintainer said "go" on 2026-12-03 to build release 1
 ## Acceptance + steps
 
 B. Look records after a rebase:
-- [ ] A clean look record carries to the rebased head of its branch and the look check passes → `tests/test_look_carry.py::test_a_clean_look_record_carries_to_the_rebased_head_of_its_branch` (fails on the base).
-- [ ] A record of another branch does not carry → `tests/test_look_carry.py::test_a_look_record_of_another_branch_does_not_carry`.
+- [x] A clean look record carries to the rebased head of its branch and the look check passes → `tests/test_look_carry.py::test_a_clean_look_record_carries_to_the_rebased_head_of_its_branch` (fails on the base).
+- [x] A record of another branch does not carry → `tests/test_look_carry.py::test_a_look_record_of_another_branch_does_not_carry`.
 
 C. Capture freshness:
-- [ ] A change to `bun_reach.py` keeps the carried capture → `tests/test_capture_freshness.py::test_a_bun_reach_change_keeps_the_carried_capture`.
-- [ ] Every hook file a capture reaches is in `TAKING_FILES` or the named install-only set → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` (changed).
+- [x] A change to `bun_reach.py` keeps the carried capture → `tests/test_capture_freshness.py::test_a_bun_reach_change_keeps_the_carried_capture`.
+- [x] Every hook file a capture reaches is in `TAKING_FILES` or the named install-only set → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` (changed).
 
 D. Update worktree:
-- [ ] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_worktree.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
-- [ ] An unmerged clean update worktree is still refused → `tests/test_update_worktree.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
+- [x] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_worktree.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
+- [x] An unmerged clean update worktree is still refused → `tests/test_update_worktree.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
 
 E. GitLab job (issue 852):
-- [ ] The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun → `tests/test_gitlab_ci.py::test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes`.
-- [ ] Every tool list the GitLab job can choose holds the Bun that `tool_setup.mise_launcher` needs → `tests/test_gitlab_ci.py::test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs`.
+- [x] The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun → `tests/test_gitlab_ci.py::test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes`.
+- [x] Every tool list the GitLab job can choose holds the Bun that `tool_setup.mise_launcher` needs → `tests/test_gitlab_ci.py::test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs`.
 
 F. Push refusals:
-- [ ] A push with both records missing names both in one refusal → `tests/test_pre_push_look.py::test_pre_push_lists_missing_review_and_look_records_in_one_refusal`.
-- [ ] A dirty tree still names only the review → `tests/test_pre_push_look.py::test_pre_push_names_only_the_review_when_the_tree_is_dirty`.
-- [ ] A CI-only push lists every failed record at once → `tests/test_push_check.py::test_left_to_ci_push_lists_every_failed_record_in_one_refusal`.
-- [ ] A CI-only push warns near the commit cap and still passes → `tests/test_push_check.py::test_a_ci_push_warns_when_the_branch_nears_the_commit_cap`.
+- [x] A push with both records missing names both in one refusal → `tests/test_pre_push_look.py::test_pre_push_lists_missing_review_and_look_records_in_one_refusal`.
+- [x] A dirty tree still names only the review → `tests/test_pre_push_look.py::test_pre_push_names_only_the_review_when_the_tree_is_dirty`.
+- [x] A CI-only push lists every failed record at once → `tests/test_push_check.py::test_left_to_ci_push_lists_every_failed_record_in_one_refusal`.
+- [x] A CI-only push warns near the commit cap and still passes → `tests/test_push_check.py::test_a_ci_push_warns_when_the_branch_nears_the_commit_cap`.
 
 G. Push copies:
-- [ ] A new push copy removes copies whose owner ended and keeps live or starting ones → `tests/test_storage_hygiene.py::test_new_push_copy_removes_copies_whose_owner_process_ended`.
-- [ ] The update sweep scans the visible temp root when TMPDIR is hidden → `tests/test_storage_hygiene.py::test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden`.
+- [x] A new push copy removes copies whose owner ended and keeps live or starting ones → `tests/test_storage_hygiene.py::test_new_push_copy_removes_copies_whose_owner_process_ended`.
+- [x] The update sweep scans the visible temp root when TMPDIR is hidden → `tests/test_storage_hygiene.py::test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden`.
 
 H. Freshness:
-- [ ] A release that turns two days old during the day keeps its verdict until 00:00 UTC → `tests/test_freshness_cutoff.py::test_a_release_that_turns_two_days_old_mid_day_keeps_its_verdict_until_utc_midnight`.
+- [x] A release that turns two days old during the day keeps its verdict until 00:00 UTC → `tests/test_freshness_cutoff.py::test_a_release_that_turns_two_days_old_mid_day_keeps_its_verdict_until_utc_midnight`.
 
 I. Ship git:
-- [ ] Both fetches get a 120 s limit; other git calls keep 30 s → `tests/test_shipping_delivered.py::test_delivered_fetch_gets_its_own_longer_limit`.
+- [x] Both fetches get a 120 s limit; other git calls keep 30 s → `tests/test_shipping_delivered.py::test_delivered_fetch_gets_its_own_longer_limit`.
 
 Whole change:
-- [ ] No agent hook gets slower → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` and `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) pass unchanged.
-- [ ] The whole change passes every gate → N/A — this is the Complete check itself (`python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Complete`); its result goes in Verification.
+- [x] No agent hook gets slower → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` and `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) pass unchanged.
+- [x] The whole change passes every gate → N/A — this is the Complete check itself (`python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Complete`); run on the candidate commit after the closing review.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: `origin/develop` f5cb98014: GitHub check runs `hard-eng`, `canary` and every `hard-eng-tests` shard completed with success (read 2026-12-03 with `gh api repos/sgaabdu4/hard-eng/commits/f5cb98014/check-runs`).
-Execution: Two builders (Sonnet, high, the Claude implementation role; two at most because client builders share this Mac) in separate worktrees from the plan commit, no shared files: builder 1 = B, C, D, E; builder 2 = F, G, H, I. Each writes the failing test first, runs only its focused tests and the static gates, commits, and does not edit this plan. I combine the commits on `fix/speed-release-1`, run the independent review, then the Complete check once.
+Execution: Two builders (Sonnet, high, the Claude implementation role; two at most because client builders share this Mac) in separate worktrees from the plan commit, no shared files: builder 1 = B, C, D, E; builder 2 = F, G, H, I. Each wrote the failing test first, ran its focused tests and the static gates, and committed. Two fix builders then repaired the first review's points; I repaired the second review's point. Combined on `fix/speed-release-1`; three independent review rounds (GPT 6.2 Sol), the last clean.
 
 ## Risks + recovery
 
@@ -99,7 +99,7 @@ Execution: Two builders (Sonnet, high, the Claude implementation role; two at mo
 - GitLab: one more tool install per job; measured in the job image, Bun installs beside uv (2 tools in 7.1 s against 4.6 s for uv alone).
 - Push-copy sweep cost: it lists only the push-copy folder and tries one non-blocking file lock per entry; no git call unless it removed a copy. Measured on a loaded Mac: empty folder 0.05 ms, three live copies 0.09 ms, one small ended copy removed plus `git worktree prune` 13.5 ms; a full-size dead copy costs one removal of its files, once (not timed). The code lives in `tidy_guards.py`, so installed projects load no new hook file (config load file count equal to `origin/develop`).
 - Push-copy sweep safety: a removal error is ignored and never fails the push. A copy whose owner was killed may still have child processes writing in it; the sweep removes the folder under them, which ends only work of a push that is already dead.
-- GitLab duplicate Bun: a project with the issue 852 workaround (`EXTRA_SDK_TOOLS=bun@latest`) gets no second Bun, because the job reads that variable before it adds Bun; a real `mise install` and `mise exec` with a duplicate and with two Bun versions both passed (the first listed version wins).
+- GitLab duplicate Bun: the job's Python line now prints the final tool list, SDK tools first, then `EXTRA_SDK_TOOLS` with any extra Bun dropped, so mise gets one Bun and a project pin wins over the issue 852 workaround (`EXTRA_SDK_TOOLS=bun@latest`). A real `mise install` and `mise exec` with a duplicate Bun and with two Bun versions both passed before this, and the first listed version won.
 
 ## ux_reference
 
@@ -107,11 +107,11 @@ N/A — no visible change; the work is in hooks, ship and generated CI text.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Every changed test file plus the hook speed, cleanup, update and plan suites: 822 passed after the first fix round; the push suites (236 tests, including `tests/test_gate_speed.py`) passed after the last fix. `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Ready --static` passed on the final code. The privacy grep of the diff and commit messages found no private name or local path. Config load of this repository: `.hooks` and `.agents` tracked file count equal to `origin/develop` (310), so installed projects load no new hook file. Escaped bugs (issue 852 and the look record branch test): `tests/test_gitlab_ci.py::test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs` and `tests/test_look_carry.py::test_a_clean_look_record_carries_to_the_rebased_head_of_its_branch` each failed on `origin/develop` before the fix. Limits: Bun and Poetry freshness keep the live clock; a run across 00:00 UTC can still flip; a full-size dead push copy removal was not timed; no gitlab.com pipeline ran.
 E2E: N/A — no user-facing journey; the changed paths are hooks, ship and generated CI text, proven by the tests above on real git repositories.
 Real service: Passed — GitHub releases API: `ci_jobs.bootstrap_bun` read the 5 real Bun releases with the day-floored cutoff (2026-12-01 00:00 UTC) and chose 1.4.5, the same version the live-clock rule chose that day. Bun download host and the GitLab job image: the generated GitLab job script, run for a docs-only change in `python:3.12-bookworm` with real downloads, installed only `uv` and `bun@1.4.5` (2 tools in 7.1 s, uv alone 4.6 s), then gitleaks through the Bun-backed installer, and both secret scans passed (exit 0). A real gitlab.com pipeline was not run: gitlab.com refused this machine's requests (rate limit) at the time.
-Retro: Pending
+Retro: Failed checks: file length over 1000 lines (builders, three times), copied code (builders and me, three times) and one types finding → None — the existing static checks in the builder brief caught each before any push. Review corrections, round 1 (live push copy swept by age, shared `/tmp` folder, two Bun versions, look record from another checkout, pruned owner breaking the batch, one-at-a-time push failures, a weak look test, silent single-branch warning, wrong cutoff words, mocked real-service proof) and round 2 (follow-up single-branch warning) → None — the independent review found each before merge, which is its role in `.agents/skills/code-review/references/review.md`; each has a test. Advisor corrections (the review carry fires on 3 of 12 updates; the `ui_library` fix fires 0 times) → None — measured before build, both moved out. Escaped bugs 852 and the look record branch test → the two tests named in Evidence, each failing on `origin/develop`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
