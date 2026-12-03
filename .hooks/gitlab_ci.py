@@ -106,7 +106,9 @@ IMPACT_TOOLS_LINE = (
     "SDK_TOOLS=$(python3 -c 'import os, subprocess; "
     'r = subprocess.run(["python3", ".hooks/hard-eng.py", "impact", "--base", os.environ.get("BASE_SHA", "")], capture_output=True, text=True); '
     'd = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l); '
-    'print("uv@latest" if d.get("docs_only") == "true" else d.get("tools") or os.environ["DEFAULT_SDK_TOOLS"])\')'
+    't = "uv@latest" if d.get("docs_only") == "true" else d.get("tools") or os.environ["DEFAULT_SDK_TOOLS"]; '
+    'n = (t + " " + os.environ.get("EXTRA_SDK_TOOLS", "")).split(); '
+    'print(t if any(x.startswith("bun@") for x in n) else t + " bun@" + (d.get("bun") or "latest"))\')'
 )
 PR_TEXT_COMMAND = (
     'python3 -I -c \'import sys; sys.path.insert(0, ".hooks"); '
