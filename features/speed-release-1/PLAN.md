@@ -1,0 +1,120 @@
+# Remove repeat CI rounds that installed projects lose to Hard Eng
+
+Status: Ready
+
+## Outcome + scope
+
+Installed projects stop losing CI rounds and proof to Hard Eng itself: look records and captures stay valid across a rebase, the merged update worktree frees itself, an update adds the `ui_library` setting, GitLab jobs carry Bun, a push names every missing record at once, push copies do not fill the disk, one commit gets one freshness answer per UTC day, and ship's git fetch fits large repositories. Non-goals: new checks or refusals, any agent hook change, CI template changes beyond issue 852, the UI motion checks of issue 851 (a later release).
+
+## Sources + coverage
+
+Sources: maintainer request in this session (2026-12-03, "go" on release 1 of the reported plan) read in full; public issue 852 read in full; the session's findings list built from three client threads, read in full.
+Reviewer: A second reader read only the request, issue 852, the findings list and this plan: 18 items checked; 1 missing (issue 852 asks for a test that ties the job's tool list to the Bun need of the check), now added under E; 3 additions no source named (capture freshness, the `ui_library` key, the update sweep of the visible temp root), kept as parts of the approved "update churn" and "remove old push copies" items and named in the report to the maintainer; the push-copy sweep cost is now stated under Risks.
+Deliverables: None
+
+- Review record carried across a Hard Eng-only rebase: Proposal — moved to a later release, rule not loosened: on one installed project the strict carry rule fires on 3 of 12 recent updates, because most updates change review inputs; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call.
+- Open update PR restarted by a newer release (K5): Proposal — dropped: shipping is blocked by any newer verified release, so holding the PR saves no CI run; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call.
+- Look records lost after a rebase: In scope — A clean look record carries to the rebased head of its branch and the look check passes
+- Captures made stale by Hard Eng updates: In scope — A change to `bun_reach.py` keeps the carried capture
+- Merged update worktree freed by hand: In scope — After a merged update, a clean linked update worktree is detached and the next release builds
+- `ui_library` missing after an update: In scope — An update from a release that reads `ui_library` adds the default key
+- Issue 852, GitLab job without Bun: In scope — The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun
+- Refused GitLab upload hint: In scope — The upload hint's commands pass the glab merge guard
+- Pushes refused one record at a time: In scope — A push with both records missing names both in one refusal
+- Commit warning missing on CI-only pushes: In scope — A CI-only push warns near the commit cap and still passes
+- Push copies filling the disk: In scope — A new push copy removes copies whose owner ended and keeps live or starting ones
+- Freshness flips on one commit: In scope — A release that turns two days old during the day keeps its verdict until 00:00 UTC
+- Ship git fetch on large repositories: In scope — Both fetches get a 120 s limit; other git calls keep 30 s
+
+## Repository context
+
+Owners:
+- Look records: `.hooks/look_records.py` (`_newest_earlier`, `of_branch`, `branch_heads`); capture freshness: `.hooks/capture_fresh.py` (`TAKING_FILES`).
+- Update: `.hooks/update_runner.py` (`build_update`, `merged_update`), `.hooks/update_pr.py` (`fix_steps`), `setup.py` (`add_ui_library` call).
+- GitLab: `.hooks/gitlab_ci.py` (`IMPACT_TOOLS_LINE`), `.hooks/ship_evidence.py` (upload hint), `.hooks/gitlab_merge.py` (`_glab_api_problem`, unchanged).
+- Push: `.hooks/ship_actions.py` (`check_pushes`, `snapshot`, `remote_base`), `.hooks/push_text.py` (`push_text_checks`), `.hooks/change_size.py` (`commit_note`), `.hooks/gate_runner.py` (`check_command`, `managed_command`), `.hooks/stale_updates.py` (`sweep_temporary`).
+- Freshness: `.hooks/freshness.py` (`stale_dependencies`, `pub_waiting`, `bun_waiting`), `.hooks/tool_setup.py` (`release_cutoff`).
+- Ship git: `.hooks/shipping.py` (`git`, `_GIT_TIMEOUT`, `_remote_base`).
+Same cause: Proof lost on rebase has three owners: the review record per revision (later release, see coverage), look records via `on_branch`, and capture freshness via `TAKING_FILES`. The look carry already keys on content (`look_records.py` `carried_record`); only its branch test is wrong. The day-floored cutoff already exists for tool installs (`tool_setup.release_cutoff`); freshness reuses it.
+Single source: Release cutoff: one owner, `tool_setup.release_cutoff_moment`, used by tool installs, `freshness.py` and the Bun gate rewrite. Bun version for CI: the impact output `bun` with `latest` fallback, same as GitHub. Searched `.hooks` for `datetime.now(UTC) - ` and `RELEASE_AGE_SECONDS`; Poetry's `POETRY_SOLVER_MIN_RELEASE_AGE` is a solver setting with no cutoff value to share (stated limit).
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: None
+Decisions (mine, per the maintainer's standing rule that Hard Eng design is Claude's call):
+- `TAKING_FILES` drops only `bun_reach.py`; `tool_setup.py` holds the browser package and its release age, so it stays.
+- The upload hint changes; the glab guard does not.
+- `--negotiation-tip` is not added: unmeasured.
+Authority: Human-loop: the maintainer said "go" on 2026-12-03 to build release 1 of the reported plan. Commits, the push and the rebase merge of this task PR into `develop` are covered by the maintainer's standing approval to merge task PRs when green (2026-09) and the request to stop asking. The release from `develop` to `main` is a separate step under the release cadence rule.
+
+## Acceptance + steps
+
+B. Look records after a rebase:
+- [ ] A clean look record carries to the rebased head of its branch and the look check passes → `tests/test_look_carry.py::test_a_clean_look_record_carries_to_the_rebased_head_of_its_branch` (fails on the base).
+- [ ] A record of another branch does not carry → `tests/test_look_carry.py::test_a_look_record_of_another_branch_does_not_carry`.
+
+C. Capture freshness:
+- [ ] A change to `bun_reach.py` keeps the carried capture → `tests/test_capture_freshness.py::test_a_bun_reach_change_keeps_the_carried_capture`.
+- [ ] Every hook file a capture reaches is in `TAKING_FILES` or the named install-only set → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` (changed).
+
+D. Update worktree and settings:
+- [ ] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_pr.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
+- [ ] An unmerged clean update worktree is still refused → `tests/test_update_pr.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
+- [ ] An update from a release that reads `ui_library` adds the default key → `tests/test_scaffold_replay.py::test_an_update_from_a_release_that_reads_ui_library_adds_the_default_key`.
+- [ ] The replayed update counts that key as written by setup → `tests/test_scaffold_replay.py::test_the_replayed_update_counts_the_added_ui_library_as_setup_written`.
+
+E. GitLab (issue 852):
+- [ ] The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun → `tests/test_gitlab_ci.py::test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes`.
+- [ ] Every tool list the GitLab job can choose holds the Bun that `tool_setup.mise_launcher` needs → `tests/test_gitlab_ci.py::test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs`.
+- [ ] The upload hint's commands pass the glab merge guard → `tests/test_gitlab_merge_guard.py::test_the_gitlab_ui_upload_hint_commands_pass_the_merge_guard`.
+- [ ] Real `glab mr update --attach` returns links that the evidence parser accepts → N/A — a real GitLab run, not a test; its result goes on the Real service line of Verification.
+
+F. Push refusals:
+- [ ] A push with both records missing names both in one refusal → `tests/test_pre_push_challenge_and_speed.py::test_pre_push_lists_missing_review_and_look_records_in_one_refusal`.
+- [ ] A dirty tree still names only the review → `tests/test_pre_push_challenge_and_speed.py::test_pre_push_names_only_the_review_when_the_tree_is_dirty`.
+- [ ] A CI-only push lists every failed record at once → `tests/test_push_check.py::test_left_to_ci_push_lists_every_failed_record_in_one_refusal`.
+- [ ] A CI-only push warns near the commit cap and still passes → `tests/test_push_check.py::test_a_ci_push_warns_when_the_branch_nears_the_commit_cap`.
+
+G. Push copies:
+- [ ] A new push copy removes copies whose owner ended and keeps live or starting ones → `tests/test_storage_hygiene.py::test_new_push_copy_removes_copies_whose_owner_process_ended`.
+- [ ] The update sweep scans the visible temp root when TMPDIR is hidden → `tests/test_storage_hygiene.py::test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden`.
+
+H. Freshness:
+- [ ] A release that turns two days old during the day keeps its verdict until 00:00 UTC → `tests/test_freshness.py::test_a_release_that_turns_two_days_old_mid_day_keeps_its_verdict_until_utc_midnight`.
+- [ ] The Bun gate's release age reaches back to the start of the UTC day → `tests/test_storage_hygiene.py::test_bun_outdated_wait_reaches_back_to_the_start_of_the_utc_day`; real `bun outdated` compared before and after on one input set.
+
+I. Ship git:
+- [ ] Both fetches get a 120 s limit; other git calls keep 30 s → `tests/test_shipping_delivered.py::test_delivered_fetch_gets_its_own_longer_limit`.
+
+Whole change:
+- [ ] No agent hook gets slower → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` and `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) pass unchanged.
+- [ ] The whole change passes every gate → N/A — this is the Complete check itself (`python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Complete`); its result goes in Verification.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `origin/develop` f5cb98014: GitHub check runs `hard-eng`, `canary` and every `hard-eng-tests` shard completed with success (read 2026-12-03 with `gh api repos/sgaabdu4/hard-eng/commits/f5cb98014/check-runs`).
+Execution: Two builders (Sonnet, high, the Claude implementation role; two at most because client builders share this Mac) in separate worktrees from the plan commit, no shared files: builder 1 = B, C, D, E; builder 2 = F, G, H, I. Each writes the failing test first, runs only its focused tests and the static gates, commits, and does not edit this plan. I combine the commits on `fix/speed-release-1`, run the independent review, then the Complete check once.
+
+## Risks + recovery
+
+- Freshness floor: a due release can wait up to 24 h, and a run across 00:00 UTC can still flip. Same rule tool installs already use.
+- Worktree detach: a session on a clean merged update branch loses the branch name; no files are lost.
+- GitLab: one more tool install per job (a few seconds, estimate; timed in Verification if a GitLab run is reachable).
+- Push-copy sweep cost: it lists only the push-copy folder (one entry per live or dead copy) and tries one non-blocking file lock per entry; no git call unless it removed a copy. Timed on the pre-push path before and after in Verification.
+
+## ux_reference
+
+N/A — no visible change; the work is in hooks, ship and generated CI text.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user-facing journey; the changed paths are hooks, ship and generated CI text, proven by the tests above on real git repositories.
+Real service: Required — GitLab: `glab mr update <iid> --attach <file>` on a scratch merge request in a private test project, and its returned links read by `ship_evidence`.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
