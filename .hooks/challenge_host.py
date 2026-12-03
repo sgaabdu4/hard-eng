@@ -246,18 +246,31 @@ REVIEW_FOLDERS = (
     ".claude/rules/",
     ".github/workflows/",
 )
-LINK_SOURCES = ("AGENTS.md", ".agents/skills/code-review/references/*.md")
+REVIEW_REFERENCES = ".agents/skills/code-review/references/*.md"
+HARD_ENG_ENTRY = ".hooks/hard-eng.py"
 MESSAGES = "--format=%B%x00"
-RAW_DIFF = ("diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff")
+SUBMODULES = "--ignore-submodules=none"
+RAW_DIFF = ("diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", SUBMODULES)
 
 
 def linked_files(root: Path, point: str) -> set[str]:
-    """The files that AGENTS.md and the code-review references link to, read at the branch point."""
+    """The files that the rule files and the code-review references link to, read at the branch point."""
     import rule_files
+    import update
 
     try:
         listing = git_text(
-            root, "grep", "-I", "--no-color", "-n", "-e", "", point, "--", *LINK_SOURCES
+            root,
+            "grep",
+            "-I",
+            "--no-color",
+            "-n",
+            "-e",
+            "",
+            point,
+            "--",
+            *sorted(update.RULE_FILES),
+            REVIEW_REFERENCES,
         )
     except subprocess.CalledProcessError:
         return set()
@@ -280,10 +293,12 @@ def linked_files(root: Path, point: str) -> set[str]:
 
 
 def reads_review(name: str, linked: set[str]) -> bool:
+    import agent_hooks
     import update
 
+    kept = {*agent_hooks.HOOK_FILES.values(), agent_hooks.CODEX_RULES_FILE}
     return (
-        name in REVIEW_INPUTS | update.RULE_FILES
+        name in REVIEW_INPUTS | update.RULE_FILES | kept | {HARD_ENG_ENTRY}
         or name.startswith(REVIEW_FOLDERS)
         or any(
             name == target or name.startswith(target.rstrip("/") + "/")
@@ -293,7 +308,7 @@ def reads_review(name: str, linked: set[str]) -> bool:
 
 
 def carry_source(root: Path, revision: str) -> tuple[str, dict[str, str]]:
-    """The newest earlier head of this branch, since it was made, with a clean review; its commit and record."""
+    """The newest completed review of this branch since it was made, as its commit and record, when it is clean and of an earlier head; else nothing."""
     try:
         branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
         entries = git_text(
@@ -307,8 +322,9 @@ def carry_source(root: Path, revision: str) -> tuple[str, dict[str, str]]:
             break
         done = store(root, commit).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
-        if commit != revision and record.get("outcome") == "clean":
-            return commit, record
+        if record and not record["outcome"].startswith("not done"):
+            clean = commit != revision and record["outcome"] == "clean"
+            return (commit, record) if clean else ("", {})
     return "", {}
 
 
@@ -322,27 +338,38 @@ def same_change(root: Path, old: tuple[str, str], new: tuple[str, str]) -> bool:
     )
 
 
+def only_hard_eng_files(root: Path, old: str, point: str) -> bool:
+    """Whether a verified Hard Eng update, and nothing else, brought in what the base gained since `old`, with no file among it that the review read, and no CI or hook file."""
+    import update
+
+    listing = git_text(
+        root, "diff", "--name-only", "--no-renames", SUBMODULES, "-z", old, point
+    )
+    names = {name for name in listing.split("\0") if name}
+    found = update.recorded_revisions(root, old)
+    if not names or found is None or found[0] == found[1]:
+        return False
+    if update.proven_installed(root, old, names, *found) != names:
+        return False
+    linked = linked_files(root, point)
+    return not any(reads_review(name, linked) for name in names)
+
+
 def carried(root: Path, revision: str) -> dict[str, str]:
-    """A clean review of an earlier head of this branch, set to this head, when only Hard Eng files came in with the new base and no review input, CI file or hook file among them; written as this head's record, so each reader finds it."""
+    """A clean review of an earlier head of this branch, set to this head, when a verified Hard Eng update, and nothing else, came in with the new base; written as this head's record, so each reader finds it."""
     head, record = carry_source(root, revision)
     point = default_branch_point(root)
     old = record.get("covers")
-    if not (head and point and isinstance(old, str)):
+    if not (head and point and isinstance(old, str) and old != point):
         return {}
     if git_text(root, "status", "--porcelain", "--untracked-files=all"):
         return {}
-    import update
-
     try:
         git_text(root, "merge-base", "--is-ancestor", old, point)
-        names = git_text(root, "diff", "--name-only", "--no-renames", "-z", old, point)
-        gained = [name for name in names.split("\0") if name]
-        if not all(update.maybe_installed(name) for name in gained):
-            return {}
-        linked = linked_files(root, point) if gained else set()
-        if any(reads_review(name, linked) for name in gained):
-            return {}
-        if not same_change(root, (old, head), (point, revision)):
+        if not (
+            only_hard_eng_files(root, old, point)
+            and same_change(root, (old, head), (point, revision))
+        ):
             return {}
     except subprocess.CalledProcessError:
         return {}
