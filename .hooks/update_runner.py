@@ -741,6 +741,23 @@ def candidate_worktree(
                 )
 
 
+def detached_merged_update(root: Path, worktree: Path, tip: str) -> bool:
+    """Frees a clean linked worktree that holds a merged update branch, so the next release can move the branch; the caller has already seen that the worktree has no unfinished work. The main checkout stays untouched."""
+    from ship_actions import worktrees
+    from update_pr import merged_update
+
+    if worktree == Path(worktrees(root)[0]["worktree"]) or not merged_update(root, tip):
+        return False
+    done = subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", "switch", "--detach"],
+        cwd=worktree,
+        capture_output=True,
+        check=False,
+        timeout=120,
+    )
+    return done.returncode == 0
+
+
 def build_update(root: Path, base: str, repair: bool) -> str:
     from hook_chain import use_own_hooks
     from update import update
@@ -757,7 +774,9 @@ def build_update(root: Path, base: str, repair: bool) -> str:
         )
     if branch_current(root, tip):
         return ready_message(revision_at(root, f"refs/heads/{UPDATE_BRANCH}") or "")
-    if (worktree := branch_worktree(root)) is not None:
+    if (worktree := branch_worktree(root)) is not None and not detached_merged_update(
+        root, worktree, tip
+    ):
         raise ValueError(
             f"{UPDATE_BRANCH} is checked out in {worktree} with no unfinished work, so the "
             f"update cannot move it; {free_step(root, worktree)}, then rerun "
