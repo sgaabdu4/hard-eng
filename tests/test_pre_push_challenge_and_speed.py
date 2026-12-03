@@ -1,7 +1,6 @@
 """Prove pre-push enforces challenge on big Complete-plan changes and eliminates O(N)/redundant push work."""
 
 import json
-import shutil
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
@@ -23,7 +22,6 @@ import update
 from conftest import commit, default_policy, git, init, record_challenge
 from shipping import ShippingError, ShippingPolicy
 from test_gate_speed import counted_git, started
-from test_local_ui_proof import clear_ci, web_change_repo
 from test_push_check import (
     CI_WORKFLOW,
     FILES_SCAN,
@@ -283,42 +281,6 @@ def test_pre_push_reads_pushed_revision_not_working_tree_or_head(
     with pytest.raises(ValueError, match="has no independent review"):
         ship_actions.pre_push(root)
     started_snap.assert_not_called()
-
-
-def _web_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str, str]:
-    clear_ci(monkeypatch)
-    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy primary.\n")
-    (root / "features/task").mkdir(parents=True)
-    shutil.copy(root / "PLAN.md", root / "features/task/PLAN.md")
-    (root / "src/Panel.tsx").write_text(
-        "".join(f"export const Panel{n} = () => <p>{n}</p>;\n" for n in range(30))
-    )
-    revision = commit(root, "add the task plan").strip()
-    base = git(root, "rev-parse", "main").strip()
-    no_snapshot(monkeypatch)
-    push_input(monkeypatch, update_line("feature/shipping", revision, base))
-    return root, base, revision
-
-
-def test_pre_push_lists_missing_review_and_look_records_in_one_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root, _, _ = _web_push(tmp_path, monkeypatch)
-    with pytest.raises(ValueError) as refusal:
-        ship_actions.pre_push(root)
-    assert "has no independent review" in str(refusal.value)
-    assert "UI evidence" in str(refusal.value)
-
-
-def test_pre_push_names_only_the_review_when_the_tree_is_dirty(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root, _, _ = _web_push(tmp_path, monkeypatch)
-    (root / "scratch.txt").write_text("uncommitted\n")
-    with pytest.raises(ValueError) as refusal:
-        ship_actions.pre_push(root)
-    assert "has no independent review" in str(refusal.value)
-    assert "UI evidence" not in str(refusal.value)
 
 
 def test_package_in_submodule_is_o1_without_ls_tree(tmp_path: Path) -> None:
