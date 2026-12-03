@@ -652,6 +652,30 @@ def test_workflow_mise_run_step_without_token_is_blocked(
         validate_whole_project(root)
 
 
+def test_a_failure_upload_that_reads_a_secret_is_blocked_by_the_full_check(
+    tmp_path: Path,
+) -> None:
+    content = _wf(
+        "      - run: npx playwright test\n        env:\n"
+        "          API_TOKEN: ${{ secrets.API_TOKEN }}\n"
+        "      - uses: actions/upload-artifact@v7\n        if: failure()\n"
+        "        with:\n          path: test-results/\n"
+    )
+    root = _workflow_repo(tmp_path, "e2e.yml", content)
+    with pytest.raises(
+        ValueError, match=r"(?s)CI secret upload:.*e2e.yml:\d+ job build"
+    ):
+        validate_whole_project(root)
+    gitlab = tmp_path / "repo/.gitlab-ci.yml"
+    gitlab.write_text(
+        "e2e:\n  script:\n    - curl -u admin:$ADMIN_PASSWORD https://example.test\n"
+        "  artifacts:\n    when: on_failure\n    paths:\n      - test-results/\n"
+    )
+    (tmp_path / "repo/.github/workflows/e2e.yml").unlink()
+    with pytest.raises(ValueError, match=r"(?s)CI secret upload:.*job e2e"):
+        validate_whole_project(root)
+
+
 @pytest.mark.parametrize(
     "content",
     [
