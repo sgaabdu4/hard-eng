@@ -42,6 +42,7 @@ from push_text import (
 )
 from ship_record import SETTING_NAMES, forget_ship, record_ship
 from shipping import (
+    FETCH_TIMEOUT,
     Shipment,
     ShippingError,
     ShippingPolicy,
@@ -147,7 +148,15 @@ def remote_base(root: Path, branch: str | None) -> str | None:
         raise ValueError("Cannot resolve the current remote base")
     revision = advertised[0]
     if not known(root, revision):
-        git(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", revision)
+        git(
+            root,
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "origin",
+            revision,
+            timeout=FETCH_TIMEOUT,
+        )
     return revision
 
 

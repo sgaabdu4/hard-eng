@@ -106,6 +106,7 @@ _PR_URL = re.compile(
 _GH_TIMEOUT = 30.0
 _GIT_TIMEOUT = 30.0
 _DELIVERY_TIMEOUT = 120.0
+FETCH_TIMEOUT = 120.0
 _THREADS_QUERY = (
     "query($owner:String!,$name:String!,$number:Int!){"
     "repository(owner:$owner,name:$name){pullRequest(number:$number){"
@@ -163,9 +164,9 @@ def _run(
     return result.stdout
 
 
-def git(root: Path, *args: str) -> str:
+def git(root: Path, *args: str, timeout: float = _GIT_TIMEOUT) -> str:
     env = os.environ | {"PYTHONDONTWRITEBYTECODE": "1"}
-    return _run(root, "git", args, _GIT_TIMEOUT, env=env)
+    return _run(root, "git", args, timeout, env=env)
 
 
 def gh(root: Path, *args: str) -> str:
@@ -779,7 +780,7 @@ def _remote_sha(root: Path, base: str, remote_url: str) -> str:
 def _remote_base(root: Path, base: str, remote_url: str) -> str:
     expected = _remote_sha(root, base, remote_url)
     ref = f"refs/heads/{base}:refs/remotes/origin/{base}"
-    git(root, "fetch", "--no-tags", remote_url, ref)
+    git(root, "fetch", "--no-tags", remote_url, ref, timeout=FETCH_TIMEOUT)
     current = _remote_sha(root, base, remote_url)
     if current != expected:
         raise ShippingError("remote base changed during verification")
