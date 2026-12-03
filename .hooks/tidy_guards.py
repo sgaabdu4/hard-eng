@@ -9,7 +9,8 @@ import subprocess
 import sys
 import time
 import unicodedata
-from contextlib import suppress
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 
@@ -477,3 +478,58 @@ def scratch_git(
         *arguments,
         env=env,
     )
+
+
+OWNER_LOCK = "owner.lock"
+
+
+def ended(copy: Path) -> bool:
+    """A copy with no lock file is still starting, so only a free lock means the owner ended."""
+    try:
+        descriptor = os.open(copy / OWNER_LOCK, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def locked(copy: Path) -> bool:
+    """A new-format copy whose owner still holds its lock; a copy with no lock file is legacy or starting."""
+    return (copy / OWNER_LOCK).exists() and not ended(copy)
+
+
+def push_copies(root: Path) -> Path:
+    """One push-copy folder for each account, because a shared temp root lets the first account's folder lock out the rest."""
+    return root / f"hard-eng-pushes-{os.getuid()}"
+
+
+def copies_folder(root: Path, environment: dict[str, str]) -> Path:
+    """The folder for a new copy, after removing the copies whose owner ended."""
+    from tool_setup import temporary_root
+
+    folder = push_copies(temporary_root())
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    gone = [copy for copy in folder.iterdir() if ended(copy)]
+    for copy in gone:
+        shutil.rmtree(copy, ignore_errors=True)
+    if gone:
+        subprocess.run(
+            ["git", "worktree", "prune"],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            check=False,
+        )
+    return folder
+
+
+@contextmanager
+def owned(copy: Path) -> Generator[None]:
+    with (copy / OWNER_LOCK).open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield

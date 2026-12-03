@@ -181,6 +181,82 @@ def test_sweep_temporary_removes_stale_seal_folders(
     assert fresh_seal.exists()
 
 
+def _push_copy(root: Path, folder: Path, name: str, revision: str) -> Path:
+    copy = folder / name
+    git(root, "worktree", "add", "-q", "--detach", str(copy / "project"), revision)
+    return copy
+
+
+def _push_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, str, Path]:
+    root = tmp_path / "project"
+    init(root)
+    (root / "README.md").write_text("x\n")
+    revision = commit(root, "start")
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    return root, revision, scratch
+
+
+def test_new_push_copy_removes_copies_whose_owner_process_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, revision, scratch = _push_project(tmp_path, monkeypatch)
+    folder = tidy_guards.push_copies(scratch)
+    folder.mkdir()
+    locker = (
+        "import fcntl,sys;lock=open(sys.argv[1],'w');"
+        "fcntl.flock(lock,fcntl.LOCK_EX);print('held',flush=True);"
+        "sys.stdin.readline()"
+    )
+    ended = _push_copy(root, folder, "hard-eng-push-ended001", revision)
+    owner = subprocess.Popen(
+        [sys.executable, "-I", "-c", locker, str(ended / "owner.lock")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert owner.stdout is not None and owner.stdout.readline() == "held\n"
+    live = _push_copy(root, folder, "hard-eng-push-live00001", revision)
+    with (live / "owner.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        starting = _push_copy(root, folder, "hard-eng-push-start0001", revision)
+        owner.communicate("\n")
+        with ship_actions.snapshot(root, revision, os.environ.copy(), False):
+            assert not ended.exists()
+            assert live.exists() and starting.exists()
+    listing = git(root, "worktree", "list", "--porcelain")
+    assert "hard-eng-push-ended001" not in listing
+    assert "hard-eng-push-live00001" in listing
+    assert "hard-eng-push-start0001" in listing
+
+
+def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hidden, visible = tmp_path / ".hidden", tmp_path / "visible"
+    tidy_guards.push_copies(visible).mkdir(parents=True)
+    hidden.mkdir()
+    monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(hidden))
+    monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
+    old = [
+        tidy_guards.push_copies(visible) / "hard-eng-push-abcd1234",
+        visible / "hard-eng-look-abcd1234",
+        visible / "hard-eng-challenge-abcd1234",
+        visible / "hard-eng-rules-abcd1234",
+    ]
+    fresh = visible / "hard-eng-look-efgh5678"
+    for path in (*old, fresh):
+        path.mkdir()
+    for path in old:
+        os.utime(path, (OLD, OLD))
+    stale_updates.sweep_temporary()
+    assert not any(path.exists() for path in old)
+    assert fresh.exists()
+
+
 def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -629,3 +705,42 @@ def test_persistent_tool_folder_precedence_and_consumers(
     monkeypatch.setattr(tool_setup, "provision_latest", fake_provision_latest)
     tool_setup.provision_batch(["aqua:gitleaks/gitleaks@latest"], 30, offline=False)
     assert seen_launchers == [custom / "mise-launcher"]
+
+
+def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, revision, scratch = _push_project(tmp_path, monkeypatch)
+    folder = tidy_guards.push_copies(scratch)
+    folder.mkdir()
+    live = _push_copy(root, folder, "hard-eng-push-livelock", revision)
+    legacy = _push_copy(root, folder, "hard-eng-push-legacy01", revision)
+    for copy in (live, legacy):
+        os.utime(copy, (OLD, OLD))
+    with (live / "owner.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        os.utime(live, (OLD, OLD))
+        stale_updates.sweep_temporary()
+        assert live.exists() and not legacy.exists()
+        stale_updates.remove_stale_candidates(root)
+        assert live.exists()
+        assert "hard-eng-push-livelock" in git(root, "worktree", "list")
+    os.utime(live, (OLD, OLD))
+    stale_updates.remove_stale_candidates(root)
+    assert not live.exists()
+
+
+def test_a_push_copy_folder_that_another_account_owns_does_not_stop_this_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, revision, scratch = _push_project(tmp_path, monkeypatch)
+    other = scratch / "hard-eng-pushes"
+    other.mkdir()
+    other.chmod(0o555)
+    try:
+        with ship_actions.snapshot(root, revision, os.environ.copy(), False) as copy:
+            assert copy.is_dir()
+            assert tidy_guards.push_copies(scratch) in copy.parents
+    finally:
+        other.chmod(0o755)
+    assert tidy_guards.push_copies(scratch) != other

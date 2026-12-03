@@ -26,7 +26,9 @@ from conftest import (
     init,
     record_challenge,
 )
+from push_text import PUSH_TARGET
 from shipping import ShippingError, ShippingPolicy
+from test_push_text_checks import push_check, work_branch
 
 
 def write_policy(root: Path, **changes: object) -> None:
@@ -654,6 +656,21 @@ def leaves_checks_to_ci(
     )
 
 
+def test_a_follow_up_ci_push_names_the_base_tip_for_the_commit_warning(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pushed = leaves_checks_to_ci(runner, tmp_path, shipping_policy, monkeypatch)
+    first = pushed.task("first")
+    second = pushed.task("second")
+    run = Mock(return_value=0)
+    monkeypatch.setattr(ship_actions, "run_hard_eng", run)
+    assert pushed.push(monkeypatch, second, first) == 0
+    assert run.call_args.args[2].get(PUSH_TARGET) == pushed.base
+
+
 def turn_key_on(pushed: Pushed, message: str = "turn the key on") -> str:
     pushed.policy["pre_push_checks"] = "ci"
     pushed.write_config()
@@ -927,3 +944,54 @@ def test_a_failed_base_lookup_in_ci_leaves_the_check_unchanged(
     monkeypatch.setenv("CI", "true")
     assert ci_owns_checks(root, base) is False
     assert ci_edits(root, base) is False
+
+
+def test_left_to_ci_push_lists_every_failed_record_in_one_refusal(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    work_branch(
+        repository,
+        completed_plan,
+        "changed 0\n" + "line 1\n" * 29,
+        "// eslint-disable-next-line\nf();\n",
+    )
+    (repository / "docs/adr").mkdir(parents=True)
+    (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
+    commit(repository, "record a decision")
+    assert push_check(runner, repository, monkeypatch) == 1
+    shown = capsys.readouterr().out
+    assert "0002-new.md needs an 'Applies to:'" in shown
+    assert "eslint-disable" in shown
+
+
+def test_a_ci_push_warns_when_the_branch_nears_the_commit_cap(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    work_branch(repository, completed_plan, "x = 1\n" + "line 1\n" * 29)
+    for number in range(80):
+        git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
+    assert push_check(runner, repository, monkeypatch) == 0
+    assert "this branch has 81 commits" in capsys.readouterr().out
+
+
+def test_a_full_check_prints_the_commit_warning_near_the_cap(
+    runner: ModuleType,
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git(repository, "branch", "-M", "main")
+    git(repository, "switch", "-qc", "work")
+    for number in range(80):
+        git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
+    monkeypatch.setattr(runner, "ROOT", repository)
+    runner.before_gates([], False, None)
+    assert "this branch has 80 commits" in capsys.readouterr().out

@@ -56,6 +56,7 @@ import source_trees
 import stale_updates
 import text_readers
 import update
+import update_runner
 
 stop_listed_brokers = process_group.stop_idle_codex_brokers
 stale_updates.prune_shared_caches = lambda *_args, **_kwargs: None
@@ -553,6 +554,17 @@ def release(
     source_trees.forget_all()
     yield source, target, old
     source_trees.forget_all()
+
+
+@pytest.fixture
+def feature(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, Path]:
+    source, target, _ = release
+    remote = add_origin(target)
+    git(target, "switch", "-qc", "feature/work")
+    monkeypatch.setattr(update_runner.signal, "signal", mock.Mock())
+    return source, target, remote
 
 
 @pytest.fixture

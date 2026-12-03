@@ -1,6 +1,7 @@
 """The look records that back a head: its own, the clean verdicts and the no-Fail images of findings records that carry from earlier heads one image at a time, and the owner-check line of each rule that the reviewer does not decide."""
 
 import json
+import os
 import re
 import subprocess
 from collections.abc import Callable, Iterator
@@ -146,13 +147,13 @@ def carried_record(
     return carried
 
 
-def branch_heads(root: Path, head: str) -> set[str]:
-    """The commits that the checked-out branch has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
+def branch_heads(root: Path, head: str, ref: str = "") -> set[str]:
+    """The commits that the branch `ref` (default: the checked-out branch) has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
     try:
-        branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
-        entries = git_text(
-            root, "reflog", "--format=%H%x00%gs", f"refs/heads/{branch}"
-        ).splitlines()
+        ref = ref or "refs/heads/" + git_text(
+            root, "symbolic-ref", "--short", "-q", "HEAD"
+        )
+        entries = git_text(root, "reflog", "--format=%H%x00%gs", ref).splitlines()
     except subprocess.CalledProcessError:
         return set()
     heads: set[str] = set()
@@ -186,14 +187,52 @@ def branch_records(
             yield path, record
 
 
+HEX = frozenset("0123456789abcdef")
+
+
+def _held_by(root: Path, owners: set[str], head: str) -> set[str]:
+    """The owners that `head` holds, from one rev-list: an owner is held when it is not listed beyond `head`."""
+    full = {owner for owner in owners if len(owner) in (40, 64) and set(owner) <= HEX}
+    if not full:
+        return full
+    try:
+        beyond = set(
+            git_text(root, "rev-list", "--ignore-missing", *full, f"^{head}").split()
+        )
+        listed = subprocess.run(
+            ["git", "cat-file", "--batch-check"],
+            cwd=root,
+            input="\n".join(full - beyond) + "\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except subprocess.CalledProcessError:
+        return {owner for owner in full if on_branch(root, owner, head)}
+    return {line.split()[0] for line in listed.splitlines() if " commit " in line}
+
+
 def _newest_earlier(
-    root: Path, paths: list[Path], head: str, own_sets: set[str]
+    root: Path, paths: list[Path], head: str, own_sets: set[str], reader: Path
 ) -> list[Path]:
-    """For each image set that this head has no record for, the newest record file of an earlier head on its branch."""
+    """For each image set that this head has no record for, the newest record file of an earlier head of its branch (see `of_branch`); `reader` is the checkout whose branch holds the reflog."""
+    candidates = [
+        (path, *path.stem.rpartition("-")[::2])
+        for path in paths
+        if path.stem.rpartition("-")[0] != head
+        and path.stem.rpartition("-")[2] not in own_sets
+    ]
+    if not candidates:
+        return []
+    owners = {owner for _, owner, _ in candidates}
+    held = _held_by(root, owners, head)
+    if held != owners:
+        from push_text import PUSH_REF
+
+        held |= owners & branch_heads(reader, head, os.environ.get(PUSH_REF, ""))
     newest: dict[str, tuple[int, Path]] = {}
-    for path in paths:
-        owner, _, image_set = path.stem.rpartition("-")
-        if owner == head or image_set in own_sets or not on_branch(root, owner, head):
+    for path, owner, image_set in candidates:
+        if owner not in held:
             continue
         mtime = path.stat().st_mtime_ns
         if image_set not in newest or mtime > newest[image_set][0]:
@@ -213,7 +252,7 @@ def record_files(
         ):
             found.append((path, record))
     own_sets = {path.stem.rpartition("-")[2] for path, _ in found}
-    for path in _newest_earlier(root, paths, head, own_sets):
+    for path in _newest_earlier(root, paths, head, own_sets, evidence or root):
         record = _read_record(path)
         owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
         carried = (

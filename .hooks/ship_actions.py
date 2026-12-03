@@ -34,91 +34,37 @@ from process_group import (
     report_gate_edits,
 )
 from push_text import (
+    PUSH_REF,
+    PUSH_TARGET,
     package_in_submodule,
     push_check,
     runner_text,
     spared,
     warn_push_budget,
 )
-from ship_record import SETTING_NAMES, forget_ship, record_ship
+from ship_record import forget_ship, record_ship
 from shipping import (
+    FETCH_TIMEOUT,
     Shipment,
     ShippingError,
     ShippingPolicy,
-    _compare,
     _pr_url,
     _pull,
     gh,
     git,
     load_policy,
-    merge_settings,
     pushed_policy,
     reading_newer_policy_keys,
     verify,
 )
 from submodules import update_submodules
-from tool_setup import DART_CACHE, TOOL_OWNER, temporary_root
+from tool_setup import DART_CACHE, TOOL_OWNER
 from update import require_current
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GITHUB_SSH_PREFIX = re.compile(r"(?:ssh://)?git@github\.com[:/]")
 
 DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
-
-
-def rebase_step(base: str) -> str:
-    return (
-        f"GitHub cannot rebase this PR onto {base}, so nothing was merged. "
-        f"Rebase the branch on origin/{base} and push it with --force-with-lease. "
-        "If GitHub still cannot rebase it, cut its commits (HE-PR-COMMITS). "
-        "Then wait for the checks and run ship again."
-    )
-
-
-def _stale_rebase_report(root: Path, repository: str, base: str, head: str) -> bool:
-    """True when the branch is current with base and has no merge commit."""
-    try:
-        comparison = _compare(root, repository, base, head)
-    except ShippingError:
-        return False
-    commits = comparison.get("commits")
-    return (
-        type(comparison.get("behind_by")) is int
-        and comparison["behind_by"] == 0
-        and isinstance(commits, list)
-        and comparison.get("total_commits") == len(commits)
-        and all(
-            isinstance(commit, dict)
-            and isinstance(commit.get("parents"), list)
-            and len(commit["parents"]) <= 1
-            for commit in commits
-        )
-    )
-
-
-def rebase_problem(root: Path, repository: str, base: str, head: str) -> str | None:
-    """Why a PR GitHub cannot rebase is refused; None when the repository allows another method."""
-    try:
-        allowed = merge_settings(root, repository, SETTING_NAMES)
-    except ShippingError:
-        return rebase_step(base)
-    if allowed.get("rebaseMergeAllowed") is not False:
-        if _stale_rebase_report(root, repository, base, head):
-            return (
-                f"GitHub reports that it cannot rebase this PR onto {base}, but the "
-                f"branch is current with {base} and has no merge commit, so that "
-                "report can be stale. Close the pull request and open it again, wait "
-                "for the checks, then run ship again. If GitHub still cannot rebase "
-                "it, cut its commits (HE-PR-COMMITS)."
-            )
-        return rebase_step(base)
-    if any(allowed.get(name) is True for name in SETTING_NAMES[1:]):
-        return None
-    return (
-        "This repository does not allow rebase merges, and Hard Eng merges by "
-        "rebase only, so nothing was merged. Allow rebase merges in the "
-        "repository settings, then run ship again."
-    )
 
 
 def remote_base(root: Path, branch: str | None) -> str | None:
@@ -147,7 +93,15 @@ def remote_base(root: Path, branch: str | None) -> str | None:
         raise ValueError("Cannot resolve the current remote base")
     revision = advertised[0]
     if not known(root, revision):
-        git(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", revision)
+        git(
+            root,
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "origin",
+            revision,
+            timeout=FETCH_TIMEOUT,
+        )
     return revision
 
 
@@ -425,12 +379,21 @@ def post_checkout(checkout: Path) -> int:
 
 @contextmanager
 def snapshot(
-    root: Path, revision: str, environment: dict[str, str], prepare: bool = True
+    root: Path,
+    revision: str,
+    environment: dict[str, str],
+    prepare: bool = True,
+    ref: str = "",
 ) -> Generator[Path]:
-    """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs."""
-    with tempfile.TemporaryDirectory(
-        prefix="hard-eng-push-", dir=temporary_root()
-    ) as temporary:
+    """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs; `ref` is the local ref that the push names."""
+    from tidy_guards import copies_folder, owned
+
+    with (
+        tempfile.TemporaryDirectory(
+            prefix="hard-eng-push-", dir=copies_folder(root, environment)
+        ) as temporary,
+        owned(Path(temporary)),
+    ):
         checkout = Path(temporary) / "project"
         hooks = [] if prepare else ["-c", "core.hooksPath=/dev/null"]
         subprocess.run(
@@ -443,6 +406,7 @@ def snapshot(
             environment[TOOL_OWNER] = os.pathsep.join(
                 [str(checkout.resolve()), str(root.resolve())]
             )
+            environment[PUSH_REF] = ref
             dart_cache = str(Path(temporary) / "dart-cache")
             environment[DART_CACHE] = dart_cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
@@ -589,11 +553,13 @@ def push_checks(
     policy: ShippingPolicy,
     ci: bool,
     passed: bool,
+    target: str | None = None,
 ) -> int:
     """The checks of one pushed revision; CI runs the full check when the base leaves it there, so only the commit secret scan stays."""
     if ci:
         scan = ["check", "--commit-secrets", *(["--base", base] if base else [])]
-        if returncode := run_hard_eng(checkout, scan, environment):
+        named = {PUSH_TARGET: target} if target and target != base else {}
+        if returncode := run_hard_eng(checkout, scan, environment | named):
             return returncode
         print(
             'Hard Eng: the full check is left to CI (shipping pre_push_checks "ci"); '
@@ -621,6 +587,24 @@ def pre_push(root: Path) -> int:
         raise
 
 
+def with_look_problem(
+    root: Path, revision: str, base: str | None, error: ValueError
+) -> str:
+    """The missing review, plus the missing look records when this checkout is the pushed revision and clean."""
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+        return str(error)
+    from local_ui_proof import local_ui_proof_problem
+
+    with suppress(ShippingError, ValueError, OSError):
+        if (
+            git(root, "rev-parse", "HEAD").strip() == revision
+            and not git(root, "status", "--porcelain").strip()
+            and (problem := local_ui_proof_problem(root, base))
+        ):
+            return f"{error}\nUI evidence: {problem}"
+    return str(error)
+
+
 def check_pushes(root: Path) -> int:
     from challenge import enforce_push_challenge
 
@@ -644,7 +628,10 @@ def check_pushes(root: Path) -> int:
         if set(revision) == {"0"}:
             continue
         resolve_tip = partial(_cached_remote_base, root, policy["base"], remote_tips)
-        enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
+        try:
+            enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
+        except ValueError as error:
+            raise ValueError(with_look_problem(root, revision, base, error)) from error
         passed = spared(root, revision, base)
         if passed and not policy["pre_push_mutation_seconds"]:
             continue
@@ -658,9 +645,17 @@ def check_pushes(root: Path) -> int:
             and (base is None or not policy["pre_push_mutation_seconds"])
             and not package_in_submodule(root, revision)
         )
-        with snapshot(root, revision, environment, not scan_only) as checkout:
+        with snapshot(
+            root, revision, environment, not scan_only, fields[0]
+        ) as checkout:
             if returncode := push_checks(
-                checkout, environment, base, policy, ci, passed
+                checkout,
+                environment,
+                base,
+                policy,
+                ci,
+                passed,
+                remote_tips.get(policy["base"]) if ci else None,
             ):
                 if (number := stop_number(returncode)) is not None:
                     print(stopped_line(number), flush=True)
@@ -908,6 +903,8 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
                 ),
             )
     except ShippingError as failure:
+        from ship_scope import rebase_problem
+
         if (
             method != "join"
             and _pull(target, *_pr_url(shipment.pr_url)).rebaseable is False

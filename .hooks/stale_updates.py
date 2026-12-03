@@ -25,12 +25,14 @@ from tidy_guards import (
     idle,
     idle_worktree,
     inside,
+    locked,
     logged_ids,
     next_build_cache,
     note,
     open_paths,
     paused_branches,
     prune_shared_caches,
+    push_copies,
     quiet_folders,
     reflog_time,
     same_place,
@@ -42,7 +44,7 @@ from tidy_guards import (
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
 TEMPORARY = re.compile(
-    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal)-[a-z0-9_]{8}"
+    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal|look|challenge|rules)-[a-z0-9_]{8}"
 )
 WORKTREE = re.compile(r"hard-eng-(?:update-.+/candidate|push-.+/project)")
 BUILD_CACHES: tuple[tuple[str, str, Callable[[Path], bool]], ...] = (
@@ -68,6 +70,8 @@ def abandoned(path: Path, owner: re.Match[str] | None) -> bool:
         return not alive(int(owner[1]))
     if not path.exists():
         return True
+    if locked(path.parent):
+        return False
     hours = 6 if path.name == "candidate" else 24
     try:
         return time.time() - path.parent.stat().st_mtime > hours * 3600
@@ -77,15 +81,21 @@ def abandoned(path: Path, owner: re.Match[str] | None) -> bool:
 
 def sweep_temporary() -> None:
     """Directories a killed Hard Eng process left behind; none of its runs lasts a day."""
-    for path in Path(tempfile.gettempdir()).iterdir():
+    from tool_setup import temporary_root
+
+    roots = {Path(tempfile.gettempdir()), temporary_root()}
+    for folder in (*roots, *map(push_copies, roots)):
         with suppress(OSError):
-            if (
-                TEMPORARY.fullmatch(path.name)
-                and path.is_dir()
-                and not path.is_symlink()
-                and time.time() - path.stat().st_mtime > 24 * 3600
-            ):
-                shutil.rmtree(path)
+            for path in list(folder.iterdir()):
+                with suppress(OSError):
+                    if (
+                        TEMPORARY.fullmatch(path.name)
+                        and path.is_dir()
+                        and not path.is_symlink()
+                        and time.time() - path.stat().st_mtime > 24 * 3600
+                        and not locked(path)
+                    ):
+                        shutil.rmtree(path)
 
 
 def stop_idle_watcher(worktree: Path) -> None:

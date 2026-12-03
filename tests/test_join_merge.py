@@ -11,6 +11,7 @@ from unittest.mock import Mock
 import join_merge
 import pytest
 import ship_actions
+import ship_scope
 from conftest import init
 from ship_record import record_ship
 from shipping import Shipment, ShippingError
@@ -349,7 +350,7 @@ def test_only_a_join_keeps_its_own_error_when_the_pull_request_cannot_be_rebased
         ship_actions, "_pull", Mock(return_value=Mock(rebaseable=False))
     )
     monkeypatch.setattr(
-        ship_actions, "rebase_problem", Mock(return_value="rebase advice")
+        ship_scope, "rebase_problem", Mock(return_value="rebase advice")
     )
     with pytest.raises(ShippingError, match=expected):
         ship_actions.merge(

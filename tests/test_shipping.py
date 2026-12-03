@@ -277,6 +277,20 @@ class FakeGitHub:
         raise AssertionError(endpoint)
 
 
+def patch_remote_tip(monkeypatch: pytest.MonkeyPatch, tip: str) -> None:
+    """The remote base branch points to `tip` and its fetch succeeds; every other git call is real."""
+    real_git = shipping.git
+
+    def controlled_git(root: Path, *args: str, **limits: float) -> str:
+        if args[:2] == ("ls-remote", "--heads"):
+            return f"{tip}\trefs/heads/main\n"
+        if args[:2] == ("fetch", "--no-tags"):
+            return ""
+        return real_git(root, *args, **limits)
+
+    monkeypatch.setattr(shipping, "git", controlled_git)
+
+
 def _patch_gh(monkeypatch: pytest.MonkeyPatch, fake: FakeGitHub) -> None:
     monkeypatch.setattr(shipping, "gh", fake)
 
@@ -738,7 +752,7 @@ def test_delivered_deploy_rejects_old_live_revision_then_passes(
     _patch_gh(monkeypatch, fake)
     real_git = shipping.git
 
-    def controlled_git(root: Path, *args: str) -> str:
+    def controlled_git(root: Path, *args: str, **limits: float) -> str:
         if args == (
             "ls-remote",
             "--heads",
@@ -756,7 +770,7 @@ def test_delivered_deploy_rejects_old_live_revision_then_passes(
             "refs/heads/main:refs/remotes/origin/main",
         ):
             return ""
-        return real_git(root, *args)
+        return real_git(root, *args, **limits)
 
     monkeypatch.setattr(shipping, "git", controlled_git)
     with pytest.raises(shipping.ShippingError, match="delivery check failed"):
@@ -810,7 +824,7 @@ def test_delivered_rejects_unmerged_or_unreachable_pr(
     fake.pulls = [pull]
     real_git = shipping.git
 
-    def missing_base(root: Path, *args: str) -> str:
+    def missing_base(root: Path, *args: str, **limits: float) -> str:
         if args == (
             "ls-remote",
             "--heads",
@@ -825,7 +839,7 @@ def test_delivered_rejects_unmerged_or_unreachable_pr(
             "refs/heads/main:refs/remotes/origin/main",
         ):
             return ""
-        return real_git(root, *args)
+        return real_git(root, *args, **limits)
 
     monkeypatch.setattr(shipping, "git", missing_base)
     with pytest.raises(shipping.ShippingError, match="reachable"):
