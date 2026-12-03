@@ -9,7 +9,8 @@ import subprocess
 import sys
 import time
 import unicodedata
-from contextlib import suppress
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 
@@ -477,3 +478,48 @@ def scratch_git(
         *arguments,
         env=env,
     )
+
+
+OWNER_LOCK = "owner.lock"
+
+
+def _ended(copy: Path) -> bool:
+    """A copy with no lock file is still starting, so only a free lock means the owner ended."""
+    try:
+        descriptor = os.open(copy / OWNER_LOCK, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def copies_folder(root: Path, environment: dict[str, str]) -> Path:
+    """The folder for a new copy, after removing the copies whose owner ended."""
+    from tool_setup import PUSH_COPIES, temporary_root
+
+    folder = temporary_root() / PUSH_COPIES
+    folder.mkdir(parents=True, exist_ok=True)
+    ended = [copy for copy in folder.iterdir() if _ended(copy)]
+    for copy in ended:
+        shutil.rmtree(copy, ignore_errors=True)
+    if ended:
+        subprocess.run(
+            ["git", "worktree", "prune"],
+            cwd=root,
+            env=environment,
+            capture_output=True,
+            check=False,
+        )
+    return folder
+
+
+@contextmanager
+def owned(copy: Path) -> Generator[None]:
+    with (copy / OWNER_LOCK).open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield

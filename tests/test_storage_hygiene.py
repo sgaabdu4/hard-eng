@@ -181,6 +181,75 @@ def test_sweep_temporary_removes_stale_seal_folders(
     assert fresh_seal.exists()
 
 
+def _push_copy(root: Path, folder: Path, name: str, revision: str) -> Path:
+    copy = folder / name
+    git(root, "worktree", "add", "-q", "--detach", str(copy / "project"), revision)
+    return copy
+
+
+def test_new_push_copy_removes_copies_whose_owner_process_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "README.md").write_text("x\n")
+    revision = commit(root, "start")
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    folder = scratch / "hard-eng-pushes"
+    folder.mkdir()
+    locker = (
+        "import fcntl,sys;lock=open(sys.argv[1],'w');"
+        "fcntl.flock(lock,fcntl.LOCK_EX);print('held',flush=True);"
+        "sys.stdin.readline()"
+    )
+    ended = _push_copy(root, folder, "hard-eng-push-ended001", revision)
+    owner = subprocess.Popen(
+        [sys.executable, "-I", "-c", locker, str(ended / "owner.lock")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert owner.stdout is not None and owner.stdout.readline() == "held\n"
+    live = _push_copy(root, folder, "hard-eng-push-live00001", revision)
+    with (live / "owner.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        starting = _push_copy(root, folder, "hard-eng-push-start0001", revision)
+        owner.communicate("\n")
+        with ship_actions.snapshot(root, revision, os.environ.copy(), False):
+            assert not ended.exists()
+            assert live.exists() and starting.exists()
+    listing = git(root, "worktree", "list", "--porcelain")
+    assert "hard-eng-push-ended001" not in listing
+    assert "hard-eng-push-live00001" in listing
+    assert "hard-eng-push-start0001" in listing
+
+
+def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hidden, visible = tmp_path / ".hidden", tmp_path / "visible"
+    (visible / "hard-eng-pushes").mkdir(parents=True)
+    hidden.mkdir()
+    monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(hidden))
+    monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
+    old = [
+        visible / "hard-eng-pushes/hard-eng-push-abcd1234",
+        visible / "hard-eng-look-abcd1234",
+        visible / "hard-eng-challenge-abcd1234",
+        visible / "hard-eng-rules-abcd1234",
+    ]
+    fresh = visible / "hard-eng-look-efgh5678"
+    for path in (*old, fresh):
+        path.mkdir()
+    for path in old:
+        os.utime(path, (OLD, OLD))
+    stale_updates.sweep_temporary()
+    assert not any(path.exists() for path in old)
+    assert fresh.exists()
+
+
 def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
