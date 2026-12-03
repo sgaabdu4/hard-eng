@@ -94,9 +94,20 @@ const splitTop = (text) => {
   return out;
 };
 const nestedIn = (sel, host) => splitTop(sel).map((s) => (s.includes("&") ? s.replaceAll("&", `:is(${host})`) : `:is(${host}) ${s}`)).join(", ");
-const subjectActive = (sel) => ACTIVE.test(sel.split(/\s*[>+~]\s*|\s+(?![^(]*\))/).pop() || "");
+const activePrefix = (sel) => {
+  let depth = 0, from = 0, end = -1;
+  const close = (to) => { if (ACTIVE.test(sel.slice(from, to))) end = to; };
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i];
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth--;
+    else if (depth === 0 && /[\s>+~]/.test(ch)) { close(i); from = i + 1; }
+  }
+  close(sel.length);
+  return end < 0 ? null : sel.slice(0, end).replace(/::[\w-]+(\([^)]*\))?$/, "");
+};
 const pressing = [];
-const pressWith = (props, host) => { if (props.some((p) => PRESS_PROPS.test(p))) pressing.push(...splitTop(host).filter(subjectActive)); };
+const pressWith = (props, host) => { if (props.some((p) => PRESS_PROPS.test(p))) pressing.push(...splitTop(host).map(activePrefix).filter(Boolean)); };
 const walkRules = (list, host, hover) => {
   for (const rule of list) {
     try {

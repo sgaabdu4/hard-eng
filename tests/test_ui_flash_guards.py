@@ -328,11 +328,14 @@ PRESS_PAGE = (
     "@media (hover:none){#phone:active{transform:scale(.9)}}"
     "#ring:focus{outline:2px solid #00b}"
     "a.solid:active{filter:brightness(.9)}"
+    "#part:active>span{opacity:.6}#inner span:active{opacity:.6}#pseudo:active::after{opacity:.6}"
     "</style>"
     "<button id=plain>Plain</button><button id=t>Transform</button><button id=s>Scale</button>"
     "<button id=nest class=nest>Nested</button><button id=layer>Layer</button>"
     "<button id=hover>Hover media</button><button id=wrap class=wrap>Nested hover</button>"
     "<button id=phone>Phone media</button><button id=ring>Focus ring</button>"
+    "<button id=part><span>Part label</span></button>"
+    "<button id=inner><span>Inner span</span></button><button id=pseudo>Pseudo part</button>"
     "<button id=off disabled>Disabled</button><div role=button id=role>Role button</div>"
     "<a class=solid href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Solid link</a>"
     "<a class=loose href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Loose link</a>"
@@ -365,4 +368,5 @@ def test_press_style_reads_active_rules_as_a_phone_does(
         "Focus ring",
         "Role button",
         "Loose link",
+        "Inner span",
     }
