@@ -1,10 +1,12 @@
 """HE-LIVING-DOCS: a core doc links only files that exist and names no file that the branch removed."""
 
+import json
 import os
 import posixpath
 import re
 import subprocess
 from bisect import bisect_left
+from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -29,6 +31,10 @@ CORE_NAMES = frozenset(
     }
 )
 COPILOT_RULES = ".github/copilot-instructions.md"
+STARTERS = Path(__file__).with_name("doc_starters.json")
+MANIFESTS = frozenset(
+    {"package.json", "pubspec.yaml", "Cargo.toml", "pyproject.toml", "go.mod"}
+)
 PLAN_FOLDERS = ("/features/", "/docs/plans/", "/docs/planning/")
 PATH_TOKEN = re.compile(r"[\w./-]+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
@@ -161,6 +167,44 @@ def removed_name_hits(
     return hits
 
 
+@cache
+def starter_lines() -> dict[str, str]:
+    """Each line of the starter READMEs in `doc_starters.json` and the starter that holds it first."""
+    lines: dict[str, str] = {}
+    for starter in json.loads(STARTERS.read_text())["starters"]:
+        for line in starter["lines"]:
+            lines.setdefault(line, starter["name"])
+    return lines
+
+
+def starter_match(text: str) -> tuple[int, list[str]]:
+    """How many different lines of the text are lines of a starter README, and which starters hold them; none below two lines."""
+    known = starter_lines()
+    kept = {line for raw in text.splitlines() if (line := raw.strip()) in known}
+    if len(kept) < 2:
+        return 0, []
+    return len(kept), sorted({known[line] for line in kept})
+
+
+def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> list[str]:
+    """The READMEs at the root or beside a package manifest that still hold starter text."""
+    listed = set(names)
+    hits = []
+    for doc in docs:
+        folder, _, base = doc.rpartition("/")
+        if base.lower() != "readme.md":
+            continue
+        if folder and not any(f"{folder}/{name}" in listed for name in MANIFESTS):
+            continue
+        count, starters = starter_match(texts[doc])
+        if count:
+            hits.append(
+                f"{doc}:1 keeps {count} lines of a starter README ({', '.join(starters)}); "
+                "write the project's own"
+            )
+    return hits
+
+
 def doc_hits(
     root: Path, names: list[str], texts: dict[str, str], changed: set[str] | None
 ) -> list[str]:
@@ -169,4 +213,5 @@ def doc_hits(
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(texts, docs, gone) if gone else []),
+        *starter_hits(names, texts, docs),
     ]

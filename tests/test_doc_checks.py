@@ -1,5 +1,6 @@
 """The full check keeps core docs true: no link to a missing file, no name of a file that the branch removed, no starter README."""
 
+import json
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -7,8 +8,9 @@ from typing import Any
 
 import doc_checks
 import pytest
+import update
 from comments import validate_rules
-from conftest import commit, configure, gate, git, init
+from conftest import SOURCE, commit, configure, gate, git, init
 from whole_project import validate_whole_project
 
 HEADER = "HE-LIVING-DOCS"
@@ -229,3 +231,72 @@ def test_a_quick_check_runs_none_of_the_doc_checks(
         assert runner.check(quick=True) == 0
     with pytest.raises(ValueError, match=r"README\.md:1 links missing\.md"):
         runner.check(quick=False)
+
+
+def starter_lines(count: int) -> str:
+    data = json.loads((SOURCE / ".hooks/doc_starters.json").read_text())
+    lines = next(s["lines"] for s in data["starters"] if s["name"] == "create-next-app")
+    return "".join(f"{line}\n" for line in lines[:count])
+
+
+def test_a_readme_that_keeps_two_starter_lines_fails_check(tmp_path: Path) -> None:
+    """HE-LIVING-DOCS: a README at the root or beside a package manifest that keeps two lines of a starter README fails; one line, or a folder with no manifest, passes."""
+    files = {
+        "README.md": f"# Mine\n{starter_lines(2)}",
+        "apps/web/README.md": f"# Web\n{starter_lines(3)}",
+        "apps/web/package.json": "{}\n",
+        "apps/app/README.md": f"# App\n{starter_lines(2)}",
+        "apps/app/pubspec.yaml": "name: app\n",
+        "apps/one/README.md": f"# One\n{starter_lines(1)}{starter_lines(1)}",
+        "apps/one/package.json": "{}\n",
+        "docs/README.md": f"# Docs\n{starter_lines(5)}",
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.splitlines()[0].startswith(f"{HEADER}:")
+    assert "README.md:1 keeps 2 lines of a starter README (create-next-app)" in message
+    assert "apps/web/README.md:1 keeps 3 lines of a starter README" in message
+    assert "apps/app/README.md:1 keeps 2 lines of a starter README" in message
+    assert message.count("lines of a starter README") == 3
+    (root := tmp_path / "other").mkdir()
+    own = project(root, {"README.md": "# Mine\nRun the tests with `make test`.\n"})
+    validate_whole_project(own)
+
+
+def test_plans_adrs_changelogs_handovers_and_dot_folders_other_than_the_copilot_rule_file_are_never_read(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: plans, decision records, changelogs, handovers and dot-folders hold history or tool files, so no doc check reads them; the Copilot rule file is read."""
+    stale = f"[gone](nope.md)\n`scripts/old.sh`\n{starter_lines(3)}"
+    history = {
+        "features/a/README.md": stale,
+        "features/a/package.json": "{}\n",
+        "docs/plans/ARCHITECTURE.md": stale,
+        "docs/planning/README.md": stale,
+        "docs/adr/0001-first.md": stale,
+        "CHANGELOG.md": stale,
+        "HANDOVER.md": stale,
+        ".vscode/README.md": stale,
+        ".github/PULL_REQUEST_TEMPLATE.md": stale,
+        ".github/copilot-instructions.md": "Rules.\n",
+    }
+    files = {
+        "README.md": "# App\nSee HANDOVER.md and docs/plans/ARCHITECTURE.md.\n",
+        "scripts/old.sh": "a\n",
+        **history,
+    }
+    root = project(tmp_path, files)
+    base = git_branch(root, ["rm", "-q", "scripts/old.sh"])
+    validate_rules(root, base, True, True)
+    (root / ".github/copilot-instructions.md").write_text(stale)
+    message = branch_refusal(root, base)
+    assert ".github/copilot-instructions.md:1 links .github/nope.md" in message
+    assert ".github/copilot-instructions.md:2 names scripts/old.sh" in message
+    hits = [line for line in message.splitlines() if line.startswith("  ")]
+    assert [line.strip().split(":")[0] for line in hits] == [
+        ".github/copilot-instructions.md"
+    ] * 2
+
+
+def test_the_starter_lines_ship_with_every_install_and_update() -> None:
+    """HE-LIVING-DOCS: an installed project holds the starter lines beside the check that reads them."""
+    assert ".hooks/doc_starters.json" in update.scaffold_files(SOURCE)
