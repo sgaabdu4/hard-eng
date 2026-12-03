@@ -803,11 +803,11 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
     from browser import HIDE_JS
-    from ui_flash import flash_findings, press_style
+    from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
 
     script = script.replace("HIDE_JSFN", HIDE_JS)
-    script = script.replace("PRESS_STYLE_JS", press_style())
-    script = script.replace("FLASH_FINDINGS_JS", flash_findings())
+    script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
+    script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
 
 

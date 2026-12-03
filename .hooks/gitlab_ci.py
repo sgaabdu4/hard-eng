@@ -791,24 +791,30 @@ def _scan_gitlab_jobs(
     return found, scopes, words
 
 
+def _parse_pipeline(text: str) -> dict[object, object]:
+    """The pipeline mapping with its `!reference` values resolved. Raises ValueError or TypeError with the reason when it does not read, and ImportError without PyYAML."""
+    import yaml
+
+    try:
+        raw = _load_gitlab_yaml(text)
+    except yaml.YAMLError as error:
+        raise ValueError("cannot be read as YAML") from error
+    resolved = _resolve_references(raw, raw) if isinstance(raw, dict) else None
+    if not isinstance(resolved, dict):
+        raise TypeError("is not a GitLab CI configuration")
+    return resolved
+
+
 def gitlab_workflow_hits(
     name: str, text: str, *, require_sharded: bool = False
 ) -> list[str]:
     """Findings for a .gitlab-ci.yml that runs Hard Eng checks."""
     try:
-        import yaml
+        data = _parse_pipeline(text)
     except ImportError:
         return []
-    try:
-        raw_data = _load_gitlab_yaml(text)
-    except yaml.YAMLError:
-        return [f"{name}:1 cannot be read as YAML: {FIX}"]
-    if not isinstance(raw_data, dict):
-        return [f"{name}:1 is not a GitLab CI configuration: {FIX}"]
-    resolved = _resolve_references(raw_data, raw_data)
-    if not isinstance(resolved, dict):
-        return [f"{name}:1 is not a GitLab CI configuration: {FIX}"]
-    data = resolved
+    except (TypeError, ValueError) as error:
+        return [f"{name}:1 {error}: {FIX}"]
     found = _workflow_rules_hits(name, data) + _job_variable_hits(
         name, "pipeline", data
     )
@@ -850,15 +856,10 @@ def gitlab_pipeline(
 ) -> tuple[dict[object, object], dict[str, dict[object, object]]] | None:
     """The pipeline with its `!reference` values resolved, and its jobs with `extends` merged; None when it does not read."""
     try:
-        import yaml
-    except ImportError:
+        data = _parse_pipeline(text)
+    except (ImportError, TypeError, ValueError):
         return None
-    try:
-        raw = _load_gitlab_yaml(text)
-    except yaml.YAMLError:
-        return None
-    resolved = _resolve_references(raw, raw) if isinstance(raw, dict) else None
-    return (resolved, _gitlab_jobs(resolved)) if isinstance(resolved, dict) else None
+    return data, _gitlab_jobs(data)
 
 
 def gitlab_script(*parts: object) -> str:
