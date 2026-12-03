@@ -25,7 +25,7 @@ const watch = (records) => {
   const now = performance.now();
   for (const m of records) {
     const outer = m.target.nodeType === 1 && Boolean(m.target.closest(INSIDE + "," + BARS));
-    for (const node of m.removedNodes) for (const el of barsOf(node, outer)) removed.push({ tag: el.tagName, text: barText(el), t: now, tick });
+    for (const node of m.removedNodes) for (const el of barsOf(node, outer)) removed.push({ tag: el.tagName, id: el.id, text: barText(el), t: now, tick });
     for (const node of m.addedNodes) for (const el of barsOf(node, outer)) added.push({ el, t: now, tick });
   }
   schedule();
@@ -40,7 +40,7 @@ const sample = () => {
     const at = removed.findIndex((r) => text && r.tag === entry.el.tagName && r.text === text && entry.t - r.t <= REMOUNT_MS);
     if (at < 0) continue;
     const [gone] = removed.splice(at, 1);
-    if (entry.tick > gone.tick) frames.push({ kind: "remount", t: now, since: gone.t, tag: gone.tag.toLowerCase(), text: text.slice(0, 30) });
+    if (entry.tick > gone.tick) frames.push({ kind: "remount", t: now, since: gone.t, tag: gone.tag.toLowerCase(), id: gone.id });
   }
   while (removed.length && now - removed[0].t > REMOUNT_MS) removed.shift();
   const main = document.querySelector("main,[role=main]");
@@ -71,11 +71,12 @@ addEventListener("load", schedule);
 schedule();
 """
 FLASH_FINDINGS_JS = r"""const firstAction = taken.length ? taken[0].t : Infinity;
+const looksPrivate = (part) => { let plain = part; try { plain = decodeURIComponent(part); } catch { plain = part; } return hide(plain) !== plain || /^[0-9a-f-]{8,}$/i.test(plain) || /^\d{5,}$/.test(plain) || (plain.length >= 16 && /\d/.test(plain)); };
 for (const entry of window.__heFrames) {
   if (entry.kind === "blank" && entry.t > firstAction && entry.frames >= LIMITS.blank_frames) found.push({ rule: "blank-main", at: "main", frames: entry.frames });
-  if (entry.kind === "remount" && entry.since > firstAction) found.push({ rule: "frame-remount", at: `${entry.tag} ${entry.text}` });
+  if (entry.kind === "remount" && entry.since > firstAction) found.push({ rule: "frame-remount", at: entry.id ? `${entry.tag}#${hide(entry.id)}` : entry.tag });
   const keptPath = (e) => taken.some((c) => c.t > e.visitT && c.t < e.t);
-  if (entry.kind === "loading" && entry.t > firstAction && (entry.revisit ? entry.visitT > firstAction : keptPath(entry))) found.push({ rule: "page-loading", at: entry.path });
+  if (entry.kind === "loading" && entry.t > firstAction && (entry.revisit ? entry.visitT > firstAction : keptPath(entry))) found.push({ rule: "page-loading", at: entry.path.split("/").map((part) => (looksPrivate(part) ? "[hidden]" : part)).join("/") });
 }
 """
 PRESS_STYLE_JS = r"""const PRESS_PROPS = /^(transform|scale|translate|rotate|opacity|filter|box-shadow|color|border-color|border-(top|right|bottom|left)-color|background.*)$/;

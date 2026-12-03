@@ -200,6 +200,7 @@ SHOWN_JSFN
 const decorated = DECORATED_JSFN;
 const visible = (el) => !decorated(el) && shown(el);
 COLOUR_JSFN
+HIDE_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
 const solid = (el) => {
   const chain = [];
@@ -233,7 +234,7 @@ const selectName = (el) => {
   return (named.map(bare).join(" ") || el.getAttribute("aria-label") || [...(el.labels || [])].map(bare).join(" ")).replace(/\\s+/g, " ").trim();
 };
 const shownText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
-const name = (el) => (shownText(el) || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30);
+const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^["']./.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
@@ -254,7 +255,7 @@ const inSentence = (el) => {
   }
   return false;
 };
-const factName = (el) => (shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 30);
+const factName = (el) => hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()).slice(0, 30);
 const controlFacts = new Map();
 for (const el of controls) {
   const b = el.getBoundingClientRect();
@@ -798,8 +799,10 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
+    from browser import HIDE_JS
     from ui_flash import flash_findings, press_style
 
+    script = script.replace("HIDE_JSFN", HIDE_JS)
     script = script.replace("PRESS_STYLE_JS", press_style())
     script = script.replace("FLASH_FINDINGS_JS", flash_findings())
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
@@ -872,6 +875,16 @@ def checkout_state(root: Path) -> dict[str, object]:
     }
 
 
+def _route_without_emails(route: str) -> str:
+    import re
+    from urllib.parse import unquote
+
+    from browser import EMAIL
+
+    plain = unquote(route)
+    return re.sub(EMAIL, "[hidden]", plain) if re.search(EMAIL, plain) else route
+
+
 def write_record(
     root: Path,
     image: Path,
@@ -889,7 +902,7 @@ def write_record(
         "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
         "width": width,
         "findings": findings,
-        "route": route,
+        "route": _route_without_emails(route),
         **checkout_state(root),
     }
     if ring_boxes:
