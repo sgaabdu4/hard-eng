@@ -524,7 +524,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
         (RULE_FILES_HEADER, rule_file_hits(root, names)),
-        (DOC_HEADER, doc_hits(root, names, texts)),
+        (DOC_HEADER, doc_hits(root, names, texts, changed)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
