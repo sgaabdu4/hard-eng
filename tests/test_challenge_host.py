@@ -206,6 +206,25 @@ def test_a_base_asks_for_a_review_also_when_one_is_finished(
     assert "--task" in capsys.readouterr().out
 
 
+def test_a_base_at_the_branch_point_shows_the_finished_review_and_opens_no_request(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    big(branch)
+    revision = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (revision, point), "codex", ("clean", "Looks right."))
+    capsys.readouterr()
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(branch, point, None) == 0
+    shown = capsys.readouterr().out
+    assert f"Independent review by codex at {revision}: clean" in shown
+    assert "--task" not in shown
+    assert challenge_host.requests(branch) == []
+    session(monkeypatch, {})
+    assert challenge_host.host_review(branch, "main", None, (True, "", "")) == 0
+    assert f"Independent review by codex at {revision}: clean" in capsys.readouterr().out
+
+
 def asked_again_from_a_base(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> str:

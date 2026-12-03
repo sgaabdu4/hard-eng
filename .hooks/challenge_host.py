@@ -261,8 +261,15 @@ def shown(root: Path, revision: str) -> bool:
     return bool(record)
 
 
+def at_branch_point(root: Path, base: str | None) -> bool:
+    """Whether no `--base` is given, or it names the branch point itself, which asks for the review of the whole branch."""
+    return base is None or covered_point(root, base)[0] == default_branch_point(root)
+
+
 def ask(root: Path, base: str | None, host: str | None) -> int:
     current = host_for(host)
+    if at_branch_point(root, base):
+        base = None
     revision = git_text(root, "rev-parse", "HEAD")
     if reviews_here(root, revision):
         raise refusal("this session reviews this revision, so it asks for no review")
@@ -395,7 +402,7 @@ def host_review(
             raise refusal("this session reviews this revision, so it starts no review")
         for path, _ in own_requests(root):
             path.unlink()
-        if base is None and shown(root, revision):
+        if at_branch_point(root, base) and shown(root, revision):
             return 0
         return challenge(root, base, host)
     return ask(root, base, host)
