@@ -57,7 +57,8 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tool_setup import DART_CACHE, TOOL_OWNER, temporary_root
+from tidy_guards import copies_folder, owned
+from tool_setup import DART_CACHE, TOOL_OWNER
 from update import require_current
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -381,9 +382,12 @@ def snapshot(
     root: Path, revision: str, environment: dict[str, str], prepare: bool = True
 ) -> Generator[Path]:
     """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs."""
-    with tempfile.TemporaryDirectory(
-        prefix="hard-eng-push-", dir=temporary_root()
-    ) as temporary:
+    with (
+        tempfile.TemporaryDirectory(
+            prefix="hard-eng-push-", dir=copies_folder(root, environment)
+        ) as temporary,
+        owned(Path(temporary)),
+    ):
         checkout = Path(temporary) / "project"
         hooks = [] if prepare else ["-c", "core.hooksPath=/dev/null"]
         subprocess.run(

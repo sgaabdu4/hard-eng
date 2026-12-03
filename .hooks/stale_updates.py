@@ -42,7 +42,7 @@ from tidy_guards import (
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
 TEMPORARY = re.compile(
-    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal)-[a-z0-9_]{8}"
+    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal|look|challenge|rules)-[a-z0-9_]{8}"
 )
 WORKTREE = re.compile(r"hard-eng-(?:update-.+/candidate|push-.+/project)")
 BUILD_CACHES: tuple[tuple[str, str, Callable[[Path], bool]], ...] = (
@@ -77,15 +77,20 @@ def abandoned(path: Path, owner: re.Match[str] | None) -> bool:
 
 def sweep_temporary() -> None:
     """Directories a killed Hard Eng process left behind; none of its runs lasts a day."""
-    for path in Path(tempfile.gettempdir()).iterdir():
+    from tool_setup import PUSH_COPIES, temporary_root
+
+    roots = {Path(tempfile.gettempdir()), temporary_root()}
+    for folder in (*roots, *(root / PUSH_COPIES for root in roots)):
         with suppress(OSError):
-            if (
-                TEMPORARY.fullmatch(path.name)
-                and path.is_dir()
-                and not path.is_symlink()
-                and time.time() - path.stat().st_mtime > 24 * 3600
-            ):
-                shutil.rmtree(path)
+            for path in list(folder.iterdir()):
+                with suppress(OSError):
+                    if (
+                        TEMPORARY.fullmatch(path.name)
+                        and path.is_dir()
+                        and not path.is_symlink()
+                        and time.time() - path.stat().st_mtime > 24 * 3600
+                    ):
+                        shutil.rmtree(path)
 
 
 def stop_idle_watcher(worktree: Path) -> None:
