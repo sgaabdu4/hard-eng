@@ -26,6 +26,7 @@ def push_check(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     base: str = "main",
+    target: str | None = None,
 ) -> int:
     scan = Mock(return_value=0)
     gates = Mock(side_effect=AssertionError("no gate of the full check may run"))
@@ -33,6 +34,8 @@ def push_check(
     monkeypatch.setattr("gitleaks_scan.commit_secret_scan", scan)
     monkeypatch.setattr(runner, "check", gates)
     monkeypatch.setattr(runner, "run_gates", gates)
+    if target:
+        monkeypatch.setenv("HARD_ENG_PUSH_TARGET", target)
     arguments = Namespace(commit_secrets=True, base=base, shard=None)
     code = runner.check_command(arguments)
     scan.assert_called_once()
@@ -107,14 +110,10 @@ def test_left_to_ci_push_lists_the_plan_stage_and_each_invalid_record_together(
     assert "heading HE-lowercase is not a valid requirement ID" in shown
 
 
-def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
-    runner: ModuleType,
-    repository: Path,
-    completed_plan: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-) -> None:
+def single_branch_clone(
+    repository: Path, completed_plan: str, tmp_path: Path
+) -> tuple[Path, str]:
+    """A single-branch clone of a task branch with 81 commits past a base that moved on."""
     work_branch(repository, completed_plan, "x = 1\n" + "line 1\n" * 29)
     for number in range(80):
         git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
@@ -131,5 +130,36 @@ def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
     )
     git(clone, "fetch", "-q", "--no-tags", "origin", base)
     assert "main" not in git(clone, "branch", "-a")
+    return clone, base
+
+
+def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    clone, base = single_branch_clone(repository, completed_plan, tmp_path)
     assert push_check(runner, clone, monkeypatch, base) == 0
     assert "this branch has 81 commits" in capsys.readouterr().out
+
+
+def test_a_follow_up_ci_push_warns_from_the_target_tip_not_the_push_base(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    clone, target = single_branch_clone(repository, completed_plan, tmp_path)
+    pushed_before = git(clone, "rev-parse", "HEAD").strip()
+    git(
+        clone,
+        *("-c", "user.name=Test", "-c", "user.email=test@example.invalid"),
+        *("commit", "--allow-empty", "-qm", "one more step"),
+    )
+    assert push_check(runner, clone, monkeypatch, pushed_before, target) == 0
+    assert "this branch has 82 commits" in capsys.readouterr().out

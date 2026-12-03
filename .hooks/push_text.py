@@ -151,6 +151,9 @@ def push_text_checks(root: Path, base: str | None) -> int:
     return 0
 
 
+PUSH_TARGET = "HARD_ENG_PUSH_TARGET"
+
+
 def commit_secrets_check(root: Path, base: str | None) -> int:
     """The push judgements and the commit secret scan; the commit warning runs beside them and prints last."""
     from threading import Thread
@@ -163,7 +166,7 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     note = [""]
 
     def write_note() -> None:
-        note[0] = change_size.commit_note(root, base)
+        note[0] = change_size.commit_note(root, os.environ.get(PUSH_TARGET) or base)
 
     worker = Thread(target=write_note)
     worker.start()
