@@ -138,9 +138,7 @@ def test_a_header_redrawn_with_the_same_text_on_navigation_is_a_frame_remount(
         "setTimeout(() => { document.body.prepend(again); window.done = 1; }, 150); };",
         head=HEADER,
     )
-    assert flashes(tmp_path, site, browser, "remount") == [
-        ("frame-remount", "header Acme Rentals")
-    ]
+    assert flashes(tmp_path, site, browser, "remount") == [("frame-remount", "header")]
 
 
 def test_a_header_swapped_in_the_same_frame_passes(
@@ -284,6 +282,40 @@ def test_a_busy_marker_from_before_the_click_does_not_hide_a_later_loading_state
         ("page-loading", "/route.html"),
         ("page-loading", "/route.html"),
     ]
+
+
+def test_no_finding_or_record_field_holds_an_address_from_a_bar_a_path_or_a_control(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "private",
+        "let n = 0; document.getElementById('go').onclick = () => { n++; "
+        "if (n === 1) { const old = document.querySelector('header'); const again = old.cloneNode(true); old.remove(); "
+        "setTimeout(() => document.body.prepend(again), 150); } "
+        "else if (n === 2) { history.pushState({}, '', '/people/jane@example.test'); "
+        "app.innerHTML = '<p>Jane page with several rows of text</p>'.repeat(8); } "
+        f"else app.innerHTML = '{LOADING}'; setTimeout(() => {{ window.done = n; }}, 300); }};",
+        body="<button id=named>Mail jane@example.test</button>",
+        head="<header><nav>jane@example.test</nav></header>",
+    )
+    page = tmp_path / "pages/private.html"
+    page.write_text(page.read_text().replace(PRESS_STYLE, "a:active{opacity:.9}"))
+    found = flashes(tmp_path, site, browser, "private", "go", "go", "go")
+    assert sorted(map(str, found)) == sorted(
+        map(
+            str,
+            [
+                ("frame-remount", "header"),
+                ("page-loading", "/people/[hidden]"),
+                ("press-style", "Go"),
+                ("press-style", "Mail [hidden]"),
+            ],
+        )
+    )
+    record = (tmp_path / ".hard-eng/browser/state-768.json").read_text().lower()
+    assert "jane" not in record
+    assert "example.test" not in record
 
 
 PRESS_PAGE = (

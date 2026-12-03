@@ -80,12 +80,16 @@ MAX_ACTIONS = 500
 MAX_NOTED_STEPS = 8
 PLAIN_FLAGS = frozenset({"--json", "--headed", "--debug", "--annotate"})
 
-PAGE_SCRIPT = """(async () => {
-const phone = /(?<!\\d)(?:\\+\\d{1,3}[\\s.-]?)?(?:\\(\\d{2,5}\\)|\\d{2,5})[\\s.-]?\\d{3,5}(?:[\\s.-]?\\d{3,5})?(?!\\d)/g;
+EMAIL = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+HIDE_JS = r"""const phone = /(?<!\d)(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,5}\)|\d{2,5})[\s.-]?\d{3,5}(?:[\s.-]?\d{3,5})?(?!\d)/g;
 const hide = (text) => text
-  .replace(/[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+/g, "[hidden]")
-  .replace(phone, (found) => (found.replace(/\\D/g, "").length >= 9 ? "[hidden]" : found));
-const hideText = (node) => {
+  .replace(/EMAIL/g, "[hidden]")
+  .replace(phone, (found) => (found.replace(/\D/g, "").length >= 9 ? "[hidden]" : found));
+""".replace("EMAIL", EMAIL)
+PAGE_SCRIPT = (
+    "(async () => {\n"
+    + HIDE_JS
+    + """const hideText = (node) => {
   if (node.parentElement?.closest("script,style,noscript")) return;
   const text = hide(node.nodeValue);
   if (text !== node.nodeValue) node.nodeValue = text;
@@ -205,6 +209,7 @@ for (const selector of RINGS) {
 }
 return JSON.stringify({ missing, boxes });
 })()""".replace("READABLE", json.dumps(sorted(READABLE_KINDS)))
+)
 
 
 FRAME_CHECK = """(() => {
