@@ -1,6 +1,5 @@
 """The full check keeps core docs true: no link to a missing file, no name of a file that the branch removed, no starter README."""
 
-import json
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -250,8 +249,11 @@ def test_a_quick_check_runs_none_of_the_doc_checks(
 
 
 def starter_lines(count: int) -> str:
-    data = json.loads((SOURCE / ".hooks/doc_starters.json").read_text())
-    lines = next(s["lines"] for s in data["starters"] if s["name"] == "create-next-app")
+    lines = [
+        line
+        for line, name in doc_checks.starter_lines().items()
+        if name == "create-next-app"
+    ]
     return "".join(f"{line}\n" for line in lines[:count])
 
 
@@ -315,4 +317,4 @@ def test_plans_adrs_changelogs_handovers_and_dot_folders_other_than_the_copilot_
 
 def test_the_starter_lines_ship_with_every_install_and_update() -> None:
     """HE-LIVING-DOCS: an installed project holds the starter lines beside the check that reads them."""
-    assert ".hooks/doc_starters.json" in update.scaffold_files(SOURCE)
+    assert ".hooks/doc_starters.txt" in update.scaffold_files(SOURCE)

@@ -1,6 +1,5 @@
 """HE-LIVING-DOCS: a core doc links only files that exist and names no file that the branch removed."""
 
-import json
 import os
 import posixpath
 import re
@@ -30,7 +29,7 @@ CORE_NAMES = frozenset(
     }
 )
 COPILOT_RULES = ".github/copilot-instructions.md"
-STARTERS = Path(__file__).with_name("doc_starters.json")
+STARTERS = Path(__file__).with_name("doc_starters.txt")
 MANIFESTS = frozenset(
     {"package.json", "pubspec.yaml", "Cargo.toml", "pyproject.toml", "go.mod"}
 )
@@ -167,11 +166,13 @@ def removed_name_hits(
 
 
 def starter_lines() -> dict[str, str]:
-    """Each line of the starter READMEs in `doc_starters.json` and the starter that holds it first."""
+    """Each line of the starter READMEs in `doc_starters.txt` and the starter that holds it first."""
     lines: dict[str, str] = {}
-    for starter in json.loads(STARTERS.read_text())["starters"]:
-        for line in starter["lines"]:
-            lines.setdefault(line, starter["name"])
+    for block in STARTERS.read_text(encoding="utf-8").split("\n\n"):
+        header, *kept = block.strip().splitlines()
+        name = header.partition(" | ")[0]
+        for line in kept:
+            lines.setdefault(line, name)
     return lines
 
 

@@ -400,7 +400,7 @@ def product_docs() -> dict[str, str]:
 def hook_files() -> list[Path]:
     """The hook files that a selective copy of `.hooks` needs: the Python files and the starter lines that a check reads."""
     hooks = SOURCE / ".hooks"
-    return [*sorted(hooks.glob("*.py")), hooks / "doc_starters.json"]
+    return [*sorted(hooks.glob("*.py")), hooks / "doc_starters.txt"]
 
 
 def copy_product_docs(target: Path) -> None:

@@ -6,8 +6,9 @@ import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import doc_checks
 import pytest
-from conftest import SOURCE, git
+from conftest import git
 
 import new_project
 
@@ -188,9 +189,11 @@ def test_new_project_keeps_a_readme_license_and_ignore_file(
 
 
 def starter_readme() -> str:
-    lines = json.loads((SOURCE / ".hooks/doc_starters.json").read_text())["starters"][
-        0
-    ]["lines"]
+    lines = [
+        line
+        for line, name in doc_checks.starter_lines().items()
+        if name == "create-vite"
+    ]
     return "# scaffold\n" + "".join(f"{line}\n" for line in lines[:3])
 
 

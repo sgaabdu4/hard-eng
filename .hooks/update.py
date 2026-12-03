@@ -241,7 +241,7 @@ def scaffold_files(source: Path) -> set[str]:
                 "*.py",
                 "ruff.toml",
                 "dart_declarations.pubspec.*",
-                "doc_starters.json",
+                "doc_starters.txt",
                 "text_walls.*",
                 "untrusted-input.d.ts",
             )
