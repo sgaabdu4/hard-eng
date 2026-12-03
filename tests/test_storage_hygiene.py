@@ -698,3 +698,32 @@ def test_persistent_tool_folder_precedence_and_consumers(
     monkeypatch.setattr(tool_setup, "provision_latest", fake_provision_latest)
     tool_setup.provision_batch(["aqua:gitleaks/gitleaks@latest"], 30, offline=False)
     assert seen_launchers == [custom / "mise-launcher"]
+
+
+def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "README.md").write_text("x\n")
+    revision = commit(root, "start")
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(scratch))
+    folder = scratch / "hard-eng-pushes"
+    folder.mkdir()
+    live = _push_copy(root, folder, "hard-eng-push-livelock", revision)
+    legacy = _push_copy(root, folder, "hard-eng-push-legacy01", revision)
+    for copy in (live, legacy):
+        os.utime(copy, (OLD, OLD))
+    with (live / "owner.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        os.utime(live, (OLD, OLD))
+        stale_updates.sweep_temporary()
+        assert live.exists() and not legacy.exists()
+        stale_updates.remove_stale_candidates(root)
+        assert live.exists()
+        assert "hard-eng-push-livelock" in git(root, "worktree", "list")
+    os.utime(live, (OLD, OLD))
+    stale_updates.remove_stale_candidates(root)
+    assert not live.exists()
