@@ -697,7 +697,21 @@ def test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes(
         "bun@latest"
     ]
     extra = _chosen_tools(tmp_path, job, IMPACT_OUTPUTS["python only"], "bun@1.0.0")
-    assert extra == ["uv@latest", "python@3.12"]
+    assert extra == ["uv@latest", "python@3.12", "bun@1.0.0"]
+
+
+def test_gitlab_job_keeps_the_pinned_bun_when_the_issue_852_workaround_is_set(
+    tmp_path: Path,
+) -> None:
+    job = _rendered_jobs(tmp_path)[0]
+    pinned = _chosen_tools(
+        tmp_path, job, IMPACT_OUTPUTS["bun in the tools"], "bun@latest"
+    )
+    assert pinned == ["uv@latest", "bun@1.1.0"]
+    mixed = _chosen_tools(
+        tmp_path, job, IMPACT_OUTPUTS["bun in the tools"], "node@24 bun@latest"
+    )
+    assert mixed == ["uv@latest", "bun@1.1.0", "node@24"]
 
 
 def test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs(
