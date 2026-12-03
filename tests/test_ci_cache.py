@@ -1055,9 +1055,8 @@ def test_a_gitlab_job_that_uploads_browser_output_on_failure_while_it_reads_a_va
 
 
 def test_hard_eng_templates_and_a_signed_build_upload_pass(tmp_path: Path) -> None:
-    from test_gitlab_ci import _init_repo, _shipping_gates
-
     import gitlab_ci
+    from test_gitlab_ci import _init_repo, _shipping_gates
 
     for name in (".github/hard-eng.yml", ".github/workflows/hard-eng.yml"):
         assert secret_upload_hits(name, (SOURCE / name).read_text()) == []
