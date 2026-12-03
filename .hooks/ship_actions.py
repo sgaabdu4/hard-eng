@@ -41,7 +41,6 @@ from push_text import (
     warn_push_budget,
 )
 from ship_record import forget_ship, record_ship
-from ship_scope import rebase_problem
 from shipping import (
     FETCH_TIMEOUT,
     Shipment,
@@ -57,7 +56,6 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tidy_guards import copies_folder, owned
 from tool_setup import DART_CACHE, TOOL_OWNER
 from update import require_current
 
@@ -382,6 +380,8 @@ def snapshot(
     root: Path, revision: str, environment: dict[str, str], prepare: bool = True
 ) -> Generator[Path]:
     """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs."""
+    from tidy_guards import copies_folder, owned
+
     with (
         tempfile.TemporaryDirectory(
             prefix="hard-eng-push-", dir=copies_folder(root, environment)
@@ -586,12 +586,13 @@ def with_look_problem(
         return str(error)
     from local_ui_proof import local_ui_proof_problem
 
-    if (
-        git(root, "rev-parse", "HEAD").strip() == revision
-        and not git(root, "status", "--porcelain").strip()
-        and (problem := local_ui_proof_problem(root, base))
-    ):
-        return f"{error}\nUI evidence: {problem}"
+    with suppress(ShippingError, ValueError, OSError):
+        if (
+            git(root, "rev-parse", "HEAD").strip() == revision
+            and not git(root, "status", "--porcelain").strip()
+            and (problem := local_ui_proof_problem(root, base))
+        ):
+            return f"{error}\nUI evidence: {problem}"
     return str(error)
 
 
@@ -885,6 +886,8 @@ def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> S
                 ),
             )
     except ShippingError as failure:
+        from ship_scope import rebase_problem
+
         if (
             method != "join"
             and _pull(target, *_pr_url(shipment.pr_url)).rebaseable is False

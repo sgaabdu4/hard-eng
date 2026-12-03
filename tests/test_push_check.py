@@ -964,3 +964,18 @@ def test_a_ci_push_warns_when_the_branch_nears_the_commit_cap(
         git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
     assert push_check(runner, repository, monkeypatch) == 0
     assert "this branch has 81 commits" in capsys.readouterr().out
+
+
+def test_a_full_check_prints_the_commit_warning_near_the_cap(
+    runner: ModuleType,
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git(repository, "branch", "-M", "main")
+    git(repository, "switch", "-qc", "work")
+    for number in range(80):
+        git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
+    monkeypatch.setattr(runner, "ROOT", repository)
+    runner.before_gates([], False, None)
+    assert "this branch has 80 commits" in capsys.readouterr().out
