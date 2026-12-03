@@ -845,21 +845,23 @@ def _job_mise_token_hits(
     return hits
 
 
+def workflow_parts(text: str) -> tuple[dict[object, object], dict[object, object]]:
+    """The workflow mapping and its jobs mapping; both empty when the text is not a workflow."""
+    try:
+        import yaml
+
+        data = yaml.safe_load(text)
+    except (ImportError, yaml.YAMLError):
+        return {}, {}
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    return (data, jobs) if isinstance(jobs, dict) else ({}, {})
+
+
 def mise_token_hits(name: str, text: str) -> list[str]:
     """Refuse workflow `run:` steps invoking `mise` without a GitHub token mise reads."""
     if "mise" not in text:
         return []
-    try:
-        import yaml
-    except ImportError:
-        return []
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return []
-    jobs = data.get("jobs") if isinstance(data, dict) else None
-    if not isinstance(jobs, dict):
-        return []
+    data, jobs = workflow_parts(text)
     return [
         hit
         for job_name, job in jobs.items()

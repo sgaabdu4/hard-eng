@@ -6,7 +6,13 @@ from types import ModuleType
 
 import pytest
 from test_browser import plain_step, session
-from test_ui_audit_guards import board, measured, open_board, settled, until
+from test_ui_audit_guards import (
+    measure_refusal,
+    measured,
+    open_board,
+    settled,
+    until,
+)
 from ui_capture import PRESS_STYLE
 
 
@@ -22,21 +28,11 @@ def test_a_session_opened_with_the_old_hold_script_is_refused(
         "(() => { Object.defineProperty(window, '__heHold', { value: 150 }); "
         "Object.defineProperty(window, '__heRequests', { value: [] }); })()"
     )
-    board(tmp_path, "plain", "")
-    name = session()
-    monkeypatch.setattr(browser, "hold_script_file", lambda: str(old))
-    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
-    try:
-        browser.require(
-            browser.run_tool(tool, folder, name, "open", f"{site}/plain.html")
-        )
-        code = browser.browser_command(
-            tmp_path, ["measure", "--session", name, "--name", "state"]
-        )
-        assert code == 1
-        assert "close session" in capsys.readouterr().err
-    finally:
-        browser.run_tool(tool, folder, name, "close")
+    code, error = measure_refusal(
+        tmp_path, site, browser, monkeypatch, capsys, str(old)
+    )
+    assert code == 1
+    assert "close session" in error
 
 
 ROWS = "".join(f"<p>Unit {n}B rent paid on time</p>" for n in range(12))

@@ -407,16 +407,18 @@ def test_prefetch_requests_add_no_wave(
         plain_step(tmp_path, name, "close")
 
 
-def test_a_session_without_the_request_delay_is_refused(
+def measure_refusal(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-) -> None:
+    hold: str | None,
+) -> tuple[int, str]:
+    """Open a page in a session with this hold script file (or none), then run `browser measure`: its exit code and its error text."""
     board(tmp_path, "plain", "")
     name = session()
-    monkeypatch.setattr(browser, "hold_script_file", lambda: None)
+    monkeypatch.setattr(browser, "hold_script_file", lambda: hold)
     tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
     try:
         browser.require(
@@ -425,10 +427,21 @@ def test_a_session_without_the_request_delay_is_refused(
         code = browser.browser_command(
             tmp_path, ["measure", "--session", name, "--name", "state"]
         )
-        assert code == 1
-        assert "request delay" in capsys.readouterr().err
+        return code, capsys.readouterr().err
     finally:
         browser.run_tool(tool, folder, name, "close")
+
+
+def test_a_session_without_the_request_delay_is_refused(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, error = measure_refusal(tmp_path, site, browser, monkeypatch, capsys, None)
+    assert code == 1
+    assert "request delay" in error
 
 
 VALUES_PAGE = (
