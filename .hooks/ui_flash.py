@@ -81,6 +81,8 @@ for (const entry of window.__heFrames) {
 """
 PRESS_STYLE_JS = r"""const PRESS_PROPS = /^(transform|scale|translate|rotate|opacity|filter|box-shadow|color|border-color|border-(top|right|bottom|left)-color|background.*)$/;
 const HOVERING = /(any-)?hover\s*(\)|:\s*hover)|(any-)?pointer\s*:\s*fine/;
+const PHONE_ONLY = /\((any-)?(hover\s*:\s*none|pointer\s*:\s*(coarse|none))\)/g;
+const mediaOut = (media) => { const text = media ? media.mediaText : ""; return HOVERING.test(text) || (text !== "" && !matchMedia(text.replace(PHONE_ONLY, "(min-width:0px)")).matches); };
 const ACTIVE = /:active(?![-\w])/;
 const splitTop = (text) => {
   const out = [];
@@ -108,22 +110,22 @@ const activePrefix = (sel) => {
 };
 const pressing = [];
 const pressWith = (props, host) => { if (props.some((p) => PRESS_PROPS.test(p))) pressing.push(...splitTop(host).map(activePrefix).filter(Boolean)); };
-const walkRules = (list, host, hover) => {
+const walkRules = (list, host, skip) => {
   for (const rule of list) {
     try {
-      if (rule.styleSheet) walkRules(rule.styleSheet.cssRules, host, hover);
+      if (rule.styleSheet) walkRules(rule.styleSheet.cssRules, host, skip || mediaOut(rule.media));
       else if (rule.selectorText !== undefined) {
         const full = host ? nestedIn(rule.selectorText, host) : rule.selectorText;
-        if (!hover) pressWith([...rule.style], full);
-        walkRules(rule.cssRules || [], full, hover);
+        if (!skip) pressWith([...rule.style], full);
+        walkRules(rule.cssRules || [], full, skip);
       } else if (typeof CSSNestedDeclarations !== "undefined" && rule instanceof CSSNestedDeclarations) {
-        if (host && !hover) pressWith([...rule.style], host);
-      } else if (rule.cssRules) walkRules(rule.cssRules, host, hover || (rule.media !== undefined && HOVERING.test(rule.media.mediaText)));
+        if (host && !skip) pressWith([...rule.style], host);
+      } else if (rule.cssRules) walkRules(rule.cssRules, host, skip || (rule.media !== undefined && mediaOut(rule.media)));
     } catch { continue; }
   }
 };
 for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
-  try { if (!sheet.disabled) walkRules(sheet.cssRules, "", false); } catch { continue; }
+  try { if (!sheet.disabled) walkRules(sheet.cssRules, "", mediaOut(sheet.media)); } catch { continue; }
 }
 const pressed = pressing
   .map((sel) => sel.replace(/:active(?![-\w])/g, ":is(*)"))

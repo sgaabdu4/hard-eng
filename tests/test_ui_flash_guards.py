@@ -329,13 +329,24 @@ PRESS_PAGE = (
     "#ring:focus{outline:2px solid #00b}"
     "a.solid:active{filter:brightness(.9)}"
     "#part:active>span{opacity:.6}#inner span:active{opacity:.6}#pseudo:active::after{opacity:.6}"
+    "@media (min-width:3000px){#wide:active{transform:scale(.9)}}"
+    "@media (max-width:3000px){#narrow:active{transform:scale(.9)}}"
+    "@media (hover:none) and (min-width:3000px){#phonewide:active{transform:scale(.9)}}"
+    "@media (hover:none) and (max-width:3000px){#phonenarrow:active{transform:scale(.9)}}"
     "</style>"
+    "<style media='(min-width:3000px)'>#sheetwide:active{transform:scale(.9)}</style>"
+    '<style>@import url("data:text/css,%23imp%3Aactive%7Btransform%3Ascale(.9)%7D") (min-width:3000px);</style>'
+    '<style>@import url("data:text/css,%23impok%3Aactive%7Btransform%3Ascale(.9)%7D");</style>'
     "<button id=plain>Plain</button><button id=t>Transform</button><button id=s>Scale</button>"
     "<button id=nest class=nest>Nested</button><button id=layer>Layer</button>"
     "<button id=hover>Hover media</button><button id=wrap class=wrap>Nested hover</button>"
     "<button id=phone>Phone media</button><button id=ring>Focus ring</button>"
     "<button id=part><span>Part label</span></button>"
     "<button id=inner><span>Inner span</span></button><button id=pseudo>Pseudo part</button>"
+    "<button id=wide>Wide only</button><button id=narrow>Narrow ok</button>"
+    "<button id=phonewide>Phone wide</button><button id=phonenarrow>Phone narrow</button>"
+    "<button id=sheetwide>Sheet wide</button><button id=imp>Import wide</button>"
+    "<button id=impok>Import ok</button>"
     "<button id=off disabled>Disabled</button><div role=button id=role>Role button</div>"
     "<a class=solid href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Solid link</a>"
     "<a class=loose href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Loose link</a>"
@@ -369,4 +380,8 @@ def test_press_style_reads_active_rules_as_a_phone_does(
         "Role button",
         "Loose link",
         "Inner span",
+        "Wide only",
+        "Phone wide",
+        "Sheet wide",
+        "Import wide",
     }
