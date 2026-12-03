@@ -1,9 +1,11 @@
 """The delivered stage judges the run that the push to the base branch started."""
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
+import ship_actions
 import shipping
 from test_shipping import (
     _PR_URL,
@@ -14,6 +16,7 @@ from test_shipping import (
     _native,
     _patch_gh,
     _pull,
+    patch_remote_tip,
 )
 
 _PUSH_SUITE = 11
@@ -69,16 +72,7 @@ def _delivered_fake(
     ]
     fake.push_runs = [{"total_count": len(runs), "workflow_runs": runs}]
     _patch_gh(monkeypatch, fake)
-    real_git = shipping.git
-
-    def controlled_git(root: Path, *args: str) -> str:
-        if args[:2] == ("ls-remote", "--heads"):
-            return f"{fixture.head}\trefs/heads/main\n"
-        if args[:2] == ("fetch", "--no-tags"):
-            return ""
-        return real_git(root, *args)
-
-    monkeypatch.setattr(shipping, "git", controlled_git)
+    patch_remote_tip(monkeypatch, fixture.head)
     _native(fixture.root, "branch", "-m", "feature/unrelated")
     return fixture
 
@@ -196,3 +190,34 @@ def test_delivered_without_a_plan_passes_for_a_release_that_carries_plans(
         files=[_PLAN_FILE],
     )
     assert shipping.verify(fixture.root, None, _PR_URL, "delivered").merged_sha
+
+
+def test_delivered_fetch_gets_its_own_longer_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = _fixture(tmp_path)
+    limits: dict[str, float] = {}
+    tip = "a" * 40
+
+    def fake_run(
+        command: list[str], *, timeout: float = 0.0, **_: object
+    ) -> subprocess.CompletedProcess[str]:
+        verb = command[1]
+        limits.setdefault(verb, timeout)
+        if verb == "fetch":
+            limits[f"fetch:{command[-1]}"] = timeout
+        out = f"{tip}\trefs/heads/main\n" if verb == "ls-remote" else ""
+        if verb == "remote":
+            out = "https://github.com/acme/widget.git\n"
+        code = 1 if verb == "cat-file" else 0
+        return subprocess.CompletedProcess(command, code, out, "")
+
+    monkeypatch.setattr(shipping.subprocess, "run", fake_run)
+    shipping._remote_base(fixture.root, "main", "https://example.invalid/r.git")
+    assert limits["fetch"] == 120.0
+    assert limits["ls-remote"] == 30.0
+    limits.clear()
+    ship_actions.remote_base(fixture.root, "main")
+    assert limits["fetch"] == 120.0
+    assert limits["ls-remote"] == 30.0
+    assert limits["remote"] == 30.0

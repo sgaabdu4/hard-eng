@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import shipping
 import ui_proof
+from test_shipping import patch_remote_tip
 from test_ui_quality import full_ship, ready
 from ui_proof import sha256
 
@@ -159,16 +160,7 @@ def test_unchanged_pair_uses_pr_base_sha_after_merge(
     fake.pulls = [pull]
     fake.check_payload = [{"total_count": 1, "check_runs": [_check(merged_main)]}]
     _patch_gh(monkeypatch, fake)
-    real_git = shipping.git
-
-    def controlled_git(root: Path, *args: str) -> str:
-        if args[:2] == ("ls-remote", "--heads"):
-            return f"{merged_main}\trefs/heads/main\n"
-        if args[:2] == ("fetch", "--no-tags"):
-            return ""
-        return real_git(root, *args)
-
-    monkeypatch.setattr(shipping, "git", controlled_git)
+    patch_remote_tip(monkeypatch, merged_main)
     shipment = shipping.verify(fixture.root, fixture.plan, _PR_URL, "delivered")
     assert shipment.merged_sha == merged_main
 

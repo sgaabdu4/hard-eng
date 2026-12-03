@@ -6,7 +6,14 @@ from pathlib import Path
 import look
 import pytest
 import shipping
-from test_shipping import _PR_URL, _UI_BODY, _UNDO, _check, _native
+from test_shipping import (
+    _PR_URL,
+    _UI_BODY,
+    _UNDO,
+    _check,
+    _native,
+    patch_remote_tip,
+)
 from test_ui_quality import (
     FakeGitHub,
     measured_after,
@@ -119,16 +126,7 @@ def mark_merged(
             ],
         }
     ]
-    real_git = shipping.git
-
-    def controlled_git(path: Path, *args: str) -> str:
-        if args[:2] == ("ls-remote", "--heads"):
-            return f"{remote_base}\trefs/heads/main\n"
-        if args[:2] == ("fetch", "--no-tags"):
-            return ""
-        return real_git(path, *args)
-
-    monkeypatch.setattr(shipping, "git", controlled_git)
+    patch_remote_tip(monkeypatch, remote_base)
 
 
 def delivered(root: Path) -> shipping.Shipment:
