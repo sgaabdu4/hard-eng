@@ -368,3 +368,67 @@ def test_a_run_that_holds_back_images_tells_the_reviewer_and_all_forces_a_full_r
     run_look(project, "claude", images, extra=["--all"])
     sent = [name for name in json.loads(log.read_text())["files"] if "image-" in name]
     assert sent == ["image-1.png", "image-2.png"]
+
+
+def rebased_clean_look(tmp_path: Path, project: Path) -> tuple[list[Path], str, str]:
+    """A clean look at a head of branch `work`, then a rebase of `work` onto a moved base; returns the images, the old head and the rebased head."""
+    base = git(project, "branch", "--show-current").strip()
+    git(project, "checkout", "-q", "-b", "work")
+    images, old, new = clean_look_then_new_head(
+        tmp_path, project, plan=True, measured=True
+    )
+    git(project, "checkout", "-q", base)
+    (project / "base.txt").write_text("the base moves on\n")
+    commit(project, "base change")
+    git(project, "checkout", "-q", "work")
+    git(project, "rebase", "-q", base)
+    rebased = git(project, "rev-parse", "HEAD").strip()
+    assert rebased != new
+    return images, old, rebased
+
+
+def test_a_clean_look_record_carries_to_the_rebased_head_of_its_branch(
+    tmp_path: Path, project: Path
+) -> None:
+    import look
+    import look_records
+    import ui_proof
+
+    images, old, rebased = rebased_clean_look(tmp_path, project)
+    found = look_records.records_for(project, rebased)
+    assert [record["carried_from"] for record in found] == [old]
+    after = [image.read_bytes() for image in images]
+    plan_rel = "features/kpi-board/PLAN.md"
+    digest = look.plan_scope(project, Path(plan_rel), rebased)[2]
+    block = look.block_text(found[0])
+    assert (
+        ui_proof.look_problem(project, rebased, block, after, plan_rel, digest) is None
+    )
+
+
+def test_a_clean_look_record_carries_to_the_detached_push_copy_after_a_rebase(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    _, old, rebased = rebased_clean_look(tmp_path, project)
+    copy = tmp_path / "push-copy"
+    git(project, "worktree", "add", "-q", "--detach", str(copy), rebased)
+    found = look_records.record_files(copy, rebased, project)
+    assert [record["carried_from"] for _, record in found] == [old]
+
+
+def test_a_look_record_of_another_branch_does_not_carry(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    base = git(project, "branch", "--show-current").strip()
+    git(project, "checkout", "-q", "-b", "other")
+    clean_look_then_new_head(tmp_path, project, plan=True)
+    git(project, "checkout", "-q", base)
+    git(project, "checkout", "-q", "-b", "work")
+    (project / "work.txt").write_text("a change of another branch\n")
+    commit(project, "work change")
+    head = git(project, "rev-parse", "HEAD").strip()
+    assert look_records.records_for(project, head) == []
