@@ -23,8 +23,13 @@ BROWSER_OUTPUT = (
 WORKSPACE = r"\.|\./|\$\{\{\s*github\.workspace\s*\}\}"
 WHOLE_WORKSPACE = re.compile(WORKSPACE)
 WORKSPACE_LINE = re.compile(rf"(?m)^[\s-]*(?:path:\s*)?['\"]?(?:{WORKSPACE})['\"]?\s*$")
-AFTER_FAILURE = re.compile(r"(?<!!)\b(?:failure|always)\(\)|!cancelled\(\)")
-SUCCESS_ONLY = re.compile(r"(?<!!)\bsuccess\(\)|!failure\(\)")
+AFTER_FAILURE = {
+    "failure()": True,
+    "always()": True,
+    "success()": False,
+    "cancelled()": False,
+}
+STATUS_CALL = re.compile(r"\b(?:success|failure|always|cancelled)\(\)")
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 SECRET_READ = re.compile(
     r"\bsecrets\.([A-Za-z_][\w-]*)"
@@ -230,24 +235,75 @@ def browser_output(paths: str) -> str | None:
     return None
 
 
-def _alternatives(condition: str) -> list[str]:
-    parts: list[str] = []
-    depth = start = 0
-    for at, char in enumerate(condition):
-        depth += (char == "(") - (char == ")")
-        if depth == 0 and condition.startswith("||", at):
-            parts.append(condition[start:at])
-            start = at + 2
-    return [*parts, condition[start:]]
+def _tokens(text: str) -> list[str]:
+    out: list[str] = []
+    at = 0
+    while at < len(text):
+        if text.startswith(("||", "&&"), at):
+            out.append(text[at : at + 2])
+            at += 2
+        elif text[at] in "()" or (text[at] == "!" and text[at + 1 : at + 2] != "="):
+            out.append(text[at])
+            at += 1
+        else:
+            end, depth = at, 0
+            while end < len(text) and not (
+                depth == 0 and (text.startswith(("||", "&&"), end) or text[end] == ")")
+            ):
+                depth += (text[end] == "(") - (text[end] == ")")
+                end += 1
+            out.append(text[at:end])
+            at = end
+    return out
+
+
+def _primary(tokens: list[str]) -> bool | None:
+    if not tokens:
+        return None
+    head = tokens.pop(0)
+    if head == "!":
+        inner = _primary(tokens)
+        return None if inner is None else not inner
+    if head == "(":
+        inner = _either(tokens)
+        if tokens[:1] == [")"]:
+            tokens.pop(0)
+        return inner
+    return AFTER_FAILURE.get(head)
+
+
+def _both(tokens: list[str]) -> bool | None:
+    value = _primary(tokens)
+    while tokens[:1] == ["&&"]:
+        tokens.pop(0)
+        other = _primary(tokens)
+        value = (
+            False
+            if False in (value, other)
+            else (None if None in (value, other) else True)
+        )
+    return value
+
+
+def _either(tokens: list[str]) -> bool | None:
+    value = _both(tokens)
+    while tokens[:1] == ["||"]:
+        tokens.pop(0)
+        other = _both(tokens)
+        value = (
+            True
+            if True in (value, other)
+            else (None if None in (value, other) else False)
+        )
+    return value
 
 
 def uploads_on_failure(condition: str) -> bool:
-    """Whether a GitHub `if:` text lets a step run after a failure: some `||` branch holds `failure()`, `always()` or `!cancelled()` and no `success()` or `!failure()` next to it. Status function names ignore letter case."""
-    plain = "".join(condition.lower().split())
-    return any(
-        AFTER_FAILURE.search(branch) and not SUCCESS_ONLY.search(branch)
-        for branch in _alternatives(plain)
-    )
+    """Whether a GitHub `if:` text lets a step run after a failure. A text with no status function runs only on success. Otherwise, with `failure()` and `always()` true and `success()` and `cancelled()` false, the text counts unless that makes it false; any other test counts as possibly true. Status function names ignore letter case."""
+    plain = "".join(condition.lower().split()).replace("${{", "").replace("}}", "")
+    if not STATUS_CALL.search(plain):
+        return False
+    return _either(_tokens(plain)) is not False
 
 
 def _all_strings(value: object) -> list[str]:
