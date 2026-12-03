@@ -314,6 +314,14 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
     assert problem is not None and ".hooks/tool_setup.py" in problem
 
 
+def test_a_bun_reach_change_keeps_the_carried_capture(tmp_path: Path) -> None:
+    root, _ = captured_then(tmp_path, {".hooks/bun_reach.py": "x = 2\n"})
+    assert after_problem(root) is None
+
+
+INSTALL_ONLY_HOOK_FILES = {".hooks/bun_reach.py"}
+
+
 def reached_hook_files(run: Callable[[], object]) -> set[str]:
     hooks = (SOURCE / ".hooks").resolve()
     found: set[str] = set()
@@ -375,9 +383,9 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     threads = threading.active_count()
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert threading.active_count() == threads
-    assert reached == set(capture_fresh.TAKING_FILES)
+    assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES
     assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
-    assert ".hooks/bun_reach.py" in capture_fresh.TAKING_FILES
+    assert not INSTALL_ONLY_HOOK_FILES & capture_fresh.TAKING_FILES
 
 
 @pytest.mark.parametrize(
