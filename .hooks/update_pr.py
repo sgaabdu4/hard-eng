@@ -226,8 +226,8 @@ def fix_steps(root: Path) -> str:
         where = f"in its own worktree (`git worktree add {path} {UPDATE_BRANCH}`)"
     return (
         f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run "
-        f"`{UPDATE_COMMAND}` from that worktree to push the fix. Once it merges, remove that "
-        "worktree so the next update can move the branch."
+        f"`{UPDATE_COMMAND}` from that worktree to push the fix. Once it merges, the next update "
+        "detaches that worktree when it is clean, so the branch can move."
     )
 
 
