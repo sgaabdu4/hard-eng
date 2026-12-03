@@ -30,6 +30,7 @@ LIMITS = {
     "action_quiet_ms": 500,
     "action_reaction_ms": 1000,
     "blank_frames": 2,
+    "remount_window_ms": 1000,
 }
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
@@ -116,11 +117,38 @@ const hasText = (el) => {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\\S/.test(n.data) && !n.parentElement.closest("script,style,noscript,template")) return true;
   return false;
 };
-let hadMain = false, blankRun = null, pending = false;
+const INSIDE = "main,article,section,aside,dialog,[role=main]";
+const BARS = "header,nav,footer";
+const barText = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+const barsOf = (node, outer) => {
+  if (outer || node.nodeType !== 1) return [];
+  if (node.matches(BARS)) return [node];
+  return [...node.querySelectorAll(BARS)].filter((bar) => !bar.parentElement.closest(INSIDE + "," + BARS));
+};
+const removed = [], added = [];
+let hadMain = false, blankRun = null, pending = false, tick = 0;
+const watch = (records) => {
+  const now = performance.now();
+  for (const m of records) {
+    const outer = m.target.nodeType === 1 && Boolean(m.target.closest(INSIDE + "," + BARS));
+    for (const node of m.removedNodes) for (const el of barsOf(node, outer)) removed.push({ tag: el.tagName, text: barText(el), t: now, tick });
+    for (const node of m.addedNodes) for (const el of barsOf(node, outer)) added.push({ el, t: now, tick });
+  }
+  schedule();
+};
 const sample = () => {
   pending = false;
   if (!document.body) { schedule(); return; }
   const now = performance.now();
+  tick++;
+  for (const entry of added.splice(0)) {
+    const text = entry.el.isConnected ? barText(entry.el) : "";
+    const at = removed.findIndex((r) => text && r.tag === entry.el.tagName && r.text === text && entry.t - r.t <= REMOUNT_MS);
+    if (at < 0) continue;
+    const [gone] = removed.splice(at, 1);
+    if (entry.tick > gone.tick) frames.push({ kind: "remount", t: now, since: gone.t, tag: gone.tag.toLowerCase(), text: text.slice(0, 30) });
+  }
+  while (removed.length && now - removed[0].t > REMOUNT_MS) removed.shift();
   const main = document.querySelector("main,[role=main]");
   if (main) hadMain = true;
   const root = main || (hadMain ? null : document.body);
@@ -128,11 +156,11 @@ const sample = () => {
   if (blank) {
     if (!blankRun) { blankRun = { kind: "blank", t: now, frames: 0 }; frames.push(blankRun); }
     blankRun.frames++;
-    schedule();
   } else blankRun = null;
+  if (blank || removed.length) schedule();
 };
 const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(sample); } };
-new MutationObserver(schedule).observe(document, { childList: true, subtree: true, characterData: true });
+new MutationObserver(watch).observe(document, { childList: true, subtree: true, characterData: true });
 addEventListener("load", schedule);
 schedule();
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
@@ -565,6 +593,7 @@ const taken = ACTIONS_JSON.map(([ms, verb]) => ({ t: ms - performance.timeOrigin
 const firstAction = taken.length ? taken[0].t : Infinity;
 for (const entry of window.__heFrames) {
   if (entry.kind === "blank" && entry.t > firstAction && entry.frames >= LIMITS.blank_frames) found.push({ rule: "blank-main", at: "main", frames: entry.frames });
+  if (entry.kind === "remount" && entry.since > firstAction) found.push({ rule: "frame-remount", at: `${entry.tag} ${entry.text}` });
 }
 const runs = new Map();
 for (const e of fetches) runs.set(e.key, [...(runs.get(e.key) || []), e]);
@@ -829,6 +858,7 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
 def hold_script() -> str:
     """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"]))
+    script = script.replace("REMOUNT_MS", str(LIMITS["remount_window_ms"]))
     return script.replace("SIGNS_JSON", json.dumps(PREFETCH_SIGNS))
 
 
