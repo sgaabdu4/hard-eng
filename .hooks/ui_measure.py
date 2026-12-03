@@ -107,6 +107,8 @@ const SIGNS = SIGNS_JSON;
 const log = [];
 Object.defineProperty(window, "__heHold", { value: HOLD });
 Object.defineProperty(window, "__heRequests", { value: log });
+const frames = [];
+Object.defineProperty(window, "__heFrames", { value: frames });
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
 let serial = 0;
 const alone = () => JSON.stringify(["alone", ++serial]);
@@ -190,7 +192,7 @@ AXE_NAMES = {
 MEASURE_SCRIPT = """(async () => {
 const LIMITS = LIMITS_JSON;
 const found = [];
-if (!window.__heHold) return JSON.stringify({ found: [{ rule: "request-delay-missing" }], measured: {} });
+if (!window.__heHold || !window.__heFrames) return JSON.stringify({ found: [{ rule: "request-delay-missing" }], measured: {} });
 SHOWN_JSFN
 const decorated = DECORATED_JSFN;
 const visible = (el) => !decorated(el) && shown(el);
