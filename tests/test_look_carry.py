@@ -418,6 +418,35 @@ def test_a_clean_look_record_carries_to_the_detached_push_copy_after_a_rebase(
     assert [record["carried_from"] for _, record in found] == [old]
 
 
+def test_a_look_record_carries_when_a_rebased_branch_is_pushed_by_name_from_another_checkout(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_records
+    from tool_setup import PUSH_REF
+
+    base = git(project, "branch", "--show-current").strip()
+    _, old, rebased = rebased_clean_look(tmp_path, project)
+    git(project, "checkout", "-q", base)
+    copy = tmp_path / "push-copy"
+    git(project, "worktree", "add", "-q", "--detach", str(copy), rebased)
+    assert look_records.record_files(copy, rebased, project) == []
+    monkeypatch.setenv(PUSH_REF, "refs/heads/work")
+    found = look_records.record_files(copy, rebased, project)
+    assert [record["carried_from"] for _, record in found] == [old]
+
+
+def test_the_push_copy_environment_names_the_pushed_local_ref(
+    tmp_path: Path, project: Path
+) -> None:
+    from ship_actions import snapshot
+    from tool_setup import PUSH_REF
+
+    head = git(project, "rev-parse", "HEAD").strip()
+    environment: dict[str, str] = {}
+    with snapshot(project, head, environment, False, "refs/heads/work"):
+        assert environment[PUSH_REF] == "refs/heads/work"
+
+
 def test_a_look_record_of_another_branch_does_not_carry(
     tmp_path: Path, project: Path
 ) -> None:
