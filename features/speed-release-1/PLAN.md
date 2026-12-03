@@ -96,7 +96,7 @@ Execution: Two builders (Sonnet, high, the Claude implementation role; two at mo
 
 - Freshness floor: a due release can wait up to 24 h, and a run across 00:00 UTC can still flip. Same rule tool installs already use.
 - Worktree detach: a session on a clean merged update branch loses the branch name; no files are lost.
-- GitLab: one more tool install per job (a few seconds, estimate; timed in Verification if a GitLab run is reachable).
+- GitLab: one more tool install per job; measured in the job image, Bun installs beside uv (2 tools in 7.1 s against 4.6 s for uv alone).
 - Push-copy sweep cost: it lists only the push-copy folder and tries one non-blocking file lock per entry; no git call unless it removed a copy. Measured on a loaded Mac: empty folder 0.05 ms, three live copies 0.09 ms, one small ended copy removed plus `git worktree prune` 13.5 ms; a full-size dead copy costs one removal of its files, once (not timed). The code lives in `tidy_guards.py`, so installed projects load no new hook file (config load file count equal to `origin/develop`).
 - Push-copy sweep safety: a removal error is ignored and never fails the push. A copy whose owner was killed may still have child processes writing in it; the sweep removes the folder under them, which ends only work of a push that is already dead.
 - GitLab duplicate Bun: a project with the issue 852 workaround (`EXTRA_SDK_TOOLS=bun@latest`) gets no second Bun, because the job reads that variable before it adds Bun; a real `mise install` and `mise exec` with a duplicate and with two Bun versions both passed (the first listed version wins).
@@ -110,7 +110,7 @@ N/A — no visible change; the work is in hooks, ship and generated CI text.
 Result: Pending
 Evidence: Pending
 E2E: N/A — no user-facing journey; the changed paths are hooks, ship and generated CI text, proven by the tests above on real git repositories.
-Real service: N/A — no changed call reaches an outside service: the GitLab change is generated CI text, and the ship fetch runs against git remotes that the tests make; the upload hint, which needs a real GitLab run, moved to its own PR.
+Real service: Passed — GitHub releases API: `ci_jobs.bootstrap_bun` read the 5 real Bun releases with the day-floored cutoff (2026-12-01 00:00 UTC) and chose 1.4.5, the same version the live-clock rule chose that day. Bun download host and the GitLab job image: the generated GitLab job script, run for a docs-only change in `python:3.12-bookworm` with real downloads, installed only `uv` and `bun@1.4.5` (2 tools in 7.1 s, uv alone 4.6 s), then gitleaks through the Bun-backed installer, and both secret scans passed (exit 0). A real gitlab.com pipeline was not run: gitlab.com refused this machine's requests (rate limit) at the time.
 Retro: Pending
 
 Delivery target: Merge
