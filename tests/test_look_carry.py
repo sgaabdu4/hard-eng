@@ -387,6 +387,12 @@ def rebased_clean_look(tmp_path: Path, project: Path) -> tuple[list[Path], str, 
     return images, old, rebased
 
 
+def push_copy(tmp_path: Path, project: Path, head: str) -> Path:
+    copy = tmp_path / "push-copy"
+    git(project, "worktree", "add", "-q", "--detach", str(copy), head)
+    return copy
+
+
 def test_a_clean_look_record_carries_to_the_rebased_head_of_its_branch(
     tmp_path: Path, project: Path
 ) -> None:
@@ -412,8 +418,7 @@ def test_a_clean_look_record_carries_to_the_detached_push_copy_after_a_rebase(
     import look_records
 
     _, old, rebased = rebased_clean_look(tmp_path, project)
-    copy = tmp_path / "push-copy"
-    git(project, "worktree", "add", "-q", "--detach", str(copy), rebased)
+    copy = push_copy(tmp_path, project, rebased)
     found = look_records.record_files(copy, rebased, project)
     assert [record["carried_from"] for _, record in found] == [old]
 
@@ -427,12 +432,57 @@ def test_a_look_record_carries_when_a_rebased_branch_is_pushed_by_name_from_anot
     base = git(project, "branch", "--show-current").strip()
     _, old, rebased = rebased_clean_look(tmp_path, project)
     git(project, "checkout", "-q", base)
-    copy = tmp_path / "push-copy"
-    git(project, "worktree", "add", "-q", "--detach", str(copy), rebased)
+    copy = push_copy(tmp_path, project, rebased)
     assert look_records.record_files(copy, rebased, project) == []
     monkeypatch.setenv(PUSH_REF, "refs/heads/work")
     found = look_records.record_files(copy, rebased, project)
     assert [record["carried_from"] for _, record in found] == [old]
+
+
+def test_a_look_record_of_an_ancestor_commit_carries_without_any_reflog_of_the_branch(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    base = git(project, "branch", "--show-current").strip()
+    git(project, "checkout", "-q", "-b", "work")
+    _, old, new = clean_look_then_new_head(tmp_path, project, plan=True, measured=True)
+    git(project, "checkout", "-q", base)
+    copy = push_copy(tmp_path, project, new)
+    found = look_records.record_files(copy, new, project)
+    assert [record["carried_from"] for _, record in found] == [old]
+
+
+def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_records
+
+    _, old, rebased = rebased_clean_look(tmp_path, project)
+    valid = next(
+        path
+        for path in look_records._record_paths(project)
+        if path.stem.startswith(old)
+    )
+    pruned = valid.with_name("1" * 40 + "-" + valid.stem.rpartition("-")[2] + ".json")
+    pruned.write_text(valid.read_text())
+    calls: list[tuple[str, ...]] = []
+    real = look_records.git_text
+
+    def counting(root: Path, *arguments: str) -> str:
+        calls.append(arguments)
+        return real(root, *arguments)
+
+    monkeypatch.setattr(look_records, "git_text", counting)
+
+    def one_merge_base_per_owner(*_: object) -> bool:
+        pytest.fail("one merge-base per owner")
+
+    monkeypatch.setattr(look_records, "on_branch", one_merge_base_per_owner)
+    copy = push_copy(tmp_path, project, rebased)
+    found = look_records.record_files(copy, rebased, project)
+    assert [record["carried_from"] for _, record in found] == [old]
+    assert len([call for call in calls if call[0] == "rev-list"]) == 1
 
 
 def test_the_push_copy_environment_names_the_pushed_local_ref(
