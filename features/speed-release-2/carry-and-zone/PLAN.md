@@ -1,6 +1,6 @@
 # Release 2 step 1: carry a clean review across a Hard Eng update and run tests in a far-off time zone
 
-Status: Ready
+Status: Complete
 Parent: features/speed-release-2/PLAN.md
 
 ## Outcome + scope
@@ -45,6 +45,7 @@ Review carry:
 - [x] A review with findings or not done never carries → `tests/test_challenge_carry.py::test_a_findings_or_not_done_review_never_carries`.
 - [x] A carried review counts for the push, and ship names where it came from → `tests/test_challenge_carry.py::test_a_carried_review_counts_for_the_push_and_ship_names_where_it_came_from`.
 - [x] The round after a carry passes the earlier review text once → `tests/test_challenge_carry.py::test_the_round_after_a_carry_passes_the_earlier_review_text_once`.
+- [x] A changed patch never reaches the release proof → `tests/test_challenge_carry.py::test_a_changed_change_never_reaches_the_release_proof` (fails on the earlier order).
 - [x] A review does not carry when the base gained a project skill → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_gained_a_project_skill` (ownership is proven by `update.proven_installed`, the owner `check` already uses; the test fakes the release proof, which needs the network).
 - [x] A review does not carry when the base moved a hidden submodule pin → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_moved_a_hidden_submodule_pin`.
 - [x] A review does not carry when the base changed a file that only the override links → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_file_that_only_the_override_links`.
@@ -72,7 +73,7 @@ Execution: One builder (Sonnet, high), failing tests first, then focused tests a
 ## Risks + recovery
 
 - A branch rebased in another checkout has no H0 in its reflog, so it gets no carry and asks for a review, as today.
-- The `challenge` command adds about 5 git calls when no record matches. No hook runs it.
+- The `challenge` command adds about 5 git calls when no record matches. No hook runs it. When the change and the inputs match, the carry reads the verified release from GitHub and fetches two source trees (14.4 s on a real update); it runs that read last, so a changed patch or a review input never pays it.
 - A client test that depends on the local date can fail under the zone on its next update, when the run falls between 10:00 and 24:00 UTC; the project fixes the test (one CI round at most). A run outside those hours can still pass.
 
 ## ux_reference
@@ -81,8 +82,8 @@ N/A — no visible change; hook commands and the test gate environment only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Focused tests: the carry, host, challenge, zone, skill-link, gate-speed and update files, 236 passed, then the three challenge files, 118 passed after the order fix. `check --base origin/develop --plan-stage Ready --static` passed. Hook timing, develop hooks against branch hooks in two fixture repositories, compiled, 61 alternating runs: quiet Stop 64.4 ms against 64.5 ms, session start 69.1 ms against 68.6 ms; modules equal (102 and 116); one more Python call at each. The full Complete check runs on the final head before the push. Each new behaviour test failed on the base or on the code before its fix.
 E2E: N/A — no user-facing journey; the paths run on real git repositories in the tests.
-Real service: N/A — no outside service is called by the changed code.
-Retro: Pending
+Real service: Passed — GitHub (releases and source): `update.proven_installed` ran once on a scratch clone of an installed project at its real Hard Eng update commit (from b0194d773 to 00f754794): it read the verified release, fetched both source trees with their submodules, and proved 6 of 6 changed paths in 14.4 s.
+Retro: Review round 1 (10 points) → each code point has a failing-first test listed above (ownership, submodule pin, override links, hook files, newer findings, unknown base, unmoved base); the overclaimed zone text → a Writing Great Skills Reader check, and the row now states the 10:00 UTC to midnight window. My own check of the real-service line found that the carry calls GitHub and ran its network proof first → `tests/test_challenge_carry.py::test_a_changed_change_never_reaches_the_release_proof`. The builder worked in my checkout and its commit took in my plan edit → None — next time each builder gets its own worktree (already in the builder-checkouts note).
