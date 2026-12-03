@@ -843,6 +843,25 @@ def gitlab_workflow_hits(
     return found
 
 
+def gitlab_pipeline(
+    text: str,
+) -> tuple[dict[object, object], dict[str, dict[object, object]]] | None:
+    """The pipeline with its `!reference` values resolved, and its jobs with `extends` merged; None when it does not read."""
+    import yaml
+
+    try:
+        raw = _load_gitlab_yaml(text)
+    except yaml.YAMLError:
+        return None
+    resolved = _resolve_references(raw, raw) if isinstance(raw, dict) else None
+    return (resolved, _gitlab_jobs(resolved)) if isinstance(resolved, dict) else None
+
+
+def gitlab_script(*parts: object) -> str:
+    """The script lines of these `script` values, one per line."""
+    return "\n".join(line for part in parts for line in _flatten_script(part))
+
+
 def gitlab_ci_check_gap(root: Path, sharded: bool = False) -> str | None:
     """Why .gitlab-ci.yml does not run the full check on every MR, or None when it does."""
     path = root / GITLAB_CI_FILE
