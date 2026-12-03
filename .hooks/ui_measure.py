@@ -76,6 +76,9 @@ FINDING_RULES = {
     "field-control": "No clutter",
     "shared-edge": "Alignment",
     "press-style": "Design system",
+    "blank-main": "States",
+    "frame-remount": "States",
+    "page-loading": "States",
 }
 DECORATION = '[aria-hidden="true"],[role=img]'
 COLOUR_JS = (

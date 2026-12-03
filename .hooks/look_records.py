@@ -641,7 +641,7 @@ def code_fails(root: Path, head: str, digests: list[str]) -> dict[str, str]:
 def owner_lines(
     root: Path, head: str, digests: list[str], plan: dict[str, tuple[str, str]] | None
 ) -> dict[str, str]:
-    """One line for each rule that code decides, from its owner check: a measured rule from the browser records, a test rule from the plan's Rules line. A finding in a record fails a measured rule always; a measured rule with an unmeasured image keeps the reviewer's line unless a record fails. A rule with the judgement kind gets a line only for a code Fail, which the reviewer cannot overrule."""
+    """One line for each rule that code decides, from its owner check: a measured rule from the browser records, a test rule from the plan's Rules line, which a finding of a rule that owns it fails. A finding in a record fails a measured rule always; a measured rule with an unmeasured image keeps the reviewer's line unless a record fails. A rule with the judgement kind gets a line only for a code Fail, which the reviewer cannot overrule."""
     from ui_measure import PROOF_KINDS
     from ui_proof import measure_verdict
 
@@ -651,9 +651,10 @@ def owner_lines(
     lines: dict[str, str] = {}
     for name, _ in usability_rules():
         kinds = PROOF_KINDS[name]
+        if name in fails and ("judgement" in kinds or "measured" not in kinds):
+            lines[name] = f"{name}: Fail — measured: {fails[name]}"
+            continue
         if "judgement" in kinds:
-            if name in fails:
-                lines[name] = f"{name}: Fail — measured: {fails[name]}"
             continue
         if "measured" in kinds:
             verdict, text = measure
