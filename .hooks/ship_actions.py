@@ -56,7 +56,7 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tool_setup import DART_CACHE, TOOL_OWNER
+from tool_setup import DART_CACHE, PUSH_REF, TOOL_OWNER
 from update import require_current
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -377,9 +377,13 @@ def post_checkout(checkout: Path) -> int:
 
 @contextmanager
 def snapshot(
-    root: Path, revision: str, environment: dict[str, str], prepare: bool = True
+    root: Path,
+    revision: str,
+    environment: dict[str, str],
+    prepare: bool = True,
+    ref: str = "",
 ) -> Generator[Path]:
-    """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs."""
+    """A copy of a revision; without `prepare` it holds only tracked files, and no hook runs; `ref` is the local ref that the push names."""
     from tidy_guards import copies_folder, owned
 
     with (
@@ -400,6 +404,7 @@ def snapshot(
             environment[TOOL_OWNER] = os.pathsep.join(
                 [str(checkout.resolve()), str(root.resolve())]
             )
+            environment[PUSH_REF] = ref
             dart_cache = str(Path(temporary) / "dart-cache")
             environment[DART_CACHE] = dart_cache
             environment["ANALYZER_STATE_LOCATION_OVERRIDE"] = dart_cache
@@ -636,7 +641,9 @@ def check_pushes(root: Path) -> int:
             and (base is None or not policy["pre_push_mutation_seconds"])
             and not package_in_submodule(root, revision)
         )
-        with snapshot(root, revision, environment, not scan_only) as checkout:
+        with snapshot(
+            root, revision, environment, not scan_only, fields[0]
+        ) as checkout:
             if returncode := push_checks(
                 checkout, environment, base, policy, ci, passed
             ):

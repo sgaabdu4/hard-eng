@@ -1,6 +1,7 @@
 """The look records that back a head: its own, the clean verdicts and the no-Fail images of findings records that carry from earlier heads one image at a time, and the owner-check line of each rule that the reviewer does not decide."""
 
 import json
+import os
 import re
 import subprocess
 from collections.abc import Callable, Iterator
@@ -146,13 +147,13 @@ def carried_record(
     return carried
 
 
-def branch_heads(root: Path, head: str) -> set[str]:
-    """The commits that the checked-out branch has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
+def branch_heads(root: Path, head: str, ref: str = "") -> set[str]:
+    """The commits that the branch `ref` (default: the checked-out branch) has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
     try:
-        branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
-        entries = git_text(
-            root, "reflog", "--format=%H%x00%gs", f"refs/heads/{branch}"
-        ).splitlines()
+        ref = ref or "refs/heads/" + git_text(
+            root, "symbolic-ref", "--short", "-q", "HEAD"
+        )
+        entries = git_text(root, "reflog", "--format=%H%x00%gs", ref).splitlines()
     except subprocess.CalledProcessError:
         return set()
     heads: set[str] = set()
@@ -216,7 +217,9 @@ def _newest_earlier(
     owners = {owner for _, owner, _ in candidates}
     held = _held_by(root, owners, head)
     if held != owners:
-        held |= owners & branch_heads(reader, head)
+        from tool_setup import PUSH_REF
+
+        held |= owners & branch_heads(reader, head, os.environ.get(PUSH_REF, ""))
     newest: dict[str, tuple[int, Path]] = {}
     for path, owner, image_set in candidates:
         if owner not in held:
