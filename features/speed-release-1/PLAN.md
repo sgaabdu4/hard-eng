@@ -19,7 +19,7 @@ Deliverables: None
 - Merged update worktree freed by hand: In scope — After a merged update, a clean linked update worktree is detached and the next release builds
 - `ui_library` missing after an update: Proposal — not built: of the installed projects on this Mac, none lacks the key while its release reads it (the projects on newer releases already hold it; older ones read no key), so the fix would fire 0 times and it needed a new setup option; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Issue 852, GitLab job without Bun: In scope — The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun
-- Refused GitLab upload hint: In scope — The upload hint's commands pass the glab merge guard
+- Refused GitLab upload hint: Proposal — moved to its own PR after this release: its proof needs a real GitLab run, and GitLab refuses requests from this machine until the rate limit resets; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Pushes refused one record at a time: In scope — A push with both records missing names both in one refusal
 - Commit warning missing on CI-only pushes: In scope — A CI-only push warns near the commit cap and still passes
 - Push copies filling the disk: In scope — A new push copy removes copies whose owner ended and keeps live or starting ones
@@ -32,7 +32,7 @@ Deliverables: None
 Owners:
 - Look records: `.hooks/look_records.py` (`_newest_earlier`, `of_branch`, `branch_heads`); capture freshness: `.hooks/capture_fresh.py` (`TAKING_FILES`).
 - Update: `.hooks/update_runner.py` (`build_update`, `merged_update`), `.hooks/update_pr.py` (`fix_steps`).
-- GitLab: `.hooks/gitlab_ci.py` (`IMPACT_TOOLS_LINE`), `.hooks/ship_evidence.py` (upload hint), `.hooks/gitlab_merge.py` (`_glab_api_problem`, unchanged).
+- GitLab: `.hooks/gitlab_ci.py` (`IMPACT_TOOLS_LINE`).
 - Push: `.hooks/ship_actions.py` (`check_pushes`, `snapshot`, `remote_base`), `.hooks/push_text.py` (`push_text_checks`), `.hooks/change_size.py` (`commit_note`), `.hooks/gate_runner.py` (`check_command`, `managed_command`), `.hooks/stale_updates.py` (`sweep_temporary`).
 - Freshness: `.hooks/freshness.py` (`stale_dependencies`, `pub_waiting`, `bun_waiting`), `.hooks/tool_setup.py` (`release_cutoff`).
 - Ship git: `.hooks/shipping.py` (`git`, `_GIT_TIMEOUT`, `_remote_base`).
@@ -45,7 +45,6 @@ Blockers: None
 Handoff: None
 Decisions (mine, per the maintainer's standing rule that Hard Eng design is Claude's call):
 - `TAKING_FILES` drops only `bun_reach.py`; `tool_setup.py` holds the browser package and its release age, so it stays.
-- The upload hint changes; the glab guard does not.
 - `--negotiation-tip` is not added: unmeasured.
 Authority: Human-loop: the maintainer said "go" on 2026-12-03 to build release 1 of the reported plan. Commits, the push and the rebase merge of this task PR into `develop` are covered by the maintainer's standing approval to merge task PRs when green (2026-09) and the request to stop asking. The release from `develop` to `main` is a separate step under the release cadence rule.
 
@@ -63,11 +62,9 @@ D. Update worktree:
 - [ ] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_worktree.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
 - [ ] An unmerged clean update worktree is still refused → `tests/test_update_worktree.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
 
-E. GitLab (issue 852):
+E. GitLab job (issue 852):
 - [ ] The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun → `tests/test_gitlab_ci.py::test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes`.
 - [ ] Every tool list the GitLab job can choose holds the Bun that `tool_setup.mise_launcher` needs → `tests/test_gitlab_ci.py::test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs`.
-- [ ] The upload hint's commands pass the glab merge guard → `tests/test_gitlab_merge_guard.py::test_the_gitlab_ui_upload_hint_commands_pass_the_merge_guard`.
-- [ ] Real `glab mr update --attach` returns links that the evidence parser accepts → N/A — a real GitLab run, not a test; its result goes on the Real service line of Verification.
 
 F. Push refusals:
 - [ ] A push with both records missing names both in one refusal → `tests/test_pre_push_look.py::test_pre_push_lists_missing_review_and_look_records_in_one_refusal`.
@@ -100,7 +97,9 @@ Execution: Two builders (Sonnet, high, the Claude implementation role; two at mo
 - Freshness floor: a due release can wait up to 24 h, and a run across 00:00 UTC can still flip. Same rule tool installs already use.
 - Worktree detach: a session on a clean merged update branch loses the branch name; no files are lost.
 - GitLab: one more tool install per job (a few seconds, estimate; timed in Verification if a GitLab run is reachable).
-- Push-copy sweep cost: it lists only the push-copy folder (one entry per live or dead copy) and tries one non-blocking file lock per entry; no git call unless it removed a copy. Timed on the pre-push path before and after in Verification.
+- Push-copy sweep cost: it lists only the push-copy folder and tries one non-blocking file lock per entry; no git call unless it removed a copy. Measured on a loaded Mac: empty folder 0.05 ms, three live copies 0.09 ms, one small ended copy removed plus `git worktree prune` 13.5 ms; a full-size dead copy costs one removal of its files, once (not timed). The code lives in `tidy_guards.py`, so installed projects load no new hook file (config load file count equal to `origin/develop`).
+- Push-copy sweep safety: a removal error is ignored and never fails the push. A copy whose owner was killed may still have child processes writing in it; the sweep removes the folder under them, which ends only work of a push that is already dead.
+- GitLab duplicate Bun: a project with the issue 852 workaround (`EXTRA_SDK_TOOLS=bun@latest`) gets no second Bun, because the job reads that variable before it adds Bun; a real `mise install` and `mise exec` with a duplicate and with two Bun versions both passed (the first listed version wins).
 
 ## ux_reference
 
@@ -111,7 +110,7 @@ N/A — no visible change; the work is in hooks, ship and generated CI text.
 Result: Pending
 Evidence: Pending
 E2E: N/A — no user-facing journey; the changed paths are hooks, ship and generated CI text, proven by the tests above on real git repositories.
-Real service: Required — GitLab: `glab mr update <iid> --attach <file>` on a scratch merge request in a private test project, and its returned links read by `ship_evidence`.
+Real service: N/A — no changed call reaches an outside service: the GitLab change is generated CI text, and the ship fetch runs against git remotes that the tests make; the upload hint, which needs a real GitLab run, moved to its own PR.
 Retro: Pending
 
 Delivery target: Merge
