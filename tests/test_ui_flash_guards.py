@@ -231,6 +231,25 @@ def test_hidden_content_counts_neither_as_text_nor_toward_the_loading_share(
     ]
 
 
+def test_a_change_of_hidden_or_aria_busy_alone_wakes_the_frame_log(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "attrs",
+        WRAP_ROWS
+        + f"app.insertAdjacentHTML('beforeend', '<div id=sp hidden>{LOADING}</div>'); "
+        "const sp = document.getElementById('sp'); let n = 0; "
+        "document.getElementById('go').onclick = () => { n++; "
+        "if (n === 1) { rows.hidden = true; setTimeout(() => { rows.hidden = false; window.done = 1; }, 300); } "
+        "else { rows.hidden = true; sp.hidden = false; sp.setAttribute('aria-busy', 'true'); window.done = 2; } };",
+    )
+    assert flashes(tmp_path, site, browser, "attrs", "go", "go") == [
+        ("blank-main", "main"),
+        ("page-loading", "/attrs.html"),
+    ]
+
+
 PRESS_PAGE = (
     "<style>"
     "#t:active{transform:scale(.98)}#s:active{scale:.98}"

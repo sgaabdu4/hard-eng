@@ -66,7 +66,7 @@ const sample = () => {
   if (blank || busy || removed.length) schedule();
 };
 const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(sample); } };
-new MutationObserver(watch).observe(document, { childList: true, subtree: true, characterData: true });
+new MutationObserver(watch).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-busy", "class", "style", "open"] });
 addEventListener("load", schedule);
 schedule();
 """
