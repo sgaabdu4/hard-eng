@@ -894,9 +894,9 @@ def commits_problem(count: int) -> str | None:
     )
 
 
-def commit_note(root: Path) -> str:
-    """Warn, never refuse, when the branch nears or passes the HE-PR-COMMITS cap; empty when it does not."""
-    point = default_branch_point(root)
+def commit_note(root: Path, base: str | None = None) -> str:
+    """Warn, never refuse, when the branch nears or passes the HE-PR-COMMITS cap; empty when it does not. A clone with no local base refs counts from the base that the caller resolved."""
+    point = default_branch_point(root) or base
     if point is None:
         return ""
     try:

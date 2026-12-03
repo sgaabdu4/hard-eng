@@ -164,7 +164,7 @@ def commit_secrets_check(root: Path, base: str | None) -> int:
     note = [""]
 
     def write_note() -> None:
-        note[0] = change_size.commit_note(root)
+        note[0] = change_size.commit_note(root, base)
 
     worker = Thread(target=write_note)
     worker.start()

@@ -21,14 +21,19 @@ def work_branch(root: Path, plan: str, source: str, script: str = "") -> None:
     commit(root, "work")
 
 
-def push_check(runner: ModuleType, root: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+def push_check(
+    runner: ModuleType,
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    base: str = "main",
+) -> int:
     scan = Mock(return_value=0)
     gates = Mock(side_effect=AssertionError("no gate of the full check may run"))
     monkeypatch.setattr(runner, "ROOT", root)
     monkeypatch.setattr("gitleaks_scan.commit_secret_scan", scan)
     monkeypatch.setattr(runner, "check", gates)
     monkeypatch.setattr(runner, "run_gates", gates)
-    arguments = Namespace(commit_secrets=True, base="main", shard=None)
+    arguments = Namespace(commit_secrets=True, base=base, shard=None)
     code = runner.check_command(arguments)
     scan.assert_called_once()
     return int(code)
