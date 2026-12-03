@@ -29,6 +29,7 @@ LIMITS = {
     "request_hold_ms": 150,
     "action_quiet_ms": 500,
     "action_reaction_ms": 1000,
+    "blank_frames": 2,
 }
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
@@ -109,6 +110,31 @@ Object.defineProperty(window, "__heHold", { value: HOLD });
 Object.defineProperty(window, "__heRequests", { value: log });
 const frames = [];
 Object.defineProperty(window, "__heFrames", { value: frames });
+const MEDIA = "img,svg,video,canvas,input,select,textarea";
+const hasText = (el) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\\S/.test(n.data) && !n.parentElement.closest("script,style,noscript,template")) return true;
+  return false;
+};
+let hadMain = false, blankRun = null, pending = false;
+const sample = () => {
+  pending = false;
+  if (!document.body) { schedule(); return; }
+  const now = performance.now();
+  const main = document.querySelector("main,[role=main]");
+  if (main) hadMain = true;
+  const root = main || (hadMain ? null : document.body);
+  const blank = !root || !(root.querySelector(MEDIA) || hasText(root));
+  if (blank) {
+    if (!blankRun) { blankRun = { kind: "blank", t: now, frames: 0 }; frames.push(blankRun); }
+    blankRun.frames++;
+    schedule();
+  } else blankRun = null;
+};
+const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(sample); } };
+new MutationObserver(schedule).observe(document, { childList: true, subtree: true, characterData: true });
+addEventListener("load", schedule);
+schedule();
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
 let serial = 0;
 const alone = () => JSON.stringify(["alone", ++serial]);
@@ -536,6 +562,10 @@ const wavesOf = (list) => {
 const taken = ACTIONS_JSON.map(([ms, verb]) => ({ t: ms - performance.timeOrigin, verb }))
   .filter((c) => c.t > 0)
   .sort((a, b) => a.t - b.t);
+const firstAction = taken.length ? taken[0].t : Infinity;
+for (const entry of window.__heFrames) {
+  if (entry.kind === "blank" && entry.t > firstAction && entry.frames >= LIMITS.blank_frames) found.push({ rule: "blank-main", at: "main", frames: entry.frames });
+}
 const runs = new Map();
 for (const e of fetches) runs.set(e.key, [...(runs.get(e.key) || []), e]);
 const polling = (key) => runs.get(key).some((e, i, all) => i > 0 && all[i - 1].responseEnd <= e.startTime && !taken.some((c) => c.t > all[i - 1].startTime && c.t <= e.startTime));
