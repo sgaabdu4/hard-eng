@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import ship_actions
 from conftest import commit, git
-from test_local_ui_proof import clear_ci, web_change_repo
+from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
 from test_push_check import no_snapshot, push_input, update_line
 
 
@@ -20,6 +20,7 @@ def _web_push(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, st
     )
     revision = commit(root, "add the task plan").strip()
     base = git(root, "rev-parse", "main").strip()
+    write_clean_browser(root, route="/account")
     no_snapshot(monkeypatch)
     push_input(monkeypatch, update_line("feature/shipping", revision, base))
     return root, base, revision
@@ -32,7 +33,8 @@ def test_pre_push_lists_missing_review_and_look_records_in_one_refusal(
     with pytest.raises(ValueError) as refusal:
         ship_actions.pre_push(root)
     assert "has no independent review" in str(refusal.value)
-    assert "UI evidence" in str(refusal.value)
+    assert "UI evidence: Look review" in str(refusal.value)
+    assert "browser capture" not in str(refusal.value)
 
 
 def test_pre_push_names_only_the_review_when_the_tree_is_dirty(
