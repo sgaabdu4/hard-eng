@@ -18,6 +18,9 @@ BROWSER_OUTPUT = (
     "screenshots",
     "videos",
 )
+WORKSPACE = r"\.|\./|\$\{\{\s*github\.workspace\s*\}\}"
+WHOLE_WORKSPACE = re.compile(WORKSPACE)
+WORKSPACE_LINE = re.compile(rf"(?m)^[\s-]*(?:path:\s*)?['\"]?(?:{WORKSPACE})['\"]?\s*$")
 AFTER_FAILURE = re.compile(r"(?<!!)\b(?:failure|always)\(\)|!cancelled\(\)")
 SUCCESS_ONLY = re.compile(r"(?<!!)\bsuccess\(\)|!failure\(\)")
 SECRET_READ = re.compile(r"\bsecrets\.([A-Za-z_][\w-]*)|\bsecrets\[\s*['\"]([^'\"]+)")
@@ -34,9 +37,14 @@ SHELL_VARIABLES = frozenset(
 
 
 def browser_output(paths: str) -> str | None:
-    """The first browser test output word that these upload paths name, or None."""
-    lowered = paths.lower()
-    return next((word for word in BROWSER_OUTPUT if word in lowered), None)
+    """The first upload path line that holds browser test output or the whole workspace, or None. Only literal path lines are read: a line that starts with `!` excludes, and `env` values, `artifacts: exclude` and other computed forms are not."""
+    for line in (line.strip() for line in paths.splitlines()):
+        lowered = line.lower()
+        if not line.startswith("!") and (
+            WHOLE_WORKSPACE.fullmatch(line) or any(w in lowered for w in BROWSER_OUTPUT)
+        ):
+            return line
+    return None
 
 
 def _alternatives(condition: str) -> list[str]:
@@ -118,9 +126,9 @@ def _github_upload_hits(name: str, text: str) -> list[str]:
                 str(with_block.get("path", "")) if isinstance(with_block, dict) else ""
             )
             when = str(step.get("if", ""))
-            if not (secrets and browser_output(path) and uploads_on_failure(when)):
+            first = browser_output(path)
+            if not (secrets and first and uploads_on_failure(when)):
                 continue
-            first = next(iter(path.strip().splitlines()), "")
             label = step.get("name") or f"#{index}"
             hits.append(
                 f"{name}:{_line_of(text, first)} job {job_name} step {label!r} uploads "
@@ -172,8 +180,7 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
             for key in holder
         }
         reads = variable_reads(script, set_here)
-        if browser_output(paths) and reads:
-            first = paths.splitlines()[0]
+        if (first := browser_output(paths)) and reads:
             hits.append(
                 f"{name}:{_line_of(text, job_name + ':')} job {job_name} keeps {first} "
                 f"when it fails or always runs, and its scripts read "
@@ -184,7 +191,7 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
 
 def secret_upload_hits(name: str, text: str) -> list[str]:
     """Findings for browser test output kept after a failure by a job that reads a secret."""
-    if browser_output(text) is None:
+    if browser_output(text) is None and not WORKSPACE_LINE.search(text):
         return []
     if name.endswith(".gitlab-ci.yml"):
         return _gitlab_upload_hits(name, text)

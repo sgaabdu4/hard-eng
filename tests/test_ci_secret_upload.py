@@ -123,6 +123,37 @@ def test_each_browser_output_path_is_refused_when_it_uploads_on_failure_with_a_s
     assert len(secret_upload_hits(".github/workflows/e2e.yml", text)) == 1
 
 
+@pytest.mark.parametrize("path", [".", "./", "${{ github.workspace }}"])
+def test_a_whole_workspace_upload_counts_as_browser_output(path: str) -> None:
+    text = workflow(
+        "ubuntu-latest", LEAKING_STEPS + upload(f"'{path}'" if path == "." else path)
+    )
+    assert len(secret_upload_hits(".github/workflows/e2e.yml", text)) == 1
+
+
+def test_a_path_that_only_excludes_browser_output_does_not_count() -> None:
+    text = workflow(
+        "ubuntu-latest",
+        LEAKING_STEPS
+        + "      - uses: actions/upload-artifact@v7\n        if: failure()\n"
+        "        with:\n          path: |\n            coverage/\n"
+        "            !test-results/\n",
+    )
+    assert secret_upload_hits(".github/workflows/e2e.yml", text) == []
+
+
+@pytest.mark.parametrize(
+    "path", ["${{ env.OUTPUT_DIR }}", "${{ vars.OUTPUT_DIR }}", "${{ inputs.dir }}"]
+)
+def test_a_path_taken_from_a_computed_value_is_not_read(path: str) -> None:
+    text = workflow(
+        "ubuntu-latest",
+        LEAKING_STEPS + upload(path),
+        "    env:\n      OUTPUT_DIR: test-results/\n",
+    )
+    assert secret_upload_hits(".github/workflows/e2e.yml", text) == []
+
+
 GITLAB_LEAK = """stages:
   - test
 e2e:
@@ -168,6 +199,14 @@ def test_a_gitlab_variable_that_reads_a_secret_by_its_value_or_by_assigning_itse
     hits = secret_upload_hits(".gitlab-ci.yml", text)
     assert len(hits) == 1, hits
     assert "$ADMIN_PASSWORD" in hits[0]
+
+
+def test_a_gitlab_artifacts_exclude_is_not_read() -> None:
+    text = GITLAB_LEAK.format(when="always", password="$ADMIN_PASSWORD").replace(
+        "      - test-results/\n",
+        "      - test-results/\n    exclude:\n      - test-results/**/*\n",
+    )
+    assert len(secret_upload_hits(".gitlab-ci.yml", text)) == 1
 
 
 def test_a_missing_yaml_reader_refuses_nothing_and_raises_nothing(
