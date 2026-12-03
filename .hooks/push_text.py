@@ -112,9 +112,9 @@ def warn_push_budget(elapsed: float, policy: "ShippingPolicy") -> None:
         )
 
 
-def attempt(
-    problems: list[str], check: "Callable[[], set[str] | None]"
-) -> set[str] | None:
+def attempt[Result](
+    problems: list[str], check: "Callable[[], Result]"
+) -> Result | None:
     """What the check returns; a refusal joins the list, so one push names every failed record."""
     try:
         return check()
@@ -132,15 +132,16 @@ def push_text_checks(root: Path, base: str | None) -> int:
     import plans
     from comments import validate_rules
 
-    try:
-        change_size.judged_stage(root, base, "Complete")
-    except ValueError as error:
-        print(f"Hard Eng: {error}")
-        return 1
     problems: list[str] = []
+    stage = attempt(problems, lambda: change_size.judged_stage(root, base, "Complete"))
     attempt(problems, lambda: plans.validate_records(root, base))
     changed_names = attempt(problems, lambda: validate_rules(root, base))
-    if not os.environ.get("GITHUB_ACTIONS") and not os.environ.get("CI"):
+    if (
+        stage is not None
+        and changed_names is not None
+        and not os.environ.get("GITHUB_ACTIONS")
+        and not os.environ.get("CI")
+    ):
         from local_ui_proof import validate_local_ui_proof
 
         attempt(problems, lambda: validate_local_ui_proof(root, base, changed_names))
