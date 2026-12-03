@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -625,3 +626,98 @@ def test_gitlab_paths_protected_and_hooks_stay_under_limits(tmp_path: Path) -> N
     for hook in sorted((SOURCE / ".hooks").glob("*.py")):
         line_count = len(hook.read_text().splitlines())
         assert line_count <= 1000, f"{hook.name} has {line_count} lines (> 1000)"
+
+
+def _rendered_jobs(tmp_path: Path, shards: int = 0) -> list[dict[str, object]]:
+    repo = _init_repo(tmp_path / "gl-repo", "https://gitlab.com/acme/app.git")
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps(_shipping_gates(shards), indent=2) + "\n"
+    )
+    rendered = str(_plan_setup(repo)["files"][".gitlab-ci.yml"])
+    assert workflow_blocking.workflow_hits(".gitlab-ci.yml", rendered) == []
+    jobs = [
+        cast(dict[str, object], job)
+        for job in yaml.safe_load(rendered).values()
+        if isinstance(job, dict) and "SDK_TOOLS=" in str(job.get("script"))
+    ]
+    assert jobs
+    return jobs
+
+
+def _chosen_tools(
+    tmp_path: Path, job: dict[str, object], impact_output: str, extra: str = ""
+) -> list[str]:
+    """Run the rendered SDK_TOOLS line with a stub impact command and return the list it chooses."""
+    script = cast(list[str], job["script"])[0]
+    line = next(row for row in script.splitlines() if row.startswith("SDK_TOOLS="))
+    variables = cast(dict[str, str], job["variables"])
+    work = tmp_path / "stub"
+    (work / ".hooks").mkdir(parents=True, exist_ok=True)
+    (work / ".hooks/hard-eng.py").write_text(
+        f"import sys\nsys.stdout.write({impact_output!r})\n"
+    )
+    done = subprocess.run(
+        ["bash", "-c", f'{line}\nprintf "%s" "$SDK_TOOLS"'],
+        cwd=work,
+        env={
+            "PATH": os.environ["PATH"],
+            "BASE_SHA": "base",
+            "DEFAULT_SDK_TOOLS": variables["DEFAULT_SDK_TOOLS"],
+            "EXTRA_SDK_TOOLS": extra,
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.split()
+
+
+IMPACT_OUTPUTS = {
+    "docs only": "docs_only=true\nproven=true\n",
+    "python only": "docs_only=false\ntools=uv@latest python@3.12\n",
+    "pinned bun": "docs_only=false\ntools=uv@latest python@3.12\nbun=1.2.3\n",
+    "bun in the tools": "docs_only=false\ntools=uv@latest bun@1.1.0\nbun=1.1.0\n",
+    "no impact output": "",
+}
+
+
+def test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes(
+    tmp_path: Path,
+) -> None:
+    job = _rendered_jobs(tmp_path)[0]
+    chosen = {
+        name: _chosen_tools(tmp_path, job, output)
+        for name, output in IMPACT_OUTPUTS.items()
+    }
+    assert chosen["docs only"] == ["uv@latest", "bun@latest"]
+    assert chosen["python only"] == ["uv@latest", "python@3.12", "bun@latest"]
+    assert chosen["pinned bun"] == ["uv@latest", "python@3.12", "bun@1.2.3"]
+    assert chosen["bun in the tools"] == ["uv@latest", "bun@1.1.0"]
+    assert [tool for tool in chosen["no impact output"] if tool.startswith("bun@")] == [
+        "bun@latest"
+    ]
+    extra = _chosen_tools(tmp_path, job, IMPACT_OUTPUTS["python only"], "bun@1.0.0")
+    assert extra == ["uv@latest", "python@3.12"]
+
+
+def test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs(
+    tmp_path: Path,
+) -> None:
+    import tool_setup
+
+    nothing = tmp_path / "no-bun"
+    nothing.mkdir()
+    with (
+        pytest.raises(ValueError, match="installs its tools with Bun"),
+        tool_setup.mise_launcher(tmp_path / "launchers", {"PATH": str(nothing)}, 5),
+    ):
+        pass
+    for shards in (0, 4):
+        folder = tmp_path / f"shards-{shards}"
+        for job in _rendered_jobs(folder, shards):
+            for name, output in IMPACT_OUTPUTS.items():
+                tools = _chosen_tools(folder, job, output)
+                assert sum(tool.startswith("bun@") for tool in tools) == 1, (
+                    name,
+                    tools,
+                )
