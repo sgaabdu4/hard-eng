@@ -447,6 +447,21 @@ def test_hard_eng_templates_and_a_signed_build_upload_pass(tmp_path: Path) -> No
     assert secret_upload_hits(".gitlab-ci.yml", on_success) == []
 
 
+@pytest.mark.parametrize("context", ["SECRETS", "Secrets", "secrets"])
+def test_a_matrix_selected_secret_read_in_any_letter_case_is_blocked_by_the_full_check(
+    tmp_path: Path, context: str
+) -> None:
+    content = _wf(
+        "      - run: npx playwright test\n        env:\n"
+        f"          PASSWORD: ${{{{ {context}[matrix.name] }}}}\n"
+        "      - uses: actions/upload-artifact@v7\n        if: failure()\n"
+        "        with:\n          path: test-results/\n"
+    )
+    root = _workflow_repo(tmp_path, "e2e.yml", content)
+    with pytest.raises(ValueError, match=r"(?s)CI secret upload:.*e2e.yml:\d+ job"):
+        validate_whole_project(root)
+
+
 def test_a_failure_upload_that_reads_a_secret_is_blocked_by_the_full_check(
     tmp_path: Path,
 ) -> None:
