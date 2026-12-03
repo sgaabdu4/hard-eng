@@ -27,6 +27,7 @@ from conftest import (
     record_challenge,
 )
 from shipping import ShippingError, ShippingPolicy
+from test_push_text_checks import push_check, work_branch
 
 
 def write_policy(root: Path, **changes: object) -> None:
@@ -927,3 +928,39 @@ def test_a_failed_base_lookup_in_ci_leaves_the_check_unchanged(
     monkeypatch.setenv("CI", "true")
     assert ci_owns_checks(root, base) is False
     assert ci_edits(root, base) is False
+
+
+def test_left_to_ci_push_lists_every_failed_record_in_one_refusal(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    work_branch(
+        repository,
+        completed_plan,
+        "changed 0\n" + "line 1\n" * 29,
+        "// eslint-disable-next-line\nf();\n",
+    )
+    (repository / "docs/adr").mkdir(parents=True)
+    (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
+    commit(repository, "record a decision")
+    assert push_check(runner, repository, monkeypatch) == 1
+    shown = capsys.readouterr().out
+    assert "0002-new.md needs an 'Applies to:'" in shown
+    assert "eslint-disable" in shown
+
+
+def test_a_ci_push_warns_when_the_branch_nears_the_commit_cap(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    work_branch(repository, completed_plan, "x = 1\n" + "line 1\n" * 29)
+    for number in range(80):
+        git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
+    assert push_check(runner, repository, monkeypatch) == 0
+    assert "this branch has 81 commits" in capsys.readouterr().out

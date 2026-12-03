@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from shipping import ShippingPolicy
 
 
@@ -110,25 +112,65 @@ def warn_push_budget(elapsed: float, policy: "ShippingPolicy") -> None:
         )
 
 
+def attempt(
+    problems: list[str], check: "Callable[[], set[str] | None]"
+) -> set[str] | None:
+    """What the check returns; a refusal joins the list, so one push names every failed record."""
+    try:
+        return check()
+    except ValueError as error:
+        problems.append(str(error))
+        return None
+
+
 def push_text_checks(root: Path, base: str | None) -> int:
     from ci_setup import push_base, require_ci_base
 
     require_ci_base(base, root)
     base = push_base(root, base)
+    import change_size
+    import plans
+    from comments import validate_rules
+
     try:
-        import change_size
-        import plans
-        from comments import validate_rules
-
         change_size.judged_stage(root, base, "Complete")
-        plans.validate_records(root, base)
-        changed_names = validate_rules(root, base)
-        if not os.environ.get("GITHUB_ACTIONS") and not os.environ.get("CI"):
-            from local_ui_proof import validate_local_ui_proof
-
-            validate_local_ui_proof(root, base, changed_names)
     except ValueError as error:
         print(f"Hard Eng: {error}")
         return 1
+    problems: list[str] = []
+    attempt(problems, lambda: plans.validate_records(root, base))
+    changed_names = attempt(problems, lambda: validate_rules(root, base))
+    if not os.environ.get("GITHUB_ACTIONS") and not os.environ.get("CI"):
+        from local_ui_proof import validate_local_ui_proof
+
+        attempt(problems, lambda: validate_local_ui_proof(root, base, changed_names))
+    if problems:
+        print("\n".join(f"Hard Eng: {problem}" for problem in problems))
+        return 1
     print("Hard Eng: the plan checks and the changed-line text rules passed.")
     return 0
+
+
+def commit_secrets_check(root: Path, base: str | None) -> int:
+    """The push judgements and the commit secret scan; the commit warning runs beside them and prints last."""
+    from threading import Thread
+
+    import change_size
+    from gate_times import gate_budget
+    from gitleaks_scan import commit_secret_scan
+    from project_files import keeping
+
+    note = [""]
+
+    def write_note() -> None:
+        note[0] = change_size.commit_note(root)
+
+    worker = Thread(target=write_note)
+    worker.start()
+    with keeping("references", "listings"):
+        judged = push_text_checks(root, base)
+        scanned = commit_secret_scan(root, base, gate_budget(root))
+    worker.join()
+    if note[0]:
+        print(note[0])
+    return scanned or judged
