@@ -19,6 +19,7 @@ Owners:
 - `.hooks/comments.py`: the change check holds `added`, `removed` and the base `point`; `whole_refusals` calls `validate_whole_project`. `.hooks/text_walls.py` `old_names` is the model for reading renames with one `git diff -M --name-status -z` call.
 - Rule text: `.agents/skills/he/references/workflow.md` (Context line), `.agents/skills/code-review/references/review.md`, `.agents/skills/he-plan/references/ux.md` (Standard patterns route), `.agents/skills/he-plan/references/new-design.md` (Steps 1 and 2). Size limits: `tests/test_skill_links.py` (8,000 bytes per skill, 36,000 per reference).
 - Agent cases: `tests/agent_checks.py`.
+- New projects: `new_project.py` (`SCAFFOLDS` commands, `kept_files`, `drop_template_comments`); tests in `tests/test_new_project.py`.
 Same cause: see the parent plan.
 Single source: one tuple of core doc names in the new module; one starter data file; `rule_files.link_targets` for links.
 
@@ -27,7 +28,8 @@ Single source: one tuple of core doc names in the new module; one starter data f
 Blockers: None
 Handoff: None
 Decisions: the parent plan's Decisions apply in full. Builder notes:
-- New module `.hooks/doc_checks.py` owns the core doc names, the three checks and their headers; whole-project kinds call it with `texts` and `names`; the branch check is called from the change check with the base point.
+- New module `.hooks/doc_checks.py` owns the core doc names, the three checks, the starter match and their headers; whole-project kinds call it with `texts` and `names`; the branch check is called from `comments.validate_suppressions` only when `full` is true, with the base point.
+- `new_project.py` (repository root) deletes a README the starter wrote when `kept_files` held no README, using `doc_checks`' starter match; it sits beside `drop_template_comments`.
 - Starter lines: `.hooks/doc_starters.json` with each starter's name and version and its lines of 30 or more characters, minus generic lines. Build it from the real starter packages (create-vite 9.4.0, create-next-app 16.5.0, `flutter create` app and package, the Appwrite Dart function starter, `bun init`), never from memory.
 - `doc-audit.md` follows the two trial briefs (stale lines; delete with three evidence parts) in Writing Great Skills form. `design-research.md` follows the Gemini draft with the corrections in the parent plan.
 Authority: see the parent plan.
@@ -39,8 +41,10 @@ Doc checks:
 - [ ] A link into a git-ignored folder, a submodule or a symlink passes → `tests/test_doc_checks.py::test_a_link_into_an_ignored_folder_a_submodule_or_a_symlink_passes`.
 - [ ] A core doc that names a file this branch removed fails check → `tests/test_doc_checks.py::test_a_core_doc_that_names_a_file_this_branch_removed_fails_check`.
 - [ ] A README that keeps two starter lines fails check → `tests/test_doc_checks.py::test_a_readme_that_keeps_two_starter_lines_fails_check`.
-- [ ] Plans, ADRs, changelogs, handovers and dot-folders are never read by the doc checks → `tests/test_doc_checks.py::test_plans_adrs_changelogs_handovers_and_dot_folders_are_never_read_by_the_doc_checks`.
+- [ ] Plans, ADRs, changelogs, handovers and dot-folders other than the Copilot rule file are never read by the doc checks → `tests/test_doc_checks.py::test_plans_adrs_changelogs_handovers_and_dot_folders_other_than_the_copilot_rule_file_are_never_read`.
 - [ ] A branch that deletes no file makes no extra git call → `tests/test_doc_checks.py::test_a_branch_that_deletes_no_file_makes_no_extra_git_call`.
+- [ ] A quick check runs none of the doc checks → `tests/test_doc_checks.py::test_a_quick_check_runs_none_of_the_doc_checks`.
+- [ ] A new project made from a starter keeps no starter README → `tests/test_new_project.py::test_a_new_project_made_from_a_starter_keeps_no_starter_readme`.
 
 Rule text:
 - [ ] The UX rules route an unsettled pattern to design research → N/A — rule text; `tests/test_skill_links.py`; agent cases in Verification.
