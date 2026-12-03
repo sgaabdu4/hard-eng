@@ -249,6 +249,33 @@ def test_a_change_of_hidden_or_aria_busy_alone_wakes_the_frame_log(
     ]
 
 
+def test_text_hidden_only_by_opacity_still_counts_as_text_and_is_no_blank_main(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "opacity",
+        WRAP_ROWS
+        + "let n = 0; document.getElementById('go').onclick = () => { n++; rows.style.opacity = '0'; "
+        "if (n === 2) app.insertAdjacentHTML('beforeend', '<progress></progress>'); "
+        "setTimeout(() => { rows.style.opacity = '1'; window.done = n; }, 300); };",
+    )
+    assert flashes(tmp_path, site, browser, "opacity", "go", "go") == []
+
+
+def test_a_loading_state_that_is_already_below_the_share_before_the_action_is_not_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "early",
+        f"app.innerHTML = '{LOADING}'; "
+        "document.getElementById('go').onclick = () => { "
+        f"app.innerHTML = '{LOADING}'; window.done = 1; }};",
+    )
+    assert flashes(tmp_path, site, browser, "early") == []
+
+
 BAR = '<div role=progressbar aria-busy=true style="width:24px;height:24px;background:#00b"></div>'
 
 
@@ -364,6 +391,8 @@ def test_both_rule_texts_state_the_one_document_and_the_remount_window_limits() 
         text = (SOURCE / path).read_text()
         assert "inside one document" in text, path
         assert f"{LIMITS['remount_window_ms'] // 1000} s" in text, path
+        assert "hidden only by `opacity` counts as visible" in text, path
+        assert "judged from its start" in text, path
 
 
 PRESS_PAGE = (
