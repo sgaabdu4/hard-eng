@@ -1,0 +1,55 @@
+# Doc audit
+
+On request only ("audit the docs", "remove stale docs"). No command, no hook. Read only until each finding has evidence; no installs, builds or tests.
+
+## Scope
+
+| Pass | Reads | Never reads |
+| --- | --- | --- |
+| Stale lines | Core docs: each `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`, `DESIGN.md`, `UI-LIBRARY.md`, `CONTRIBUTING.md`, `ARCHITECTURE.md`, `.github/copilot-instructions.md`, and each doc they link or name by path | Plans, ADRs, changelogs, handovers, todo lists, dot-folders, generated files |
+| Delete | Handoff notes, session notes, issue logs, e2e evidence, research notes, finished plans of the project (such as `docs/plans/`) | Core docs, Hard Eng plans (`features/`, `PLAN.md`), ADRs, dot-folders |
+
+## Stale lines
+
+- Claim = a doc line that states a fact: path, command, script, env var, flag, port, token value, version, runtime, scope, count, screen, route, role or behavior.
+- Check each claim against the code that owns it:
+
+| Claim | Check |
+| --- | --- |
+| Path, file name | File exists (`git ls-files`) |
+| Command, script | Manifest scripts, Makefile, CI files |
+| Env var, flag, port | Code that reads it, config files |
+| Version, runtime, scope | Manifest, lockfile, CI, config |
+| Token value, count | Token files; count the items |
+| Behavior | Read the code that does it; a path or config check alone misses it |
+
+- Finding = doc `file:line` + code `file:line` or commit that shows the truth. No evidence → no finding.
+- One empty search proves nothing is gone. Search again with another spelling, `git log -S` or `git ls-tree` before any finding.
+- Confidence high or medium; drop the rest.
+- Fix each finding at the cause: write the current truth in the line, or delete the line when nothing true remains. Never fix from memory or from another doc.
+- Prose wall = a section of 8+ lines of running prose that a table or short list says shorter. Style note with the line range, not a fault; rewrite it per [Writing Great Skills](../../writing-great-skills/SKILL.md).
+
+Report one table per project, then counts and the docs found clean:
+
+| Kind | Doc:line | Claim (≤15 words) | Truth in code | Confidence |
+| --- | --- | --- | --- | --- |
+
+## Delete
+
+A doc is a delete candidate only with all three, each with evidence:
+
+| Part | Evidence |
+| --- | --- |
+| Finished | The work is done, removed or replaced: commit, code `file:line` or a newer doc that supersedes it |
+| Facts kept | Each still-true fact lives elsewhere (name where), or nobody needs it |
+| Mentions | Each link and path mention of the doc is found and fixed in the same change: `git grep -n` by file name and by path; a mention in another deleted doc needs no fix |
+
+- A part missing → unsure: list it, never delete it. Old run folders with no retention rule are unsure.
+- A finished project plan is a candidate on the same evidence. A Hard Eng plan or an ADR never is.
+- A doc that holds personal data (names, emails, phone numbers) → mark `privacy`; never quote the data.
+- Report delete and unsure rows only, with the count of docs kept:
+
+| Doc | Verdict | Finished | Facts kept | Mentions to fix | Privacy |
+| --- | --- | --- | --- | --- | --- |
+
+- Delete only the rows with all three parts, fix every mention in the same change, and list each deletion in the reply.
