@@ -68,7 +68,7 @@ Execution: One builder (Sonnet, high), failing tests first, then focused tests a
 
 - A branch rebased in another checkout has no H0 in its reflog, so it gets no carry and asks for a review, as today.
 - The `challenge` command adds about 5 git calls when no record matches. No hook runs it.
-- Client suites with clock faults fail under the zone on their next update; the project fixes the test (one CI round at most).
+- A client test that depends on the local date can fail under the zone on its next update, when the run falls between 10:00 and 24:00 UTC; the project fixes the test (one CI round at most). A run outside those hours can still pass.
 
 ## ux_reference
 

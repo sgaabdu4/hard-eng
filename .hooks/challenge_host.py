@@ -393,7 +393,8 @@ def shown(root: Path, revision: str) -> bool:
 
 def at_branch_point(root: Path, base: str | None) -> bool:
     """Whether no `--base` is given, or it names the branch point itself, which asks for the review of the whole branch."""
-    return base is None or covered_point(root, base)[0] == default_branch_point(root)
+    point = default_branch_point(root)
+    return base is None or (point is not None and covered_point(root, base)[0] == point)
 
 
 def ask(root: Path, base: str | None, host: str | None) -> int:
