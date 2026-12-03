@@ -269,14 +269,16 @@ def test_a_loading_state_that_is_already_below_the_share_before_the_action_is_no
     spa(
         tmp_path,
         "early",
-        f"app.innerHTML = '{LOADING}'; "
+        "setTimeout(() => { app.innerHTML = '<p>Unit 0B rent paid on time</p>' "
+        f"+ '{NAMED_BAR}'; }}, 50); "
         "document.getElementById('go').onclick = () => { "
-        f"app.innerHTML = '{LOADING}'; window.done = 1; }};",
+        f"app.innerHTML = '{LOADING}' + '{NAMED_BAR}'; window.done = 1; }};",
     )
     assert flashes(tmp_path, site, browser, "early") == []
 
 
 BAR = '<div role=progressbar aria-busy=true style="width:24px;height:24px;background:#00b"></div>'
+NAMED_BAR = BAR.replace("role=progressbar", "role=progressbar aria-label=Refreshing")
 
 
 def test_a_list_filtered_to_one_row_and_then_refreshed_in_place_passes(
