@@ -93,14 +93,14 @@ def test_left_to_ci_push_lists_the_plan_stage_and_each_invalid_record_together(
     (repository / "docs/adr").mkdir(parents=True)
     (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
     (repository / "docs/requirements.md").write_text(
-        "# Requirements\n\n## REQ-ONE-TWO\n\nA definition with no proof line.\n"
+        "# Requirements\n\n## HE-lowercase\n\nA definition.\n"
     )
     commit(repository, "record a decision and a requirement")
     assert push_check(runner, repository, monkeypatch) == 1
     shown = capsys.readouterr().out
     assert "plan is Ready; this check requires Complete" in shown
     assert "0002-new.md needs an 'Applies to:'" in shown
-    assert "REQ-ONE-TWO needs a definition" in shown
+    assert "heading HE-lowercase is not a valid requirement ID" in shown
 
 
 def test_a_complete_plan_push_lists_an_invalid_decision_and_an_invalid_requirement_together(
@@ -114,13 +114,13 @@ def test_a_complete_plan_push_lists_an_invalid_decision_and_an_invalid_requireme
     (repository / "docs/adr").mkdir(parents=True)
     (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
     (repository / "docs/requirements.md").write_text(
-        "# Requirements\n\n## REQ-ONE-TWO\n\nA definition with no proof line.\n"
+        "# Requirements\n\n## HE-lowercase\n\nA definition.\n"
     )
     commit(repository, "record a decision and a requirement")
     assert push_check(runner, repository, monkeypatch) == 1
     shown = capsys.readouterr().out
     assert "0002-new.md needs an 'Applies to:'" in shown
-    assert "REQ-ONE-TWO needs a definition" in shown
+    assert "heading HE-lowercase is not a valid requirement ID" in shown
 
 
 def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
