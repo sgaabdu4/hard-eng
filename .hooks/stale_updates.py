@@ -25,6 +25,7 @@ from tidy_guards import (
     idle,
     idle_worktree,
     inside,
+    locked,
     logged_ids,
     next_build_cache,
     note,
@@ -68,6 +69,8 @@ def abandoned(path: Path, owner: re.Match[str] | None) -> bool:
         return not alive(int(owner[1]))
     if not path.exists():
         return True
+    if locked(path.parent):
+        return False
     hours = 6 if path.name == "candidate" else 24
     try:
         return time.time() - path.parent.stat().st_mtime > hours * 3600
@@ -89,6 +92,7 @@ def sweep_temporary() -> None:
                         and path.is_dir()
                         and not path.is_symlink()
                         and time.time() - path.stat().st_mtime > 24 * 3600
+                        and not locked(path)
                     ):
                         shutil.rmtree(path)
 

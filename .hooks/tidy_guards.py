@@ -483,7 +483,7 @@ def scratch_git(
 OWNER_LOCK = "owner.lock"
 
 
-def _ended(copy: Path) -> bool:
+def ended(copy: Path) -> bool:
     """A copy with no lock file is still starting, so only a free lock means the owner ended."""
     try:
         descriptor = os.open(copy / OWNER_LOCK, os.O_RDONLY)
@@ -498,16 +498,21 @@ def _ended(copy: Path) -> bool:
     return True
 
 
+def locked(copy: Path) -> bool:
+    """A new-format copy whose owner still holds its lock; a copy with no lock file is legacy or starting."""
+    return (copy / OWNER_LOCK).exists() and not ended(copy)
+
+
 def copies_folder(root: Path, environment: dict[str, str]) -> Path:
     """The folder for a new copy, after removing the copies whose owner ended."""
     from tool_setup import PUSH_COPIES, temporary_root
 
     folder = temporary_root() / PUSH_COPIES
     folder.mkdir(parents=True, exist_ok=True)
-    ended = [copy for copy in folder.iterdir() if _ended(copy)]
-    for copy in ended:
+    gone = [copy for copy in folder.iterdir() if ended(copy)]
+    for copy in gone:
         shutil.rmtree(copy, ignore_errors=True)
-    if ended:
+    if gone:
         subprocess.run(
             ["git", "worktree", "prune"],
             cwd=root,
