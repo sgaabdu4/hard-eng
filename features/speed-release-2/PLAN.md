@@ -26,7 +26,7 @@ Deliverables: None
 - Issue 851, polled lists keep stable keys and Flutter keeps its shell mounted: Proposal — rule text only, no check: the browser run sees a list redraw but cannot tell a needed redraw from a key fault, and the measure run covers web pages only; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Real iPhone Safari timing: Proposal — stated limit: no desktop or emulated browser run proves real iPhone Safari timing; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Clock and time zone rule for tests: In scope — The testing rules name clock, zone and locale faults
-- A pattern scan for the real clock in tests: Proposal — not built: a scan for `now()` in tests fires on correct uses too, and the far-off zone run finds the faults; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
+- A pattern scan for the real clock in tests: Proposal — not built: a scan for `now()` in tests fires on correct uses too; the far-off zone run finds zone faults only while the UTC+14 date differs from the UTC date (10:00 to 24:00 UTC), and the testing rule tells each test to set its own clock and zone; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Locale faults ("Sept" against "Sep"): Proposal — rule text only: Node and Bun format the same locale differently, and no zone or locale setting catches it; the testing rule says to pin the format through one helper; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Canary install log (one macOS hang on 2026-12-03): Proposal — does not join: release 2 changes no canary code; the step before the next rerun is a per-tool install log; yes — user, request line "join only where a release 2 change touches the same code"
 - Ship record kept per checkout: Proposal — does not join: release 2 changes no ship or merge guard code; yes — user, request line "join only where a release 2 change touches the same code"
@@ -89,7 +89,7 @@ Execution: Step 1 first: one builder (Sonnet, high, the implementation role), fa
 ## Risks + recovery
 
 - Review carry: a carried review could cover a base change that alters the branch's meaning. The carry needs equal raw diffs (paths, modes, blob ids), equal commit messages, an ancestor base, only Hard Eng files in the base change and no review input, CI or hook file; anything else asks for a new review, as today.
-- Test zone: client suites with clock faults fail on their next update. Recovery: the project fixes the test, or sets its own `TZ` on purpose.
+- Test zone: a client test that depends on the local date can fail on its next update when the run falls between 10:00 and 24:00 UTC; a run outside those hours can still pass. Recovery: the project fixes the test to set its own clock and zone.
 - Flash checks: every installed capture is stale once after the update. Recovery: capture again.
 
 ## ux_reference

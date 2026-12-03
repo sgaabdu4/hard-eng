@@ -82,6 +82,7 @@ def test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_har
     code, shown = asked(branch, monkeypatch, capsys)
     assert code == 0
     assert f"Independent review by codex at {head}: clean" in shown
+    assert f"Carried from the clean review at {old}" in shown
     assert challenge_host.requests(branch) == []
     point = git(branch, "merge-base", "HEAD", "main")
     assert challenge._has_clean_challenge(branch, head, point)
