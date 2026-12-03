@@ -5,7 +5,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from ui_capture import WIDTHS, capture
+from ui_capture import PRESS_STYLE, WIDTHS, capture
 
 INPUT = "height:44px;font-size:16px;box-sizing:border-box;width:100%"
 META = "color:#55565c;font-size:14px;margin:0"
@@ -108,7 +108,7 @@ REAL_PATTERNS = {
 def limit_page(tmp_path: Path, body: str) -> None:
     (tmp_path / "pages/limit.html").write_text(
         "<!doctype html><html lang=en><title>Limit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{body}</body>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
 
 

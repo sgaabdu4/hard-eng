@@ -464,6 +464,29 @@ def workflow_mise_token_hits(texts: dict[str, str], skipped: set[str]) -> list[s
     ]
 
 
+def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> list[str]:
+    pipelines = [
+        name
+        for name in texts
+        if (is_workflow(name) or name == ".gitlab-ci.yml")
+        and name not in skipped
+        and not name.startswith(UNOWNED)
+        and (
+            ("upload-artifact" in texts[name] and "secrets" in texts[name].lower())
+            or (name == ".gitlab-ci.yml" and "artifacts" in texts[name])
+        )
+    ]
+    if not pipelines:
+        return []
+    from ci_secret_upload import secret_upload_hits
+
+    return [
+        hit
+        for name in sorted(pipelines)
+        for hit in secret_upload_hits(name, texts[name])
+    ]
+
+
 def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
@@ -509,6 +532,10 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         from ci_cache import MISE_TOKEN_HEADER
 
         kinds.append((MISE_TOKEN_HEADER, mise_hits))
+    if upload_hits := workflow_secret_upload_hits(texts, skipped):
+        from ci_secret_upload import SECRET_UPLOAD_HEADER
+
+        kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])
         for header, found in kinds

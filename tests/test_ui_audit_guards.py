@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 from test_browser import Site, plain_step, session
 from test_ui_quality import pair
-from ui_capture import WIDTHS, capture
+from ui_capture import PRESS_STYLE, WIDTHS, capture, measure_refusal
 from ui_measure import LIMITS
 
 AUDIT_FAULTS = {
@@ -104,7 +104,7 @@ def test_each_runtime_audit_guard_finds_one_fault(
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{body}</body>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
     found = capture(browser, tmp_path, site, "audit")
     for width in WIDTHS:
@@ -248,7 +248,7 @@ def board(tmp_path: Path, name: str, script: str, buttons: str = "") -> None:
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / f"pages/{name}.html").write_text(
         "<!doctype html><html lang=en><title>Board</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style>"
         "<body><main><h1 style='font-size:24px;font-weight:700'>Board</h1>"
         f"{buttons}<p>Ready</p></main><script>{script}</script></body>"
     )
@@ -414,21 +414,9 @@ def test_a_session_without_the_request_delay_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    board(tmp_path, "plain", "")
-    name = session()
-    monkeypatch.setattr(browser, "hold_script_file", lambda: None)
-    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
-    try:
-        browser.require(
-            browser.run_tool(tool, folder, name, "open", f"{site}/plain.html")
-        )
-        code = browser.browser_command(
-            tmp_path, ["measure", "--session", name, "--name", "state"]
-        )
-        assert code == 1
-        assert "request delay" in capsys.readouterr().err
-    finally:
-        browser.run_tool(tool, folder, name, "close")
+    code, error = measure_refusal(tmp_path, site, browser, monkeypatch, capsys, None)
+    assert code == 1
+    assert "request delay" in error
 
 
 VALUES_PAGE = (
@@ -765,7 +753,7 @@ def test_display_heading_custom_select_sticky_sidebar_and_parallel_fetches_pass(
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / "pages/clean.html").write_text(
         "<!doctype html><html lang=en><title>Clean</title>"
-        "<style>body{margin:0;font:500 16px sans-serif}</style>"
+        f"<style>body{{margin:0;font:500 16px sans-serif}}{PRESS_STYLE}</style>"
         "<body><div style='display:flex;align-items:flex-start'>"
         "<aside style='position:sticky;top:0;width:120px;height:960px;overflow:visible'>"
         "<div style='height:880px'>Nav</div>"

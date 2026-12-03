@@ -359,6 +359,12 @@ def new_commits_command(
     ]
 
 
+ROLE_ENVIRONMENT = {
+    "freshness": {"POETRY_SOLVER_MIN_RELEASE_AGE": "2"},
+    "tests": {"TZ": "Pacific/Kiritimati"},
+}
+
+
 def run_gate_command(
     role: object,
     command: list[str],
@@ -375,8 +381,7 @@ def run_gate_command(
         from tool_setup import scanner_uv_env
 
         environment = scanner_uv_env(environment)
-    if role == "freshness":
-        environment["POETRY_SOLVER_MIN_RELEASE_AGE"] = "2"
+    environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
         if role == "ci-security":
             from update import github_token

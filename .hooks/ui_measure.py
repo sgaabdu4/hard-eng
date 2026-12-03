@@ -29,6 +29,9 @@ LIMITS = {
     "request_hold_ms": 150,
     "action_quiet_ms": 500,
     "action_reaction_ms": 1000,
+    "blank_frames": 2,
+    "remount_window_ms": 1000,
+    "revisit_text_share": 0.5,
 }
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
@@ -72,6 +75,10 @@ FINDING_RULES = {
     "extra-text": "No clutter",
     "field-control": "No clutter",
     "shared-edge": "Alignment",
+    "press-style": "Design system",
+    "blank-main": "States",
+    "frame-remount": "States",
+    "page-loading": "States",
 }
 DECORATION = '[aria-hidden="true"],[role=img]'
 COLOUR_JS = (
@@ -107,6 +114,7 @@ const SIGNS = SIGNS_JSON;
 const log = [];
 Object.defineProperty(window, "__heHold", { value: HOLD });
 Object.defineProperty(window, "__heRequests", { value: log });
+FRAME_LOG_JS
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
 let serial = 0;
 const alone = () => JSON.stringify(["alone", ++serial]);
@@ -190,11 +198,12 @@ AXE_NAMES = {
 MEASURE_SCRIPT = """(async () => {
 const LIMITS = LIMITS_JSON;
 const found = [];
-if (!window.__heHold) return JSON.stringify({ found: [{ rule: "request-delay-missing" }], measured: {} });
+if (!window.__heHold || !window.__heFrames) return JSON.stringify({ found: [{ rule: "request-delay-missing" }], measured: {} });
 SHOWN_JSFN
 const decorated = DECORATED_JSFN;
 const visible = (el) => !decorated(el) && shown(el);
 COLOUR_JSFN
+HIDE_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
 const solid = (el) => {
   const chain = [];
@@ -228,7 +237,7 @@ const selectName = (el) => {
   return (named.map(bare).join(" ") || el.getAttribute("aria-label") || [...(el.labels || [])].map(bare).join(" ")).replace(/\\s+/g, " ").trim();
 };
 const shownText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
-const name = (el) => (shownText(el) || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 30);
+const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^["']./.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
@@ -249,7 +258,7 @@ const inSentence = (el) => {
   }
   return false;
 };
-const factName = (el) => (shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 30);
+const factName = (el) => hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()).slice(0, 30);
 const controlFacts = new Map();
 for (const el of controls) {
   const b = el.getBoundingClientRect();
@@ -490,6 +499,7 @@ for (const el of controls) {
     found.push({ rule: "clipped-control", at: name(el), why: "button text clipped" });
   }
 }
+PRESS_STYLE_JS
 const inScroller = (node, stop) => {
   for (let p = node.parentElement; p && p !== stop; p = p.parentElement) {
     const oy = getComputedStyle(p).overflowY;
@@ -534,6 +544,7 @@ const wavesOf = (list) => {
 const taken = ACTIONS_JSON.map(([ms, verb]) => ({ t: ms - performance.timeOrigin, verb }))
   .filter((c) => c.t > 0)
   .sort((a, b) => a.t - b.t);
+FLASH_FINDINGS_JS
 const runs = new Map();
 for (const e of fetches) runs.set(e.key, [...(runs.get(e.key) || []), e]);
 const polling = (key) => runs.get(key).some((e, i, all) => i > 0 && all[i - 1].responseEnd <= e.startTime && !taken.some((c) => c.t > all[i - 1].startTime && c.t <= e.startTime));
@@ -791,12 +802,24 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
+    from browser import HIDE_JS
+    from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
+
+    script = script.replace("HIDE_JSFN", HIDE_JS)
+    script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
+    script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
 
 
 def hold_script() -> str:
     """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"]))
+    from ui_flash import frame_log
+
+    script = script.replace(
+        "FRAME_LOG_JS",
+        frame_log(LIMITS["remount_window_ms"], LIMITS["revisit_text_share"]),
+    )
     return script.replace("SIGNS_JSON", json.dumps(PREFETCH_SIGNS))
 
 
@@ -855,6 +878,16 @@ def checkout_state(root: Path) -> dict[str, object]:
     }
 
 
+def _route_without_emails(route: str) -> str:
+    import re
+    from urllib.parse import unquote
+
+    from browser import EMAIL
+
+    plain = unquote(route)
+    return re.sub(EMAIL, "[hidden]", plain) if re.search(EMAIL, plain) else route
+
+
 def write_record(
     root: Path,
     image: Path,
@@ -872,7 +905,7 @@ def write_record(
         "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
         "width": width,
         "findings": findings,
-        "route": route,
+        "route": _route_without_emails(route),
         **checkout_state(root),
     }
     if ring_boxes:

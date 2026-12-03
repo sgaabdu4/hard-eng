@@ -7,11 +7,15 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import secrets
 import shlex
+import subprocess
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from challenge import (
+    RESETS,
     VERDICTS,
     announce,
     challenge,
@@ -225,6 +229,155 @@ def finished(root: Path, revision: str) -> dict[str, str]:
     return record if complete and whole else {}
 
 
+REVIEW_INPUTS = frozenset(
+    {
+        "docs/requirements.md",
+        ".agents/models.json",
+        ".hooks/challenge.py",
+        ".hooks/challenge_host.py",
+        ".hooks/models.py",
+        ".gitlab-ci.yml",
+        ".husky/pre-push",
+    }
+)
+REVIEW_FOLDERS = (
+    ".agents/skills/code-review/",
+    ".claude/skills/code-review/",
+    ".claude/rules/",
+    ".github/workflows/",
+)
+REVIEW_REFERENCES = ".agents/skills/code-review/references/*.md"
+HARD_ENG_ENTRY = ".hooks/hard-eng.py"
+MESSAGES = "--format=%B%x00"
+SUBMODULES = "--ignore-submodules=none"
+RAW_DIFF = ("diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", SUBMODULES)
+
+
+def linked_files(root: Path, point: str) -> set[str]:
+    """The files that the rule files and the code-review references link to, read at the branch point."""
+    import rule_files
+    import update
+
+    try:
+        listing = git_text(
+            root,
+            "grep",
+            "-I",
+            "--no-color",
+            "-n",
+            "-e",
+            "",
+            point,
+            "--",
+            *sorted(update.RULE_FILES),
+            REVIEW_REFERENCES,
+        )
+    except subprocess.CalledProcessError:
+        return set()
+    texts: dict[str, list[str]] = {}
+    for row in listing.splitlines():
+        name, _, text = row[len(point) + 1 :].split(":", 2)
+        texts.setdefault(name, []).append(text)
+    linked: set[str] = set()
+    for name, lines in texts.items():
+        for _, line in rule_files.prose_lines("\n".join(lines)):
+            for target in rule_files.link_targets(line):
+                if not rule_files.ELSEWHERE.match(target):
+                    path = unquote(target).partition("#")[0]
+                    linked.add(
+                        posixpath.normpath(
+                            posixpath.join(posixpath.dirname(name), path)
+                        )
+                    )
+    return linked
+
+
+def reads_review(name: str, linked: set[str]) -> bool:
+    import agent_hooks
+    import update
+
+    kept = {*agent_hooks.HOOK_FILES.values(), agent_hooks.CODEX_RULES_FILE}
+    return (
+        name in REVIEW_INPUTS | update.RULE_FILES | kept | {HARD_ENG_ENTRY}
+        or name.startswith(REVIEW_FOLDERS)
+        or any(
+            name == target or name.startswith(target.rstrip("/") + "/")
+            for target in linked
+        )
+    )
+
+
+def carry_source(root: Path, revision: str) -> tuple[str, dict[str, str]]:
+    """The newest completed review of this branch since it was made, as its commit and record, when it is clean and of an earlier head; else nothing."""
+    try:
+        branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
+        entries = git_text(
+            root, "reflog", "--format=%H%x00%gs", f"refs/heads/{branch}"
+        ).splitlines()
+    except subprocess.CalledProcessError:
+        return "", {}
+    for entry in entries:
+        commit, _, subject = entry.partition("\0")
+        if subject.startswith(RESETS):
+            break
+        done = store(root, commit).with_suffix(".json")
+        record = json.loads(done.read_text()) if done.is_file() else {}
+        if record and not record["outcome"].startswith("not done"):
+            clean = commit != revision and record["outcome"] == "clean"
+            return (commit, record) if clean else ("", {})
+    return "", {}
+
+
+def same_change(root: Path, old: tuple[str, str], new: tuple[str, str]) -> bool:
+    """Whether the change from one point to one head is, file for file and blob for blob, the change from the other, with the same commit messages."""
+    (before, first), (after, second) = old, new
+    return git_text(root, *RAW_DIFF, before, first) == git_text(
+        root, *RAW_DIFF, after, second
+    ) and git_text(root, "log", MESSAGES, f"{before}..{first}") == git_text(
+        root, "log", MESSAGES, f"{after}..{second}"
+    )
+
+
+def only_hard_eng_files(root: Path, old: str, point: str) -> bool:
+    """Whether a verified Hard Eng update, and nothing else, brought in what the base gained since `old`, with no file among it that the review read, and no CI or hook file."""
+    import update
+
+    listing = git_text(
+        root, "diff", "--name-only", "--no-renames", SUBMODULES, "-z", old, point
+    )
+    names = {name for name in listing.split("\0") if name}
+    found = update.recorded_revisions(root, old)
+    if not names or found is None or found[0] == found[1]:
+        return False
+    linked = linked_files(root, point)
+    if any(reads_review(name, linked) for name in names):
+        return False
+    return update.proven_installed(root, old, names, *found) == names
+
+
+def carried(root: Path, revision: str) -> dict[str, str]:
+    """A clean review of an earlier head of this branch, set to this head, when a verified Hard Eng update, and nothing else, came in with the new base; written as this head's record, so each reader finds it."""
+    head, record = carry_source(root, revision)
+    point = default_branch_point(root)
+    old = record.get("covers")
+    if not (head and point and isinstance(old, str) and old != point):
+        return {}
+    if git_text(root, "status", "--porcelain", "--untracked-files=all"):
+        return {}
+    try:
+        git_text(root, "merge-base", "--is-ancestor", old, point)
+        if not (
+            same_change(root, (old, head), (point, revision))
+            and only_hard_eng_files(root, old, point)
+        ):
+            return {}
+    except subprocess.CalledProcessError:
+        return {}
+    found = {**record, "revision": revision, "covers": point, "carried_from": head}
+    store(root, revision).with_suffix(".json").write_text(json.dumps(found))
+    return found
+
+
 def reviews_here(root: Path, revision: str) -> bool:
     """Whether this session took the open request for this revision, so it asks for no review of it."""
     path = request_file(root, revision)
@@ -249,7 +402,7 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
 
 def shown(root: Path, revision: str) -> bool:
     """Print the completed review of the whole branch at this revision, when there is one."""
-    if record := finished(root, revision):
+    if record := finished(root, revision) or carried(root, revision):
         announce(
             record["reviewer"],
             revision,
@@ -257,12 +410,24 @@ def shown(root: Path, revision: str) -> bool:
             record.get("fresh", ""),
             record.get("via", ""),
         )
+        if source := record.get("carried_from"):
+            print(
+                f"Carried from the clean review at {source}: the base gained only Hard Eng files."
+            )
         say_fix(root, revision, record["outcome"])
     return bool(record)
 
 
+def at_branch_point(root: Path, base: str | None) -> bool:
+    """Whether no `--base` is given, or it names the branch point itself, which asks for the review of the whole branch."""
+    point = default_branch_point(root)
+    return base is None or (point is not None and covered_point(root, base)[0] == point)
+
+
 def ask(root: Path, base: str | None, host: str | None) -> int:
     current = host_for(host)
+    if at_branch_point(root, base):
+        base = None
     revision = git_text(root, "rev-parse", "HEAD")
     if reviews_here(root, revision):
         raise refusal("this session reviews this revision, so it asks for no review")
@@ -395,7 +560,7 @@ def host_review(
             raise refusal("this session reviews this revision, so it starts no review")
         for path, _ in own_requests(root):
             path.unlink()
-        if base is None and shown(root, revision):
+        if at_branch_point(root, base) and shown(root, revision):
             return 0
         return challenge(root, base, host)
     return ask(root, base, host)
