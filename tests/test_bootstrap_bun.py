@@ -9,10 +9,10 @@ import pytest
 import yaml
 from ci_jobs import bootstrap_bun
 from conftest import WORKFLOW_TEMPLATE
+from freshness import cutoff_moment
 from gate_config import JsonObject
 from test_apple_jobs import generated, migrate
 from test_swift import app_config, impact_module
-from tool_setup import release_cutoff_moment
 
 EXPRESSION = "${{ steps.impact.outputs.bun || 'latest' }}"
 WORKFLOW = ".github/workflows/hard-eng.yml"
@@ -78,7 +78,7 @@ def test_only_releases_under_two_days_old_leave_latest(actions: None) -> None:
 def test_the_ci_bun_choice_keeps_one_answer_for_the_whole_utc_day(
     actions: None,
 ) -> None:
-    cutoff = release_cutoff_moment()
+    cutoff = cutoff_moment()
 
     def at(tag: str, moment: datetime) -> JsonObject:
         return {**release(tag, 0), "published_at": moment.isoformat()}

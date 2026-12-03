@@ -12,7 +12,7 @@ from typing import cast
 
 from gate_config import Gate, JsonObject
 from project_files import KEPT, keeping, parallel_map
-from tool_setup import RELEASE_AGE_SECONDS, release_cutoff_moment
+from tool_setup import RELEASE_AGE_SECONDS, release_cutoff
 
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
 DIGIT_RUN = re.compile(r"\d+")
@@ -31,6 +31,13 @@ Stale = tuple[str, str, str]
 
 _FETCH_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, threading.Event] = {}
+
+
+def cutoff_moment(now: datetime | None = None) -> datetime:
+    """The release cutoff that tool installs use, floored to the UTC day, so one commit gets one answer per day."""
+    return datetime.strptime(release_cutoff(now), "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=UTC
+    )
 
 
 def _cached_or_claim(key: tuple[str, str], url: str) -> tuple[bool, object]:
@@ -249,7 +256,7 @@ def stale_dependencies(
     now: datetime,
     directory: Path | None = None,
 ) -> list[Stale]:
-    cutoff = release_cutoff_moment(now)
+    cutoff = cutoff_moment(now)
     if tool == "bun":
         return bun_rows(text)
     if tool == "deno":
@@ -280,7 +287,7 @@ def age_words(tool: str, now: datetime) -> tuple[str, str]:
     if tool in LIVE_CLOCK_TOOLS:
         return "that is not 2 days old yet", "at least 2 days old"
     cutoff = (
-        f"{release_cutoff_moment(now):%Y-%m-%d %H:%M} UTC "
+        f"{cutoff_moment(now):%Y-%m-%d %H:%M} UTC "
         "(the two-day cutoff counted from the start of the UTC day)"
     )
     return f"released after {cutoff}", f"dated at or before {cutoff}"
@@ -310,7 +317,7 @@ def pub_waiting(
     tool: str, directory: Path, fetch: Fetch, now: datetime
 ) -> Callable[[str], bool]:
     """A release pub cannot resolve yet, because each pin that blocks it has only younger fixes."""
-    cutoff = release_cutoff_moment(now)
+    cutoff = cutoff_moment(now)
 
     def fixed_only_later(name: str, pinned: str) -> bool:
         fixes = [

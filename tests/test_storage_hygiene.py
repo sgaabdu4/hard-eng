@@ -204,7 +204,7 @@ def test_new_push_copy_removes_copies_whose_owner_process_ended(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, revision, scratch = _push_project(tmp_path, monkeypatch)
-    folder = tool_setup.push_copies(scratch)
+    folder = tidy_guards.push_copies(scratch)
     folder.mkdir()
     locker = (
         "import fcntl,sys;lock=open(sys.argv[1],'w');"
@@ -237,12 +237,12 @@ def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hidden, visible = tmp_path / ".hidden", tmp_path / "visible"
-    tool_setup.push_copies(visible).mkdir(parents=True)
+    tidy_guards.push_copies(visible).mkdir(parents=True)
     hidden.mkdir()
     monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(hidden))
     monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
     old = [
-        tool_setup.push_copies(visible) / "hard-eng-push-abcd1234",
+        tidy_guards.push_copies(visible) / "hard-eng-push-abcd1234",
         visible / "hard-eng-look-abcd1234",
         visible / "hard-eng-challenge-abcd1234",
         visible / "hard-eng-rules-abcd1234",
@@ -711,7 +711,7 @@ def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, revision, scratch = _push_project(tmp_path, monkeypatch)
-    folder = tool_setup.push_copies(scratch)
+    folder = tidy_guards.push_copies(scratch)
     folder.mkdir()
     live = _push_copy(root, folder, "hard-eng-push-livelock", revision)
     legacy = _push_copy(root, folder, "hard-eng-push-legacy01", revision)
@@ -740,7 +740,7 @@ def test_a_push_copy_folder_that_another_account_owns_does_not_stop_this_account
     try:
         with ship_actions.snapshot(root, revision, os.environ.copy(), False) as copy:
             assert copy.is_dir()
-            assert tool_setup.push_copies(scratch) in copy.parents
+            assert tidy_guards.push_copies(scratch) in copy.parents
     finally:
         other.chmod(0o755)
-    assert tool_setup.push_copies(scratch) != other
+    assert tidy_guards.push_copies(scratch) != other

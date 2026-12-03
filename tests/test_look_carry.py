@@ -427,7 +427,7 @@ def test_a_look_record_carries_when_a_rebased_branch_is_pushed_by_name_from_anot
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import look_records
-    from tool_setup import PUSH_REF
+    from push_text import PUSH_REF
 
     base = git(project, "branch", "--show-current").strip()
     _, old, rebased = rebased_clean_look(tmp_path, project)
@@ -488,8 +488,8 @@ def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
 def test_the_push_copy_environment_names_the_pushed_local_ref(
     tmp_path: Path, project: Path
 ) -> None:
+    from push_text import PUSH_REF
     from ship_actions import snapshot
-    from tool_setup import PUSH_REF
 
     head = git(project, "rev-parse", "HEAD").strip()
     environment: dict[str, str] = {}

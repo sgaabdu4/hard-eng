@@ -34,6 +34,7 @@ from process_group import (
     report_gate_edits,
 )
 from push_text import (
+    PUSH_REF,
     PUSH_TARGET,
     package_in_submodule,
     push_check,
@@ -57,7 +58,7 @@ from shipping import (
     verify,
 )
 from submodules import update_submodules
-from tool_setup import DART_CACHE, PUSH_REF, TOOL_OWNER
+from tool_setup import DART_CACHE, TOOL_OWNER
 from update import require_current
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

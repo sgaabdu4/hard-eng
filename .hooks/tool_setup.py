@@ -106,10 +106,8 @@ MISE_BINARY = Path("node_modules", MISE_PACKAGE, "bin/mise")
 CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
 DART_CACHE = "HARD_ENG_DART_CACHE"
-PUSH_REF = "HARD_ENG_PUSH_REF"
 RESTARTED = "HARD_ENG_RESTARTED"
 VISIBLE_TEMP = Path("/tmp")
-PUSH_COPIES = "hard-eng-pushes"
 HELD: list[IO[str]] = []
 NOT_INSTALLED = (
     "Tools are not installed yet and cannot be fetched now: {error}. "
@@ -186,15 +184,12 @@ def uvx_scanner(command: list[str]) -> list[str]:
     return command
 
 
-def release_cutoff_moment(now: datetime | None = None) -> datetime:
-    """Newest release time a tool or a freshness check may use, floored to the UTC day so one commit gets one answer per day."""
-    moment = (now or datetime.now(UTC)) - timedelta(seconds=RELEASE_AGE_SECONDS)
-    return moment.replace(hour=0, minute=0, second=0, microsecond=0)
-
-
 def release_cutoff(now: datetime | None = None) -> str:
-    """The cutoff as uv reads it; its cache stays warm for the whole day."""
-    return release_cutoff_moment(now).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Newest release time uvx may use, floored to the UTC day so uv's cache stays warm."""
+    moment = (now or datetime.now(UTC)) - timedelta(seconds=RELEASE_AGE_SECONDS)
+    return moment.replace(hour=0, minute=0, second=0, microsecond=0).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
 
 def scanner_uv_cache() -> Path:
@@ -524,11 +519,6 @@ def temporary_root() -> Path:
     root = Path(tempfile.gettempdir())
     hidden = any(part.startswith(".") for part in root.resolve().parts)
     return VISIBLE_TEMP if hidden else root
-
-
-def push_copies(root: Path) -> Path:
-    """One push-copy folder for each account, because a shared temp root lets the first account's folder lock out the rest."""
-    return root / f"{PUSH_COPIES}-{os.getuid()}"
 
 
 def checkout_storage(shared: Path) -> Path:

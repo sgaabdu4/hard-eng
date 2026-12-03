@@ -503,9 +503,14 @@ def locked(copy: Path) -> bool:
     return (copy / OWNER_LOCK).exists() and not ended(copy)
 
 
+def push_copies(root: Path) -> Path:
+    """One push-copy folder for each account, because a shared temp root lets the first account's folder lock out the rest."""
+    return root / f"hard-eng-pushes-{os.getuid()}"
+
+
 def copies_folder(root: Path, environment: dict[str, str]) -> Path:
     """The folder for a new copy, after removing the copies whose owner ended."""
-    from tool_setup import push_copies, temporary_root
+    from tool_setup import temporary_root
 
     folder = push_copies(temporary_root())
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
