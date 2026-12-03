@@ -829,7 +829,8 @@ def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
     if not quick:
         import change_size
 
-        change_size.commit_note(ROOT)
+        if note := change_size.commit_note(ROOT):
+            print(note)
     elif base:
         from gate_config import changed_files
         from gate_schedule import changed_dart
@@ -886,13 +887,9 @@ def check_command(args: "Namespace") -> int:
         ensure_python_runtime()
     exit_when_stopped()
     if args.commit_secrets:
-        from gate_times import gate_budget
-        from gitleaks_scan import commit_secret_scan
-        from push_text import push_text_checks
+        from push_text import commit_secrets_check
 
-        with keeping("references", "listings"):
-            judged = push_text_checks(ROOT, args.base)
-            return commit_secret_scan(ROOT, args.base, gate_budget(ROOT)) or judged
+        return commit_secrets_check(ROOT, args.base)
     return check(
         base=args.base,
         plan_stage=args.plan_stage,

@@ -831,41 +831,34 @@ def add_commits(root: Path, count: int) -> None:
         git(root, "commit", "--allow-empty", "-qm", f"step {number}")
 
 
-def test_a_full_check_warns_from_80_commits_and_never_refuses(
-    repository: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_full_check_warns_from_80_commits_and_never_refuses(repository: Path) -> None:
     """HE-PR-COMMITS: 79 commits are silent; 80 and 101 warn; the base and no base stay silent."""
     git(repository, "branch", "-M", "main")
     git(repository, "switch", "-qc", "work")
     add_commits(repository, 79)
-    assert change_size.commit_note(repository) is None
-    assert capsys.readouterr().out == ""
+    assert change_size.commit_note(repository) == ""
     add_commits(repository, 1)
-    change_size.commit_note(repository)
-    assert capsys.readouterr().out == (
+    assert change_size.commit_note(repository) == (
         "Hard Eng warning: this branch has 80 commits; ship refuses a PR with more "
-        "than 100 (HE-PR-COMMITS). Ship this work soon, then continue on a new branch.\n"
+        "than 100 (HE-PR-COMMITS). Ship this work soon, then continue on a new branch."
     )
     add_commits(repository, 21)
-    change_size.commit_note(repository)
-    assert capsys.readouterr().out == (
+    assert change_size.commit_note(repository) == (
         "Hard Eng warning: this branch has 101 commits; ship refuses a PR with more "
         "than 100 (HE-PR-COMMITS). Move the oldest finished commits to a PR of their own "
         "and merge it first. Or join neighbour commits on the same base commit: "
         "`git diff <old head> <new head>` must then print nothing; push with "
-        "`--force-with-lease` and never pull the old commits back in.\n"
+        "`--force-with-lease` and never pull the old commits back in."
     )
     git(repository, "switch", "-q", "main")
     git(repository, "merge", "-q", "--ff-only", "work")
-    change_size.commit_note(repository)
-    assert capsys.readouterr().out == ""
+    assert change_size.commit_note(repository) == ""
     git(repository, "branch", "-M", "odd-name")
-    change_size.commit_note(repository)
-    assert capsys.readouterr().out == ""
+    assert change_size.commit_note(repository) == ""
 
 
 def test_the_commit_warning_counts_a_merge_commit_as_github_does(
-    repository: Path, capsys: pytest.CaptureFixture[str]
+    repository: Path,
 ) -> None:
     git(repository, "branch", "-M", "main")
     git(repository, "switch", "-qc", "work")
@@ -874,8 +867,7 @@ def test_the_commit_warning_counts_a_merge_commit_as_github_does(
     add_commits(repository, 1)
     git(repository, "switch", "-q", "work")
     git(repository, "merge", "-q", "--no-ff", "-m", "Merge the side branch", "side")
-    change_size.commit_note(repository)
-    assert "this branch has 80 commits" in capsys.readouterr().out
+    assert "this branch has 80 commits" in change_size.commit_note(repository)
 
 
 def test_gitlab_pipeline_starter_is_not_exempt_from_plan(

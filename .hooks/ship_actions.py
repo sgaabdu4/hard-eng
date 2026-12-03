@@ -578,6 +578,23 @@ def pre_push(root: Path) -> int:
         raise
 
 
+def with_look_problem(
+    root: Path, revision: str, base: str | None, error: ValueError
+) -> str:
+    """The missing review, plus the missing look records when this checkout is the pushed revision and clean."""
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+        return str(error)
+    from local_ui_proof import local_ui_proof_problem
+
+    if (
+        git(root, "rev-parse", "HEAD").strip() == revision
+        and not git(root, "status", "--porcelain").strip()
+        and (problem := local_ui_proof_problem(root, base))
+    ):
+        return f"{error}\nUI evidence: {problem}"
+    return str(error)
+
+
 def check_pushes(root: Path) -> int:
     from challenge import enforce_push_challenge
 
@@ -601,7 +618,10 @@ def check_pushes(root: Path) -> int:
         if set(revision) == {"0"}:
             continue
         resolve_tip = partial(_cached_remote_base, root, policy["base"], remote_tips)
-        enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
+        try:
+            enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
+        except ValueError as error:
+            raise ValueError(with_look_problem(root, revision, base, error)) from error
         passed = spared(root, revision, base)
         if passed and not policy["pre_push_mutation_seconds"]:
             continue
