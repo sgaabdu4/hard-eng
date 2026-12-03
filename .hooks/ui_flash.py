@@ -147,7 +147,7 @@ for (const el of controls) {
 """
 
 
-def frame_log(remount_ms: int, text_share: float) -> str:
+def frame_log(remount_ms: float, text_share: float) -> str:
     """The part of the hold script that logs blank frames, redrawn bars and page-level loading states."""
     return FRAME_LOG_JS.replace("REMOUNT_MS", str(remount_ms)).replace(
         "TEXT_SHARE", str(text_share)
