@@ -241,6 +241,42 @@ def test_a_gitlab_variable_that_reads_a_secret_by_its_value_or_by_assigning_itse
     assert "$ADMIN_PASSWORD" in hits[0]
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CI_E2E_PASSWORD",
+        "GITLAB_ADMIN_PASSWORD",
+        "RUNNER_PASSWORD",
+        "CI_JOB_TOKEN",
+        "CI_REGISTRY_PASSWORD",
+        "CI_DEPLOY_PASSWORD",
+        "CI_DEPENDENCY_PROXY_PASSWORD",
+        "CI_REPOSITORY_URL",
+    ],
+)
+def test_a_gitlab_secret_or_a_project_name_with_a_gitlab_prefix_is_a_read(
+    name: str,
+) -> None:
+    text = GITLAB_LEAK.format(when="always", password=f"${name}")
+    hits = secret_upload_hits(".gitlab-ci.yml", text)
+    assert len(hits) == 1, hits
+    assert f"${name}" in hits[0]
+
+
+@pytest.mark.parametrize(
+    "name", ["CI_COMMIT_SHA", "CI_PROJECT_DIR", "GITLAB_USER_EMAIL", "CI", "KUBECONFIG"]
+)
+def test_a_name_on_the_gitlab_predefined_list_is_not_a_read(name: str) -> None:
+    text = GITLAB_LEAK.format(when="always", password=f"${name}")
+    assert secret_upload_hits(".gitlab-ci.yml", text) == []
+
+
+def test_the_predefined_list_holds_the_names_of_the_gitlab_page() -> None:
+    from ci_secret_upload import PREDEFINED_VARIABLES
+
+    assert len(PREDEFINED_VARIABLES) == 172
+
+
 def test_a_gitlab_artifacts_exclude_is_not_read() -> None:
     text = GITLAB_LEAK.format(when="always", password="$ADMIN_PASSWORD").replace(
         "      - test-results/\n",
@@ -309,7 +345,7 @@ def test_hard_eng_templates_and_a_signed_build_upload_pass(tmp_path: Path) -> No
         "stages:", "variables:\n  PASSWORD: fixed\nstages:"
     )
     assert secret_upload_hits(".gitlab-ci.yml", own_variable) == []
-    predefined = GITLAB_LEAK.format(when="always", password="$CI_JOB_TOKEN")
+    predefined = GITLAB_LEAK.format(when="always", password="$CI_COMMIT_SHA")
     assert secret_upload_hits(".gitlab-ci.yml", predefined) == []
     shell_names = GITLAB_LEAK.format(when="always", password="$HOME/$$LITERAL")
     assert secret_upload_hits(".gitlab-ci.yml", shell_names) == []
