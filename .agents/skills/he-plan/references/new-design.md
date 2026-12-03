@@ -4,7 +4,7 @@ Load for a new visual app with no established visual `DESIGN.md`, or an explicit
 
 ## 1. Reference Hunter
 
-- Before designing, use [Research](../../research/SKILL.md) + `python3 .hooks/hard-eng.py browser capture <url> --session <name> --name <slug>` to find and screenshot 10 real websites in the niche (or every strong real peer when fewer than 10 live public sites exist; for native mobile/desktop apps, capture real product screenshots or reference galleries).
+- Before designing, use [Research](../../research/SKILL.md) + `python3 .hooks/hard-eng.py browser capture <url> --session <name> --name <slug>` to find and screenshot 10 real websites in the niche (or every strong real peer when fewer than 10 live public sites exist; for native mobile/desktop apps, capture real product screenshots or reference galleries). Follow [design-research.md](design-research.md) for evidence labels, source ranking, platform guidance and source access.
 - Inspect what makes each site work: layout structure, typography, color roles, spacing rhythm, and visual hierarchy.
 - Record the admired sites and what each contributed under `## References` in root `DESIGN.md` ([template](../../he/templates/DESIGN.md)), plus candidate design patterns; finalize the chosen direction's tokens and visual system in `DESIGN.md` after the Step 2 pick.
 - Save 3 of the most admired reference screenshots (1–3 when fewer than 3 strong peers exist) in `.hard-eng/refs/` (ignored storage) for Steps 2 and 4.
@@ -12,7 +12,7 @@ Load for a new visual app with no established visual `DESIGN.md`, or an explicit
 ## 2. Three Mockups
 
 - Build 3 distinct visual directions on one local comparison page (or one per available Step 1 reference when fewer than 3 strong peers exist), each grounded in a different Step 1 reference (never minor color swaps).
-- Inspect all directions with `python3 .hooks/hard-eng.py browser` on desktop and mobile, and judge each against the Usability rules in [ux.md](ux.md).
+- Inspect all directions with `python3 .hooks/hard-eng.py browser` on desktop and mobile, and judge each against the Usability rules in [ux.md](ux.md). Compare the directions on goal fit, platform guidance and build cost; name the recommended direction and its flip condition.
 - For a full redesign of an existing app, the comparison page settles visual direction only: show it first so the user picks a direction (in Autonomous mode, document the chosen direction and why per [Participation](../../he/references/workflow.md#participation)), then render that chosen direction inside the running app in an isolated checkout alongside the unmodified app's real Before baseline for `Handoff: Approval`, per `HE-REAL-APP-PREVIEW` ([ux.md](ux.md)).
 - Standalone comparison mockups satisfy the planning preview only when the app has no prior UI; show the rendered comparison page in the conversation and get the user's pick at `Handoff: Approval` before building production UI (in Autonomous mode, document the chosen direction and why per [Participation](../../he/references/workflow.md#participation)).
 
