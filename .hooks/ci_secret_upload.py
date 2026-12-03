@@ -29,7 +29,11 @@ AFTER_FAILURE = {
     "success()": False,
     "cancelled()": False,
 }
-STATUS_CALL = re.compile(r"\b(?:success|failure|always|cancelled)\(\)")
+STATUS_NAMES = "success|failure|always|cancelled"
+STATUS_CALL = re.compile(rf"\b(?:{STATUS_NAMES})\(\)")
+STATUS_COMPARISON = re.compile(
+    rf"({STATUS_NAMES})\(\)(==|!=)(true|false)|(true|false)(==|!=)({STATUS_NAMES})\(\)"
+)
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 SECRET_READ = re.compile(
     r"\bsecrets\.([A-Za-z_][\w-]*)"
@@ -269,6 +273,14 @@ def _primary(tokens: list[str]) -> bool | None:
         if tokens[:1] == [")"]:
             tokens.pop(0)
         return inner
+    match = STATUS_COMPARISON.fullmatch(head)
+    if match:
+        call, operator, literal = (
+            (match[1], match[2], match[3])
+            if match[1]
+            else (match[6], match[5], match[4])
+        )
+        return (AFTER_FAILURE[f"{call}()"] == (literal == "true")) == (operator == "==")
     return AFTER_FAILURE.get(head)
 
 
@@ -299,7 +311,7 @@ def _either(tokens: list[str]) -> bool | None:
 
 
 def uploads_on_failure(condition: str) -> bool:
-    """Whether a GitHub `if:` text lets a step run after a failure. A text with no status function runs only on success. Otherwise, with `failure()` and `always()` true and `success()` and `cancelled()` false, the text counts unless that makes it false; any other test counts as possibly true. Status function names ignore letter case."""
+    """Whether a GitHub `if:` text lets a step run after a failure. A text with no status function runs only on success. Otherwise, with `failure()` and `always()` true and `success()` and `cancelled()` false, the text counts unless that makes it false; any other test counts as possibly true. Status function names ignore letter case, and a status function compared to `true` or `false` is evaluated."""
     plain = "".join(condition.lower().split()).replace("${{", "").replace("}}", "")
     if not STATUS_CALL.search(plain):
         return False

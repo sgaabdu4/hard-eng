@@ -462,6 +462,46 @@ def test_a_matrix_selected_secret_read_in_any_letter_case_is_blocked_by_the_full
         validate_whole_project(root)
 
 
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "failure() == false",
+        "FAILURE() == FALSE",
+        "success() == true",
+        "Success() == True",
+        "failure() != true",
+        "${{ failure() == false }}",
+        "always() && failure() == false",
+        "false == failure()",
+        "false != success()",
+    ],
+)
+def test_a_status_function_compared_to_a_boolean_that_is_false_after_failure_passes(
+    condition: str,
+) -> None:
+    text = workflow("ubuntu-latest", LEAKING_STEPS + upload("test-results/", condition))
+    assert secret_upload_hits(".github/workflows/e2e.yml", text) == []
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "failure() == true",
+        "FAILURE() == TRUE",
+        "success() == false",
+        "failure() != false",
+        "true != success()",
+        "always() == true",
+        "${{ !(success() == true) }}",
+    ],
+)
+def test_a_status_function_compared_to_a_boolean_that_is_true_after_failure_counts(
+    condition: str,
+) -> None:
+    text = workflow("ubuntu-latest", LEAKING_STEPS + upload("test-results/", condition))
+    assert len(secret_upload_hits(".github/workflows/e2e.yml", text)) == 1
+
+
 def test_a_failure_upload_that_reads_a_secret_is_blocked_by_the_full_check(
     tmp_path: Path,
 ) -> None:
