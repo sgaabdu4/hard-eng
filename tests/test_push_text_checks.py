@@ -116,9 +116,12 @@ def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
     tmp_path: Path,
 ) -> None:
     work_branch(repository, completed_plan, "x = 1\n" + "line 1\n" * 29)
-    base = git(repository, "rev-parse", "main").strip()
     for number in range(80):
         git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
+    git(repository, "switch", "-q", "main")
+    git(repository, "commit", "--allow-empty", "-qm", "main moved on")
+    base = git(repository, "rev-parse", "main").strip()
+    git(repository, "switch", "-q", "work")
     clone = tmp_path / "single-branch-clone"
     git(
         tmp_path,
@@ -126,6 +129,7 @@ def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
         repository.as_uri(),
         str(clone),
     )
+    git(clone, "fetch", "-q", "--no-tags", "origin", base)
     assert "main" not in git(clone, "branch", "-a")
     assert push_check(runner, clone, monkeypatch, base) == 0
     assert "this branch has 81 commits" in capsys.readouterr().out

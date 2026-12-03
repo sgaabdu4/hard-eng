@@ -138,7 +138,6 @@ def push_text_checks(root: Path, base: str | None) -> int:
     changed_names = attempt(problems, lambda: validate_rules(root, base))
     if (
         stage is not None
-        and changed_names is not None
         and not os.environ.get("GITHUB_ACTIONS")
         and not os.environ.get("CI")
     ):

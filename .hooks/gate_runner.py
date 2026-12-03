@@ -829,7 +829,7 @@ def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
     if not quick:
         import change_size
 
-        if note := change_size.commit_note(ROOT, base):
+        if note := change_size.commit_note(ROOT):
             print(note)
     elif base:
         from gate_config import changed_files

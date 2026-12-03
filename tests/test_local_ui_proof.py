@@ -692,7 +692,7 @@ def test_push_text_checks_refuses_missing_local_ui_proof(
     assert "UI evidence" in capsys.readouterr().out
 
 
-def test_push_text_checks_skips_the_ui_proof_when_a_changed_line_rule_refuses(
+def test_push_text_checks_lists_a_changed_line_rule_and_missing_ui_proof_together(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -706,7 +706,7 @@ def test_push_text_checks_skips_the_ui_proof_when_a_changed_line_rule_refuses(
     assert push_check(gate_runner, root, monkeypatch) == 1
     shown = capsys.readouterr().out
     assert "eslint-disable" in shown
-    assert "UI evidence" not in shown
+    assert "UI evidence" in shown
 
 
 DESIGN = "# Design\n\n## Overview\nNavy primary.\n"
