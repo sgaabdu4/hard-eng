@@ -18,6 +18,14 @@ BROWSER_OUTPUT = (
     "screenshots",
     "videos",
 )
+AFTER_FAILURE = re.compile(r"(?<!!)\b(?:failure|always)\(\)|!\s*cancelled\(\)")
+SECRET_READ = re.compile(r"\bsecrets\.([A-Za-z_][\w-]*)|\bsecrets\[\s*['\"]([^'\"]+)")
+ALL_SECRETS = re.compile(r"toJSON\(\s*secrets\s*\)")
+ASSIGNED = re.compile(
+    r"(?:^|[\s;&|(])(?:export\s+|local\s+)?([A-Za-z_]\w*)=", re.MULTILINE
+)
+LOOP_VARIABLE = re.compile(r"\bfor\s+([A-Za-z_]\w*)\s+in\b")
+VARIABLE_READ = re.compile(r"\$(?:\{([A-Za-z_]\w*)|([A-Za-z_]\w*))")
 PREDEFINED_VARIABLES = ("CI_", "GITLAB_", "RUNNER_")
 SHELL_VARIABLES = frozenset(
     ("CI", "HOME", "PATH", "PWD", "OLDPWD", "USER", "SHELL", "TMPDIR", "TERM", "LANG")
@@ -32,9 +40,7 @@ def browser_output(paths: str) -> str | None:
 
 def uploads_on_failure(condition: str) -> bool:
     """Whether a GitHub `if:` text runs a step after a failure: `failure()`, `always()` or `!cancelled()`."""
-    return bool(
-        re.search(r"(?<!!)\b(?:failure|always)\(\)|!\s*cancelled\(\)", condition)
-    )
+    return bool(AFTER_FAILURE.search(condition))
 
 
 def _all_strings(value: object) -> list[str]:
@@ -51,11 +57,9 @@ def github_secret_names(*parts: object) -> list[str]:
     """The secrets other than GITHUB_TOKEN that these workflow parts read."""
     names: set[str] = set()
     for text in (text for part in parts for text in _all_strings(part)):
-        for dotted, indexed in re.findall(
-            r"\bsecrets\.([A-Za-z_][\w-]*)|\bsecrets\[\s*['\"]([^'\"]+)", text
-        ):
+        for dotted, indexed in SECRET_READ.findall(text):
             names.add(dotted or indexed)
-        if re.search(r"toJSON\(\s*secrets\s*\)", text):
+        if ALL_SECRETS.search(text):
             names.add("secrets")
     return sorted(name for name in names if name.upper() != "GITHUB_TOKEN")
 
@@ -63,18 +67,8 @@ def github_secret_names(*parts: object) -> list[str]:
 def variable_reads(script: str, set_here: Iterable[str] = ()) -> list[str]:
     """The variables a GitLab script reads that GitLab does not define: not `CI_`, `GITLAB_` or `RUNNER_`, not a shell name, not set in the script and not in `set_here`."""
     text = script.replace("$$", "")
-    assigned = set(
-        re.findall(
-            r"(?:^|[\s;&|(])(?:export\s+|local\s+)?([A-Za-z_]\w*)=",
-            text,
-            re.MULTILINE,
-        )
-    )
-    assigned.update(re.findall(r"\bfor\s+([A-Za-z_]\w*)\s+in\b", text))
-    read = {
-        braced or bare
-        for braced, bare in re.findall(r"\$(?:\{([A-Za-z_]\w*)|([A-Za-z_]\w*))", text)
-    }
+    assigned = set(ASSIGNED.findall(text)) | set(LOOP_VARIABLE.findall(text))
+    read = {braced or bare for braced, bare in VARIABLE_READ.findall(text)}
     known = assigned | SHELL_VARIABLES | set(set_here)
     return sorted(
         name for name in read - known if not name.startswith(PREDEFINED_VARIABLES)
@@ -87,17 +81,9 @@ def _line_of(text: str, needle: str) -> int:
 
 
 def _github_upload_hits(name: str, text: str) -> list[str]:
-    try:
-        import yaml
-    except ImportError:
-        return []
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return []
-    jobs = data.get("jobs") if isinstance(data, dict) else None
-    if not isinstance(jobs, dict):
-        return []
+    from ci_cache import workflow_parts
+
+    data, jobs = workflow_parts(text)
     hits: list[str] = []
     for job_name, job in jobs.items():
         if not isinstance(job, dict) or not isinstance(steps := job.get("steps"), list):
