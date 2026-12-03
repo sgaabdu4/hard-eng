@@ -1,6 +1,6 @@
 # Release 2: carry reviews across Hard Eng updates, test in a far-off time zone, and find screen flashes
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -21,7 +21,7 @@ Deliverables: None
 - Issue 851, UX rule for the moments between screens (route transitions, no blank frame, press feedback, reduced motion, cached rows refreshed in place, stable keys for polled lists, a Flutter shell route that stays mounted): In scope — The UX rules name the moments between screens
 - Issue 851, a mutation shows no page-level loading state: In scope — An action that keeps the path and shows a page-level loading state is found
 - Issue 851, `look` reviews the moments between screens: In scope — A blank main finding fails the measure record that look reads
-- Issue 851, no press style: Proposal — built only if a probe on two real project pages agrees with the static `:active` reading on most controls; else moved to a later release; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
+- Issue 851, no press style: In scope — A control with no press style is found, and an active rule that sets scale, is nested or sits in a layer counts, while one behind hover media does not
 - Issue 851, lazy route chunk fallback: Proposal — not covered by a check: the request hold delays fetch and XHR, not script chunks, and a static `fallback={null}` scan fires on boundaries inside a page too; the UX rule names it; the PR says "Refs #851", not "Fixes"; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Issue 851, polled lists keep stable keys and Flutter keeps its shell mounted: Proposal — rule text only, no check: the browser run sees a list redraw but cannot tell a needed redraw from a key fault, and the measure run covers web pages only; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Real iPhone Safari timing: Proposal — stated limit: no desktop or emulated browser run proves real iPhone Safari timing; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
@@ -41,7 +41,7 @@ Deliverables: None
 Owners:
 - Review records: `.hooks/challenge.py` (`store`, `earlier_reviews`, `reviewed_by`, `_has_clean_challenge`), `.hooks/challenge_host.py` (`finished`, `shown`, `host_review`); installed-file test: `.hooks/update.py` (`maybe_installed`, `RULE_FILES`); rule links: `.hooks/rule_files.py` (`link_targets`).
 - Test gate environment: `.hooks/gitleaks_scan.py` (`run_gate_command`).
-- Browser measure: `.hooks/ui_measure.py` (`HOLD_SCRIPT`, `MEASURE_SCRIPT`, `LIMITS`, `FINDING_RULES`); capture freshness: `.hooks/capture_fresh.py` (`TAKING_FILES`).
+- Browser measure: `.hooks/ui_measure.py` (`HOLD_SCRIPT`, `MEASURE_SCRIPT`, `LIMITS`, `FINDING_RULES`) and `.hooks/ui_flash.py` (frame log, flash findings, press-style reader); capture freshness: `.hooks/capture_fresh.py` (`TAKING_FILES`). CI secrets rule: `.hooks/ci_secret_upload.py`, called from `.hooks/whole_project.py`.
 Same cause: Proof lost on a Hard Eng update has three owners: look records (carried since release 1), captures (`TAKING_FILES`, release 1 dropped `bun_reach.py`) and the review record (this release). The review carry copies the look carry's rule: content keys, clean records only.
 Single source: Review inputs: the carry reads `update.RULE_FILES` and the links of `AGENTS.md` and the code-review references at the new base through `rule_files.link_targets`, so the input list has one owner and cannot drift. Test zone: one value in `gitleaks_scan.run_gate_command`; no template copies. Flash limits: `ui_measure.LIMITS`.
 
@@ -60,25 +60,26 @@ Authority: Human-loop: the maintainer said "go" on 2026-12-03 to the release 2 l
 ## Acceptance + steps
 
 Step 1 (`features/speed-release-2/carry-and-zone/PLAN.md`):
-- [ ] A clean review carries across a rebase onto a base that gained only Hard Eng files → `tests/test_challenge_carry.py::test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files`.
-- [ ] A base at the branch point shows the finished review and opens no request → `tests/test_challenge_host.py::test_a_base_at_the_branch_point_shows_the_finished_review_and_opens_no_request`.
-- [ ] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_a_tests_gate_runs_in_a_far_off_zone`.
-- [ ] The testing rules name clock, zone and locale faults → N/A — rule text in `.agents/skills/he/references/testing.md`, no behavior to test; `tests/test_skill_links.py` keeps the file under the size limit.
+- [x] A clean review carries across a rebase onto a base that gained only Hard Eng files → `tests/test_challenge_carry.py::test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files`.
+- [x] A base at the branch point shows the finished review and opens no request → `tests/test_challenge_host.py::test_a_base_at_the_branch_point_shows_the_finished_review_and_opens_no_request`.
+- [x] A tests gate runs in a far-off zone → `tests/test_gitleaks_env.py::test_a_tests_gate_runs_in_a_far_off_zone`.
+- [x] The testing rules name clock, zone and locale faults → N/A — rule text in `.agents/skills/he/references/testing.md`, no behavior to test; `tests/test_skill_links.py` keeps the file under the size limit.
 
 Step 2 (`features/speed-release-2/refusals/PLAN.md`):
-- [ ] An action that empties main for two frames is a blank main → `tests/test_ui_audit_guards.py::test_an_action_that_empties_main_for_two_frames_is_a_blank_main`.
-- [ ] A header redrawn with the same text on navigation is a frame remount → `tests/test_ui_audit_guards.py::test_a_header_redrawn_with_the_same_text_on_navigation_is_a_frame_remount`.
-- [ ] A revisit that replaces content with a loading state is found → `tests/test_ui_audit_guards.py::test_a_revisit_that_replaces_content_with_a_loading_state_is_found`.
-- [ ] An action that keeps the path and shows a page-level loading state is found → `tests/test_ui_audit_guards.py::test_an_action_that_keeps_the_path_and_shows_a_loading_state_is_found`.
-- [ ] A blank main finding fails the measure record that look reads → `tests/test_ui_audit_guards.py::test_a_blank_main_finding_fails_the_measure_record`.
-- [ ] The UX rules name the moments between screens → N/A — rule text in `.agents/skills/he-plan/references/ux.md`, no behavior to test; `tests/test_skill_links.py` keeps the file under the size limit.
-- [ ] A failure upload of browser test output in a job that reads a secret is refused → `tests/test_ci_cache.py::test_a_failure_upload_of_browser_test_output_in_a_job_that_reads_a_secret_is_refused` (GitHub `secrets.X` and a GitLab job that reads a project variable; the real leak shape: GitLab `artifacts: when: on_failure`, `paths: [test-results/]`, script reads `$SEED_USER_PASSWORD`).
-- [ ] Hard Eng's own templates and a success upload of a signed build still pass → `tests/test_ci_cache.py::test_hard_eng_templates_and_a_signed_build_upload_pass`.
-- [ ] A browser measure run of a fixture page keeps its time → N/A — a timing, not a test: `browser measure` on one fixture page, develop against the branch, recorded in Verification.
+- [x] An action that empties main for two frames is a blank main → `tests/test_ui_flash_guards.py::test_an_action_that_empties_main_for_two_frames_is_a_blank_main`.
+- [x] A header redrawn with the same text on navigation is a frame remount → `tests/test_ui_flash_guards.py::test_a_header_redrawn_with_the_same_text_on_navigation_is_a_frame_remount`.
+- [x] A revisit that replaces content with a loading state is found → `tests/test_ui_flash_guards.py::test_a_revisit_that_replaces_content_with_a_loading_state_is_found`.
+- [x] An action that keeps the path and shows a page-level loading state is found → `tests/test_ui_flash_guards.py::test_an_action_that_keeps_the_path_and_shows_a_loading_state_is_found`.
+- [x] A blank main finding fails the measure record that look reads → `tests/test_ui_flash_guards.py::test_a_blank_main_finding_fails_the_measure_record`.
+- [x] A control with no press style is found, and an active rule that sets scale, is nested or sits in a layer counts, while one behind hover media does not → `tests/test_ui_flash_guards.py::test_press_style_reads_active_rules_as_a_phone_does`.
+- [x] The UX rules name the moments between screens → N/A — rule text in `.agents/skills/he-plan/references/ux.md`, no behavior to test; `tests/test_skill_links.py` keeps the file under the size limit.
+- [x] A failure upload of browser test output in a job that reads a secret is refused → `tests/test_ci_secret_upload.py::test_a_failure_upload_of_browser_test_output_in_a_job_that_reads_a_secret_is_refused` (GitHub `secrets.X`); the real leak shape (GitLab `artifacts: when: on_failure`, `paths: [test-results/]`, script reads a project variable): `tests/test_ci_secret_upload.py::test_a_gitlab_job_that_uploads_browser_output_on_failure_while_it_reads_a_variable_is_refused`.
+- [x] Hard Eng's own templates and a success upload of a signed build still pass → `tests/test_ci_secret_upload.py::test_hard_eng_templates_and_a_signed_build_upload_pass`.
+- [x] A browser measure run of a fixture page keeps its time → N/A — a timing, not a test: `browser measure` on one fixture page, develop against the branch, recorded in Verification.
 
 Whole release:
-- [ ] A quiet Stop keeps its modules and git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
-- [ ] A session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged; timed comparison of both hooks in Verification.
+- [x] A quiet Stop keeps its modules and git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
+- [x] A session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged; timed comparison of both hooks in Verification.
 
 ## Baseline + execution
 
@@ -98,11 +99,11 @@ N/A — no visible change in Hard Eng; step 2 changes what the browser measure r
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — each step's tests, the hook timing comparison and the full Complete check.
+Result: Passed
+Evidence: Each step plan records its tests, timings and checks (`features/speed-release-2/carry-and-zone/PLAN.md`, `features/speed-release-2/refusals/PLAN.md`). Step 1 merged to `develop` in PR 855. Across the release, hook timing with 61 alternating runs: quiet Stop 63.2 against 63.0 ms and session start 63.6 against 63.6 ms (step 2 head against `develop` with step 1). The browser measure run keeps its time (median 0.567 against 0.567 s).
 E2E: N/A — no user-facing journey; the changed paths are hook commands and the browser measure script, proven by tests on real git repositories and real pages in Chrome.
-Real service: Required — GitHub (releases and source): the review carry reads the verified release and fetches the source trees; step 1 recorded a Passed real run (`features/speed-release-2/carry-and-zone/PLAN.md`, Real service); step 2 calls no outside service.
-Retro: Pending
+Real service: Passed — GitHub (releases and source): step 1 recorded a Passed real run of the review carry (`features/speed-release-2/carry-and-zone/PLAN.md`, Real service); step 2 calls no outside service.
+Retro: The step 1 merge was refused after green CI because its step plan had no Delivery target line, and the plan checks passed it → None — Hard Eng change in this release; the next release can make the plan check ask for the line on a Complete plan. Review round 6 found client commit IDs in the step 1 plan → a privacy grep of the whole step diff before each review, done for step 2. A Complete check run while a builder ran tests timed out in Semgrep on an unchanged file → Complete checks run alone on the Mac.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
