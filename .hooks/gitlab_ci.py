@@ -847,8 +847,10 @@ def gitlab_pipeline(
     text: str,
 ) -> tuple[dict[object, object], dict[str, dict[object, object]]] | None:
     """The pipeline with its `!reference` values resolved, and its jobs with `extends` merged; None when it does not read."""
-    import yaml
-
+    try:
+        import yaml
+    except ImportError:
+        return None
     try:
         raw = _load_gitlab_yaml(text)
     except yaml.YAMLError:

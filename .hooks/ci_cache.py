@@ -849,9 +849,11 @@ def workflow_parts(text: str) -> tuple[dict[object, object], dict[object, object
     """The workflow mapping and its jobs mapping; both empty when the text is not a workflow."""
     try:
         import yaml
-
+    except ImportError:
+        return {}, {}
+    try:
         data = yaml.safe_load(text)
-    except (ImportError, yaml.YAMLError):
+    except yaml.YAMLError:
         return {}, {}
     jobs = data.get("jobs") if isinstance(data, dict) else None
     return (data, jobs) if isinstance(jobs, dict) else ({}, {})

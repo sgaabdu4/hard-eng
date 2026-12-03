@@ -22,7 +22,7 @@ AFTER_FAILURE = re.compile(r"(?<!!)\b(?:failure|always)\(\)|!\s*cancelled\(\)")
 SECRET_READ = re.compile(r"\bsecrets\.([A-Za-z_][\w-]*)|\bsecrets\[\s*['\"]([^'\"]+)")
 ALL_SECRETS = re.compile(r"toJSON\(\s*secrets\s*\)")
 ASSIGNED = re.compile(
-    r"(?:^|[\s;&|(])(?:export\s+|local\s+)?([A-Za-z_]\w*)=", re.MULTILINE
+    r"(?:^|[\s;&|(])(?:export\s+|local\s+)?([A-Za-z_]\w*)=(\S*)", re.MULTILINE
 )
 LOOP_VARIABLE = re.compile(r"\bfor\s+([A-Za-z_]\w*)\s+in\b")
 VARIABLE_READ = re.compile(r"\$(?:\{[#!]?([A-Za-z_]\w*)|([A-Za-z_]\w*))")
@@ -67,7 +67,11 @@ def github_secret_names(*parts: object) -> list[str]:
 def variable_reads(script: str, set_here: Iterable[str] = ()) -> list[str]:
     """The variables a GitLab script reads that GitLab does not define: not `CI_`, `GITLAB_` or `RUNNER_`, not a shell name, not set in the script and not in `set_here`."""
     text = script.replace("$$", "")
-    assigned = set(ASSIGNED.findall(text)) | set(LOOP_VARIABLE.findall(text))
+    assigned = {
+        name
+        for name, value in ASSIGNED.findall(text)
+        if not re.search(rf"\$\{{?{name}\b", value)
+    } | set(LOOP_VARIABLE.findall(text))
     read = {braced or bare for braced, bare in VARIABLE_READ.findall(text)}
     known = assigned | SHELL_VARIABLES | set(set_here)
     return sorted(
@@ -140,8 +144,12 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
             job.get("script"),
             job.get("after_script"),
         )
-        if isinstance(variables, dict):
-            script += "\n" + "\n".join(str(value) for value in variables.values())
+        script += "\n" + "\n".join(
+            str(value)
+            for holder in (*own, variables)
+            if isinstance(holder, dict)
+            for value in holder.values()
+        )
         set_here = {
             str(key)
             for holder in (*own, variables)
