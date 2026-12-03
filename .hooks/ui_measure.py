@@ -810,7 +810,10 @@ def hold_script() -> str:
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"]))
     from ui_flash import frame_log
 
-    script = script.replace("FRAME_LOG_JS", frame_log(LIMITS["remount_window_ms"]))
+    script = script.replace(
+        "FRAME_LOG_JS",
+        frame_log(LIMITS["remount_window_ms"], LIMITS["revisit_text_share"]),
+    )
     return script.replace("SIGNS_JSON", json.dumps(PREFETCH_SIGNS))
 
 

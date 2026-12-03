@@ -250,6 +250,42 @@ def test_a_change_of_hidden_or_aria_busy_alone_wakes_the_frame_log(
     ]
 
 
+BAR = '<div role=progressbar aria-busy=true style="width:24px;height:24px;background:#00b"></div>'
+
+
+def test_a_list_filtered_to_one_row_and_then_refreshed_in_place_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "refresh",
+        "let n = 0; document.getElementById('go').onclick = () => { n++; "
+        "if (n === 1) app.innerHTML = '<p>Unit 0B rent paid on time</p>'; "
+        "else app.insertAdjacentHTML('beforeend', '<progress></progress>'); window.done = n; };",
+    )
+    assert flashes(tmp_path, site, browser, "refresh", "go", "go") == []
+
+
+def test_a_busy_marker_from_before_the_click_does_not_hide_a_later_loading_state(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "route",
+        f"const home = app.innerHTML; app.insertAdjacentHTML('beforeend', '{BAR}'); "
+        "const show = (path, html) => { history.pushState({}, '', path); app.innerHTML = html; }; "
+        "let n = 0; document.getElementById('go').onclick = () => { n++; "
+        f"if (n === 1) app.innerHTML = '{LOADING}'; "
+        f"else if (n === 2) app.innerHTML = home + '{BAR}'; "
+        f"else if (n === 3) show('/other', '<p>Other page with rows</p>{BAR}'); "
+        f"else show('/route.html', '{LOADING}'); window.done = n; }};",
+    )
+    assert flashes(tmp_path, site, browser, "route", "go", "go", "go", "go") == [
+        ("page-loading", "/route.html"),
+        ("page-loading", "/route.html"),
+    ]
+
+
 PRESS_PAGE = (
     "<style>"
     "#t:active{transform:scale(.98)}#s:active{scale:.98}"

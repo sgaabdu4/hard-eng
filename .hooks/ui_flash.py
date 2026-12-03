@@ -19,7 +19,7 @@ const barsOf = (node, outer) => {
   return [...node.querySelectorAll(BARS)].filter((bar) => !bar.parentElement.closest(INSIDE + "," + BARS));
 };
 const removed = [], added = [];
-const seen = new Set(), longest = new Map();
+const seen = new Set(), settled = new Map();
 let hadMain = false, blankRun = null, busyRun = null, visit = null, lastPath = null, pending = false, tick = 0;
 const watch = (records) => {
   const now = performance.now();
@@ -53,15 +53,15 @@ const sample = () => {
     blankRun.frames++;
   } else blankRun = null;
   const path = location.pathname;
-  if (path !== lastPath) { visit = { revisit: seen.has(path), t: now }; seen.add(path); lastPath = path; }
-  const size = text.length;
+  if (path !== lastPath) { visit = { revisit: seen.has(path), t: now }; seen.add(path); lastPath = path; busyRun = null; }
+  const size = text.length, before = settled.get(path) || 0;
   const busy = Boolean(root) && [...(root.matches(BUSY) ? [root] : []), ...root.querySelectorAll(BUSY)].some(drawn);
-  if (busy) {
-    if (!busyRun) { busyRun = { kind: "loading", t: now, path, revisit: visit.revisit, visitT: visit.t, before: longest.get(path) || 0, size }; frames.push(busyRun); }
+  if (busy && size < TEXT_SHARE * before) {
+    if (!busyRun) { busyRun = { kind: "loading", t: now, path, revisit: visit.revisit, visitT: visit.t, before, size }; frames.push(busyRun); }
     busyRun.size = Math.min(busyRun.size, size);
   } else {
     busyRun = null;
-    longest.set(path, Math.max(size, longest.get(path) || 0));
+    settled.set(path, size);
   }
   if (blank || busy || removed.length) schedule();
 };
@@ -75,7 +75,7 @@ for (const entry of window.__heFrames) {
   if (entry.kind === "blank" && entry.t > firstAction && entry.frames >= LIMITS.blank_frames) found.push({ rule: "blank-main", at: "main", frames: entry.frames });
   if (entry.kind === "remount" && entry.since > firstAction) found.push({ rule: "frame-remount", at: `${entry.tag} ${entry.text}` });
   const keptPath = (e) => taken.some((c) => c.t > e.visitT && c.t < e.t);
-  if (entry.kind === "loading" && entry.t > firstAction && entry.size < LIMITS.revisit_text_share * entry.before && (entry.revisit ? entry.visitT > firstAction : keptPath(entry))) found.push({ rule: "page-loading", at: entry.path });
+  if (entry.kind === "loading" && entry.t > firstAction && (entry.revisit ? entry.visitT > firstAction : keptPath(entry))) found.push({ rule: "page-loading", at: entry.path });
 }
 """
 PRESS_STYLE_JS = r"""const PRESS_PROPS = /^(transform|scale|translate|rotate|opacity|filter|box-shadow|color|border-color|border-(top|right|bottom|left)-color|background.*)$/;
@@ -126,9 +126,11 @@ for (const el of controls) {
 """
 
 
-def frame_log(remount_ms: int) -> str:
+def frame_log(remount_ms: int, text_share: float) -> str:
     """The part of the hold script that logs blank frames, redrawn bars and page-level loading states."""
-    return FRAME_LOG_JS.replace("REMOUNT_MS", str(remount_ms))
+    return FRAME_LOG_JS.replace("REMOUNT_MS", str(remount_ms)).replace(
+        "TEXT_SHARE", str(text_share)
+    )
 
 
 def flash_findings() -> str:
