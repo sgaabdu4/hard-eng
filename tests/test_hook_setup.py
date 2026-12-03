@@ -17,6 +17,7 @@ from conftest import (
     CODEBASE_MEMORY,
     SOURCE,
     commit,
+    copy_product_docs,
     git,
     init,
     isolate_temporary,
@@ -582,8 +583,7 @@ def test_a_clean_hook_event_loads_no_module_that_it_does_not_use(
     isolate_temporary(tmp_path, monkeypatch)
     root = tmp_path / "project"
     init(root)
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (root / name).write_bytes((SOURCE / name).read_bytes())
+    copy_product_docs(root)
     (root / ".hooks").mkdir()
     (root / update.SOURCE_FILE).write_text("{}\n")
     gate = {"name": "check", "command": ["python3", "-c", "pass"]}

@@ -12,7 +12,7 @@ from types import ModuleType
 import project_files
 import pytest
 import yaml
-from conftest import SOURCE, gate, init
+from conftest import SOURCE, gate, init, product_docs
 
 PARSERS: dict[str, Callable[[str], object]] = {
     "JSON": json.loads,
@@ -29,9 +29,7 @@ JAVASCRIPT_MANIFEST = '{"name":"x","scripts":{"test:coverage":"node t.js","test:
 def hooks_project(tmp_path: Path, completed_plan: str) -> Path:
     project = tmp_path / "project"
     init(project)
-    documents = {
-        name: (SOURCE / name).read_text() for name in ("PRODUCT.md", "DESIGN.md")
-    }
+    documents = product_docs()
     for name, text in {"PLAN.md": completed_plan, **documents}.items():
         (project / name).write_text(text)
     shutil.copytree(

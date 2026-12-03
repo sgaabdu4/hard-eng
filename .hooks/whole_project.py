@@ -488,6 +488,7 @@ def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> lis
 
 
 def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
+    from doc_checks import DOC_HEADER, doc_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
@@ -523,6 +524,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         ),
         (MARKDOWN_HEADER, unnamed_markdown(texts)),
         (RULE_FILES_HEADER, rule_file_hits(root, names)),
+        (DOC_HEADER, doc_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),

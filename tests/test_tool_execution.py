@@ -14,7 +14,7 @@ from types import ModuleType
 
 import pytest
 import tool_setup
-from conftest import SOURCE, use_installed_mise
+from conftest import SOURCE, copy_product_docs, use_installed_mise
 from gate_config import Gate, Group, validate_gate, validate_package_services
 from hot_paths import PYTHON_RULES, RULES
 from python_setup import import_configuration
@@ -722,8 +722,7 @@ def test_installed_check_provisions_yaml_and_keeps_real_gate_failures(
 ) -> None:
     original = Path(__file__).resolve().parents[1]
     shutil.copytree(original / ".hooks", tmp_path / ".hooks")
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        shutil.copyfile(original / name, tmp_path / name)
+    copy_product_docs(tmp_path)
     (tmp_path / "pubspec.yaml").write_text("name: fixture\nworkspace:\n  - apps/*\n")
     (tmp_path / "hard-eng.gates.json").write_text(
         json.dumps(

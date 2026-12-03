@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import conftest
 import pytest
 from conftest import SOURCE, commit, git, install_ux_reference, ux_rules_block
 from gate_config import GateConfig
@@ -311,8 +312,7 @@ def install_native_hooks(repository: Path, check: str) -> None:
         repository / ".hooks",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        shutil.copyfile(SOURCE / name, repository / name)
+    conftest.copy_product_docs(repository)
     gate = {"name": "fixture-check", "command": [sys.executable, "-c", check]}
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [], "shared": [gate]})

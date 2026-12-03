@@ -5,7 +5,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import SOURCE, commit, init
+from conftest import SOURCE, commit, copy_product_docs, init
 from gate_config import (
     Gate,
     GateConfig,
@@ -65,8 +65,7 @@ def _js_repo_with_gates(
     (root / "src/index.ts").write_text("export const value: number = 1;\n")
     (root / "README.md").write_text("# Fixture\n")
     (root / "AGENTS.md").write_text("# Rules\n")
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (root / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(root)
     config = json.loads(
         (SOURCE / ".agents/skills/he/templates/hard-eng.javascript.json").read_text()
     )

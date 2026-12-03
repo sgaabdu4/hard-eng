@@ -403,6 +403,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-COMMENT-LINES](.agents/skills/he/references/requirements.md#he-comment-lines) | No multi-line comment blocks or `TODO`/`FIXME`/`HACK`/`XXX` markers. | Check |
 | [HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off) | No suppressions, skips, focused tests, retries, weakened settings, or net assertion loss. | Check |
 | [HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown) | Non-standard Markdown files must be named by another file or deleted. | Check |
+| [HE-LIVING-DOCS](.agents/skills/he/references/requirements.md#he-living-docs) | A core doc links only files that exist, names no file that the branch removed, and keeps no starter README text. | Check |
 | [HE-UI-SOURCE](.agents/skills/he/references/requirements.md#he-ui-source) | Blocks raw tokens, `transition: all`, bad imports, duplicate keys, raw base elements outside `ui_library`, stale `UI-LIBRARY.md`, and token drift. | Check |
 | [HE-ENV-CONFIG](.agents/skills/he/references/requirements.md#he-env-config) | A project with `environments/*.json` keeps non-secret settings there, keeps production apart from the other environments, and reads env vars only in declared config owners; `env-config` lists hits. | Check |
 | [HE-NO-TEXT-WALLS](.agents/skills/he/references/requirements.md#he-no-text-walls) | Screen copy ≤25 words & ≤3 sentences per block (≤20 words/sentence); `text-walls` checks it. | Check |

@@ -29,6 +29,7 @@ from conftest import (
     add_origin,
     commit,
     configure,
+    copy_product_docs,
     gate,
     git,
     hang_one_check,
@@ -641,8 +642,7 @@ def generated_repository(tmp_path: Path) -> Path:
     repository = tmp_path / "repository"
     init(repository)
     configure(repository, [gate("suite", "pass")])
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (repository / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(repository)
     (repository / "src").mkdir()
     (repository / "src/big.py").write_text("line\n" * 1100)
     (repository / "app").mkdir()

@@ -14,7 +14,7 @@ import pytest
 import shipping
 import yaml
 from comments import validate_rules
-from conftest import commit, gate, init
+from conftest import commit, gate, init, product_docs
 from ui_exempt import exemption
 from ui_library import expected_index, index_text
 from ui_tokens import token_facts, token_findings
@@ -331,9 +331,7 @@ def test_raw_button_to_library_journey_end_to_end(
             }
         )
     )
-    (root / "PRODUCT.md").write_text(
-        (Path(__file__).parents[1] / "PRODUCT.md").read_text()
-    )
+    (root / "PRODUCT.md").write_text(product_docs()["PRODUCT.md"])
     with (root / "DESIGN.md").open("a") as design:
         design.write(
             "\n## Overview\n\nA fixture design.\n\n## Components\n\nButton and Modal.\n"
