@@ -1,5 +1,6 @@
 """A clean independent review carries to a rebased head when the base gained only Hard Eng files and nothing that the review read."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import challenge
@@ -8,21 +9,16 @@ import pytest
 from conftest import commit, git
 from test_challenge import big
 from test_challenge_host import ASKER, session
+from test_quick_dart_analysis import write_parts
 
 LINKED = ".agents/skills/he/references/testing.md"
 OTHER = ".agents/skills/he/references/other.md"
 REVIEW = "UNIQUE-REVIEW-TEXT\nVERDICT: clean"
 
 
-def write(root: Path, files: dict[str, str]) -> None:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-
-
 def on_main(branch: Path, files: dict[str, str], message: str) -> None:
     git(branch, "checkout", "-q", "main")
-    write(branch, files)
+    write_parts(branch, files)
     commit(branch, message)
     git(branch, "checkout", "-q", "feature")
 
@@ -62,6 +58,20 @@ def carries(
     return code == 0
 
 
+@pytest.fixture
+def carries_after(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Callable[[dict[str, str]], bool]:
+    """Whether a clean review carries after the base gains these files."""
+
+    def after(files: dict[str, str]) -> bool:
+        reviewed(branch)
+        moved(branch, files)
+        return carries(branch, monkeypatch, capsys)
+
+    return after
+
+
 def test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -80,11 +90,9 @@ def test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_har
 
 
 def test_a_review_does_not_carry_when_the_base_gained_a_project_file(
-    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    carries_after: Callable[[dict[str, str]], bool],
 ) -> None:
-    reviewed(branch)
-    moved(branch, {OTHER: "b\n", "src/app.py": "x = 1\n"})
-    assert not carries(branch, monkeypatch, capsys)
+    assert not carries_after({OTHER: "b\n", "src/app.py": "x = 1\n"})
 
 
 @pytest.mark.parametrize(
@@ -98,28 +106,18 @@ def test_a_review_does_not_carry_when_the_base_gained_a_project_file(
     ],
 )
 def test_a_review_does_not_carry_when_the_base_changed_a_review_input(
-    branch: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    name: str,
+    carries_after: Callable[[dict[str, str]], bool], name: str
 ) -> None:
-    reviewed(branch)
-    moved(branch, {name: "changed\n"})
-    assert not carries(branch, monkeypatch, capsys)
+    assert not carries_after({name: "changed\n"})
 
 
 @pytest.mark.parametrize(
     "name", [".github/workflows/hard-eng.yml", ".gitlab-ci.yml", ".husky/pre-push"]
 )
 def test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file(
-    branch: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    name: str,
+    carries_after: Callable[[dict[str, str]], bool], name: str
 ) -> None:
-    reviewed(branch)
-    moved(branch, {name: "changed\n"})
-    assert not carries(branch, monkeypatch, capsys)
+    assert not carries_after({name: "changed\n"})
 
 
 def test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change(
