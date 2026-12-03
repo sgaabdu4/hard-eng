@@ -12,7 +12,7 @@ from typing import cast
 
 from gate_config import Gate, JsonObject
 from project_files import KEPT, keeping, parallel_map
-from tool_setup import RELEASE_AGE_SECONDS
+from tool_setup import RELEASE_AGE_SECONDS, release_cutoff_moment
 
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
 DIGIT_RUN = re.compile(r"\d+")
@@ -249,7 +249,7 @@ def stale_dependencies(
     now: datetime,
     directory: Path | None = None,
 ) -> list[Stale]:
-    cutoff = now - WAIT
+    cutoff = release_cutoff_moment(now)
     if tool == "bun":
         return bun_rows(text)
     if tool == "deno":
@@ -296,7 +296,7 @@ def pub_waiting(
     tool: str, directory: Path, fetch: Fetch, now: datetime
 ) -> Callable[[str], bool]:
     """A release pub cannot resolve yet, because each pin that blocks it has only younger fixes."""
-    cutoff = now - WAIT
+    cutoff = release_cutoff_moment(now)
 
     def fixed_only_later(name: str, pinned: str) -> bool:
         fixes = [

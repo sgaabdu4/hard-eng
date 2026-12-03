@@ -185,12 +185,15 @@ def uvx_scanner(command: list[str]) -> list[str]:
     return command
 
 
-def release_cutoff(now: datetime | None = None) -> str:
-    """Newest release time uvx may use, floored to the UTC day so uv's cache stays warm."""
+def release_cutoff_moment(now: datetime | None = None) -> datetime:
+    """Newest release time a tool or a freshness check may use, floored to the UTC day so one commit gets one answer per day."""
     moment = (now or datetime.now(UTC)) - timedelta(seconds=RELEASE_AGE_SECONDS)
-    return moment.replace(hour=0, minute=0, second=0, microsecond=0).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    return moment.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def release_cutoff(now: datetime | None = None) -> str:
+    """The cutoff as uv reads it; its cache stays warm for the whole day."""
+    return release_cutoff_moment(now).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def scanner_uv_cache() -> Path:

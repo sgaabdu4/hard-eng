@@ -133,7 +133,7 @@ def test_dart_uses_pub_dates_for_direct_dependencies(tmp_path: Path) -> None:
     assert "web" not in str(failure.value)
     assert registry.requests == [PUB + "http", PUB + "lints"]
     with pytest.raises(ValueError, match=r"http 0\.13\.6 → 1\.6\.0"):
-        check(tmp_path, "dart", report, dart_registry(), "2025-11-12T18:27:57+00:00")
+        check(tmp_path, "dart", report, dart_registry(), "2025-11-13T00:00:00+00:00")
     retracted = json.loads(fixture("pub-http.json"))
     retracted["versions"][-2]["retracted"] = True
     records = {PUB + "http": json.dumps(retracted)}
@@ -165,7 +165,7 @@ PUB_UPGRADE = "pub upgrade --major-versions --unlock-transitive"
     ("dry_run", "now", "message"),
     [
         ("blocked", "2026-11-07T21:00:00+00:00", "waits"),
-        ("blocked", "2026-11-08T13:00:00+00:00", "fails"),
+        ("blocked", "2026-11-09T00:00:00+00:00", "fails"),
         ("resolves", "2026-11-07T21:00:00+00:00", "fails"),
     ],
     ids=["pin-has-only-a-young-fix", "pin-fix-is-due", "upgrade-resolves"],
@@ -222,11 +222,33 @@ def test_uv_uses_pypi_upload_dates(tmp_path: Path) -> None:
         check(tmp_path, "uv", report, Registry(records), "2024-12-04T00:00:00+00:00")
     assert "pytest 8.0.0 → 8.3.4" in str(failure.value)
     with pytest.raises(ValueError, match=r"httpx 0\.27\.0 → 0\.28\.1"):
-        check(tmp_path, "uv", report, Registry(records), "2024-12-08T15:37:22+00:00")
+        check(tmp_path, "uv", report, Registry(records), "2024-12-09T00:00:00+00:00")
     check(tmp_path, "uv", report, Registry(records), "2024-03-04T00:00:00+00:00")
     check(tmp_path, "uv", report, Registry(records), "2024-03-06T00:00:00+00:00")
     with pytest.raises(ValueError, match="uv output is unreadable"):
         check(tmp_path, "uv", "error: failed to fetch", Registry(records))
+
+
+def test_a_release_that_turns_two_days_old_mid_day_keeps_its_verdict_until_utc_midnight() -> (
+    None
+):
+    report = fixture("uv-tree.txt")
+    records = {
+        PYPI + "httpx/json": fixture("pypi-httpx.json"),
+        PYPI + "pytest/json": fixture("pypi-pytest.json"),
+    }
+    verdicts = [
+        stale_dependencies("uv", report, Registry(records), moment(stamp))
+        for stamp in (
+            "2024-12-08T00:00:00+00:00",
+            "2024-12-08T15:37:22+00:00",
+            "2024-12-08T23:59:59+00:00",
+            "2024-12-09T00:00:00+00:00",
+        )
+    ]
+    assert verdicts[0] == verdicts[1] == verdicts[2]
+    assert ("httpx", "0.27.0", "0.28.0") in verdicts[1]
+    assert ("httpx", "0.27.0", "0.28.1") in verdicts[3]
 
 
 def test_uv_counts_a_post_release_as_newer() -> None:
@@ -249,7 +271,7 @@ def test_uv_reads_a_dependency_with_an_extra_once() -> None:
     )
     records = {PYPI + "httpx/json": fixture("pypi-httpx.json")}
     stale = stale_dependencies(
-        "uv", report, Registry(records), moment("2024-12-08T15:37:22+00:00")
+        "uv", report, Registry(records), moment("2024-12-09T00:00:00+00:00")
     )
     assert stale == [("httpx", "0.27.0", "0.28.1")]
 
@@ -944,7 +966,7 @@ def test_a_root_line_with_no_version_is_read() -> None:
     report = "dynv\n└── httpx v0.27.0 (latest: v0.28.1)\n"
     records = {PYPI + "httpx/json": fixture("pypi-httpx.json")}
     stale = stale_dependencies(
-        "uv", report, Registry(records), moment("2024-12-08T15:37:22+00:00")
+        "uv", report, Registry(records), moment("2024-12-09T00:00:00+00:00")
     )
     assert stale == [("httpx", "0.27.0", "0.28.1")]
     with pytest.raises(ValueError, match="no dependency tree"):
