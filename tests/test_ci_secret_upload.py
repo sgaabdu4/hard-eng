@@ -277,6 +277,83 @@ def test_the_predefined_list_holds_the_names_of_the_gitlab_page() -> None:
     assert len(PREDEFINED_VARIABLES) == 172
 
 
+GITLAB_DEFAULTS = """default:
+  before_script:
+    - echo login $ADMIN_PASSWORD
+  after_script:
+    - echo logout
+  artifacts:
+    when: always
+    paths:
+      - test-results/
+e2e:
+  script:
+    - npx playwright test
+"""
+
+
+def gitlab_defaults(job_extra: str = "", head: str = GITLAB_DEFAULTS) -> list[str]:
+    text = head + "".join(f"  {line}\n" for line in job_extra.splitlines())
+    return secret_upload_hits(".gitlab-ci.yml", text)
+
+
+def test_a_job_inherits_the_default_scripts_and_artifacts() -> None:
+    hits = gitlab_defaults()
+    assert len(hits) == 1, hits
+    assert "$ADMIN_PASSWORD" in hits[0]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "before_script: []",
+        "before_script:\n  - echo none",
+        "inherit:\n  default: false",
+        "inherit:\n  default: [after_script, artifacts]",
+        "artifacts:\n  paths:\n    - coverage/",
+        "inherit:\n  default: [before_script]",
+    ],
+    ids=[
+        "empty-before",
+        "own-before",
+        "inherit-none",
+        "inherit-after-only",
+        "own-artifacts",
+        "inherit-before-only-has-no-artifacts",
+    ],
+)
+def test_a_job_that_replaces_or_refuses_a_default_is_not_judged_by_it(
+    extra: str,
+) -> None:
+    assert gitlab_defaults(extra) == []
+
+
+def test_a_default_that_a_job_still_inherits_counts_when_the_list_names_it() -> None:
+    assert len(gitlab_defaults("inherit:\n  default: [before_script, artifacts]")) == 1
+
+
+def test_a_read_after_a_reset_or_in_the_other_script_still_counts() -> None:
+    reset = GITLAB_LEAK.format(when="always", password="$ADMIN_PASSWORD").replace(
+        "  artifacts:", "  after_script:\n    - ADMIN_PASSWORD=none\n  artifacts:"
+    )
+    assert len(secret_upload_hits(".gitlab-ci.yml", reset)) == 1
+    local = GITLAB_LEAK.format(when="always", password="$PW").replace(
+        "  script:\n", "  script:\n    - PW=fixed\n"
+    )
+    assert secret_upload_hits(".gitlab-ci.yml", local) == []
+    other_shell = local.replace(
+        "  artifacts:", "  after_script:\n    - echo $PW\n  artifacts:"
+    )
+    assert len(secret_upload_hits(".gitlab-ci.yml", other_shell)) == 1
+
+
+def test_a_default_variables_block_is_not_a_source_of_local_names() -> None:
+    text = GITLAB_LEAK.format(when="always", password="$PASSWORD").replace(
+        "stages:", "default:\n  variables:\n    PASSWORD: fixed\nstages:", 1
+    )
+    assert len(secret_upload_hits(".gitlab-ci.yml", text)) == 1
+
+
 def test_a_gitlab_artifacts_exclude_is_not_read() -> None:
     text = GITLAB_LEAK.format(when="always", password="$ADMIN_PASSWORD").replace(
         "      - test-results/\n",

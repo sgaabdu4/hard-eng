@@ -229,7 +229,8 @@ def browser_output(paths: str) -> str | None:
 
 
 def _alternatives(condition: str) -> list[str]:
-    parts, depth, start = [], 0, 0
+    parts: list[str] = []
+    depth = start = 0
     for at, char in enumerate(condition):
         depth += (char == "(") - (char == ")")
         if depth == 0 and condition.startswith("||", at):
@@ -270,17 +271,30 @@ def github_secret_names(*parts: object) -> list[str]:
     return sorted(name for name in names if name.upper() != "GITHUB_TOKEN")
 
 
-def variable_reads(script: str, set_here: Iterable[str] = ()) -> list[str]:
-    """The variables a GitLab script reads that GitLab does not define: not on GitLab's predefined list (secret ones such as `CI_JOB_TOKEN` are left off it), not a shell name, not set in the script and not in `set_here`."""
-    text = script.replace("$$", "")
-    assigned = {
-        name
-        for name, value in ASSIGNED.findall(text)
-        if not re.search(rf"\$\{{?{name}\b", value)
-    } | set(LOOP_VARIABLE.findall(text))
-    read = {braced or bare for braced, bare in VARIABLE_READ.findall(text)}
-    known = assigned | SHELL_VARIABLES | set(set_here)
-    return sorted(name for name in read - known - PREDEFINED_VARIABLES)
+def variable_reads(scripts: Iterable[str], set_here: Iterable[str] = ()) -> list[str]:
+    """The variables that these GitLab scripts read and that nothing local sets. Each script runs in its own shell, and a read counts unless an earlier line of the same script set the name or the name is in `set_here`, a shell name or a predefined GitLab name."""
+    reads: set[str] = set()
+    for script in scripts:
+        text = script.replace("$$", "")
+        events = [
+            (match.start(1), False, match[1])
+            for match in ASSIGNED.finditer(text)
+            if not re.search(rf"\$\{{?{match[1]}\b", match[2])
+        ]
+        events += [
+            (match.start(1), False, match[1]) for match in LOOP_VARIABLE.finditer(text)
+        ]
+        events += [
+            (match.start(), True, match[1] or match[2])
+            for match in VARIABLE_READ.finditer(text)
+        ]
+        known = {*SHELL_VARIABLES, *PREDEFINED_VARIABLES, *set_here}
+        for _, is_read, name in sorted(events):
+            if not is_read:
+                known.add(name)
+            elif name not in known:
+                reads.add(name)
+    return sorted(reads)
 
 
 def _line_of(text: str, needle: str) -> int:
@@ -319,6 +333,20 @@ def _github_upload_hits(name: str, text: str) -> list[str]:
     return hits
 
 
+def _inherits(job: dict[object, object], key: str) -> bool:
+    inherit = job.get("inherit")
+    chosen = inherit.get("default", True) if isinstance(inherit, dict) else True
+    return key in chosen if isinstance(chosen, list) else chosen is not False
+
+
+def _effective(
+    job: dict[object, object], default: dict[object, object], key: str
+) -> object:
+    if key in job or not _inherits(job, key):
+        return job.get(key)
+    return default.get(key)
+
+
 def _gitlab_upload_hits(name: str, text: str) -> list[str]:
     from gitlab_ci import gitlab_pipeline, gitlab_script
 
@@ -326,42 +354,34 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
     if pipeline is None:
         return []
     data, jobs = pipeline
-    default = data.get("default")
-    shared = [data.get("before_script"), data.get("after_script")]
-    own = [data.get("variables")]
-    if isinstance(default, dict):
-        shared += [default.get("before_script"), default.get("after_script")]
-        own.append(default.get("variables"))
+    block = data.get("default")
+    default = {
+        **{key: data[key] for key in ("before_script", "after_script") if key in data},
+        **(block if isinstance(block, dict) else {}),
+    }
     hits: list[str] = []
     for job_name, job in jobs.items():
-        artifacts = job.get("artifacts")
+        artifacts = _effective(job, default, "artifacts")
         if not isinstance(artifacts, dict) or str(artifacts.get("when")) not in {
             "on_failure",
             "always",
         }:
             continue
-        paths = gitlab_script(artifacts.get("paths"))
-        variables = job.get("variables")
-        script = gitlab_script(
-            *shared,
-            job.get("before_script"),
-            job.get("script"),
-            job.get("after_script"),
-        )
-        script += "\n" + "\n".join(
-            str(value)
-            for holder in (*own, variables)
+        holders = [
+            holder
+            for holder in (data.get("variables"), job.get("variables"))
             if isinstance(holder, dict)
-            for value in holder.values()
+        ]
+        scripts = [
+            gitlab_script(_effective(job, default, "before_script"), job.get("script")),
+            gitlab_script(_effective(job, default, "after_script")),
+            "\n".join(str(value) for holder in holders for value in holder.values()),
+        ]
+        reads = variable_reads(
+            scripts, {str(key) for holder in holders for key in holder}
         )
-        set_here = {
-            str(key)
-            for holder in (*own, variables)
-            if isinstance(holder, dict)
-            for key in holder
-        }
-        reads = variable_reads(script, set_here)
-        if (first := browser_output(paths)) and reads:
+        first = browser_output(gitlab_script(artifacts.get("paths")))
+        if first and reads:
             hits.append(
                 f"{name}:{_line_of(text, job_name + ':')} job {job_name} keeps {first} "
                 f"when it fails or always runs, and its scripts read "
