@@ -300,6 +300,7 @@ def earlier_reviews(root: Path, revision: str) -> list[tuple[str, str, str]]:
     except subprocess.CalledProcessError:
         return []
     found: dict[str, tuple[str, str]] = {}
+    seen: set[str] = set()
     for entry in entries:
         commit, _, subject = entry.partition("\0")
         if subject.startswith(RESETS):
@@ -313,7 +314,12 @@ def earlier_reviews(root: Path, revision: str) -> list[tuple[str, str, str]]:
         ):
             record = json.loads(path.read_text())
             text = Path(record.get("output", ""))
-            if not record["outcome"].startswith("not done") and text.is_file():
+            if (
+                not record["outcome"].startswith("not done")
+                and text.is_file()
+                and record["output"] not in seen
+            ):
+                seen.add(record["output"])
                 found[commit] = (record["reviewer"], text.read_text(errors="replace"))
     return [(commit, *found[commit]) for commit in found]
 
@@ -765,10 +771,19 @@ def shipping_note(
 def reviewed_by(record: dict[str, str]) -> str:
     """Who reviewed, for the line that shipping prints: a fresh session of the same agent and a session of the host harness are named as such."""
     reviewer, via = record["reviewer"], record.get("via")
+    carried = (
+        f", carried from {source[:12]} across a Hard Eng update"
+        if (source := record.get("carried_from"))
+        else ""
+    )
     if not (fresh := record.get("fresh")):
-        return f"Independent review by {reviewer}" + (f" in a {via}" if via else "")
+        return (
+            f"Independent review by {reviewer}"
+            + (f" in a {via}" if via else "")
+            + carried
+        )
     why = fresh if via else f"other agents failed: {fresh}"
-    return f"{fresh_review(reviewer).capitalize()} ({why})"
+    return f"{fresh_review(reviewer).capitalize()} ({why}){carried}"
 
 
 EXCLUDED_PUSH_BRANCHES = frozenset(

@@ -222,7 +222,32 @@ def test_a_base_at_the_branch_point_shows_the_finished_review_and_opens_no_reque
     assert challenge_host.requests(branch) == []
     session(monkeypatch, {})
     assert challenge_host.host_review(branch, "main", None, (True, "", "")) == 0
-    assert f"Independent review by codex at {revision}: clean" in capsys.readouterr().out
+    assert (
+        f"Independent review by codex at {revision}: clean" in capsys.readouterr().out
+    )
+
+
+def test_ask_shows_a_carried_review_and_opens_no_request(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    big(branch)
+    reviewed = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (reviewed, point), "codex", ("clean", "Looks right."))
+    git(branch, "checkout", "-q", "main")
+    (branch / ".hooks").mkdir()
+    (branch / ".hooks/tool.py").write_text("value = 1\n")
+    commit(branch, "main moves")
+    git(branch, "checkout", "-q", "feature")
+    git(branch, "rebase", "-q", "main")
+    revision = git(branch, "rev-parse", "HEAD")
+    capsys.readouterr()
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(branch, None, None) == 0
+    shown = capsys.readouterr().out
+    assert f"Independent review by codex at {revision}: clean" in shown
+    assert f"Carried from the clean review at {reviewed}" in shown
+    assert challenge_host.requests(branch) == []
 
 
 def asked_again_from_a_base(
