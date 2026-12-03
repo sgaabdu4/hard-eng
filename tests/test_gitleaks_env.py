@@ -58,6 +58,30 @@ def test_gitleaks_runs_without_the_config_variables(tmp_path: Path, seen: Path) 
     assert json.loads(seen.read_text()) == []
 
 
+def offset_in_gate(role: str, directory: Path) -> str:
+    """The UTC offset that a command run by this gate role prints."""
+    command = [sys.executable, "-c", "import time; print(time.strftime('%z'))"]
+    with (directory / "out.txt").open("w+") as out:
+        run_gate_command(role, command, directory, 30, out, sys.stderr)
+        out.seek(0)
+        return out.read().strip()
+
+
+def test_a_tests_gate_runs_in_a_far_off_zone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("TZ", raising=False)
+    assert offset_in_gate("tests", tmp_path) == "+1400"
+
+
+def test_a_zone_set_in_the_environment_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TZ", "UTC")
+    assert offset_in_gate("tests", tmp_path) == "+1400"
+    assert offset_in_gate("lint", tmp_path) == "+0000"
+
+
 def test_the_entry_judge_scans_without_the_config_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
