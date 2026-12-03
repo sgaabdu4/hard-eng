@@ -1008,6 +1008,30 @@ def test_a_ci_push_warns_when_the_branch_nears_the_commit_cap(
     assert "this branch has 81 commits" in capsys.readouterr().out
 
 
+def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    work_branch(repository, completed_plan, "x = 1\n" + "line 1\n" * 29)
+    base = git(repository, "rev-parse", "main").strip()
+    for number in range(80):
+        git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
+    clone = tmp_path / "single-branch-clone"
+    git(
+        tmp_path,
+        *("clone", "-q", "--single-branch", "--branch", "work"),
+        repository.as_uri(),
+        str(clone),
+    )
+    assert "main" not in git(clone, "branch", "-a")
+    assert push_check(runner, clone, monkeypatch, base) == 0
+    assert "this branch has 81 commits" in capsys.readouterr().out
+
+
 def test_a_full_check_prints_the_commit_warning_near_the_cap(
     runner: ModuleType,
     repository: Path,
