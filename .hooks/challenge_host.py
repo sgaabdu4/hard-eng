@@ -349,10 +349,10 @@ def only_hard_eng_files(root: Path, old: str, point: str) -> bool:
     found = update.recorded_revisions(root, old)
     if not names or found is None or found[0] == found[1]:
         return False
-    if update.proven_installed(root, old, names, *found) != names:
-        return False
     linked = linked_files(root, point)
-    return not any(reads_review(name, linked) for name in names)
+    if any(reads_review(name, linked) for name in names):
+        return False
+    return update.proven_installed(root, old, names, *found) == names
 
 
 def carried(root: Path, revision: str) -> dict[str, str]:
@@ -367,8 +367,8 @@ def carried(root: Path, revision: str) -> dict[str, str]:
     try:
         git_text(root, "merge-base", "--is-ancestor", old, point)
         if not (
-            only_hard_eng_files(root, old, point)
-            and same_change(root, (old, head), (point, revision))
+            same_change(root, (old, head), (point, revision))
+            and only_hard_eng_files(root, old, point)
         ):
             return {}
     except subprocess.CalledProcessError:

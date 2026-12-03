@@ -153,15 +153,29 @@ def test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file(
     assert not carries_after({name: "changed\n"})
 
 
-def test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change(
-    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def changed_after_move(branch: Path) -> None:
     reviewed(branch)
     moved(branch, {OTHER: "b\n"})
     (branch / "extra.py").write_text("value = 3\n")
     git(branch, "add", ".")
     git(branch, "commit", "-q", "--amend", "--no-edit")
+
+
+def test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed_after_move(branch)
     assert not carries(branch, monkeypatch, capsys)
+
+
+def test_a_changed_change_never_reaches_the_release_proof(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed_after_move(branch)
+    proof = Mock(return_value=set())
+    monkeypatch.setattr(update, "proven_installed", proof)
+    assert not carries(branch, monkeypatch, capsys)
+    proof.assert_not_called()
 
 
 def test_a_review_does_not_carry_when_a_commit_message_changed(
