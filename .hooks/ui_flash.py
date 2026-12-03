@@ -3,18 +3,15 @@
 FRAME_LOG_JS = r"""const frames = [];
 Object.defineProperty(window, "__heFrames", { value: frames });
 const MEDIA = "img,svg,video,canvas,input,select,textarea";
-const hasText = (el) => {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\S/.test(n.data) && !n.parentElement.closest("script,style,noscript,template")) return true;
-  return false;
-};
 const INSIDE = "main,article,section,aside,dialog,[role=main]";
 const BARS = "header,nav,footer";
 const BUSY = "[aria-busy=true],[role=progressbar],progress";
+const VISIBLE = { checkOpacity: true, checkVisibilityCSS: true };
 const drawn = (el) => {
   const s = getComputedStyle(el), b = el.getBoundingClientRect();
   return b.width > 1 && b.height > 1 && s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0;
 };
+const seesMedia = (root) => [...root.querySelectorAll(MEDIA)].some((el) => el.checkVisibility(VISIBLE) && drawn(el));
 const barText = (el) => (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
 const barsOf = (node, outer) => {
   if (outer || node.nodeType !== 1) return [];
@@ -49,14 +46,15 @@ const sample = () => {
   const main = document.querySelector("main,[role=main]");
   if (main) hadMain = true;
   const root = main || (hadMain ? null : document.body);
-  const blank = !root || !(root.querySelector(MEDIA) || hasText(root));
+  const text = root && root.checkVisibility(VISIBLE) ? root.innerText : "";
+  const blank = !root || !(/\S/.test(text) || seesMedia(root));
   if (blank) {
     if (!blankRun) { blankRun = { kind: "blank", t: now, frames: 0 }; frames.push(blankRun); }
     blankRun.frames++;
   } else blankRun = null;
   const path = location.pathname;
   if (path !== lastPath) { visit = { revisit: seen.has(path), t: now }; seen.add(path); lastPath = path; }
-  const size = root ? root.textContent.length : 0;
+  const size = text.length;
   const busy = Boolean(root) && [...(root.matches(BUSY) ? [root] : []), ...root.querySelectorAll(BUSY)].some(drawn);
   if (busy) {
     if (!busyRun) { busyRun = { kind: "loading", t: now, path, revisit: visit.revisit, visitT: visit.t, before: longest.get(path) || 0, size }; frames.push(busyRun); }
