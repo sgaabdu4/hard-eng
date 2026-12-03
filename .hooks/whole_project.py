@@ -471,7 +471,10 @@ def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> lis
         if (is_workflow(name) or name == ".gitlab-ci.yml")
         and name not in skipped
         and not name.startswith(UNOWNED)
-        and ("upload-artifact" in texts[name] or "artifacts" in texts[name])
+        and (
+            ("upload-artifact" in texts[name] and "secrets" in texts[name])
+            or (name == ".gitlab-ci.yml" and "artifacts" in texts[name])
+        )
     ]
     if not pipelines:
         return []

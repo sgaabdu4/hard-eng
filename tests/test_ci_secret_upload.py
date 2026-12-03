@@ -1,9 +1,11 @@
 """A CI job that keeps browser test output after a failure while it reads a secret is refused, on GitHub and GitLab."""
 
+import sys
 from pathlib import Path
 
 import gitlab_ci
 import pytest
+from ci_cache import mise_token_hits
 from ci_secret_upload import secret_upload_hits
 from conftest import SOURCE
 from test_ci_cache import workflow
@@ -102,6 +104,40 @@ def test_a_gitlab_job_that_uploads_browser_output_on_failure_while_it_reads_a_va
     assert len(hits) == 1, hits
     assert "job e2e" in hits[0]
     assert "ADMIN_PASSWORD" in hits[0]
+
+
+@pytest.mark.parametrize(
+    ("text_before", "text_after"),
+    [
+        ("variables:\n  PASSWORD: $ADMIN_PASSWORD\nstages:", "$PASSWORD"),
+        ("stages:", 'export ADMIN_PASSWORD="$ADMIN_PASSWORD"; echo ok'),
+    ],
+    ids=["global-variable-value", "self-assignment"],
+)
+def test_a_gitlab_variable_that_reads_a_secret_by_its_value_or_by_assigning_itself_is_refused(
+    text_before: str, text_after: str
+) -> None:
+    text = GITLAB_LEAK.format(when="on_failure", password=text_after).replace(
+        "stages:", text_before, 1
+    )
+    hits = secret_upload_hits(".gitlab-ci.yml", text)
+    assert len(hits) == 1, hits
+    assert "$ADMIN_PASSWORD" in hits[0]
+
+
+def test_a_missing_yaml_reader_refuses_nothing_and_raises_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    github = workflow(
+        "ubuntu-latest",
+        f"      - run: mise install\n        env:\n{SECRET_ENV}"
+        + upload("test-results/"),
+    )
+    assert secret_upload_hits(".github/workflows/e2e.yml", github) == []
+    assert mise_token_hits(".github/workflows/e2e.yml", github) == []
+    gitlab = GITLAB_LEAK.format(when="always", password="$ADMIN_PASSWORD")
+    assert secret_upload_hits(".gitlab-ci.yml", gitlab) == []
 
 
 def test_hard_eng_templates_and_a_signed_build_upload_pass(tmp_path: Path) -> None:
