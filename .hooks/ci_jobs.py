@@ -9,7 +9,7 @@ import urllib.request
 from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from collections.abc import Callable
 from contextlib import redirect_stdout, suppress
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -216,9 +216,9 @@ def bootstrap_bun(
         return pinned
     if os.environ.get("GITHUB_ACTIONS") != "true":
         return None
-    from tool_setup import RELEASE_AGE_SECONDS
+    from tool_setup import release_cutoff_moment
 
-    cutoff = datetime.now(UTC) - timedelta(seconds=RELEASE_AGE_SECONDS)
+    cutoff = release_cutoff_moment()
     try:
         versions = [
             released_bun(release, cutoff) for release in (releases or bun_releases)()

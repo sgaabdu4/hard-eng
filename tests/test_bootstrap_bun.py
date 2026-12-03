@@ -12,6 +12,7 @@ from conftest import WORKFLOW_TEMPLATE
 from gate_config import JsonObject
 from test_apple_jobs import generated, migrate
 from test_swift import app_config, impact_module
+from tool_setup import release_cutoff_moment
 
 EXPRESSION = "${{ steps.impact.outputs.bun || 'latest' }}"
 WORKFLOW = ".github/workflows/hard-eng.yml"
@@ -72,6 +73,21 @@ def test_a_failed_lookup_leaves_latest(actions: None, failure: Exception) -> Non
 
 def test_only_releases_under_two_days_old_leave_latest(actions: None) -> None:
     assert bootstrap_bun([], lambda: [release("bun-v1.4.4", 0.1)]) is None
+
+
+def test_the_ci_bun_choice_keeps_one_answer_for_the_whole_utc_day(
+    actions: None,
+) -> None:
+    cutoff = release_cutoff_moment()
+
+    def at(tag: str, moment: datetime) -> JsonObject:
+        return {**release(tag, 0), "published_at": moment.isoformat()}
+
+    releases = [
+        at("bun-v1.4.4", cutoff - timedelta(seconds=1)),
+        at("bun-v1.4.5", cutoff + timedelta(seconds=1)),
+    ]
+    assert bootstrap_bun([], lambda: releases) == "1.4.4"
 
 
 def proven(_base: str) -> bool:
