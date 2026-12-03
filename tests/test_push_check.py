@@ -23,6 +23,7 @@ from conftest import (
     default_policy,
     gate,
     git,
+    hook_files,
     init,
     record_challenge,
 )
@@ -251,7 +252,7 @@ class Pushed:
         git(self.root, "branch", "-M", "main")
         hooks = self.root / ".hooks"
         hooks.mkdir()
-        for source in (Path(__file__).resolve().parents[1] / ".hooks").glob("*.py"):
+        for source in hook_files():
             (hooks / source.name).write_bytes(source.read_bytes())
         (self.root / ".gitignore").write_text("__pycache__/\ninstalled.flag\n")
         self.write_config()

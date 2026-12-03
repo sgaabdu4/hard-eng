@@ -527,10 +527,9 @@ def test_feature_plan_is_selected_without_unrelated_draft(
 def test_native_cli_plan_stage_and_missing_plan(
     runner: ModuleType, tmp_path: Path
 ) -> None:
-    source = Path(__file__).resolve().parents[1]
     hooks = tmp_path / ".hooks"
     hooks.mkdir()
-    for path in (source / ".hooks").glob("*.py"):
+    for path in conftest.hook_files():
         (hooks / path.name).write_bytes(path.read_bytes())
     install_ux_reference(tmp_path)
     (tmp_path / "hard-eng.gates.json").write_text(

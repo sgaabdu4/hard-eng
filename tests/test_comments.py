@@ -9,7 +9,7 @@ from types import ModuleType
 
 import pytest
 from comments import RETRY_WORDS, validate_comments, validate_suppressions
-from conftest import SOURCE, commit, copy_product_docs, git, init
+from conftest import commit, copy_product_docs, git, hook_files, init
 from shipping import ShippingPolicy
 from switch_off_forms import (
     RETRY_FORMS,
@@ -167,7 +167,7 @@ def pre_push_repo(tmp_path: Path, shipping_policy: ShippingPolicy) -> Path:
     git(tmp_path, "init", "--bare", "-q", str(bare))
     git(root, "branch", "-M", "main")
     (root / ".hooks").mkdir()
-    for source in (SOURCE / ".hooks").glob("*.py"):
+    for source in hook_files():
         (root / ".hooks" / source.name).write_bytes(source.read_bytes())
     copy_product_docs(root)
     check = {"name": "noop", "command": ["python3", "-c", "pass"]}

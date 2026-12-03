@@ -11,7 +11,7 @@ from types import ModuleType
 import process_group
 import pytest
 import reports
-from conftest import SOURCE, commit, default_policy, init
+from conftest import commit, default_policy, hook_files, init
 
 SLEEPER = (
     "import os, pathlib, time\n"
@@ -34,7 +34,7 @@ def start_hook(tmp_path: Path, check: str) -> tuple[subprocess.Popen[str], Path]
     (root / ".hooks").mkdir()
     (root / ".hooks/hard-eng.py").write_text(check)
     revision = commit(root, "slow check").strip()
-    for source in (SOURCE / ".hooks").glob("*.py"):
+    for source in hook_files():
         (root / ".hooks" / source.name).write_bytes(source.read_bytes())
     pushed = tmp_path / "pushed"
     pushed.write_text(f"refs/heads/task {revision} refs/heads/task {revision}\n")
