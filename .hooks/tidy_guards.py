@@ -505,10 +505,10 @@ def locked(copy: Path) -> bool:
 
 def copies_folder(root: Path, environment: dict[str, str]) -> Path:
     """The folder for a new copy, after removing the copies whose owner ended."""
-    from tool_setup import PUSH_COPIES, temporary_root
+    from tool_setup import push_copies, temporary_root
 
-    folder = temporary_root() / PUSH_COPIES
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = push_copies(temporary_root())
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     gone = [copy for copy in folder.iterdir() if ended(copy)]
     for copy in gone:
         shutil.rmtree(copy, ignore_errors=True)

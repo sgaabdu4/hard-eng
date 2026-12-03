@@ -197,7 +197,7 @@ def test_new_push_copy_removes_copies_whose_owner_process_ended(
     scratch = tmp_path / "tmp"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
-    folder = scratch / "hard-eng-pushes"
+    folder = tool_setup.push_copies(scratch)
     folder.mkdir()
     locker = (
         "import fcntl,sys;lock=open(sys.argv[1],'w');"
@@ -230,12 +230,12 @@ def test_sweep_temporary_scans_visible_temp_root_when_tmpdir_is_hidden(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hidden, visible = tmp_path / ".hidden", tmp_path / "visible"
-    (visible / "hard-eng-pushes").mkdir(parents=True)
+    tool_setup.push_copies(visible).mkdir(parents=True)
     hidden.mkdir()
     monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(hidden))
     monkeypatch.setattr(tool_setup, "VISIBLE_TEMP", visible)
     old = [
-        visible / "hard-eng-pushes/hard-eng-push-abcd1234",
+        tool_setup.push_copies(visible) / "hard-eng-push-abcd1234",
         visible / "hard-eng-look-abcd1234",
         visible / "hard-eng-challenge-abcd1234",
         visible / "hard-eng-rules-abcd1234",
@@ -710,7 +710,7 @@ def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
     scratch = tmp_path / "tmp"
     scratch.mkdir()
     monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(scratch))
-    folder = scratch / "hard-eng-pushes"
+    folder = tool_setup.push_copies(scratch)
     folder.mkdir()
     live = _push_copy(root, folder, "hard-eng-push-livelock", revision)
     legacy = _push_copy(root, folder, "hard-eng-push-legacy01", revision)
@@ -727,3 +727,25 @@ def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
     os.utime(live, (OLD, OLD))
     stale_updates.remove_stale_candidates(root)
     assert not live.exists()
+
+
+def test_a_push_copy_folder_that_another_account_owns_does_not_stop_this_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    (root / "README.md").write_text("x\n")
+    revision = commit(root, "start")
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    other = scratch / "hard-eng-pushes"
+    other.mkdir()
+    other.chmod(0o555)
+    try:
+        with ship_actions.snapshot(root, revision, os.environ.copy(), False) as copy:
+            assert copy.is_dir()
+            assert tool_setup.push_copies(scratch) in copy.parents
+    finally:
+        other.chmod(0o755)
+    assert tool_setup.push_copies(scratch) != other
