@@ -81,15 +81,17 @@ def test_a_complete_plan_and_clean_lines_pass_without_any_gate_of_the_full_check
     )
 
 
+@pytest.mark.parametrize("status", ["Complete", "Ready"])
 def test_left_to_ci_push_lists_the_plan_stage_and_each_invalid_record_together(
+    status: str,
     runner: ModuleType,
     repository: Path,
     completed_plan: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    ready = completed_plan.replace("Status: Complete", "Status: Ready")
-    work_branch(repository, ready, "changed 0\n" + "line 1\n" * 29)
+    plan = completed_plan.replace("Status: Complete", f"Status: {status}")
+    work_branch(repository, plan, "changed 0\n" + "line 1\n" * 29)
     (repository / "docs/adr").mkdir(parents=True)
     (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
     (repository / "docs/requirements.md").write_text(
@@ -98,27 +100,9 @@ def test_left_to_ci_push_lists_the_plan_stage_and_each_invalid_record_together(
     commit(repository, "record a decision and a requirement")
     assert push_check(runner, repository, monkeypatch) == 1
     shown = capsys.readouterr().out
-    assert "plan is Ready; this check requires Complete" in shown
-    assert "0002-new.md needs an 'Applies to:'" in shown
-    assert "heading HE-lowercase is not a valid requirement ID" in shown
-
-
-def test_a_complete_plan_push_lists_an_invalid_decision_and_an_invalid_requirement_together(
-    runner: ModuleType,
-    repository: Path,
-    completed_plan: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    work_branch(repository, completed_plan, "changed 0\n" + "line 1\n" * 29)
-    (repository / "docs/adr").mkdir(parents=True)
-    (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
-    (repository / "docs/requirements.md").write_text(
-        "# Requirements\n\n## HE-lowercase\n\nA definition.\n"
+    assert ("plan is Ready; this check requires Complete" in shown) == (
+        status == "Ready"
     )
-    commit(repository, "record a decision and a requirement")
-    assert push_check(runner, repository, monkeypatch) == 1
-    shown = capsys.readouterr().out
     assert "0002-new.md needs an 'Applies to:'" in shown
     assert "heading HE-lowercase is not a valid requirement ID" in shown
 

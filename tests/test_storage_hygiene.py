@@ -187,9 +187,9 @@ def _push_copy(root: Path, folder: Path, name: str, revision: str) -> Path:
     return copy
 
 
-def test_new_push_copy_removes_copies_whose_owner_process_ended(
+def _push_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[Path, str, Path]:
     root = tmp_path / "project"
     init(root)
     (root / "README.md").write_text("x\n")
@@ -197,6 +197,13 @@ def test_new_push_copy_removes_copies_whose_owner_process_ended(
     scratch = tmp_path / "tmp"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    return root, revision, scratch
+
+
+def test_new_push_copy_removes_copies_whose_owner_process_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, revision, scratch = _push_project(tmp_path, monkeypatch)
     folder = tool_setup.push_copies(scratch)
     folder.mkdir()
     locker = (
@@ -703,13 +710,7 @@ def test_persistent_tool_folder_precedence_and_consumers(
 def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = tmp_path / "project"
-    init(root)
-    (root / "README.md").write_text("x\n")
-    revision = commit(root, "start")
-    scratch = tmp_path / "tmp"
-    scratch.mkdir()
-    monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(scratch))
+    root, revision, scratch = _push_project(tmp_path, monkeypatch)
     folder = tool_setup.push_copies(scratch)
     folder.mkdir()
     live = _push_copy(root, folder, "hard-eng-push-livelock", revision)
@@ -732,13 +733,7 @@ def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
 def test_a_push_copy_folder_that_another_account_owns_does_not_stop_this_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = tmp_path / "project"
-    init(root)
-    (root / "README.md").write_text("x\n")
-    revision = commit(root, "start")
-    scratch = tmp_path / "tmp"
-    scratch.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    root, revision, scratch = _push_project(tmp_path, monkeypatch)
     other = scratch / "hard-eng-pushes"
     other.mkdir()
     other.chmod(0o555)
