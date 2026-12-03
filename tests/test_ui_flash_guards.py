@@ -377,6 +377,9 @@ PRESS_PAGE = (
     "#ring:focus{outline:2px solid #00b}"
     "a.solid:active{filter:brightness(.9)}"
     "#part:active>span{opacity:.6}#inner span:active{opacity:.6}#pseudo:active::after{opacity:.6}"
+    ":is(#listed:active > span,#listed:active > svg){opacity:.5}"
+    ":where(#zero:active > span){opacity:.5}"
+    ":is(#unlisted:hover > span,#unlisted > svg){opacity:.5}"
     "@media (min-width:3000px){#wide:active{transform:scale(.9)}}"
     "@media (max-width:3000px){#narrow:active{transform:scale(.9)}}"
     "@media (hover:none) and (min-width:3000px){#phonewide:active{transform:scale(.9)}}"
@@ -391,6 +394,8 @@ PRESS_PAGE = (
     "<button id=phone>Phone media</button><button id=ring>Focus ring</button>"
     "<button id=part><span>Part label</span></button>"
     "<button id=inner><span>Inner span</span></button><button id=pseudo>Pseudo part</button>"
+    "<button id=listed><span>Listed part</span></button><button id=zero><span>Zero part</span></button>"
+    "<button id=unlisted><span>Unlisted part</span></button>"
     "<button id=wide>Wide only</button><button id=narrow>Narrow ok</button>"
     "<button id=phonewide>Phone wide</button><button id=phonenarrow>Phone narrow</button>"
     "<button id=sheetwide>Sheet wide</button><button id=imp>Import wide</button>"
@@ -428,6 +433,7 @@ def test_press_style_reads_active_rules_as_a_phone_does(
         "Role button",
         "Loose link",
         "Inner span",
+        "Unlisted part",
         "Wide only",
         "Phone wide",
         "Sheet wide",

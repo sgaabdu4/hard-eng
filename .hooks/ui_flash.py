@@ -97,6 +97,12 @@ const splitTop = (text) => {
   return out;
 };
 const nestedIn = (sel, host) => splitTop(sel).map((s) => (s.includes("&") ? s.replaceAll("&", `:is(${host})`) : `:is(${host}) ${s}`)).join(", ");
+const FUNCTIONAL = /^:(?:is|where)\((.*)\)$/s;
+const balanced = (text) => { let depth = 0; for (const ch of text) { if (ch === "(") depth++; if (ch === ")" && --depth < 0) return false; } return depth === 0; };
+const activePrefixes = (sel) => {
+  const inner = FUNCTIONAL.exec(sel);
+  return (inner && balanced(inner[1]) ? splitTop(inner[1]) : [sel]).map(activePrefix).filter(Boolean);
+};
 const activePrefix = (sel) => {
   let depth = 0, from = 0, end = -1;
   const close = (to) => { if (ACTIVE.test(sel.slice(from, to))) end = to; };
@@ -110,7 +116,7 @@ const activePrefix = (sel) => {
   return end < 0 ? null : sel.slice(0, end).replace(/::[\w-]+(\([^)]*\))?$/, "");
 };
 const pressing = [];
-const pressWith = (props, host) => { if (props.some((p) => PRESS_PROPS.test(p))) pressing.push(...splitTop(host).map(activePrefix).filter(Boolean)); };
+const pressWith = (props, host) => { if (props.some((p) => PRESS_PROPS.test(p))) pressing.push(...splitTop(host).flatMap(activePrefixes)); };
 const walkRules = (list, host, skip) => {
   for (const rule of list) {
     try {
