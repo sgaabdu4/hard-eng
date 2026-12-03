@@ -377,6 +377,8 @@ def run_gate_command(
         environment = scanner_uv_env(environment)
     if role == "freshness":
         environment["POETRY_SOLVER_MIN_RELEASE_AGE"] = "2"
+    if role == "tests":
+        environment["TZ"] = "Pacific/Kiritimati"
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
         if role == "ci-security":
             from update import github_token
