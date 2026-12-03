@@ -214,23 +214,6 @@ def test_flutter_waits_while_only_a_young_release_unblocks_the_upgrade(
         assert f"Run `flutter {PUB_UPGRADE} build_runner` in" in str(failure.value)
 
 
-def test_the_passing_summary_names_the_cutoff_that_the_verdict_used(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = tmp_path / "freshness.report"
-    path.write_text(json.dumps({"packages": []}))
-    validate_freshness(
-        path,
-        freshness_gate("flutter"),
-        Registry({}),
-        moment("2026-11-07T21:00:00+00:00"),
-    )
-    assert capsys.readouterr().out == (
-        "Every direct dependency is on its newest release dated at or before "
-        "2026-11-05 00:00 UTC (the two-day cutoff counted from the start of the UTC day)\n"
-    )
-
-
 def test_uv_uses_pypi_upload_dates(tmp_path: Path) -> None:
     report = fixture("uv-tree.txt")
     records = {

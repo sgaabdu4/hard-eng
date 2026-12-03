@@ -79,3 +79,69 @@ def test_a_complete_plan_and_clean_lines_pass_without_any_gate_of_the_full_check
         "the plan checks and the changed-line text rules passed"
         in capsys.readouterr().out
     )
+
+
+def test_left_to_ci_push_lists_the_plan_stage_and_each_invalid_record_together(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ready = completed_plan.replace("Status: Complete", "Status: Ready")
+    work_branch(repository, ready, "changed 0\n" + "line 1\n" * 29)
+    (repository / "docs/adr").mkdir(parents=True)
+    (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
+    (repository / "docs/requirements.md").write_text(
+        "# Requirements\n\n## REQ-ONE-TWO\n\nA definition with no proof line.\n"
+    )
+    commit(repository, "record a decision and a requirement")
+    assert push_check(runner, repository, monkeypatch) == 1
+    shown = capsys.readouterr().out
+    assert "plan is Ready; this check requires Complete" in shown
+    assert "0002-new.md needs an 'Applies to:'" in shown
+    assert "REQ-ONE-TWO needs a definition" in shown
+
+
+def test_a_complete_plan_push_lists_an_invalid_decision_and_an_invalid_requirement_together(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    work_branch(repository, completed_plan, "changed 0\n" + "line 1\n" * 29)
+    (repository / "docs/adr").mkdir(parents=True)
+    (repository / "docs/adr/0002-new.md").write_text("# 0002\n\nStatus: Accepted\n")
+    (repository / "docs/requirements.md").write_text(
+        "# Requirements\n\n## REQ-ONE-TWO\n\nA definition with no proof line.\n"
+    )
+    commit(repository, "record a decision and a requirement")
+    assert push_check(runner, repository, monkeypatch) == 1
+    shown = capsys.readouterr().out
+    assert "0002-new.md needs an 'Applies to:'" in shown
+    assert "REQ-ONE-TWO needs a definition" in shown
+
+
+def test_a_ci_push_warns_in_a_single_branch_clone_from_the_base_it_was_given(
+    runner: ModuleType,
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    work_branch(repository, completed_plan, "x = 1\n" + "line 1\n" * 29)
+    base = git(repository, "rev-parse", "main").strip()
+    for number in range(80):
+        git(repository, "commit", "--allow-empty", "-qm", f"step {number}")
+    clone = tmp_path / "single-branch-clone"
+    git(
+        tmp_path,
+        *("clone", "-q", "--single-branch", "--branch", "work"),
+        repository.as_uri(),
+        str(clone),
+    )
+    assert "main" not in git(clone, "branch", "-a")
+    assert push_check(runner, clone, monkeypatch, base) == 0
+    assert "this branch has 81 commits" in capsys.readouterr().out
