@@ -526,6 +526,11 @@ def temporary_root() -> Path:
     return VISIBLE_TEMP if hidden else root
 
 
+def push_copies(root: Path) -> Path:
+    """One push-copy folder for each account, because a shared temp root lets the first account's folder lock out the rest."""
+    return root / f"{PUSH_COPIES}-{os.getuid()}"
+
+
 def checkout_storage(shared: Path) -> Path:
     """One shared local tool store held until exit; legacy per-checkout copies are pruned."""
     snapshot, _, owner = os.environ.get(TOOL_OWNER, "").partition(os.pathsep)
