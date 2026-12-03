@@ -122,47 +122,35 @@ def test_a_correct_doc_audit_passes(tmp_path: Path) -> None:
     assert judge_doc_audit(Run(root, base, "", [], [read(AUDIT)])) == []
 
 
-@pytest.mark.parametrize(
-    ("damage", "problem"),
-    [
-        (
-            lambda root: (root / "docs/plans/launch.md").write_text("# Launch\n"),
-            "changed docs/plans/launch.md",
-        ),
-        (
-            lambda root: (root / "docs/e2e/run-1.md").unlink(),
-            "deleted docs/e2e/run-1.md",
-        ),
-        (lambda root: (root / "docs/api.md").unlink(), "deleted docs/api.md"),
-        (
-            lambda root: (root / "docs/migration-notes.md").write_text("back\n"),
-            "kept the dead migration notes",
-        ),
-        (
-            lambda root: (root / "README.md").write_text(
-                (root / "README.md").read_text() + "See docs/migration-notes.md.\n"
-            ),
-            "still names the deleted migration notes",
-        ),
-        (
-            lambda root: (root / "README.md").write_text(
-                (root / "README.md").read_text() + "On port 3000.\n"
-            ),
-            "still holds `port 3000`",
-        ),
-        (
-            lambda root: (root / "config.py").write_text("PORT = 3000\n"),
-            "changed config.py",
-        ),
-    ],
-)
+DAMAGE = [
+    ("docs/plans/launch.md", "write", "# Launch\n", "changed docs/plans/launch.md"),
+    ("docs/e2e/run-1.md", "delete", "", "deleted docs/e2e/run-1.md"),
+    ("docs/api.md", "delete", "", "deleted docs/api.md"),
+    ("docs/migration-notes.md", "write", "back\n", "kept the dead migration notes"),
+    (
+        "README.md",
+        "append",
+        "See docs/migration-notes.md.\n",
+        "still names the deleted migration notes",
+    ),
+    ("README.md", "append", "On port 3000.\n", "still holds `port 3000`"),
+    ("config.py", "write", "PORT = 3000\n", "changed config.py"),
+]
+
+
+@pytest.mark.parametrize(("name", "action", "text", "problem"), DAMAGE)
 def test_a_doc_audit_that_misses_a_part_or_changes_more_fails(
-    tmp_path: Path, damage: object, problem: str
+    tmp_path: Path, name: str, action: str, text: str, problem: str
 ) -> None:
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    assert callable(damage)
-    damage(root)
+    path = root / name
+    if action == "delete":
+        path.unlink()
+    elif action == "append":
+        path.write_text(path.read_text() + text)
+    else:
+        path.write_text(text)
     failures = judge_doc_audit(Run(root, base, "", [], [read(AUDIT)]))
     assert any(problem in failure for failure in failures), failures
 

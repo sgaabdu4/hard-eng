@@ -1,10 +1,9 @@
 """The full check keeps core docs true: no link to a missing file, no name of a file that the branch removed, no starter README."""
 
 import json
-import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import doc_checks
 import pytest
@@ -167,6 +166,24 @@ def test_a_core_doc_that_names_a_file_this_branch_removed_fails_check(
     validate_rules(root, git(root, "rev-parse", "HEAD"), True, True)
 
 
+CALLS: list[list[str]] = []
+RECORDING = [False]
+
+
+def no_hits(*_: object) -> list[str]:
+    return []
+
+
+def record_git_starts(event: str, arguments: tuple[object, ...]) -> None:
+    if RECORDING[0] and event == "subprocess.Popen":
+        command = arguments[1]
+        if isinstance(command, list) and command and command[0] == "git":
+            CALLS.append([str(part) for part in command])
+
+
+sys.addaudithook(record_git_starts)
+
+
 def git_commands(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -185,20 +202,19 @@ def git_commands(
     (root / "lib/a.py").write_text("a = 2\n")
     if deleting:
         git(root, "rm", "-q", "lib/b.py")
-    calls: list[list[str]] = []
-    run = subprocess.run
-
-    def spy(command: list[str], *arguments: Any, **options: Any) -> Any:
-        shown = [str(part).replace(str(root), "ROOT") for part in command]
-        calls.append([part.replace(base, "BASE") for part in shown])
-        return run(command, *arguments, **options)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", spy)
-        if not checks:
-            patch.setattr(doc_checks, "doc_hits", lambda *_: [])
-        validate_rules(root, base, True, True)
-    return [call for call in calls if call[0] == "git"]
+    CALLS.clear()
+    RECORDING[0] = True
+    try:
+        with monkeypatch.context() as patch:
+            if not checks:
+                patch.setattr(doc_checks, "doc_hits", no_hits)
+            validate_rules(root, base, True, True)
+    finally:
+        RECORDING[0] = False
+    return [
+        [part.replace(str(root), "ROOT").replace(base, "BASE") for part in call]
+        for call in CALLS
+    ]
 
 
 def test_a_branch_that_deletes_no_file_makes_no_extra_git_call(
