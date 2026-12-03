@@ -28,7 +28,7 @@ from test_shipping import (
     _patch_gh,
     _pull,
 )
-from ui_capture import WIDTHS, capture
+from ui_capture import PRESS_STYLE, WIDTHS, capture
 
 FIXTURES = Path(__file__).parent / "fixtures/ui_quality"
 
@@ -67,7 +67,7 @@ def test_each_measured_limit_finds_one_fault(
 ) -> None:
     (tmp_path / "pages/limit.html").write_text(
         "<!doctype html><html lang=en><title>Limit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{body}</body>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
     found = capture(browser, tmp_path, site, "limit")
     for width in WIDTHS:

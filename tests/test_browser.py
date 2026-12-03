@@ -602,6 +602,7 @@ def test_measure_records_an_open_session_state(
     page(
         tmp_path,
         "state.html",
+        "<style>button:active{transform:scale(.98)}</style>"
         "<button id=show style='width:60px;height:44px;font-size:16px' "
         "onclick=\"document.body.insertAdjacentHTML('beforeend',"
         "'<p id=late style=font-size:10px>Opened</p>')\">Show</button>",

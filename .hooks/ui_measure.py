@@ -75,6 +75,7 @@ FINDING_RULES = {
     "extra-text": "No clutter",
     "field-control": "No clutter",
     "shared-edge": "Alignment",
+    "press-style": "Design system",
 }
 DECORATION = '[aria-hidden="true"],[role=img]'
 COLOUR_JS = (
@@ -110,77 +111,7 @@ const SIGNS = SIGNS_JSON;
 const log = [];
 Object.defineProperty(window, "__heHold", { value: HOLD });
 Object.defineProperty(window, "__heRequests", { value: log });
-const frames = [];
-Object.defineProperty(window, "__heFrames", { value: frames });
-const MEDIA = "img,svg,video,canvas,input,select,textarea";
-const hasText = (el) => {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\\S/.test(n.data) && !n.parentElement.closest("script,style,noscript,template")) return true;
-  return false;
-};
-const INSIDE = "main,article,section,aside,dialog,[role=main]";
-const BARS = "header,nav,footer";
-const BUSY = "[aria-busy=true],[role=progressbar],progress";
-const drawn = (el) => {
-  const s = getComputedStyle(el), b = el.getBoundingClientRect();
-  return b.width > 1 && b.height > 1 && s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0;
-};
-const barText = (el) => (el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200);
-const barsOf = (node, outer) => {
-  if (outer || node.nodeType !== 1) return [];
-  if (node.matches(BARS)) return [node];
-  return [...node.querySelectorAll(BARS)].filter((bar) => !bar.parentElement.closest(INSIDE + "," + BARS));
-};
-const removed = [], added = [];
-const seen = new Set(), longest = new Map();
-let hadMain = false, blankRun = null, busyRun = null, visit = null, lastPath = null, pending = false, tick = 0;
-const watch = (records) => {
-  const now = performance.now();
-  for (const m of records) {
-    const outer = m.target.nodeType === 1 && Boolean(m.target.closest(INSIDE + "," + BARS));
-    for (const node of m.removedNodes) for (const el of barsOf(node, outer)) removed.push({ tag: el.tagName, text: barText(el), t: now, tick });
-    for (const node of m.addedNodes) for (const el of barsOf(node, outer)) added.push({ el, t: now, tick });
-  }
-  schedule();
-};
-const sample = () => {
-  pending = false;
-  if (!document.body) { schedule(); return; }
-  const now = performance.now();
-  tick++;
-  for (const entry of added.splice(0)) {
-    const text = entry.el.isConnected ? barText(entry.el) : "";
-    const at = removed.findIndex((r) => text && r.tag === entry.el.tagName && r.text === text && entry.t - r.t <= REMOUNT_MS);
-    if (at < 0) continue;
-    const [gone] = removed.splice(at, 1);
-    if (entry.tick > gone.tick) frames.push({ kind: "remount", t: now, since: gone.t, tag: gone.tag.toLowerCase(), text: text.slice(0, 30) });
-  }
-  while (removed.length && now - removed[0].t > REMOUNT_MS) removed.shift();
-  const main = document.querySelector("main,[role=main]");
-  if (main) hadMain = true;
-  const root = main || (hadMain ? null : document.body);
-  const blank = !root || !(root.querySelector(MEDIA) || hasText(root));
-  if (blank) {
-    if (!blankRun) { blankRun = { kind: "blank", t: now, frames: 0 }; frames.push(blankRun); }
-    blankRun.frames++;
-  } else blankRun = null;
-  const path = location.pathname;
-  if (path !== lastPath) { visit = { revisit: seen.has(path), t: now }; seen.add(path); lastPath = path; }
-  const size = root ? root.textContent.length : 0;
-  const busy = Boolean(root) && [...(root.matches(BUSY) ? [root] : []), ...root.querySelectorAll(BUSY)].some(drawn);
-  if (busy) {
-    if (!busyRun) { busyRun = { kind: "loading", t: now, path, revisit: visit.revisit, visitT: visit.t, before: longest.get(path) || 0, size }; frames.push(busyRun); }
-    busyRun.size = Math.min(busyRun.size, size);
-  } else {
-    busyRun = null;
-    longest.set(path, Math.max(size, longest.get(path) || 0));
-  }
-  if (blank || busy || removed.length) schedule();
-};
-const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(sample); } };
-new MutationObserver(watch).observe(document, { childList: true, subtree: true, characterData: true });
-addEventListener("load", schedule);
-schedule();
+FRAME_LOG_JS
 const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
 let serial = 0;
 const alone = () => JSON.stringify(["alone", ++serial]);
@@ -564,6 +495,7 @@ for (const el of controls) {
     found.push({ rule: "clipped-control", at: name(el), why: "button text clipped" });
   }
 }
+PRESS_STYLE_JS
 const inScroller = (node, stop) => {
   for (let p = node.parentElement; p && p !== stop; p = p.parentElement) {
     const oy = getComputedStyle(p).overflowY;
@@ -608,13 +540,7 @@ const wavesOf = (list) => {
 const taken = ACTIONS_JSON.map(([ms, verb]) => ({ t: ms - performance.timeOrigin, verb }))
   .filter((c) => c.t > 0)
   .sort((a, b) => a.t - b.t);
-const firstAction = taken.length ? taken[0].t : Infinity;
-for (const entry of window.__heFrames) {
-  if (entry.kind === "blank" && entry.t > firstAction && entry.frames >= LIMITS.blank_frames) found.push({ rule: "blank-main", at: "main", frames: entry.frames });
-  if (entry.kind === "remount" && entry.since > firstAction) found.push({ rule: "frame-remount", at: `${entry.tag} ${entry.text}` });
-  const keptPath = (e) => taken.some((c) => c.t > e.visitT && c.t < e.t);
-  if (entry.kind === "loading" && entry.t > firstAction && entry.size < LIMITS.revisit_text_share * entry.before && (entry.revisit ? entry.visitT > firstAction : keptPath(entry))) found.push({ rule: "page-loading", at: entry.path });
-}
+FLASH_FINDINGS_JS
 const runs = new Map();
 for (const e of fetches) runs.set(e.key, [...(runs.get(e.key) || []), e]);
 const polling = (key) => runs.get(key).some((e, i, all) => i > 0 && all[i - 1].responseEnd <= e.startTime && !taken.some((c) => c.t > all[i - 1].startTime && c.t <= e.startTime));
@@ -872,13 +798,19 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
+    from ui_flash import flash_findings, press_style
+
+    script = script.replace("PRESS_STYLE_JS", press_style())
+    script = script.replace("FLASH_FINDINGS_JS", flash_findings())
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
 
 
 def hold_script() -> str:
     """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged."""
     script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"]))
-    script = script.replace("REMOUNT_MS", str(LIMITS["remount_window_ms"]))
+    from ui_flash import frame_log
+
+    script = script.replace("FRAME_LOG_JS", frame_log(LIMITS["remount_window_ms"]))
     return script.replace("SIGNS_JSON", json.dumps(PREFETCH_SIGNS))
 
 

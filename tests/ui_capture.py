@@ -8,6 +8,7 @@ from types import ModuleType
 from test_browser import session
 
 WIDTHS = (390, 768, 1280)
+PRESS_STYLE = "button:active,a:active,[role=button]:active{transform:scale(.98)}"
 
 
 def capture(

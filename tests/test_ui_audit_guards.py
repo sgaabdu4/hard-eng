@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 from test_browser import Site, plain_step, session
 from test_ui_quality import pair
-from ui_capture import WIDTHS, capture
+from ui_capture import PRESS_STYLE, WIDTHS, capture
 from ui_measure import LIMITS
 
 AUDIT_FAULTS = {
@@ -104,7 +104,7 @@ def test_each_runtime_audit_guard_finds_one_fault(
 ) -> None:
     (tmp_path / "pages/audit.html").write_text(
         "<!doctype html><html lang=en><title>Audit</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{body}</body>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
     found = capture(browser, tmp_path, site, "audit")
     for width in WIDTHS:
@@ -248,7 +248,7 @@ def board(tmp_path: Path, name: str, script: str, buttons: str = "") -> None:
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / f"pages/{name}.html").write_text(
         "<!doctype html><html lang=en><title>Board</title>"
-        "<style>body{margin:0;font:16px sans-serif}</style>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style>"
         "<body><main><h1 style='font-size:24px;font-weight:700'>Board</h1>"
         f"{buttons}<p>Ready</p></main><script>{script}</script></body>"
     )
@@ -765,7 +765,7 @@ def test_display_heading_custom_select_sticky_sidebar_and_parallel_fetches_pass(
     (tmp_path / "pages/step.json").write_text('{"ok":true}')
     (tmp_path / "pages/clean.html").write_text(
         "<!doctype html><html lang=en><title>Clean</title>"
-        "<style>body{margin:0;font:500 16px sans-serif}</style>"
+        f"<style>body{{margin:0;font:500 16px sans-serif}}{PRESS_STYLE}</style>"
         "<body><div style='display:flex;align-items:flex-start'>"
         "<aside style='position:sticky;top:0;width:120px;height:960px;overflow:visible'>"
         "<div style='height:880px'>Nav</div>"
@@ -1031,7 +1031,7 @@ ROWS = "".join(f"<p>Unit {n}B rent paid on time</p>" for n in range(12))
 SPA_STYLE = (
     "body{margin:0;font:16px sans-serif}"
     "button{min-height:44px;min-width:120px;font-size:16px}"
-    "button:active{transform:scale(.98)}"
+    f"{PRESS_STYLE}"
 )
 
 
@@ -1197,3 +1197,53 @@ def test_a_revisit_that_shows_cached_rows_and_refreshes_in_place_passes(
         body="<button id=back>Back</button>",
     )
     assert flashes(tmp_path, site, browser, "cached", "go", "back") == []
+
+
+PRESS_PAGE = (
+    "<style>"
+    "#t:active{transform:scale(.98)}#s:active{scale:.98}"
+    ".nest{&:active{opacity:.8}}"
+    "@layer base{#layer:active{background:#ccc}}"
+    "@media (hover:hover){#hover:active{transform:scale(.9)}}"
+    ".wrap{@media (hover:hover){&:active{transform:scale(.9)}}}"
+    "@media (hover:none){#phone:active{transform:scale(.9)}}"
+    "#ring:focus{outline:2px solid #00b}"
+    "a.solid:active{filter:brightness(.9)}"
+    "</style>"
+    "<button id=plain>Plain</button><button id=t>Transform</button><button id=s>Scale</button>"
+    "<button id=nest class=nest>Nested</button><button id=layer>Layer</button>"
+    "<button id=hover>Hover media</button><button id=wrap class=wrap>Nested hover</button>"
+    "<button id=phone>Phone media</button><button id=ring>Focus ring</button>"
+    "<button id=off disabled>Disabled</button><div role=button id=role>Role button</div>"
+    "<a class=solid href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Solid link</a>"
+    "<a class=loose href='/x' style='display:inline-block;padding:12px;background:#124;color:#fff'>Loose link</a>"
+    "<a href='/x'>Text link</a>"
+)
+
+
+def test_press_style_reads_active_rules_as_a_phone_does(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages/press.html").write_text(
+        "<!doctype html><html lang=en><title>Press</title>"
+        "<style>body{margin:0;font:16px sans-serif}button,[role=button]{display:block;min-height:44px;min-width:120px}</style>"
+        f"<body><main><h1 style='font-size:24px;font-weight:700'>Press</h1>{PRESS_PAGE}</main></body>"
+    )
+    name = session()
+    open_board(tmp_path, site, name, "press")
+    try:
+        found = {
+            at
+            for rule, at in measured(tmp_path, browser, name)
+            if rule == "press-style"
+        }
+    finally:
+        plain_step(tmp_path, name, "close")
+    assert found == {
+        "Plain",
+        "Hover media",
+        "Nested hover",
+        "Focus ring",
+        "Role button",
+        "Loose link",
+    }
