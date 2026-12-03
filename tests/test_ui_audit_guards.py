@@ -996,3 +996,32 @@ def test_code_decides_each_kind_the_same_way_in_five_real_captures(
     assert {
         case: found[0] if found else None for case, found in runs[0].items()
     } == KIND_CASES
+
+
+def test_a_session_opened_with_the_old_hold_script_is_refused(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    old = tmp_path / "old-hold.js"
+    old.write_text(
+        "(() => { Object.defineProperty(window, '__heHold', { value: 150 }); "
+        "Object.defineProperty(window, '__heRequests', { value: [] }); })()"
+    )
+    board(tmp_path, "plain", "")
+    name = session()
+    monkeypatch.setattr(browser, "hold_script_file", lambda: str(old))
+    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
+    try:
+        browser.require(
+            browser.run_tool(tool, folder, name, "open", f"{site}/plain.html")
+        )
+        code = browser.browser_command(
+            tmp_path, ["measure", "--session", name, "--name", "state"]
+        )
+        assert code == 1
+        assert "close session" in capsys.readouterr().err
+    finally:
+        browser.run_tool(tool, folder, name, "close")
