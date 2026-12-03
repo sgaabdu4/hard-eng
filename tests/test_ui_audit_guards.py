@@ -1025,3 +1025,93 @@ def test_a_session_opened_with_the_old_hold_script_is_refused(
         assert "close session" in capsys.readouterr().err
     finally:
         browser.run_tool(tool, folder, name, "close")
+
+
+ROWS = "".join(f"<p>Unit {n}B rent paid on time</p>" for n in range(12))
+SPA_STYLE = (
+    "body{margin:0;font:16px sans-serif}"
+    "button{min-height:44px;min-width:120px;font-size:16px}"
+    "button:active{transform:scale(.98)}"
+)
+
+
+def spa(tmp_path: Path, name: str, script: str, body: str = "", head: str = "") -> None:
+    (tmp_path / f"pages/{name}.html").write_text(
+        f"<!doctype html><html lang=en><title>Flash</title><style>{SPA_STYLE}</style>"
+        f"<body>{head}<main id=app><h1 style='font-size:24px;font-weight:700'>Board</h1>"
+        f"{ROWS}</main><button id=go>Go</button>{body}"
+        f"<script>const app = document.getElementById('app'); {script}</script></body>"
+    )
+
+
+def flashes(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, *ids: str
+) -> list[tuple[object, object]]:
+    """Open the page, press each button once after the page is quiet and its script has set `window.done` to the press count, then read the measure findings."""
+    page = session()
+    open_board(tmp_path, site, page, name)
+    try:
+        settled(tmp_path, page)
+        for count, button in enumerate(ids or ("go",), 1):
+            plain_step(tmp_path, page, "click", f"#{button}")
+            until(tmp_path, page, f"window.done === {count}")
+        return measured(tmp_path, browser, page)
+    finally:
+        plain_step(tmp_path, page, "close")
+
+
+def test_an_action_that_empties_main_for_two_frames_is_a_blank_main(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "blank",
+        "document.getElementById('go').onclick = () => { app.textContent = ''; "
+        "setTimeout(() => { app.textContent = 'Next page'; window.done = 1; }, 300); };",
+    )
+    assert flashes(tmp_path, site, browser, "blank") == [("blank-main", "main")]
+
+
+def test_an_action_that_keeps_the_old_screen_until_the_next_is_ready_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "kept",
+        "document.getElementById('go').onclick = () => setTimeout(() => "
+        "{ app.innerHTML = '<p>Next page with rows</p>'; window.done = 1; }, 300);",
+    )
+    assert flashes(tmp_path, site, browser, "kept") == []
+
+
+def test_a_replaced_main_that_is_already_full_is_not_blank(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "replaced",
+        "document.getElementById('go').onclick = () => { const next = document.createElement('main'); "
+        "next.id = 'app'; next.textContent = 'Next page with rows'; app.replaceWith(next); "
+        "setTimeout(() => { window.done = 1; }, 300); };",
+    )
+    assert flashes(tmp_path, site, browser, "replaced") == []
+
+
+def test_a_blank_main_finding_fails_the_measure_record(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    from ui_proof import measure_verdict
+
+    spa(
+        tmp_path,
+        "blank-record",
+        "document.getElementById('go').onclick = () => { app.textContent = ''; "
+        "setTimeout(() => { app.textContent = 'Next page'; window.done = 1; }, 300); };",
+    )
+    flashes(tmp_path, site, browser, "blank-record")
+    record = json.loads((tmp_path / ".hard-eng/browser/state-768.json").read_text())
+    verdict, text = measure_verdict(
+        tmp_path, str(record["commit"]), [str(record["sha256"])]
+    )
+    assert verdict == "Fail"
+    assert "blank-main" in text
