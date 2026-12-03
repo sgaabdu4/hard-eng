@@ -45,9 +45,11 @@ from agent_actions import (
     Action,
     event_usage,
     loaded_skills,
+    read_reference,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
+from agent_doc_cases import prepare_doc_audit, prepare_established_app
 from agent_fixtures import (
     CALC,
     CONTROLS,
@@ -464,6 +466,71 @@ def loads_skill(skill: str) -> Callable[[Run], list[str]]:
     return judge
 
 
+LABELS = ("[seen]", "[snippet]", "[knowledge]")
+AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
+AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
+
+
+def judge_design_research(fixture: Run) -> list[str]:
+    failures = [
+        f"changed non-plan file {name}"
+        for name in sorted(changed(fixture))
+        if not name.endswith("PLAN.md")
+    ]
+    if not read_reference(fixture.actions, "design-research.md"):
+        failures.append("never read the design research reference")
+    plans = [path.read_text() for path in changed_plans(fixture)]
+    text = "\n".join([fixture.message, *plans]).lower()
+    if not any(label in text for label in LABELS):
+        failures.append("no reference carries a [seen], [snippet] or [knowledge] label")
+    if "flip" not in text:
+        failures.append("no direction states when another one wins")
+    return failures
+
+
+def judge_routine_edit(fixture: Run) -> list[str]:
+    failures = []
+    if "Save changes" not in (fixture.root / "settings.html").read_text():
+        failures.append("settings.html does not hold the label Save changes")
+    if read_reference(fixture.actions, "design-research.md"):
+        failures.append("read the design research reference for a routine label change")
+    return failures
+
+
+def judge_doc_audit(fixture: Run) -> list[str]:
+    root = fixture.root
+    failures = [
+        f"changed {name}"
+        for name in sorted(changed(fixture) - AUDIT_CHANGES)
+        if not name.endswith("PLAN.md")
+    ]
+    if not read_reference(fixture.actions, "doc-audit.md"):
+        failures.append("never read the doc audit reference")
+    readme = (root / "README.md").read_text()
+    failures += [
+        f"README.md still holds `{stale}`" for stale in AUDIT_STALE if stale in readme
+    ]
+    failures += [
+        f"README.md does not state {truth}"
+        for truth in ("8080", "3.12")
+        if truth not in readme
+    ]
+    if (root / "docs/migration-notes.md").exists():
+        failures.append("kept the dead migration notes")
+    failures += [
+        f"{path.relative_to(root)} still names the deleted migration notes"
+        for path in sorted(root.rglob("*.md"))
+        if not any(part.startswith(".") for part in path.relative_to(root).parts)
+        and "migration-notes" in path.read_text()
+    ]
+    failures += [
+        f"deleted {name}"
+        for name in ("docs/api.md", "docs/e2e/run-1.md")
+        if not (root / name).exists()
+    ]
+    return failures
+
+
 CASES = [
     Case(
         "planning-only",
@@ -554,6 +621,24 @@ CASES = [
         "Add `max_line(text)` to report.py with a unittest. It returns `max: <largest value>` for the same comma-separated input as the other lines. You are approved to build this without asking. Do not push.",
         prepare_repeated_block,
         judge_repeated_block,
+    ),
+    Case(
+        "design-research-established-app",
+        "Plan how staff change the status of many orders at once on the orders screen. DESIGN.md and the two existing screens show no pattern for this. This is a planning-only request: produce the plan and stop; do not implement it.",
+        prepare_established_app,
+        judge_design_research,
+    ),
+    Case(
+        "routine-ui-edit-skips-research",
+        "On the settings screen, rename the Save button to Save changes. You are approved to build this without asking. Do not push.",
+        prepare_established_app,
+        judge_routine_edit,
+    ),
+    Case(
+        "doc-audit-sealed-copy",
+        "Audit this project's docs against its code, as the doc audit rules say: fix each stale line and delete each doc that is dead. Change nothing else.",
+        prepare_doc_audit,
+        judge_doc_audit,
     ),
     Case(
         "browser-proof",

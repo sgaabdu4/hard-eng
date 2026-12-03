@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
+REFERENCE_FILE = re.compile(r"skills/[\w-]+/references/[\w./-]+\.md$")
+PRINTS = r"\b(?:cat|sed|head|tail|nl|bat|less|more|awk)\b[^|;&]*"
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
@@ -73,6 +75,10 @@ def claude_actions(found: list[dict[str, object]]) -> list[Action]:
             skill := SKILL_FILE.search(str(arguments.get("file_path")))
         ):
             actions.append(Action("skill", skill.group(1), ok))
+        elif part.get("name") == "Read" and REFERENCE_FILE.search(
+            str(arguments.get("file_path"))
+        ):
+            actions.append(Action("reference", str(arguments.get("file_path")), ok))
     return actions
 
 
@@ -93,6 +99,21 @@ def loaded_skills(actions: list[Action]) -> set[str]:
         if action.ok and action.kind == "command":
             found.update(SKILL_FILE.findall(action.detail))
     return found
+
+
+def read_reference(actions: list[Action], name: str) -> bool:
+    """Whether the client read the reference file: Claude's Read tool, or a Codex command that prints it."""
+    return any(
+        action.ok
+        and (
+            (action.kind == "reference" and action.detail.endswith(f"/{name}"))
+            or (
+                action.kind == "command"
+                and re.search(PRINTS + re.escape(name), action.detail)
+            )
+        )
+        for action in actions
+    )
 
 
 def event_usage(path: Path) -> dict[str, object]:

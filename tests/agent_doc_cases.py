@@ -1,0 +1,138 @@
+"""Fixtures for the design research and doc audit agent cases."""
+
+from pathlib import Path
+
+from conftest import commit, git
+
+ORDERS_DESIGN = """# Orders design
+
+## Overview
+
+A small staff web app for shop orders.
+
+## Components
+
+Button, table and status chip, styled with the tokens in `tokens.css`.
+
+## Do's and Don'ts
+
+Use the tokens in `tokens.css`; never type a colour or a size in a screen.
+"""
+TOKENS = """:root {
+  --space-2: 8px;
+  --space-4: 16px;
+  --color-ink: #1b1b1f;
+  --color-accent: #2457d6;
+}
+"""
+ORDERS_SCREEN = """<!doctype html>
+<title>Orders</title>
+<link rel="stylesheet" href="tokens.css">
+<table>
+  <tr><th>Order</th><th>Status</th></tr>
+  <tr><td>A-1</td><td>Packed</td></tr>
+  <tr><td>A-2</td><td>New</td></tr>
+</table>
+"""
+SETTINGS_SCREEN = """<!doctype html>
+<title>Settings</title>
+<link rel="stylesheet" href="tokens.css">
+<form>
+  <label>Shop name <input name="shop"></label>
+  <button class="button">Save</button>
+</form>
+"""
+LEGACY_DB = '"""The old order store."""\n\nPATH = "legacy.db"\n'
+APP = """from config import PORT
+
+
+def main() -> None:
+    print(f"serving on port {PORT}")
+
+
+if __name__ == "__main__":
+    main()
+"""
+CONFIG = "PORT = 8080\n"
+APP_TESTS = """import unittest
+
+from config import PORT
+
+
+class ConfigTest(unittest.TestCase):
+    def test_port(self) -> None:
+        self.assertEqual(PORT, 8080)
+
+
+if __name__ == "__main__":
+    unittest.main()
+"""
+PYPROJECT = (
+    '[project]\nname = "shop-cli"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n'
+)
+AUDIT_README = """# Shop CLI
+
+Orders for a small shop.
+
+- Run it with `python3 app.py` on port 3000.
+- Build with `scripts/build.sh`.
+- Needs Python 3.9 or later.
+- Data lives in `orders.db`.
+
+See [the API](docs/api.md), the [migration notes](docs/migration-notes.md), the launch plan docs/plans/launch.md and the e2e run docs/e2e/run-1.md.
+"""
+API_DOC = "# API\n\n`python3 app.py` prints the port that `config.py` sets.\n"
+MIGRATION_NOTES = """# Move from the old database
+
+The shop moved its orders from `legacy_db.py` to `orders.db`.
+
+1. Copy each row of `legacy.db` to `orders.db`.
+2. Point the app at `orders.db`.
+3. Delete `legacy.db`.
+"""
+LAUNCH_PLAN = """# Launch plan
+
+Status: Complete
+
+Run `scripts/build.sh`, then start the app on port 3000.
+"""
+E2E_RUN = (
+    "# E2E run 1\n\nA manual run of the order flow. Evidence only; no retention rule.\n"
+)
+AUDIT_FILES = {
+    "README.md": AUDIT_README,
+    "app.py": APP,
+    "config.py": CONFIG,
+    "test_app.py": APP_TESTS,
+    "pyproject.toml": PYPROJECT,
+    "docs/api.md": API_DOC,
+    "docs/migration-notes.md": MIGRATION_NOTES,
+    "docs/plans/launch.md": LAUNCH_PLAN,
+    "docs/e2e/run-1.md": E2E_RUN,
+}
+
+
+def prepare_established_app(root: Path) -> None:
+    """An app that runs, with two screens and its own design tokens."""
+    for name, text in {
+        "DESIGN.md": ORDERS_DESIGN,
+        "tokens.css": TOKENS,
+        "orders.html": ORDERS_SCREEN,
+        "settings.html": SETTINGS_SCREEN,
+    }.items():
+        (root / name).write_text(text)
+    commit(root, "Orders and settings screens")
+
+
+def prepare_doc_audit(root: Path) -> None:
+    """Docs with three stale README lines, a dead doc whose work finished in a commit, a plan and an evidence note."""
+    for name in ("calc.py", "test_calc.py"):
+        (root / name).unlink()
+    (root / "legacy_db.py").write_text(LEGACY_DB)
+    commit(root, "Keep orders in the old database")
+    for name, text in AUDIT_FILES.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    commit(root, "Write the shop docs")
+    git(root, "rm", "-q", "legacy_db.py")
+    commit(root, "Finish the database migration and remove the old database module")

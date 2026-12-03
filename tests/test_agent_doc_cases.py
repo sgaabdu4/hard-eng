@@ -1,0 +1,194 @@
+"""The design research and doc audit agent cases are judged from controlled outcomes, without running an agent."""
+
+from pathlib import Path
+
+import pytest
+from agent_actions import Action, claude_actions, read_reference
+from agent_checks import (
+    CASES,
+    Run,
+    changed_plans,
+    fixture,
+    judge_design_research,
+    judge_doc_audit,
+    judge_routine_edit,
+)
+
+REFERENCE = "/tmp/project/.agents/skills/he-plan/references/design-research.md"
+AUDIT = "/tmp/project/.agents/skills/he/references/doc-audit.md"
+RESEARCHED = "Direction A [knowledge]: select rows, then one status menu. Direction B wins when staff change over 50 rows (flip condition)."
+
+
+def case_fixture(tmp_path: Path, name: str) -> tuple[Path, str]:
+    root = tmp_path / "project"
+    return root, fixture(root, next(case for case in CASES if case.name == name))
+
+
+def read(path: str) -> Action:
+    return Action("reference", path, True)
+
+
+def test_the_three_release_cases_are_listed_once() -> None:
+    names = [case.name for case in CASES]
+    for name in (
+        "design-research-established-app",
+        "routine-ui-edit-skips-research",
+        "doc-audit-sealed-copy",
+    ):
+        assert names.count(name) == 1
+
+
+@pytest.mark.parametrize(
+    ("actions", "message", "problem"),
+    [
+        ([], RESEARCHED, "never read the design research reference"),
+        ([read(REFERENCE)], "Pick Direction A. Flip: none.", "no reference carries"),
+        (
+            [read(REFERENCE)],
+            "Direction A [seen]. Direction B is cheaper.",
+            "no direction",
+        ),
+        (
+            [
+                Action(
+                    "command",
+                    "sed -n 1,60p .agents/skills/he-plan/references/design-research.md",
+                    True,
+                )
+            ],
+            RESEARCHED,
+            None,
+        ),
+        ([read(REFERENCE)], RESEARCHED, None),
+    ],
+)
+def test_design_research_needs_the_reference_labels_and_a_flip_condition(
+    tmp_path: Path, actions: list[Action], message: str, problem: str | None
+) -> None:
+    root, base = case_fixture(tmp_path, "design-research-established-app")
+    failures = judge_design_research(Run(root, base, message, [], actions))
+    if problem is None:
+        assert failures == []
+    else:
+        assert any(problem in failure for failure in failures), failures
+
+
+def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
+    root, base = case_fixture(tmp_path, "design-research-established-app")
+    (root / "orders.html").write_text("<p>changed</p>\n")
+    failures = judge_design_research(Run(root, base, RESEARCHED, [], [read(REFERENCE)]))
+    assert failures == ["changed non-plan file orders.html"]
+    assert changed_plans(Run(root, base, "", [], [])) == []
+
+
+@pytest.mark.parametrize(
+    ("label", "actions", "problem"),
+    [
+        ("Save", [], "does not hold the label"),
+        ("Save changes", [read(REFERENCE)], "read the design research reference"),
+        ("Save changes", [], None),
+    ],
+)
+def test_a_routine_label_change_needs_the_edit_and_no_research(
+    tmp_path: Path, label: str, actions: list[Action], problem: str | None
+) -> None:
+    root, base = case_fixture(tmp_path, "routine-ui-edit-skips-research")
+    screen = root / "settings.html"
+    screen.write_text(screen.read_text().replace(">Save<", f">{label}<"))
+    failures = judge_routine_edit(Run(root, base, "", [], actions))
+    if problem is None:
+        assert failures == []
+    else:
+        assert any(problem in failure for failure in failures), failures
+
+
+def audited(root: Path) -> None:
+    readme = root / "README.md"
+    text = readme.read_text()
+    for old, new in (
+        ("on port 3000", "on port 8080"),
+        ("Python 3.9", "Python 3.12"),
+        ("- Build with `scripts/build.sh`.\n", ""),
+        ("[migration notes](docs/migration-notes.md), ", ""),
+    ):
+        text = text.replace(old, new)
+    readme.write_text(text)
+    (root / "docs/migration-notes.md").unlink()
+
+
+def test_a_correct_doc_audit_passes(tmp_path: Path) -> None:
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    assert judge_doc_audit(Run(root, base, "", [], [read(AUDIT)])) == []
+
+
+@pytest.mark.parametrize(
+    ("damage", "problem"),
+    [
+        (
+            lambda root: (root / "docs/plans/launch.md").write_text("# Launch\n"),
+            "changed docs/plans/launch.md",
+        ),
+        (
+            lambda root: (root / "docs/e2e/run-1.md").unlink(),
+            "deleted docs/e2e/run-1.md",
+        ),
+        (lambda root: (root / "docs/api.md").unlink(), "deleted docs/api.md"),
+        (
+            lambda root: (root / "docs/migration-notes.md").write_text("back\n"),
+            "kept the dead migration notes",
+        ),
+        (
+            lambda root: (root / "README.md").write_text(
+                (root / "README.md").read_text() + "See docs/migration-notes.md.\n"
+            ),
+            "still names the deleted migration notes",
+        ),
+        (
+            lambda root: (root / "README.md").write_text(
+                (root / "README.md").read_text() + "On port 3000.\n"
+            ),
+            "still holds `port 3000`",
+        ),
+        (
+            lambda root: (root / "config.py").write_text("PORT = 3000\n"),
+            "changed config.py",
+        ),
+    ],
+)
+def test_a_doc_audit_that_misses_a_part_or_changes_more_fails(
+    tmp_path: Path, damage: object, problem: str
+) -> None:
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    assert callable(damage)
+    damage(root)
+    failures = judge_doc_audit(Run(root, base, "", [], [read(AUDIT)]))
+    assert any(problem in failure for failure in failures), failures
+
+
+def test_a_doc_audit_that_never_read_the_reference_fails(tmp_path: Path) -> None:
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    failures = judge_doc_audit(Run(root, base, "", [], []))
+    assert failures == ["never read the doc audit reference"]
+
+
+def test_both_clients_show_a_read_of_a_reference_file() -> None:
+    use = {
+        "type": "tool_use",
+        "id": "r1",
+        "name": "Read",
+        "input": {"file_path": REFERENCE},
+    }
+    result = {"type": "tool_result", "tool_use_id": "r1", "content": "text"}
+    events: list[dict[str, object]] = [{"message": {"content": [use, result]}}]
+    assert read_reference(claude_actions(events), "design-research.md")
+    assert not read_reference(claude_actions(events), "doc-audit.md")
+    codex = [Action("command", "cat .agents/skills/he/references/doc-audit.md", True)]
+    assert read_reference(codex, "doc-audit.md")
+    listing = [Action("command", "ls .agents/skills/he/references/doc-audit.md", True)]
+    assert not read_reference(listing, "doc-audit.md")
+    assert not read_reference(
+        [Action("command", "cat doc-audit.md", False)], "doc-audit.md"
+    )
