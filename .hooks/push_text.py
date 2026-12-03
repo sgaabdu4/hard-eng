@@ -151,6 +151,7 @@ def push_text_checks(root: Path, base: str | None) -> int:
     return 0
 
 
+PUSH_REF = "HARD_ENG_PUSH_REF"
 PUSH_TARGET = "HARD_ENG_PUSH_TARGET"
 
 

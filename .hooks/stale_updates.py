@@ -32,6 +32,7 @@ from tidy_guards import (
     open_paths,
     paused_branches,
     prune_shared_caches,
+    push_copies,
     quiet_folders,
     reflog_time,
     same_place,
@@ -80,7 +81,7 @@ def abandoned(path: Path, owner: re.Match[str] | None) -> bool:
 
 def sweep_temporary() -> None:
     """Directories a killed Hard Eng process left behind; none of its runs lasts a day."""
-    from tool_setup import push_copies, temporary_root
+    from tool_setup import temporary_root
 
     roots = {Path(tempfile.gettempdir()), temporary_root()}
     for folder in (*roots, *map(push_copies, roots)):

@@ -227,7 +227,7 @@ def _newest_earlier(
     owners = {owner for _, owner, _ in candidates}
     held = _held_by(root, owners, head)
     if held != owners:
-        from tool_setup import PUSH_REF
+        from push_text import PUSH_REF
 
         held |= owners & branch_heads(reader, head, os.environ.get(PUSH_REF, ""))
     newest: dict[str, tuple[int, Path]] = {}

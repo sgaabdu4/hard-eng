@@ -216,9 +216,9 @@ def bootstrap_bun(
         return pinned
     if os.environ.get("GITHUB_ACTIONS") != "true":
         return None
-    from tool_setup import release_cutoff_moment
+    from freshness import cutoff_moment
 
-    cutoff = release_cutoff_moment()
+    cutoff = cutoff_moment()
     try:
         versions = [
             released_bun(release, cutoff) for release in (releases or bun_releases)()
