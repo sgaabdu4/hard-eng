@@ -1,6 +1,8 @@
-"""HE-LIVING-DOCS: a core doc links only files that exist."""
+"""HE-LIVING-DOCS: a core doc links only files that exist and names no file that the branch removed."""
 
+import os
 import posixpath
+import re
 import subprocess
 from bisect import bisect_left
 from pathlib import Path
@@ -28,16 +30,25 @@ CORE_NAMES = frozenset(
 )
 COPILOT_RULES = ".github/copilot-instructions.md"
 PLAN_FOLDERS = ("/features/", "/docs/plans/", "/docs/planning/")
+PATH_TOKEN = re.compile(r"[\w./-]+")
+BACKTICKED = re.compile(r"`([^`\s]+)`")
+
+
+def living_path(name: str) -> bool:
+    """Whether the path lies outside plan folders and dot-folders."""
+    folders = name.split("/")[:-1]
+    inside = f"/{'/'.join(folders)}/"
+    return not (
+        any(folder.startswith(".") for folder in folders)
+        or any(plan in inside for plan in PLAN_FOLDERS)
+    )
 
 
 def is_core(name: str) -> bool:
     """A core doc: a named doc outside plan folders and dot-folders, and the Copilot rule file."""
     if name == COPILOT_RULES:
         return True
-    if name.rsplit("/", 1)[-1].lower() not in CORE_NAMES:
-        return False
-    folders = f"/{name}"
-    return not (any(folder in folders for folder in PLAN_FOLDERS) or "/." in folders)
+    return name.rsplit("/", 1)[-1].lower() in CORE_NAMES and living_path(name)
 
 
 def local_paths(doc: str, target: str) -> list[str]:
@@ -116,6 +127,46 @@ def dead_link_hits(
     ]
 
 
-def doc_hits(root: Path, names: list[str], texts: dict[str, str]) -> list[str]:
+def removed_paths(root: Path, names: list[str], changed: set[str]) -> set[str]:
+    """The changed paths that are gone from the project: not a markdown file, not in a plan or dot-folder, and for a bare file name only when no other listed file has it."""
+    gone = {
+        path
+        for path in changed
+        if not os.path.lexists(root / path)
+        and not path.endswith(".md")
+        and living_path(path)
+    }
+    if not any("/" not in path for path in gone):
+        return gone
+    kept = {name.rsplit("/", 1)[-1] for name in names}
+    return {path for path in gone if "/" in path or path not in kept}
+
+
+def removed_name_hits(
+    texts: dict[str, str], docs: list[str], gone: set[str]
+) -> list[str]:
+    """The lines of core docs that name a removed path: a whole path, or a bare file name in backticks or as a link."""
+    deep = {path for path in gone if "/" in path}
+    bare = gone - deep
+    hits = []
+    for doc in docs:
+        for number, line in enumerate(texts[doc].splitlines(), 1):
+            named = {token.rstrip(".") for token in PATH_TOKEN.findall(line)} & deep
+            named |= {*BACKTICKED.findall(line)} & bare
+            named |= {target.partition("#")[0] for target in link_targets(line)} & bare
+            hits += [
+                f"{doc}:{number} names {path}, which this branch removed"
+                for path in sorted(named)
+            ]
+    return hits
+
+
+def doc_hits(
+    root: Path, names: list[str], texts: dict[str, str], changed: set[str] | None
+) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
-    return dead_link_hits(root, names, texts, docs)
+    gone = removed_paths(root, names, changed) if changed else set()
+    return [
+        *dead_link_hits(root, names, texts, docs),
+        *(removed_name_hits(texts, docs, gone) if gone else []),
+    ]

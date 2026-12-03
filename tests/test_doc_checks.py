@@ -1,9 +1,14 @@
 """The full check keeps core docs true: no link to a missing file, no name of a file that the branch removed, no starter README."""
 
+import subprocess
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
+import doc_checks
 import pytest
-from conftest import commit, git, init
+from comments import validate_rules
+from conftest import commit, configure, gate, git, init
 from whole_project import validate_whole_project
 
 HEADER = "HE-LIVING-DOCS"
@@ -93,3 +98,134 @@ def test_a_link_into_an_ignored_folder_a_submodule_or_a_symlink_passes(
     message = refusal(root)
     assert "README.md:5 links other/docs/x.md, which is no file" in message
     assert message.count(", which is no file") == 1
+
+
+def git_branch(root: Path, *commands: list[str]) -> str:
+    base = git(root, "rev-parse", "HEAD")
+    for command in commands:
+        git(root, *command)
+    return base
+
+
+def branch_refusal(root: Path, base: str) -> str:
+    with pytest.raises(ValueError) as error:
+        validate_rules(root, base, True, True)
+    return str(error.value)
+
+
+def test_a_core_doc_that_names_a_file_this_branch_removed_fails_check(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a core doc that names a file the branch deleted or renamed fails, and the same branch passes once the doc stops naming it."""
+    files = {
+        "README.md": (
+            "# App\n"
+            "Run `scripts/old.sh` to build.\n"
+            "Code lives in `lib/old.py` and `lib/keep.py`.\n"
+            "The `tool.sh` helper stays in scripts.\n"
+            "Also `docs/gone.md`, `my-scripts/old.sh` and `logs/out.txt`.\n"
+            "See docs/guide.md.\n"
+        ),
+        "PRODUCT.md": "Uses `scripts/dropped.sh`.\n",
+        "CHANGELOG.md": "Removed `scripts/old.sh`.\n",
+        "docs/guide.md": "Run `scripts/old.sh`.\n",
+        ".github/copilot-instructions.md": "Edit `lib/old.py` only.\n",
+        "features/x/README.md": "Run `scripts/old.sh`.\n",
+        "scripts/old.sh": "a\n",
+        "scripts/dropped.sh": "a\n",
+        "scripts/tool.sh": "a\n",
+        "tool.sh": "a\n",
+        "lib/old.py": "a = 1\n",
+        "lib/keep.py": "b = 2\n",
+        "docs/gone.md": "gone\n",
+        "logs/out.txt": "out\n",
+    }
+    root = project(tmp_path, files)
+    base = git_branch(
+        root,
+        ["rm", "-q", "scripts/old.sh", "tool.sh", "docs/gone.md", "scripts/dropped.sh"],
+        ["mv", "lib/old.py", "lib/new.py"],
+        ["rm", "-q", "--cached", "logs/out.txt"],
+    )
+    (root / ".gitignore").write_text("logs/\n")
+    (root / "PRODUCT.md").write_text("Uses the build script.\n")
+    message = branch_refusal(root, base)
+    assert message.splitlines()[0].startswith(f"{HEADER}:")
+    assert "README.md:2 names scripts/old.sh, which this branch removed" in message
+    assert "README.md:3 names lib/old.py, which this branch removed" in message
+    assert (
+        ".github/copilot-instructions.md:1 names lib/old.py, which this branch removed"
+        in message
+    )
+    assert message.count(", which this branch removed") == 3
+    (root / "README.md").write_text("# App\nSee docs/guide.md.\n")
+    (root / ".github/copilot-instructions.md").write_text("Edit `lib/new.py` only.\n")
+    validate_rules(root, base, True, True)
+    commit(root, "branch")
+    validate_rules(root, git(root, "rev-parse", "HEAD"), True, True)
+
+
+def git_commands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    deleting: bool,
+    checks: bool,
+) -> list[list[str]]:
+    files = {
+        "README.md": "# App\nSee `lib/a.py` and [guide](docs/guide.md).\n",
+        "lib/a.py": "a = 1\n",
+        "lib/b.py": "b = 1\n",
+        "docs/guide.md": "guide\n",
+    }
+    root = project(tmp_path, files, name)
+    base = git(root, "rev-parse", "HEAD")
+    (root / "lib/a.py").write_text("a = 2\n")
+    if deleting:
+        git(root, "rm", "-q", "lib/b.py")
+    calls: list[list[str]] = []
+    run = subprocess.run
+
+    def spy(command: list[str], *arguments: Any, **options: Any) -> Any:
+        shown = [str(part).replace(str(root), "ROOT") for part in command]
+        calls.append([part.replace(base, "BASE") for part in shown])
+        return run(command, *arguments, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", spy)
+        if not checks:
+            patch.setattr(doc_checks, "doc_hits", lambda *_: [])
+        validate_rules(root, base, True, True)
+    return [call for call in calls if call[0] == "git"]
+
+
+def test_a_branch_that_deletes_no_file_makes_no_extra_git_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LIVING-DOCS: the doc checks add no git call to a branch that deletes no file, and none to a branch that does."""
+    for deleting in (False, True):
+        with_checks = git_commands(
+            tmp_path, monkeypatch, f"on-{deleting}", deleting, True
+        )
+        without = git_commands(
+            tmp_path, monkeypatch, f"off-{deleting}", deleting, False
+        )
+        assert with_checks
+        assert with_checks == without
+
+
+def test_a_quick_check_runs_none_of_the_doc_checks(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LIVING-DOCS: the quick check, which the Stop hook runs, leaves every doc check to the full check."""
+    configure(tmp_path, [gate("suite", "pass", role="lint", parallel=True)])
+    (tmp_path / "README.md").write_text("[gone](missing.md)\n")
+
+    def refuse(*_: object) -> list[str]:
+        raise AssertionError("a doc check ran in the quick check")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(doc_checks, "doc_hits", refuse)
+        assert runner.check(quick=True) == 0
+    with pytest.raises(ValueError, match=r"README\.md:1 links missing\.md"):
+        runner.check(quick=False)
