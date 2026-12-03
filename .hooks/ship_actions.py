@@ -40,19 +40,18 @@ from push_text import (
     spared,
     warn_push_budget,
 )
-from ship_record import SETTING_NAMES, forget_ship, record_ship
+from ship_record import forget_ship, record_ship
+from ship_scope import rebase_problem
 from shipping import (
     FETCH_TIMEOUT,
     Shipment,
     ShippingError,
     ShippingPolicy,
-    _compare,
     _pr_url,
     _pull,
     gh,
     git,
     load_policy,
-    merge_settings,
     pushed_policy,
     reading_newer_policy_keys,
     verify,
@@ -65,61 +64,6 @@ OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GITHUB_SSH_PREFIX = re.compile(r"(?:ssh://)?git@github\.com[:/]")
 
 DERIVED_DATA = Path.home() / "Library/Developer/Xcode/DerivedData"
-
-
-def rebase_step(base: str) -> str:
-    return (
-        f"GitHub cannot rebase this PR onto {base}, so nothing was merged. "
-        f"Rebase the branch on origin/{base} and push it with --force-with-lease. "
-        "If GitHub still cannot rebase it, cut its commits (HE-PR-COMMITS). "
-        "Then wait for the checks and run ship again."
-    )
-
-
-def _stale_rebase_report(root: Path, repository: str, base: str, head: str) -> bool:
-    """True when the branch is current with base and has no merge commit."""
-    try:
-        comparison = _compare(root, repository, base, head)
-    except ShippingError:
-        return False
-    commits = comparison.get("commits")
-    return (
-        type(comparison.get("behind_by")) is int
-        and comparison["behind_by"] == 0
-        and isinstance(commits, list)
-        and comparison.get("total_commits") == len(commits)
-        and all(
-            isinstance(commit, dict)
-            and isinstance(commit.get("parents"), list)
-            and len(commit["parents"]) <= 1
-            for commit in commits
-        )
-    )
-
-
-def rebase_problem(root: Path, repository: str, base: str, head: str) -> str | None:
-    """Why a PR GitHub cannot rebase is refused; None when the repository allows another method."""
-    try:
-        allowed = merge_settings(root, repository, SETTING_NAMES)
-    except ShippingError:
-        return rebase_step(base)
-    if allowed.get("rebaseMergeAllowed") is not False:
-        if _stale_rebase_report(root, repository, base, head):
-            return (
-                f"GitHub reports that it cannot rebase this PR onto {base}, but the "
-                f"branch is current with {base} and has no merge commit, so that "
-                "report can be stale. Close the pull request and open it again, wait "
-                "for the checks, then run ship again. If GitHub still cannot rebase "
-                "it, cut its commits (HE-PR-COMMITS)."
-            )
-        return rebase_step(base)
-    if any(allowed.get(name) is True for name in SETTING_NAMES[1:]):
-        return None
-    return (
-        "This repository does not allow rebase merges, and Hard Eng merges by "
-        "rebase only, so nothing was merged. Allow rebase merges in the "
-        "repository settings, then run ship again."
-    )
 
 
 def remote_base(root: Path, branch: str | None) -> str | None:
