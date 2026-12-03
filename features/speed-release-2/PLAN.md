@@ -101,7 +101,7 @@ N/A — no visible change in Hard Eng; step 2 changes what the browser measure r
 Result: Pending
 Evidence: Pending — each step's tests, the hook timing comparison and the full Complete check.
 E2E: N/A — no user-facing journey; the changed paths are hook commands and the browser measure script, proven by tests on real git repositories and real pages in Chrome.
-Real service: N/A — no outside service is called by the changed code.
+Real service: Required — GitHub (releases and source): the review carry reads the verified release and fetches the source trees; step 1 recorded a Passed real run (`features/speed-release-2/carry-and-zone/PLAN.md`, Real service); step 2 calls no outside service.
 Retro: Pending
 
 Delivery target: Merge
