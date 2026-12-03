@@ -145,13 +145,3 @@ def frame_log(remount_ms: int, text_share: float) -> str:
     return FRAME_LOG_JS.replace("REMOUNT_MS", str(remount_ms)).replace(
         "TEXT_SHARE", str(text_share)
     )
-
-
-def flash_findings() -> str:
-    """The part of the measure script that judges the frame log against the actions of the run."""
-    return FLASH_FINDINGS_JS
-
-
-def press_style() -> str:
-    """The part of the measure script that finds a button with no `:active` rule."""
-    return PRESS_STYLE_JS
