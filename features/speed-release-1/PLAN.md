@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-Installed projects stop losing CI rounds and proof to Hard Eng itself: look records and captures stay valid across a rebase, the merged update worktree frees itself, an update adds the `ui_library` setting, GitLab jobs carry Bun, a push names every missing record at once, push copies do not fill the disk, one commit gets one freshness answer per UTC day, and ship's git fetch fits large repositories. Non-goals: new checks or refusals, any agent hook change, CI template changes beyond issue 852, the UI motion checks of issue 851 (a later release).
+Installed projects stop losing CI rounds and proof to Hard Eng itself: look records and captures stay valid across a rebase, the merged update worktree frees itself, GitLab jobs carry Bun, a push names every missing record at once, push copies do not fill the disk, one commit gets one freshness answer per UTC day, and ship's git fetch fits large repositories. Non-goals: new checks or refusals, any agent hook change, CI template changes beyond issue 852, the UI motion checks of issue 851 (a later release).
 
 ## Sources + coverage
 
@@ -17,7 +17,7 @@ Deliverables: None
 - Look records lost after a rebase: In scope — A clean look record carries to the rebased head of its branch and the look check passes
 - Captures made stale by Hard Eng updates: In scope — A change to `bun_reach.py` keeps the carried capture
 - Merged update worktree freed by hand: In scope — After a merged update, a clean linked update worktree is detached and the next release builds
-- `ui_library` missing after an update: In scope — An update from a release that reads `ui_library` adds the default key
+- `ui_library` missing after an update: Proposal — not built: of the installed projects on this Mac, none lacks the key while its release reads it (the projects on newer releases already hold it; older ones read no key), so the fix would fire 0 times and it needed a new setup option; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Issue 852, GitLab job without Bun: In scope — The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun
 - Refused GitLab upload hint: In scope — The upload hint's commands pass the glab merge guard
 - Pushes refused one record at a time: In scope — A push with both records missing names both in one refusal
@@ -31,13 +31,13 @@ Deliverables: None
 
 Owners:
 - Look records: `.hooks/look_records.py` (`_newest_earlier`, `of_branch`, `branch_heads`); capture freshness: `.hooks/capture_fresh.py` (`TAKING_FILES`).
-- Update: `.hooks/update_runner.py` (`build_update`, `merged_update`), `.hooks/update_pr.py` (`fix_steps`), `setup.py` (`add_ui_library` call).
+- Update: `.hooks/update_runner.py` (`build_update`, `merged_update`), `.hooks/update_pr.py` (`fix_steps`).
 - GitLab: `.hooks/gitlab_ci.py` (`IMPACT_TOOLS_LINE`), `.hooks/ship_evidence.py` (upload hint), `.hooks/gitlab_merge.py` (`_glab_api_problem`, unchanged).
 - Push: `.hooks/ship_actions.py` (`check_pushes`, `snapshot`, `remote_base`), `.hooks/push_text.py` (`push_text_checks`), `.hooks/change_size.py` (`commit_note`), `.hooks/gate_runner.py` (`check_command`, `managed_command`), `.hooks/stale_updates.py` (`sweep_temporary`).
 - Freshness: `.hooks/freshness.py` (`stale_dependencies`, `pub_waiting`, `bun_waiting`), `.hooks/tool_setup.py` (`release_cutoff`).
 - Ship git: `.hooks/shipping.py` (`git`, `_GIT_TIMEOUT`, `_remote_base`).
 Same cause: Proof lost on rebase has three owners: the review record per revision (later release, see coverage), look records via `on_branch`, and capture freshness via `TAKING_FILES`. The look carry already keys on content (`look_records.py` `carried_record`); only its branch test is wrong. The day-floored cutoff already exists for tool installs (`tool_setup.release_cutoff`); freshness reuses it.
-Single source: Release cutoff: one owner, `tool_setup.release_cutoff_moment`, used by tool installs and `freshness.py` (Bun and Poetry keep their own live-clock ages: stated limits). Bun version for CI: the impact output `bun` with `latest` fallback, same as GitHub. Searched `.hooks` for `datetime.now(UTC) - ` and `RELEASE_AGE_SECONDS`; Poetry's `POETRY_SOLVER_MIN_RELEASE_AGE` is a solver setting with no cutoff value to share (stated limit).
+Single source: Release cutoff: one owner, `tool_setup.release_cutoff_moment`, used by tool installs, the CI Bun choice (`ci_jobs.bootstrap_bun`) and `freshness.py` (Bun and Poetry keep their own live-clock ages: stated limits). Bun version for CI: the impact output `bun` with `latest` fallback, same as GitHub. Searched `.hooks` for `datetime.now(UTC) - ` and `RELEASE_AGE_SECONDS`; Poetry's `POETRY_SOLVER_MIN_RELEASE_AGE` is a solver setting with no cutoff value to share (stated limit).
 
 ## Decisions + authorization
 
@@ -59,11 +59,9 @@ C. Capture freshness:
 - [ ] A change to `bun_reach.py` keeps the carried capture → `tests/test_capture_freshness.py::test_a_bun_reach_change_keeps_the_carried_capture`.
 - [ ] Every hook file a capture reaches is in `TAKING_FILES` or the named install-only set → `tests/test_capture_freshness.py::test_the_taking_files_are_the_hook_files_that_run_in_a_capture` (changed).
 
-D. Update worktree and settings:
+D. Update worktree:
 - [ ] After a merged update, a clean linked update worktree is detached and the next release builds → `tests/test_update_worktree.py::test_update_after_a_merged_fix_detaches_the_clean_fix_worktree_and_builds_the_next_release`.
 - [ ] An unmerged clean update worktree is still refused → `tests/test_update_worktree.py::test_an_unmerged_clean_update_worktree_is_still_refused`.
-- [ ] An update from a release that reads `ui_library` adds the default key → `tests/test_scaffold_replay.py::test_an_update_from_a_release_that_reads_ui_library_adds_the_default_key`.
-- [ ] The replayed update counts that key as written by setup → `tests/test_scaffold_replay.py::test_the_replayed_update_counts_the_added_ui_library_as_setup_written`.
 
 E. GitLab (issue 852):
 - [ ] The GitLab job installs Bun for a docs-only change, a Python-only project and a pinned Bun, with no second Bun → `tests/test_gitlab_ci.py::test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes`.
