@@ -123,6 +123,46 @@ def test_each_browser_output_path_is_refused_when_it_uploads_on_failure_with_a_s
     assert len(secret_upload_hits(".github/workflows/e2e.yml", text)) == 1
 
 
+@pytest.mark.parametrize(
+    "read",
+    [
+        "${{ secrets[format('PASSWORD_{0}', matrix.env)] }}",
+        "${{ secrets[matrix.name] }}",
+        "${{ secrets['ADMIN_PASSWORD'] }}",
+        "${{ fromJSON(toJSON(secrets)).X }}",
+    ],
+)
+def test_a_secret_read_in_an_expression_counts_also_with_a_computed_index(
+    read: str,
+) -> None:
+    steps = (
+        f"      - run: npx playwright test\n        env:\n          PASSWORD: {read}\n"
+        + upload("test-results/")
+    )
+    hits = secret_upload_hits(
+        ".github/workflows/e2e.yml", workflow("ubuntu-latest", steps)
+    )
+    assert len(hits) == 1, hits
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'echo "configure secrets.TEST_PASSWORD in the repository settings"',
+        "echo secrets['TEST_PASSWORD'] is read by CI",
+        "echo see secrets[name] in the docs",
+    ],
+)
+def test_secret_names_in_plain_text_are_not_a_read(text: str) -> None:
+    steps = f"      - run: {text}\n" + TEST_STEP + upload("test-results/")
+    assert (
+        secret_upload_hits(
+            ".github/workflows/e2e.yml", workflow("ubuntu-latest", steps)
+        )
+        == []
+    )
+
+
 @pytest.mark.parametrize("path", [".", "./", "${{ github.workspace }}"])
 def test_a_whole_workspace_upload_counts_as_browser_output(path: str) -> None:
     text = workflow(
