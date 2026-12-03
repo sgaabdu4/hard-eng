@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 from test_ui_quality import button, pair
-from ui_capture import WIDTHS, capture
+from ui_capture import PRESS_STYLE, WIDTHS, capture
 
 
 def tab(colour: str, label: str) -> str:
@@ -75,7 +75,7 @@ PAGE_INK = {
 def page(tmp_path: Path, body: str) -> None:
     (tmp_path / "pages/block.html").write_text(
         "<!doctype html><html lang=en><title>Block</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{body}</body>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{PRESS_STYLE}</style><body>{body}</body>"
     )
 
 

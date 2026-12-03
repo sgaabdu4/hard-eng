@@ -1,0 +1,143 @@
+"""Page script text for the screen-flash checks: the frame log of every page, the findings that read it, and the press-style reader."""
+
+FRAME_LOG_JS = r"""const frames = [];
+Object.defineProperty(window, "__heFrames", { value: frames });
+const MEDIA = "img,svg,video,canvas,input,select,textarea";
+const hasText = (el) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\S/.test(n.data) && !n.parentElement.closest("script,style,noscript,template")) return true;
+  return false;
+};
+const INSIDE = "main,article,section,aside,dialog,[role=main]";
+const BARS = "header,nav,footer";
+const BUSY = "[aria-busy=true],[role=progressbar],progress";
+const drawn = (el) => {
+  const s = getComputedStyle(el), b = el.getBoundingClientRect();
+  return b.width > 1 && b.height > 1 && s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0;
+};
+const barText = (el) => (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+const barsOf = (node, outer) => {
+  if (outer || node.nodeType !== 1) return [];
+  if (node.matches(BARS)) return [node];
+  return [...node.querySelectorAll(BARS)].filter((bar) => !bar.parentElement.closest(INSIDE + "," + BARS));
+};
+const removed = [], added = [];
+const seen = new Set(), longest = new Map();
+let hadMain = false, blankRun = null, busyRun = null, visit = null, lastPath = null, pending = false, tick = 0;
+const watch = (records) => {
+  const now = performance.now();
+  for (const m of records) {
+    const outer = m.target.nodeType === 1 && Boolean(m.target.closest(INSIDE + "," + BARS));
+    for (const node of m.removedNodes) for (const el of barsOf(node, outer)) removed.push({ tag: el.tagName, text: barText(el), t: now, tick });
+    for (const node of m.addedNodes) for (const el of barsOf(node, outer)) added.push({ el, t: now, tick });
+  }
+  schedule();
+};
+const sample = () => {
+  pending = false;
+  if (!document.body) { schedule(); return; }
+  const now = performance.now();
+  tick++;
+  for (const entry of added.splice(0)) {
+    const text = entry.el.isConnected ? barText(entry.el) : "";
+    const at = removed.findIndex((r) => text && r.tag === entry.el.tagName && r.text === text && entry.t - r.t <= REMOUNT_MS);
+    if (at < 0) continue;
+    const [gone] = removed.splice(at, 1);
+    if (entry.tick > gone.tick) frames.push({ kind: "remount", t: now, since: gone.t, tag: gone.tag.toLowerCase(), text: text.slice(0, 30) });
+  }
+  while (removed.length && now - removed[0].t > REMOUNT_MS) removed.shift();
+  const main = document.querySelector("main,[role=main]");
+  if (main) hadMain = true;
+  const root = main || (hadMain ? null : document.body);
+  const blank = !root || !(root.querySelector(MEDIA) || hasText(root));
+  if (blank) {
+    if (!blankRun) { blankRun = { kind: "blank", t: now, frames: 0 }; frames.push(blankRun); }
+    blankRun.frames++;
+  } else blankRun = null;
+  const path = location.pathname;
+  if (path !== lastPath) { visit = { revisit: seen.has(path), t: now }; seen.add(path); lastPath = path; }
+  const size = root ? root.textContent.length : 0;
+  const busy = Boolean(root) && [...(root.matches(BUSY) ? [root] : []), ...root.querySelectorAll(BUSY)].some(drawn);
+  if (busy) {
+    if (!busyRun) { busyRun = { kind: "loading", t: now, path, revisit: visit.revisit, visitT: visit.t, before: longest.get(path) || 0, size }; frames.push(busyRun); }
+    busyRun.size = Math.min(busyRun.size, size);
+  } else {
+    busyRun = null;
+    longest.set(path, Math.max(size, longest.get(path) || 0));
+  }
+  if (blank || busy || removed.length) schedule();
+};
+const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(sample); } };
+new MutationObserver(watch).observe(document, { childList: true, subtree: true, characterData: true });
+addEventListener("load", schedule);
+schedule();
+"""
+FLASH_FINDINGS_JS = r"""const firstAction = taken.length ? taken[0].t : Infinity;
+for (const entry of window.__heFrames) {
+  if (entry.kind === "blank" && entry.t > firstAction && entry.frames >= LIMITS.blank_frames) found.push({ rule: "blank-main", at: "main", frames: entry.frames });
+  if (entry.kind === "remount" && entry.since > firstAction) found.push({ rule: "frame-remount", at: `${entry.tag} ${entry.text}` });
+  const keptPath = (e) => taken.some((c) => c.t > e.visitT && c.t < e.t);
+  if (entry.kind === "loading" && entry.t > firstAction && entry.size < LIMITS.revisit_text_share * entry.before && (entry.revisit ? entry.visitT > firstAction : keptPath(entry))) found.push({ rule: "page-loading", at: entry.path });
+}
+"""
+PRESS_STYLE_JS = r"""const PRESS_PROPS = /^(transform|scale|translate|rotate|opacity|filter|box-shadow|color|border-color|border-(top|right|bottom|left)-color|background.*)$/;
+const HOVERING = /(any-)?hover\s*(\)|:\s*hover)|(any-)?pointer\s*:\s*fine/;
+const ACTIVE = /:active(?![-\w])/;
+const splitTop = (text) => {
+  const out = [];
+  let depth = 0, cur = "";
+  for (const ch of text) {
+    if (ch === "(" || ch === "[") depth++;
+    if (ch === ")" || ch === "]") depth--;
+    if (ch === "," && depth === 0) { out.push(cur.trim()); cur = ""; } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+};
+const nestedIn = (sel, host) => splitTop(sel).map((s) => (s.includes("&") ? s.replaceAll("&", `:is(${host})`) : `:is(${host}) ${s}`)).join(", ");
+const subjectActive = (sel) => ACTIVE.test(sel.split(/\s*[>+~]\s*|\s+(?![^(]*\))/).pop() || "");
+const pressing = [];
+const pressWith = (props, host) => { if (props.some((p) => PRESS_PROPS.test(p))) pressing.push(...splitTop(host).filter(subjectActive)); };
+const walkRules = (list, host, hover) => {
+  for (const rule of list) {
+    try {
+      if (rule.styleSheet) walkRules(rule.styleSheet.cssRules, host, hover);
+      else if (rule.selectorText !== undefined) {
+        const full = host ? nestedIn(rule.selectorText, host) : rule.selectorText;
+        if (!hover) pressWith([...rule.style], full);
+        walkRules(rule.cssRules || [], full, hover);
+      } else if (typeof CSSNestedDeclarations !== "undefined" && rule instanceof CSSNestedDeclarations) {
+        if (host && !hover) pressWith([...rule.style], host);
+      } else if (rule.cssRules) walkRules(rule.cssRules, host, hover || (rule.media !== undefined && HOVERING.test(rule.media.mediaText)));
+    } catch { continue; }
+  }
+};
+for (const sheet of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
+  try { if (!sheet.disabled) walkRules(sheet.cssRules, "", false); } catch { continue; }
+}
+const pressed = pressing
+  .map((sel) => sel.replace(/:active(?![-\w])/g, ":is(*)"))
+  .filter((sel) => { try { document.createDocumentFragment().querySelector(sel); return true; } catch { return false; } })
+  .join(",");
+const buttonLink = (el) => { const s = getComputedStyle(el); return opaque(s.backgroundColor) || s.backgroundImage !== "none" || s.boxShadow !== "none" || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none"); };
+for (const el of controls) {
+  const button = el.matches("button,[role=button],input[type=button],input[type=submit],input[type=reset]") || (el.tagName === "A" && buttonLink(el));
+  if (!button || el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") continue;
+  if (!pressed || !el.matches(pressed)) found.push({ rule: "press-style", at: name(el) });
+}
+"""
+
+
+def frame_log(remount_ms: int) -> str:
+    """The part of the hold script that logs blank frames, redrawn bars and page-level loading states."""
+    return FRAME_LOG_JS.replace("REMOUNT_MS", str(remount_ms))
+
+
+def flash_findings() -> str:
+    """The part of the measure script that judges the frame log against the actions of the run."""
+    return FLASH_FINDINGS_JS
+
+
+def press_style() -> str:
+    """The part of the measure script that finds a button with no `:active` rule."""
+    return PRESS_STYLE_JS
