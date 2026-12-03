@@ -206,6 +206,31 @@ def test_a_revisit_that_shows_cached_rows_and_refreshes_in_place_passes(
     assert flashes(tmp_path, site, browser, "cached", "go", "back") == []
 
 
+WRAP_ROWS = (
+    "const rows = document.createElement('div'); rows.append(...app.childNodes); "
+    "app.append(rows); "
+)
+
+
+def test_hidden_content_counts_neither_as_text_nor_toward_the_loading_share(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "hidden",
+        WRAP_ROWS
+        + "app.insertAdjacentHTML('beforeend', '<div hidden>' + 'x'.repeat(5000) + '</div>'); "
+        "let n = 0; document.getElementById('go').onclick = () => { n++; "
+        "if (n === 1) { rows.hidden = true; app.append(document.createComment('wake')); "
+        "setTimeout(() => { rows.hidden = false; window.done = 1; }, 300); } "
+        f"else {{ rows.hidden = true; app.insertAdjacentHTML('beforeend', '{LOADING}'); window.done = 2; }} }};",
+    )
+    assert flashes(tmp_path, site, browser, "hidden", "go", "go") == [
+        ("blank-main", "main"),
+        ("page-loading", "/hidden.html"),
+    ]
+
+
 PRESS_PAGE = (
     "<style>"
     "#t:active{transform:scale(.98)}#s:active{scale:.98}"
