@@ -23,8 +23,14 @@ WHOLE_WORKSPACE = re.compile(WORKSPACE)
 WORKSPACE_LINE = re.compile(rf"(?m)^[\s-]*(?:path:\s*)?['\"]?(?:{WORKSPACE})['\"]?\s*$")
 AFTER_FAILURE = re.compile(r"(?<!!)\b(?:failure|always)\(\)|!cancelled\(\)")
 SUCCESS_ONLY = re.compile(r"(?<!!)\bsuccess\(\)|!failure\(\)")
-SECRET_READ = re.compile(r"\bsecrets\.([A-Za-z_][\w-]*)|\bsecrets\[\s*['\"]([^'\"]+)")
-ALL_SECRETS = re.compile(r"toJSON\(\s*secrets\s*\)")
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+SECRET_READ = re.compile(
+    r"\bsecrets\.([A-Za-z_][\w-]*)"
+    r"|\bsecrets\[\s*['\"]([^'\"]+)['\"]\s*\]"
+    r"|\bsecrets\s*(\[)",
+    re.IGNORECASE,
+)
+ALL_SECRETS = re.compile(r"toJSON\(\s*secrets\s*\)", re.IGNORECASE)
 ASSIGNED = re.compile(
     r"(?:^|[\s;&|(])(?:export\s+|local\s+)?([A-Za-z_]\w*)=(\S*)", re.MULTILINE
 )
@@ -79,11 +85,13 @@ def _all_strings(value: object) -> list[str]:
 def github_secret_names(*parts: object) -> list[str]:
     """The secrets other than GITHUB_TOKEN that these workflow parts read."""
     names: set[str] = set()
-    for text in (text for part in parts for text in _all_strings(part)):
-        for dotted, indexed in SECRET_READ.findall(text):
-            names.add(dotted or indexed)
-        if ALL_SECRETS.search(text):
-            names.add("secrets")
+    for part in parts:
+        for text in _all_strings(part):
+            for expression in EXPRESSION.findall(text):
+                for dotted, indexed, _ in SECRET_READ.findall(expression):
+                    names.add(dotted or indexed or "secrets[...]")
+                if ALL_SECRETS.search(expression):
+                    names.add("secrets")
     return sorted(name for name in names if name.upper() != "GITHUB_TOKEN")
 
 
