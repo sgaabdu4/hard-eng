@@ -64,6 +64,51 @@ def test_a_failure_upload_of_browser_test_output_in_a_job_that_reads_a_secret_is
     assert "test-results/" in hits[0]
 
 
+LEAKING_STEPS = f"      - run: npx playwright test\n        env:\n{SECRET_ENV}"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "Failure()",
+        "FAILURE()",
+        "ALWAYS()",
+        "${{ !Cancelled() }}",
+        "success() || failure()",
+        "${{ always() && github.ref != 'x' }}",
+    ],
+)
+def test_a_status_function_counts_in_any_letter_case(condition: str) -> None:
+    text = workflow("ubuntu-latest", LEAKING_STEPS + upload("test-results/", condition))
+    assert len(secret_upload_hits(".github/workflows/e2e.yml", text)) == 1
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "success()",
+        "always() && success()",
+        "ALWAYS() && Success()",
+        "${{ !failure() }}",
+        "${{ ! failure() }}",
+        "${{ always() && success() }}",
+        "github.ref == 'main'",
+    ],
+)
+def test_an_upload_that_runs_only_after_success_passes(condition: str) -> None:
+    text = workflow("ubuntu-latest", LEAKING_STEPS + upload("test-results/", condition))
+    assert secret_upload_hits(".github/workflows/e2e.yml", text) == []
+
+
+def test_a_job_condition_does_not_change_when_its_upload_step_runs() -> None:
+    text = workflow(
+        "ubuntu-latest",
+        LEAKING_STEPS + upload("test-results/", ""),
+        "    if: always()\n",
+    )
+    assert secret_upload_hits(".github/workflows/e2e.yml", text) == []
+
+
 @pytest.mark.parametrize(
     "path",
     ["playwright-report/", "blob-report", "traces/", "screenshots/*.png", "videos"],

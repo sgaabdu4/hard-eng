@@ -18,7 +18,8 @@ BROWSER_OUTPUT = (
     "screenshots",
     "videos",
 )
-AFTER_FAILURE = re.compile(r"(?<!!)\b(?:failure|always)\(\)|!\s*cancelled\(\)")
+AFTER_FAILURE = re.compile(r"(?<!!)\b(?:failure|always)\(\)|!cancelled\(\)")
+SUCCESS_ONLY = re.compile(r"(?<!!)\bsuccess\(\)|!failure\(\)")
 SECRET_READ = re.compile(r"\bsecrets\.([A-Za-z_][\w-]*)|\bsecrets\[\s*['\"]([^'\"]+)")
 ALL_SECRETS = re.compile(r"toJSON\(\s*secrets\s*\)")
 ASSIGNED = re.compile(
@@ -38,9 +39,23 @@ def browser_output(paths: str) -> str | None:
     return next((word for word in BROWSER_OUTPUT if word in lowered), None)
 
 
+def _alternatives(condition: str) -> list[str]:
+    parts, depth, start = [], 0, 0
+    for at, char in enumerate(condition):
+        depth += (char == "(") - (char == ")")
+        if depth == 0 and condition.startswith("||", at):
+            parts.append(condition[start:at])
+            start = at + 2
+    return [*parts, condition[start:]]
+
+
 def uploads_on_failure(condition: str) -> bool:
-    """Whether a GitHub `if:` text runs a step after a failure: `failure()`, `always()` or `!cancelled()`."""
-    return bool(AFTER_FAILURE.search(condition))
+    """Whether a GitHub `if:` text lets a step run after a failure: some `||` branch holds `failure()`, `always()` or `!cancelled()` and no `success()` or `!failure()` next to it. Status function names ignore letter case."""
+    plain = "".join(condition.lower().split())
+    return any(
+        AFTER_FAILURE.search(branch) and not SUCCESS_ONLY.search(branch)
+        for branch in _alternatives(plain)
+    )
 
 
 def _all_strings(value: object) -> list[str]:
@@ -102,7 +117,7 @@ def _github_upload_hits(name: str, text: str) -> list[str]:
             path = (
                 str(with_block.get("path", "")) if isinstance(with_block, dict) else ""
             )
-            when = f"{job.get('if', '')} {step.get('if', '')}"
+            when = str(step.get("if", ""))
             if not (secrets and browser_output(path) and uploads_on_failure(when)):
                 continue
             first = next(iter(path.strip().splitlines()), "")
