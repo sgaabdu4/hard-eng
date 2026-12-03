@@ -10,7 +10,7 @@ from types import ModuleType
 import mutation
 import pytest
 from basic_mode import language_label
-from conftest import SOURCE, commit, init, load_module
+from conftest import SOURCE, commit, copy_product_docs, init, load_module
 from gate_config import parse_config, repository_files, validate_required_checks
 from shipping import ShippingPolicy
 
@@ -85,8 +85,7 @@ def test_basic_mode_check_impact_and_mutation_run_without_packages(
     config["shipping"] = shipping_policy
     (repository / "hard-eng.gates.json").write_text(json.dumps(config))
     installer.install(repository)
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (repository / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(repository)
     config["shared"] = config["shared"][:2]
     shutil.rmtree(repository / ".github/workflows")
     scanner = tmp_path / "bin/gitleaks"

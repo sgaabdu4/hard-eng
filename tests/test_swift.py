@@ -24,6 +24,7 @@ from conftest import (
     line_coverage,
     load_module,
     migrates_to_template,
+    product_docs,
 )
 from gate_config import GateConfig, Group, validate_group, validate_required_checks
 from gate_schedule import gate_order
@@ -905,9 +906,7 @@ def test_session_start_survives_a_python_without_the_yaml_module(
 ) -> None:
     root = tmp_path / "app"
     flutter_app(root, platforms=())
-    documents = {
-        name: (SOURCE / name).read_text() for name in ("PRODUCT.md", "DESIGN.md")
-    }
+    documents = product_docs()
     write(root, documents | {"test/performance/app_test.dart": "void main() {}\n"})
     write(root, {"hard-eng.gates.json": json.dumps(app_config(installer, root))})
     commit(root, "app")

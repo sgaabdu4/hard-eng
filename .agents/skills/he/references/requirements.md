@@ -52,6 +52,12 @@ The full check fails a Markdown file that no other file names, old files too. It
 
 Proof: check
 
+## HE-LIVING-DOCS
+
+The full check fails a core doc that links a file the project lacks, old links too. The core doc names and the plan folders live only in `CORE_NAMES` and `PLAN_FOLDERS` of `.hooks/doc_checks.py`. A link passes when it leads to a listed file, a folder that holds listed files at any depth, a submodule, a symbolic link or a path that Git ignores; a rule file has its own link check (HE-LEAN-RULE-FILES). Plans, ADRs, changelogs, handovers and dot-folders other than the Copilot rule file are never read. Fix the doc at the cause; there is no waiver.
+
+Proof: check
+
 ## HE-UI-SOURCE
 
 The quick check fails a change when its added lines in UI source hold an all-property transition (`transition`/`transition-property: all` or `transition-all`, not `transition: 0.3s`), a colour literal outside a theme/token file (Tailwind arbitrary hex/`rgb`/`hsl`/`oklch` without `var(`; Dart `Color(0x`/`Color.from*`/`Colors.*` except `transparent`; Swift `Color`/`UIColor`/`NSColor` with `red:` or `#colorLiteral(`), an undefined Tailwind v4 `@theme` colour utility (`text-`/`bg-`/`border-`/`ring-`/`fill-`/`stroke-` in markup, class helpers or `@apply` for packages with `@theme` and no `tailwind.config.*`/`@config`/colour `@plugin`), an added `@import` of an existing CSS file outside the app's folder, or an old one that causes an undefined-token or `DESIGN.md` weight finding (one finding at the import replaces them; keep the app's tokens inside the app), a duplicate sibling React `key`, or a `DESIGN.md` `fontWeight` mismatch against `@theme` and loaded `@font-face` weights. UI source = `.css`, `.scss`, `.less`, `.html`, `.vue`, `.svelte`, `.astro`, `.jsx`, `.tsx`, `.js`, `.ts`, `.dart`, `.swift`. Theme/token file = `tailwind.config.*`, a folder named `theme`/`token`/`color`/`colour`/`palette` (singular/plural), or a stem ending in one (`+`-parts checked individually). Tests, generated files, comments and `.hooks/`/`.agents/`/`.claude/` are exempt; the quick check does not flag lines that existed before the change or against the empty tree.

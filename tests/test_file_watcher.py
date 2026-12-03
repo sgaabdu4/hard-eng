@@ -7,7 +7,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from conftest import SOURCE, configure, gate, git
+from conftest import configure, copy_product_docs, gate, git
 from test_gate_speed import QUIET_STOP, quiet_stop
 
 # Only a compare of the whole work tree with a commit gains from a watcher's answer.
@@ -43,8 +43,7 @@ def test_hook_events_ask_the_file_watcher_only_for_whole_tree_compares(
     repository: Path, tmp_path: Path
 ) -> None:
     configure(repository, [gate("suite", "pass", role="lint")])
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (repository / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(repository)
     (repository / "app.py").write_text("value = 1\n")
     quiet_stop(repository)
     asked = watched(repository, tmp_path)

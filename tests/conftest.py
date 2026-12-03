@@ -386,14 +386,29 @@ def visual_plan(completed_plan: str) -> str:
     )
 
 
+PRODUCT_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+def product_docs() -> dict[str, str]:
+    """This repository's product and design docs with each link cut to its label, so a fixture project holds no link to a file it lacks."""
+    return {
+        name: PRODUCT_LINK.sub(r"\1", (SOURCE / name).read_text())
+        for name in ("PRODUCT.md", "DESIGN.md")
+    }
+
+
+def copy_product_docs(target: Path) -> None:
+    for name, text in product_docs().items():
+        (target / name).write_text(text)
+
+
 @pytest.fixture
 def runner(tmp_path: Path, completed_plan: str) -> ModuleType:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     module = load_module("runner", SOURCE / ".hooks/gate_runner.py")
     module.__dict__["ROOT"] = tmp_path
     (tmp_path / "PLAN.md").write_text(completed_plan)
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (tmp_path / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(tmp_path)
     return module
 
 
@@ -501,8 +516,7 @@ def release_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, st
         check=True,
         capture_output=True,
     )
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        shutil.copyfile(SOURCE / name, target / name)
+    copy_product_docs(target)
     installed_gates = json.loads((target / "hard-eng.gates.json").read_text())
     (target / "hard-eng.gates.json").write_text(
         json.dumps(

@@ -13,7 +13,15 @@ import agent_hooks
 import change_size
 import plans
 import pytest
-from conftest import SOURCE, add_origin, commit, git, init, ux_rules_block
+from conftest import (
+    SOURCE,
+    add_origin,
+    commit,
+    copy_product_docs,
+    git,
+    init,
+    ux_rules_block,
+)
 from gate_config import JsonObject
 from plans import usability_rules, validate_plan
 
@@ -108,8 +116,7 @@ def test_native_stop_only_pauses_ready_approval(
 ) -> None:
     shutil.copytree(SOURCE / ".hooks", repository / ".hooks")
     (repository / ".gitignore").write_text(".hard-eng/\n__pycache__/\n")
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        shutil.copyfile(SOURCE / name, repository / name)
+    copy_product_docs(repository)
     git(repository, "add", ".")
     git(repository, "commit", "-qm", "native hooks")
     plan = draft_plan(

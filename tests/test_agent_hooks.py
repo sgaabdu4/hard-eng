@@ -20,7 +20,7 @@ import process_group
 import pytest
 import update
 import update_runner
-from conftest import SOURCE, commit, git, plan_document
+from conftest import SOURCE, commit, copy_product_docs, git, plan_document
 from gate_config import Group, JsonObject, affected_groups
 from shipping import ShippingPolicy
 
@@ -636,8 +636,7 @@ def test_session_start_shows_the_first_line_of_a_gate_error_and_points_to_check(
 
 def test_session_states_whether_gates_can_run(repository: Path) -> None:
     assert agent_hooks.gate_status(repository).startswith("Gates: not runnable — ")
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (repository / name).write_bytes((SOURCE / name).read_bytes())
+    copy_product_docs(repository)
     (repository / ".hooks").mkdir()
     (repository / update.SOURCE_FILE).write_text("{}\n")
     (repository / "hard-eng.gates.json").write_text(
