@@ -472,7 +472,7 @@ def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> lis
         and name not in skipped
         and not name.startswith(UNOWNED)
         and (
-            ("upload-artifact" in texts[name] and "secrets" in texts[name])
+            ("upload-artifact" in texts[name] and "secrets" in texts[name].lower())
             or (name == ".gitlab-ci.yml" and "artifacts" in texts[name])
         )
     ]
