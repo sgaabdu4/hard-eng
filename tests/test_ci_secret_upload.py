@@ -76,6 +76,9 @@ LEAKING_STEPS = f"      - run: npx playwright test\n        env:\n{SECRET_ENV}"
         "${{ !Cancelled() }}",
         "success() || failure()",
         "${{ always() && github.ref != 'x' }}",
+        "${{ (success() || failure()) && github.event_name == 'push' }}",
+        "${{ !success() }}",
+        "${{ failure() && !contains(github.ref, 'x') }}",
     ],
 )
 def test_a_status_function_counts_in_any_letter_case(condition: str) -> None:
@@ -92,12 +95,19 @@ def test_a_status_function_counts_in_any_letter_case(condition: str) -> None:
         "${{ !failure() }}",
         "${{ ! failure() }}",
         "${{ always() && success() }}",
+        "${{ always() && !(failure() || cancelled()) }}",
         "github.ref == 'main'",
     ],
 )
 def test_an_upload_that_runs_only_after_success_passes(condition: str) -> None:
     text = workflow("ubuntu-latest", LEAKING_STEPS + upload("test-results/", condition))
     assert secret_upload_hits(".github/workflows/e2e.yml", text) == []
+
+
+@pytest.mark.parametrize("condition", ["${{ failure() && }}", "${{ ! }}", "${{ ( }}"])
+def test_a_cut_condition_does_not_raise(condition: str) -> None:
+    text = workflow("ubuntu-latest", LEAKING_STEPS + upload("test-results/", condition))
+    assert isinstance(secret_upload_hits(".github/workflows/e2e.yml", text), list)
 
 
 def test_a_job_condition_does_not_change_when_its_upload_step_runs() -> None:
