@@ -15,6 +15,7 @@ from typing import IO, TYPE_CHECKING, NamedTuple
 from project_files import clean_tree
 
 if TYPE_CHECKING:
+    from gate_config import Group
     from shipping import ShippingPolicy
 
 BROKER = re.compile(
@@ -282,16 +283,31 @@ def clean_start(
 
 
 def record_pass(
-    lock: IO[str], root: Path, start: tuple[str, str, float] | None, failed: bool
+    lock: IO[str],
+    root: Path,
+    start: tuple[str, str, float] | None,
+    failed: bool,
+    groups: "list[Group]",
 ) -> None:
-    """A full check that passed on a clean tree and left it clean is a pass of its commit and base."""
+    """A full check that passed on a clean tree and left it clean is a pass of its commit, base and gates."""
     if start is None or failed or clean_tree(root) != (start[0], True):
         return
     record = Path(lock.name).with_name(PASSED_FILE)
     with suppress(OSError):
         temporary = record.with_name(f"{PASSED_FILE}.tmp")
         temporary.write_text(
-            json.dumps({"head": start[0], "base": start[1], "time": start[2]})
+            json.dumps(
+                {
+                    "head": start[0],
+                    "base": start[1],
+                    "time": start[2],
+                    "gates": [
+                        [group["path"], gate["name"]]
+                        for group in groups
+                        for gate in group["checks"]
+                    ],
+                }
+            )
         )
         temporary.replace(record)
 
@@ -333,28 +349,6 @@ def base_follows(root: Path, older: str, base: str) -> bool:
     )
 
 
-def selected_gates(root: Path, base: str) -> set[tuple[str, str]]:
-    """The group path and name of every gate that a full check against this base runs."""
-    import contextlib
-    import io
-
-    from gate_config import load_groups
-
-    with contextlib.redirect_stdout(io.StringIO()):
-        groups = load_groups(root, base)
-    return {
-        (group["path"], gate["name"]) for group in groups for gate in group["checks"]
-    }
-
-
-def runs_every_gate(root: Path, older: str, base: str) -> bool:
-    """Whether a full check against the older base ran each gate that one against this base needs; the pass stores no gate names, so both selections are built."""
-    try:
-        return selected_gates(root, base) <= selected_gates(root, older)
-    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
-        return False
-
-
 def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | None:
     """Minutes since a full check passed on this commit, and whether its base is an earlier one than this base; any doubt is None."""
     try:
@@ -363,15 +357,7 @@ def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | N
             return None
         if found[1] == base:
             return found[2], False
-        earlier = base_follows(root, found[1], base) and clean_tree(root) == (
-            revision,
-            True,
-        )
-        return (
-            (found[2], True)
-            if earlier and runs_every_gate(root, found[1], base)
-            else None
-        )
+        return (found[2], True) if base_follows(root, found[1], base) else None
     except (OSError, subprocess.SubprocessError):
         return None
 

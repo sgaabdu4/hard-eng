@@ -70,11 +70,42 @@ def package_in_submodule(root: Path, revision: str) -> bool:
     )
 
 
+def runs_every_gate(root: Path, revision: str, base: str) -> bool:
+    """Whether the pass that ran with an earlier base ran every gate that a full check against this base selects; any doubt is False."""
+    import contextlib
+    import io
+
+    from gate_config import load_groups
+    from process_group import PASSED_FILE, state_path
+    from project_files import clean_tree
+
+    try:
+        ran = {
+            tuple(gate)
+            for gate in json.loads(state_path(root, PASSED_FILE).read_text())["gates"]
+        }
+        if clean_tree(root) != (revision, True):
+            return False
+        with contextlib.redirect_stdout(io.StringIO()):
+            groups = load_groups(root, base)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+    return {
+        (group["path"], gate["name"]) for group in groups for gate in group["checks"]
+    } <= ran
+
+
 def spared(root: Path, revision: str, base: str | None) -> tuple[bool, bool]:
-    """Say so when a full check passed on this exact commit with this base or an earlier one; give whether it did and whether its base was earlier."""
+    """Say so when a full check passed on this exact commit with this base, or with an earlier one that ran every gate this base selects; give whether it did and whether its base was earlier."""
     from process_group import passed_minutes, passed_note
 
     found = None if base is None else passed_minutes(root, revision, base)
+    if (
+        found is not None
+        and found[1]
+        and not runs_every_gate(root, revision, str(base))
+    ):
+        found = None
     if found is not None:
         print(passed_note(*found), flush=True)
     return found is not None, bool(found and found[1])
