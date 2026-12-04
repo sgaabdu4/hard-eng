@@ -75,8 +75,8 @@ Step 1 (`features/speed-release-4/fixes/PLAN.md`):
 - [ ] The language filter agrees with Semgrep's own language table → `tests/test_hot_path_languages.py::test_the_language_filter_agrees_with_semgreps_own_language_table`.
 - [ ] A gate the filter would leave with no rule keeps every speed rule → `tests/test_hot_path_languages.py::test_a_gate_the_filter_would_leave_with_no_rule_keeps_every_speed_rule`.
 - [ ] Each filtered rule copy passes Semgrep's own rule check → `tests/test_semgrep_rule_check.py::test_each_filtered_rule_copy_passes_semgreps_own_rule_check`.
-- [ ] The root scan skips a Dart package that scans itself and keeps its web files → `tests/test_ci_speed.py::test_the_root_scan_skips_a_dart_package_that_scans_itself_and_keeps_its_web_files`.
-- [ ] The root scan keeps a Dart package that a base check did not select → `tests/test_ci_speed.py::test_the_root_scan_keeps_a_dart_package_that_a_base_check_did_not_select`.
+- [ ] The root scan skips a Dart package that scans itself and keeps its web files → `tests/test_root_scan_pass.py::test_the_root_scan_skips_a_dart_package_that_scans_itself_and_keeps_its_web_files`.
+- [ ] The root scan keeps a Dart package that a base check did not select → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_dart_package_that_a_base_check_did_not_select`.
 - [ ] One package check reads the Dart tool config once → `tests/test_decimate_settings.py::test_one_package_check_reads_the_dart_tool_config_once`.
 - [ ] A changed Dart tool settings file reads the config again → `tests/test_decimate_settings.py::test_a_changed_dart_tool_settings_file_reads_the_config_again`.
 - [ ] The boundary check reads the config file a gate names → `tests/test_decimate_settings.py::test_the_boundary_check_reads_the_config_file_a_gate_names`.
@@ -96,7 +96,7 @@ Step 1 (`features/speed-release-4/fixes/PLAN.md`):
 - [ ] A stale fetch never skips the update push → `tests/test_update_push_skip.py::test_a_stale_fetch_never_skips_the_update_push`.
 Review fixes (independent review of 478f7f231):
 - [ ] An earlier-base pass covers a push only when it ran every gate the push selects → `tests/test_push_reuse.py::test_an_earlier_base_pass_covers_a_push_only_when_it_ran_every_gate_the_push_selects`.
-- [ ] The root scan keeps an extensionless executable that a missing pack scans → `tests/test_ci_speed.py::test_the_root_scan_keeps_an_extensionless_executable_that_a_missing_pack_scans`.
+- [ ] The root scan keeps an extensionless executable that a missing pack scans → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_an_extensionless_executable_that_a_missing_pack_scans`.
 - [ ] The root scan layout reads the file list and the shebang candidates once → `tests/test_root_scan_pass.py::test_the_root_scan_layout_reads_the_file_list_and_the_shebang_candidates_once`.
 - [ ] A gate that names a Git-ignored file keeps every speed rule → `tests/test_hot_path_languages.py::test_a_gate_that_names_a_git_ignored_file_keeps_every_speed_rule`.
 - [ ] A filtered gate reports the rule ids that the unfiltered gate reports → `tests/test_hot_path_languages.py::test_a_filtered_gate_reports_the_rule_ids_that_the_unfiltered_gate_reports`.
@@ -107,6 +107,9 @@ Review fixes (independent review of 478f7f231):
 - [ ] The Dart config modules import each other one way only → `tests/test_decimate_settings.py::test_the_dart_config_modules_import_each_other_one_way_only`.
 - [ ] An update never skips the push when origin pushes to another remote → `tests/test_update_push_skip.py::test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote`.
 - [ ] The reviewer order and failure records have one owner that imports no caller → `tests/test_reviewer_delay.py::test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_caller`.
+Review fixes (closing review of 41b4fc228):
+- [ ] The root scan keeps a named Git-ignored file inside a Dart package → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_dart_package`.
+- [ ] The root scan keeps a named Git-ignored file inside a package that scans itself (a `develop` bug) → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_package_that_scans_itself`.
 - [ ] A session start config load makes no more calls than on develop → N/A — a count, not a time: Python calls of one `load_groups(root, starting=True)` on an installed fixture project, develop against the branch, recorded in Verification.
 
 Step 2 (`features/speed-release-4/thread-share/PLAN.md`):
