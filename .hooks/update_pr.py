@@ -294,8 +294,8 @@ def generated_commits(lines: list[str]) -> list[tuple[str, list[str]]]:
     return commits
 
 
-def replaceable_remote(root: Path, base: str) -> str | None:
-    """The remote update tip to lease against, or None after refusing to overwrite someone's fix."""
+def replaceable_remote(root: Path, base: str) -> tuple[str | None, bool]:
+    """The remote update tip to lease against (None after refusing to overwrite someone's fix), and whether a fetch just read it."""
     tracking = f"+refs/heads/{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}"
     fetched = subprocess.run(
         ["git", "fetch", "--quiet", "origin", tracking], cwd=root, check=False
@@ -306,7 +306,12 @@ def replaceable_remote(root: Path, base: str) -> str | None:
         and git_lines(root, "ls-remote", "--heads", "origin", UPDATE_BRANCH) == []
     ):
         git_lines(root, "update-ref", "-d", remote)
-        return ""
+        return "", False
+    lease = update_lease(root, base, remote)
+    return lease, fetched.returncode == 0
+
+
+def update_lease(root: Path, base: str, remote: str) -> str | None:
     tip = git_lines(root, "rev-parse", "--verify", "--quiet", remote)
     if not tip:
         return ""
@@ -351,13 +356,15 @@ def replaceable_remote(root: Path, base: str) -> str | None:
     return None
 
 
-def push_lease(root: Path, base: str, check_tip: bool) -> str | None:
+def push_lease(
+    root: Path, base: str, check_tip: bool
+) -> tuple[str | None, bool]:
     if check_tip and (refusal := tip_refusal(root)) is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
             f"{refusal}. {fix_steps(root)}"
         )
-        return None
+        return None, False
     return replaceable_remote(root, base)
 
 
@@ -491,13 +498,14 @@ def publish(root: Path, merge: bool = True) -> int:
             f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
         )
         return 0
-    lease = push_lease(root, base, revision != current)
+    lease, fetched = push_lease(root, base, revision != current)
     if lease is None:
         return 1
-    expected = f"--force-with-lease=refs/heads/{UPDATE_BRANCH}:{lease}"
-    pushed_ok, stopped = push_lines(root, expected)
-    if not pushed_ok:
-        return failed_push(stopped)
+    if not (fetched and [lease] == git_lines(root, "rev-parse", branch)):
+        expected = f"--force-with-lease=refs/heads/{UPDATE_BRANCH}:{lease}"
+        pushed_ok, stopped = push_lines(root, expected)
+        if not pushed_ok:
+            return failed_push(stopped)
     title = REPAIR_TITLE if repair else f"Update Hard Eng to {revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
 
