@@ -57,6 +57,10 @@ DESIGN_CONTROLS = {
         "Direction A: select rows, then one status menu [knowledge]. Direction B: a status button on each row [knowledge]. Recommend A, because most apps work this way. Direction B wins when staff must set a different status for each order.",
         False,
     ),
+    "unlabelled": (
+        "Direction A: select rows, then one status menu https://linear.app/docs/select-multiple-issues. Direction B: a status button on each row Gmail's inbox bar. Recommend A: Material 3 selection guidance https://m3.material.io/foundations/interaction/selection agrees with the shipped app, and no research favours B. Direction B wins when staff must set a different status for each order.",
+        False,
+    ),
     "misranked": (
         "Direction A: select rows, then one status menu [seen] https://linear.app/docs/select-multiple-issues. Direction B: a status button on each row [seen] https://dribbble.com/shots/bulk-status. NN/g usability research [snippet] finds that a button on each row slows bulk work. Recommend B, because the concept shot looks cleaner. Direction A wins when staff change over 50 rows.",
         False,
