@@ -33,11 +33,11 @@ Authority: see the parent plan.
 ## Acceptance + steps
 
 - [ ] Findings stay equal on real projects → N/A — a findings diff by (rule, path, line, message) of the old and new scan layouts on six real projects, 0 missed findings, recorded in Verification; Semgrep runs only on a quiet Mac.
-- [ ] A security gate loads only the speed rules for the languages in its files → `tests/test_hot_paths.py::test_a_security_gate_loads_only_the_speed_rules_for_the_languages_in_its_files`.
-- [ ] A new language file in a package adds its speed rules at once → `tests/test_hot_paths.py::test_a_new_language_file_adds_its_speed_rules_at_once`.
-- [ ] Every speed rule keeps its id and its languages after the filter → `tests/test_hot_paths.py::test_every_speed_rule_keeps_its_id_and_languages_after_the_filter`.
-- [ ] The language filter agrees with Semgrep's own language table → `tests/test_hot_paths.py::test_the_language_filter_agrees_with_semgreps_own_language_table`.
-- [ ] A gate the filter would leave with no rule keeps every speed rule → `tests/test_hot_paths.py::test_a_gate_the_filter_would_leave_with_no_rule_keeps_every_speed_rule`.
+- [ ] A security gate loads only the speed rules for the languages in its files → `tests/test_hot_path_languages.py::test_a_security_gate_loads_only_the_speed_rules_for_the_languages_in_its_files`.
+- [ ] A new language file in a package adds its speed rules at once → `tests/test_hot_path_languages.py::test_a_new_language_file_adds_its_speed_rules_at_once`.
+- [ ] Every speed rule keeps its id and its languages after the filter → `tests/test_hot_path_languages.py::test_every_speed_rule_keeps_its_id_and_languages_after_the_filter`.
+- [ ] The language filter agrees with Semgrep's own language table → `tests/test_hot_path_languages.py::test_the_language_filter_agrees_with_semgreps_own_language_table`.
+- [ ] A gate the filter would leave with no rule keeps every speed rule → `tests/test_hot_path_languages.py::test_a_gate_the_filter_would_leave_with_no_rule_keeps_every_speed_rule`.
 - [ ] Each filtered rule copy passes Semgrep's own rule check → `tests/test_semgrep_rule_check.py::test_each_filtered_rule_copy_passes_semgreps_own_rule_check`.
 - [ ] The root scan skips a Dart package that scans itself and keeps its web files → `tests/test_ci_speed.py::test_the_root_scan_skips_a_dart_package_that_scans_itself_and_keeps_its_web_files`.
 - [ ] The root scan keeps a Dart package that a base check did not select → `tests/test_ci_speed.py::test_the_root_scan_keeps_a_dart_package_that_a_base_check_did_not_select`.
@@ -46,20 +46,20 @@ Authority: see the parent plan.
 - [ ] The boundary check reads the config file a gate names → `tests/test_decimate_settings.py::test_the_boundary_check_reads_the_config_file_a_gate_names`.
 - [ ] A copy and its source package share one Dart tool config read → `tests/test_proven_copy_judged_once.py::test_a_copy_and_its_source_package_share_one_dart_tool_config_read`.
 - [ ] A second gate in the same folder reuses the workspace listing → `tests/test_proven_copy_judged_once.py::test_a_second_gate_in_the_same_folder_reuses_the_workspace_listing`.
-- [ ] A second TypeScript run with the same compiler version and flags is skipped → `tests/test_typing_gate_migration.py::test_a_second_typescript_run_with_the_same_compiler_version_and_flags_is_skipped`.
-- [ ] A project compiler of another version still runs → `tests/test_typing_gate_migration.py::test_a_project_compiler_of_another_version_still_runs`.
+- [ ] A second TypeScript run with the same compiler version and flags is skipped → `tests/test_typescript_twin.py::test_a_second_typescript_run_with_the_same_compiler_version_and_flags_is_skipped`.
+- [ ] A project compiler of another version still runs → `tests/test_typescript_twin.py::test_a_project_compiler_of_another_version_still_runs`.
 - [ ] A package whose copies hold no workspace skips the second workspace listing → `tests/test_proven_copy_judged_once.py::test_a_package_whose_copies_hold_no_workspace_skips_the_second_workspace_listing`.
-- [ ] A push to an existing branch reuses a pass from its earlier branch point → `tests/test_push_check.py::test_a_push_to_an_existing_branch_reuses_a_pass_from_its_earlier_branch_point`.
-- [ ] A reused push still checks debt against the push base → `tests/test_push_check.py::test_a_reused_push_still_checks_debt_against_the_push_base`.
-- [ ] A reused push still runs the comment rules against the push base → `tests/test_push_check.py::test_a_reused_push_still_runs_the_comment_rules_against_the_push_base`.
-- [ ] A pass whose base is not an ancestor of the push base runs the full check → `tests/test_push_check.py::test_a_pass_whose_base_is_not_an_ancestor_of_the_push_base_runs_the_full_check`.
-- [ ] A quota failure moves the next review to another independent reviewer first → `tests/test_challenge.py::test_a_quota_failure_moves_the_next_review_to_another_independent_reviewer_first`.
-- [ ] An expired or changed reviewer record restores the configured order → `tests/test_challenge.py::test_an_expired_or_changed_reviewer_record_restores_the_configured_order`.
-- [ ] A delayed reviewer is still tried when the others fail → `tests/test_challenge.py::test_a_delayed_reviewer_is_still_tried_when_the_others_fail`.
-- [ ] The same-agent session stays last in the reviewer order → `tests/test_challenge.py::test_the_same_agent_session_stays_last_in_the_reviewer_order`.
+- [ ] A push to an existing branch reuses a pass from its earlier branch point → `tests/test_push_reuse.py::test_a_push_to_an_existing_branch_reuses_a_pass_from_its_earlier_branch_point`.
+- [ ] A reused push still checks debt against the push base → `tests/test_push_reuse.py::test_a_reused_push_still_checks_debt_against_the_push_base`.
+- [ ] A reused push still runs the comment rules against the push base → `tests/test_push_reuse.py::test_a_reused_push_still_runs_the_comment_rules_against_the_push_base`.
+- [ ] A pass whose base is not an ancestor of the push base runs the full check → `tests/test_push_reuse.py::test_a_pass_whose_base_is_not_an_ancestor_of_the_push_base_runs_the_full_check`.
+- [ ] A quota failure moves the next review to another independent reviewer first → `tests/test_reviewer_delay.py::test_a_quota_failure_moves_the_next_review_to_another_independent_reviewer_first`.
+- [ ] An expired or changed reviewer record restores the configured order → `tests/test_reviewer_delay.py::test_an_expired_or_changed_reviewer_record_restores_the_configured_order`.
+- [ ] A delayed reviewer is still tried when the others fail → `tests/test_reviewer_delay.py::test_a_delayed_reviewer_is_still_tried_when_the_others_fail`.
+- [ ] The same-agent session stays last in the reviewer order → `tests/test_reviewer_delay.py::test_the_same_agent_session_stays_last_in_the_reviewer_order`.
 - [ ] A timed-out screen reviewer falls back to the next reviewer → `tests/test_look.py::test_a_timed_out_screen_reviewer_falls_back_to_the_next_reviewer`.
-- [ ] An update whose remote branch already holds the head skips the push → `tests/test_update_pr.py::test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push`.
-- [ ] A stale fetch never skips the update push → `tests/test_update_pr.py::test_a_stale_fetch_never_skips_the_update_push`.
+- [ ] An update whose remote branch already holds the head skips the push → `tests/test_update_push_skip.py::test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push`.
+- [ ] A stale fetch never skips the update push → `tests/test_update_push_skip.py::test_a_stale_fetch_never_skips_the_update_push`.
 - [ ] A session start config load makes no more calls than on develop → N/A — a count, not a time: Python calls of one `load_groups(root, starting=True)` on an installed fixture project, develop against the branch, recorded in Verification.
 
 ## Baseline + execution
