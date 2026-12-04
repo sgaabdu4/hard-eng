@@ -103,6 +103,7 @@ class Run(NamedTuple):
     actions: list[Action]
     grade: Callable[[str, str], dict[str, object] | None] | None = None
     events: Path | None = None
+    source: Path = SOURCE
 
 
 class Outcome(NamedTuple):
@@ -523,9 +524,9 @@ AUDIT_GRADED = (
 
 
 def quoted_rubric(fixture: Run, rubric: str, name: str, starts: tuple[str, ...]) -> str:
-    """The rubric with the rule lines it grades by, read from the installed reference; a rule line it cannot find leaves the case Ungraded."""
+    """The rubric with the rule lines it grades by, read from the Hard Eng source the case installed, which a bare run or an agent edit cannot change; a rule line it cannot find leaves the case Ungraded."""
     try:
-        lines = rule_lines(fixture.root, name, starts)
+        lines = rule_lines(fixture.source, name, starts)
     except ValueError as error:
         raise Ungraded(f"the judge cannot quote its rule: {error}") from error
     quote = "\n".join(lines)
@@ -840,6 +841,7 @@ def execute(
             agent.actions,
             grade,
             evidence / "events.jsonl",
+            options.installed,
         )
         try:
             failures = case.judge(result)

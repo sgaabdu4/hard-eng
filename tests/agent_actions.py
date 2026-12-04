@@ -130,8 +130,12 @@ def reference_lines(root: Path, name: str) -> list[str]:
 
 
 def rule_lines(root: Path, name: str, starts: tuple[str, ...]) -> list[str]:
-    """The one installed line of the reference that each start names; a start that names no line or several raises ValueError with the start."""
-    lines = reference_lines(root, name)
+    """The one line of the reference under root that each start names, at any length; a start that names no line or several raises ValueError with the start."""
+    lines = [
+        raw.strip()
+        for path in root.glob(f".agents/skills/*/references/{name}")
+        for raw in path.read_text().splitlines()
+    ]
     found = []
     for start in starts:
         hits = [line for line in lines if line.startswith(start)]
