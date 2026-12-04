@@ -253,6 +253,14 @@ def install_failing_agent(tmp_path: Path, name: str, message: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
+def assert_fell_back(record: dict[str, object], log: Path, skipped: str) -> None:
+    assert record["outcome"] == "clean"
+    assert record["reviewer"] == "claude"
+    assert record["fresh_same_agent"] is True
+    assert record["skipped"] == [skipped]
+    assert json.loads(log.read_text())["argv"]
+
+
 def test_look_falls_back_when_the_other_agent_cannot_run(
     tmp_path: Path, project: Path
 ) -> None:
@@ -260,11 +268,7 @@ def test_look_falls_back_when_the_other_agent_cannot_run(
     install_failing_agent(tmp_path, "codex", "usage limit reached")
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "claude", images)
-    assert record["outcome"] == "clean"
-    assert record["reviewer"] == "claude"
-    assert record["fresh_same_agent"] is True
-    assert record["skipped"] == ["not done: codex exited 1: usage limit reached"]
-    assert json.loads(log.read_text())["argv"]
+    assert_fell_back(record, log, "not done: codex exited 1: usage limit reached")
 
 
 def test_a_timed_out_screen_reviewer_falls_back_to_the_next_reviewer(
@@ -280,11 +284,7 @@ def test_a_timed_out_screen_reviewer_falls_back_to_the_next_reviewer(
     slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "claude", images)
-    assert record["outcome"] == "clean"
-    assert record["reviewer"] == "claude"
-    assert record["fresh_same_agent"] is True
-    assert str(record["skipped"]) == "['not done: codex timed out after 1s']"
-    assert json.loads(log.read_text())["argv"]
+    assert_fell_back(record, log, "not done: codex timed out after 1s")
 
 
 def test_look_does_not_replace_a_bad_review_with_a_retry(

@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
@@ -771,31 +772,42 @@ def test_a_second_gate_in_the_same_folder_reuses_the_workspace_listing(
     assert len(tool_starts(log, root / "functions/f", "workspaces")) == 2
 
 
-def test_a_new_package_in_a_folder_lists_the_workspaces_again(
-    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def listed_after(
+    tmp_path: Path,
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Path], None],
+) -> tuple[list[str], int]:
+    """The scoped command of a second gate and the workspace listing starts, after `change` ran between two gates of one check."""
     root = layout(tmp_path, runner)
     log = fake_decimate(tmp_path, monkeypatch)
     group = function_group()
     groups = [group, full_source()]
     with keeping("freshness"):
         runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
-        (root / "functions/f/other").mkdir()
-        (root / "functions/f/other/pubspec.yaml").write_text("name: other\n")
+        change(root)
         scoped = runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
+    return scoped, len(tool_starts(log, root / "functions/f", "workspaces"))
+
+
+def add_package(root: Path) -> None:
+    (root / "functions/f/other").mkdir()
+    (root / "functions/f/other/pubspec.yaml").write_text("name: other\n")
+
+
+def ignore_folder(root: Path) -> None:
+    (root / ".gitignore").write_text("functions/f/other/\n")
+
+
+def test_a_new_package_in_a_folder_lists_the_workspaces_again(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scoped, starts = listed_after(tmp_path, runner, monkeypatch, add_package)
     assert scoped[-4:] == ["--workspace", ".", "--workspace", "other"]
-    assert len(tool_starts(log, root / "functions/f", "workspaces")) == 4
+    assert starts == 4
 
 
 def test_a_gitignore_above_a_folder_lists_the_workspaces_again(
     tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = layout(tmp_path, runner)
-    log = fake_decimate(tmp_path, monkeypatch)
-    group = function_group()
-    groups = [group, full_source()]
-    with keeping("freshness"):
-        runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
-        (root / ".gitignore").write_text("functions/f/other/\n")
-        runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
-    assert len(tool_starts(log, root / "functions/f", "workspaces")) == 4
+    assert listed_after(tmp_path, runner, monkeypatch, ignore_folder)[1] == 4
