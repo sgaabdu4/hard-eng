@@ -1005,3 +1005,31 @@ def test_a_whitespace_only_gitignore_line_hides_no_dead_link(tmp_path: Path) -> 
     message = refusal(project(tmp_path, files))
     assert "README.md:1 links docs/missing.md, which is no file" in message
     assert message.count(", which is no file") == 1
+
+
+def test_a_link_that_leaves_the_repository_through_a_symlink_fails(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a symbolic link to a folder beside the repository opens on this machine only, so a link through a tracked one, to a tracked one and through an ignored one fails, while a link through a symbolic link inside the repository passes."""
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "guide.txt").write_text("guide\n")
+    files = {
+        ".gitignore": "vendor\n",
+        "README.md": (
+            "[through](docs/guide.txt)\n[direct](current)\n[ignored](vendor/guide.txt)\n"
+            "[inside](inner/guide.txt)\n"
+        ),
+        "real/guide.txt": "guide\n",
+    }
+    root = project(tmp_path, files)
+    (root / "docs").symlink_to("../shared")
+    (root / "current").symlink_to("../shared")
+    (root / "vendor").symlink_to("../shared")
+    (root / "inner").symlink_to("real")
+    commit(root, "links")
+    message = refusal(root)
+    assert "README.md:1 links docs/guide.txt, which is no file" in message
+    assert "README.md:2 links current, which is no file" in message
+    assert "README.md:3 links vendor/guide.txt, which is no file" in message
+    assert message.count(", which is no file") == 3

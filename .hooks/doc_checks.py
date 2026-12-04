@@ -90,6 +90,12 @@ def listed_below(names: list[str], path: str) -> bool:
     return start < len(names) and names[start].startswith(f"{path}/")
 
 
+def opens_inside(root: Path, path: str) -> bool:
+    """Whether the path leads to something that exists inside the repository once symbolic links are followed; a target outside it is absent from a fresh checkout."""
+    target = (root / path).resolve()
+    return target.exists() and target.is_relative_to(root.resolve())
+
+
 def behind_a_link(root: Path, known: set[str], path: str) -> bool:
     """Whether a folder on the path is a submodule, which holds files that this listing does not, or a tracked symbolic link whose target opens the path."""
     parts = path.split("/")
@@ -97,7 +103,7 @@ def behind_a_link(root: Path, known: set[str], path: str) -> bool:
         name = "/".join(parts[:end])
         if name in known:
             if (root / name).is_symlink():
-                return (root / path).exists()
+                return opens_inside(root, path)
             if not (root / name).is_file():
                 return True
     return False
@@ -107,7 +113,7 @@ def opens(root: Path, names: list[str], known: set[str], path: str) -> bool:
     """Whether the path leads to a listed file, a listed symbolic link whose target exists, a folder of listed files, a submodule, or a file behind a symbolic link."""
     if path in known:
         link = root / path
-        return not link.is_symlink() or link.exists()
+        return not link.is_symlink() or opens_inside(root, path)
     return listed_below(names, path) or behind_a_link(root, known, path)
 
 
@@ -199,7 +205,7 @@ def dead_link_hits(
         )
     except subprocess.SubprocessError as error:
         return [f"dead-link check cannot run: {' '.join(str(error).split())}"]
-    ignored |= {path.rstrip("/") for path in linked if (root / path).exists()}
+    ignored |= {path.rstrip("/") for path in linked if opens_inside(root, path)}
     return refused + [
         f"{doc}:{number} links {paths[0]}, which is no file of the project"
         for doc, number, paths in missing
