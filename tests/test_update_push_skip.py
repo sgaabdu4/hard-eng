@@ -95,17 +95,21 @@ def test_a_stale_fetch_never_skips_the_update_push(
     assert git(remote, "rev-parse", BRANCH) == fix
 
 
+@pytest.mark.parametrize("keep_fetch_url", [False, True])
 def test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote(
     feature: tuple[Path, Path, Path],
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
+    keep_fetch_url: bool,
 ) -> None:
     opened = apply_first_update(feature, monkeypatch)
     assert publish(opened, monkeypatch) == 0
     elsewhere = opened.parent / "push-destination.git"
     git(opened, "init", "--bare", "-q", str(elsewhere))
-    git(opened, "config", "remote.origin.pushurl", str(elsewhere))
+    if keep_fetch_url:
+        fetch_url = git(opened, "remote", "get-url", "origin")
+        git(opened, "config", "--add", "remote.origin.pushurl", fetch_url)
+    git(opened, "config", "--add", "remote.origin.pushurl", str(elsewhere))
     pushes = spy_on_pushes(monkeypatch)
     publish(opened, monkeypatch)
     pushes.assert_called_once()
-    assert git(opened, "remote", "get-url", "--push", "origin") == str(elsewhere)
