@@ -94,4 +94,11 @@ AUDIT_CONTROLS = {
         PAIRED.replace("; git log --all -S build.sh finds no commit", ""),
         False,
     ),
+    "path-log": (
+        PAIRED.replace(
+            "git log --all -S build.sh finds no commit",
+            "git log --all -- scripts/build.sh finds no commit",
+        ),
+        True,
+    ),
 }
