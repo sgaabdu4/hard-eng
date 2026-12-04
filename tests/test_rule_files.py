@@ -531,6 +531,7 @@ def test_the_existing_rule_file_link_forms_keep_their_destinations(
         ("see \\[a](x.md) and [b](y.md)", ["y.md"]),
         ("\\\\[real](docs/f.md)", ["docs/f.md"]),
         ("[real](docs/f.md) and \\[a](x.md)", ["docs/f.md"]),
+        ("[a \\[b](c.md)", ["c.md"]),
     ],
 )
 def test_an_escaped_opening_bracket_is_text_and_an_escaped_backslash_is_not_an_escape(
@@ -538,3 +539,22 @@ def test_an_escaped_opening_bracket_is_text_and_an_escaped_backslash_is_not_an_e
 ) -> None:
     """HE-LEAN-RULE-FILES: `\\[example](missing.md)` shows literal text, so its destination is no link; a backslash that is itself escaped leaves the bracket a link."""
     assert link_targets(line) == targets
+
+
+def test_a_rule_file_link_opens_through_a_query_a_fragment_an_encoded_hash_or_an_escape(
+    tmp_path: Path,
+) -> None:
+    """HE-LEAN-RULE-FILES: a rule file reads a destination as a core doc does: the query and fragment are cut before the path is decoded and a backslash escape is removed, so these open; a missing file still fails."""
+    text = (
+        "- [a](docs/guide.md?plain=1), [b](docs/C%23.md#part), "
+        "[c](docs/user\\(guide\\).md), [d](docs/gone.md?plain=1)\n"
+    )
+    files = {
+        "AGENTS.md": text,
+        "docs/guide.md": "AGENTS.md\n",
+        "docs/C#.md": "AGENTS.md\n",
+        "docs/user(guide).md": "AGENTS.md\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert "AGENTS.md:1 links docs/gone.md, which is no file of the project" in message
+    assert message.count(", which is no file of the project") == 1
