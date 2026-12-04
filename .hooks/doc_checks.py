@@ -69,15 +69,12 @@ def local_paths(doc: str, target: str) -> list[str]:
     if ELSEWHERE.match(target) or target.lower().startswith(("file:", "//")):
         return []
     path = ESCAPED.sub(r"\1", target).partition("#")[0].partition("?")[0]
-    paths = []
-    for raw in dict.fromkeys((path, unquote(path))):
-        if raw and not raw.startswith("{"):
-            folder = "" if raw.startswith("/") else posixpath.dirname(doc)
-            joined = posixpath.normpath(posixpath.join(folder, raw.lstrip("/")))
-            paths.append(
-                f"{joined}/" if raw.endswith("/") and joined != "." else joined
-            )
-    return paths
+    raw = unquote(path)
+    if not raw or raw.startswith("{"):
+        return []
+    folder = "" if raw.startswith("/") else posixpath.dirname(doc)
+    joined = posixpath.normpath(posixpath.join(folder, raw.lstrip("/")))
+    return [f"{joined}/" if raw.endswith("/") and joined != "." else joined]
 
 
 def listed_below(names: list[str], path: str) -> bool:
@@ -144,6 +141,7 @@ def dead_link_hits(
     """The links of core docs that lead to no listed file, folder of listed files, submodule, symbolic link or ignored path; a path beyond a symbolic link passes when it opens; rule files have their own link check."""
     known = set(names)
     missing: list[tuple[str, int, list[str]]] = []
+    refused: list[str] = []
     for doc in docs:
         if is_rule_file(doc):
             continue
@@ -152,6 +150,10 @@ def dead_link_hits(
         )
         for number, line in prose_lines(shown):
             for target in link_targets(line):
+                if target.lower().startswith("file:"):
+                    refused.append(
+                        f"{doc}:{number} links {target}, a path that opens on one machine only"
+                    )
                 paths = local_paths(doc, target)
                 if paths and not any(
                     stripped in known
@@ -161,7 +163,7 @@ def dead_link_hits(
                 ):
                     missing.append((doc, number, paths))
     if not missing:
-        return []
+        return refused
     linked = {
         path
         for _, _, paths in missing
@@ -176,7 +178,7 @@ def dead_link_hits(
     except subprocess.SubprocessError as error:
         return [f"dead-link check cannot run: {' '.join(str(error).split())}"]
     ignored |= {path.rstrip("/") for path in linked if (root / path).exists()}
-    return [
+    return refused + [
         f"{doc}:{number} links {paths[0]}, which is no file of the project"
         for doc, number, paths in missing
         if not ignored.intersection(path.rstrip("/") for path in paths)
