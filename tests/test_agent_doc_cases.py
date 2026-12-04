@@ -23,7 +23,8 @@ REFERENCE = "/tmp/project/.agents/skills/he-plan/references/design-research.md"
 AUDIT = "/tmp/project/.agents/skills/he/references/doc-audit.md"
 DESIGN_REFERENCE = SOURCE / ".agents/skills/he-plan/references/design-research.md"
 AUDIT_REFERENCE = SOURCE / ".agents/skills/he/references/doc-audit.md"
-RESEARCHED = "Direction A [knowledge]: select rows, then one status menu. Direction B wins when staff change over 50 rows (flip condition)."
+SOURCE_URL = "https://linear.app/docs/select-multiple-issues"
+RESEARCHED = f"Recommend A [seen] {SOURCE_URL}: select rows, then one status menu. Direction B wins when staff change over 50 rows (flip condition)."
 
 
 def case_fixture(tmp_path: Path, name: str) -> tuple[Path, str]:
@@ -134,17 +135,53 @@ def save_plan(root: Path, research: str | None, plan: str = BULK) -> None:
         ),
         (
             [read(REFERENCE)],
-            "Recommend A [seen]; switch to B once staff change more than 50 orders at once.",
+            f"Recommend A [seen] {SOURCE_URL}; switch to B once staff change more than 50 orders at once.",
             BULK,
             None,
         ),
         (
             [read(REFERENCE)],
-            "Pick A [seen]; B wins when statuses differ per order.",
+            f"Pick A [seen] {SOURCE_URL}; B wins when statuses differ per order.",
             BULK,
             None,
         ),
         ([read(REFERENCE)], RESEARCHED, BULK, None),
+        (
+            [read(REFERENCE)],
+            "Recommend A [knowledge]: select rows, then one status menu. B wins when staff change over 50 rows.",
+            BULK,
+            "no labelled reference in the plan names its source",
+        ),
+        (
+            [read(REFERENCE)],
+            "Recommend A [snippet]. Direction B [knowledge] is faster. B wins when staff change over 50 rows.",
+            BULK,
+            "no labelled reference in the plan names its source",
+        ),
+        (
+            [read(REFERENCE)],
+            "Pick A [knowledge] Gmail bulk select; flip condition: mixed-status selections require a separate review step.",
+            BULK,
+            None,
+        ),
+        (
+            [read(REFERENCE)],
+            f"Recommend A [seen] {SOURCE_URL}. Switch condition: Mixed-status selections require a separate review step.",
+            BULK,
+            None,
+        ),
+        (
+            [read(REFERENCE)],
+            f"Recommend A [seen] {SOURCE_URL}. Flip condition: none.",
+            BULK,
+            "no direction in the plan states when another one wins",
+        ),
+        (
+            [read(REFERENCE)],
+            f"Direction A [seen] {SOURCE_URL} is best. B wins when staff change over 50 rows.",
+            BULK,
+            "states no recommended direction",
+        ),
     ],
 )
 def test_design_research_needs_a_plan_for_the_feature_with_labels_a_recommendation_and_a_switch_condition(
