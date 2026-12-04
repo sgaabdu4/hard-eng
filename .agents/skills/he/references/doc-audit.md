@@ -49,7 +49,7 @@ A doc is a delete candidate only with all three, each with evidence:
 - A doc that holds personal data (names, emails, phone numbers) → mark `privacy`; never quote the data.
 - Report delete and unsure rows only, with the count of docs kept:
 
-| Doc | Verdict | Finished | Facts kept | Mentions to fix | Privacy |
+| Doc | Verdict | Finished | Facts kept: each true fact → where | Mentions: search run → hits fixed | Privacy |
 | --- | --- | --- | --- | --- | --- |
 
 - Delete only the rows with all three parts, fix every mention in the same change, and list each deletion in the reply.
