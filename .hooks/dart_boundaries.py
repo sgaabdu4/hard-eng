@@ -950,6 +950,11 @@ def tree_digests(directory: Path) -> list[str]:
     return found
 
 
+def literal(name: str) -> bool:
+    """A package folder whose name the tool cannot read as a pattern: letters, digits and `_-./`."""
+    return name.isascii() and all(char.isalnum() or char in "_-./" for char in name)
+
+
 def held_by(name: str, copies: frozenset[str]) -> bool:
     return any(PurePosixPath(name).is_relative_to(copy) for copy in copies)
 
@@ -976,7 +981,7 @@ def leave_out_copies(
         *command,
         *(argument for name in kept for argument in ("--workspace", name)),
     ]
-    if kept == roots:
+    if kept == roots and all(literal(name) for name in kept):
         return scoped
     picked = package_roots(directory, kept, timeout)
     inside = [name for name in picked if name not in kept and held_by(name, copies)]
