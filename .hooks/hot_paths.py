@@ -1,10 +1,12 @@
 """HE-HOT-PATH: Hard Eng's Semgrep rules join every security gate; `hot-paths` lists findings."""
 
+import functools
 import hashlib
 import json
 import math
 import os
 import re
+import stat
 import subprocess
 import tempfile
 from collections import Counter
@@ -16,8 +18,8 @@ from gate_config import (
     SOURCE_FILE,
     Gate,
     Group,
+    listed_names,
     nonproduction_source,
-    repository_files,
 )
 from generated_marks import generated_sources
 from source_scan import code_step, code_without_comments
@@ -97,9 +99,9 @@ RULE_CLOCK = "0"
 
 
 def findings(root: Path, targets: list[str], timeout: float) -> list[dict[str, object]]:
-    command = managed_command(
-        ["semgrep", "scan", "--config", str(RULES), "--metrics=off"]
-    )
+    reach = walked_files(root, targets)
+    rules = rules_skipping([], root, None if reach.mixed else present_in(root, reach))
+    command = managed_command(["semgrep", "scan", "--config", rules, "--metrics=off"])
     try:
         result = subprocess.run(
             [*command, "--quiet", "--json", "--timeout", RULE_CLOCK, *targets],
@@ -367,12 +369,239 @@ def git_prefix(directory: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def rules_skipping(skipped: list[str], directory: Path) -> str:
-    """Hard Eng's rules with generated paths excluded, so registry packs still scan them."""
-    if not skipped:
+LANGUAGE_FILES: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
+    "python": (frozenset({".py", ".pyi"}), ("python",)),
+    "javascript": (frozenset(JS_SUFFIXES), ("node", "js")),
+    "typescript": (frozenset(JS_SUFFIXES), ("node", "js")),
+    "dart": (frozenset({".dart"}), ()),
+    "swift": (frozenset({".swift"}), ()),
+    "rust": (frozenset({".rs"}), ("run-cargo-script",)),
+}
+LANGUAGE_ALIASES = {"py": "python", "js": "javascript", "ts": "typescript"}
+RULE_START = "\n  - id: "
+SHEBANG_BYTES = 256
+ANCHOR = re.compile(r"&([\w-]+)")
+ALIAS = re.compile(r"\*([\w-]+)")
+
+
+class Present(NamedTuple):
+    languages: frozenset[str]
+    suffixes: frozenset[str]
+
+
+class RuleBlock(NamedTuple):
+    text: str
+    languages: tuple[str, ...] | None
+    suffixes: frozenset[str] | None
+    defines: frozenset[str]
+    uses: frozenset[str]
+
+
+class Reach:
+    """The regular files that a scan can reach, and whether a symlink or nested repository sits in range."""
+
+    def __init__(self) -> None:
+        self.names: list[str] = []
+        self.suffixes: set[str] = set()
+        self.heads: list[str] = []
+        self.mixed = False
+
+    def add(self, name: str, mode: int) -> None:
+        if stat.S_ISREG(mode):
+            suffix = os.path.splitext(name)[1].lower()
+            self.names.append(name)
+            self.suffixes.add(suffix)
+            if not suffix or mode & 0o111:
+                self.heads.append(name)
+        elif stat.S_ISLNK(mode) or stat.S_ISDIR(mode):
+            self.mixed = True
+
+
+def scanned_files(directory: Path) -> Reach:
+    """The files that Git lists in a folder, read from the one listing that the scan already makes."""
+    reach = Reach()
+    base = f"{directory}/"
+    for name in listed_names(directory):
+        try:
+            mode = os.lstat(base + name).st_mode
+        except OSError:
+            continue
+        reach.add(name, mode)
+    return reach
+
+
+def walk_files(reach: Reach, path: str, name: str) -> None:
+    with os.scandir(path) as entries:
+        for entry in entries:
+            child = entry.name if name == "." else f"{name}/{entry.name}"
+            mode = entry.stat(follow_symlinks=False).st_mode
+            if entry.name == ".git":
+                reach.mixed = reach.mixed or name != "."
+            elif stat.S_ISDIR(mode):
+                walk_files(reach, entry.path, child)
+            else:
+                reach.add(child, mode)
+
+
+def walked_files(root: Path, targets: list[str]) -> Reach:
+    """The files below the named targets, read without Git."""
+    reach = Reach()
+    for target in targets:
+        name = os.path.normpath(target)
+        if os.path.isabs(name) or name.split("/")[0] == "..":
+            reach.mixed = True
+            continue
+        try:
+            path = os.path.join(root, name)
+            mode = os.lstat(path).st_mode
+            if stat.S_ISDIR(mode):
+                walk_files(reach, path, name)
+            else:
+                reach.add(name, mode)
+        except OSError:
+            reach.mixed = True
+    return reach
+
+
+def present_in(directory: Path, reach: Reach) -> Present:
+    """The speed languages of the reachable files: by suffix, and by a shebang line in an executable or extensionless file."""
+    found = {
+        language
+        for language, (known, _) in LANGUAGE_FILES.items()
+        if known & reach.suffixes
+    }
+    for name in reach.heads:
+        if len(found) == len(LANGUAGE_FILES):
+            break
+        try:
+            with open(directory / name, "rb") as handle:
+                line = handle.readline(SHEBANG_BYTES)
+        except OSError:
+            continue
+        if line.startswith(b"#!"):
+            text = line.decode(errors="replace").lower()
+            found.update(
+                language
+                for language, (_, words) in LANGUAGE_FILES.items()
+                if any(word in text for word in words)
+            )
+    return Present(frozenset(found), frozenset(reach.suffixes))
+
+
+def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present | None:
+    """What the scan holds, or None when every rule must stay: it scans ignored files, reaches outside the folder, or a symlink or nested repository sits in range."""
+    if reach.mixed:
+        return None
+    found = _semgrep_scan_args(command, directory)
+    base = directory.resolve()
+    if found.no_git_ignore or any(
+        not (base / target).resolve().is_relative_to(base) for target in found.targets
+    ):
+        return None
+    return present_in(directory, reach)
+
+
+def field_values(lines: list[str], key: str) -> list[str] | None:
+    """The values of one field of a rule block, in `[a, b]` form or as a `- a` list; None when the field is missing or not a list."""
+    for number, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith(f"{key}:"):
+            continue
+        rest = stripped.removeprefix(f"{key}:").strip()
+        if rest.startswith("["):
+            items = rest.strip("[]").split(",")
+        else:
+            items = []
+            for follow in lines[number + 1 :]:
+                if not follow.strip().startswith("- "):
+                    break
+                items.append(follow.strip()[2:])
+        values = [item.strip().strip("\"'") for item in items if item.strip()]
+        return values or None
+    return None
+
+
+def include_suffixes(lines: list[str]) -> frozenset[str] | None:
+    """The suffixes that a rule's `paths.include` lists, or None when it lists anything else or nothing."""
+    patterns = field_values(lines, "include")
+    if patterns is None or not all(
+        pattern.startswith("*.") and not GLOB_SPECIAL.search(pattern[1:])
+        for pattern in patterns
+    ):
+        return None
+    return frozenset(pattern[1:].lower() for pattern in patterns)
+
+
+@functools.lru_cache(maxsize=2)
+def rule_blocks(text: str) -> tuple[str, tuple[RuleBlock, ...]]:
+    head, *parts = text.split(RULE_START)
+    blocks = []
+    for part in parts:
+        lines = part.split("\n")
+        languages = field_values(lines, "languages")
+        blocks.append(
+            RuleBlock(
+                part,
+                None if languages is None else tuple(languages),
+                include_suffixes(lines),
+                frozenset(ANCHOR.findall(part)),
+                frozenset(ALIAS.findall(part)),
+            )
+        )
+    return head, tuple(blocks)
+
+
+def wanted(block: RuleBlock, present: Present) -> bool:
+    """A rule stays when one of its languages occurs in the files; a rule of a language that this table does not name stays always."""
+    if block.languages is None:
+        return True
+    for name in block.languages:
+        language = LANGUAGE_ALIASES.get(name, name)
+        if language == "generic":
+            if block.suffixes is None or block.suffixes & present.suffixes:
+                return True
+        elif language not in LANGUAGE_FILES or language in present.languages:
+            return True
+    return False
+
+
+def filtered_rules(text: str, present: Present) -> str:
+    """The rules text with only the rules for the present languages, plus each rule block that defines a YAML anchor that a kept block reuses; the whole text when no rule would stay."""
+    head, blocks = rule_blocks(text)
+    keep = [wanted(block, present) for block in blocks]
+    if not any(keep) or all(keep):
+        return text
+    definers: dict[str, list[int]] = {}
+    for number, block in enumerate(blocks):
+        for name in block.defines:
+            definers.setdefault(name, []).append(number)
+    pending = [number for number, kept in enumerate(keep) if kept]
+    while pending:
+        number = pending.pop()
+        for name in blocks[number].uses & definers.keys():
+            earlier = [other for other in definers[name] if other < number]
+            if earlier and not keep[earlier[-1]]:
+                keep[earlier[-1]] = True
+                pending.append(earlier[-1])
+    return head + "".join(
+        RULE_START + block.text
+        for block, kept in zip(blocks, keep, strict=True)
+        if kept
+    )
+
+
+def rules_skipping(
+    skipped: list[str], directory: Path, present: Present | None = None
+) -> str:
+    """Hard Eng's rules with generated paths excluded, so registry packs still scan them, and only the rules for the languages that the scanned files hold."""
+    if not skipped and present is None:
+        return os.path.relpath(RULES, directory)
+    source = RULES.read_text()
+    text = source if present is None else filtered_rules(source, present)
+    if not skipped and text is source:
         return os.path.relpath(RULES, directory)
     entries = [json.dumps(name) for name in skipped]
-    text = RULES.read_text().replace(
+    text = text.replace(
         EXCLUDED_LIST,
         EXCLUDED_LIST + "".join(f"          {entry},\n" for entry in entries),
         1,
@@ -717,10 +946,8 @@ def semgrep_options(
     if not index:
         return command
     if gate.get("role") == "security":
-        names = [
-            path.relative_to(directory).as_posix()
-            for path in repository_files(directory)
-        ]
+        reach = scanned_files(directory)
+        names = reach.names
         unowned = unowned_paths(names, generated_sources(directory, names))
         prefix = git_prefix(directory)
         skipped = [
@@ -735,7 +962,9 @@ def semgrep_options(
         installed = [f"--exclude=/{name}" for name in installed_list]
         rules = [
             "--config",
-            rules_skipping(skipped, directory),
+            rules_skipping(
+                skipped, directory, reach_present(directory, reach, command)
+            ),
             *installed,
             *child_excludes,
         ]
