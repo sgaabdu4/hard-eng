@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import override
 
 import hot_paths
 from hot_paths import Reach
@@ -10,6 +11,7 @@ from hot_paths import Reach
 class CountingList(list[str]):
     passes = 0
 
+    @override
     def __iter__(self) -> Iterator[str]:
         type(self).passes += 1
         return super().__iter__()
@@ -18,6 +20,7 @@ class CountingList(list[str]):
 class CountingSet(set[str]):
     passes = 0
 
+    @override
     def __iter__(self) -> Iterator[str]:
         type(self).passes += 1
         return super().__iter__()
