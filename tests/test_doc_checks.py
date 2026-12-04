@@ -1,5 +1,6 @@
 """The full check keeps core docs true: no link to a missing file, no name of a file that the branch removed, no starter README."""
 
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -367,3 +368,31 @@ def test_a_link_to_an_ignored_folder_opens_when_it_ends_with_a_slash(
     message = refusal(project(tmp_path, files))
     assert message.count(", which is no file") == 1
     assert "README.md:3 links other/, which is no file" in message
+
+
+def test_a_link_outside_the_repository_fails_and_hides_no_ignored_link(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a link that leaves the repository opens on no fresh checkout, so it fails by itself; it stays out of the ignore lookup, so a later link into an ignored folder still passes."""
+    files = {
+        ".gitignore": "build/\n",
+        "README.md": (
+            "[sibling](../another-repo/README.md)\n[output](build/report.html)\n"
+            "[top](../../x.md)\n"
+        ),
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.count(", which is no file") == 2
+    assert "README.md:1 links ../another-repo/README.md, which is no file" in message
+    assert "README.md:3 links ../../x.md, which is no file" in message
+
+
+def test_an_ignore_lookup_that_git_cannot_run_is_an_error_not_an_empty_answer(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: when Git cannot read the ignore rules, the check stops with Git's reason instead of reporting every missed link as dead."""
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    with pytest.raises(subprocess.SubprocessError, match="ignore rules"):
+        doc_checks.ignored_paths(folder, ["build/"])
+    assert doc_checks.ignored_paths(folder, ["../x"]) == set()
