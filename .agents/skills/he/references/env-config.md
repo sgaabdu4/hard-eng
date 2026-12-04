@@ -16,7 +16,7 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 - When `shipping.environments` is not set, `environments/production.json` is also required.
 - `environments/staging.json` is required when `"staging"` is listed in `shipping.environments`, when `environments/staging.json` exists, or when `trello.json` exists at the repository root.
 - Any extra environment name listed in `shipping.environments` must have a matching `environments/<name>.json`, every tracked `environments/<name>.json` must appear in `shipping.environments` when that key is set, and nested or non-JSON files under `environments/` fail.
-- Each hosted environment (every environment except `local`) holds a Sentry DSN, such as `sentry.dsn`, with a sibling `sentry.environment` equal to the file name. `local.json` holds every such DSN key as `null`. A project with only `local` needs none. The DSN is a public ingest address, so the secret scan passes it.
+- Each hosted environment (every environment except `local`) holds a Sentry DSN with a sibling `environment` in the same object: `"environment": "staging"` in `staging.json`, `"production"` in `production.json`. The DSN may sit at any key path for a `sentry.io` host, or at a key path whose words name both `sentry` and `dsn` (`sentry.dsn`, `sentryDsn`) for any host, also inside an object in an array. Write it as `https://<key>@<host>/<project id>` with no trailing slash. `local.json` holds every such DSN key as `null`. A project with only `local` needs none. The DSN is a public ingest address, so the secret scan passes it.
 - `environments` and `environments/*` edits always require a plan (protected in `.hooks/change_size.py`).
 
 ## Environment JSON rules
