@@ -22,7 +22,7 @@ INSTALLED = re.compile(
 )
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 FENCE_OPEN = re.compile(r" *(`{3,}|~{3,})(.*)")
-LINK_START = re.compile(r"\[(?:[^\[\]\n]|\[[^\]\n]*\])*\]\(\s*")
+LINK_START = re.compile(r"\[(?:\\\[|[^\[\]\n]|\[[^\]\n]*\])*\]\(\s*")
 LINK_END = re.compile(r"""\s*(?:"[^"]*"|'[^']*'|\([^)]*\))?\s*\)""")
 DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:\s*")
 DEFINITION_END = re.compile(r"""(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*""")
