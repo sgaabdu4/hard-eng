@@ -11,11 +11,14 @@ from conftest import git, record_challenge, secrets_gates
 from shipping import ShippingPolicy
 from test_push_check import (
     Pushed,
-    earlier_base_checks,
     git_starts,
     prepared,
     recorded_runs,
 )
+
+
+def earlier_base_checks(starts: list[list[str]]) -> int:
+    return len([command for command in starts if "--end-of-options" in command])
 
 
 @pytest.fixture

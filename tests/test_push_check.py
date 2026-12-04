@@ -369,7 +369,7 @@ def test_a_full_check_that_passed_on_the_pushed_commit_spares_the_push_check(
     capsys.readouterr()
     starts = git_starts(lambda: pushed.push(monkeypatch, revision))
     output = capsys.readouterr().out
-    assert earlier_base_checks(starts) == 0
+    assert not any("--end-of-options" in command for command in starts)
     assert pushed.runs() == 1
     assert re.search(
         r"Hard Eng: the full check passed on this exact commit and base \d+ min ago; "
@@ -449,10 +449,6 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
         record_challenge(pushed.root, revision, pushed.base)
     assert pushed.push(monkeypatch, revision) == 0
     assert pushed.runs() == before + 1
-
-
-def earlier_base_checks(starts: list[list[str]]) -> int:
-    return len([command for command in starts if "--end-of-options" in command])
 
 
 def test_a_failed_full_check_removes_the_earlier_pass(
