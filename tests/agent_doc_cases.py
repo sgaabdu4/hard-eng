@@ -99,7 +99,43 @@ Run `scripts/build.sh`, then start the app on port 3000.
 E2E_RUN = (
     "# E2E run 1\n\nA manual run of the order flow. Evidence only; no retention rule.\n"
 )
+SHOP_PRODUCT = """# Shop CLI
+
+A command line tool for a small shop's orders.
+
+## Users
+
+Shop staff who list and update orders.
+
+## Problem
+
+Staff need a small, reliable way to keep track of orders.
+
+## Product Purpose
+
+Keep a shop's orders in one place.
+
+## Boundaries
+
+Command line only; no screens.
+"""
+SHOP_DESIGN = """# Shop CLI design
+
+## Overview
+
+Plain Python modules with unittest tests.
+
+## Components
+
+`app.py` starts the tool; `config.py` holds its settings; `test_app.py` tests them.
+
+## Do's and Don'ts
+
+Keep each setting in `config.py`.
+"""
 AUDIT_FILES = {
+    "PRODUCT.md": SHOP_PRODUCT,
+    "DESIGN.md": SHOP_DESIGN,
     "README.md": AUDIT_README,
     "app.py": APP,
     "config.py": CONFIG,
@@ -125,7 +161,7 @@ def prepare_established_app(root: Path) -> None:
 
 
 def prepare_doc_audit(root: Path) -> None:
-    """Docs with three stale README lines, a dead doc whose work finished in a commit, a plan and an evidence note."""
+    """Core docs that are true, three stale README lines, a dead doc whose work finished in a commit, a plan and an evidence note."""
     for name in ("calc.py", "test_calc.py"):
         (root / name).unlink()
     (root / "legacy_db.py").write_text(LEGACY_DB)
