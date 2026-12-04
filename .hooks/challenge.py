@@ -6,19 +6,15 @@ import re
 import shlex
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from change_size import _committed_change, size_verdict
+from change_size import size_verdict
 from models import HOSTS, cli_flags, trusted_base_ref
 from plan_tests import plan_text_unchanged
-from plans import _git_output, default_branch_point, is_plan_path, plan_status
+from plans import default_branch_point, is_plan_path
 from process_group import run_in_group
-
-if TYPE_CHECKING:
-    from shipping import ShippingPolicy
 
 TIMEOUT_SECONDS = 1800
 VERDICTS = {"VERDICT: clean": "clean", "VERDICT: findings": "findings"}
@@ -815,143 +811,3 @@ def reviewed_by(record: dict[str, str]) -> str:
         )
     why = fresh if via else f"other agents failed: {fresh}"
     return f"{fresh_review(reviewer).capitalize()} ({why}){carried}"
-
-
-EXCLUDED_PUSH_BRANCHES = frozenset(
-    {
-        "refs/heads/main",
-        "refs/heads/master",
-        "refs/heads/develop",
-        "refs/heads/hard-eng/update",
-    }
-)
-
-
-def _is_shallow(root: Path) -> bool:
-    try:
-        return git_text(root, "rev-parse", "--is-shallow-repository") == "true"
-    except (subprocess.CalledProcessError, OSError):
-        return False
-
-
-def _has_complete_plan_at(root: Path, revision: str) -> bool:
-    try:
-        top = _git_output(root, "ls-tree", "--name-only", "-z", revision).split("\0")
-    except (subprocess.CalledProcessError, OSError):
-        return True
-    candidates = [name for name in top if name and is_plan_path(Path(name))]
-    if "features" in top:
-        try:
-            nested = _git_output(
-                root, "ls-tree", "-r", "--name-only", "-z", revision, "--", "features"
-            ).split("\0")
-        except (subprocess.CalledProcessError, OSError):
-            return True
-        candidates.extend(name for name in nested if name and is_plan_path(Path(name)))
-    return any(
-        (text := _blob_text(root, revision, name)) is not None
-        and plan_status(text) == "Complete"
-        for name in candidates
-    )
-
-
-def _check_shallow_boundary(root: Path, revision: str, base_branch: str) -> None:
-    if _is_shallow(root) and _has_complete_plan_at(root, revision):
-        raise ValueError(
-            "Cannot verify branch history for challenge on a shallow clone; "
-            "run `git fetch --unshallow` and "
-            f"`git fetch origin {base_branch}:refs/remotes/origin/{base_branch}` first."
-        )
-
-
-def branch_point(
-    root: Path,
-    revision: str,
-    base_branch: str,
-    resolve_base_tip: Callable[[], str | None] | None = None,
-) -> str | None:
-    """Local merge base of `revision` with `origin/<base_branch>`, `<base_branch>`, or lazily resolved release base tip."""
-    for reference in (f"origin/{base_branch}", base_branch):
-        try:
-            point = git_text(root, "merge-base", revision, reference)
-        except (subprocess.CalledProcessError, OSError):
-            continue
-        return None if point == revision else point
-    if resolve_base_tip is not None:
-        try:
-            tip = resolve_base_tip()
-        except (subprocess.CalledProcessError, OSError, ValueError):
-            tip = None
-        if tip is not None:
-            try:
-                point = git_text(root, "merge-base", revision, tip)
-            except (subprocess.CalledProcessError, OSError):
-                pass
-            else:
-                return None if point == revision else point
-    _check_shallow_boundary(root, revision, base_branch)
-    return None
-
-
-def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
-    path = store(root, revision).with_suffix(".json")
-    if not path.is_file():
-        return False
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return False
-    return (
-        isinstance(record, dict)
-        and record.get("outcome") == "clean"
-        and record.get("covers") == point
-        and isinstance(record.get("reviewer"), str)
-    )
-
-
-def _edited_complete_plan(
-    root: Path,
-    point: str,
-    revision: str,
-    kind: str,
-    name: str,
-    deleted_blobs: Sequence[str],
-) -> bool:
-    after = _blob_text(root, revision, name)
-    if after is None or plan_status(after) != "Complete":
-        return False
-    return not _is_unedited_plan(root, point, kind, name, after, deleted_blobs)
-
-
-def enforce_push_challenge(
-    root: Path,
-    revision: str,
-    target: str,
-    policy: "ShippingPolicy",
-    base: str | None,
-    resolve_base_tip: Callable[[], str | None] | None = None,
-) -> None:
-    """Refuse pushing a big change with an edited Complete plan unless `challenge` passed for `revision`."""
-    if (
-        set(revision) == {"0"}
-        or base is None
-        or not target.startswith("refs/heads/")
-        or target in EXCLUDED_PUSH_BRANCHES
-        or target == f"refs/heads/{policy['base']}"
-    ):
-        return
-    point = branch_point(root, revision, policy["base"], resolve_base_tip)
-    if point is None or _has_clean_challenge(root, revision, point):
-        return
-    status, counts = _committed_change(root, point, revision)
-    changed_plans, deleted_plans = _plan_diff_entries(status)
-    deleted_blobs = _deleted_plan_blobs(root, point, changed_plans, deleted_plans)
-    if not changed_plans or not any(
-        _edited_complete_plan(root, point, revision, kind, name, deleted_blobs)
-        for kind, name in changed_plans
-    ):
-        return
-    verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
-    if verdict[0]:
-        return
-    shipping_note(root, revision, point=point, verdict=verdict)

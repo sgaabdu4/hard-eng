@@ -36,6 +36,7 @@ from process_group import (
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
+    enforce_push_challenge,
     package_in_submodule,
     push_check,
     runner_text,
@@ -606,8 +607,6 @@ def with_look_problem(
 
 
 def check_pushes(root: Path) -> int:
-    from challenge import enforce_push_challenge
-
     started, mutating = time.monotonic(), 0.0
     remote_tips: dict[str, str | None] = {}
     base_environment: dict[str, str] | None = None
