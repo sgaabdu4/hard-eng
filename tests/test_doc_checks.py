@@ -429,3 +429,28 @@ def test_the_dead_link_check_asks_git_about_ignored_paths_once_and_only_after_a_
         "CONTRIBUTING.md": "[a](/docs/a.md)\n[z](nope/z.md)\n",
     }
     assert ignore_lookups(project(tmp_path, missing, "misses"), True) == 1
+
+
+def test_a_link_in_a_nested_doc_names_the_file_below_that_doc_not_one_at_the_root(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a link destination is read from the folder of its doc, so `src/config.ts` in a nested README means the file beside it; deleting the root file of that name is no stale mention."""
+    files = {
+        "src/config.ts": "a\n",
+        "tool.sh": "a\n",
+        "apps/web/src/config.ts": "b\n",
+        "apps/web/README.md": "[config](src/config.ts#L3)\n[up](../../tool.sh)\n",
+        "README.md": "See [web](apps/web/README.md).\n",
+    }
+    root = project(tmp_path, files)
+    base = git_branch(root, ["rm", "-q", "src/config.ts"])
+    validate_rules(root, base, True, True)
+    commit(root, "root config")
+    base = git_branch(root, ["rm", "-q", "apps/web/src/config.ts", "tool.sh"])
+    message = branch_refusal(root, base)
+    assert (
+        "apps/web/README.md:1 names apps/web/src/config.ts, which this branch removed"
+        in message
+    )
+    assert "apps/web/README.md:2 names tool.sh, which this branch removed" in message
+    assert message.count(", which this branch removed") == 2
