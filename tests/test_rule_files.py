@@ -469,7 +469,7 @@ def test_a_percent_encoded_path_finds_the_file_it_names(tmp_path: Path) -> None:
     assert "my%20guide.md, which" not in message
 
 
-PARITY_ROWS = [
+PARITY_ROWS: list[tuple[str, list[str]]] = [
     (
         "- Payments → [payments](docs/agents/payments.md#refunds)",
         ["docs/agents/payments.md#refunds"],
