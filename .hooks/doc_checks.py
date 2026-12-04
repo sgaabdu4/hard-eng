@@ -64,7 +64,8 @@ def local_paths(doc: str, target: str) -> list[str]:
     for raw in dict.fromkeys((path, unquote(path))):
         if raw and not raw.startswith("{"):
             folder = "" if raw.startswith("/") else posixpath.dirname(doc)
-            paths.append(posixpath.normpath(posixpath.join(folder, raw.lstrip("/"))))
+            joined = posixpath.normpath(posixpath.join(folder, raw.lstrip("/")))
+            paths.append(f"{joined}/" if raw.endswith("/") and joined != "." else joined)
     return paths
 
 
@@ -115,10 +116,10 @@ def dead_link_hits(
             for target in link_targets(line):
                 paths = local_paths(doc, target)
                 if paths and not any(
-                    path in known
-                    or listed_below(names, path)
-                    or behind_a_link(root, known, path)
-                    for path in paths
+                    stripped in known
+                    or listed_below(names, stripped)
+                    or behind_a_link(root, known, stripped)
+                    for stripped in (path.rstrip("/") or "." for path in paths)
                 ):
                     missing.append((doc, number, paths))
     if not missing:
