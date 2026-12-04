@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import challenge
 import challenge_host
+import push_text
 import pytest
 import update
 from conftest import commit, git
@@ -110,7 +111,7 @@ def test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_har
     assert f"Carried from the clean review at {old}" in shown
     assert challenge_host.requests(branch) == []
     point = git(branch, "merge-base", "HEAD", "main")
-    assert challenge._has_clean_challenge(branch, head, point)
+    assert push_text._has_clean_challenge(branch, head, point)
     record = challenge_host.finished(branch, head)
     assert (record["covers"], record["carried_from"]) == (point, old)
 
@@ -195,9 +196,9 @@ def test_a_carried_review_counts_for_the_push_and_ship_names_where_it_came_from(
     moved(branch, {OTHER: "b\n"})
     head = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    assert challenge._has_clean_challenge(branch, head, point) is False
+    assert push_text._has_clean_challenge(branch, head, point) is False
     assert carries(branch, monkeypatch, capsys)
-    assert challenge._has_clean_challenge(branch, head, point)
+    assert push_text._has_clean_challenge(branch, head, point)
     note = challenge.shipping_note(branch, head, verdict=(False, "big"))
     assert (
         note

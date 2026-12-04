@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import challenge
 import challenge_host
+import push_text
 import pytest
 from conftest import commit, git
 from test_challenge import big, record_of
@@ -85,11 +86,11 @@ def test_a_clean_host_review_counts_for_the_push_of_a_big_change(
     token = asked(branch, monkeypatch, capsys)
     revision = git(branch, "rev-parse", "HEAD")
     point = git(branch, "merge-base", "HEAD", "main")
-    assert not challenge._has_clean_challenge(branch, revision, point)
+    assert not push_text._has_clean_challenge(branch, revision, point)
     session(monkeypatch, CODEX)
     challenge_host.task(branch, token)
     assert challenge_host.answer(branch, token, "Looks right.\nVERDICT: clean") == 0
-    assert challenge._has_clean_challenge(branch, revision, point)
+    assert push_text._has_clean_challenge(branch, revision, point)
     note = challenge.shipping_note(branch, revision)
     assert note == "Independent review by codex in a host session: clean"
 

@@ -5,7 +5,6 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
 
-import challenge
 import change_size
 import ci_setup
 import gate_config
@@ -222,7 +221,7 @@ def test_enforce_push_challenge_excludes_refs_and_empty_remote_with_zero_git_cal
     policy = default_policy()
     policy["base"] = base_branch
     with counted_git() as starts:
-        challenge.enforce_push_challenge(tmp_path, revision, target, policy, base)
+        push_text.enforce_push_challenge(tmp_path, revision, target, policy, base)
     assert starts == []
 
 
@@ -629,7 +628,7 @@ def test_pre_push_enforces_challenge_on_single_branch_clone_using_fallback_base(
     # Second commit touches only app.py, not the already-pushed Complete PLAN.md.
     (root / "app.py").write_text("x = 2\n")
     second_rev = commit(root, "follow-up edit").strip()
-    assert challenge.branch_point(root, second_rev, "main") is None
+    assert push_text.branch_point(root, second_rev, "main") is None
     started_snap = no_snapshot(monkeypatch)
     push_input(monkeypatch, update_line("feature", second_rev, first_rev))
     with pytest.raises(ValueError, match="has no independent review"):
@@ -811,7 +810,7 @@ def test_big_complete_change_beside_update_refuses_with_zero_worktree_calls(
     # A clean challenge record covering point short-circuits before diff or size_verdict.
     record_challenge(target, rev, point, outcome="clean")
     with counted_git() as starts:
-        challenge.enforce_push_challenge(
+        push_text.enforce_push_challenge(
             target, rev, "refs/heads/feature", default_policy(), point
         )
     assert started(starts, "diff") == 0, starts
