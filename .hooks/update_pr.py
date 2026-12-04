@@ -286,10 +286,10 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
 
 
 def pushes_to_fetch_url(root: Path) -> bool:
-    """Whether origin takes a push at the one URL that a fetch of origin reads."""
+    """Whether every push of origin goes to the one URL that a fetch of origin reads."""
     destinations = git_lines(root, "remote", "get-url", "--all", "--push", "origin")
     return bool(destinations) and destinations == git_lines(
-        root, "remote", "get-url", "--all", "origin"
+        root, "remote", "get-url", "origin"
     )
 
 
