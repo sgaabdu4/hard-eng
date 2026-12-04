@@ -1,6 +1,5 @@
 """HE-HOT-PATH: Hard Eng's Semgrep rules join every security gate; `hot-paths` lists findings."""
 
-import functools
 import hashlib
 import json
 import math
@@ -338,7 +337,6 @@ def include_suffixes(lines: list[str]) -> frozenset[str] | None:
     return frozenset(pattern[1:].lower() for pattern in patterns)
 
 
-@functools.lru_cache(maxsize=2)
 def rule_blocks(text: str) -> tuple[str, tuple[RuleBlock, ...]]:
     head, *parts = text.split(RULE_START)
     blocks = []
@@ -749,7 +747,8 @@ def _child_cuts(
 def _cut_prefixes(
     base: Path, cuts: dict[Path, frozenset[str] | None]
 ) -> tuple[tuple[str, ...], tuple[tuple[str, frozenset[str]], ...]]:
-    whole, partial = [], []
+    whole: list[str] = []
+    partial: list[tuple[str, frozenset[str]]] = []
     for child, suffixes in cuts.items():
         prefix = child.relative_to(base).as_posix().rstrip("/") + "/"
         if suffixes is None:
