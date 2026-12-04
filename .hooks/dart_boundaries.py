@@ -17,9 +17,11 @@ from generated_marks import (
     repository_top,
     same_on_disk,
 )
-from project_files import GIT_LISTING
+from project_files import GIT_LISTING, keep
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from gate_config import Group, JsonObject
 
 SETTINGS_FILES = (
@@ -622,27 +624,82 @@ def scans_here(command: list[str]) -> bool:
     return command[:2] == ["dart-decimate", "check"] and command[2:3] in (["."], ["./"])
 
 
+def file_digest(path: Path) -> str:
+    import hashlib
+
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "absent"
+
+
+def decimate_inputs(directory: Path) -> tuple[str, ...] | None:
+    """What a Dart Decimate read of a folder depends on besides its command: the tool, every settings file from the folder up to the repository, `pubspec.yaml` and the `DART_DECIMATE_*` variables; None when the tool is not found."""
+    import shutil
+
+    program = shutil.which("dart-decimate")
+    if program is None:
+        return None
+    try:
+        resolved = Path(program).resolve()
+        status = resolved.stat()
+    except OSError:
+        return None
+    folder = directory.resolve()
+    settings = []
+    for place in (folder, *folder.parents):
+        settings += [
+            f"{place / name}={file_digest(place / name)}"
+            for name in SETTINGS_FILES
+            if (place / name).is_file()
+        ]
+        if (place / ".git").exists():
+            break
+    variables = [
+        f"{name}={value}"
+        for name, value in sorted(os.environ.items())
+        if name.startswith("DART_DECIMATE_")
+    ]
+    return (
+        f"{resolved}:{status.st_size}:{status.st_mtime_ns}",
+        str(folder),
+        f"pubspec={file_digest(folder / 'pubspec.yaml')}",
+        *settings,
+        *variables,
+    )
+
+
+READ_LOCKS: dict[tuple[str, ...], threading.Lock] = {}
+READING = threading.Lock()
+
+
+def kept_read[T](key: tuple[str, ...] | None, read: "Callable[[], T]") -> T:
+    """The answer of a Dart Decimate read, asked once for each key of its inputs in a check; a gate that asks while another gate reads the same key waits for that read."""
+    if key is None:
+        return read()
+    with READING:
+        lock = READ_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        return keep("freshness", key, read)
+
+
 def validate_dart_boundaries(
     command: list[str], directory: Path, timeout: float
 ) -> None:
     if not scans_here(command):
         return
-    from tool_setup import managed_command
+    import decimate_resolved
+    from fallow_report import option
 
     try:
-        output = subprocess.check_output(
-            managed_command(["dart-decimate", "config", ".", "--format", "json"]),
-            cwd=directory,
-            text=True,
-            timeout=timeout,
-            stderr=subprocess.PIPE,
+        settings = decimate_resolved.printed_config(
+            directory, option(command, "--config"), timeout
         )
-    except subprocess.CalledProcessError as error:
-        lines = (error.stderr or error.output or "").strip().splitlines()
+    except ValueError as error:
+        lines = str(error).removeprefix(decimate_resolved.UNREADABLE).splitlines()
         raise ValueError(
             f"{directory.name}: dart-decimate config failed: " + " ".join(lines[-3:])
         ) from error
-    settings = json.loads(output)["config"]
     boundaries = settings.get("boundaries")
     if (
         not isinstance(boundaries, list)
@@ -851,13 +908,40 @@ def package_roots(directory: Path, selectors: list[str], timeout: float) -> list
     command = ["dart-decimate", "workspaces", ".", "--format", "json"]
     for selector in selectors:
         command += ["--workspace", selector]
-    output = subprocess.check_output(
-        managed_command(command, directory),
-        cwd=directory,
-        text=True,
-        timeout=timeout,
+
+    def listed() -> list[str]:
+        output = subprocess.check_output(
+            managed_command(command, directory),
+            cwd=directory,
+            text=True,
+            timeout=timeout,
+        )
+        return sorted(item["root"] or "." for item in json.loads(output)["workspaces"])
+
+    inputs = decimate_inputs(directory)
+    key = (
+        None
+        if inputs is None
+        else ("workspaces", *inputs, *tree_digests(directory), *command)
     )
-    return sorted(item["root"] or "." for item in json.loads(output)["workspaces"])
+    return list(kept_read(key, listed))
+
+
+def tree_digests(directory: Path) -> list[str]:
+    """Every `pubspec.yaml` and `.gitignore` below a folder with its bytes: what a package listing reads."""
+    found = []
+    for place, folders, names in os.walk(directory.resolve()):
+        folders[:] = sorted(
+            name
+            for name in folders
+            if name not in {".git", ".dart_tool", "build", "node_modules"}
+        )
+        found += [
+            f"{Path(place, name)}={file_digest(Path(place, name))}"
+            for name in sorted(names)
+            if name in {"pubspec.yaml", ".gitignore"}
+        ]
+    return found
 
 
 def held_by(name: str, copies: frozenset[str]) -> bool:
@@ -878,20 +962,20 @@ def leave_out_copies(
     copies = judged_copies(root, group, groups, timeout)
     if not copies:
         return command
-    kept = [
-        name
-        for name in package_roots(directory, [], timeout)
-        if not held_by(name, copies)
-    ]
+    roots = package_roots(directory, [], timeout)
+    kept = [name for name in roots if not held_by(name, copies)]
     if not kept:
         return command
+    scoped = [
+        *command,
+        *(argument for name in kept for argument in ("--workspace", name)),
+    ]
+    if kept == roots:
+        return scoped
     picked = package_roots(directory, kept, timeout)
     inside = [name for name in picked if name not in kept and held_by(name, copies)]
     if sorted(set(picked) - set(inside)) != sorted(kept):
         raise ValueError(
             f"{group['path']}: Dart Decimate does not select exactly the package folders {kept} and the packages of a proven copy, so the scan would drop code that no copy holds or scan more"
         )
-    return [
-        *command,
-        *(argument for name in kept for argument in ("--workspace", name)),
-    ]
+    return scoped

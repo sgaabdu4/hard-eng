@@ -1,14 +1,23 @@
 """The full check judges what Dart Decimate prints as its resolved config, so no spelling of a setting can narrow a scan, raise a limit or switch a rule off."""
 
 import json
+import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from conftest import git
-from decimate_resolved import judge, option_hits
+from dart_boundaries import validate_dart_boundaries
+from decimate_resolved import judge, option_hits, printed_config
 from gate_config import Gate, Group, dart_scan_includes_boundaries
+from project_files import keeping
 from resolved_settings import judge_before_run, validate_resolved
-from test_proven_copy_judged_once import SCAN, need_decimate
+from test_proven_copy_judged_once import (
+    SCAN,
+    fake_decimate,
+    need_decimate,
+    tool_starts,
+)
 from test_strict_refusals import project
 
 FILES = {
@@ -377,3 +386,85 @@ def test_a_scan_script_rewritten_before_the_run_is_judged_again(
     (root / "package.json").write_text(json.dumps({"scripts": {"dd": script + tail}}))
     with pytest.raises(ValueError, match=r"HE-NO-SWITCH-OFF"):
         judge_before_run(root, group, gate, [group], 900)
+
+
+PRINTED: dict[str, object] = {**GOOD, "health": {"max_crap": 30}}
+
+
+def fake_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: dict[str, object]
+) -> tuple[Path, Path]:
+    log = fake_decimate(tmp_path, monkeypatch)
+    files = {**FILES, ".dart-decimaterc.json": json.dumps(config)}
+    return project(tmp_path, files), log
+
+
+def test_one_package_check_reads_the_dart_tool_config_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, log = fake_repo(tmp_path, monkeypatch, PRINTED)
+    group = groups()[0]
+    with keeping("freshness"):
+        validate_dart_boundaries(SCAN["command"], root, 60)
+        judge_before_run(root, group, group["checks"][0], [group], 60)
+    assert len(tool_starts(log, root, "config")) == 1
+
+
+def test_a_changed_dart_tool_settings_file_reads_the_config_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, log = fake_repo(tmp_path, monkeypatch, PRINTED)
+    group = groups()[0]
+    with keeping("freshness"):
+        validate_dart_boundaries(SCAN["command"], root, 60)
+        raised = {**PRINTED, "health": {"max_crap": 31}}
+        (root / ".dart-decimaterc.json").write_text(json.dumps(raised))
+        with pytest.raises(ValueError, match=r"health\.max_crap is 31"):
+            judge_before_run(root, group, group["checks"][0], [group], 60)
+    assert len(tool_starts(log, root, "config")) == 2
+
+
+def test_the_boundary_check_reads_the_config_file_a_gate_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, log = fake_repo(tmp_path, monkeypatch, {"health": {"max_crap": 30}})
+    (root / "named.json").write_text(json.dumps(PRINTED))
+    command = ["dart-decimate", "check", ".", "--config", "named.json", "--strict"]
+    validate_dart_boundaries(command, root, 60)
+    assert tool_starts(log, root, "config")[0][-2:] == ["--config", "named.json"]
+
+
+def change_binary(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program = Path(os.environ["PATH"].split(os.pathsep)[0]) / "dart-decimate"
+    program.write_text(program.read_text() + "\n")
+
+
+def change_pubspec(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (root / "pubspec.yaml").write_text(FILES["pubspec.yaml"] + "description: x\n")
+
+
+def change_variable(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DART_DECIMATE_CACHE", "other")
+
+
+def change_named_file(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (root / "named.json").write_text(json.dumps({**PRINTED, "entry": []}))
+
+
+@pytest.mark.parametrize(
+    "change", [change_binary, change_pubspec, change_variable, change_named_file]
+)
+def test_a_changed_input_of_the_dart_tool_config_reads_it_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Path, pytest.MonkeyPatch], None],
+) -> None:
+    root, log = fake_repo(tmp_path, monkeypatch, PRINTED)
+    (root / "named.json").write_text(json.dumps(PRINTED))
+    with keeping("freshness"):
+        printed_config(root, "named.json", 60)
+        printed_config(root, "named.json", 60)
+        assert len(tool_starts(log, root, "config")) == 1
+        change(root, monkeypatch)
+        printed_config(root, "named.json", 60)
+    assert len(tool_starts(log, root, "config")) == 2
