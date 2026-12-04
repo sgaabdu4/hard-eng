@@ -425,3 +425,21 @@ def test_a_sentry_dsn_with_a_trailing_slash_or_no_scheme_fails(tmp_path: Path) -
         )
         == []
     )
+
+
+def test_the_missing_dsn_advice_names_the_path_other_environments_use(
+    tmp_path: Path,
+) -> None:
+    findings = _env_file_findings(
+        tmp_path,
+        {
+            "local": {"sentryDsn": None, "environment": "local"},
+            "staging": {"sentryDsn": SENTRY_DSN, "environment": "staging"},
+            "production": {"apiUrl": "https://example.com"},
+        },
+    )
+    assert (
+        'environments/production.json:1 holds no Sentry DSN; add one at sentryDsn with environment set to "production"'
+        in findings
+    )
+    assert not any("sentry.dsn" in finding for finding in findings)
