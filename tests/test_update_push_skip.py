@@ -59,7 +59,7 @@ def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
     pushes.assert_not_called()
     started = [command[1] for command in commands if command[0] == "git"]
     assert "push" not in started
-    assert len(started) <= 19, started
+    assert len(started) <= 21, started
     assert ("pr", "merge", PULL, "--auto", "--rebase", "--match-head-commit", head) in (
         gh.calls
     )
@@ -93,3 +93,19 @@ def test_a_stale_fetch_never_skips_the_update_push(
     assert publish(opened, monkeypatch) == 1
     pushes.assert_called_once()
     assert git(remote, "rev-parse", BRANCH) == fix
+
+
+def test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened = apply_first_update(feature, monkeypatch)
+    assert publish(opened, monkeypatch) == 0
+    elsewhere = opened.parent / "push-destination.git"
+    git(opened, "init", "--bare", "-q", str(elsewhere))
+    git(opened, "config", "remote.origin.pushurl", str(elsewhere))
+    pushes = spy_on_pushes(monkeypatch)
+    publish(opened, monkeypatch)
+    pushes.assert_called_once()
+    assert git(opened, "remote", "get-url", "--push", "origin") == str(elsewhere)
