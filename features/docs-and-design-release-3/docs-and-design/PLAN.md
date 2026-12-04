@@ -38,7 +38,7 @@ Authority: see the parent plan.
 
 Doc checks:
 - [ ] A core doc that links a missing file fails check → `tests/test_doc_checks.py::test_a_core_doc_that_links_a_missing_file_fails_check`.
-- [ ] A link into a git-ignored folder, a submodule or a symlink passes → `tests/test_doc_checks.py::test_a_link_into_an_ignored_folder_a_submodule_or_a_symlink_passes`.
+- [ ] A link into a git-ignored folder, a submodule or a symlink passes in a core doc that is not a rule file → `tests/test_doc_checks.py::test_a_link_into_an_ignored_folder_a_submodule_or_a_symlink_passes`.
 - [ ] A core doc that names a file this branch removed fails check → `tests/test_doc_checks.py::test_a_core_doc_that_names_a_file_this_branch_removed_fails_check`.
 - [ ] A README that keeps two starter lines fails check → `tests/test_doc_checks.py::test_a_readme_that_keeps_two_starter_lines_fails_check`.
 - [ ] Plans, ADRs, changelogs, handovers and dot-folders other than the Copilot rule file are never read by the doc checks → `tests/test_doc_checks.py::test_plans_adrs_changelogs_handovers_and_dot_folders_other_than_the_copilot_rule_file_are_never_read`.
