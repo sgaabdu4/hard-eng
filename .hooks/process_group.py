@@ -333,6 +333,28 @@ def base_follows(root: Path, older: str, base: str) -> bool:
     )
 
 
+def selected_gates(root: Path, base: str) -> set[tuple[str, str]]:
+    """The group path and name of every gate that a full check against this base runs."""
+    import contextlib
+    import io
+
+    from gate_config import load_groups
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        groups = load_groups(root, base)
+    return {
+        (group["path"], gate["name"]) for group in groups for gate in group["checks"]
+    }
+
+
+def runs_every_gate(root: Path, older: str, base: str) -> bool:
+    """Whether a full check against the older base ran each gate that one against this base needs; the pass stores no gate names, so both selections are built."""
+    try:
+        return selected_gates(root, base) <= selected_gates(root, older)
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        return False
+
+
 def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | None:
     """Minutes since a full check passed on this commit, and whether its base is an earlier one than this base; any doubt is None."""
     try:
@@ -341,7 +363,15 @@ def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | N
             return None
         if found[1] == base:
             return found[2], False
-        return (found[2], True) if base_follows(root, found[1], base) else None
+        earlier = base_follows(root, found[1], base) and clean_tree(root) == (
+            revision,
+            True,
+        )
+        return (
+            (found[2], True)
+            if earlier and runs_every_gate(root, found[1], base)
+            else None
+        )
     except (OSError, subprocess.SubprocessError):
         return None
 
