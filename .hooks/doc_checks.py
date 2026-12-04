@@ -161,15 +161,21 @@ def removed_paths(root: Path, names: list[str], changed: set[str]) -> set[str]:
 def removed_name_hits(
     texts: dict[str, str], docs: list[str], gone: set[str]
 ) -> list[str]:
-    """The lines of core docs that name a removed path: a whole path, or a bare file name in backticks or as a link."""
+    """The lines of core docs that name a removed path: a whole path, or a bare file name in backticks; a link names the path its destination leads to from the doc."""
     deep = {path for path in gone if "/" in path}
     bare = gone - deep
     hits = []
     for doc in docs:
         for number, line in enumerate(texts[doc].splitlines(), 1):
-            named = {token.rstrip(".") for token in PATH_TOKEN.findall(line)} & deep
+            targets = link_targets(line)
+            linked = {
+                path.rstrip("/") for target in targets for path in local_paths(doc, target)
+            }
+            written = {target.partition("#")[0].partition("?")[0] for target in targets}
+            tokens = {token.rstrip(".") for token in PATH_TOKEN.findall(line)}
+            named = (tokens - written) & deep
             named |= {*BACKTICKED.findall(line)} & bare
-            named |= {target.partition("#")[0] for target in link_targets(line)} & bare
+            named |= linked & gone
             hits += [
                 f"{doc}:{number} names {path}, which this branch removed"
                 for path in sorted(named)
