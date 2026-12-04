@@ -218,7 +218,12 @@ def _hosted_sentry_finding(env: str, dsns: list[ScalarEntry]) -> str | None:
     where = f"{ENV_DIR}/{env}.json:1"
     if not dsns:
         return f'{where} holds no Sentry DSN; add sentry.dsn and sentry.environment set to "{env}"'
-    for path, _, tag in dsns:
+    for path, stored, tag in dsns:
+        if not stored.startswith(("https://", "http://")) or stored.endswith("/"):
+            return (
+                f"{where} holds a Sentry DSN at {display_key(path)} that SDKs cannot read; "
+                "write it as https://<key>@<host>/<project id> with no trailing slash"
+            )
         if tag != env:
             tag_path = display_key((*path[:-1], "environment"))
             return (
