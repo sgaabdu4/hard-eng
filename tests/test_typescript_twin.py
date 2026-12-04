@@ -5,6 +5,7 @@ import os
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -66,6 +67,18 @@ def twin_group(copy_flags: list[str] | None = None) -> Group:
     return {"path": "app", "language": "javascript", "checks": [copy, strict]}
 
 
+def executing(runner: ModuleType) -> Callable[..., bool]:
+    """A stand-in for a gate run that starts the gate's own command, so the fake compilers write their logs."""
+
+    def run_command(group: Group, gate: Gate, *_: object) -> bool:
+        done = subprocess.run(
+            gate["command"], cwd=runner.ROOT / group["path"], check=False
+        )
+        return done.returncode != 0
+
+    return run_command
+
+
 def fixture(
     runner: ModuleType,
     tmp_path: Path,
@@ -74,27 +87,18 @@ def fixture(
     local: str = VERSION,
     managed_code: int = 0,
     group: Group | None = None,
-) -> tuple[list[str], list[str]]:
-    """Run both checks of one package through the scheduler; the runs that happened, and the gates that the runner started."""
+) -> list[str]:
+    """Run both checks of one package through the scheduler; the runs that happened."""
     log = tmp_path / "runs.log"
     compiler(tmp_path / "bin/tsc", VERSION, log, "managed", managed_code)
     compiler(tmp_path / "app/node_modules/.bin/tsc", local, log, "local")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    started: list[str] = []
-
-    def run_gate(group: Group, gate: Gate, *_: object) -> bool:
-        started.append(gate["name"])
-        done = subprocess.run(
-            gate["command"], cwd=runner.ROOT / group["path"], check=False
-        )
-        return done.returncode != 0
-
-    monkeypatch.setattr(runner, "run_gate", run_gate)
+    monkeypatch.setattr(runner, "run_gate", executing(runner))
     wanted = group or twin_group()
     packages(tmp_path, monkeypatch, {**wanted, "depends_on": []})
     runner.run_gates([wanted], 60, None)
     runs = log.read_text().split() if log.exists() else []
-    return runs, started
+    return runs
 
 
 def test_a_second_typescript_run_with_the_same_compiler_version_and_flags_is_skipped(
@@ -103,7 +107,7 @@ def test_a_second_typescript_run_with_the_same_compiler_version_and_flags_is_ski
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    runs, _ = fixture(runner, tmp_path, monkeypatch)
+    runs = fixture(runner, tmp_path, monkeypatch)
     assert runs == ["managed"]
     assert (
         "PASS project-types (same compiler and flags as types; elapsed 0.000s) @ app"
@@ -114,7 +118,7 @@ def test_a_second_typescript_run_with_the_same_compiler_version_and_flags_is_ski
 def test_a_project_compiler_of_another_version_still_runs(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runs, _ = fixture(runner, tmp_path, monkeypatch, local="Version 5.8.0")
+    runs = fixture(runner, tmp_path, monkeypatch, local="Version 5.8.0")
     assert sorted(runs) == ["local", "managed"]
 
 
@@ -124,7 +128,7 @@ def test_a_failing_strict_check_gives_its_twin_the_same_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    runs, _ = fixture(runner, tmp_path, monkeypatch, managed_code=2)
+    runs = fixture(runner, tmp_path, monkeypatch, managed_code=2)
     assert runs == ["managed"]
     assert "FAIL project-types (same compiler and flags as types" in (
         capsys.readouterr().out
@@ -146,13 +150,7 @@ def test_two_compilers_of_different_versions_run_side_by_side(
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
 
-    def run_command(group: Group, gate: Gate, *_: object) -> bool:
-        done = subprocess.run(
-            gate["command"], cwd=runner.ROOT / group["path"], check=False
-        )
-        return done.returncode != 0
-
-    monkeypatch.setattr(runner, "run_gate", run_command)
+    monkeypatch.setattr(runner, "run_gate", executing(runner))
     group = twin_group()
     packages(tmp_path, monkeypatch, {**group, "depends_on": []})
     assert runner.run_gates([group], 60, None) is False
@@ -173,7 +171,7 @@ def test_any_difference_between_the_two_runs_runs_both(
         )
         (tmp_path / "app/lib").mkdir()
         (tmp_path / "app/lib/tsconfig.json").write_text("{}")
-    runs, _ = fixture(
+    runs = fixture(
         runner,
         tmp_path,
         monkeypatch,
@@ -206,13 +204,7 @@ def test_a_reused_result_records_no_gate_time(
     compiler(tmp_path / "app/node_modules/.bin/tsc", VERSION, log, "local")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
 
-    def run_command(group: Group, gate: Gate, *_: object) -> bool:
-        done = subprocess.run(
-            gate["command"], cwd=runner.ROOT / group["path"], check=False
-        )
-        return done.returncode != 0
-
-    monkeypatch.setattr(runner, "run_limited_gate", run_command)
+    monkeypatch.setattr(runner, "run_limited_gate", executing(runner))
     group = twin_group()
     packages(tmp_path, monkeypatch, {**group, "depends_on": []})
     assert runner.run_gates([group], 60, None) is False
