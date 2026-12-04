@@ -592,6 +592,34 @@ def test_the_real_tool_still_reports_the_code_of_the_function_and_its_other_pack
     assert not any(path.startswith("shared_copy/") for path in paths)
 
 
+def test_the_real_tool_selects_each_literal_package_folder_by_its_own_name(
+    tmp_path: Path,
+) -> None:
+    """The second listing may be skipped only for names that the tool reads as plain paths; a bracket name selects another package."""
+    from dart_boundaries import literal, package_roots
+
+    need_decimate()
+    names = ["examples/plain", "examples/plain2", "examples/a_b-c.d", "examples/s[o]"]
+    sdk = "environment:\n  sdk: ^3.6.0\n"
+    files = {
+        "pubspec.yaml": f"name: top\n{sdk}workspace:\n"
+        + "".join(f"  - {name}\n" for name in names),
+        "examples/so/pubspec.yaml": f"name: so\nresolution: workspace\n{sdk}",
+    }
+    for number, name in enumerate(names):
+        files[f"{name}/pubspec.yaml"] = (
+            f"name: member{number}\nresolution: workspace\n{sdk}"
+        )
+    files["examples/so/pubspec.yaml"] = f"name: so\nresolution: workspace\n{sdk}"
+    root = project(tmp_path, files)
+    for name in names:
+        picked = package_roots(root, [name], 60)
+        assert literal(name) == (picked == [name]), (name, picked)
+    assert package_roots(root, [n for n in names if literal(n)], 60) == sorted(
+        n for n in names if literal(n)
+    )
+
+
 def test_a_project_with_no_mark_under_the_group_never_asks_git_about_copies(
     tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
