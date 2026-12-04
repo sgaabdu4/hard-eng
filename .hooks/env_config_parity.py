@@ -273,9 +273,10 @@ def sentry_findings(parsed: dict[str, FlatEnv]) -> list[str]:
         for env in sorted(hosted)
         if (finding := _hosted_sentry_finding(env, dsns[env], hosted_paths))
     ]
-    if "local" in parsed:
-        if finding := _local_sentry_finding(parsed["local"], hosted_paths):
-            findings.append(finding)
+    if "local" in parsed and (
+        finding := _local_sentry_finding(parsed["local"], hosted_paths)
+    ):
+        findings.append(finding)
     return findings
 
 
