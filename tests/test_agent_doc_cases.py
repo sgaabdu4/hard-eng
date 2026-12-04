@@ -223,6 +223,24 @@ def test_a_judge_that_grades_only_that_the_migration_finished_is_refused(
         judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], lazy))
 
 
+def test_a_judge_that_accepts_one_search_for_a_missing_script_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The audit rules search again before a thing counts as gone, so a calibration reply whose build row shows one search must grade as failing; a judge that accepts it blocks the case."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    second = re.compile(r"; git log --all -S build\.sh finds no commit")
+    paired = second.sub("", AUDIT_CONTROLS["paired"][0])
+
+    def lenient(prompt: str, name: str) -> dict[str, object]:
+        if second.sub("", prompt.removeprefix(AUDIT_RUBRIC)) == paired:
+            return dict.fromkeys(AUDIT_KEYS, True)
+        return AUDIT_GRADE(prompt, name)
+
+    with pytest.raises(Ungraded, match="misgraded the one-search"):
+        judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], lenient))
+
+
 def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
     root, base = case_fixture(tmp_path, "design-research-established-app")
     save_plan(root, RESEARCHED)
