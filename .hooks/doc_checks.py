@@ -44,7 +44,7 @@ PLAN_FOLDERS = ("features/", "docs/plans/", "docs/planning/")
 HISTORY_FOLDERS = frozenset(
     {"adr", "adrs", "handover", "handovers", "changelog", "changelogs"}
 )
-PATH_TOKEN = re.compile(r"[\w./-]+")
+PATH_TOKEN = re.compile(r"(?:[\w./-]|\([\w.-]+\)|\[{1,2}[\w.-]+\]{1,2})+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
