@@ -39,6 +39,8 @@ HISTORY_FOLDERS = frozenset(
 )
 PATH_TOKEN = re.compile(r"[\w./-]+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
 
 
 def living_path(name: str) -> bool:
@@ -66,7 +68,7 @@ def local_paths(doc: str, target: str) -> list[str]:
     """The project paths a link of the doc may mean, empty for a link to a page, a mail address or the same file."""
     if ELSEWHERE.match(target) or target.lower().startswith(("file:", "//")):
         return []
-    path = target.partition("#")[0].partition("?")[0]
+    path = ESCAPED.sub(r"\1", target).partition("#")[0].partition("?")[0]
     paths = []
     for raw in dict.fromkeys((path, unquote(path))):
         if raw and not raw.startswith("{"):
@@ -145,7 +147,10 @@ def dead_link_hits(
     for doc in docs:
         if is_rule_file(doc):
             continue
-        for number, line in prose_lines(texts[doc]):
+        shown = HTML_COMMENT.sub(
+            lambda hidden: "\n" * hidden.group().count("\n"), texts[doc]
+        )
+        for number, line in prose_lines(shown):
             for target in link_targets(line):
                 paths = local_paths(doc, target)
                 if paths and not any(
