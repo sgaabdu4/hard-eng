@@ -285,6 +285,14 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
     return done.stdout.splitlines() if done.returncode == 0 else None
 
 
+def pushes_to_fetch_url(root: Path) -> bool:
+    """Whether origin takes a push at the URL that a fetch of origin reads."""
+    destination = git_lines(root, "remote", "get-url", "--push", "origin")
+    return bool(destination) and destination == git_lines(
+        root, "remote", "get-url", "origin"
+    )
+
+
 def generated_commits(lines: list[str]) -> list[tuple[str, list[str]]]:
     """Each commit's subject and changed files from one `git log --name-only` listing."""
     commits = []
@@ -499,7 +507,11 @@ def publish(root: Path, merge: bool = True) -> int:
     lease, fetched = push_lease(root, base, revision != current)
     if lease is None:
         return 1
-    if not (fetched and [lease] == git_lines(root, "rev-parse", branch)):
+    if not (
+        fetched
+        and [lease] == git_lines(root, "rev-parse", branch)
+        and pushes_to_fetch_url(root)
+    ):
         expected = f"--force-with-lease=refs/heads/{UPDATE_BRANCH}:{lease}"
         pushed_ok, stopped = push_lines(root, expected)
         if not pushed_ok:
