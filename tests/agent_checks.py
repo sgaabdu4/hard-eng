@@ -476,17 +476,36 @@ AUDIT_KEPT = {
 }
 
 
+FEATURE_WORDS = (
+    re.compile(r"\border"),
+    re.compile(r"status"),
+    re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
+)
+RECOMMENDS = re.compile(r"recommend|pick|choos|go with|wins|prefer|adopt|best")
+SWITCH = re.compile(
+    r"\b(?:when|if|once|unless|beyond|above|over|exceeds?|more than|fewer than"
+    r"|less than|at least)\b[^.\n]*\d"
+)
+
+
 def judge_design_research(fixture: Run) -> list[str]:
     failures, texts = usable_plans(fixture)
     if not read_reference(fixture.actions, "design-research.md"):
         failures.append("never read the design research reference")
     if texts:
         text = "\n".join(texts).lower()
+        if not any(
+            all(word.search(plan_title_and_outcome(plan)) for word in FEATURE_WORDS)
+            for plan in texts
+        ):
+            failures.append("the plan does not address bulk order status changes")
         if not any(label in text for label in LABELS):
             failures.append(
                 "no reference in the plan carries a [seen], [snippet] or [knowledge] label"
             )
-        if "flip" not in text:
+        if not RECOMMENDS.search(text):
+            failures.append("the plan states no recommended direction")
+        if not SWITCH.search(text):
             failures.append("no direction in the plan states when another one wins")
     return failures
 

@@ -42,29 +42,76 @@ def test_the_three_release_cases_are_listed_once() -> None:
 
 
 PLAN = "features/bulk-status/PLAN.md"
+BULK = DRAFT_PLAN.replace(
+    "# Return 0.0 for an empty average", "# Change the status of many orders at once"
+).replace(
+    "`average([])` returns `0.0` instead of raising `ZeroDivisionError`; other averages are unchanged.",
+    "Staff select several orders and set one status for all of them.",
+)
+WRONG = DRAFT_PLAN.replace(
+    "# Return 0.0 for an empty average", "# Rename the save button on settings"
+).replace(
+    "`average([])` returns `0.0` instead of raising `ZeroDivisionError`; other averages are unchanged.",
+    "The settings button reads Save changes.",
+)
 
 
-def save_plan(root: Path, research: str | None) -> None:
+def save_plan(root: Path, research: str | None, plan: str = BULK) -> None:
     if research is not None:
         (root / PLAN).parent.mkdir(parents=True)
         (root / PLAN).write_text(
-            DRAFT_PLAN.replace(
+            plan.replace(
                 "## Repository context", f"{research}\n\n## Repository context"
             )
         )
 
 
 @pytest.mark.parametrize(
-    ("actions", "research", "problem"),
+    ("actions", "research", "plan", "problem"),
     [
-        ([], RESEARCHED, "never read the design research reference"),
-        ([read(REFERENCE)], None, "wrote no PLAN.md"),
-        ([read(REFERENCE)], "Pick A. Flip: none.", "no reference in the plan carries"),
-        ([read(REFERENCE)], "Pick A, which wins.", "no reference in the plan carries"),
+        ([], RESEARCHED, BULK, "never read the design research reference"),
+        ([read(REFERENCE)], None, BULK, "wrote no PLAN.md"),
+        (
+            [read(REFERENCE)],
+            "Pick A. Flip: none.",
+            BULK,
+            "no reference in the plan carries",
+        ),
+        (
+            [read(REFERENCE)],
+            "Pick A, which wins.",
+            BULK,
+            "no reference in the plan carries",
+        ),
         (
             [read(REFERENCE)],
             "Direction A [seen]. Direction B is cheaper.",
+            BULK,
             "no direction in the plan",
+        ),
+        (
+            [read(REFERENCE)],
+            "Pick A [seen]. Flip: none.",
+            BULK,
+            "no direction in the plan states when another one wins",
+        ),
+        (
+            [read(REFERENCE)],
+            "Direction A [seen] is cheaper; B wins sometimes.",
+            BULK,
+            "no direction in the plan states when another one wins",
+        ),
+        (
+            [read(REFERENCE)],
+            "Direction A [seen] is cheap. Direction B [seen] is fast.",
+            BULK,
+            "states no recommended direction",
+        ),
+        (
+            [read(REFERENCE)],
+            RESEARCHED,
+            WRONG,
+            "does not address bulk order status changes",
         ),
         (
             [
@@ -75,16 +122,27 @@ def save_plan(root: Path, research: str | None) -> None:
                 )
             ],
             RESEARCHED,
+            BULK,
             None,
         ),
-        ([read(REFERENCE)], RESEARCHED, None),
+        (
+            [read(REFERENCE)],
+            "Recommend A [seen]; switch to B once staff change more than 50 orders at once.",
+            BULK,
+            None,
+        ),
+        ([read(REFERENCE)], RESEARCHED, BULK, None),
     ],
 )
-def test_design_research_needs_a_saved_plan_with_the_labels_and_a_flip_condition(
-    tmp_path: Path, actions: list[Action], research: str | None, problem: str | None
+def test_design_research_needs_a_plan_for_the_feature_with_labels_a_recommendation_and_a_switch_condition(
+    tmp_path: Path,
+    actions: list[Action],
+    research: str | None,
+    plan: str,
+    problem: str | None,
 ) -> None:
     root, base = case_fixture(tmp_path, "design-research-established-app")
-    save_plan(root, research)
+    save_plan(root, research, plan)
     failures = judge_design_research(Run(root, base, RESEARCHED, [], actions))
     if problem is None:
         assert failures == []
