@@ -399,14 +399,21 @@ def fake_repo(
     return project(tmp_path, files), log
 
 
+def boundaries_then_gate(root: Path, settings: str | None = None) -> None:
+    """The boundary check, then the settings judge before the gate; `settings` is written between them."""
+    group = groups()[0]
+    validate_dart_boundaries(SCAN["command"], root, 60)
+    if settings is not None:
+        (root / ".dart-decimaterc.json").write_text(settings)
+    judge_before_run(root, group, group["checks"][0], [group], 60)
+
+
 def test_one_package_check_reads_the_dart_tool_config_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, log = fake_repo(tmp_path, monkeypatch, PRINTED)
-    group = groups()[0]
     with keeping("freshness"):
-        validate_dart_boundaries(SCAN["command"], root, 60)
-        judge_before_run(root, group, group["checks"][0], [group], 60)
+        boundaries_then_gate(root)
     assert len(tool_starts(log, root, "config")) == 1
 
 
@@ -414,13 +421,9 @@ def test_a_changed_dart_tool_settings_file_reads_the_config_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, log = fake_repo(tmp_path, monkeypatch, PRINTED)
-    group = groups()[0]
-    with keeping("freshness"):
-        validate_dart_boundaries(SCAN["command"], root, 60)
-        raised = {**PRINTED, "health": {"max_crap": 31}}
-        (root / ".dart-decimaterc.json").write_text(json.dumps(raised))
-        with pytest.raises(ValueError, match=r"health\.max_crap is 31"):
-            judge_before_run(root, group, group["checks"][0], [group], 60)
+    raised = {**PRINTED, "health": {"max_crap": 31}}
+    with keeping("freshness"), pytest.raises(ValueError, match=r"max_crap is 31"):
+        boundaries_then_gate(root, json.dumps(raised))
     assert len(tool_starts(log, root, "config")) == 2
 
 

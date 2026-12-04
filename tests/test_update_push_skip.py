@@ -26,15 +26,6 @@ def gh(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
     return fake
 
 
-@pytest.fixture
-def opened(
-    feature: tuple[Path, Path, Path], gh: FakeGh, monkeypatch: pytest.MonkeyPatch
-) -> Path:
-    target = apply_first_update(feature, monkeypatch)
-    assert publish(target, monkeypatch) == 0
-    return target
-
-
 def spy_on_pushes(monkeypatch: pytest.MonkeyPatch) -> Mock:
     spy = Mock(wraps=update_pr.push_lines)
     monkeypatch.setattr(update_pr, "push_lines", spy)
@@ -42,11 +33,13 @@ def spy_on_pushes(monkeypatch: pytest.MonkeyPatch) -> Mock:
 
 
 def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
-    opened: Path,
+    feature: tuple[Path, Path, Path],
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    opened = apply_first_update(feature, monkeypatch)
+    assert publish(opened, monkeypatch) == 0
     head = git(opened, "rev-parse", BRANCH)
     gh.pulls[0]["statusCheckRollup"] = [
         {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"}
@@ -61,10 +54,12 @@ def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
 
 
 def test_a_stale_fetch_never_skips_the_update_push(
-    opened: Path,
+    feature: tuple[Path, Path, Path],
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    opened = apply_first_update(feature, monkeypatch)
+    assert publish(opened, monkeypatch) == 0
     remote = opened.parent / "origin.git"
     other = other_checkout(opened, remote)
     git(other, "switch", "-q", BRANCH)
