@@ -26,6 +26,7 @@ LINK_START = re.compile(r"\[(?:[^\[\]\n]|\[[^\]\n]*\])*\]\(\s*")
 LINK_END = re.compile(r"""\s*(?:"[^"]*"|'[^']*'|\([^)]*\))?\s*\)""")
 DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:\s*")
 DEFINITION_END = re.compile(r"""(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*""")
+ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
 ELSEWHERE = re.compile(r"(?!file:)[a-z][a-z0-9+.-]*:|#", re.IGNORECASE)
 RULE_FILES_HEADER = (
     "HE-LEAN-RULE-FILES: A rule file loads whole into every session: keep the rules for every "
@@ -125,17 +126,23 @@ def link_targets(line: str) -> list[str]:
     return [target for target in targets if target]
 
 
+def destination_path(target: str) -> str:
+    """The path of a link destination as written: backslash escapes removed, query and fragment cut off, still percent-encoded."""
+    return ESCAPED.sub(r"\1", target).partition("#")[0].partition("?")[0]
+
+
 def link_problem(root: Path, name: str, target: str, names: set[str]) -> str | None:
     """Why the link of the rule file `name` fails, or None when it opens."""
-    decoded = unquote(target)
+    plain = destination_path(target)
+    decoded = unquote(plain)
     if decoded.startswith("/") or decoded.lower().startswith("file:"):
         return f"{target}, an absolute path that opens on one machine only"
     if ELSEWHERE.match(target):
         return None
     folder = posixpath.dirname(name)
     paths = [
-        posixpath.normpath(posixpath.join(folder, raw.partition("#")[0]))
-        for raw in dict.fromkeys((target, decoded))
+        posixpath.normpath(posixpath.join(folder, raw))
+        for raw in dict.fromkeys((plain, decoded))
     ]
     if any(in_project(root, path, names) for path in paths):
         return None

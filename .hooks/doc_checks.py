@@ -9,7 +9,14 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from project_files import GIT_LISTING
-from rule_files import ELSEWHERE, dead_links, is_rule_file, link_targets, prose_lines
+from rule_files import (
+    ELSEWHERE,
+    dead_links,
+    destination_path,
+    is_rule_file,
+    link_targets,
+    prose_lines,
+)
 
 DOC_HEADER = (
     "HE-LIVING-DOCS: A core doc links only files that exist, names no file that this branch "
@@ -40,7 +47,6 @@ HISTORY_FOLDERS = frozenset(
 PATH_TOKEN = re.compile(r"[\w./-]+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
 
 
 def living_path(name: str) -> bool:
@@ -68,8 +74,7 @@ def local_paths(doc: str, target: str) -> list[str]:
     """The project paths a link of the doc may mean, empty for a link to a page, a mail address or the same file."""
     if ELSEWHERE.match(target) or target.lower().startswith(("file:", "//")):
         return []
-    path = ESCAPED.sub(r"\1", target).partition("#")[0].partition("?")[0]
-    raw = unquote(path)
+    raw = unquote(destination_path(target))
     if not raw or raw.startswith("{"):
         return []
     folder = "" if raw.startswith("/") else posixpath.dirname(doc)
