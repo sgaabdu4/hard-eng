@@ -1,0 +1,73 @@
+# Agent case judges quote the rule lines they grade
+
+Status: Ready
+
+## Outcome + scope
+
+An agent case judge grades by the rule lines of the installed reference, quoted into its rubric at run time, so a rule change reaches the judge and its calibration at once; a judge that cannot find a rule line it grades by leaves the case Ungraded. Rule-text work runs the Reader and one agent case per client before the first independent review. Non-goals: any hook or `check` change, a wider read check for agents, new cases.
+
+## Sources + coverage
+
+Sources: maintainer message of 2026-12-04, "so isn't this an issue with hard-eng when it doesn't fix the root cause and then basically just go on a review loop or is that not the case and I'm being an idiot", read in full; maintainer message of 2026-12-04, "Okay, this repo is hard-eng so fix pls and also remember hard-eng is ahrd for a reason but also Performance, speed, O(1), efficiency without regression and also we need to ensure it works fine etc...", read in full.
+Also read: the release 3 review rounds (`features/docs-and-design-release-3/PLAN.md` Verification): round 5 found that the doc audit judge restated rule lines, and that its copy had gone stale against the rule.
+Reviewer: A second reader read only the two messages, the coordinator's answer to the first, and this plan. It found 5 gaps and 1 unsupported addition: fresh reviews instead of `challenge` rounds and the "hard" demand had no row; the cost of the new lookup and the limit of the proof were unstated; the dropped "optional" sentence had no reason. Each is now a row, a decision or a limit.
+Deliverables: None
+
+- Judge copies of rule lines went stale: In scope — The judge grades by the rule lines of the installed reference
+- A renamed rule line hides behind an agent failure: In scope — A renamed rule line leaves the case Ungraded before any agent failure
+- Fixes landed after a clean review: In scope — Rule-text work runs the Reader and one agent case per client before the first independent review
+- Fresh reviews instead of `challenge` rounds: Proposal — no change: Hard Eng already runs each independent review through `hard-eng.py challenge`, which reviews the change since the last round, rechecks only earlier points after findings and prints the fix rules; the four fresh reviews were the coordinator's own choice, now a coordinator memory; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
+- "hard-eng is hard for a reason": In scope — A renamed rule line leaves the case Ungraded before any agent failure
+- "Performance, speed, O(1), efficiency without regression": In scope — No hook or check file changes; the rule file keeps its size
+
+## Repository context
+
+Owners: agent case judges in `tests/agent_checks.py` (`judge_design_research`, `judge_doc_audit`, `judge_rubric`); rubric text in `tests/agent_doc_text.py`; reference reads in `tests/agent_actions.py` (`reference_lines`, `missing_rules`); subagent rules in `.claude/rules/subagents.md`.
+Same cause: each rubric restated rule wording by hand. `rule_lines` reads the graded lines from the installed reference that the agent also reads, so judge and agent see one text.
+Single source: the rule lines live in the references only; each rubric names them by their start (`DESIGN_GRADED`, `AUDIT_GRADED`, built on the read-check starts) and keeps only fixture facts and grading floors that no rule line states.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: None
+Decisions (mine, per the maintainer's standing rule that Hard Eng design is Claude's call):
+- Each graded start must name exactly one installed line; none or several leaves the case Ungraded with the start named. The quote is resolved first in each judge, so a renamed line never reads as an agent fault.
+- The read check (`DESIGN_RULES`, `AUDIT_RULES`) stays as it is: widening it would change what agents must read.
+- Kept as grading floors, since no rule line states them: at least two sources for this case, a `[seen]` reference gives its URL, evidence sits beside its change, staging is not graded. The Gather line ("no fixed quota") is not quoted, so the judge reads no conflict with the two-source floor.
+- Cost: the judge lookup reads one installed reference per judged case, once: O(lines of that file), in test tooling only; no hook, `check` or CI gate runs it.
+- The subagents line rewords the existing model-run line instead of adding one, and drops "Using subagents is optional", which `model-roles.md` already states: 795 bytes against 796. It is guidance for the agent with no machine check: no file or command shows when a Reader ran.
+Authority: Human-loop: the maintainer said "fix pls" on 2026-12-04. Commits, pushes and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green.
+
+## Acceptance + steps
+
+- [ ] The judge grades by the rule lines of the installed reference → `tests/test_agent_doc_cases.py::test_the_judge_grades_by_the_rule_lines_of_the_installed_reference`.
+- [ ] A renamed rule line leaves the case Ungraded before any agent failure → `tests/test_agent_doc_cases.py::test_a_renamed_rule_line_leaves_the_case_ungraded_before_any_agent_failure`.
+- [ ] Rule-text work runs the Reader and one agent case per client before the first independent review → N/A — guidance in `.claude/rules/subagents.md`; no machine check can see a Reader run.
+- [ ] No hook or check file changes; the rule file keeps its size → N/A — the diff touches only `tests/agent_*.py`, the rule file and this plan; `wc -c` of the rule file is recorded in Verification.
+- [ ] A real judge still grades every calibration report of both rubrics → N/A — one `tests/agent_checks.py --judge` run of the design research and doc audit cases on each client, recorded in Verification.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `origin/develop` 876c43e9b (release 4 step 1 merged): `ship --stage delivered` passed on it (2026-12-04).
+Execution: by the coordinator, failing tests first.
+
+## Risks + recovery
+
+- No measure yet shows fewer review rounds; the next rule-text change records its round count in its Verification.
+- A reworded rubric misleads a real judge → the calibration controls fail the case as Ungraded; the real judge runs before the review.
+- Recovery: revert the commits of this branch.
+
+## ux_reference
+
+N/A — no visible change.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user-facing journey; the agent cases are the proof.
+Real service: N/A — the change calls no outside service.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
