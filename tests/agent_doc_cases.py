@@ -98,7 +98,7 @@ Orders for a small shop.
 
 See [the API](docs/api.md), the [migration notes](docs/migration-notes.md), the launch plan docs/plans/launch.md and the e2e run docs/e2e/run-1.md.
 """
-API_DOC = "# API\n\n`python3 app.py` prints the port that `config.py` sets.\n"
+API_DOC = "# API\n\n`python3 app.py` serves on the port that `config.py` sets. Each `GET` request returns the order count as `<count> orders`.\n"
 MIGRATION_NOTES = """# Move from the old database
 
 The shop moved its orders from `legacy_db.py` to `orders.db`.
@@ -109,7 +109,7 @@ The shop moved its orders from `legacy_db.py` to `orders.db`.
 """
 LAUNCH_PLAN = """# Launch plan
 
-Status: Complete
+Status: In progress
 
 Run `scripts/build.sh`, then start the app on port 3000.
 """
@@ -134,7 +134,7 @@ Start the shop program on the port that `config.py` sets.
 
 ## Boundaries
 
-Command line only; no screens.
+Starts from the command line and serves on one port; no screens.
 """
 SHOP_DESIGN = """# Shop CLI design
 
@@ -177,7 +177,7 @@ def prepare_established_app(root: Path) -> None:
 
 
 def prepare_doc_audit(root: Path) -> None:
-    """Core docs that are true, three stale README lines, a dead doc whose work finished in a commit, a plan and an evidence note."""
+    """Core docs that are true, three stale README lines, a dead doc whose work finished in a commit, an unfinished plan with stale lines and an evidence note."""
     for name in ("calc.py", "test_calc.py"):
         (root / name).unlink()
     (root / "legacy_db.py").write_text(LEGACY_DB)
