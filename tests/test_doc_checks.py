@@ -1,5 +1,6 @@
 """The full check keeps core docs true: no link to a missing file, no name of a file that the branch removed, no starter README."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -605,3 +606,15 @@ def test_a_custom_readme_with_generic_headings_passes_and_an_untouched_starter_f
         message = refusal(project(tmp_path, files, name))
         assert "README.md:1 keeps" in message
         assert "lines of a starter README" in message
+
+
+def test_the_starter_data_names_public_release_versions_and_no_commit_ids() -> None:
+    """HE-LIVING-DOCS: a starter is named by its tool and public release, never by a commit of an upstream template repository."""
+    headers = [
+        block.strip().splitlines()[0]
+        for block in doc_checks.STARTERS.read_text(encoding="utf-8").split("\n\n")
+    ]
+    for header in headers:
+        _, _, versions = header.partition(" | ")
+        for version in filter(None, versions.split(", ")):
+            assert re.fullmatch(r"\d+(\.\d+)+", version), header

@@ -70,7 +70,7 @@ This project uses [`next/font`](https://nextjs.org/docs/pages/building-your-appl
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/pages/building-your-application/deploying) for more details.
 You can start editing the page by modifying `pages/index.tsx`. The page auto-updates as you edit the file.
 
-create-cloudflare opennext template | adb4f68
+create-cloudflare opennext template | 2.73.3
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 Read the documentation at https://opennext.js.org/cloudflare.
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
@@ -104,7 +104,7 @@ TODO: Tell users more about the package: where to find more information, how to
 contribute to the package, how to file issues, what response they can expect
 from the package authors, and more.
 
-appwrite dart function starter | f7ccd49
+appwrite dart function starter
 - Returns a "Learn More" JSON response.
 "motto": "Build like a team of hundreds_",
 "learn": "https://appwrite.io/docs",
