@@ -220,7 +220,12 @@ def validate_env_files(
     declared: list[str] | None,
 ) -> tuple[dict[str, FlatEnv], list[str]]:
     """Validate required/present `environments/*.json` files, returning parsed leaves and findings."""
-    from env_config_parity import collision_findings, parity_findings, value_findings
+    from env_config_parity import (
+        collision_findings,
+        parity_findings,
+        sentry_findings,
+        value_findings,
+    )
     from env_config_values import flatten_json
 
     entries = all_env_entries(root, names)
@@ -259,6 +264,7 @@ def validate_env_files(
             findings.extend(value_findings(env, path, leaves))
     findings.extend(parity_findings(parsed))
     findings.extend(collision_findings(parsed))
+    findings.extend(sentry_findings(parsed))
     return parsed, findings
 
 

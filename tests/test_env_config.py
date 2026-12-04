@@ -14,7 +14,9 @@ import pytest
 import shipping
 import whole_project
 
-SENTRY_DSN = "https://0123456789abcdef0123456789abcdef@o123456.ingest.sentry.io/4504000000000000"
+SENTRY_DSN = (
+    "https://0123456789abcdef0123456789abcdef@o123456.ingest.sentry.io/4504000000000000"
+)
 
 
 def _init_git(root: Path) -> None:
