@@ -799,7 +799,7 @@ def _cut_prefixes(
 def _exclude_options(
     prefix: str, base: Path, cuts: dict[Path, frozenset[str] | None]
 ) -> list[str]:
-    options = []
+    options: list[str] = []
     for child, suffixes in cuts.items():
         folder = GLOB_SPECIAL.sub(
             r"\\\g<0>", prefix + child.relative_to(base).as_posix().rstrip("/") + "/"
@@ -901,7 +901,7 @@ def semgrep_options(
             return []
         installed = [f"--exclude=/{name}" for name in installed_list]
         present = reach_present(directory, reach, command)
-        absent = [] if skipped else absent_rule_ids(directory, present)
+        absent: list[str] = [] if skipped else absent_rule_ids(directory, present)
         rules = [
             "--config",
             rules_skipping(skipped, directory, present),
