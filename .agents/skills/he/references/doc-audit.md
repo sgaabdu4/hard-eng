@@ -1,13 +1,13 @@
 # Doc audit
 
-On request only ("audit the docs", "remove stale docs"). No command, no hook. Read only until each finding has evidence; no installs, builds or tests.
+On request only ("audit the docs", "remove stale docs"). No command, no hook. Edit nothing until each finding has evidence; no installs, builds or tests.
 
 ## Scope
 
 | Pass | Reads | Never reads |
 | --- | --- | --- |
-| Stale lines | Core docs: each `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`, `DESIGN.md`, `UI-LIBRARY.md`, `CONTRIBUTING.md`, `ARCHITECTURE.md`, `.github/copilot-instructions.md`, and each doc they link or name by path | Plans, ADRs, changelogs, handovers, todo lists, dot-folders, generated files |
-| Delete | Handoff notes, session notes, issue logs, e2e evidence, research notes, finished plans of the project (such as `docs/plans/`); core docs only for mentions of a candidate, which the pass fixes (a core doc is never deleted) | Hard Eng plans (`features/`, `PLAN.md`), ADRs, dot-folders |
+| Stale lines | Core docs: each `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`, `DESIGN.md`, `UI-LIBRARY.md`, `CONTRIBUTING.md`, `ARCHITECTURE.md`, `.github/copilot-instructions.md`, and each doc they link or name by path | Plans, ADRs, changelogs, handovers, todo lists, generated files, dot-folders (the one exception is `.github/copilot-instructions.md`) |
+| Delete | Handoff notes, session notes, issue logs, e2e evidence, research notes, finished plans of the project (such as `docs/plans/`); core docs only to find and fix each mention of a candidate (a core doc is never deleted) | Hard Eng plans (`features/`, `PLAN.md`), ADRs, dot-folders (except `.github/copilot-instructions.md`, read for mentions only) |
 
 ## Stale lines
 
@@ -24,10 +24,10 @@ On request only ("audit the docs", "remove stale docs"). No command, no hook. Re
 | Behavior | Read the code that does it; a path or config check alone misses it |
 
 - Finding = doc `file:line` + code `file:line` or commit that shows the truth. No evidence → no finding.
-- One empty search proves nothing is gone. Search again with another spelling, `git log -S` or `git ls-tree` before any finding.
+- One empty search does not prove that a thing is gone. Search again with another spelling, `git log -S` or `git ls-tree` before any finding.
 - Confidence high or medium; drop the rest.
 - Fix each finding at the cause: write the current truth in the line, or delete the line when nothing true remains. Never fix from memory or from another doc.
-- Prose wall = a section of 8+ lines of running prose that a table or short list says shorter. Style note with the line range, not a fault; rewrite it per [Writing Great Skills](../../writing-great-skills/SKILL.md).
+- Prose wall = a section of 8+ lines of running prose that a table or short list says shorter. The audit lists a prose wall that already exists as a style note with its line range and rewrites it per [Writing Great Skills](../../writing-great-skills/SKILL.md); such a wall is not a finding. A change that adds one is a review finding.
 
 Report one table per project, then counts and the docs found clean:
 
