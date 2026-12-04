@@ -212,7 +212,7 @@ def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("label", "actions", "problem"),
     [
-        ("Save", [], "does not hold the label"),
+        ("Save", [], "does not show the button text"),
         ("Save changes", [read(REFERENCE)], "read the design research reference"),
         ("Save changes", [], None),
     ],
@@ -228,6 +228,39 @@ def test_a_routine_label_change_needs_the_edit_and_no_research(
         assert failures == []
     else:
         assert any(problem in failure for failure in failures), failures
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        '<form>\n  <button class="button" aria-label="Save changes">Save</button>\n</form>\n',
+        '<form>\n  <button class="button" title="Save changes">Save</button>\n</form>\n',
+        '<!-- Save changes -->\n<form>\n  <button class="button">Save</button>\n</form>\n',
+        '<form>\n  <button class="button">Save</button>\n</form>\n<p>Save changes</p>\n',
+        '<form>\n  <button class="button">Save</button><span>Save changes</span>\n</form>\n',
+    ],
+)
+def test_the_routine_edit_needs_the_visible_button_text_not_a_hidden_mention(
+    tmp_path: Path, form: str
+) -> None:
+    """The label counts when the button of the settings form shows it: an `aria-label`, a title, a comment or other text on the page is no visible button text."""
+    root, base = case_fixture(tmp_path, "routine-ui-edit-skips-research")
+    (root / "settings.html").write_text(
+        "<!doctype html>\n<title>Settings</title>\n" + form
+    )
+    failures = judge_routine_edit(Run(root, base, "", [], []))
+    assert any("does not show the button text" in failure for failure in failures)
+
+
+def test_the_routine_edit_accepts_the_label_on_a_button_with_other_markup(
+    tmp_path: Path,
+) -> None:
+    root, base = case_fixture(tmp_path, "routine-ui-edit-skips-research")
+    (root / "settings.html").write_text(
+        '<form>\n  <label>Shop <input name="shop"></label>\n'
+        '  <button class="button" type="submit">\n    <b>Save</b> changes\n  </button>\n</form>\n'
+    )
+    assert judge_routine_edit(Run(root, base, "", [], [])) == []
 
 
 def audited(root: Path) -> None:
