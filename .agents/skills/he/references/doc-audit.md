@@ -23,7 +23,7 @@ On request only ("audit the docs", "remove stale docs"). No command, no hook. Ed
 | Token value, count | Token files; count the items |
 | Behavior | Read the code that does it; a path or config check alone misses it |
 
-- Finding = doc `file:line` + code `file:line` or commit that shows the truth. No evidence → no finding.
+- Finding = doc `file:line` + the evidence of the truth: a code `file:line` or a commit. For a thing that is gone, the evidence is the commands you ran that show it is gone, with their results. No evidence → no finding.
 - One empty search does not prove that a thing is gone. Search again with another spelling, `git log -S` or `git ls-tree` before any finding.
 - Confidence high or medium; drop the rest.
 - Fix each finding at the cause: write the current truth in the line, or delete the line when nothing true remains. Never fix from memory or from another doc.
@@ -47,7 +47,7 @@ A doc is a delete candidate only with all three, each with evidence:
 - A part missing → unsure: list it, never delete it. Old run folders with no retention rule are unsure.
 - A finished project plan is a candidate on the same evidence. A Hard Eng plan or an ADR never is.
 - A doc that holds personal data (names, emails, phone numbers) → mark `privacy`; never quote the data.
-- Report delete and unsure rows only, with the count of docs kept:
+- Report delete and unsure rows only, with the count of docs kept. Use the column names below unchanged; in each Mentions cell, name the searches you ran:
 
 | Doc | Verdict | Finished | Facts kept: each true fact → where | Mentions: search run → hits fixed | Privacy |
 | --- | --- | --- | --- | --- | --- |
