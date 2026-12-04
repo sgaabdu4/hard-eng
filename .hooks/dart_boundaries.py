@@ -652,7 +652,7 @@ def validate_dart_boundaries(
     validate_crap_limit(settings, f"{directory.name}: {settings_file}")
 
 
-def validate_crap_limit(settings: "JsonObject", where: str) -> None:
+def validate_crap_limit(settings: dict[str, object], where: str) -> None:
     from fallow_report import HEALTH_LIMITS
 
     max_crap = HEALTH_LIMITS["max_crap_threshold"]

@@ -152,7 +152,7 @@ def decimate_inputs(directory: Path) -> tuple[str, ...] | None:
     except OSError:
         return None
     folder = directory.resolve()
-    settings = []
+    settings: list[str] = []
     for place in (folder, *folder.parents):
         settings += [
             f"{place / name}={file_digest(place / name)}"
