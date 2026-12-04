@@ -191,7 +191,7 @@ def test_new_project_keeps_a_readme_license_and_ignore_file(
 def starter_readme() -> str:
     lines = [
         line
-        for line, name in doc_checks.starter_lines().items()
+        for line, name in doc_checks.starter_data()[0].items()
         if name == "create-vite"
     ]
     return "# scaffold\n" + "".join(f"{line}\n" for line in lines[:3])
