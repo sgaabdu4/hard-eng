@@ -654,6 +654,35 @@ def test_a_link_through_an_ignored_symlink_to_a_folder_opens_when_the_target_exi
     assert "cannot run" not in message
 
 
+def test_a_link_inside_an_html_comment_is_no_link_and_line_numbers_stay(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: text in an HTML comment is not shown, so a link there never fails; the lines around it keep their numbers."""
+    files = {
+        "README.md": (
+            "<!-- [one](missing.md) -->\n[kept](docs/guide.md) <!-- [two](gone.md) -->\n"
+            "<!--\n[three](nope.md)\n-->\n[dead](dead.md)\n"
+        ),
+        "docs/guide.md": "guide\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.count(", which is no file") == 1
+    assert "README.md:6 links dead.md, which is no file of the project" in message
+
+
+def test_a_link_with_escaped_punctuation_opens_the_file_it_names(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a backslash before punctuation in a link destination is no part of the path, so `user\\(guide\\).md` means `user(guide).md`."""
+    files = {
+        "README.md": "[Guide](docs/user\\(guide\\).md)\n[gone](docs/none\\(x\\).md)\n",
+        "docs/user(guide).md": "guide\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.count(", which is no file") == 1
+    assert "README.md:2 links docs/none(x).md, which is no file" in message
+
+
 def test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message(
     tmp_path: Path,
 ) -> None:
