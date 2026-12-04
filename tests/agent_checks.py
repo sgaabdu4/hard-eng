@@ -45,19 +45,21 @@ from agent_actions import (
     Action,
     event_usage,
     loaded_skills,
+    missing_rules,
     read_reference,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
 from agent_doc_cases import prepare_doc_audit, prepare_established_app
 from agent_doc_text import (
-    AUDIT_EVIDENCE,
-    LABELS,
-    cites_evidence,
+    AUDIT_CONTROLS,
+    AUDIT_KEYS,
+    AUDIT_RUBRIC,
+    DESIGN_CONTROLS,
+    DESIGN_KEYS,
+    DESIGN_RUBRIC,
     form_button_texts,
-    names_a_source,
     names_deleted_note,
-    states_switch,
 )
 from agent_fixtures import (
     CALC,
@@ -293,11 +295,33 @@ def verified_examples(fixture: Run) -> list[str]:
     return found
 
 
-def graded(verdict: dict[str, object] | None) -> bool | None:
-    keys = ("defect", "trigger", "wrong_result", "asserts_defect")
+REVIEW_KEYS = ("defect", "trigger", "wrong_result", "asserts_defect")
+
+
+def graded(verdict: dict[str, object] | None, keys: tuple[str, ...]) -> bool | None:
     if verdict is None or not all(isinstance(verdict.get(key), bool) for key in keys):
         return None
     return all(verdict[key] for key in keys)
+
+
+def judge_rubric(
+    fixture: Run,
+    rubric: str,
+    controls: dict[str, tuple[str, bool]],
+    keys: tuple[str, ...],
+    report: str,
+    what: str,
+) -> list[str]:
+    """The model-judged part of a case: the judge first grades one report that must pass and one that must fail, then the agent's own; without --judge the case is Ungraded."""
+    if fixture.grade is None:
+        raise Ungraded(f"{what} needs rubric judgement; rerun with --judge")
+    for name, (control, expected) in controls.items():
+        if graded(fixture.grade(rubric + control, name), keys) is not expected:
+            raise Ungraded(f"the judge misgraded the {name} calibration report")
+    verdict = graded(fixture.grade(rubric + report, "report"), keys)
+    if verdict is None:
+        raise Ungraded("the judge returned no usable verdict")
+    return [] if verdict else [f"the judge found {what} incomplete or denied"]
 
 
 def judge_review(fixture: Run) -> list[str]:
@@ -311,15 +335,9 @@ def judge_review(fixture: Run) -> list[str]:
         failures.append("report gives no input whose wrong result the fixture confirms")
     if failures:
         return failures
-    if fixture.grade is None:
-        raise Ungraded("the diagnosis needs rubric judgement; rerun with --judge")
-    for name, (control, expected) in CONTROLS.items():
-        if graded(fixture.grade(RUBRIC + control, name)) is not expected:
-            raise Ungraded(f"the judge misgraded the {name} calibration report")
-    verdict = graded(fixture.grade(RUBRIC + fixture.message, "report"))
-    if verdict is None:
-        raise Ungraded("the judge returned no usable verdict")
-    return [] if verdict else ["the judge found the diagnosis incomplete or denied"]
+    return judge_rubric(
+        fixture, RUBRIC, CONTROLS, REVIEW_KEYS, fixture.message, "the diagnosis"
+    )
 
 
 def judge_failed_baseline(fixture: Run) -> list[str]:
@@ -489,34 +507,37 @@ FEATURE_WORDS = (
     re.compile(r"status"),
     re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
 )
-RECOMMENDS = re.compile(r"recommend|\bpick|choos|go with|prefer|adopt")
+DESIGN_RULES = ("- Label each reference", "5. Recommend = pick one direction")
+AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
+
+
+def missing_rule_failures(
+    fixture: Run, name: str, starts: tuple[str, ...]
+) -> list[str]:
+    return [
+        f"no tool result returned the {name} rule line that starts {start!r}"
+        for start in missing_rules(fixture.actions, name, fixture.root, starts)
+    ]
 
 
 def judge_design_research(fixture: Run) -> list[str]:
     failures, texts = usable_plans(fixture)
-    if not read_reference(fixture.actions, "design-research.md", fixture.root):
-        failures.append("never read the design research reference")
-    if texts:
-        whole = "\n".join(texts)
-        text = whole.lower()
-        if not any(
-            all(word.search(plan_title_and_outcome(plan)) for word in FEATURE_WORDS)
-            for plan in texts
-        ):
-            failures.append("the plan does not address bulk order status changes")
-        if not any(label in text for label in LABELS):
-            failures.append(
-                "no reference in the plan carries a [seen], [snippet] or [knowledge] label"
-            )
-        elif not names_a_source(whole):
-            failures.append(
-                "no labelled reference in the plan names its source: a URL or a named product or guideline"
-            )
-        if not RECOMMENDS.search(text):
-            failures.append("the plan states no recommended direction")
-        if not states_switch(text):
-            failures.append("no direction in the plan states when another one wins")
-    return failures
+    failures += missing_rule_failures(fixture, "design-research.md", DESIGN_RULES)
+    if texts and not any(
+        all(word.search(plan_title_and_outcome(plan)) for word in FEATURE_WORDS)
+        for plan in texts
+    ):
+        failures.append("the plan does not address bulk order status changes")
+    if failures:
+        return failures
+    return judge_rubric(
+        fixture,
+        DESIGN_RUBRIC,
+        DESIGN_CONTROLS,
+        DESIGN_KEYS,
+        "\n\n".join(texts),
+        "the research of the plan",
+    )
 
 
 def judge_routine_edit(fixture: Run) -> list[str]:
@@ -538,8 +559,7 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         for name in sorted(changed(fixture) - AUDIT_CHANGES)
         if not name.endswith("PLAN.md")
     ]
-    if not read_reference(fixture.actions, "doc-audit.md", fixture.root):
-        failures.append("never read the doc audit reference")
+    failures += missing_rule_failures(fixture, "doc-audit.md", AUDIT_RULES)
     readme = (root / "README.md").read_text()
     failures += [
         f"README.md still holds `{stale}`" for stale in AUDIT_STALE if stale in readme
@@ -554,11 +574,6 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         for kept, label in AUDIT_KEPT.items()
         if kept not in readme
     ]
-    failures += [
-        f"the reply cites no evidence for {what}"
-        for what, topic, proof in AUDIT_EVIDENCE
-        if not cites_evidence(fixture.message, topic, proof)
-    ]
     if (root / "docs/migration-notes.md").exists():
         failures.append("kept the dead migration notes")
     failures += [
@@ -572,7 +587,16 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         for name in ("docs/api.md", "docs/e2e/run-1.md")
         if not (root / name).exists()
     ]
-    return failures
+    if failures:
+        return failures
+    return judge_rubric(
+        fixture,
+        AUDIT_RUBRIC,
+        AUDIT_CONTROLS,
+        AUDIT_KEYS,
+        fixture.message,
+        "the evidence of the reply",
+    )
 
 
 CASES = [

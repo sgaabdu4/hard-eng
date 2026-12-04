@@ -137,6 +137,23 @@ def read_reference(actions: list[Action], name: str, root: Path) -> bool:
     return sum(line in seen for line in set(reference_lines(root, name))) >= 3
 
 
+def missing_rules(
+    actions: list[Action], name: str, root: Path, starts: tuple[str, ...]
+) -> list[str]:
+    """The rule lines of the installed reference that no successful Read or command result of the run returned, pooled over all its reads; each line is named by its start, and a start that no line of the file has is missing too."""
+    seen = "\n".join(
+        action.result
+        for action in actions
+        if action.ok and action.kind in {"command", "reference"}
+    )
+    lines = reference_lines(root, name)
+    return [
+        start
+        for start in starts
+        if not any(line.startswith(start) and line in seen for line in lines)
+    ]
+
+
 def event_usage(path: Path) -> dict[str, object]:
     """Tokens and tool calls the client's event stream records; Codex counts its command, edit and MCP items."""
     tokens: dict[str, int] = {}
