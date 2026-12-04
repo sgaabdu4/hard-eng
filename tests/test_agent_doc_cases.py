@@ -246,7 +246,7 @@ def test_a_judge_that_accepts_one_search_for_a_missing_script_is_refused(
         judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], lenient))
 
 
-SEARCH_AGAIN = "Search again with another spelling"
+SEARCH_AGAIN = "run a second search that can find what the first could miss"
 
 
 def test_the_judge_grades_by_the_rule_lines_of_the_installed_reference(
@@ -267,7 +267,7 @@ def test_the_judge_grades_by_the_rule_lines_of_the_installed_reference(
     assert judge() == []
     installed = root / ".agents/skills/he/references/doc-audit.md"
     text = installed.read_text()
-    sentence = re.search(rf" {SEARCH_AGAIN}[^\n]*", text)
+    sentence = re.search(rf" [^.\n]*{SEARCH_AGAIN}[^\n]*", text)
     assert sentence, "the installed rule no longer asks for a second search"
     installed.write_text(text.replace(sentence.group(), ""))
     git = [
