@@ -292,7 +292,7 @@ def _hosted(env: str) -> dict[str, object]:
 
 
 def test_a_hosted_environment_without_a_sentry_dsn_fails(tmp_path: Path) -> None:
-    plain = {"apiUrl": "https://example.com"}
+    plain: dict[str, object] = {"apiUrl": "https://example.com"}
     findings = _env_file_findings(
         tmp_path,
         {
