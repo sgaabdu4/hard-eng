@@ -295,3 +295,33 @@ def test_stale_updates_named_commits_batches_rev_parse_into_one_call(
     )
     assert len(calls) == 1
     assert calls[0].count("--git-path") == 3
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "src/..py",
+        "..py",
+        "src/...py",
+        "src/a..py",
+        "src/.py",
+        "src/.hidden.py",
+        "src/.hidden",
+        "src/a.",
+        "src/a.py.",
+        "src/a.PY",
+        "src/a.Ts",
+        "src/Makefile",
+        "src/a.b.tsx",
+        "src.py/Makefile",
+        "src.py/a",
+        "a.d.ts",
+        "run.sh",
+        "x.cts",
+    ],
+)
+def test_the_file_size_rule_reads_a_suffix_as_pathlib_does(name: str) -> None:
+    """HE-FILE-LENGTH: a name counts as source exactly when pathlib reads one of the source suffixes."""
+    assert project_files.sized_source(name) == (
+        Path(name).suffix in project_files.SIZED_SUFFIXES
+    )
