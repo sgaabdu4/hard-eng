@@ -70,16 +70,16 @@ def is_core(name: str) -> bool:
     )
 
 
-def local_paths(doc: str, target: str) -> list[str]:
-    """The project paths a link of the doc may mean, empty for a link to a page, a mail address or the same file."""
+def local_path(doc: str, target: str) -> str | None:
+    """The project path a link of the doc leads to, None for a link to a page, a mail address or the same file."""
     if ELSEWHERE.match(target) or target.lower().startswith(("file:", "//")):
-        return []
+        return None
     raw = unquote(destination_path(target))
-    if not raw or raw.startswith("{"):
-        return []
+    if not raw:
+        return None
     folder = "" if raw.startswith("/") else posixpath.dirname(doc)
     joined = posixpath.normpath(posixpath.join(folder, raw.lstrip("/")))
-    return [f"{joined}/" if raw.endswith("/") and joined != "." else joined]
+    return f"{joined}/" if raw.endswith("/") and joined != "." else joined
 
 
 def listed_below(root: Path, names: list[str], path: str) -> bool:
@@ -173,7 +173,7 @@ def dead_link_hits(
 ) -> list[str]:
     """The links of core docs that lead to no listed file, folder of listed files, submodule, symbolic link or ignored path; a path beyond a symbolic link passes when it opens; rule files have their own link check, which the Copilot rule file gets too."""
     known = set(names)
-    missing: list[tuple[str, int, list[str]]] = []
+    missing: list[tuple[str, int, str]] = []
     refused: list[str] = []
     for doc in docs:
         if is_rule_file(doc):
@@ -190,32 +190,23 @@ def dead_link_hits(
                     refused.append(
                         f"{doc}:{number} links {target}, a path that opens on one machine only"
                     )
-                paths = local_paths(doc, target)
-                if paths and not any(
-                    opens(root, names, known, stripped)
-                    for stripped in (path.rstrip("/") or "." for path in paths)
-                ):
-                    missing.append((doc, number, paths))
+                path = local_path(doc, target)
+                if path and not opens(root, names, known, path.rstrip("/") or "."):
+                    missing.append((doc, number, path))
     if not missing:
         return refused
-    linked = {
-        path
-        for _, _, paths in missing
-        for path in paths
-        if beyond_a_symlink(root, path)
-    }
+    linked = {path for _, _, path in missing if beyond_a_symlink(root, path)}
     try:
         ignored = ignored_paths(
-            root,
-            [path for _, _, paths in missing for path in paths if path not in linked],
+            root, [path for _, _, path in missing if path not in linked]
         )
     except subprocess.SubprocessError as error:
         return [f"dead-link check cannot run: {' '.join(str(error).split())}"]
     ignored |= {path.rstrip("/") for path in linked if opens_inside(root, path)}
     return refused + [
-        f"{doc}:{number} links {paths[0]}, which is no file of the project"
-        for doc, number, paths in missing
-        if not ignored.intersection(path.rstrip("/") for path in paths)
+        f"{doc}:{number} links {path}, which is no file of the project"
+        for doc, number, path in missing
+        if path.rstrip("/") not in ignored
     ]
 
 
@@ -250,16 +241,14 @@ def removed_name_hits(
     """The lines of core docs that name a removed path: a path with a folder, or any name in backticks, read from the doc's folder and then from the root; a link names the path its destination leads to from the doc. A bare name in backticks is no hit for a root file that another folder still holds under that name; a written path such as `./name` is. A path that Git ignores is no hit, since it is absent from a fresh checkout on purpose; that one Git call happens only when a doc names a removed path."""
     hits: list[tuple[str, int, str]] = []
     bare = {path for path in gone if "/" not in path}
-    shared = (
-        bare & {name.rsplit("/", 1)[-1] for name in listed} if bare else set[str]()
-    )
+    shared = bare & {name.rsplit("/", 1)[-1] for name in listed} if bare else set[str]()
     for doc in docs:
         for number, line in enumerate(texts[doc].splitlines(), 1):
             targets = link_targets(line)
             linked = {
                 path.rstrip("/")
                 for target in targets
-                for path in local_paths(doc, target)
+                if (path := local_path(doc, target))
             }
             written = {target.partition("#")[0].partition("?")[0] for target in targets}
             tokens = {token.rstrip(".") for token in PATH_TOKEN.findall(line)}
