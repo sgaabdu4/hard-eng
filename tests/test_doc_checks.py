@@ -337,7 +337,7 @@ def test_a_link_with_an_encoded_hash_or_space_opens_the_file_it_names(
     }
     message = refusal(project(tmp_path, files))
     assert message.count(", which is no file") == 1
-    assert "README.md:4 links docs/D%23.md, which is no file" in message
+    assert "README.md:4 links docs/D#.md, which is no file" in message
 
 
 def test_a_link_from_the_repository_root_opens_the_file_it_names_there(
@@ -681,6 +681,25 @@ def test_a_link_with_escaped_punctuation_opens_the_file_it_names(
     message = refusal(project(tmp_path, files))
     assert message.count(", which is no file") == 1
     assert "README.md:2 links docs/none(x).md, which is no file" in message
+
+
+def test_a_file_link_fails_and_an_encoded_link_is_read_by_its_decoded_path_only(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a `file:` link opens on one machine only, so it fails; an encoded link means its decoded path, so `manual%2Emd` is `manual.md` and never the file named `literal%2Emd`."""
+    files = {
+        "README.md": (
+            "[manual](manual%2Emd)\n[local](file:///home/user/notes.md)\n"
+            "[upper](FILE:///tmp/x.md)\n[literal](literal%2Emd)\n[plain](manual.md)\n"
+        ),
+        "manual.md": "manual\n",
+        "literal%2Emd": "literal\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert "README.md:2 links file:///home/user/notes.md, a path that opens" in message
+    assert "README.md:3 links FILE:///tmp/x.md, a path that opens" in message
+    assert "README.md:4 links literal.md, which is no file of the project" in message
+    assert message.count("README.md:") == 3
 
 
 def test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message(
