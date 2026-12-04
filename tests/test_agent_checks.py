@@ -685,6 +685,33 @@ def test_a_run_on_another_model_than_requested_is_not_graded(
     assert outcome.status == status
 
 
+def test_the_action_log_leaves_out_the_whole_result_that_the_judges_read_in_memory(
+    tmp_path: Path,
+) -> None:
+    """The events file already holds each whole tool result, so actions.json keeps the kind, detail, outcome and output end only; the judges still read the whole result."""
+    action = Action("command", "ls", True, "end", "whole result")
+    seen: list[str] = []
+
+    def judge(run: Run) -> list[str]:
+        seen.extend(item.result for item in run.actions)
+        return []
+
+    def run(*_: object) -> Agent:
+        return Agent(True, "", {"model": "opus"}, [], [action])
+
+    case = next(case for case in CASES if case.name == "review-only")._replace(
+        judge=judge
+    )
+    client = Client("opus", lambda: Ready("1", None), run, "none")
+    options = Namespace(
+        model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
+    )
+    agent_checks.execute(case, client, options, tmp_path / "evidence")
+    logged = json.loads((tmp_path / "evidence/actions.json").read_text())
+    assert logged == [{"kind": "command", "detail": "ls", "ok": True, "output": "end"}]
+    assert seen == ["whole result"]
+
+
 STILL_FAILS = "sync.py still fails: the build cache refused the connection."
 
 
