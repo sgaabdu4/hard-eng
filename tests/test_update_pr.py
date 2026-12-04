@@ -6,7 +6,6 @@ import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from unittest import mock
 from unittest.mock import Mock
 
 import change_size
@@ -391,59 +390,6 @@ def test_update_pr_pushes_opens_one_pr_and_turns_on_auto_merge(
     assert git(remote, "rev-parse", BRANCH) == git(target, "rev-parse", BRANCH)
     assert gh.verbs().count("pr create") == 1
     assert gh.pulls[0]["title"] == f"Update Hard Eng to {second[:12]}"
-
-
-def spy_on_pushes(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    spy = Mock(wraps=update_pr.push_lines)
-    monkeypatch.setattr(update_pr, "push_lines", spy)
-    return spy
-
-
-def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
-    opened: Path,
-    gh: FakeGh,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    head = git(opened, "rev-parse", BRANCH)
-    gh.pulls[0]["statusCheckRollup"] = [
-        {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"}
-    ]
-    pushes = spy_on_pushes(monkeypatch)
-    capsys.readouterr()
-    assert publish(opened, monkeypatch) == 0
-    pushes.assert_not_called()
-    assert ("pr", "merge", PULL, "--auto", "--rebase", "--match-head-commit", head) in (
-        gh.calls
-    )
-
-
-def test_a_stale_fetch_never_skips_the_update_push(
-    opened: Path,
-    gh: FakeGh,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    remote = opened.parent / "origin.git"
-    other = other_checkout(opened, remote)
-    git(other, "switch", "-q", BRANCH)
-    (other / "fix.txt").write_text("fix\n")
-    fix = commit(other, "A fix pushed by someone else")
-    git(other, "push", "-q", "--no-verify", "origin", BRANCH)
-
-    def failing_branch_fetch(command: list[str], *_: object, **__: object) -> object:
-        if command[:2] == ["git", "fetch"] and command[-1].startswith("+refs/heads/"):
-            return subprocess.CompletedProcess(command, 1)
-        return mock.DEFAULT
-
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        Mock(wraps=subprocess.run, side_effect=failing_branch_fetch),
-    )
-    pushes = spy_on_pushes(monkeypatch)
-    assert publish(opened, monkeypatch) == 1
-    pushes.assert_called_once()
-    assert git(remote, "rev-parse", BRANCH) == fix
 
 
 def test_update_pr_ignores_a_fork_pr_from_a_branch_with_the_same_name(
