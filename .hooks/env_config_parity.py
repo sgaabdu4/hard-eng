@@ -184,40 +184,58 @@ def _is_sentry_dsn(
     return "sentry" in words and "dsn" in words
 
 
-def _sentry_dsn_paths(leaves: FlatEnv) -> list[KeyPath]:
-    paths: list[KeyPath] = []
-    for key_path, (_, value) in leaves.items():
+type ScalarEntry = tuple[KeyPath, object, object]
+
+
+def _scalar_entries(leaves: FlatEnv, prefix: KeyPath = ()) -> list[ScalarEntry]:
+    entries: list[ScalarEntry] = []
+    for path, (_, value) in leaves.items():
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    entries.extend(
+                        _scalar_entries(flatten_json(item), (*prefix, *path, "[]"))
+                    )
+            continue
+        tag = leaves.get((*path[:-1], "environment"), ("", None))[1]
+        entries.append(((*prefix, *path), value, tag))
+    return entries
+
+
+def _dsn_entries(leaves: FlatEnv) -> list[ScalarEntry]:
+    found: list[ScalarEntry] = []
+    for path, value, tag in _scalar_entries(leaves):
         if not isinstance(value, str):
             continue
         text = value.strip()
         canon_url, host = canonical_url_and_host(text)
-        if canon_url is not None and _is_sentry_dsn(key_path, text, canon_url, host):
-            paths.append(key_path)
-    return paths
+        if canon_url is not None and _is_sentry_dsn(path, text, canon_url, host):
+            found.append((path, value, tag))
+    return found
 
 
-def _hosted_sentry_finding(
-    env: str, leaves: FlatEnv, dsn_paths: list[KeyPath]
-) -> str | None:
+def _hosted_sentry_finding(env: str, dsns: list[ScalarEntry]) -> str | None:
     where = f"{ENV_DIR}/{env}.json:1"
-    if not dsn_paths:
+    if not dsns:
         return f'{where} holds no Sentry DSN; add sentry.dsn and sentry.environment set to "{env}"'
-    for dsn_path in dsn_paths:
-        tag_path = (*dsn_path[:-1], "environment")
-        if leaves.get(tag_path, ("", None))[1] != env:
+    for path, _, tag in dsns:
+        if tag != env:
+            tag_path = display_key((*path[:-1], "environment"))
             return (
-                f"{where} holds a Sentry DSN at {display_key(dsn_path)} but "
-                f'{display_key(tag_path)} is not "{env}"; set {display_key(tag_path)} to "{env}"'
+                f"{where} holds a Sentry DSN at {display_key(path)} but "
+                f'{tag_path} is not "{env}"; set {tag_path} to "{env}"'
             )
     return None
 
 
 def _local_sentry_finding(local: FlatEnv, hosted_paths: set[KeyPath]) -> str | None:
-    sending = [
-        path
-        for path in sorted(hosted_paths)
-        if path in local and local[path][0] != "null"
-    ]
+    sending = sorted(
+        {
+            path
+            for path, value, _ in _scalar_entries(local)
+            if path in hosted_paths and value is not None
+        }
+    )
     if not sending:
         return None
     return (
@@ -231,14 +249,14 @@ def sentry_findings(parsed: dict[str, FlatEnv]) -> list[str]:
     hosted = {env: leaves for env, leaves in parsed.items() if env != "local"}
     if not hosted:
         return []
-    dsn_paths = {env: _sentry_dsn_paths(leaves) for env, leaves in hosted.items()}
+    dsns = {env: _dsn_entries(leaves) for env, leaves in hosted.items()}
     findings = [
         finding
-        for env, leaves in sorted(hosted.items())
-        if (finding := _hosted_sentry_finding(env, leaves, dsn_paths[env]))
+        for env in sorted(hosted)
+        if (finding := _hosted_sentry_finding(env, dsns[env]))
     ]
     if "local" in parsed:
-        hosted_paths = {path for paths in dsn_paths.values() for path in paths}
+        hosted_paths = {path for entries in dsns.values() for path, _, _ in entries}
         if finding := _local_sentry_finding(parsed["local"], hosted_paths):
             findings.append(finding)
     return findings

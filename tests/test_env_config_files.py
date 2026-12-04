@@ -364,3 +364,41 @@ def test_a_self_hosted_sentry_dsn_passes(tmp_path: Path) -> None:
         },
     )
     assert findings == []
+
+
+def _apps(env: str, dsn: object, tag: object) -> dict[str, object]:
+    return {
+        "apiUrl": f"https://{env}.example.com",
+        "apps": [{"name": "web", "sentry": {"dsn": dsn, "environment": tag}}],
+    }
+
+
+def test_a_sentry_dsn_inside_an_array_entry_is_checked_with_its_own_tag(
+    tmp_path: Path,
+) -> None:
+    only_array = _env_file_findings(
+        tmp_path,
+        {
+            "local": _apps("local", None, "local"),
+            "production": _apps("production", SENTRY_DSN, "production"),
+        },
+    )
+    assert only_array == []
+
+    wrong_tag = _apps("production", SENTRY_DSN, "staging")
+    wrong_tag["sentry"] = {"dsn": SENTRY_DSN, "environment": "production"}
+    local = _apps("local", None, "local")
+    local["sentry"] = {"dsn": None, "environment": "local"}
+    findings = _env_file_findings(tmp_path, {"local": local, "production": wrong_tag})
+    assert findings == [
+        'environments/production.json:1 holds a Sentry DSN at apps.[].sentry.dsn but apps.[].sentry.environment is not "production"; set apps.[].sentry.environment to "production"'
+    ]
+
+    live_local = _apps("local", SENTRY_DSN, "local")
+    live_local["sentry"] = {"dsn": None, "environment": "local"}
+    prod = _apps("production", SENTRY_DSN, "production")
+    prod["sentry"] = {"dsn": SENTRY_DSN, "environment": "production"}
+    sending = _env_file_findings(tmp_path, {"local": live_local, "production": prod})
+    assert sending == [
+        "environments/local.json:1 must hold apps.[].sentry.dsn as null so local sends no errors; set it to null"
+    ]
