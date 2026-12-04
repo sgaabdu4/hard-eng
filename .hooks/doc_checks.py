@@ -89,9 +89,16 @@ def behind_a_link(root: Path, known: set[str], path: str) -> bool:
     return False
 
 
+def leaves_project(path: str) -> bool:
+    return path == ".." or path.startswith("../")
+
+
 def ignored_paths(root: Path, paths: list[str]) -> set[str]:
-    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout."""
-    listing = "".join(f"{path}\0" for path in paths)
+    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout. Paths outside the repository are not asked about."""
+    inside = [path for path in paths if not leaves_project(path)]
+    if not inside:
+        return set()
+    listing = "".join(f"{path}\0" for path in inside)
     found = subprocess.run(
         [*GIT_LISTING, "check-ignore", "--no-index", "-z", "--stdin"],
         cwd=root,
@@ -100,6 +107,10 @@ def ignored_paths(root: Path, paths: list[str]) -> set[str]:
         text=True,
         check=False,
     )
+    if found.returncode > 1:
+        raise subprocess.SubprocessError(
+            f"Git cannot read the ignore rules: {found.stderr.strip()}"
+        )
     return {path for path in found.stdout.split("\0") if path}
 
 
