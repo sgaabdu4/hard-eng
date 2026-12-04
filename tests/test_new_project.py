@@ -214,6 +214,17 @@ def test_a_new_project_made_from_a_starter_keeps_no_starter_readme(
     assert (tmp_path / "plain/README.md").read_text() == "# scaffold\n"
 
 
+def test_a_project_with_a_readme_of_another_extension_keeps_it_and_no_starter_readme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LIVING-DOCS: a project that already has a README file of any extension keeps it, and the README that the starter wrote is removed, so the first check has no starter text."""
+    files = {"package.json": "{}", ".oxlintrc.json": "", "README.md": starter_readme()}
+    created(tmp_path, monkeypatch, "vite", files, {"README.rst": "Acme Shop\n"})
+    assert (tmp_path / "README.rst").read_text() == "Acme Shop\n"
+    assert not (tmp_path / "README.md").exists()
+    assert "README.md" not in git(tmp_path, "ls-files").splitlines()
+
+
 def test_kept_files_wait_in_the_git_folder_during_the_scaffold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
