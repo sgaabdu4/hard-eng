@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from dart_boundaries import SETTINGS_FILES
+from dart_boundaries import SETTINGS_FILES, decimate_inputs, file_digest, kept_read
 from fallow_report import HEALTH_LIMITS
 from fallow_resolved import committed
 from fallow_table import GLOB_CHARACTERS, number, strings
@@ -118,25 +118,46 @@ VALUE_OPTIONS = frozenset(
 )
 
 
+UNREADABLE = "HE-NO-SWITCH-OFF: dart-decimate cannot read its config: "
+
+
 def printed_config(
     directory: Path, config: str | None, timeout: float
 ) -> dict[str, object]:
-    command = ["dart-decimate", "config", ".", "--format", "json"]
-    done = subprocess.run(
-        managed_command(
-            [*command, *(["--config", config] if config else [])], directory
-        ),
-        cwd=directory,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    if done.returncode:
-        raise ValueError(
-            f"HE-NO-SWITCH-OFF: dart-decimate cannot read its config: {done.stdout.strip() or done.stderr.strip()}"
+    """The config that Dart Decimate prints for a folder, read once for each state of its inputs in a check."""
+    inputs = decimate_inputs(directory)
+    key = (
+        None
+        if inputs is None
+        else (
+            "decimate_config",
+            *inputs,
+            f"--config={config or ''}",
+            f"config_file={file_digest(directory / config) if config else ''}",
         )
-    return json.loads(done.stdout)["config"]
+    )
+    return kept_read(key, lambda: read_config(directory, config, timeout))
+
+
+def read_config(
+    directory: Path, config: str | None, timeout: float
+) -> dict[str, object]:
+    command = ["dart-decimate", "config", ".", "--format", "json"]
+    try:
+        output = subprocess.check_output(
+            managed_command(
+                [*command, *(["--config", config] if config else [])], directory
+            ),
+            cwd=directory,
+            text=True,
+            timeout=timeout,
+            stderr=subprocess.PIPE,
+        )
+    except subprocess.CalledProcessError as error:
+        raise ValueError(
+            f"{UNREADABLE}{(error.output or error.stderr or '').strip()}"
+        ) from error
+    return json.loads(output)["config"]
 
 
 def default_config(timeout: float) -> dict[str, object]:
