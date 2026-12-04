@@ -2,7 +2,6 @@ create-vite | 9.2.1, 9.4.0
 This starter is using a pure CSR (Client-Side Rendering) mode. This means, that the application is fully bootstrapped in the browser. Most of Qwik innovations however take advantage of SSR (Server-Side Rendering) mode.
 Use `npm create qwik@latest` to create a full production ready Qwik application, using SSR and [QwikCity](https://qwik.dev/docs/qwikcity/), our server-side meta-framework.
 Learn more on the [Qwik Website](https://qwik.dev) and join our community on our [Discord](https://qwik.dev/chat)
-In the project directory, you can run:
 Runs the app in the development mode.<br>
 Builds the app for production to the `dist` folder.<br>
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
@@ -17,7 +16,6 @@ See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rule
 ### Learn more on the [Solid Website](https://solidjs.com) and come chat with us on our [Discord](https://discord.com/invite/solidjs)
 It correctly bundles Solid in production mode and optimizes the build for the best performance.
 The build is minified and the filenames include the hashes.<br>
-Your app is ready to be deployed!
 Learn more about deploying your application with the [documentations](https://vite.dev/guide/static-deploy.html)
 This template should help get you started developing with Svelte in Vite.
 [VS Code](https://code.visualstudio.com/) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode).
@@ -76,8 +74,6 @@ create-cloudflare opennext template | adb4f68
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 Read the documentation at https://opennext.js.org/cloudflare.
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-Preview the application locally on the Cloudflare runtime:
-Deploy the application to Cloudflare:
 To learn more about Next.js, take a look at the following resources:
 - [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
 - [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
@@ -109,9 +105,11 @@ contribute to the package, how to file issues, what response they can expect
 from the package authors, and more.
 
 appwrite dart function starter | f7ccd49
-### GET, POST, PUT, PATCH, DELETE /
 - Returns a "Learn More" JSON response.
-No environment variables required.
+"motto": "Build like a team of hundreds_",
+"learn": "https://appwrite.io/docs",
+"connect": "https://appwrite.io/discord",
+"getInspired": "https://builtwith.appwrite.io"
 
 bun init | 1.4.3
 This project was created using `bun init` in bun v1.4.3. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
