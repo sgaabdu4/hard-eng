@@ -6,7 +6,6 @@ import subprocess
 import threading
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 from unittest.mock import patch
 
 import hot_paths
@@ -27,10 +26,16 @@ from test_hot_paths import blank_annotations, coordinates, performance_fixtures
 from test_push_check import git_starts
 from tool_setup import command_uv_env, managed_command
 
-ALL_RULES: list[dict[str, Any]] = yaml.safe_load(RULES.read_text())["rules"]
+ALL_RULES: list[dict[str, object]] = yaml.safe_load(RULES.read_text())["rules"]
 GROUP: Group = {"path": "app", "checks": []}
 SCRIPT = "#!/usr/bin/env python3\nprint('hi')\n"
 DEVELOP_GIT_STARTS = 3
+
+
+def rule_list(item: dict[str, object], key: str) -> list[str]:
+    value = item[key]
+    assert isinstance(value, list), (key, value)
+    return [str(name) for name in value]
 
 
 def security_gate(*options: str, target: str = ".") -> Gate:
@@ -47,7 +52,7 @@ def write(package: Path, files: dict[str, str]) -> None:
         (package / name).write_text(text)
 
 
-def loaded(runner: ModuleType, gate: Gate | None = None) -> list[dict[str, Any]]:
+def loaded(runner: ModuleType, gate: Gate | None = None) -> list[dict[str, object]]:
     git(runner.ROOT, "add", ".")
     command = runner.prepare_command(GROUP, gate or security_gate(), 5)
     config = command[command.index("--config") + 1]
@@ -62,16 +67,16 @@ def loaded(runner: ModuleType, gate: Gate | None = None) -> list[dict[str, Any]]
     ]
 
 
-def languages_of(rules: list[dict[str, Any]]) -> set[str]:
-    return {name for rule in rules for name in rule["languages"]}
+def languages_of(rules: list[dict[str, object]]) -> set[str]:
+    return {name for rule in rules for name in rule_list(rule, "languages")}
 
 
-def ids_of(rules: list[dict[str, Any]]) -> set[str]:
+def ids_of(rules: list[dict[str, object]]) -> set[str]:
     return {str(rule["id"]) for rule in rules}
 
 
-def rules_naming(language: str) -> list[dict[str, Any]]:
-    return [rule for rule in ALL_RULES if language in rule["languages"]]
+def rules_naming(language: str) -> list[dict[str, object]]:
+    return [rule for rule in ALL_RULES if language in rule_list(rule, "languages")]
 
 
 def test_a_security_gate_loads_only_the_speed_rules_for_the_languages_in_its_files(
@@ -103,7 +108,7 @@ def test_every_speed_rule_keeps_its_id_and_languages_after_the_filter() -> None:
     assert all(
         LANGUAGE_ALIASES.get(name, name) in LANGUAGE_FILES or name == "generic"
         for rule in ALL_RULES
-        for name in rule["languages"]
+        for name in rule_list(rule, "languages")
     )
     every = Present(frozenset(LANGUAGE_FILES), frozenset({".sql", ".prisma", ".ts"}))
     assert filtered_rules(text, every) == text
@@ -189,10 +194,14 @@ def test_a_generic_rule_stays_when_only_one_suffix_of_its_include_list_is_presen
     None
 ):
     text = RULES.read_text()
-    generic = [rule for rule in ALL_RULES if rule["languages"] == ["generic"]]
+    generic = [
+        rule for rule in ALL_RULES if rule_list(rule, "languages") == ["generic"]
+    ]
     assert generic
     for rule in generic:
-        for pattern in rule["paths"]["include"]:
+        paths = rule["paths"]
+        assert isinstance(paths, dict)
+        for pattern in rule_list(paths, "include"):
             present = Present(frozenset(), frozenset({pattern[1:]}))
             kept = yaml.safe_load(filtered_rules(text, present))["rules"]
             assert rule["id"] in ids_of(kept), (rule["id"], pattern)
@@ -289,7 +298,7 @@ def test_the_findings_command_loads_every_speed_rule_and_walks_no_ignored_tree(
     assert walked == []
 
 
-def semgrep_languages() -> list[dict[str, Any]]:
+def semgrep_languages() -> list[dict[str, object]]:
     launcher = managed_command(["semgrep"])
     code = (
         "import os, semgrep; print(open(os.path.join(os.path.dirname(semgrep.__file__), "
@@ -386,9 +395,9 @@ def test_the_language_filter_agrees_with_semgreps_own_language_table(
 ) -> None:
     table = semgrep_languages()
     for name, (suffixes, words) in LANGUAGE_FILES.items():
-        entry = next(item for item in table if name in item["keys"])
-        assert set(entry["exts"]) <= suffixes
-        for shebang in entry["shebangs"]:
+        entry = next(item for item in table if name in rule_list(item, "keys"))
+        assert set(rule_list(entry, "exts")) <= suffixes
+        for shebang in rule_list(entry, "shebangs"):
             assert any(word in f"#!/usr/bin/env {shebang}" for word in words)
     root = tmp_path / "scratch"
     root.mkdir()
