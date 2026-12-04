@@ -15,6 +15,7 @@ from agent_checks import (
     judge_routine_edit,
 )
 from agent_fixtures import DRAFT_PLAN
+from gate_config import load_groups
 
 REFERENCE = "/tmp/project/.agents/skills/he-plan/references/design-research.md"
 AUDIT = "/tmp/project/.agents/skills/he/references/doc-audit.md"
@@ -149,6 +150,16 @@ def test_the_audit_fixture_core_docs_describe_the_code_it_holds(tmp_path: Path) 
         assert "calc" not in text.lower(), name
         named = [token for token in re.findall(r"`([^`\s]+)`", text) if "." in token]
         assert [token for token in named if not (root / token).exists()] == [], name
+
+
+def test_the_audit_fixture_loads_its_gate_configuration_as_it_stands(
+    tmp_path: Path,
+) -> None:
+    """A docs-only agent finishes without touching configuration, so the next config load of the fixture asks for no package group and no other change."""
+    root, _ = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    assert load_groups(root)
+    audited(root)
+    assert load_groups(root)
 
 
 DAMAGE = [
