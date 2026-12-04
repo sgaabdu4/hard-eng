@@ -599,7 +599,7 @@ Your app is ready to be deployed!
 def test_a_custom_readme_with_generic_headings_passes_and_an_untouched_starter_fails(
     tmp_path: Path,
 ) -> None:
-    """HE-LIVING-DOCS: stock headings that a real README keeps (preview, deploy, a route, an environment sentence) are no starter text; the untouched starter READMEs that held them still fail."""
+    """HE-LIVING-DOCS: stock headings that a real README keeps (preview, deploy, a route, an environment sentence) are no starter text; the starter READMEs that held them, an Appwrite one without its two title lines, still fail."""
     validate_whole_project(project(tmp_path, {"README.md": GENERIC_README}, "custom"))
     for name, readme in (("opennext", OPENNEXT_README), ("appwrite", APPWRITE_BODY)):
         files = {"README.md": readme}
