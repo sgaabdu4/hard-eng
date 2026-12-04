@@ -633,6 +633,27 @@ def test_the_starter_data_names_public_release_versions_and_no_commit_ids() -> N
             assert re.fullmatch(r"\d+(\.\d+)+", version), header
 
 
+def test_a_link_through_an_ignored_symlink_to_a_folder_opens_when_the_target_exists(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: Git cannot look up a path beyond a symbolic link, so such a link is decided by whether it opens: through a link to a folder it passes, through a broken link it fails, and neither aborts the check."""
+    files = {
+        "README.md": "[guide](vendor/guide.md)\n[gone](dead/guide.md)\n[none](vendor/none.md)\n",
+        ".gitignore": "vendor\ndead\nbuild/\n",
+        "ext/guide.md": "guide\n",
+    }
+    root = project(tmp_path, files)
+    (root / "vendor").symlink_to("ext")
+    (root / "dead").symlink_to("nowhere")
+    message = refusal(root)
+    assert message.count(", which is no file") == 2
+    assert "README.md:2 links dead/guide.md, which is no file of the project" in message
+    assert (
+        "README.md:3 links vendor/none.md, which is no file of the project" in message
+    )
+    assert "cannot run" not in message
+
+
 def test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message(
     tmp_path: Path,
 ) -> None:
