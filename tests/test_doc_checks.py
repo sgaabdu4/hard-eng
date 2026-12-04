@@ -779,6 +779,21 @@ def test_the_starter_data_names_public_release_versions_and_no_commit_ids() -> N
             assert re.fullmatch(r"\d+(\.\d+)+", version), header
 
 
+def test_no_starter_line_is_listed_under_two_starters() -> None:
+    """HE-LIVING-DOCS: the check reads each line under the first starter that holds it, so a line listed again under a later starter is data that never counts."""
+    owner: dict[str, str] = {}
+    repeated: list[str] = []
+    for block in doc_checks.STARTERS.read_text(encoding="utf-8").split("\n\n"):
+        header, *lines = block.strip().splitlines()
+        name = header.partition(" | ")[0]
+        repeated += [
+            f"{line} ({owner[line]}, {name})"
+            for line in dict.fromkeys(lines)
+            if line != "generic:" and owner.setdefault(line, name) != name
+        ]
+    assert repeated == []
+
+
 def test_a_link_through_an_ignored_symlink_to_a_folder_opens_when_the_target_exists(
     tmp_path: Path,
 ) -> None:
