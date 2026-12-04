@@ -354,3 +354,16 @@ def test_a_link_from_the_repository_root_opens_the_file_it_names_there(
     assert message.count(", which is no file") == 2
     assert "README.md:4 links docs/none.md, which is no file" in message
     assert "apps/web/README.md:2 links apps/none.md, which is no file" in message
+
+
+def test_a_link_to_an_ignored_folder_opens_when_it_ends_with_a_slash(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: the folder mark of a link stays for the ignore lookup, so `build/` in the ignore file covers the link `build/`, which a fresh checkout lacks."""
+    files = {
+        ".gitignore": "build/\n",
+        "README.md": "[output](build/)\n[nested](build/deep/)\n[gone](other/)\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.count(", which is no file") == 1
+    assert "README.md:3 links other/, which is no file" in message
