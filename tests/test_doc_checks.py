@@ -657,6 +657,66 @@ def test_a_custom_readme_with_generic_headings_passes_and_an_untouched_starter_f
         assert "lines of a starter README" in message
 
 
+RESOURCE_LINKS = """# Mine
+
+Our own words about this project.
+
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
+- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
+- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Learn more about IDE Support for Vue in the [Vue Docs Scaling up Guide](https://vuejs.org/guide/scaling-up/tooling.html#ide-support).
+You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+"""
+
+NEXT_STARTER = """This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+
+## Getting Started
+
+You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+
+This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+
+## Learn More
+
+To learn more about Next.js, take a look at the following resources:
+
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+"""
+
+FLUTTER_STARTER = """# demo_app
+
+A new Flutter project.
+
+## Getting Started
+
+This project is a starting point for a Flutter application.
+
+A few resources to get you started if this is your first Flutter project:
+
+- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
+- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
+
+For help getting started with Flutter development, view the
+[online documentation](https://docs.flutter.dev/), which offers tutorials,
+samples, guidance on mobile development, and a full API reference.
+"""
+
+
+def test_a_custom_readme_with_framework_resource_links_passes_and_an_untouched_starter_fails(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: documentation, tutorial and deployment links to a framework are lines that a real README keeps, so they are no starter text; an untouched Next.js or Flutter starter README still fails on its own lines."""
+    validate_whole_project(project(tmp_path, {"README.md": RESOURCE_LINKS}, "custom"))
+    for name, readme in (("next", NEXT_STARTER), ("flutter", FLUTTER_STARTER)):
+        message = refusal(project(tmp_path, {"README.md": readme}, name))
+        assert "README.md:1 keeps" in message
+        assert "lines of a starter README" in message
+
+
 def test_the_starter_data_names_public_release_versions_and_no_commit_ids() -> None:
     """HE-LIVING-DOCS: a starter is named by its tool and public release, never by a commit of an upstream template repository."""
     headers = [
