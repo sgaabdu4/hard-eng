@@ -28,6 +28,7 @@ from gate_config import (
     load_groups,
     validate_file_sizes,
 )
+from project_files import SIZED_SUFFIXES, sized_source
 from shipping import ShippingPolicy, git
 
 
@@ -51,6 +52,34 @@ def test_file_size_boundary_and_narrow_exceptions(
     )
     (tmp_path / ".gitattributes").write_text("src/large.py linguist-generated=true\n")
     validate_file_sizes(tmp_path, {})
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "src/..py",
+        "..py",
+        "src/...py",
+        "src/a..py",
+        "src/.py",
+        "src/.hidden.py",
+        "src/.hidden",
+        "src/a.",
+        "src/a.py.",
+        "src/a.PY",
+        "src/a.Ts",
+        "src/Makefile",
+        "src/a.b.tsx",
+        "src.py/Makefile",
+        "src.py/a",
+        "a.d.ts",
+        "run.sh",
+        "x.cts",
+    ],
+)
+def test_the_file_size_rule_reads_a_suffix_as_pathlib_does(name: str) -> None:
+    """HE-FILE-LENGTH: a name counts as source exactly when pathlib reads one of the source suffixes."""
+    assert sized_source(name) == (Path(name).suffix in SIZED_SUFFIXES)
 
 
 def native_gate_fixture(root: Path, installer: ModuleType, language: str) -> GateConfig:
