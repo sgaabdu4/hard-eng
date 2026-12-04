@@ -13,10 +13,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Buffer, Generator
+from collections.abc import Buffer, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
-from types import ModuleType
+from types import FrameType, ModuleType
 from typing import TYPE_CHECKING, override
 from unittest import mock
 
@@ -395,6 +395,29 @@ def product_docs() -> dict[str, str]:
         name: PRODUCT_LINK.sub(r"\1", (SOURCE / name).read_text())
         for name in ("PRODUCT.md", "DESIGN.md")
     }
+
+
+def count_hook_calls(run: Callable[[], object]) -> int:
+    """How many calls the hook code makes in one run, to Python and to built-in functions."""
+    hooks = str(SOURCE / ".hooks")
+    calls = [0]
+
+    def watch(frame: FrameType, event: str, _: object) -> None:
+        if event == "call":
+            caller = frame.f_back
+            calls[0] += caller is not None and caller.f_code.co_filename.startswith(
+                hooks
+            )
+        elif event == "c_call":
+            calls[0] += frame.f_code.co_filename.startswith(hooks)
+
+    run()
+    sys.setprofile(watch)
+    try:
+        run()
+    finally:
+        sys.setprofile(None)
+    return calls[0]
 
 
 def hook_files() -> list[Path]:
