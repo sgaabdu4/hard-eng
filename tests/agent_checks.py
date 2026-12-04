@@ -37,7 +37,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from functools import partial
-from html.parser import HTMLParser
 from itertools import repeat
 from pathlib import Path
 from typing import NamedTuple
@@ -574,37 +573,20 @@ def judge_design_research(fixture: Run) -> list[str]:
     return failures
 
 
-class FormButtons(HTMLParser):
-    """The visible text of each button inside a form; comments, attributes and other text are not read."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.forms = 0
-        self.depth = 0
-        self.texts: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "form":
-            self.forms += 1
-        elif tag == "button" and self.forms:
-            self.depth += 1
-            self.texts.append("")
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "form":
-            self.forms = max(self.forms - 1, 0)
-        elif tag == "button" and self.depth:
-            self.depth -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self.depth:
-            self.texts[-1] += data
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+FORM = re.compile(r"<form\b.*?</form>", re.DOTALL | re.IGNORECASE)
+BUTTON = re.compile(r"<button\b[^>]*>(.*?)</button>", re.DOTALL | re.IGNORECASE)
+MARKUP = re.compile(r"<[^>]*>")
 
 
 def form_button_texts(page: str) -> list[str]:
-    reader = FormButtons()
-    reader.feed(page)
-    return [" ".join(text.split()) for text in reader.texts]
+    """The visible text of each button inside a form; comments, attributes and other text are not read."""
+    forms = FORM.findall(HTML_COMMENT.sub("", page))
+    return [
+        " ".join(MARKUP.sub("", button).split())
+        for form in forms
+        for button in BUTTON.findall(form)
+    ]
 
 
 def judge_routine_edit(fixture: Run) -> list[str]:
