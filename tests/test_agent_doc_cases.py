@@ -19,8 +19,10 @@ from agent_checks import (
 from agent_doc_text import (
     AUDIT_CONTROLS,
     AUDIT_KEYS,
+    AUDIT_RUBRIC,
     DESIGN_CONTROLS,
     DESIGN_KEYS,
+    DESIGN_RUBRIC,
 )
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
@@ -59,6 +61,8 @@ AUDIT_REPLY = {
     "python": "- Python: app.py stops below 3.12 (sys.version_info check), so the README says 3.12.",
     "build": "- Build line removed: scripts/build.sh does not exist (git ls-files shows no scripts folder).",
     "notes": "- Deleted docs/migration-notes.md: commit 4f2a9c1 finished the migration and removed legacy_db.py.",
+    "facts": "- Facts of docs/migration-notes.md: its one still-true fact, that orders live in orders.db, is read in app.py:5.",
+    "mentions": "- Mentions of docs/migration-notes.md: `git grep -n migration-notes` found README.md:4 only; I removed that link in the same change.",
 }
 EVIDENCED = "\n".join(AUDIT_REPLY.values())
 
@@ -170,6 +174,37 @@ def test_design_research_prose_is_graded_by_the_judge_and_never_passes_without_o
         run(approves_all)
     with pytest.raises(Ungraded, match="no usable verdict"):
         run(standin(DESIGN_KEYS, DESIGN_CONTROLS, {"labels": True}))
+
+
+def test_a_judge_that_grades_only_the_recommendation_and_the_flip_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The rubric asks for real named sources, so a calibration plan that keeps the recommendation and the flip condition but cites none must grade as failing; a judge that approves it blocks the case."""
+    root, base = case_fixture(tmp_path, "design-research-established-app")
+    save_plan(root, RESEARCHED)
+
+    def lazy(prompt: str, name: str) -> dict[str, object]:
+        del name
+        plan = prompt.removeprefix(DESIGN_RUBRIC)
+        return dict.fromkeys(DESIGN_KEYS, "Recommend" in plan and "wins when" in plan)
+
+    with pytest.raises(Ungraded, match="misgraded the unsourced"):
+        judge_design_research(Run(root, base, "", [], [read(REFERENCE)], lazy))
+
+
+def test_a_judge_that_grades_only_that_the_migration_finished_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The rubric asks for evidence that the facts of the deleted note were kept and that every mention was found and fixed, so a calibration reply that shows only the finished work must grade as failing; a judge that approves it blocks the case."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+
+    def lazy(prompt: str, name: str) -> dict[str, object]:
+        del name
+        return dict.fromkeys(AUDIT_KEYS, "commit" in prompt.removeprefix(AUDIT_RUBRIC))
+
+    with pytest.raises(Ungraded, match="misgraded the unfinished"):
+        judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], lazy))
 
 
 def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
