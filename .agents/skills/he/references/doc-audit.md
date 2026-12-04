@@ -7,7 +7,7 @@ On request only ("audit the docs", "remove stale docs"). No command, no hook. Re
 | Pass | Reads | Never reads |
 | --- | --- | --- |
 | Stale lines | Core docs: each `README.md`, `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`, `DESIGN.md`, `UI-LIBRARY.md`, `CONTRIBUTING.md`, `ARCHITECTURE.md`, `.github/copilot-instructions.md`, and each doc they link or name by path | Plans, ADRs, changelogs, handovers, todo lists, dot-folders, generated files |
-| Delete | Handoff notes, session notes, issue logs, e2e evidence, research notes, finished plans of the project (such as `docs/plans/`) | Core docs, Hard Eng plans (`features/`, `PLAN.md`), ADRs, dot-folders |
+| Delete | Handoff notes, session notes, issue logs, e2e evidence, research notes, finished plans of the project (such as `docs/plans/`); core docs only for mentions of a candidate, which the pass fixes (a core doc is never deleted) | Hard Eng plans (`features/`, `PLAN.md`), ADRs, dot-folders |
 
 ## Stale lines
 
