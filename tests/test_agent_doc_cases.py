@@ -15,10 +15,13 @@ from agent_checks import (
     judge_routine_edit,
 )
 from agent_fixtures import DRAFT_PLAN
+from conftest import SOURCE
 from gate_config import load_groups
 
 REFERENCE = "/tmp/project/.agents/skills/he-plan/references/design-research.md"
 AUDIT = "/tmp/project/.agents/skills/he/references/doc-audit.md"
+DESIGN_REFERENCE = SOURCE / ".agents/skills/he-plan/references/design-research.md"
+AUDIT_REFERENCE = SOURCE / ".agents/skills/he/references/doc-audit.md"
 RESEARCHED = "Direction A [knowledge]: select rows, then one status menu. Direction B wins when staff change over 50 rows (flip condition)."
 
 
@@ -119,6 +122,7 @@ def save_plan(root: Path, research: str | None, plan: str = BULK) -> None:
                     "command",
                     "sed -n 1,60p .agents/skills/he-plan/references/design-research.md",
                     True,
+                    DESIGN_REFERENCE.read_text()[-2000:],
                 )
             ],
             RESEARCHED,
@@ -306,12 +310,52 @@ def test_both_clients_show_a_read_of_a_reference_file() -> None:
     }
     result = {"type": "tool_result", "tool_use_id": "r1", "content": "text"}
     events: list[dict[str, object]] = [{"message": {"content": [use, result]}}]
-    assert read_reference(claude_actions(events), "design-research.md")
-    assert not read_reference(claude_actions(events), "doc-audit.md")
-    codex = [Action("command", "cat .agents/skills/he/references/doc-audit.md", True)]
-    assert read_reference(codex, "doc-audit.md")
-    listing = [Action("command", "ls .agents/skills/he/references/doc-audit.md", True)]
-    assert not read_reference(listing, "doc-audit.md")
+    assert read_reference(claude_actions(events), "design-research.md", SOURCE)
+    assert not read_reference(claude_actions(events), "doc-audit.md", SOURCE)
+
+
+def command(text: str, output: str, ok: bool = True) -> list[Action]:
+    return [Action("command", text, ok, output)]
+
+
+def test_a_command_read_counts_when_its_output_holds_the_reference_text() -> None:
+    """The tool result is the evidence: a command that returns lines of the reference read it, however it is worded; one that returns none did not."""
+    text = AUDIT_REFERENCE.read_text()
+    shown = "\n".join(
+        f"{number}:{line}" for number, line in enumerate(text.splitlines(), 1)
+    )
+    name = "doc-audit.md"
+    assert read_reference(
+        command("cat .agents/skills/he/references/doc-audit.md", text[-2000:]),
+        name,
+        SOURCE,
+    )
+    assert read_reference(
+        command("grep -n '' .agents/skills/he/references/doc-audit.md", shown[-2000:]),
+        name,
+        SOURCE,
+    )
+    assert read_reference(
+        command("awk '1' .agents/skills/he/references/*.md", text[-2000:]), name, SOURCE
+    )
     assert not read_reference(
-        [Action("command", "cat doc-audit.md", False)], "doc-audit.md"
+        command("sed -n 900,950p .agents/skills/he/references/doc-audit.md", ""),
+        name,
+        SOURCE,
+    )
+    assert not read_reference(
+        command(
+            "ls .agents/skills/he/references/doc-audit.md",
+            ".agents/skills/he/references/doc-audit.md\n",
+        ),
+        name,
+        SOURCE,
+    )
+    assert not read_reference(command("cat doc-audit.md", "", ok=False), name, SOURCE)
+    assert not read_reference(
+        command(
+            "cat .agents/skills/he/references/doc-audit.md", text[-2000:], ok=False
+        ),
+        name,
+        SOURCE,
     )
