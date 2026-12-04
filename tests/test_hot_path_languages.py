@@ -157,6 +157,26 @@ def test_a_symlink_adds_no_language_because_semgrep_scans_none(
     assert "swift" not in languages
 
 
+def test_a_gate_that_names_a_git_ignored_file_keeps_every_speed_rule(
+    runner: ModuleType,
+) -> None:
+    package = runner.ROOT / "app"
+    write(
+        package,
+        {
+            "main.py": "x = 1\n",
+            "Hidden.swift": "let x = 1\n",
+            ".gitignore": "*.swift\n",
+        },
+    )
+    for targets in (["Hidden.swift"], [".", "Hidden.swift"]):
+        gate = security_gate()
+        gate["command"] = [*gate["command"][:-1], *targets]
+        assert ids_of(loaded(runner, gate)) == ids_of(ALL_RULES)
+    named = security_gate(target="main.py")
+    assert len(loaded(runner, named)) < len(ALL_RULES)
+
+
 def test_a_generic_rule_stays_when_only_one_suffix_of_its_include_list_is_present() -> (
     None
 ):

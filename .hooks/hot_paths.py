@@ -300,7 +300,7 @@ def present_in(directory: Path, reach: Reach) -> Present:
 
 
 def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present | None:
-    """What the scan holds, or None when every rule must stay: it scans ignored files, reaches outside the folder, or a symlink or nested repository sits in range."""
+    """What the scan holds, or None when every rule must stay: it scans ignored files, reaches outside the folder, names a target that Git does not list, or a symlink or nested repository sits in range."""
     if reach.mixed:
         return None
     found = _semgrep_scan_args(command, directory)
@@ -309,6 +309,16 @@ def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present 
         not (base / target).resolve().is_relative_to(base) for target in found.targets
     ):
         return None
+    named = [os.path.normpath(target) for target in found.targets]
+    if any(target != "." for target in named):
+        listed = set(reach.names)
+        if any(
+            target != "."
+            and target not in listed
+            and not any(name.startswith(f"{target}/") for name in reach.names)
+            for target in named
+        ):
+            return None
     return present_in(directory, reach)
 
 
