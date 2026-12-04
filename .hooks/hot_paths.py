@@ -207,7 +207,7 @@ class Reach:
     def __init__(self) -> None:
         self.names: list[str] = []
         self.suffixes: set[str] = set()
-        self.heads: list[str] = []
+        self.heads: set[str] = set()
         self.mixed = False
 
     def add(self, name: str, mode: int) -> None:
@@ -216,7 +216,7 @@ class Reach:
             self.names.append(name)
             self.suffixes.add(suffix)
             if not suffix or mode & 0o111:
-                self.heads.append(name)
+                self.heads.add(name)
         elif stat.S_ISDIR(mode):
             self.mixed = True
 
@@ -694,7 +694,6 @@ def _has_scannable_files(
         for language, (known, _) in LANGUAGE_FILES.items()
         if known & _pack_suffixes(configs, root)
     }
-    heads = set(reach.heads)
     for name in reach.names:
         suffix = Path(name).suffix
         if any(name.startswith(prefix) for prefix in excluded):
@@ -707,7 +706,8 @@ def _has_scannable_files(
             known_only
             and suffix not in SCANNABLE_SUFFIXES
             and not (
-                name in heads and shebang_languages(directory / name) & interpreted
+                name in reach.heads
+                and shebang_languages(directory / name) & interpreted
             )
         ):
             continue
@@ -717,6 +717,29 @@ def _has_scannable_files(
         except OSError:
             continue
     return False
+
+
+def _child_reaches(
+    base: Path, reach: Reach, children: Iterable[Path]
+) -> dict[Path, Reach]:
+    """The files and shebang candidates of each child folder, grouped in one pass over the listing."""
+    owner = {
+        child.relative_to(base).as_posix().rstrip("/") + "/": child
+        for child in children
+    }
+    inside = {child: Reach() for child in owner.values()}
+    for name in reach.names:
+        parts = name.split("/")
+        for depth in range(1, len(parts)):
+            child = owner.get("/".join(parts[:depth]) + "/")
+            if child is not None:
+                part = inside[child]
+                part.names.append(name)
+                part.suffixes.add(os.path.splitext(name)[1].lower())
+                if name in reach.heads:
+                    part.heads.add(name)
+                break
+    return inside
 
 
 def _child_cuts(
@@ -729,15 +752,14 @@ def _child_cuts(
     """What the root scan skips in each covered child: None for the whole folder, else the suffixes of the child's files that the child's own packs and the speed rules cover and no pack of the root's gap scans."""
     base = directory.resolve()
     cuts: dict[Path, frozenset[str] | None] = {}
+    inside_of = _child_reaches(
+        base, reach, [child for child, gap in covered.items() if gap]
+    )
     for child, gap in covered.items():
         if not gap:
             cuts[child] = None
             continue
-        prefix = child.relative_to(base).as_posix().rstrip("/") + "/"
-        inside = Reach()
-        inside.names = [name for name in reach.names if name.startswith(prefix)]
-        inside.heads = [name for name in reach.heads if name.startswith(prefix)]
-        inside.suffixes = {os.path.splitext(name)[1].lower() for name in inside.names}
+        inside = inside_of[child]
         scanned = _pack_suffixes(gap, root)
         needed = {
             language
