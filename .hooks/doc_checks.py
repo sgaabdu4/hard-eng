@@ -60,11 +60,11 @@ def local_paths(doc: str, target: str) -> list[str]:
     if ELSEWHERE.match(target) or target.lower().startswith("file:"):
         return []
     folder = posixpath.dirname(doc)
+    path = target.partition("#")[0].partition("?")[0]
     paths = []
-    for raw in dict.fromkeys((target, unquote(target))):
-        cleaned = raw.partition("#")[0].partition("?")[0]
-        if cleaned and not cleaned.startswith(("/", "{")):
-            paths.append(posixpath.normpath(posixpath.join(folder, cleaned)))
+    for raw in dict.fromkeys((path, unquote(path))):
+        if raw and not raw.startswith(("/", "{")):
+            paths.append(posixpath.normpath(posixpath.join(folder, raw)))
     return paths
 
 
