@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 REFERENCE_FILE = re.compile(r"skills/[\w-]+/references/[\w./-]+\.md$")
+SAVED_RESULT = re.compile(r"/\.claude/projects/.+/tool-results/[\w.-]+$")
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
@@ -81,8 +82,9 @@ def claude_actions(found: list[dict[str, object]]) -> list[Action]:
             skill := SKILL_FILE.search(str(arguments.get("file_path")))
         ):
             actions.append(Action("skill", skill.group(1), ok))
-        elif part.get("name") == "Read" and REFERENCE_FILE.search(
-            str(arguments.get("file_path"))
+        elif part.get("name") == "Read" and (
+            REFERENCE_FILE.search(path := str(arguments.get("file_path")))
+            or SAVED_RESULT.search(path)
         ):
             whole = result_text(result.get("content"), None)
             actions.append(

@@ -8,6 +8,7 @@ import pytest
 from agent_actions import Action, claude_actions, missing_rules, read_reference
 from agent_checks import (
     CASES,
+    DESIGN_RULES,
     Run,
     Ungraded,
     changed_plans,
@@ -549,6 +550,23 @@ def test_both_clients_show_a_read_of_a_reference_file() -> None:
     found = claude_actions([{"message": {"content": [shell, shown]}}])
     assert len(found[0].output) == 2000 and found[0].result == whole
     assert read_reference(found, "design-research.md", SOURCE)
+
+
+def test_a_reference_read_through_the_saved_output_of_a_long_command_counts() -> None:
+    """Claude Code saves a long command result to a file and shows a preview; the agent that then reads the saved file got every rule line, so the read counts."""
+    saved = "/home/u/.claude/projects/p/s/tool-results/b1.txt"
+    preview = f"<persisted-output>\nOutput too large. Full output saved to: {saved}\n"
+    text = DESIGN_REFERENCE.read_text()
+    numbered = "\n".join(f"{n}\t{line}" for n, line in enumerate(text.splitlines(), 1))
+    parts = [
+        {"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "cat x"}},
+        {"type": "tool_result", "tool_use_id": "c1", "content": preview},
+        {"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": saved}},
+        {"type": "tool_result", "tool_use_id": "r1", "content": numbered},
+    ]
+    found = claude_actions([{"message": {"content": parts}}])
+    assert read_reference(found, "design-research.md", SOURCE)
+    assert not missing_rules(found, "design-research.md", SOURCE, DESIGN_RULES)
 
 
 def command(text: str, result: str, ok: bool = True) -> list[Action]:
