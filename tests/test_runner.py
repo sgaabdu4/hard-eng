@@ -13,7 +13,15 @@ from types import ModuleType
 
 import pytest
 import tool_setup
-from conftest import SOURCE, configure, default_policy, gate, init, use_installed_mise
+from conftest import (
+    SOURCE,
+    configure,
+    copy_product_docs,
+    default_policy,
+    gate,
+    init,
+    use_installed_mise,
+)
 from gate_config import (
     GateConfig,
     Group,
@@ -805,8 +813,7 @@ def test_pre_push_tests_committed_code(
     (root / "PLAN.md").write_text(completed_plan)
     # This fixture tests the Git boundary with an ad-hoc command, not an app suite.
     (root / "package.json").unlink()
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (root / name).write_text((Path(installer.SOURCE) / name).read_text())
+    copy_product_docs(root)
     config: dict[str, object] = {
         "packages": [],
         "shared": [gate("committed-check", "raise SystemExit(1)")],

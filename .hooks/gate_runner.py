@@ -802,7 +802,7 @@ def check(
         )
         failed |= not quick and ci_edits(ROOT, base)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
-        record_pass(lock, ROOT, start, failed)
+        record_pass(lock, ROOT, start, failed, groups)
         if shard:
             from shards import mark_shard
 

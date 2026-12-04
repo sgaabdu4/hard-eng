@@ -411,9 +411,19 @@ def load_models(
 def challenge_order_for(
     host: str, root: Path | None = None, *, trusted_ref: str | None = None
 ) -> tuple[str, ...]:
+    return reviewer_setup(host, root, trusted_ref=trusted_ref)[0]
+
+
+def reviewer_setup(
+    host: str, root: Path | None = None, *, trusted_ref: str | None = None
+) -> tuple[tuple[str, ...], dict[str, RoleConfig]]:
+    """The reviewer order of a host and the reasoning profile of each agent, from one load of the settings."""
     if host not in HOSTS:
         raise ValueError(f"Unknown host {host!r}; expected one of {', '.join(HOSTS)}")
-    return tuple(load_models(root, trusted_ref=trusted_ref)["challenge_order"][host])
+    config = load_models(root, trusted_ref=trusted_ref)
+    return tuple(config["challenge_order"][host]), {
+        name: config["hosts"][name]["reasoning"] for name in HOSTS
+    }
 
 
 def role_config(

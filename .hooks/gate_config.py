@@ -26,6 +26,7 @@ from project_files import (
     parse_project_text,
     read_project_file,
     refuse_ignored_locks,
+    sized_source,
 )
 
 type JsonValue = (
@@ -174,9 +175,17 @@ def regular_file(path: Path) -> bool:
         return False
 
 
+def regular_files(
+    root: Path, names: list[str] | None = None
+) -> tuple[list[Path], list[str]]:
+    names = listed_names(root) if names is None else names
+    pairs = [(root / name, name) for name in names]
+    kept = [pair for pair in pairs if regular_file(pair[0])]
+    return [path for path, _ in kept], [name for _, name in kept]
+
+
 def repository_files(root: Path, names: list[str] | None = None) -> list[Path]:
-    paths = [root / name for name in (listed_names(root) if names is None else names)]
-    return [path for path in paths if regular_file(path)]
+    return regular_files(root, names)[0]
 
 
 TEST_FOLDERS = frozenset(
@@ -216,27 +225,18 @@ def dart_test_support(path: str, language: str | None, packages: list[Group]) ->
 
 
 def validate_file_sizes(
-    root: Path, exceptions: dict[str, dict[str, str]], listed: list[Path] | None = None
+    root: Path,
+    exceptions: dict[str, dict[str, str]],
+    listed: tuple[list[Path], list[str]] | None = None,
 ) -> None:
     if not isinstance(exceptions, dict):
         raise TypeError("File-size exceptions must be an object")
-    extensions = {
-        ".py",
-        ".js",
-        ".jsx",
-        ".ts",
-        ".tsx",
-        ".mjs",
-        ".cjs",
-        ".mts",
-        ".cts",
-        ".dart",
-        ".sh",
-        ".bash",
-    }
-    listing = listed or repository_files(root)
-    files = [path for path in listing if path.suffix in extensions]
-    names = [str(path.relative_to(root)) for path in files]
+    sized = [
+        (path, name)
+        for path, name in zip(*(listed or regular_files(root)))
+        if sized_source(name)
+    ]
+    names = [name for _, name in sized]
     for name, justification in exceptions.items():
         if (
             name not in names
@@ -251,7 +251,7 @@ def validate_file_sizes(
             )
     generated = generated_sources(root, names)
     failures = []
-    for path, name in zip(files, names):
+    for path, name in sized:
         if name in generated or name in exceptions:
             continue
         lines = len(path.read_bytes().splitlines())
@@ -775,6 +775,7 @@ def validate_required_checks(
     config: GateConfig,
     listed: list[Path] | None = None,
     starting: bool = False,
+    relative: list[str] | None = None,
 ) -> None:
     files = listed or repository_files(root)
     manifests = package_manifests(root, files)
@@ -783,7 +784,7 @@ def validate_required_checks(
     from dependency_graph import require_shared_roles
     from swift_setup import require_swift_groups
 
-    require_swift_groups(root, config, files)
+    require_swift_groups(root, config, files, relative if listed else None)
     # Session start keeps its speed: `check` alone judges what this round added.
     require_listed_sources(root, config["packages"], files, python_only=starting)
     basic = not config["packages"] and not manifests
@@ -953,12 +954,10 @@ def load_groups(
 
         load_checked_policy(root, config, workflow_checked)
     raw = listed_names(root)
-    listed = repository_files(root, raw)
-    start = len(str(root)) + 1
-    names = [str(path)[start:] for path in listed]
+    listed, names = regular_files(root, raw)
     LISTED[root] = frozenset(raw), generated_sources(root, names)
     try:
-        return checked_groups(root, config, listed, base, dependents, starting)
+        return checked_groups(root, config, listed, base, dependents, starting, names)
     finally:
         del LISTED[root]
 
@@ -970,8 +969,9 @@ def checked_groups(
     base: str | None,
     dependents: bool,
     starting: bool,
+    names: list[str],
 ) -> list[Group]:
-    validate_file_sizes(root, config.get("file_size_exceptions", {}), listed)
+    validate_file_sizes(root, config.get("file_size_exceptions", {}), (listed, names))
     groups: list[Group] = [
         *config["packages"],
         {"path": ".", "checks": config["shared"]},
@@ -983,7 +983,7 @@ def checked_groups(
     )
     if not count:
         raise ValueError("No checks configured; verification cannot pass")
-    validate_required_checks(root, config, listed, starting)
+    validate_required_checks(root, config, listed, starting, names)
     from gitleaks_scan import new_commits_command
 
     for gate in config["shared"]:

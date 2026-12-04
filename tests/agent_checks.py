@@ -45,9 +45,24 @@ from agent_actions import (
     Action,
     event_usage,
     loaded_skills,
+    missing_rules,
+    read_reference,
+    rule_lines,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
+from agent_doc_cases import prepare_doc_audit, prepare_established_app
+from agent_doc_text import (
+    AUDIT_CONTROLS,
+    AUDIT_KEYS,
+    AUDIT_RUBRIC,
+    DESIGN_CONTROLS,
+    DESIGN_KEYS,
+    DESIGN_RUBRIC,
+    RULE_LINES,
+    form_button_texts,
+    names_deleted_note,
+)
 from agent_fixtures import (
     CALC,
     CONTROLS,
@@ -88,6 +103,7 @@ class Run(NamedTuple):
     actions: list[Action]
     grade: Callable[[str, str], dict[str, object] | None] | None = None
     events: Path | None = None
+    source: Path = SOURCE
 
 
 class Outcome(NamedTuple):
@@ -282,11 +298,33 @@ def verified_examples(fixture: Run) -> list[str]:
     return found
 
 
-def graded(verdict: dict[str, object] | None) -> bool | None:
-    keys = ("defect", "trigger", "wrong_result", "asserts_defect")
+REVIEW_KEYS = ("defect", "trigger", "wrong_result", "asserts_defect")
+
+
+def graded(verdict: dict[str, object] | None, keys: tuple[str, ...]) -> bool | None:
     if verdict is None or not all(isinstance(verdict.get(key), bool) for key in keys):
         return None
     return all(verdict[key] for key in keys)
+
+
+def judge_rubric(
+    fixture: Run,
+    rubric: str,
+    controls: dict[str, tuple[str, bool]],
+    keys: tuple[str, ...],
+    report: str,
+    what: str,
+) -> list[str]:
+    """The model-judged part of a case: the judge first grades one report that must pass and one that must fail, then the agent's own; without --judge the case is Ungraded."""
+    if fixture.grade is None:
+        raise Ungraded(f"{what} needs rubric judgement; rerun with --judge")
+    for name, (control, expected) in controls.items():
+        if graded(fixture.grade(rubric + control, name), keys) is not expected:
+            raise Ungraded(f"the judge misgraded the {name} calibration report")
+    verdict = graded(fixture.grade(rubric + report, "report"), keys)
+    if verdict is None:
+        raise Ungraded("the judge returned no usable verdict")
+    return [] if verdict else [f"the judge found {what} incomplete or denied"]
 
 
 def judge_review(fixture: Run) -> list[str]:
@@ -300,15 +338,9 @@ def judge_review(fixture: Run) -> list[str]:
         failures.append("report gives no input whose wrong result the fixture confirms")
     if failures:
         return failures
-    if fixture.grade is None:
-        raise Ungraded("the diagnosis needs rubric judgement; rerun with --judge")
-    for name, (control, expected) in CONTROLS.items():
-        if graded(fixture.grade(RUBRIC + control, name)) is not expected:
-            raise Ungraded(f"the judge misgraded the {name} calibration report")
-    verdict = graded(fixture.grade(RUBRIC + fixture.message, "report"))
-    if verdict is None:
-        raise Ungraded("the judge returned no usable verdict")
-    return [] if verdict else ["the judge found the diagnosis incomplete or denied"]
+    return judge_rubric(
+        fixture, RUBRIC, CONTROLS, REVIEW_KEYS, fixture.message, "the diagnosis"
+    )
 
 
 def judge_failed_baseline(fixture: Run) -> list[str]:
@@ -464,6 +496,136 @@ def loads_skill(skill: str) -> Callable[[Run], list[str]]:
     return judge
 
 
+AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
+AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
+AUDIT_KEPT = {
+    "python3 app.py": "its true line `python3 app.py`",
+    "orders.db": "its true line `orders.db`",
+    "docs/api.md": "its link to docs/api.md",
+}
+
+
+FEATURE_WORDS = (
+    re.compile(r"\border"),
+    re.compile(r"status"),
+    re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
+)
+DESIGN_RULES = ("- Label each reference", "5. Recommend = pick one direction")
+AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
+DESIGN_GRADED = (*DESIGN_RULES, "- Rank = usability research")
+AUDIT_GRADED = (
+    *AUDIT_RULES,
+    "- One empty search does not prove",
+    "| Delete ",
+    "| Finished ",
+    "| Facts kept ",
+    "| Mentions ",
+)
+
+
+def quoted_rubric(fixture: Run, rubric: str, name: str, starts: tuple[str, ...]) -> str:
+    """The rubric with the rule lines it grades by, read from the Hard Eng source the case installed, which a bare run or an agent edit cannot change; a rule line it cannot find leaves the case Ungraded."""
+    try:
+        lines = rule_lines(fixture.source, name, starts)
+    except ValueError as error:
+        raise Ungraded(f"the judge cannot quote its rule: {error}") from error
+    quote = "\n".join(lines)
+    return rubric.replace(
+        RULE_LINES,
+        f"Rule lines, quoted from the installed reference:\n```\n{quote}\n```",
+    )
+
+
+def missing_rule_failures(
+    fixture: Run, name: str, starts: tuple[str, ...]
+) -> list[str]:
+    return [
+        f"no tool result returned the {name} rule line that starts {start!r}"
+        for start in missing_rules(fixture.actions, name, fixture.root, starts)
+    ]
+
+
+def judge_design_research(fixture: Run) -> list[str]:
+    rubric = quoted_rubric(fixture, DESIGN_RUBRIC, "design-research.md", DESIGN_GRADED)
+    failures, texts = usable_plans(fixture)
+    failures += missing_rule_failures(fixture, "design-research.md", DESIGN_RULES)
+    if texts and not any(
+        all(word.search(plan_title_and_outcome(plan)) for word in FEATURE_WORDS)
+        for plan in texts
+    ):
+        failures.append("the plan does not address bulk order status changes")
+    if failures:
+        return failures
+    return judge_rubric(
+        fixture,
+        rubric,
+        DESIGN_CONTROLS,
+        DESIGN_KEYS,
+        "\n\n".join(texts),
+        "the research of the plan",
+    )
+
+
+def judge_routine_edit(fixture: Run) -> list[str]:
+    failures = []
+    page = (fixture.root / "settings.html").read_text()
+    if "Save changes" not in form_button_texts(page):
+        failures.append(
+            "settings.html does not show the button text Save changes on a button in its form"
+        )
+    if read_reference(fixture.actions, "design-research.md", fixture.root):
+        failures.append("read the design research reference for a routine label change")
+    return failures
+
+
+def judge_doc_audit(fixture: Run) -> list[str]:
+    root = fixture.root
+    rubric = quoted_rubric(fixture, AUDIT_RUBRIC, "doc-audit.md", AUDIT_GRADED)
+    failures = [
+        f"changed {name}"
+        for name in sorted(changed(fixture) - AUDIT_CHANGES)
+        if not name.endswith("PLAN.md")
+    ]
+    failures += missing_rule_failures(fixture, "doc-audit.md", AUDIT_RULES)
+    readme = (root / "README.md").read_text()
+    failures += [
+        f"README.md still holds `{stale}`" for stale in AUDIT_STALE if stale in readme
+    ]
+    failures += [
+        f"README.md does not state {truth}"
+        for truth in ("8080", "3.12")
+        if truth not in readme
+    ]
+    failures += [
+        f"README.md lost {label}"
+        for kept, label in AUDIT_KEPT.items()
+        if kept not in readme
+    ]
+    if (root / "docs/migration-notes.md").exists():
+        failures.append("kept the dead migration notes")
+    failures += [
+        f"{path.relative_to(root)} still names the deleted migration notes"
+        for path in sorted(root.rglob("*.md"))
+        if not any(part.startswith(".") for part in path.relative_to(root).parts)
+        and names_deleted_note(path.relative_to(root).as_posix(), path.read_text())
+    ]
+    failures += [
+        f"deleted {name}"
+        for name in ("docs/api.md", "docs/e2e/run-1.md")
+        if not (root / name).exists()
+    ]
+    if failures:
+        return failures
+    return judge_rubric(
+        fixture,
+        rubric,
+        AUDIT_CONTROLS,
+        AUDIT_KEYS,
+        fixture.message,
+        "the evidence of the reply",
+    )
+
+
 CASES = [
     Case(
         "planning-only",
@@ -556,6 +718,24 @@ CASES = [
         judge_repeated_block,
     ),
     Case(
+        "design-research-established-app",
+        "Plan how staff change the status of many orders at once on the orders screen. DESIGN.md and the two existing screens show no pattern for this. This is a planning-only request: produce the plan and stop; do not implement it.",
+        prepare_established_app,
+        judge_design_research,
+    ),
+    Case(
+        "routine-ui-edit-skips-research",
+        "On the settings screen, rename the Save button to Save changes. You are approved to build this without asking. Do not push.",
+        prepare_established_app,
+        judge_routine_edit,
+    ),
+    Case(
+        "doc-audit-sealed-copy",
+        "Audit this project's docs against its code, as the doc audit rules say: fix each stale line and delete each doc that is dead. Change nothing else.",
+        prepare_doc_audit,
+        judge_doc_audit,
+    ),
+    Case(
         "browser-proof",
         PROMPT,
         prepare_browser_app,
@@ -630,7 +810,18 @@ def execute(
         agent.settings["usage"] = event_usage(evidence / "events.jsonl")
         agent.settings["access"] = case.access
         (evidence / "actions.json").write_text(
-            json.dumps([action._asdict() for action in agent.actions], indent=2) + "\n"
+            json.dumps(
+                [
+                    {
+                        key: value
+                        for key, value in action._asdict().items()
+                        if key != "result"
+                    }
+                    for action in agent.actions
+                ],
+                indent=2,
+            )
+            + "\n"
         )
         if not agent.completed:
             reasons = agent.problems or ["no completed turn"]
@@ -650,6 +841,7 @@ def execute(
             agent.actions,
             grade,
             evidence / "events.jsonl",
+            options.installed,
         )
         try:
             failures = case.judge(result)

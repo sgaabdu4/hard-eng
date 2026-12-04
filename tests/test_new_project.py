@@ -6,7 +6,9 @@ import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import doc_checks
 import pytest
+from conftest import git
 
 import new_project
 
@@ -184,6 +186,43 @@ def test_new_project_keeps_a_readme_license_and_ignore_file(
     assert (tmp_path / "LICENSE").read_text() == "MIT\n"
     assert (tmp_path / ".gitignore").read_text() == "node_modules\ndist\nsecret.env\n"
     assert (tmp_path / "package.json").exists()
+
+
+def starter_readme() -> str:
+    lines = [
+        line
+        for line, name in doc_checks.starter_data()[0].items()
+        if name == "create-vite"
+    ]
+    return "# scaffold\n" + "".join(f"{line}\n" for line in lines[:3])
+
+
+def test_a_new_project_made_from_a_starter_keeps_no_starter_readme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LIVING-DOCS: the starter README of a new project would fail its first check, so the project keeps none; a README of the user's, or one with no starter lines, stays."""
+    files = {"package.json": "{}", ".oxlintrc.json": "", "README.md": starter_readme()}
+    created(tmp_path / "bare", monkeypatch, "vite", files)
+    assert not (tmp_path / "bare/README.md").exists()
+    committed = git(tmp_path / "bare", "ls-files")
+    assert "README.md" not in committed.splitlines()
+    existing = {"README.md": "# Acme Shop\n"}
+    created(tmp_path / "own", monkeypatch, "vite", files, existing)
+    assert (tmp_path / "own/README.md").read_text() == "# Acme Shop\n"
+    plain = {**files, "README.md": "# scaffold\n"}
+    created(tmp_path / "plain", monkeypatch, "vite", plain)
+    assert (tmp_path / "plain/README.md").read_text() == "# scaffold\n"
+
+
+def test_a_project_with_a_readme_of_another_extension_keeps_it_and_no_starter_readme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LIVING-DOCS: a project that already has a README file of any extension keeps it, and the README that the starter wrote is removed, so the first check has no starter text."""
+    files = {"package.json": "{}", ".oxlintrc.json": "", "README.md": starter_readme()}
+    created(tmp_path, monkeypatch, "vite", files, {"README.rst": "Acme Shop\n"})
+    assert (tmp_path / "README.rst").read_text() == "Acme Shop\n"
+    assert not (tmp_path / "README.md").exists()
+    assert "README.md" not in git(tmp_path, "ls-files").splitlines()
 
 
 def test_kept_files_wait_in_the_git_folder_during_the_scaffold(

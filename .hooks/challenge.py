@@ -4,21 +4,26 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Sequence
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from change_size import _committed_change, size_verdict
-from models import HOSTS, challenge_order_for, cli_flags, trusted_base_ref
+from change_size import size_verdict
+from models import (
+    HOSTS,
+    RoleConfig,
+    cli_flags,
+    reviewer_setup,
+    role_config,
+    trusted_base_ref,
+)
 from plan_tests import plan_text_unchanged
-from plans import _git_output, default_branch_point, is_plan_path, plan_status
+from plans import default_branch_point, is_plan_path
 from process_group import run_in_group
-
-if TYPE_CHECKING:
-    from shipping import ShippingPolicy
 
 TIMEOUT_SECONDS = 1800
 VERDICTS = {"VERDICT: clean": "clean", "VERDICT: findings": "findings"}
@@ -128,6 +133,16 @@ ROUNDS_FROM = 3
 HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
+DELAY_FILE = "reviewer-delays.json"
+DELAY_SECONDS = {"quota": 600, "auth": 600, "connection": 120, "timeout": 300}
+FAILURE_WORDS = (
+    ("quota", ("usage limit", "quota", "rate limit", "limit reached")),
+    (
+        "auth",
+        ("not signed in", "not logged in", "unauthorized", "authentication", "log in"),
+    ),
+    ("connection", ("connection", "network", "unreachable", "could not resolve")),
+)
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
@@ -195,9 +210,108 @@ def host_for(host: str | None) -> str:
     return host
 
 
-def reviewers_for(host: str | None, root: Path | None = None) -> tuple[str, ...]:
-    """Ordered other agents to try first; `challenge` ends with a fresh host session."""
-    return challenge_order_for(host_for(host), root, trusted_ref=trusted_base_ref(root))
+def failure_kind(outcome: str, reviewer: str) -> str | None:
+    """The kind of a confirmed quota, sign-in, connection or timeout failure; any other failure delays nothing."""
+    text = outcome.lower()
+    if text.startswith(f"not done: {reviewer} timed out"):
+        return "timeout"
+    if not text.startswith(f"not done: {reviewer} exited "):
+        return None
+    return next(
+        (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
+        None,
+    )
+
+
+def program_identity(reviewer: str) -> str | None:
+    found = shutil.which(reviewer)
+    if found is None:
+        return None
+    program = Path(found).resolve()
+    status = program.stat()
+    return f"{program}:{status.st_size}:{status.st_mtime_ns}"
+
+
+def delay_path(common: Path) -> Path:
+    return common / "hard-eng" / DELAY_FILE
+
+
+def note_reviewer_failure(
+    common: Path, root: Path, reviewer: str, outcome: str
+) -> None:
+    """Record a confirmed failure of a reviewer for a short time; the record only moves the reviewer later in the order and never grants a review."""
+    kind = failure_kind(outcome, reviewer)
+    program = program_identity(reviewer)
+    if kind is None or program is None:
+        return
+    profile = role_config(
+        reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
+    )
+    path = delay_path(common)
+    try:
+        saved = json.loads(path.read_text()) if path.is_file() else {}
+        saved = saved if isinstance(saved, dict) else {}
+        saved[reviewer] = {
+            "kind": kind,
+            "time": time.time(),
+            "program": program,
+            "profile": dict(profile),
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f"{DELAY_FILE}.tmp")
+        temporary.write_text(json.dumps(saved))
+        temporary.replace(path)
+    except (OSError, ValueError):
+        return
+
+
+def delayed_reviewers(
+    common: Path, names: tuple[str, ...], profiles: dict[str, RoleConfig]
+) -> set[str]:
+    """The reviewers that a live record still delays: same failure window, same program and same profile."""
+    try:
+        saved = json.loads(delay_path(common).read_text())
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(saved, dict):
+        return set()
+    now = time.time()
+    delayed = set()
+    for name in names:
+        held = saved.get(name)
+        if not isinstance(held, dict) or held.get("kind") not in DELAY_SECONDS:
+            continue
+        age = now - held["time"] if isinstance(held.get("time"), float) else -1
+        if (
+            0 <= age <= DELAY_SECONDS[held["kind"]]
+            and held.get("program") == program_identity(name)
+            and held.get("profile") == profiles[name]
+        ):
+            delayed.add(name)
+    return delayed
+
+
+def ordered_reviewers(
+    host: str, root: Path | None = None, common: Path | None = None
+) -> tuple[str, ...]:
+    """The challenge order of a host with the reviewers that a live failure record delays moved after the rest; a delayed reviewer is still tried when the others fail."""
+    order, profiles = reviewer_setup(host, root, trusted_ref=trusted_base_ref(root))
+    if root is None or common is None:
+        return order
+    delayed = delayed_reviewers(common, order, profiles)
+    return (
+        *(name for name in order if name not in delayed),
+        *(name for name in order if name in delayed),
+    )
+
+
+def reviewers_for(
+    host: str | None, root: Path | None = None, common: Path | None = None
+) -> tuple[str, ...]:
+    """Ordered other agents to try first, those with a live failure record after the rest; `challenge` ends with a fresh host session. A caller that already holds the shared git folder passes it."""
+    if root is not None and common is None:
+        common = common_dir(root)
+    return ordered_reviewers(host_for(host), root, common)
 
 
 def command(reviewer: str, prompt: str, root: Path) -> list[str]:
@@ -268,9 +382,16 @@ def git_text(root: Path, *arguments: str) -> str:
     ).stdout.strip()
 
 
-def store(root: Path, revision: str, kind: str = "challenge") -> Path:
-    common = git_text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common) / "hard-eng" / kind / revision
+def common_dir(root: Path) -> Path:
+    return Path(
+        git_text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    )
+
+
+def store(
+    root: Path, revision: str, kind: str = "challenge", common: Path | None = None
+) -> Path:
+    return (common or common_dir(root)) / "hard-eng" / kind / revision
 
 
 def clip(text: str, limit: int) -> str:
@@ -290,8 +411,11 @@ def known(root: Path, commit: str) -> bool:
     )
 
 
-def earlier_reviews(root: Path, revision: str) -> list[tuple[str, str, str]]:
+def earlier_reviews(
+    root: Path, revision: str, common: Path | None = None
+) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
+    common = common or common_dir(root)
     try:
         branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
         entries = git_text(
@@ -305,7 +429,7 @@ def earlier_reviews(root: Path, revision: str) -> list[tuple[str, str, str]]:
         commit, _, subject = entry.partition("\0")
         if subject.startswith(RESETS):
             break
-        path = store(root, commit).with_suffix(".json")
+        path = store(root, commit, common=common).with_suffix(".json")
         if (
             commit != revision
             and commit not in found
@@ -470,9 +594,11 @@ def history_block(
     return "\n".join(parts), kept, len(declined)
 
 
-def prompt_for(root: Path, point: str, revision: str) -> str:
+def prompt_for(
+    root: Path, point: str, revision: str, common: Path | None = None
+) -> str:
     """The review prompt with the earlier reviews and plan decisions fenced in; prints what it passed."""
-    reviews = earlier_reviews(root, revision)
+    reviews = earlier_reviews(root, revision, common)
     declined = declined_findings(root, point, revision)
     if closing_points(reviews):
         return closing_prompt((point, revision), reviews[0], declined)
@@ -516,7 +642,11 @@ def prompt_for(root: Path, point: str, revision: str) -> str:
 
 
 def review(
-    root: Path, reviewer: str, base: str | None, revision: str
+    root: Path,
+    reviewer: str,
+    base: str | None,
+    revision: str,
+    common: Path | None = None,
 ) -> tuple[str, str]:
     """Run the reviewer; return its outcome and output."""
     point = base or default_branch_point(root)
@@ -530,7 +660,7 @@ def review(
             "not done: the working tree has uncommitted changes; commit them first",
             "",
         )
-    prompt = prompt_for(root, point, revision)
+    prompt = prompt_for(root, point, revision, common)
     workspace_context = (
         tempfile.TemporaryDirectory(prefix="hard-eng-challenge-")
         if reviewer == "agy"
@@ -599,8 +729,9 @@ def unavailable(outcome: str, reviewer: str) -> bool:
 
 
 def challenge(root: Path, base: str | None, host: str | None) -> int:
+    common = common_dir(root)
     current = host_for(host)
-    candidates = (*reviewers_for(current, root), current)
+    candidates = (*reviewers_for(current, root, common), current)
     reviewer = candidates[0]
     fresh = ""
     revision = git_text(root, "rev-parse", "HEAD")
@@ -615,16 +746,20 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
         outcome, output = "", ""
         for candidate in candidates:
             reviewer = candidate
-            outcome, output = review(root, candidate, start, revision)
+            outcome, output = review(root, candidate, start, revision, common)
             if not unavailable(outcome, candidate):
                 if candidate == current:
                     fresh = "; ".join(reasons)
                 break
+            if candidate != current:
+                note_reviewer_failure(common, root, candidate, outcome)
             reasons.append(outcome.removeprefix("not done: "))
         else:
             reviewer = candidates[0]
             outcome = "not done: " + "; ".join(reasons)
-    return save(root, (revision, covers), reviewer, (outcome, output), fresh)
+    return save(
+        root, (revision, covers), reviewer, (outcome, output), fresh, common=common
+    )
 
 
 def save(
@@ -634,15 +769,17 @@ def save(
     result: tuple[str, str],
     fresh: str = "",
     via: str = "",
+    common: Path | None = None,
 ) -> int:
     """Store the review of a revision, keep an earlier completed one over a run that was not done, and say what to do with findings."""
     revision, covers = reviewed
     outcome, output = result
     done = not outcome.startswith("not done")
-    closing = closing_points(earlier_reviews(root, revision)) if done else []
+    common = common or common_dir(root)
+    closing = closing_points(earlier_reviews(root, revision, common)) if done else []
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
-    path = store(root, revision)
+    path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
         record = json.loads(path.with_suffix(".json").read_text())
@@ -784,143 +921,3 @@ def reviewed_by(record: dict[str, str]) -> str:
         )
     why = fresh if via else f"other agents failed: {fresh}"
     return f"{fresh_review(reviewer).capitalize()} ({why}){carried}"
-
-
-EXCLUDED_PUSH_BRANCHES = frozenset(
-    {
-        "refs/heads/main",
-        "refs/heads/master",
-        "refs/heads/develop",
-        "refs/heads/hard-eng/update",
-    }
-)
-
-
-def _is_shallow(root: Path) -> bool:
-    try:
-        return git_text(root, "rev-parse", "--is-shallow-repository") == "true"
-    except (subprocess.CalledProcessError, OSError):
-        return False
-
-
-def _has_complete_plan_at(root: Path, revision: str) -> bool:
-    try:
-        top = _git_output(root, "ls-tree", "--name-only", "-z", revision).split("\0")
-    except (subprocess.CalledProcessError, OSError):
-        return True
-    candidates = [name for name in top if name and is_plan_path(Path(name))]
-    if "features" in top:
-        try:
-            nested = _git_output(
-                root, "ls-tree", "-r", "--name-only", "-z", revision, "--", "features"
-            ).split("\0")
-        except (subprocess.CalledProcessError, OSError):
-            return True
-        candidates.extend(name for name in nested if name and is_plan_path(Path(name)))
-    return any(
-        (text := _blob_text(root, revision, name)) is not None
-        and plan_status(text) == "Complete"
-        for name in candidates
-    )
-
-
-def _check_shallow_boundary(root: Path, revision: str, base_branch: str) -> None:
-    if _is_shallow(root) and _has_complete_plan_at(root, revision):
-        raise ValueError(
-            "Cannot verify branch history for challenge on a shallow clone; "
-            "run `git fetch --unshallow` and "
-            f"`git fetch origin {base_branch}:refs/remotes/origin/{base_branch}` first."
-        )
-
-
-def branch_point(
-    root: Path,
-    revision: str,
-    base_branch: str,
-    resolve_base_tip: Callable[[], str | None] | None = None,
-) -> str | None:
-    """Local merge base of `revision` with `origin/<base_branch>`, `<base_branch>`, or lazily resolved release base tip."""
-    for reference in (f"origin/{base_branch}", base_branch):
-        try:
-            point = git_text(root, "merge-base", revision, reference)
-        except (subprocess.CalledProcessError, OSError):
-            continue
-        return None if point == revision else point
-    if resolve_base_tip is not None:
-        try:
-            tip = resolve_base_tip()
-        except (subprocess.CalledProcessError, OSError, ValueError):
-            tip = None
-        if tip is not None:
-            try:
-                point = git_text(root, "merge-base", revision, tip)
-            except (subprocess.CalledProcessError, OSError):
-                pass
-            else:
-                return None if point == revision else point
-    _check_shallow_boundary(root, revision, base_branch)
-    return None
-
-
-def _has_clean_challenge(root: Path, revision: str, point: str) -> bool:
-    path = store(root, revision).with_suffix(".json")
-    if not path.is_file():
-        return False
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return False
-    return (
-        isinstance(record, dict)
-        and record.get("outcome") == "clean"
-        and record.get("covers") == point
-        and isinstance(record.get("reviewer"), str)
-    )
-
-
-def _edited_complete_plan(
-    root: Path,
-    point: str,
-    revision: str,
-    kind: str,
-    name: str,
-    deleted_blobs: Sequence[str],
-) -> bool:
-    after = _blob_text(root, revision, name)
-    if after is None or plan_status(after) != "Complete":
-        return False
-    return not _is_unedited_plan(root, point, kind, name, after, deleted_blobs)
-
-
-def enforce_push_challenge(
-    root: Path,
-    revision: str,
-    target: str,
-    policy: "ShippingPolicy",
-    base: str | None,
-    resolve_base_tip: Callable[[], str | None] | None = None,
-) -> None:
-    """Refuse pushing a big change with an edited Complete plan unless `challenge` passed for `revision`."""
-    if (
-        set(revision) == {"0"}
-        or base is None
-        or not target.startswith("refs/heads/")
-        or target in EXCLUDED_PUSH_BRANCHES
-        or target == f"refs/heads/{policy['base']}"
-    ):
-        return
-    point = branch_point(root, revision, policy["base"], resolve_base_tip)
-    if point is None or _has_clean_challenge(root, revision, point):
-        return
-    status, counts = _committed_change(root, point, revision)
-    changed_plans, deleted_plans = _plan_diff_entries(status)
-    deleted_blobs = _deleted_plan_blobs(root, point, changed_plans, deleted_plans)
-    if not changed_plans or not any(
-        _edited_complete_plan(root, point, revision, kind, name, deleted_blobs)
-        for kind, name in changed_plans
-    ):
-        return
-    verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
-    if verdict[0]:
-        return
-    shipping_note(root, revision, point=point, verdict=verdict)

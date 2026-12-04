@@ -23,6 +23,7 @@ from conftest import (
     default_policy,
     gate,
     git,
+    hook_files,
     init,
     record_challenge,
 )
@@ -251,7 +252,7 @@ class Pushed:
         git(self.root, "branch", "-M", "main")
         hooks = self.root / ".hooks"
         hooks.mkdir()
-        for source in (Path(__file__).resolve().parents[1] / ".hooks").glob("*.py"):
+        for source in hook_files():
             (hooks / source.name).write_bytes(source.read_bytes())
         (self.root / ".gitignore").write_text("__pycache__/\ninstalled.flag\n")
         self.write_config()
@@ -339,10 +340,12 @@ def prepared(
     tmp_path: Path,
     shipping_policy: ShippingPolicy,
     monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str] | None = None,
+    mutation_seconds: float = 0.0,
 ) -> Pushed:
     monkeypatch.delenv("CI", raising=False)
-    shipping_policy["pre_push_mutation_seconds"] = 0.0
-    return Pushed(runner, tmp_path, shipping_policy)
+    shipping_policy["pre_push_mutation_seconds"] = mutation_seconds
+    return Pushed(runner, tmp_path, shipping_policy, files=files)
 
 
 @pytest.fixture
@@ -364,8 +367,9 @@ def test_a_full_check_that_passed_on_the_pushed_commit_spares_the_push_check(
     assert pushed.check() == 0
     assert pushed.runs() == 1
     capsys.readouterr()
-    assert pushed.push(monkeypatch, revision) == 0
+    starts = git_starts(lambda: pushed.push(monkeypatch, revision))
     output = capsys.readouterr().out
+    assert not any("--end-of-options" in command for command in starts)
     assert pushed.runs() == 1
     assert re.search(
         r"Hard Eng: the full check passed on this exact commit and base \d+ min ago; "
@@ -383,7 +387,6 @@ MISSES = [
     "submodule-moved",
     "submodule-edited",
     "amended",
-    "later-push",
     "quick",
     "only-language",
     "stage-ready",
@@ -410,11 +413,8 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
     pushed: Pushed, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, row: str
 ) -> None:
     component = pushed.add_submodule(tmp_path) if row.startswith("submodule") else None
-    revision, old = pushed.task(), None
+    revision = pushed.task()
     env: dict[str, str] = {}
-    if row == "later-push":
-        git(pushed.root, "push", "-q", "origin", "feature/pass")
-        old, revision = revision, pushed.task("second")
     if row == "tracked-edit":
         (pushed.root / "task.txt").write_text("edited after the commit")
     if row == "untracked-hidden":
@@ -439,7 +439,7 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
     }.get(row, [])
     assert pushed.check(*arguments, base=pushed.base, env=env) == 0
     before = pushed.runs()
-    covers = row in {"amended", "later-push"} or row.endswith("-record")
+    covers = row == "amended" or row.endswith("-record")
     assert pushed.record().is_file() is covers
     if row.endswith("-record"):
         rewrite_record(pushed, row)
@@ -447,7 +447,7 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
         git(pushed.root, "commit", "--amend", "-qm", "task amended")
         revision = git(pushed.root, "rev-parse", "HEAD").strip()
         record_challenge(pushed.root, revision, pushed.base)
-    assert pushed.push(monkeypatch, revision, old) == 0
+    assert pushed.push(monkeypatch, revision) == 0
     assert pushed.runs() == before + 1
 
 

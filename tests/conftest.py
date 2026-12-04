@@ -13,10 +13,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Buffer, Generator
+from collections.abc import Buffer, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
-from types import ModuleType
+from types import FrameType, ModuleType
 from typing import TYPE_CHECKING, override
 from unittest import mock
 
@@ -386,14 +386,58 @@ def visual_plan(completed_plan: str) -> str:
     )
 
 
+PRODUCT_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+def product_docs() -> dict[str, str]:
+    """This repository's product and design docs with each link cut to its label, so a fixture project holds no link to a file it lacks."""
+    return {
+        name: PRODUCT_LINK.sub(r"\1", (SOURCE / name).read_text())
+        for name in ("PRODUCT.md", "DESIGN.md")
+    }
+
+
+def count_hook_calls(run: Callable[[], object]) -> int:
+    """How many calls the hook code makes in one run, to Python and to built-in functions."""
+    hooks = str(SOURCE / ".hooks")
+    calls = [0]
+
+    def watch(frame: FrameType, event: str, _: object) -> None:
+        if event == "call":
+            caller = frame.f_back
+            calls[0] += caller is not None and caller.f_code.co_filename.startswith(
+                hooks
+            )
+        elif event == "c_call":
+            calls[0] += frame.f_code.co_filename.startswith(hooks)
+
+    run()
+    sys.setprofile(watch)
+    try:
+        run()
+    finally:
+        sys.setprofile(None)
+    return calls[0]
+
+
+def hook_files() -> list[Path]:
+    """The hook files that a selective copy of `.hooks` needs: the Python files and the starter lines that a check reads."""
+    hooks = SOURCE / ".hooks"
+    return [*sorted(hooks.glob("*.py")), hooks / "doc_starters.txt"]
+
+
+def copy_product_docs(target: Path) -> None:
+    for name, text in product_docs().items():
+        (target / name).write_text(text)
+
+
 @pytest.fixture
 def runner(tmp_path: Path, completed_plan: str) -> ModuleType:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     module = load_module("runner", SOURCE / ".hooks/gate_runner.py")
     module.__dict__["ROOT"] = tmp_path
     (tmp_path / "PLAN.md").write_text(completed_plan)
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (tmp_path / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(tmp_path)
     return module
 
 
@@ -501,8 +545,7 @@ def release_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, st
         check=True,
         capture_output=True,
     )
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        shutil.copyfile(SOURCE / name, target / name)
+    copy_product_docs(target)
     installed_gates = json.loads((target / "hard-eng.gates.json").read_text())
     (target / "hard-eng.gates.json").write_text(
         json.dumps(

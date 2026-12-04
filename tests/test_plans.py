@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import conftest
 import pytest
 from conftest import SOURCE, commit, git, install_ux_reference, ux_rules_block
 from gate_config import GateConfig
@@ -311,8 +312,7 @@ def install_native_hooks(repository: Path, check: str) -> None:
         repository / ".hooks",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        shutil.copyfile(SOURCE / name, repository / name)
+    conftest.copy_product_docs(repository)
     gate = {"name": "fixture-check", "command": [sys.executable, "-c", check]}
     (repository / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [], "shared": [gate]})
@@ -527,10 +527,9 @@ def test_feature_plan_is_selected_without_unrelated_draft(
 def test_native_cli_plan_stage_and_missing_plan(
     runner: ModuleType, tmp_path: Path
 ) -> None:
-    source = Path(__file__).resolve().parents[1]
     hooks = tmp_path / ".hooks"
     hooks.mkdir()
-    for path in (source / ".hooks").glob("*.py"):
+    for path in conftest.hook_files():
         (hooks / path.name).write_bytes(path.read_bytes())
     install_ux_reference(tmp_path)
     (tmp_path / "hard-eng.gates.json").write_text(

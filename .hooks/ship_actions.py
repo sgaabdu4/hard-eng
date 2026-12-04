@@ -36,6 +36,7 @@ from process_group import (
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
+    enforce_push_challenge,
     package_in_submodule,
     push_check,
     runner_text,
@@ -606,8 +607,6 @@ def with_look_problem(
 
 
 def check_pushes(root: Path) -> int:
-    from challenge import enforce_push_challenge
-
     started, mutating = time.monotonic(), 0.0
     remote_tips: dict[str, str | None] = {}
     base_environment: dict[str, str] | None = None
@@ -632,8 +631,8 @@ def check_pushes(root: Path) -> int:
             enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
         except ValueError as error:
             raise ValueError(with_look_problem(root, revision, base, error)) from error
-        passed = spared(root, revision, base)
-        if passed and not policy["pre_push_mutation_seconds"]:
+        passed, earlier = spared(root, revision, base)
+        if passed and not earlier and not policy["pre_push_mutation_seconds"]:
             continue
         if base_environment is None:
             warn_ssh(root)

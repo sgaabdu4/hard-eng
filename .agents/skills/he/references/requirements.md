@@ -52,6 +52,27 @@ The full check fails a Markdown file that no other file names, old files too. It
 
 Proof: check
 
+## HE-LIVING-DOCS
+
+The full check fails a core doc for a dead link, a removed name or a starter README. Fix the doc at the cause; there is no waiver.
+
+- Lists = the lists live only in `.hooks/doc_checks.py`: `CORE_NAMES` holds the core doc names, `PLAN_FOLDERS` the plan folders at the repository root, `HISTORY_FOLDERS` the handover, decision record and changelog folders.
+- Dead link = the doc links a file the project lacks; links that this branch did not change count too. A listed file is one that Git tracks, or an untracked file that Git does not ignore. A link passes when it leads to:
+  - a listed file that is still on disk, or a folder that holds such files at any depth;
+  - a submodule, or a symbolic link whose target exists inside the repository;
+  - a path that Git ignores.
+- Link base = a link that starts with a slash is read from the repository root. A link that leaves the repository fails. A rule file has its own link check (HE-LEAN-RULE-FILES).
+- Removed name = the doc names a path that the branch deleted or renamed, as a whole path or a bare file name in backticks. A link counts by the path it leads to from the folder of its doc.
+- Not a removed name = a markdown file; a path in a plan folder or dot-folder; a path still on disk; a path that Git ignores; a bare name in backticks for a root file when another folder's file still has that name.
+- Git calls = the check reads the changes that the full check already holds. Its only git calls are `git check-ignore`, at most one for each pass: the removed-name pass after a doc names a removed file, the dead-link pass after a link misses.
+- Starter README = a README at the repository root, or beside a package manifest, that keeps two or more different lines copied word for word from a starter README. Generic lines (`generic:` in the data) count only when the same README also keeps a line of that starter's own. The lines and the starter versions live only in `.hooks/doc_starters.txt`; a maintainer refreshes the file by hand from the starter packages, and the check needs no network.
+- `--new` = a new project drops the README that its starter wrote:
+  - the repository held no README of its own: drop it only if it keeps starter lines;
+  - the repository held a README of any extension: always drop it, and the project's own README stays.
+- Not read = no doc check reads a plan, an ADR, a changelog, a handover or a file in a dot-folder; the Copilot rule file is the one exception.
+
+Proof: check
+
 ## HE-UI-SOURCE
 
 The quick check fails a change when its added lines in UI source hold an all-property transition (`transition`/`transition-property: all` or `transition-all`, not `transition: 0.3s`), a colour literal outside a theme/token file (Tailwind arbitrary hex/`rgb`/`hsl`/`oklch` without `var(`; Dart `Color(0x`/`Color.from*`/`Colors.*` except `transparent`; Swift `Color`/`UIColor`/`NSColor` with `red:` or `#colorLiteral(`), an undefined Tailwind v4 `@theme` colour utility (`text-`/`bg-`/`border-`/`ring-`/`fill-`/`stroke-` in markup, class helpers or `@apply` for packages with `@theme` and no `tailwind.config.*`/`@config`/colour `@plugin`), an added `@import` of an existing CSS file outside the app's folder, or an old one that causes an undefined-token or `DESIGN.md` weight finding (one finding at the import replaces them; keep the app's tokens inside the app), a duplicate sibling React `key`, or a `DESIGN.md` `fontWeight` mismatch against `@theme` and loaded `@font-face` weights. UI source = `.css`, `.scss`, `.less`, `.html`, `.vue`, `.svelte`, `.astro`, `.jsx`, `.tsx`, `.js`, `.ts`, `.dart`, `.swift`. Theme/token file = `tailwind.config.*`, a folder named `theme`/`token`/`color`/`colour`/`palette` (singular/plural), or a stem ending in one (`+`-parts checked individually). Tests, generated files, comments and `.hooks/`/`.agents/`/`.claude/` are exempt; the quick check does not flag lines that existed before the change or against the empty tree.

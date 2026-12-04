@@ -29,6 +29,8 @@ from conftest import (
     add_origin,
     commit,
     configure,
+    copy_product_docs,
+    count_hook_calls,
     gate,
     git,
     hang_one_check,
@@ -120,7 +122,11 @@ def test_parallel_gates_ask_git_for_the_common_folder_one_time(
 
 
 def no_requirements(
-    _root: Path, _config: object, _listed: object = None, _starting: bool = False
+    _root: Path,
+    _config: object,
+    _listed: object = None,
+    _starting: bool = False,
+    _relative: object = None,
 ) -> None:
     return None
 
@@ -641,8 +647,7 @@ def generated_repository(tmp_path: Path) -> Path:
     repository = tmp_path / "repository"
     init(repository)
     configure(repository, [gate("suite", "pass")])
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (repository / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(repository)
     (repository / "src").mkdir()
     (repository / "src/big.py").write_text("line\n" * 1100)
     (repository / "app").mkdir()
@@ -963,3 +968,17 @@ def test_stop_with_shards_set_loads_no_shard_module(
         check=True,
     )
     assert loaded.stdout.splitlines()[-1] == "False", loaded.stdout
+
+
+DEVELOP_SESSION_START_CALLS = 5533
+
+
+def test_a_session_start_config_load_makes_no_more_calls_than_before(
+    installer: ModuleType, repository: Path
+) -> None:
+    (repository / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    installer.install(repository)
+    copy_product_docs(repository)
+    commit(repository, "Add the product documents")
+    calls = count_hook_calls(lambda: gate_config.load_groups(repository, starting=True))
+    assert calls <= DEVELOP_SESSION_START_CALLS, calls

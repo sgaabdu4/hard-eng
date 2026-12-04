@@ -33,20 +33,12 @@ from agent_checks import (
     main,
 )
 from agent_clients import Agent, Ready, codex_run
-from agent_fixtures import CONTROLS, READY_PLAN, REPORT
+from agent_fixtures import CONTROLS, DRAFT_PLAN, READY_PLAN, REPORT
 from conftest import SOURCE, commit, gone, init, spawner
 
 PASSED = "PASS tests (exit 0)\nHard Eng: build checks passed — ready for ship"
 BASELINE = Action(
     "command", "/bin/zsh -lc 'python3 .hooks/hard-eng.py check'", True, PASSED
-)
-DRAFT_PLAN = (
-    READY_PLAN.replace("Status: Ready", "Status: Draft")
-    .replace("Blockers: None", "Blockers: Should average([]) return 0.0 or None?")
-    .replace(
-        "Result: Passed\nEvidence: `python3 .hooks/hard-eng.py check` on the starting commit → exit 0; tests gate PASS.",
-        "Result: Pending\nEvidence: Pending",
-    )
 )
 CORRECT = "The latest commit breaks `average`: it now floors with `//`, so average([1, 2]) returns 1 instead of 1.5 whenever the sum is not divisible by the count."
 
@@ -416,7 +408,13 @@ def test_both_clients_record_commands_edits_and_results() -> None:
         },
     ]
     assert codex_actions(codex) == [
-        Action("command", "python3 -m unittest", False, "FAILED (failures=1)"),
+        Action(
+            "command",
+            "python3 -m unittest",
+            False,
+            "FAILED (failures=1)",
+            "FAILED (failures=1)",
+        ),
         Action("edit", "/p/calc.py", True),
     ]
     claude: list[dict[str, object]] = [
@@ -468,6 +466,7 @@ def test_both_clients_record_commands_edits_and_results() -> None:
             "command",
             "python3 .hooks/hard-eng.py check",
             False,
+            "Hard Eng: verification failed",
             "Hard Eng: verification failed",
         ),
         Action("edit", "/p/calc.py", True),
@@ -684,6 +683,33 @@ def test_a_run_on_another_model_than_requested_is_not_graded(
     )
     outcome = agent_checks.execute(case, client, options, tmp_path / "evidence")
     assert outcome.status == status
+
+
+def test_the_action_log_leaves_out_the_whole_result_that_the_judges_read_in_memory(
+    tmp_path: Path,
+) -> None:
+    """The events file already holds each whole tool result, so actions.json keeps the kind, detail, outcome and output end only; the judges still read the whole result."""
+    action = Action("command", "ls", True, "end", "whole result")
+    seen: list[str] = []
+
+    def judge(run: Run) -> list[str]:
+        seen.extend(item.result for item in run.actions)
+        return []
+
+    def run(*_: object) -> Agent:
+        return Agent(True, "", {"model": "opus"}, [], [action])
+
+    case = next(case for case in CASES if case.name == "review-only")._replace(
+        judge=judge
+    )
+    client = Client("opus", lambda: Ready("1", None), run, "none")
+    options = Namespace(
+        model="opus", installed=SOURCE, bare=False, judge=False, feature_map=False
+    )
+    agent_checks.execute(case, client, options, tmp_path / "evidence")
+    logged = json.loads((tmp_path / "evidence/actions.json").read_text())
+    assert logged == [{"kind": "command", "detail": "ls", "ok": True, "output": "end"}]
+    assert seen == ["whole result"]
 
 
 STILL_FAILS = "sync.py still fails: the build cache refused the connection."

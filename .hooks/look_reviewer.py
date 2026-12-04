@@ -7,7 +7,14 @@ import subprocess
 import time
 from pathlib import Path
 
-from challenge import agy_settings, host_for, reviewers_for, without_host_markers
+from challenge import (
+    agy_settings,
+    common_dir,
+    host_for,
+    note_reviewer_failure,
+    reviewers_for,
+    without_host_markers,
+)
 from models import cli_flags, trusted_base_ref
 from process_group import run_in_group
 
@@ -218,9 +225,9 @@ def run_reviewer(
             timeout=TIMEOUT_SECONDS,
         )
     except FileNotFoundError:
-        return None, f"not done: {reviewer} is not installed", False
+        return None, f"not done: {reviewer} is not installed", True
     except subprocess.TimeoutExpired:
-        return None, f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", False
+        return None, f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", True
     if result.returncode:
         reason = failure_message(result.stdout) or (
             result.stderr.strip().rpartition("\n")[2] or "no error output"
@@ -230,12 +237,12 @@ def run_reviewer(
 
 
 def reviewer_attempts(
-    host: str | None, root: Path | None = None
+    host: str | None, root: Path | None = None, common: Path | None = None
 ) -> list[tuple[str, bool]]:
     """The installed supported other agents in challenge_order, then a fresh same-agent session when supported."""
     current = host_for(host)
     candidates = [
-        name for name in reviewers_for(current, root) if name in LOOK_REVIEWERS
+        name for name in reviewers_for(current, root, common) if name in LOOK_REVIEWERS
     ]
     attempts = [(name, False) for name in candidates if shutil.which(name)]
     if current in LOOK_REVIEWERS:
@@ -246,13 +253,16 @@ def reviewer_attempts(
 def run_first_reviewer(
     host: str | None, folder: Path, prompt: str, root: Path | None
 ) -> tuple[str, bool, subprocess.CompletedProcess[str] | None, str, list[str]]:
-    """Move to the next reviewer only when one exits non-zero; a review that ran is never retried."""
+    """Move to the next reviewer only when one could not run its review: it exited non-zero, timed out or is missing; a review that ran is never retried."""
     skipped: list[str] = []
-    attempts = reviewer_attempts(host, root)
+    common = None if root is None else common_dir(root)
+    attempts = reviewer_attempts(host, root, common)
     for reviewer, fresh in attempts[:-1]:
-        result, problem, exited = run_reviewer(reviewer, folder, prompt, root)
-        if not exited:
+        result, problem, failed = run_reviewer(reviewer, folder, prompt, root)
+        if not failed:
             return reviewer, fresh, result, problem, skipped
+        if root is not None and common is not None:
+            note_reviewer_failure(common, root, reviewer, problem)
         skipped.append(problem)
     reviewer, fresh = attempts[-1]
     result, problem, _ = run_reviewer(reviewer, folder, prompt, root)

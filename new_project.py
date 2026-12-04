@@ -128,6 +128,15 @@ def drop_template_comments(root: Path) -> None:
             path.write_text(TEMPLATE_COMMENT.sub("", path.read_text()))
 
 
+def drop_starter_readme(root: Path) -> None:
+    """A starter README would fail the first check of the project (HE-LIVING-DOCS)."""
+    from doc_checks import starter_data, starter_match
+
+    readme = root / "README.md"
+    if readme.is_file() and starter_match(starter_data(), readme.read_text())[0]:
+        readme.unlink()
+
+
 def finish_flutter(root: Path) -> None:
     drop_template_comments(root)
     skill = SOURCE / ".agents/skills/building-flutter-apps/references"
@@ -204,6 +213,10 @@ def create(root: Path, stack: str) -> None:
         shutil.move(path, aside / path.name)
     try:
         build(root, stack)
+        if any(path.stem.lower() == "readme" for path in kept):
+            (root / "README.md").unlink(missing_ok=True)
+        else:
+            drop_starter_readme(root)
     finally:
         put_back(root, aside)
     run(root, ["git", "add", "--all"])

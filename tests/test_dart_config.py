@@ -12,10 +12,10 @@ import yaml
 from conftest import git
 from dart_boundaries import (
     DART_TYPING,
-    nested_package_patterns,
     validate_dart_boundaries,
     validate_dart_includes,
 )
+from dependency_graph import nested_package_patterns
 from gate_config import (
     Gate,
     Group,

@@ -7,6 +7,7 @@ from pathlib import Path
 import challenge
 import gitlab_ship
 import pr_text
+import push_text
 import pytest
 import shipping
 from change_size import judged_stage, unedited_plans
@@ -546,7 +547,7 @@ def test_push_challenge_and_declined_findings_ignore_repointed_historical_comple
         "pre_push_mutation_seconds": 0,
         "delivery": [],
     }
-    challenge.enforce_push_challenge(
+    push_text.enforce_push_challenge(
         root, repointed_rev, "refs/heads/feature", policy, base
     )
     assert challenge.declined_findings(root, base, repointed_rev) == []
@@ -556,7 +557,7 @@ def test_push_challenge_and_declined_findings_ignore_repointed_historical_comple
     )
     edited_rev = commit(root, "actually edit historical Complete plan").strip()
     with pytest.raises(ValueError, match="has no independent review"):
-        challenge.enforce_push_challenge(
+        push_text.enforce_push_challenge(
             root, edited_rev, "refs/heads/feature", policy, base
         )
 
@@ -565,7 +566,7 @@ def test_push_challenge_and_declined_findings_ignore_repointed_historical_comple
     moved.parent.mkdir(parents=True)
     moved.write_text(old_base.replace(OLD_REF, NEW_REF))
     renamed_rev = commit(root, "rename and repoint historical Complete plan").strip()
-    challenge.enforce_push_challenge(
+    push_text.enforce_push_challenge(
         root, renamed_rev, "refs/heads/feature", policy, base
     )
     assert challenge.declined_findings(root, base, renamed_rev) == []
@@ -577,7 +578,7 @@ def test_push_challenge_and_declined_findings_ignore_repointed_historical_comple
         root, "rename and edit historical Complete plan"
     ).strip()
     with pytest.raises(ValueError, match="has no independent review"):
-        challenge.enforce_push_challenge(
+        push_text.enforce_push_challenge(
             root, renamed_edited_rev, "refs/heads/feature", policy, base
         )
 

@@ -2,9 +2,13 @@
 
 import copy
 import json
+import os
 import shutil
+import stat
 import subprocess
+import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
@@ -15,8 +19,9 @@ import decimate_resolved
 import pytest
 import yaml
 from conftest import commit
-from dart_boundaries import DART_TYPING
+from dart_boundaries import DART_TYPING, judged_copies, validate_dart_boundaries
 from gate_config import Gate, Group
+from project_files import keeping
 from test_reports import REPORTS
 from test_strict_refusals import project
 
@@ -107,6 +112,78 @@ def packages_of(cwd: Path, command: list[str]) -> str:
     )
 
 
+def boundary_rules(directory: Path) -> list[dict[str, str]]:
+    return [
+        {"from": "lib/main.dart", "disallow": "shared_copy"}
+        if directory.name == "f"
+        else {"from": "lib/a.dart", "disallow": "lib/src"}
+    ]
+
+
+FAKE_DECIMATE = """#!{python}
+import fnmatch, json, os, sys
+args = sys.argv[1:]
+cwd = os.getcwd()
+open({log!r}, "a").write(json.dumps([cwd, args]) + "\\n")
+if args[0] == "config":
+    name = os.path.basename(cwd)
+    if "--config" in args:
+        config = json.load(open(args[args.index("--config") + 1]))
+    elif name.startswith("hard-eng-decimate-"):
+        config = {{"health": {{"max_crap": 30}}}}
+    elif os.path.exists(".dart-decimaterc.json"):
+        config = json.load(open(".dart-decimaterc.json"))
+    else:
+        rule = (
+            {{"from": "lib/main.dart", "disallow": "shared_copy"}}
+            if name == "f"
+            else {{"from": "lib/a.dart", "disallow": "lib/src"}}
+        )
+        config = {{"boundaries": [rule], "health": {{"max_crap": 30}}}}
+    print(json.dumps({{"config": config}}))
+else:
+    chosen = [args[i + 1] for i, word in enumerate(args) if word == "--workspace"]
+    roots = []
+    for folder, dirs, names in os.walk("."):
+        dirs[:] = [name for name in dirs if name != ".dart_tool"]
+        if "pubspec.yaml" in names:
+            roots.append(os.path.normpath(folder))
+    roots = {roots!r} or sorted(roots)
+    shown = [root for root in roots if not chosen or any(fnmatch.fnmatchcase(root, name) for name in chosen)]
+    print(json.dumps({{"workspaces": [{{"root": "" if r == "." else r}} for r in shown]}}))
+"""
+
+
+def fake_decimate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, roots: list[str] | None = None
+) -> Path:
+    """A `dart-decimate` on the path that logs each start as (folder, arguments); `roots` fixes its package listing."""
+    folder = tmp_path.parent / f"{tmp_path.name}-tool"
+    folder.mkdir(exist_ok=True)
+    log = folder / "starts.jsonl"
+    program = folder / "dart-decimate"
+    program.write_text(
+        FAKE_DECIMATE.format(python=sys.executable, log=str(log), roots=roots or [])
+    )
+    program.chmod(program.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    return log
+
+
+def tool_starts(log: Path, folder: Path, name: str) -> list[list[str]]:
+    """The arguments of each start of the fake tool for one subcommand in one folder."""
+    rows = (
+        [json.loads(line) for line in log.read_text().splitlines()]
+        if log.exists()
+        else []
+    )
+    return [
+        args
+        for where, args in rows
+        if args[0] == name and Path(where).resolve() == folder.resolve()
+    ]
+
+
 def decimate_settings(monkeypatch: pytest.MonkeyPatch, max_crap: int = 30) -> None:
     real = subprocess.check_output
 
@@ -121,29 +198,27 @@ def decimate_settings(monkeypatch: pytest.MonkeyPatch, max_crap: int = 30) -> No
             return str(real(command, cwd=cwd, text=text))
         if "workspaces" in command:
             return packages_of(cwd, command)
-        own = cwd.name == "f"
-        rules = [
-            {"from": "lib/main.dart", "disallow": "shared_copy"}
-            if own
-            else {"from": "lib/a.dart", "disallow": "lib/src"}
-        ]
         health = {"max_crap": max_crap}
-        return json.dumps({"config": {"boundaries": rules, "health": health}})
+        return json.dumps(
+            {"config": {"boundaries": boundary_rules(cwd), "health": health}}
+        )
 
     def printed(
         directory: Path, _config: str | None, _timeout: float
     ) -> dict[str, object]:
         fresh = directory.name.startswith("hard-eng-decimate-")
-        return {"health": {"max_crap": 30 if fresh else max_crap}}
+        return {
+            "boundaries": boundary_rules(directory),
+            "health": {"max_crap": 30 if fresh else max_crap},
+        }
 
     monkeypatch.setattr(subprocess, "check_output", settings)
     monkeypatch.setattr(decimate_resolved, "printed_config", printed)
 
 
-def build(
+def layout(
     tmp_path: Path,
     runner: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
     mark: str = MARK,
     changed: dict[str, str] | None = None,
     source_options: str = OPTIONS,
@@ -167,6 +242,19 @@ def build(
     }
     root = project(tmp_path, files)
     runner.__dict__["ROOT"] = root
+    return root
+
+
+def build(
+    tmp_path: Path,
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    mark: str = MARK,
+    changed: dict[str, str] | None = None,
+    source_options: str = OPTIONS,
+    shared_name: str = "lib_a",
+) -> Path:
+    root = layout(tmp_path, runner, mark, changed, source_options, shared_name)
     decimate_settings(monkeypatch)
     return root
 
@@ -314,7 +402,13 @@ def test_a_source_with_a_raised_limit_in_its_settings_does_not_excuse_its_copy(
     def printed(
         directory: Path, _config: str | None, _timeout: float
     ) -> dict[str, object]:
-        return {"health": {"max_cognitive": 99 if directory.name == "lib_a" else 15}}
+        return {
+            "boundaries": boundary_rules(directory),
+            "health": {
+                "max_crap": 30,
+                "max_cognitive": 99 if directory.name == "lib_a" else 15,
+            },
+        }
 
     monkeypatch.setattr(decimate_resolved, "printed_config", printed)
     group = function_group()
@@ -498,6 +592,34 @@ def test_the_real_tool_still_reports_the_code_of_the_function_and_its_other_pack
     assert not any(path.startswith("shared_copy/") for path in paths)
 
 
+def test_the_real_tool_selects_each_literal_package_folder_by_its_own_name(
+    tmp_path: Path,
+) -> None:
+    """The second listing may be skipped only for names that the tool reads as plain paths; a bracket name selects another package."""
+    from dart_boundaries import literal, package_roots
+
+    need_decimate()
+    names = ["examples/plain", "examples/plain2", "examples/a_b-c.d", "examples/s[o]"]
+    sdk = "environment:\n  sdk: ^3.6.0\n"
+    files = {
+        "pubspec.yaml": f"name: top\n{sdk}workspace:\n"
+        + "".join(f"  - {name}\n" for name in names),
+        "examples/so/pubspec.yaml": f"name: so\nresolution: workspace\n{sdk}",
+    }
+    for number, name in enumerate(names):
+        files[f"{name}/pubspec.yaml"] = (
+            f"name: member{number}\nresolution: workspace\n{sdk}"
+        )
+    files["examples/so/pubspec.yaml"] = f"name: so\nresolution: workspace\n{sdk}"
+    root = project(tmp_path, files)
+    for name in names:
+        picked = package_roots(root, [name], 60)
+        assert literal(name) == (picked == [name]), (name, picked)
+    assert package_roots(root, [n for n in names if literal(n)], 60) == sorted(
+        n for n in names if literal(n)
+    )
+
+
 def test_a_project_with_no_mark_under_the_group_never_asks_git_about_copies(
     tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -634,3 +756,99 @@ def test_an_attributes_file_without_a_double_star_is_not_parsed_for_copies(
     monkeypatch.setattr(generated_marks, "marks", parsed)
     group = function_group()
     assert typing_scope(runner.ROOT, group, [group], 60)[1] == frozenset()
+
+
+def test_a_copy_and_its_source_package_share_one_dart_tool_config_read(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = layout(tmp_path, runner)
+    log = fake_decimate(tmp_path, monkeypatch)
+    group = function_group()
+    source = root / "packages/lib_a"
+    with keeping("freshness"):
+        assert judged_copies(root, group, [group, full_source()], 60)
+        validate_dart_boundaries(SCAN["command"], source, 60)
+        decimate_resolved.printed_config(source, None, 60)
+    assert len(tool_starts(log, source, "config")) == 1
+
+
+def test_a_package_whose_copies_hold_no_workspace_skips_the_second_workspace_listing(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = layout(tmp_path, runner)
+    log = fake_decimate(tmp_path, monkeypatch, ["."])
+    group = function_group()
+    command = runner.leave_out_copies(
+        root, SCAN["command"], group, [group, full_source()], 60
+    )
+    assert command[-2:] == ["--workspace", "."]
+    assert len(tool_starts(log, root / "functions/f", "workspaces")) == 1
+
+
+def test_a_workspace_name_with_a_glob_character_keeps_the_second_workspace_listing(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = layout(tmp_path, runner)
+    log = fake_decimate(tmp_path, monkeypatch, [".", "examples/sample[one]"])
+    group = function_group()
+    with pytest.raises(ValueError, match="does not select exactly"):
+        runner.leave_out_copies(
+            root, SCAN["command"], group, [group, full_source()], 60
+        )
+    assert len(tool_starts(log, root / "functions/f", "workspaces")) == 2
+
+
+def test_a_second_gate_in_the_same_folder_reuses_the_workspace_listing(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = layout(tmp_path, runner)
+    log = fake_decimate(tmp_path, monkeypatch)
+    group = function_group()
+    groups = [group, full_source()]
+    boundaries = ["dart-decimate", "check", ".", "--boundary-violations", "--strict"]
+    with keeping("freshness"):
+        for command in (SCAN["command"], boundaries):
+            scoped = runner.leave_out_copies(root, command, group, groups, 60)
+            assert scoped[-2:] == ["--workspace", "."]
+    assert len(tool_starts(log, root / "functions/f", "workspaces")) == 2
+
+
+def listed_after(
+    tmp_path: Path,
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Path], None],
+) -> tuple[list[str], int]:
+    """The scoped command of a second gate and the workspace listing starts, after `change` ran between two gates of one check."""
+    root = layout(tmp_path, runner)
+    log = fake_decimate(tmp_path, monkeypatch)
+    group = function_group()
+    groups = [group, full_source()]
+    with keeping("freshness"):
+        runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
+        change(root)
+        scoped = runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
+    return scoped, len(tool_starts(log, root / "functions/f", "workspaces"))
+
+
+def add_package(root: Path) -> None:
+    (root / "functions/f/other").mkdir()
+    (root / "functions/f/other/pubspec.yaml").write_text("name: other\n")
+
+
+def ignore_folder(root: Path) -> None:
+    (root / ".gitignore").write_text("functions/f/other/\n")
+
+
+def test_a_new_package_in_a_folder_lists_the_workspaces_again(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scoped, starts = listed_after(tmp_path, runner, monkeypatch, add_package)
+    assert scoped[-4:] == ["--workspace", ".", "--workspace", "other"]
+    assert starts == 4
+
+
+def test_a_gitignore_above_a_folder_lists_the_workspaces_again(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert listed_after(tmp_path, runner, monkeypatch, ignore_folder)[1] == 4

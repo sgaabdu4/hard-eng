@@ -5,7 +5,7 @@ from pathlib import Path
 
 import gate_config
 import pytest
-from conftest import SOURCE, commit, configure, gate, git, init
+from conftest import commit, configure, copy_product_docs, gate, git, init
 from dart_boundaries import validate_dart_exclusions
 from gate_config import GateConfig, validate_file_sizes
 from project_setup import (
@@ -86,8 +86,7 @@ def gated_root(tmp_path: Path, *checks: dict[str, object]) -> Path:
     root = tmp_path / "project"
     init(root)
     configure(root, list(checks) or [gate("suite", "pass")])
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (root / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(root)
     return root
 
 
@@ -226,8 +225,7 @@ def ignored_lock_project(
     root = tmp_path / "project"
     init(root)
     configure(root, checks)
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (root / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(root)
     (root / ".gitignore").write_text(f"{lock}\n")
     commit(root, "start")
     (root / lock).write_text("# lock\n")
@@ -298,8 +296,7 @@ def lock_rule_project(tmp_path: Path, caller: str, kind: str, tracked: bool) -> 
             )
         ],
     )
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (root / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(root)
     if caller == "setup":
         (root / "pyproject.toml").write_text('[project]\nname = "app"\n')
     (root / "shared").mkdir()

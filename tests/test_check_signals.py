@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import IO
 
 import pytest
-from conftest import SOURCE, gate, gone
+from conftest import copy_product_docs, gate, gone, hook_files
 
 # A test run under nohup hands down an ignored SIGHUP, which `check` keeps on purpose.
 DEFAULT_SIGHUP = (
@@ -50,12 +50,11 @@ def start_check(
     marker, project = tmp_path / "gate.pid", tmp_path / "project"
     hooks = project / ".hooks"
     hooks.mkdir(parents=True)
-    for source in (SOURCE / ".hooks").glob("*.py"):
+    for source in hook_files():
         (hooks / source.name).write_bytes(source.read_bytes())
     subprocess.run(["git", "init", "-q", str(project)], check=True)
     (project / "PLAN.md").write_text(completed_plan)
-    for name in ("PRODUCT.md", "DESIGN.md"):
-        (project / name).write_text((SOURCE / name).read_text())
+    copy_product_docs(project)
     (project / "main.py").write_text("VALUE = 1\n")
     (project / "hard-eng.gates.json").write_text(
         json.dumps({"packages": [], "shared": shared})

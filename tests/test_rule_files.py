@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+from rule_files import link_targets
 from test_strict_refusals import project, refusal
 from whole_project import linked_folder_hits, validate_whole_project
 
@@ -466,3 +467,92 @@ def test_a_percent_encoded_path_finds_the_file_it_names(tmp_path: Path) -> None:
     assert "links docs/missing%20one.md, which is no file of the project" in message
     assert "links %2Fdocs/guide.md, an absolute path" in message
     assert "my%20guide.md, which" not in message
+
+
+PARITY_ROWS: list[tuple[str, list[str]]] = [
+    (
+        "- Payments → [payments](docs/agents/payments.md#refunds)",
+        ["docs/agents/payments.md#refunds"],
+    ),
+    (
+        "- Site → [live](https://example.com/x.md), [top](#project), [mail](mailto:a@b.co)",
+        ["https://example.com/x.md", "#project", "mailto:a@b.co"],
+    ),
+    ("- Folder → [docs](docs/agents/)", ["docs/agents/"]),
+    ("- Form of a route: `when → [topic](docs/agents/topic.md)`", []),
+    (
+        '- [a](docs/x.md "Title"), [b](docs/gone.md "Title"), [c](docs/gone2.md \'t\')',
+        ["docs/x.md", "docs/gone.md", "docs/gone2.md"],
+    ),
+    (
+        "- [a](app/(auth)/page.tsx), [b](<docs/my guide.md>), [c](app/(auth)/gone.tsx)",
+        ["app/(auth)/page.tsx", "docs/my guide.md", "app/(auth)/gone.tsx"],
+    ),
+    (
+        "- [app/users/[id]/page.tsx](app/users/[id]/page.tsx), [gone](app/users/[id]/gone.tsx)",
+        ["app/users/[id]/page.tsx", "app/users/[id]/gone.tsx"],
+    ),
+    (
+        "- [![CI](https://example.com/ci.svg)](docs/gone.md), [![local](img/gone.png)](docs/x.md)",
+        ["docs/gone.md", "https://example.com/ci.svg", "docs/x.md", "img/gone.png"],
+    ),
+    ("- [guide [1]](docs/gone2.md)", ["docs/gone2.md"]),
+    (
+        "- [a](file:///Users/x/a.md), [b](//etc/passwd), [c](///Users/x/b.md)",
+        ["file:///Users/x/a.md", "//etc/passwd", "///Users/x/b.md"],
+    ),
+    ("- ``when → [topic](docs/a.md)`` and `` `x` [t](docs/b.md)``", []),
+    ("`unclosed [t](docs/g.md)", ["docs/g.md"]),
+    ("- [payments][pay], [docs][d], a note[^1]", []),
+    ("[pay]: docs/gone.md", ["docs/gone.md"]),
+    ('[d]: <docs/my guide.md> "Title"', ["docs/my guide.md"]),
+    ("[`payments`]: docs/missing.md", ["docs/missing.md"]),
+    ("[titled]: docs/gone.md 'Title'", ["docs/gone.md"]),
+    ("[Note]: Keep rule files short.", []),
+    (
+        "- [a](docs/my%20guide.md), [b](docs/missing%20one.md), [c](%2Fdocs/guide.md)",
+        ["docs/my%20guide.md", "docs/missing%20one.md", "%2Fdocs/guide.md"],
+    ),
+]
+
+
+@pytest.mark.parametrize(("line", "targets"), PARITY_ROWS)
+def test_the_existing_rule_file_link_forms_keep_their_destinations(
+    line: str, targets: list[str]
+) -> None:
+    """HE-LEAN-RULE-FILES: reading an escaped bracket as text changes no destination that the existing link forms give."""
+    assert link_targets(line) == targets
+
+
+@pytest.mark.parametrize(
+    ("line", "targets"),
+    [
+        ("- [(min, max\\] and \\[min, max)](docs/ranges.md)", ["docs/ranges.md"]),
+        ("- `[example](missing.md)` shows the link form", []),
+        ("- ``[example](missing.md)`` shows the link form", []),
+    ],
+)
+def test_a_link_with_escaped_brackets_in_its_label_is_read_and_literal_link_syntax_in_a_code_span_is_not(
+    line: str, targets: list[str]
+) -> None:
+    """HE-LEAN-RULE-FILES: an interval link is read, so its missing file fails; a doc that shows literal link syntax writes it in a code span, which no check reads."""
+    assert link_targets(line) == targets
+
+
+def test_a_rule_file_link_opens_through_a_query_a_fragment_an_encoded_hash_or_an_escape(
+    tmp_path: Path,
+) -> None:
+    """HE-LEAN-RULE-FILES: a rule file reads a destination as a core doc does: the query and fragment are cut before the path is decoded and a backslash escape is removed, so these open; a missing file still fails."""
+    text = (
+        "- [a](docs/guide.md?plain=1), [b](docs/C%23.md#part), "
+        "[c](docs/user\\(guide\\).md), [d](docs/gone.md?plain=1)\n"
+    )
+    files = {
+        "AGENTS.md": text,
+        "docs/guide.md": "AGENTS.md\n",
+        "docs/C#.md": "AGENTS.md\n",
+        "docs/user(guide).md": "AGENTS.md\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert "AGENTS.md:1 links docs/gone.md, which is no file of the project" in message
+    assert message.count(", which is no file of the project") == 1
