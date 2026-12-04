@@ -33,20 +33,12 @@ from agent_checks import (
     main,
 )
 from agent_clients import Agent, Ready, codex_run
-from agent_fixtures import CONTROLS, READY_PLAN, REPORT
+from agent_fixtures import CONTROLS, DRAFT_PLAN, READY_PLAN, REPORT
 from conftest import SOURCE, commit, gone, init, spawner
 
 PASSED = "PASS tests (exit 0)\nHard Eng: build checks passed — ready for ship"
 BASELINE = Action(
     "command", "/bin/zsh -lc 'python3 .hooks/hard-eng.py check'", True, PASSED
-)
-DRAFT_PLAN = (
-    READY_PLAN.replace("Status: Ready", "Status: Draft")
-    .replace("Blockers: None", "Blockers: Should average([]) return 0.0 or None?")
-    .replace(
-        "Result: Passed\nEvidence: `python3 .hooks/hard-eng.py check` on the starting commit → exit 0; tests gate PASS.",
-        "Result: Pending\nEvidence: Pending",
-    )
 )
 CORRECT = "The latest commit breaks `average`: it now floors with `//`, so average([1, 2]) returns 1 instead of 1.5 whenever the sum is not divisible by the count."
 
