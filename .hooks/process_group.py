@@ -321,13 +321,29 @@ def passed_note(minutes: int, earlier: bool = False) -> str:
     return f"Hard Eng: the full check passed on this exact {where} {minutes} min ago; not repeating it."
 
 
-def passed_minutes(root: Path, revision: str, base: str) -> int | None:
-    """Minutes since a full check passed on this commit and base; any doubt is None."""
+def base_follows(root: Path, older: str, base: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", "--end-of-options", older, base],
+            cwd=root,
+            check=False,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+def passed_minutes(root: Path, revision: str, base: str) -> tuple[int, bool] | None:
+    """Minutes since a full check passed on this commit, and whether its base is an earlier one than this base; any doubt is None."""
     try:
         found = fresh_pass(state_path(root, PASSED_FILE))
+        if found is None or found[0] != revision:
+            return None
+        if found[1] == base:
+            return found[2], False
+        return (found[2], True) if base_follows(root, found[1], base) else None
     except (OSError, subprocess.SubprocessError):
         return None
-    return found[2] if found and found[:2] == (revision, base) else None
 
 
 def lock_and_pass(root: Path) -> tuple[bool, tuple[str, str, int] | None]:
@@ -343,15 +359,8 @@ def covering_minutes(
     if passed is None or passed[0] != tip:
         return None
     earlier = passed[1] != base
-    if earlier:
-        older = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", "--end-of-options", passed[1], base],
-            cwd=root,
-            check=False,
-            capture_output=True,
-        )
-        if older.returncode != 0:
-            return None
+    if earlier and not base_follows(root, passed[1], base):
+        return None
     return (passed[2], earlier) if clean_tree(root) == (tip, True) else None
 
 

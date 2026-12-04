@@ -340,10 +340,12 @@ def prepared(
     tmp_path: Path,
     shipping_policy: ShippingPolicy,
     monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str] | None = None,
+    mutation_seconds: float = 0.0,
 ) -> Pushed:
     monkeypatch.delenv("CI", raising=False)
-    shipping_policy["pre_push_mutation_seconds"] = 0.0
-    return Pushed(runner, tmp_path, shipping_policy)
+    shipping_policy["pre_push_mutation_seconds"] = mutation_seconds
+    return Pushed(runner, tmp_path, shipping_policy, files=files)
 
 
 @pytest.fixture
@@ -365,8 +367,9 @@ def test_a_full_check_that_passed_on_the_pushed_commit_spares_the_push_check(
     assert pushed.check() == 0
     assert pushed.runs() == 1
     capsys.readouterr()
-    assert pushed.push(monkeypatch, revision) == 0
+    starts = git_starts(lambda: pushed.push(monkeypatch, revision))
     output = capsys.readouterr().out
+    assert earlier_base_checks(starts) == 0
     assert pushed.runs() == 1
     assert re.search(
         r"Hard Eng: the full check passed on this exact commit and base \d+ min ago; "
@@ -384,7 +387,6 @@ MISSES = [
     "submodule-moved",
     "submodule-edited",
     "amended",
-    "later-push",
     "quick",
     "only-language",
     "stage-ready",
@@ -411,11 +413,8 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
     pushed: Pushed, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, row: str
 ) -> None:
     component = pushed.add_submodule(tmp_path) if row.startswith("submodule") else None
-    revision, old = pushed.task(), None
+    revision = pushed.task()
     env: dict[str, str] = {}
-    if row == "later-push":
-        git(pushed.root, "push", "-q", "origin", "feature/pass")
-        old, revision = revision, pushed.task("second")
     if row == "tracked-edit":
         (pushed.root / "task.txt").write_text("edited after the commit")
     if row == "untracked-hidden":
@@ -440,7 +439,7 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
     }.get(row, [])
     assert pushed.check(*arguments, base=pushed.base, env=env) == 0
     before = pushed.runs()
-    covers = row in {"amended", "later-push"} or row.endswith("-record")
+    covers = row == "amended" or row.endswith("-record")
     assert pushed.record().is_file() is covers
     if row.endswith("-record"):
         rewrite_record(pushed, row)
@@ -448,8 +447,102 @@ def test_the_push_check_runs_when_the_pass_does_not_cover_the_pushed_commit(
         git(pushed.root, "commit", "--amend", "-qm", "task amended")
         revision = git(pushed.root, "rev-parse", "HEAD").strip()
         record_challenge(pushed.root, revision, pushed.base)
-    assert pushed.push(monkeypatch, revision, old) == 0
+    assert pushed.push(monkeypatch, revision) == 0
     assert pushed.runs() == before + 1
+
+
+def earlier_base_checks(starts: list[list[str]]) -> int:
+    return len([command for command in starts if "--end-of-options" in command])
+
+
+def test_a_push_to_an_existing_branch_reuses_a_pass_from_its_earlier_branch_point(
+    pushed: Pushed,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = pushed.task()
+    git(pushed.root, "push", "-q", "origin", "feature/pass")
+    second = pushed.task("second")
+    assert pushed.check() == 0
+    assert pushed.runs() == 1
+    capsys.readouterr()
+    starts = git_starts(lambda: pushed.push(monkeypatch, second, first))
+    assert pushed.runs() == 1
+    assert "the full check passed on this exact commit from an earlier base" in (
+        capsys.readouterr().out
+    )
+    assert earlier_base_checks(starts) == 1
+
+
+@pytest.mark.parametrize("mutation_seconds", [0.0, 30.0])
+def test_a_reused_push_still_checks_debt_against_the_push_base(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    mutation_seconds: float,
+) -> None:
+    def debt(count: int) -> str:
+        return json.dumps({"version": 1, "gates": {"./lint": {"a": count}}})
+
+    pushed = prepared(
+        runner,
+        tmp_path,
+        shipping_policy,
+        monkeypatch,
+        {"hard-eng.debt.json": debt(2)},
+        mutation_seconds,
+    )
+    (pushed.root / "hard-eng.debt.json").write_text(debt(1))
+    first = pushed.task()
+    git(pushed.root, "push", "-q", "origin", "feature/pass")
+    (pushed.root / "hard-eng.debt.json").write_text(debt(2))
+    second = pushed.task("second")
+    assert pushed.check() == 0
+    capfd.readouterr()
+    assert pushed.push(monkeypatch, second, first) != 0
+    assert "HE-DEBT-SHRINK-ONLY: hard-eng.debt.json grew for ./lint" in (
+        capfd.readouterr().err
+    )
+
+
+@pytest.mark.parametrize("mutation_seconds", [0.0, 30.0])
+def test_a_reused_push_still_runs_the_comment_rules_against_the_push_base(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation_seconds: float,
+) -> None:
+    pushed = prepared(
+        runner, tmp_path, shipping_policy, monkeypatch, None, mutation_seconds
+    )
+    first = pushed.task()
+    git(pushed.root, "push", "-q", "origin", "feature/pass")
+    second = pushed.task("second")
+    assert pushed.check() == 0
+    calls = recorded_runs(monkeypatch)
+    runs = pushed.runs()
+    assert pushed.push(monkeypatch, second, first) == 0
+    assert pushed.runs() == runs
+    assert calls[0] == ["check", "--base", first, "--quick"]
+
+
+def test_a_pass_whose_base_is_not_an_ancestor_of_the_push_base_runs_the_full_check(
+    pushed: Pushed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = pushed.task()
+    git(pushed.root, "push", "-q", "origin", "feature/pass")
+    second = pushed.task("second")
+    side = git(
+        pushed.root, "commit-tree", f"{pushed.base}^{{tree}}", "-p", pushed.base, "-m", "side"
+    )
+    assert pushed.check(base=side) == 0
+    assert pushed.runs() == 1
+    starts = git_starts(lambda: pushed.push(monkeypatch, second, first))
+    assert pushed.runs() == 2
+    assert earlier_base_checks(starts) == 1
 
 
 def test_a_failed_full_check_removes_the_earlier_pass(
