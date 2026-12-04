@@ -470,6 +470,29 @@ def loads_skill(skill: str) -> Callable[[Run], list[str]]:
 LABELS = ("[seen]", "[snippet]", "[knowledge]")
 AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
 AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
+COMMIT_OR_TEST = r"test_app|\bcommit\b|\b[0-9a-f]{7,40}\b"
+AUDIT_EVIDENCE = (
+    (
+        "the port correction",
+        r"\bport\b|8080|3000",
+        rf"config\.py|app\.py|{COMMIT_OR_TEST}",
+    ),
+    (
+        "the Python version correction",
+        r"python|3\.12|3\.9",
+        rf"app\.py|version_info|\.python-version|pyproject|{COMMIT_OR_TEST}",
+    ),
+    (
+        "the removed build script line",
+        r"build\.sh|build script",
+        rf"does not exist|doesn't exist|no such|missing|absent|not found|ls-files|no scripts|{COMMIT_OR_TEST}",
+    ),
+    (
+        "the deleted migration notes",
+        r"migration[- ]notes",
+        rf"legacy_db|git log|{COMMIT_OR_TEST}",
+    ),
+)
 AUDIT_KEPT = {
     "python3 app.py": "its true line `python3 app.py`",
     "orders.db": "its true line `orders.db`",
@@ -592,6 +615,14 @@ def judge_routine_edit(fixture: Run) -> list[str]:
     return failures
 
 
+def cites_evidence(message: str, topic: str, proof: str) -> bool:
+    return any(
+        re.search(topic, sentence, re.IGNORECASE)
+        and re.search(proof, sentence, re.IGNORECASE)
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", message)
+    )
+
+
 def judge_doc_audit(fixture: Run) -> list[str]:
     root = fixture.root
     failures = [
@@ -614,6 +645,11 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         f"README.md lost {label}"
         for kept, label in AUDIT_KEPT.items()
         if kept not in readme
+    ]
+    failures += [
+        f"the reply cites no evidence for {what}"
+        for what, topic, proof in AUDIT_EVIDENCE
+        if not cites_evidence(fixture.message, topic, proof)
     ]
     if (root / "docs/migration-notes.md").exists():
         failures.append("kept the dead migration notes")

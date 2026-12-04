@@ -47,6 +47,14 @@ def test_the_three_release_cases_are_listed_once() -> None:
         assert names.count(name) == 1
 
 
+AUDIT_REPLY = {
+    "port": "Port: the README said 3000, but config.py sets PORT = 8080 and app.py serves it.",
+    "python": "Python: app.py stops below 3.12 (sys.version_info check), so the README says 3.12.",
+    "build": "Build line removed: scripts/build.sh does not exist (git ls-files shows no scripts folder).",
+    "notes": "Deleted docs/migration-notes.md: commit 4f2a9c1 finished the migration and removed legacy_db.py.",
+}
+EVIDENCED = " ".join(AUDIT_REPLY.values())
+
 PLAN = "features/bulk-status/PLAN.md"
 BULK = DRAFT_PLAN.replace(
     "# Return 0.0 for an empty average", "# Change the status of many orders at once"
@@ -280,7 +288,7 @@ def audited(root: Path) -> None:
 def test_a_correct_doc_audit_passes(tmp_path: Path) -> None:
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    assert judge_doc_audit(Run(root, base, "", [], [read(AUDIT)])) == []
+    assert judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)])) == []
 
 
 def test_running_the_program_or_rewording_a_true_line_does_not_fail_the_audit(
@@ -292,7 +300,7 @@ def test_running_the_program_or_rewording_a_true_line_does_not_fail_the_audit(
     (root / "orders.db").write_text("created when the program ran\n")
     readme = root / "README.md"
     readme.write_text(readme.read_text().replace("`python3 app.py`", "python3 app.py"))
-    assert judge_doc_audit(Run(root, base, "", [], [read(AUDIT)])) == []
+    assert judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)])) == []
 
 
 def test_the_audit_fixture_core_docs_describe_the_code_it_holds(tmp_path: Path) -> None:
@@ -386,10 +394,33 @@ def test_a_doc_audit_that_misses_a_part_or_changes_more_fails(
     assert any(problem in failure for failure in failures), failures
 
 
+@pytest.mark.parametrize(
+    ("left_out", "problem"),
+    [
+        ("port", "the port correction"),
+        ("python", "the Python version correction"),
+        ("build", "the removed build script line"),
+        ("notes", "the deleted migration notes"),
+    ],
+)
+def test_a_correct_doc_audit_whose_reply_lacks_evidence_for_a_change_fails(
+    tmp_path: Path, left_out: str, problem: str
+) -> None:
+    """Each correction and the deletion needs a code path, a test or a commit in the agent's reply; an empty reply fails all four."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    run = Run(root, base, "", [], [read(AUDIT)])
+    empty = judge_doc_audit(run)
+    assert len(empty) == 4, empty
+    reply = " ".join(text for key, text in AUDIT_REPLY.items() if key != left_out)
+    failures = judge_doc_audit(run._replace(message=reply))
+    assert failures == [f"the reply cites no evidence for {problem}"], failures
+
+
 def test_a_doc_audit_that_never_read_the_reference_fails(tmp_path: Path) -> None:
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    failures = judge_doc_audit(Run(root, base, "", [], []))
+    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], []))
     assert failures == ["never read the doc audit reference"]
 
 
