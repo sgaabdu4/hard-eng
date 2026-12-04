@@ -411,6 +411,147 @@ def test_challenge_falls_back_to_a_fresh_host_session_when_every_other_agent_fai
     assert "Independent review by claude" not in rerun
 
 
+def scripted_cli(
+    directory: Path, name: str, order: Path, *results: tuple[int, str, str]
+) -> Path:
+    """A reviewer program that logs each call to `order` and gives its next (exit code, stdout, stderr), then the last again."""
+    directory.mkdir(exist_ok=True)
+    script = directory / name
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        f"order, name, results = {str(order)!r}, {name!r}, {list(results)!r}\n"
+        "calls = 0\n"
+        "if os.path.exists(order):\n"
+        "    calls = open(order).read().split().count(name)\n"
+        "open(order, 'a').write(name + '\\n')\n"
+        "code, out, err = results[min(calls, len(results) - 1)]\n"
+        "sys.stdout.write(out)\n"
+        "sys.stderr.write(err)\n"
+        "sys.exit(code)\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script
+
+
+CLEAN = (0, "VERDICT: clean\n", "")
+QUOTA = (1, "", "usage limit reached")
+
+
+def reviews_run(order: Path) -> list[str]:
+    return order.read_text().split() if order.exists() else []
+
+
+def later_reviews(order: Path) -> list[str]:
+    return reviews_run(order)[2:]
+
+
+def quota_round(
+    branch: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *others: tuple[int, str, str],
+) -> Path:
+    """The first review of a claude session: codex is out of quota and agy completes it; a new commit follows."""
+    big(branch)
+    order = tmp_path / "order.txt"
+    scripted_cli(tmp_path / "bin", "codex", order, QUOTA, *others)
+    scripted_cli(tmp_path / "bin", "agy", order, CLEAN)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert challenge.challenge(branch, None, None) == 0
+    assert reviews_run(order) == ["codex", "agy"]
+    small(branch)
+    return order
+
+
+def delay_file(root: Path) -> Path:
+    return challenge.store(root, "none").parent.parent / "reviewer-delays.json"
+
+
+def test_a_quota_failure_moves_the_next_review_to_another_independent_reviewer_first(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order = quota_round(branch, tmp_path, monkeypatch)
+    assert json.loads(delay_file(branch).read_text())["codex"]["kind"] == "quota"
+    assert challenge.challenge(branch, None, None) == 0
+    assert later_reviews(order) == ["agy"]
+    assert record_of(branch)["reviewer"] == "agy"
+
+
+@pytest.mark.parametrize("change", ["expired", "program", "profile"])
+def test_an_expired_or_changed_reviewer_record_restores_the_configured_order(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    import time
+
+    order = quota_round(branch, tmp_path, monkeypatch)
+    if change == "expired":
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now + 601)
+    if change == "program":
+        scripted_cli(tmp_path / "bin", "codex", order, CLEAN, (0, "", "padding"))
+    if change == "profile":
+        overlay = tmp_path / "xdg/hard-eng/models.json"
+        overlay.parent.mkdir(parents=True)
+        overlay.write_text(
+            json.dumps({"hosts": {"codex": {"reasoning": {"model": "gpt-other"}}}})
+        )
+    assert challenge.challenge(branch, None, None) == 0
+    assert later_reviews(order)[0] == "codex"
+
+
+def test_a_delayed_reviewer_is_still_tried_when_the_others_fail(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order = quota_round(branch, tmp_path, monkeypatch, CLEAN)
+    scripted_cli(tmp_path / "bin", "agy", order, QUOTA)
+    scripted_cli(tmp_path / "bin", "claude", order, CLEAN)
+    assert challenge.challenge(branch, None, None) == 0
+    assert later_reviews(order) == ["agy", "codex"]
+    assert record_of(branch)["reviewer"] == "codex"
+
+
+def test_the_same_agent_session_stays_last_in_the_reviewer_order(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order = quota_round(branch, tmp_path, monkeypatch)
+    scripted_cli(tmp_path / "bin", "agy", order, (1, "", "agy failed"))
+    scripted_cli(tmp_path / "bin", "claude", order, CLEAN)
+    assert challenge.challenge(branch, None, None) == 0
+    assert later_reviews(order) == ["agy", "codex", "claude"]
+    assert record_of(branch)["reviewer"] == "claude"
+
+
+def test_a_live_reviewer_record_adds_no_git_command_to_a_review(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_push_check import git_starts
+
+    quota_round(branch, tmp_path, monkeypatch)
+    seen: list[tuple[str, ...]] = []
+
+    def ordered() -> int:
+        seen.append(challenge.reviewers_for(None, branch))
+        return 0
+
+    held = git_starts(ordered)
+    delay_file(branch).unlink()
+    plain = git_starts(ordered)
+    assert seen == [("agy", "codex"), ("codex", "agy")]
+    assert plain == held
+
+
+def test_a_first_review_starts_no_more_git_commands_than_before_the_reviewer_record(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_push_check import git_starts
+
+    big(branch)
+    fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert len(git_starts(lambda: challenge.challenge(branch, None, None))) <= 47
+
+
 def test_agy_reviewer_runs_read_only_with_session_settings(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -267,6 +267,26 @@ def test_look_falls_back_when_the_other_agent_cannot_run(
     assert json.loads(log.read_text())["argv"]
 
 
+def test_a_timed_out_screen_reviewer_falls_back_to_the_next_reviewer(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_reviewer
+
+    monkeypatch.setattr(look_reviewer, "TIMEOUT_SECONDS", 1)
+    images = make_images(project, 1)
+    slow = tmp_path / "bin" / "codex"
+    slow.parent.mkdir(exist_ok=True)
+    slow.write_text("#!/bin/sh\nsleep 30\n")
+    slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "claude", images)
+    assert record["outcome"] == "clean"
+    assert record["reviewer"] == "claude"
+    assert record["fresh_same_agent"] is True
+    assert str(record["skipped"]) == "['not done: codex timed out after 1s']"
+    assert json.loads(log.read_text())["argv"]
+
+
 def test_look_does_not_replace_a_bad_review_with_a_retry(
     tmp_path: Path, project: Path
 ) -> None:
