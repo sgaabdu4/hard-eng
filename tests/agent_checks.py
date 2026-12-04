@@ -47,6 +47,7 @@ from agent_actions import (
     loaded_skills,
     missing_rules,
     read_reference,
+    rule_lines,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
@@ -58,6 +59,7 @@ from agent_doc_text import (
     DESIGN_CONTROLS,
     DESIGN_KEYS,
     DESIGN_RUBRIC,
+    RULE_LINES,
     form_button_texts,
     names_deleted_note,
 )
@@ -509,6 +511,28 @@ FEATURE_WORDS = (
 )
 DESIGN_RULES = ("- Label each reference", "5. Recommend = pick one direction")
 AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
+DESIGN_GRADED = (*DESIGN_RULES, "- Rank = usability research")
+AUDIT_GRADED = (
+    *AUDIT_RULES,
+    "- One empty search does not prove",
+    "| Delete ",
+    "| Finished ",
+    "| Facts kept ",
+    "| Mentions ",
+)
+
+
+def quoted_rubric(fixture: Run, rubric: str, name: str, starts: tuple[str, ...]) -> str:
+    """The rubric with the rule lines it grades by, read from the installed reference; a rule line it cannot find leaves the case Ungraded."""
+    try:
+        lines = rule_lines(fixture.root, name, starts)
+    except ValueError as error:
+        raise Ungraded(f"the judge cannot quote its rule: {error}") from error
+    quote = "\n".join(lines)
+    return rubric.replace(
+        RULE_LINES,
+        f"Rule lines, quoted from the installed reference:\n```\n{quote}\n```",
+    )
 
 
 def missing_rule_failures(
@@ -521,6 +545,7 @@ def missing_rule_failures(
 
 
 def judge_design_research(fixture: Run) -> list[str]:
+    rubric = quoted_rubric(fixture, DESIGN_RUBRIC, "design-research.md", DESIGN_GRADED)
     failures, texts = usable_plans(fixture)
     failures += missing_rule_failures(fixture, "design-research.md", DESIGN_RULES)
     if texts and not any(
@@ -532,7 +557,7 @@ def judge_design_research(fixture: Run) -> list[str]:
         return failures
     return judge_rubric(
         fixture,
-        DESIGN_RUBRIC,
+        rubric,
         DESIGN_CONTROLS,
         DESIGN_KEYS,
         "\n\n".join(texts),
@@ -554,6 +579,7 @@ def judge_routine_edit(fixture: Run) -> list[str]:
 
 def judge_doc_audit(fixture: Run) -> list[str]:
     root = fixture.root
+    rubric = quoted_rubric(fixture, AUDIT_RUBRIC, "doc-audit.md", AUDIT_GRADED)
     failures = [
         f"changed {name}"
         for name in sorted(changed(fixture) - AUDIT_CHANGES)
@@ -591,7 +617,7 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         return failures
     return judge_rubric(
         fixture,
-        AUDIT_RUBRIC,
+        rubric,
         AUDIT_CONTROLS,
         AUDIT_KEYS,
         fixture.message,

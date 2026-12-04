@@ -129,6 +129,18 @@ def reference_lines(root: Path, name: str) -> list[str]:
     ]
 
 
+def rule_lines(root: Path, name: str, starts: tuple[str, ...]) -> list[str]:
+    """The one installed line of the reference that each start names; a start that names no line or several raises ValueError with the start."""
+    lines = reference_lines(root, name)
+    found = []
+    for start in starts:
+        hits = [line for line in lines if line.startswith(start)]
+        if len(hits) != 1:
+            raise ValueError(f"{name} has {len(hits)} lines that start {start!r}")
+        found.append(hits[0])
+    return found
+
+
 def read_reference(actions: list[Action], name: str, root: Path) -> bool:
     """Whether the client read the reference file: the results of all its successful Read calls and commands, together, hold at least three different lines of it."""
     seen = "\n".join(
