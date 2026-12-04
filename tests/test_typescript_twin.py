@@ -11,22 +11,40 @@ from types import ModuleType
 import gate_times
 import pytest
 from gate_config import Gate, Group
-from gate_schedule import gate_order, waits
+from gate_schedule import gate_order
 from test_gate_speed import packages
 
 FLAGS = ["--noEmit", "--strict"]
 VERSION = "Version 5.9.3"
 
 
-def compiler(path: Path, version: str, log: Path, name: str, code: int = 0) -> None:
-    """A fake `tsc`: it prints its version, or logs one run under its name and exits with `code`."""
+def compiler(
+    path: Path,
+    version: str,
+    log: Path,
+    name: str,
+    code: int = 0,
+    meet: tuple[Path, Path] | None = None,
+) -> None:
+    """A fake `tsc`: it prints its version, or logs one run under its name and exits with `code`; with `meet` it also fails unless the other compiler starts within 10 s."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    wait = ""
+    if meet is not None:
+        wait = (
+            "import time, pathlib\n"
+            f"pathlib.Path({str(meet[0])!r}).touch()\n"
+            "end = time.monotonic() + 10\n"
+            f"while not pathlib.Path({str(meet[1])!r}).exists():\n"
+            "    if time.monotonic() > end: sys.exit(9)\n"
+            "    time.sleep(0.02)\n"
+        )
     path.write_text(
         f"#!{sys.executable}\n"
         "import sys\n"
         "if sys.argv[1:] == ['--version']:\n"
         f"    print({version!r}); sys.exit(0)\n"
         f"open({str(log)!r}, 'a').write({name!r} + '\\n')\n"
+        f"{wait}"
         f"sys.exit({code})\n"
     )
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -113,6 +131,34 @@ def test_a_failing_strict_check_gives_its_twin_the_same_failure(
     )
 
 
+def test_two_compilers_of_different_versions_run_side_by_side(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "runs.log"
+    first, second = tmp_path / "managed-started", tmp_path / "local-started"
+    compiler(tmp_path / "bin/tsc", VERSION, log, "managed", meet=(first, second))
+    compiler(
+        tmp_path / "app/node_modules/.bin/tsc",
+        "Version 5.8.0",
+        log,
+        "local",
+        meet=(second, first),
+    )
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+
+    def run_command(group: Group, gate: Gate, *_: object) -> bool:
+        done = subprocess.run(
+            gate["command"], cwd=runner.ROOT / group["path"], check=False
+        )
+        return done.returncode != 0
+
+    monkeypatch.setattr(runner, "run_gate", run_command)
+    group = twin_group()
+    packages(tmp_path, monkeypatch, {**group, "depends_on": []})
+    assert runner.run_gates([group], 60, None) is False
+    assert sorted(log.read_text().split()) == ["local", "managed"]
+
+
 @pytest.mark.parametrize(
     "case", ["other flags", "version unreadable", "projects fan out"]
 )
@@ -137,12 +183,13 @@ def test_any_difference_between_the_two_runs_runs_both(
     assert sorted(runs) == ["local", "managed"]
 
 
-def test_the_twin_waits_for_the_strict_check_wherever_the_config_lists_it() -> None:
+def test_the_twin_is_ordered_after_the_strict_check_wherever_the_config_lists_it() -> (
+    None
+):
     group = twin_group()
     strict, copy = group["checks"][1], group["checks"][0]
     order = gate_order([(group, copy), (group, strict)])
     assert [gate["name"] for _, gate in order] == ["types", "project-types"]
-    assert waits(order[0], order[1], {})
 
 
 def test_a_reused_result_records_no_gate_time(
