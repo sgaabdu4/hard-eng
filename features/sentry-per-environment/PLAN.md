@@ -8,13 +8,14 @@ A project that declares environments (HE-ENV-CONFIG active) and has a hosted env
 
 ## Sources + coverage
 
-Sources: maintainer message of 2026-12-04 "just realised in stagin prod and local env, sentry should also be set as well right, use a opus 5.5 subagent and maybe we need to update hard-eng, if not feel free to rehect me" read in full; maintainer message of 2026-12-04 "building -flutter-apps skill is our own skill so feel free to update that if you want" read in full; the Opus research report on the gap (env-config.md:12-19 has no error tracker rule; `env_config_parity._is_sentry_dsn` already reads a DSN) read in full.
-Reviewer: N/A — one short message; the report only located the gap, and each fact it gave is checked in Repository context.
+Sources: maintainer message of 2026-12-04 "just realised in stagin prod and local env, sentry should also be set as well right, use a opus 5.5 subagent and maybe we need to update hard-eng, if not feel free to rehect me" read in full; maintainer message of 2026-12-04 "building -flutter-apps skill is our own skill so feel free to update that if you want" read in full.
+Reviewer: A second reader read only the two messages and this plan. It found 1 missing item (the Opus subagent request), 1 unmarked addition (two review-only rule lines) and 1 contradiction (local partly declines the ask without saying so): a row was added, the two lines were removed, and the local row now says it declines that part.
 Deliverables: None
 
 - Sentry in staging: In scope — A hosted environment file without a Sentry DSN fails the full check
 - Sentry in production: In scope — A hosted environment file without a Sentry DSN fails the full check
-- Sentry in local: Proposal — local sends no events: `local.json` holds the DSN key as null, because local errors are noise in the shared project and the tracker must stay quiet; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
+- Sentry in local: Proposal — this declines the local part of the ask, as the maintainer invited ("feel free to rehect me"): `local.json` holds the DSN key as null and sends no events, because local errors are noise in the shared project; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
+- Opus subagent: Proposal — met by the gap research, which ran on Opus; the build follows the model-roles rule (a Sonnet builder, the implementation role); yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Flutter skill provider table: In scope — A hosted Hard Eng Flutter app is told to report to Sentry
 - Events tagged by environment: Proposal — the DSN's sibling `environment` must equal the file name, so staging and production events stay apart in one Sentry project; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 
@@ -34,7 +35,6 @@ Decisions:
 - `local.json`: every key path that holds a DSN in a hosted file must hold null in `local.json` (parity already requires the same key paths, and null is allowed only in `local.json`).
 - One finding per file, at `<file>:1`, naming the fix: add `sentry.dsn` and `sentry.environment` with the file name; or set the local value to null.
 - The check runs where `validate_env_files` runs today: the full check, `check --quick` when an environment file changes, and the `env-config` command. Session start and a quiet Stop load no new module and make no new call.
-- Rule text adds two review-only lines: send no personal data by default and scrub custom fields; production alerts reach a named person.
 - Flutter skill: its provider table lets a Crashlytics-only app skip Sentry. In its own repository and its own PR (owned skill repositories change through their own PRs), a project with hosted `environments/` files reports to Sentry: Sentry only, or accepted dual reporting when Crashlytics stays. The repository's own checks prove it.
 Authority: Autonomous within the maintainer's request; commits, push and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green. The release to `main` follows the release cadence rule, with a notice to each client coordinator first.
 
@@ -47,7 +47,8 @@ Authority: Autonomous within the maintainer's request; commits, push and the reb
 - [ ] A self-hosted Sentry DSN under a `sentry` key passes → `tests/test_env_config_files.py::test_a_self_hosted_sentry_dsn_passes`.
 - [ ] The secret scans pass a DSN under `sentry.dsn` → N/A — a real `gitleaks` run of the `secrets-files` gate on a fixture with a hosted DSN, recorded in Verification.
 - [ ] A hosted Hard Eng Flutter app is told to report to Sentry → N/A — a rule text change in the building-flutter-apps repository, merged through its own PR with its checks passing; recorded in Verification.
-- [ ] Session start and a quiet Stop are unchanged → `tests/test_gate_speed.py` (existing pins) pass unchanged.
+- [ ] A quiet Stop starts no more git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
+- [ ] Session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
 
 ## Baseline + execution
 
