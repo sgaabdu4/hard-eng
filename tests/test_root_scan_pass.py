@@ -176,6 +176,60 @@ def test_the_root_scan_keeps_every_file_that_a_missing_pack_may_scan(
     ]
 
 
+def test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_dart_package(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    groups = dart_monorepo(repo)
+    (repo / ".gitignore").write_text("ios/\n")
+    (repo / "pure/ios").mkdir()
+    (repo / "pure/ios/Runner.swift").write_text("x\n")
+    every = list(groups.values())
+    for layout in ("with other files", "only Dart packages"):
+        if layout == "only Dart packages":
+            for name in ("root_tool.ts", "app/web/index.html", ".gitignore"):
+                (repo / name).unlink()
+            (repo / ".git/info/exclude").write_text("ios/\n")
+        for targets in (["pure/ios/Runner.swift"], ["pure/ios/Runner.swift", "."]):
+            gate = security_gate("p/javascript", SECURITY_RULES)
+            gate["command"] = [*gate["command"][:-1], *targets]
+            command = hot_paths.semgrep_options(
+                repo, groups["root"], gate, gate["command"], every=every, selected=every
+            )
+            assert command, (layout, targets)
+            assert "--exclude=/pure/" not in command, (layout, targets)
+
+
+def test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_package_that_scans_itself(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    init(repo)
+    for name in ("root_tool.ts", "web/lib/main.ts", "web/gen/out.ts"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("x\n")
+    (repo / ".gitignore").write_text("gen/\n")
+    groups: list[Group] = [
+        {"path": ".", "checks": []},
+        {
+            "path": "web",
+            "checks": [security_gate("p/javascript", f"../{SECURITY_RULES}")],
+        },
+    ]
+    for targets, kept in (
+        (["."], False),
+        (["web/gen/out.ts"], True),
+        (["web/gen/out.ts", "."], True),
+    ):
+        gate = security_gate("p/javascript", SECURITY_RULES)
+        gate["command"] = [*gate["command"][:-1], *targets]
+        groups[0]["checks"] = [gate]
+        command = hot_paths.semgrep_options(
+            repo, groups[0], gate, gate["command"], every=groups, selected=groups
+        )
+        assert ("--exclude=/web/" not in command) is kept, targets
+
+
 def test_the_root_scan_keeps_an_extensionless_executable_that_a_missing_pack_scans(
     tmp_path: Path,
 ) -> None:
