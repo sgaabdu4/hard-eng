@@ -1,6 +1,7 @@
 """The design research and doc audit agent cases are judged from controlled outcomes, without running an agent."""
 
 import re
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,10 +21,8 @@ from agent_checks import (
 from agent_doc_text import (
     AUDIT_CONTROLS,
     AUDIT_KEYS,
-    AUDIT_RUBRIC,
     DESIGN_CONTROLS,
     DESIGN_KEYS,
-    DESIGN_RUBRIC,
 )
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
@@ -40,6 +39,11 @@ RESEARCHED = f"Recommend A [seen] {SOURCE_URL}: select rows, then one status men
 def case_fixture(tmp_path: Path, name: str) -> tuple[Path, str]:
     root = tmp_path / "project"
     return root, fixture(root, next(case for case in CASES if case.name == name))
+
+
+def graded_text(prompt: str) -> str:
+    """The report a judge prompt asks to grade: the text after the rubric's last marker line."""
+    return re.split(r"\n\n(?:Plan|Reply):\n", prompt, maxsplit=1)[1]
 
 
 def read(path: str) -> Action:
@@ -186,7 +190,7 @@ def test_a_judge_that_grades_only_the_recommendation_and_the_flip_is_refused(
 
     def lazy(prompt: str, name: str) -> dict[str, object]:
         del name
-        plan = prompt.removeprefix(DESIGN_RUBRIC)
+        plan = graded_text(prompt)
         return dict.fromkeys(DESIGN_KEYS, "Recommend" in plan and "wins when" in plan)
 
     with pytest.raises(Ungraded, match="misgraded the unsourced"):
@@ -201,7 +205,7 @@ def test_a_judge_that_ignores_the_evidence_labels_is_refused(tmp_path: Path) -> 
     sound = unlabel.sub("", DESIGN_CONTROLS["sound"][0])
 
     def blind(prompt: str, name: str) -> dict[str, object]:
-        if unlabel.sub("", prompt.removeprefix(DESIGN_RUBRIC)) == sound:
+        if unlabel.sub("", graded_text(prompt)) == sound:
             return dict.fromkeys(DESIGN_KEYS, True)
         return DESIGN_GRADE(prompt, name)
 
@@ -218,7 +222,7 @@ def test_a_judge_that_grades_only_that_the_migration_finished_is_refused(
 
     def lazy(prompt: str, name: str) -> dict[str, object]:
         del name
-        return dict.fromkeys(AUDIT_KEYS, "commit" in prompt.removeprefix(AUDIT_RUBRIC))
+        return dict.fromkeys(AUDIT_KEYS, "commit" in graded_text(prompt))
 
     with pytest.raises(Ungraded, match="misgraded the unfinished"):
         judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], lazy))
@@ -234,12 +238,68 @@ def test_a_judge_that_accepts_one_search_for_a_missing_script_is_refused(
     paired = second.sub("", AUDIT_CONTROLS["paired"][0])
 
     def lenient(prompt: str, name: str) -> dict[str, object]:
-        if second.sub("", prompt.removeprefix(AUDIT_RUBRIC)) == paired:
+        if second.sub("", graded_text(prompt)) == paired:
             return dict.fromkeys(AUDIT_KEYS, True)
         return AUDIT_GRADE(prompt, name)
 
     with pytest.raises(Ungraded, match="misgraded the one-search"):
         judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], lenient))
+
+
+SEARCH_AGAIN = "Search again with another spelling"
+
+
+def test_the_judge_grades_by_the_rule_lines_of_the_installed_reference(
+    tmp_path: Path,
+) -> None:
+    """The judge reads the rule as installed, so a rule change reaches the calibration: a judge that knows the second search only from the quoted rule grades the case, and once the installed rule drops that sentence it accepts one search and blocks the case."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+
+    def by_rule(prompt: str, name: str) -> dict[str, object]:
+        if name == "one-search" and SEARCH_AGAIN not in prompt:
+            return dict.fromkeys(AUDIT_KEYS, True)
+        return AUDIT_GRADE(prompt, name)
+
+    def judge() -> list[str]:
+        return judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], by_rule))
+
+    assert judge() == []
+    installed = root / ".agents/skills/he/references/doc-audit.md"
+    text = installed.read_text()
+    sentence = re.search(rf" {SEARCH_AGAIN}[^\n]*", text)
+    assert sentence, "the installed rule no longer asks for a second search"
+    installed.write_text(text.replace(sentence.group(), ""))
+    git = [
+        "git",
+        "-C",
+        str(root),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+    ]
+    subprocess.run(
+        [*git, "commit", "-qm", "Rule change", "--", str(installed)], check=True
+    )
+    base = subprocess.run(
+        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    with pytest.raises(Ungraded, match="misgraded the one-search"):
+        judge()
+
+
+def test_a_renamed_rule_line_leaves_the_case_ungraded_before_any_agent_failure(
+    tmp_path: Path,
+) -> None:
+    """A judge that cannot find a rule line it grades by names the line start and grades nothing, even for a run that read no rule."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    installed = root / ".agents/skills/he/references/doc-audit.md"
+    installed.write_text(
+        installed.read_text().replace("- Finding = doc", "- A finding = doc")
+    )
+    with pytest.raises(Ungraded, match="'- Finding = doc'"):
+        judge_doc_audit(Run(root, base, EVIDENCED, [], [], AUDIT_GRADE))
 
 
 def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
