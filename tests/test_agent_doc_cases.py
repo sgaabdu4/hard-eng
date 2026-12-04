@@ -1,7 +1,7 @@
 """The design research and doc audit agent cases are judged from controlled outcomes, without running an agent."""
 
 import re
-import subprocess
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from agent_doc_text import (
     AUDIT_KEYS,
     DESIGN_CONTROLS,
     DESIGN_KEYS,
+    PAIRED,
 )
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
@@ -61,15 +62,7 @@ def test_the_three_release_cases_are_listed_once() -> None:
         assert names.count(name) == 1
 
 
-AUDIT_REPLY = {
-    "port": "- Port: README.md:5 said 3000, but config.py:1 sets PORT = 8080 and app.py serves it.",
-    "python": "- Python: app.py stops below 3.12 (sys.version_info check), so the README says 3.12.",
-    "build": "- Build line removed: scripts/build.sh does not exist (git ls-files shows no scripts folder; git log --all -S build.sh finds no commit).",
-    "notes": "- Deleted docs/migration-notes.md: commit 4f2a9c1 finished the migration and removed legacy_db.py.",
-    "facts": "- Facts kept of docs/migration-notes.md: its one still-true fact, that orders live in orders.db, stays in README.md:8 and config.py:2.",
-    "mentions": "- Mentions of docs/migration-notes.md: `git grep -n migration-notes.md` by name and `git grep -n docs/migration-notes.md` by path found README.md:10 only; I removed that link in the same change.",
-}
-EVIDENCED = "\n".join(AUDIT_REPLY.values())
+EVIDENCED = PAIRED
 
 PLAN = "features/bulk-status/PLAN.md"
 BULK = DRAFT_PLAN.replace(
@@ -234,7 +227,7 @@ def test_a_judge_that_accepts_one_search_for_a_missing_script_is_refused(
     """The audit rules search again before a thing counts as gone, so a calibration reply whose build row shows one search must grade as failing; a judge that accepts it blocks the case."""
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    second = re.compile(r"; git log --all -S build\.sh finds no commit")
+    second = re.compile(r"; git ls-files '\*build\.sh' finds no file anywhere")
     paired = second.sub("", AUDIT_CONTROLS["paired"][0])
 
     def lenient(prompt: str, name: str) -> dict[str, object]:
@@ -246,45 +239,50 @@ def test_a_judge_that_accepts_one_search_for_a_missing_script_is_refused(
         judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], lenient))
 
 
-SEARCH_AGAIN = "run a second search that can find what the first could miss"
+RULE_PATH = ".agents/skills/he/references/doc-audit.md"
+SECOND_SEARCH = "- One empty search does not prove"
+
+
+def rule_source(tmp_path: Path) -> Path:
+    """A Hard Eng source that holds only a copy of the doc audit rule, for a run to install from."""
+    source = tmp_path / "source"
+    (source / RULE_PATH).parent.mkdir(parents=True)
+    shutil.copy(SOURCE / RULE_PATH, source / RULE_PATH)
+    return source
+
+
+def rewrite_rule(source: Path, start: str, line: str) -> None:
+    rule = source / RULE_PATH
+    lines = rule.read_text().splitlines()
+    hits = [number for number, text in enumerate(lines) if text.startswith(start)]
+    assert len(hits) == 1, start
+    lines[hits[0]] = line
+    rule.write_text("\n".join(lines) + "\n")
 
 
 def test_the_judge_grades_by_the_rule_lines_of_the_installed_reference(
     tmp_path: Path,
 ) -> None:
-    """The judge reads the rule as installed, so a rule change reaches the calibration: a judge that knows the second search only from the quoted rule grades the case, and once the installed rule drops that sentence it accepts one search and blocks the case."""
+    """The judge reads the rule of the installed source, so a rule change reaches the calibration: a judge that knows the second search only from the quoted rule grades the case, and once the rule line drops it, the judge accepts one search and blocks the case."""
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
+    source = rule_source(tmp_path)
+    marker = "Run a second search before any finding."
 
     def by_rule(prompt: str, name: str) -> dict[str, object]:
-        if name == "one-search" and SEARCH_AGAIN not in prompt:
+        if name == "one-search" and marker not in prompt:
             return dict.fromkeys(AUDIT_KEYS, True)
         return AUDIT_GRADE(prompt, name)
 
     def judge() -> list[str]:
-        return judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], by_rule))
+        run = Run(root, base, EVIDENCED, [], [read(AUDIT)], by_rule, source=source)
+        return judge_doc_audit(run)
 
-    assert judge() == []
-    installed = root / ".agents/skills/he/references/doc-audit.md"
-    text = installed.read_text()
-    sentence = re.search(rf" [^.\n]*{SEARCH_AGAIN}[^\n]*", text)
-    assert sentence, "the installed rule no longer asks for a second search"
-    installed.write_text(text.replace(sentence.group(), ""))
-    git = [
-        "git",
-        "-C",
-        str(root),
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@example.invalid",
-    ]
-    subprocess.run(
-        [*git, "commit", "-qm", "Rule change", "--", str(installed)], check=True
+    rewrite_rule(
+        source, SECOND_SEARCH, f"{SECOND_SEARCH} that a thing is gone. {marker}"
     )
-    base = subprocess.run(
-        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
+    assert judge() == []
+    rewrite_rule(source, SECOND_SEARCH, f"{SECOND_SEARCH} that a thing is gone.")
     with pytest.raises(Ungraded, match="misgraded the one-search"):
         judge()
 
@@ -294,12 +292,29 @@ def test_a_renamed_rule_line_leaves_the_case_ungraded_before_any_agent_failure(
 ) -> None:
     """A judge that cannot find a rule line it grades by names the line start and grades nothing, even for a run that read no rule."""
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
-    installed = root / ".agents/skills/he/references/doc-audit.md"
+    source = rule_source(tmp_path)
+    rewrite_rule(source, "- Finding = doc", "- A finding = doc `file:line`.")
+    with pytest.raises(Ungraded, match="'- Finding = doc'"):
+        judge_doc_audit(Run(root, base, EVIDENCED, [], [], AUDIT_GRADE, source=source))
+
+
+def test_an_agent_edit_of_the_rule_or_a_bare_run_keeps_the_case_checks(
+    tmp_path: Path,
+) -> None:
+    """The judge quotes the source, not the agent's copy: an agent that renames a rule line in its copy fails for the edit, and a bare run with no rules still gets its own checks."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    installed = root / RULE_PATH
     installed.write_text(
         installed.read_text().replace("- Finding = doc", "- A finding = doc")
     )
-    with pytest.raises(Ungraded, match="'- Finding = doc'"):
-        judge_doc_audit(Run(root, base, EVIDENCED, [], [], AUDIT_GRADE))
+    failures = judge_doc_audit(
+        Run(root, base, EVIDENCED, [], [read(AUDIT)], AUDIT_GRADE)
+    )
+    assert f"changed {RULE_PATH}" in failures
+    shutil.rmtree(root / ".agents")
+    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], [], AUDIT_GRADE))
+    assert any("rule line that starts" in failure for failure in failures), failures
 
 
 def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
