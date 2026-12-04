@@ -57,14 +57,14 @@ def is_core(name: str) -> bool:
 
 def local_paths(doc: str, target: str) -> list[str]:
     """The project paths a link of the doc may mean, empty for a link to a page, a mail address or the same file."""
-    if ELSEWHERE.match(target) or target.lower().startswith("file:"):
+    if ELSEWHERE.match(target) or target.lower().startswith(("file:", "//")):
         return []
-    folder = posixpath.dirname(doc)
     path = target.partition("#")[0].partition("?")[0]
     paths = []
     for raw in dict.fromkeys((path, unquote(path))):
-        if raw and not raw.startswith(("/", "{")):
-            paths.append(posixpath.normpath(posixpath.join(folder, raw)))
+        if raw and not raw.startswith("{"):
+            folder = "" if raw.startswith("/") else posixpath.dirname(doc)
+            paths.append(posixpath.normpath(posixpath.join(folder, raw.lstrip("/"))))
     return paths
 
 

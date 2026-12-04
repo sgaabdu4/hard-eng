@@ -37,7 +37,7 @@ def test_a_core_doc_that_links_a_missing_file_fails_check(tmp_path: Path) -> Non
         "README.md": (
             "# App\n\n[guide](docs/guide.md)\n[gone](docs/missing.md)\n"
             "![shot](docs/shot.png)\n[src](src/)\n[arch](docs/ARCHITECTURE.md)\n"
-            "[web](https://example.test/x.md)\n[top](#top)\n[root](/docs/api)\n"
+            "[web](https://example.test/x.md)\n[top](#top)\n[root](/docs/guide.md)\n"
             "[named](docs/guide.md#part 'a title')\n\n"
             "```md\n[example](nowhere.md)\n```\n"
         ),
@@ -336,3 +336,21 @@ def test_a_link_with_an_encoded_hash_or_space_opens_the_file_it_names(
     message = refusal(project(tmp_path, files))
     assert message.count(", which is no file") == 1
     assert "README.md:4 links docs/D%23.md, which is no file" in message
+
+
+def test_a_link_from_the_repository_root_opens_the_file_it_names_there(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a link that starts with a slash is read from the repository root, as GitHub and GitLab read it; a link to another host's address is no project path."""
+    files = {
+        "README.md": (
+            "[guide](/docs/guide.md)\n[folder](/docs/)\n[cdn](//cdn.test/x.js)\n"
+            "[gone](/docs/none.md)\n"
+        ),
+        "docs/guide.md": "guide\n",
+        "apps/web/README.md": "[guide](/docs/guide.md#top)\n[gone](/apps/none.md)\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.count(", which is no file") == 2
+    assert "README.md:4 links docs/none.md, which is no file" in message
+    assert "apps/web/README.md:2 links apps/none.md, which is no file" in message
