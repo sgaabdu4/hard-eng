@@ -18,13 +18,13 @@ Deliverables: None
 - Fixes landed after a clean review: In scope — Rule-text work runs the Reader and one agent case per client before the first independent review
 - Fresh reviews instead of `challenge` rounds: Proposal — no change: Hard Eng already runs each independent review through `hard-eng.py challenge`, which reviews the change since the last round, rechecks only earlier points after findings and prints the fix rules; the four fresh reviews were the coordinator's own choice, now a coordinator memory; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - "hard-eng is hard for a reason": In scope — A renamed rule line leaves the case Ungraded before any agent failure
-- "Performance, speed, O(1), efficiency without regression": In scope — No hook or check file changes; the always-loaded rule file keeps its size
+- "Performance, speed, O(1), efficiency without regression": In scope — No hook or check file changes and no rule text that loads in every session of an installed project
 - A judge reading the live rule refuses a valid second search: In scope — The doc audit rule accepts a search of the history by path as the second search
 
 ## Repository context
 
-Owners: agent case judges in `tests/agent_checks.py` (`judge_design_research`, `judge_doc_audit`, `judge_rubric`); rubric text in `tests/agent_doc_text.py`; reference reads in `tests/agent_actions.py` (`reference_lines`, `missing_rules`); subagent rules in `.claude/rules/subagents.md`.
-Same cause: each rubric restated rule wording by hand. `rule_lines` reads the graded lines from the installed reference that the agent also reads, so judge and agent see one text.
+Owners: agent case judges in `tests/agent_checks.py` (`judge_design_research`, `judge_doc_audit`, `judge_rubric`); rubric text in `tests/agent_doc_text.py`; reference reads in `tests/agent_actions.py` (`reference_lines`, `missing_rules`); source repository rules in `AGENTS.override.md`.
+Same cause: each rubric restated rule wording by hand. `rule_lines` reads the graded lines from the Hard Eng source the case installed, the text the agent also reads, so judge and agent see one text; a bare run or an agent edit of its copy cannot change what the judge reads.
 Single source: the rule lines live in the references only; each rubric names them by their start (`DESIGN_GRADED`, `AUDIT_GRADED`, built on the read-check starts) and keeps only fixture facts and grading floors that no rule line states.
 
 ## Decisions + authorization
@@ -36,18 +36,21 @@ Decisions (mine, per the maintainer's standing rule that Hard Eng design is Clau
 - The read check (`DESIGN_RULES`, `AUDIT_RULES`) stays as it is: widening it would change what agents must read.
 - Kept as grading floors, since no rule line states them: at least two sources for this case, a `[seen]` reference gives its URL, evidence sits beside its change, staging is not graded. The Gather line ("no fixed quota") is not quoted, so the judge reads no conflict with the two-source floor.
 - Cost: the judge lookup reads one installed reference per judged case, once: O(lines of that file), in test tooling only; no hook, `check` or CI gate runs it.
-- The subagents line rewords the existing model-run line instead of adding one, and drops "Using subagents is optional", which `model-roles.md` already states: 794 bytes against 796. It is guidance for the agent with no machine check: no file or command shows when a Reader ran.
+- The Reader-and-case step lives in `AGENTS.override.md`, which Claude and Codex both load in this repository only: `.claude/rules/subagents.md` ships to installed projects, which hold no agent cases, and Codex does not load it, so it keeps develop's text. The line joins the Writing Great Skills line: 5762 bytes against 5623, in a file no project receives. It is guidance with no machine check: no file or command shows when a Reader ran.
+- The judge quotes the source the case installed (`Run.source`, the checkout or `--source` revision), so `--bare` runs keep their own checks and an agent that edits its copy of a rule fails for the edit. Quoted lines match at any length; the 40-character floor stays in the read check only.
+- Calibration samples hold only results the fixture backs: `git log -S build.sh` finds the commits that wrote the README, so the passing sample's second search is `git ls-files '*build.sh'`, which both the old and the new rule accept. No sample depends on the new path-log wording, so a `--source` comparison with an older revision still calibrates.
 - Calibration samples follow the live rule, not the old judge copy: each finding names its doc line, the deleted doc's Finished, Facts kept and Mentions evidence sit in its own item as the delete row asks, and the mention search runs by name and by path. Real judges refused each old form against the live rule.
-- The doc audit's second-search line states its reason (a second search must find what the first could miss) and names the history by content or by path; `git ls-tree` is dropped as a file listing, the same kind as `git ls-files`. Agents on both clients used `git log --all -- <path>`; a Codex judge reading the old line refused it 3 of 3 and accepted the same reply with `git log -S` 3 of 3. The reference loads on request only: 5648 bytes against 5577.
+- The doc audit's second-search line states its reason (a second search must find what the first could miss) and lists kinds as examples: another spelling, a file listing (`git ls-tree`) or the history (`git log -S`, `git log --all -- <path>`). Agents on both clients used `git log --all -- <path>`; a Codex judge reading the old line refused it 3 of 3 and accepted the same reply with `git log -S` 3 of 3. The reference loads on request only.
 Authority: Human-loop: the maintainer said "fix pls" on 2026-12-04. Commits, pushes and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green.
 
 ## Acceptance + steps
 
 - [x] The judge grades by the rule lines of the installed reference → `tests/test_agent_doc_cases.py::test_the_judge_grades_by_the_rule_lines_of_the_installed_reference`.
 - [x] A renamed rule line leaves the case Ungraded before any agent failure → `tests/test_agent_doc_cases.py::test_a_renamed_rule_line_leaves_the_case_ungraded_before_any_agent_failure`.
-- [x] Rule-text work runs the Reader and one agent case per client before the first independent review → N/A — guidance in `.claude/rules/subagents.md`; no machine check can see a Reader run.
-- [x] No hook or check file changes; the always-loaded rule file keeps its size → N/A — the diff touches `tests/agent_*.py`, `.claude/rules/subagents.md`, the on-request `doc-audit.md` reference and this plan; `wc -c` of each file is recorded in Decisions.
-- [x] The doc audit rule accepts a search of the history by path as the second search → N/A — the `path-log` calibration sample, graded by the real judge on both clients, recorded in Verification.
+- [x] Rule-text work runs the Reader and one agent case per client before the first independent review → N/A — guidance in `AGENTS.override.md`; no machine check can see a Reader run.
+- [x] No hook or check file changes and no rule text that loads in every session of an installed project → N/A — the diff touches `tests/agent_*.py`, the on-request `doc-audit.md` reference (5687 bytes against 5577), the repository-only `AGENTS.override.md` and this plan.
+- [x] The doc audit rule accepts a search of the history by path as the second search → N/A — a judge-only probe of a real Codex reply with `git log --all -- <path>` and of a path-log sample on both clients, recorded in Verification.
+- [x] An agent edit of the rule or a bare run keeps the case checks → `tests/test_agent_doc_cases.py::test_an_agent_edit_of_the_rule_or_a_bare_run_keeps_the_case_checks`.
 - [x] A real judge still grades every calibration report of both rubrics → N/A — one `tests/agent_checks.py --judge` run of the design research and doc audit cases on each client, recorded in Verification.
 
 ## Baseline + execution
