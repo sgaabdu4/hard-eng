@@ -196,11 +196,11 @@ def test_a_reused_result_records_no_gate_time(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded: list[str] = []
-    monkeypatch.setattr(
-        gate_times,
-        "record_gate_time",
-        lambda _root, key, _seconds: recorded.append(key),
-    )
+
+    def record(_root: Path, key: str, _seconds: float) -> None:
+        recorded.append(key)
+
+    monkeypatch.setattr(gate_times, "record_gate_time", record)
     log = tmp_path / "runs.log"
     compiler(tmp_path / "bin/tsc", VERSION, log, "managed")
     compiler(tmp_path / "app/node_modules/.bin/tsc", VERSION, log, "local")
