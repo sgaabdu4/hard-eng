@@ -47,6 +47,7 @@ HISTORY_FOLDERS = frozenset(
 PATH_TOKEN = re.compile(r"(?:[\w./-]|\([\w.-]+\)|\[{1,2}[\w.-]+\]{1,2})+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+MODULE_PATH = re.compile(r"^\s*path\s*=(.*)$", re.MULTILINE)
 
 
 def living_path(name: str) -> bool:
@@ -101,7 +102,18 @@ def opens_inside(root: Path, path: str) -> bool:
     return target.exists() and target.is_relative_to(root.resolve())
 
 
-def behind_a_link(root: Path, known: set[str], path: str) -> bool:
+def submodule_paths(root: Path) -> frozenset[str]:
+    """The submodule paths that `.gitmodules` names, read without Git."""
+    try:
+        text = (root / ".gitmodules").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return frozenset()
+    return frozenset(value.strip().strip('"') for value in MODULE_PATH.findall(text))
+
+
+def behind_a_link(
+    root: Path, known: set[str], modules: frozenset[str], path: str
+) -> bool:
     """Whether a folder on the path is a submodule, which holds files that this listing does not, or a tracked symbolic link whose target opens the path."""
     parts = path.split("/")
     for end in range(1, len(parts) + 1):
@@ -109,18 +121,24 @@ def behind_a_link(root: Path, known: set[str], path: str) -> bool:
         if name in known:
             if (root / name).is_symlink():
                 return opens_inside(root, path)
-            if (root / name).is_dir():
+            if name in modules and (root / name).is_dir():
                 return True
     return False
 
 
-def opens(root: Path, names: list[str], known: set[str], path: str) -> bool:
+def opens(
+    root: Path,
+    names: list[str],
+    known: set[str],
+    modules: frozenset[str],
+    path: str,
+) -> bool:
     """Whether the path leads to a listed file that still exists, a listed symbolic link whose target exists, a folder with a listed file that still exists, a submodule, or a file behind a symbolic link."""
     if path in known:
         if (root / path).is_symlink():
             return opens_inside(root, path)
         return (root / path).exists()
-    return listed_below(root, names, path) or behind_a_link(root, known, path)
+    return listed_below(root, names, path) or behind_a_link(root, known, modules, path)
 
 
 def leaves_project(path: str) -> bool:
@@ -173,6 +191,7 @@ def dead_link_hits(
 ) -> list[str]:
     """The links of core docs that lead to no listed file, folder of listed files, submodule, symbolic link or ignored path; a path beyond a symbolic link passes when it opens; rule files have their own link check, which the Copilot rule file gets too."""
     known = set(names)
+    modules = submodule_paths(root)
     missing: list[tuple[str, int, str]] = []
     refused: list[str] = []
     for doc in docs:
@@ -191,7 +210,9 @@ def dead_link_hits(
                         f"{doc}:{number} links {target}, a path that opens on one machine only"
                     )
                 path = local_path(doc, target)
-                if path and not opens(root, names, known, path.rstrip("/") or "."):
+                if path and not opens(
+                    root, names, known, modules, path.rstrip("/") or "."
+                ):
                     missing.append((doc, number, path))
     if not missing:
         return refused

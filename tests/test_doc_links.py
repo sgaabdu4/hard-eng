@@ -142,7 +142,7 @@ def test_a_link_that_leaves_the_repository_through_a_symlink_fails(
 def test_a_link_to_a_file_deleted_in_the_working_tree_fails_like_one_removed_from_git(
     tmp_path: Path,
 ) -> None:
-    """HE-LIVING-DOCS: a listed file that a plain `rm` deleted opens on no fresh checkout, so a link to it, to a folder whose only listed file it was and below it fails; a folder with one surviving listed file and a submodule pass."""
+    """HE-LIVING-DOCS: a listed file that a plain `rm` deleted opens on no fresh checkout, so a link to it, to a folder whose only listed file it was, below it, and into an unstaged folder that replaced it fails; a folder with one surviving listed file and a submodule pass."""
     library = tmp_path / "library"
     init(library)
     (library / "x.txt").write_text("x\n")
@@ -150,9 +150,10 @@ def test_a_link_to_a_file_deleted_in_the_working_tree_fails_like_one_removed_fro
     files = {
         "README.md": (
             "[file](docs/guide.txt)\n[folder](docs/)\n[below](docs/guide.txt/x.txt)\n"
-            "[kept](kept/)\n[lib](vendor/lib/x.txt)\n"
+            "[kept](kept/)\n[lib](vendor/lib/x.txt)\n[moved](notes/intro.md)\n"
         ),
         "docs/guide.txt": "guide\n",
+        "notes": "notes\n",
         "kept/a.txt": "a\n",
         "kept/b.txt": "b\n",
     }
@@ -170,11 +171,25 @@ def test_a_link_to_a_file_deleted_in_the_working_tree_fails_like_one_removed_fro
     commit(root, "submodule")
     (root / "docs/guide.txt").unlink()
     (root / "kept/a.txt").unlink()
+    (root / "notes").unlink()
+    (root / "notes").mkdir()
     message = refusal(root)
     assert "README.md:1 links docs/guide.txt, which is no file" in message
     assert "README.md:2 links docs/, which is no file" in message
     assert "README.md:3 links docs/guide.txt/x.txt, which is no file" in message
-    assert message.count(", which is no file") == 3
+    assert "README.md:6 links notes/intro.md, which is no file" in message
+    assert message.count(", which is no file") == 4
+
+
+def test_a_link_below_a_file_that_replaced_a_submodule_fails(tmp_path: Path) -> None:
+    """HE-LIVING-DOCS: a `.gitmodules` entry left after the submodule became a regular file opens no folder, so a link below that file fails."""
+    files = {
+        "README.md": "[intro](docs/manual/intro.md)\n",
+        ".gitmodules": '[submodule "manual"]\n\tpath = docs/manual\n\turl = ../manual\n',
+        "docs/manual": "a local manual\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert "README.md:1 links docs/manual/intro.md, which is no file" in message
 
 
 def test_a_stale_path_with_a_folder_fails_when_a_file_of_that_name_remains_elsewhere(
