@@ -470,6 +470,42 @@ def test_a_link_in_a_nested_doc_names_the_file_below_that_doc_not_one_at_the_roo
     assert message.count(", which this branch removed") == 2
 
 
+def test_a_backticked_path_in_a_nested_doc_names_the_removed_file_it_can_mean(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a backticked name in a nested doc is read from the doc's folder first; the repository root counts only when no tracked file sits at the doc-relative reading, so a root file that is removed never makes a false finding."""
+    files = {
+        "src/config.ts": "a\n",
+        "tool.sh": "a\n",
+        "scripts/build.sh": "a\n",
+        "apps/web/src/config.ts": "b\n",
+        "apps/web/src/old.ts": "c\n",
+        "apps/web/tool.sh": "d\n",
+        "apps/web/README.md": (
+            "Edit `src/config.ts` and `tool.sh`.\n"
+            "Code is in `src/old.ts`.\n"
+            "Run `scripts/build.sh`.\n"
+            "Plain prose names src/config.ts too.\n"
+        ),
+        "README.md": "See [web](apps/web/README.md).\n",
+    }
+    root = project(tmp_path, files)
+    base = git_branch(root, ["rm", "-q", "src/config.ts", "tool.sh"])
+    validate_rules(root, base, True, True)
+    commit(root, "root files")
+    base = git_branch(root, ["rm", "-q", "apps/web/src/old.ts", "scripts/build.sh"])
+    message = branch_refusal(root, base)
+    assert (
+        "apps/web/README.md:2 names apps/web/src/old.ts, which this branch removed"
+        in message
+    )
+    assert (
+        "apps/web/README.md:3 names scripts/build.sh, which this branch removed"
+        in message
+    )
+    assert message.count(", which this branch removed") == 2
+
+
 def test_only_the_plan_folders_at_the_root_and_the_history_folders_are_skipped(
     tmp_path: Path,
 ) -> None:

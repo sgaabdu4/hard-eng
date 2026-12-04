@@ -203,12 +203,20 @@ def removed_paths(root: Path, names: list[str], changed: set[str]) -> set[str]:
     return {path for path in gone if "/" in path or path not in kept}
 
 
+def removed_reading(
+    doc: str, name: str, gone: set[str], listed: set[str]
+) -> str | None:
+    """The removed path that a name in the doc means: the one beside the doc, or the one from the repository root when no tracked file sits beside the doc."""
+    near = posixpath.normpath(posixpath.join(posixpath.dirname(doc), name))
+    if near in gone:
+        return near
+    return name if name in gone and near not in listed else None
+
+
 def removed_name_hits(
-    texts: dict[str, str], docs: list[str], gone: set[str]
+    texts: dict[str, str], docs: list[str], gone: set[str], listed: set[str]
 ) -> list[str]:
-    """The lines of core docs that name a removed path: a whole path, or a bare file name in backticks; a link names the path its destination leads to from the doc."""
-    deep = {path for path in gone if "/" in path}
-    bare = gone - deep
+    """The lines of core docs that name a removed path: a path with a folder, or any name in backticks, read from the doc's folder and then from the root; a link names the path its destination leads to from the doc."""
     hits = []
     for doc in docs:
         for number, line in enumerate(texts[doc].splitlines(), 1):
@@ -220,8 +228,13 @@ def removed_name_hits(
             }
             written = {target.partition("#")[0].partition("?")[0] for target in targets}
             tokens = {token.rstrip(".") for token in PATH_TOKEN.findall(line)}
-            named = (tokens - written) & deep
-            named |= {*BACKTICKED.findall(line)} & bare
+            candidates = {token for token in tokens - written if "/" in token}
+            candidates |= {*BACKTICKED.findall(line)}
+            named = {
+                path
+                for name in candidates
+                if (path := removed_reading(doc, name, gone, listed))
+            }
             named |= linked & gone
             hits += [
                 f"{doc}:{number} names {path}, which this branch removed"
@@ -276,6 +289,6 @@ def doc_hits(
     gone = removed_paths(root, names, changed) if changed else set()
     return [
         *dead_link_hits(root, names, texts, docs),
-        *(removed_name_hits(texts, docs, gone) if gone else []),
+        *(removed_name_hits(texts, docs, gone, set(names)) if gone else []),
         *starter_hits(names, texts, docs),
     ]
