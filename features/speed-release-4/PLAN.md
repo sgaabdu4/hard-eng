@@ -125,7 +125,7 @@ Whole release:
 ## Baseline + execution
 
 Result: Passed
-Evidence: `origin/develop` 22c086181: GitHub runs `Hard Eng` and `Canary` on the push completed with success (read 2026-12-03 with `gh run list --commit 22c08618129727090effaf3123874b85f4a2b2e0`).
+Evidence: `origin/develop` 98c65f05a (release 3 merged): GitHub runs `Hard Eng` and `Canary` on the push completed with success (read 2026-12-04 with `gh run list --commit 98c65f05a0c2c1846b683c426302a1b0818300b0`).
 Execution: Two builders in sequence (Sonnet high, the implementation role), failing tests first, focused test files only while client threads load the Mac; the full suite, the findings harness and timings once, on a quiet Mac. A fresh GPT 6.2 Sol review on each PR. Release 3 merges to `develop` first.
 
 ## Risks + recovery
