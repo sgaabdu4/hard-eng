@@ -45,9 +45,21 @@ def test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push(
         {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"}
     ]
     pushes = spy_on_pushes(monkeypatch)
+    commands: list[list[str]] = []
+
+    def record(command: list[str], *_: object, **__: object) -> object:
+        commands.append(command)
+        return mock.DEFAULT
+
+    monkeypatch.setattr(
+        subprocess, "run", Mock(wraps=subprocess.run, side_effect=record)
+    )
     capsys.readouterr()
     assert publish(opened, monkeypatch) == 0
     pushes.assert_not_called()
+    started = [command[1] for command in commands if command[0] == "git"]
+    assert "push" not in started
+    assert len(started) <= 19, started
     assert ("pr", "merge", PULL, "--auto", "--rebase", "--match-head-commit", head) in (
         gh.calls
     )
