@@ -4,14 +4,23 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
 from change_size import size_verdict
-from models import HOSTS, cli_flags, trusted_base_ref
+from models import (
+    HOSTS,
+    RoleConfig,
+    cli_flags,
+    reviewer_setup,
+    role_config,
+    trusted_base_ref,
+)
 from plan_tests import plan_text_unchanged
 from plans import default_branch_point, is_plan_path
 from process_group import run_in_group
@@ -124,6 +133,16 @@ ROUNDS_FROM = 3
 HISTORY_BYTES, REVIEW_BYTES, DECLINED_BYTES = 24_000, 8_000, 4_000
 CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
+DELAY_FILE = "reviewer-delays.json"
+DELAY_SECONDS = {"quota": 600, "auth": 600, "connection": 120, "timeout": 300}
+FAILURE_WORDS = (
+    ("quota", ("usage limit", "quota", "rate limit", "limit reached")),
+    (
+        "auth",
+        ("not signed in", "not logged in", "unauthorized", "authentication", "log in"),
+    ),
+    ("connection", ("connection", "network", "unreachable", "could not resolve")),
+)
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
@@ -191,12 +210,105 @@ def host_for(host: str | None) -> str:
     return host
 
 
+def failure_kind(outcome: str, reviewer: str) -> str | None:
+    """The kind of a confirmed quota, sign-in, connection or timeout failure; any other failure delays nothing."""
+    text = outcome.lower()
+    if text.startswith(f"not done: {reviewer} timed out"):
+        return "timeout"
+    if not text.startswith(f"not done: {reviewer} exited "):
+        return None
+    return next(
+        (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
+        None,
+    )
+
+
+def program_identity(reviewer: str) -> str | None:
+    found = shutil.which(reviewer)
+    if found is None:
+        return None
+    program = Path(found).resolve()
+    status = program.stat()
+    return f"{program}:{status.st_size}:{status.st_mtime_ns}"
+
+
+def delay_path(common: Path) -> Path:
+    return common / "hard-eng" / DELAY_FILE
+
+
+def note_reviewer_failure(
+    common: Path, root: Path, reviewer: str, outcome: str
+) -> None:
+    """Record a confirmed failure of a reviewer for a short time; the record only moves the reviewer later in the order and never grants a review."""
+    kind = failure_kind(outcome, reviewer)
+    program = program_identity(reviewer)
+    if kind is None or program is None:
+        return
+    profile = role_config(
+        reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
+    )
+    path = delay_path(common)
+    try:
+        saved = json.loads(path.read_text()) if path.is_file() else {}
+        saved = saved if isinstance(saved, dict) else {}
+        saved[reviewer] = {
+            "kind": kind,
+            "time": time.time(),
+            "program": program,
+            "profile": dict(profile),
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f"{DELAY_FILE}.tmp")
+        temporary.write_text(json.dumps(saved))
+        temporary.replace(path)
+    except (OSError, ValueError):
+        return
+
+
+def delayed_reviewers(
+    common: Path, names: tuple[str, ...], profiles: dict[str, RoleConfig]
+) -> set[str]:
+    """The reviewers that a live record still delays: same failure window, same program and same profile."""
+    try:
+        saved = json.loads(delay_path(common).read_text())
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(saved, dict):
+        return set()
+    now = time.time()
+    delayed = set()
+    for name in names:
+        held = saved.get(name)
+        if not isinstance(held, dict) or held.get("kind") not in DELAY_SECONDS:
+            continue
+        age = now - held["time"] if isinstance(held.get("time"), float) else -1
+        if (
+            0 <= age <= DELAY_SECONDS[held["kind"]]
+            and held.get("program") == program_identity(name)
+            and held.get("profile") == profiles[name]
+        ):
+            delayed.add(name)
+    return delayed
+
+
+def ordered_reviewers(
+    host: str, root: Path | None = None, common: Path | None = None
+) -> tuple[str, ...]:
+    """The challenge order of a host with the reviewers that a live failure record delays moved after the rest; a delayed reviewer is still tried when the others fail."""
+    order, profiles = reviewer_setup(host, root, trusted_ref=trusted_base_ref(root))
+    if root is None or common is None:
+        return order
+    delayed = delayed_reviewers(common, order, profiles)
+    return (
+        *(name for name in order if name not in delayed),
+        *(name for name in order if name in delayed),
+    )
+
+
 def reviewers_for(
     host: str | None, root: Path | None = None, common: Path | None = None
 ) -> tuple[str, ...]:
     """Ordered other agents to try first, those with a live failure record after the rest; `challenge` ends with a fresh host session. A caller that already holds the shared git folder passes it."""
-    from reviewer_delay import ordered_reviewers
-
     if root is not None and common is None:
         common = common_dir(root)
     return ordered_reviewers(host_for(host), root, common)
@@ -617,8 +729,6 @@ def unavailable(outcome: str, reviewer: str) -> bool:
 
 
 def challenge(root: Path, base: str | None, host: str | None) -> int:
-    from reviewer_delay import note_reviewer_failure
-
     common = common_dir(root)
     current = host_for(host)
     candidates = (*reviewers_for(current, root, common), current)
