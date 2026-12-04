@@ -717,6 +717,59 @@ def test_a_custom_readme_with_framework_resource_links_passes_and_an_untouched_s
         assert "lines of a starter README" in message
 
 
+BUN_STARTER = """# bun-init
+
+To install dependencies:
+
+```bash
+bun install
+```
+
+To run:
+
+```bash
+bun run index.ts
+```
+
+To type check:
+
+```bash
+bun check
+```
+
+This project was created using `bun init` in bun v1.4.3. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+"""
+
+BUN_OWN = """# Tracker
+
+To install dependencies:
+
+```bash
+bun install
+```
+
+To run:
+
+```bash
+bun run index.ts
+```
+"""
+
+
+def test_an_untouched_bun_init_readme_fails_and_a_readme_with_its_install_and_run_steps_passes(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: the `bun init` README holds its own type-check lines beside the generic install and run steps, so the untouched file fails and a project README with the common steps passes."""
+    validate_whole_project(project(tmp_path, {"README.md": BUN_OWN}, "own"))
+    message = refusal(project(tmp_path, {"README.md": BUN_STARTER}, "bun"))
+    assert "README.md:1 keeps" in message
+    assert "(bun init)" in message
+    own_lines = {
+        line.strip() for line in BUN_STARTER.splitlines() if line.strip()
+    } & set(doc_checks.starter_lines())
+    assert len(own_lines) >= 2
+
+
 def test_the_starter_data_names_public_release_versions_and_no_commit_ids() -> None:
     """HE-LIVING-DOCS: a starter is named by its tool and public release, never by a commit of an upstream template repository."""
     headers = [
