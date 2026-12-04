@@ -250,7 +250,7 @@ def gate_order(
         merged.extend(buckets.get(i, ()))
         merged.append(item)
     merged.extend(buckets.get(len(order), ()))
-    return twins_after(setup + merged + perf)
+    return setup + merged + perf
 
 
 def related(first: Group, second: Group, reach: dict[str, set[str]]) -> bool:
@@ -350,83 +350,6 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
             or first["path"] in reach.get(second["path"], ())
         )
     )
-
-
-def typescript_twin(strict: Gate, copy: Gate) -> bool:
-    """A project compiler check that repeats the strict check: the same flags, run by the package's own `tsc`."""
-    return (
-        strict.get("role") == "types"
-        and copy.get("role") == "project-types"
-        and strict["command"][:1] == ["tsc"]
-        and copy["command"][:1]
-        in (["./node_modules/.bin/tsc"], ["node_modules/.bin/tsc"])
-        and strict["command"][1:] == copy["command"][1:]
-    )
-
-
-def twins_after(order: list[Check]) -> list[Check]:
-    """Each project compiler check moves to just after the strict check that it may reuse."""
-    for item in [item for item in order if item[1].get("role") == "project-types"]:
-        strict = next(
-            (
-                at
-                for at, other in enumerate(order)
-                if other[0] is item[0] and typescript_twin(other[1], item[1])
-            ),
-            None,
-        )
-        here = next(at for at, other in enumerate(order) if other is item)
-        if strict is not None and here < strict:
-            order.insert(strict, order.pop(here))
-    return order
-
-
-def twin_indexes(ordered: list[Check]) -> dict[int, int]:
-    """For each project compiler check, the index of the earlier strict check that it may reuse."""
-    found: dict[int, int] = {}
-    for index, (group, gate) in enumerate(ordered):
-        if gate.get("role") == "project-types":
-            for earlier in range(index):
-                if ordered[earlier][0] is group and typescript_twin(
-                    ordered[earlier][1], gate
-                ):
-                    found[index] = earlier
-                    break
-    return found
-
-
-def reusing(
-    run: Callable[[Group, Gate], bool], strict: Gate, failed: bool
-) -> Callable[[Group, Gate], bool]:
-    """Report the result of the strict check as the result of its twin."""
-
-    def reuse(group: Group, gate: Gate) -> bool:
-        print(f"CHECK {group['path']}/{gate['name']}", flush=True)
-        print(
-            f"{'FAIL' if failed else 'PASS'} {gate['name']} (same compiler and flags as "
-            f"{strict['name']}; elapsed 0.000s) @ {group['path']}",
-            flush=True,
-        )
-        return failed
-
-    return reuse
-
-
-def twin_waits(
-    ordered: list[Check],
-    index: int,
-    twins: dict[int, int],
-    same: Callable[[Group, Gate, Gate], bool] | None,
-    finished: set[int],
-    matched: dict[int, bool],
-) -> bool:
-    """True while a project compiler check must wait for its strict twin: the two read the same compiler version, judged one time when everything else that the check waits for is done."""
-    strict = twins.get(index)
-    if same is None or strict is None:
-        return False
-    if index not in matched:
-        matched[index] = same(ordered[index][0], ordered[strict][1], ordered[index][1])
-    return matched[index] and strict not in finished
 
 
 def blocked_by(ordered: list[Check], index: int, failed: set[int]) -> str | None:
@@ -860,26 +783,8 @@ def _can_admit(
     return cost == 0 or reserved == 0 or reserved + cost <= memory_limit
 
 
-def launch(
-    run: Callable[[Group, Gate], bool],
-    ordered: list[Check],
-    index: int,
-    blocked: set[int],
-    strict: int | None,
-    broken: set[int],
-) -> Callable[[Group, Gate], bool]:
-    """What to run for one gate: itself, a block notice, or the result of its strict twin."""
-    action = start(run, blocked_by(ordered, index, blocked))
-    if strict is None:
-        return action
-    return reusing(action, ordered[strict][1], strict in broken)
-
-
 def run_checks(
-    checks: list[Check],
-    run: Callable[[Group, Gate], bool],
-    packages: list[Group],
-    same: Callable[[Group, Gate, Gate], bool] | None = None,
+    checks: list[Check], run: Callable[[Group, Gate], bool], packages: list[Group]
 ) -> bool | None:
     """Start each gate once the gates it waits for finish; heavy serial gates and
     security scans share a memory budget bounded by CPU cores and available memory.
@@ -890,8 +795,6 @@ def run_checks(
         {i for i in range(index) if waits(ordered[i], item, reach)}
         for index, item in enumerate(ordered)
     ]
-    twins = twin_indexes(ordered)
-    matched: dict[int, bool] = {}
     workers = os.cpu_count() or 2
     memory_bytes = available_memory_bytes()
     budget = serial_budget(workers, memory_bytes)
@@ -917,34 +820,21 @@ def run_checks(
                         group, gate = ordered[index]
                         if len(running) == workers:
                             break
-                        if (
-                            not needs[index] <= finished
-                            or twin_waits(
-                                ordered, index, twins, same, finished, matched
-                            )
-                            or not _can_admit(
-                                gate,
-                                serial,
-                                budget,
-                                reserved,
-                                memory_limit,
-                                default_semgrep_jobs,
-                            )
+                        if not needs[index] <= finished or not _can_admit(
+                            gate,
+                            serial,
+                            budget,
+                            reserved,
+                            memory_limit,
+                            default_semgrep_jobs,
                         ):
                             continue
                         if not parallel_gate(gate):
                             serial += 1
                         reserved += gate_memory_bytes(gate, default_semgrep_jobs)
                         waiting.remove(index)
-                        action = launch(
-                            run,
-                            ordered,
-                            index,
-                            needs[index] & broken,
-                            twins[index] if matched.get(index) else None,
-                            broken,
-                        )
-                        running[pool.submit(action, group, gate)] = index
+                        source = blocked_by(ordered, index, needs[index] & broken)
+                        running[pool.submit(start(run, source), group, gate)] = index
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in done:
                         index = running.pop(future)

@@ -930,3 +930,29 @@ def test_parallel_coverage_reader_writing_outside_coverage_still_waits_for_js_te
     assert gate_schedule.waits((app, tests), (app, fallow_implicit), {})
     assert gate_schedule.waits((app, tests), (app, custom_reader), {})
     assert not gate_schedule.waits((app, tests), (app, biome), {})
+
+
+def test_a_project_type_check_before_a_code_generation_gate_keeps_its_configured_order() -> (
+    None
+):
+    package: Group = {"path": "web", "checks": []}
+    flags = ["--noEmit", "--strict"]
+    project: Gate = {
+        "name": "project-types",
+        "role": "project-types",
+        "command": ["./node_modules/.bin/tsc", *flags],
+    }
+    generate: Gate = {
+        "name": "generate",
+        "role": "generate",
+        "command": ["npm", "run", "generate"],
+    }
+    strict: Gate = {"name": "types", "role": "types", "command": ["tsc", *flags]}
+    ordered = gate_schedule.gate_order(
+        [(package, project), (package, generate), (package, strict)]
+    )
+    assert [gate["name"] for _, gate in ordered] == [
+        "project-types",
+        "generate",
+        "types",
+    ]

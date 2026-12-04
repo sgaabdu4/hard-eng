@@ -50,7 +50,6 @@ from untrusted_input import (
     next_route_types,
     project_command,
     reject_jsdoc_casts,
-    same_compiler,
     typescript_projects,
     validate_typescript,
 )
@@ -706,7 +705,6 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
             group, gate, timeout, output_lock, groups, related
         ),
         config["packages"],
-        None if RECORDING.is_set() else lambda g, s, c: same_compiler(ROOT, g, s, c),
     )
 
 
