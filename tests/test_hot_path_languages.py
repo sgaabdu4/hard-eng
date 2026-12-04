@@ -494,7 +494,11 @@ def test_a_filtered_gate_reports_the_rule_ids_that_the_unfiltered_gate_reports(
     group: Group = {"path": "app", "checks": []}
     gate = security_gate()
     filtered = hot_paths.semgrep_options(repo, group, gate, gate["command"])
-    monkeypatch.setattr(hot_paths, "reach_present", lambda *_: None)
+
+    def keep_every_rule(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(hot_paths, "reach_present", keep_every_rule)
     unfiltered = hot_paths.semgrep_options(repo, group, gate, gate["command"])
     assert filtered != unfiltered
     expected = reported(unfiltered, repo / "app")
