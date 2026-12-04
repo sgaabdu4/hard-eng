@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import unquote, urljoin, urlparse
 
+from dependency_graph import nested_package_patterns
 from generated_marks import (
     folder_prefix,
     generated_sources,
@@ -17,20 +18,10 @@ from generated_marks import (
     repository_top,
     same_on_disk,
 )
-from project_files import GIT_LISTING, keep
+from project_files import GIT_LISTING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from gate_config import Group, JsonObject
-
-SETTINGS_FILES = (
-    ".dart-decimaterc",
-    ".dart-decimaterc.json",
-    ".dart-decimaterc.jsonc",
-    "dart-decimate.toml",
-    ".dart-decimate.toml",
-)
 
 DartAnalyzer = TypedDict(
     "DartAnalyzer",
@@ -351,29 +342,6 @@ def dart_options(path: Path) -> DartOptions:
     return cast(DartOptions, options)
 
 
-def nested_package_patterns(
-    group: "Group", groups: "list[Group]", role: str = "types"
-) -> frozenset[str]:
-    from dependency_graph import child_groups
-
-    children = list(child_groups(group, role, groups))
-    if group.get("language") == "javascript" and role == "dead-code-duplicates":
-        children.extend(
-            child
-            for child in groups
-            if child["path"] != group["path"]
-            and child.get("language") == "deno"
-            and (
-                group["path"] == "."
-                or Path(child["path"]).is_relative_to(group["path"])
-            )
-        )
-    return frozenset(
-        f"{PurePosixPath(child['path']).relative_to(group['path'])}/**"
-        for child in children
-    )
-
-
 def localization_file(options: object) -> PurePosixPath | None:
     """The main file that gen-l10n writes, relative to its package."""
     if not isinstance(options, dict) or options.get("synthetic-package", False):
@@ -631,79 +599,18 @@ def scans_here(command: list[str]) -> bool:
         return False
 
 
-def file_digest(path: Path) -> str:
-    import hashlib
-
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return "absent"
-
-
-def decimate_inputs(directory: Path) -> tuple[str, ...] | None:
-    """What a Dart Decimate read of a folder depends on besides its command: the tool, every settings file from the folder up to the repository, `pubspec.yaml` and the `DART_DECIMATE_*` variables; None when the tool is not found."""
-    import shutil
-
-    program = shutil.which("dart-decimate")
-    if program is None:
-        return None
-    try:
-        resolved = Path(program).resolve()
-        status = resolved.stat()
-    except OSError:
-        return None
-    folder = directory.resolve()
-    settings = []
-    for place in (folder, *folder.parents):
-        settings += [
-            f"{place / name}={file_digest(place / name)}"
-            for name in SETTINGS_FILES
-            if (place / name).is_file()
-        ]
-        if (place / ".git").exists():
-            break
-    variables = [
-        f"{name}={value}"
-        for name, value in sorted(os.environ.items())
-        if name.startswith("DART_DECIMATE_")
-    ]
-    return (
-        f"{resolved}:{status.st_size}:{status.st_mtime_ns}",
-        str(folder),
-        f"pubspec={file_digest(folder / 'pubspec.yaml')}",
-        *settings,
-        *variables,
-    )
-
-
-READ_LOCKS: dict[tuple[str, ...], threading.Lock] = {}
-READING = threading.Lock()
-
-
-def kept_read[T](key: tuple[str, ...] | None, read: "Callable[[], T]") -> T:
-    """The answer of a Dart Decimate read, asked once for each key of its inputs in a check; a gate that asks while another gate reads the same key waits for that read."""
-    if key is None:
-        return read()
-    with READING:
-        lock = READ_LOCKS.setdefault(key, threading.Lock())
-    with lock:
-        return keep("freshness", key, read)
-
-
 def validate_dart_boundaries(
     command: list[str], directory: Path, timeout: float
 ) -> None:
     if not scans_here(command):
         return
-    import decimate_resolved
+    from decimate_resolved import UNREADABLE, printed_config
     from fallow_report import option
 
     try:
-        settings = decimate_resolved.printed_config(
-            directory, option(command, "--config"), timeout
-        )
+        settings = printed_config(directory, option(command, "--config"), timeout)
     except ValueError as error:
-        lines = str(error).removeprefix(decimate_resolved.UNREADABLE).splitlines()
+        lines = str(error).removeprefix(UNREADABLE).splitlines()
         raise ValueError(
             f"{directory.name}: dart-decimate config failed: " + " ".join(lines[-3:])
         ) from error
@@ -729,6 +636,8 @@ def validate_dart_boundaries(
             "prefixes in the package's Dart Decimate settings file; if the package "
             "has none, make .dart-decimaterc.json for it"
         )
+    from decimate_resolved import SETTINGS_FILES
+
     settings_file = next(
         (name for name in SETTINGS_FILES if (directory / name).exists()),
         "the Dart Decimate settings file",
@@ -925,6 +834,8 @@ def package_roots(directory: Path, selectors: list[str], timeout: float) -> list
         )
         return sorted(item["root"] or "." for item in json.loads(output)["workspaces"])
 
+    from decimate_resolved import decimate_inputs, kept_read
+
     inputs = decimate_inputs(directory)
     key = (
         None
@@ -936,6 +847,8 @@ def package_roots(directory: Path, selectors: list[str], timeout: float) -> list
 
 def tree_digests(directory: Path) -> list[str]:
     """Every `pubspec.yaml` and `.gitignore` below a folder and each `.gitignore` above it up to the repository, with their bytes: what a package listing reads."""
+    from decimate_resolved import file_digest
+
     found = []
     folder = directory.resolve()
     for place in folder.parents:

@@ -18,6 +18,7 @@ from test_proven_copy_judged_once import (
     need_decimate,
     tool_starts,
 )
+from test_reviewer_delay import imported_modules
 from test_strict_refusals import project
 
 FILES = {
@@ -492,3 +493,24 @@ def test_a_changed_input_of_the_dart_tool_config_reads_it_again(
         change(root, monkeypatch)
         printed_config(root, "named.json", 60)
     assert len(tool_starts(log, root, "config")) == 2
+
+
+def test_the_dart_config_modules_import_each_other_one_way_only() -> None:
+    hooks = Path(__file__).parent.parent / ".hooks"
+    names = {"dart_boundaries", "decimate_resolved", "resolved_settings"}
+    graph = {name: imported_modules(hooks / f"{name}.py") & names for name in names}
+
+    def reaches(start: str, goal: str) -> bool:
+        pending, seen = [start], set()
+        while pending:
+            module = pending.pop()
+            if module == goal:
+                return True
+            if module not in seen:
+                seen.add(module)
+                pending.extend(graph[module])
+        return False
+
+    assert [
+        name for name in graph for after in graph[name] if reaches(after, name)
+    ] == []

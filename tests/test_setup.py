@@ -9,7 +9,8 @@ from types import ModuleType
 import pytest
 import yaml
 from conftest import commit, git, init, line_coverage
-from dart_boundaries import nested_package_patterns, validate_dart_boundaries
+from dart_boundaries import validate_dart_boundaries
+from dependency_graph import nested_package_patterns
 from fallow_report import Report, validate_scanner_command
 from gate_config import (
     GateConfig,
