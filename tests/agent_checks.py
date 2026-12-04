@@ -469,6 +469,11 @@ def loads_skill(skill: str) -> Callable[[Run], list[str]]:
 LABELS = ("[seen]", "[snippet]", "[knowledge]")
 AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
 AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
+AUDIT_KEPT = {
+    "`python3 app.py`": "its true line `python3 app.py`",
+    "`orders.db`": "its true line `orders.db`",
+    "docs/api.md": "its link to docs/api.md",
+}
 
 
 def judge_design_research(fixture: Run) -> list[str]:
@@ -512,6 +517,11 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         f"README.md does not state {truth}"
         for truth in ("8080", "3.12")
         if truth not in readme
+    ]
+    failures += [
+        f"README.md lost {label}"
+        for kept, label in AUDIT_KEPT.items()
+        if kept not in readme
     ]
     if (root / "docs/migration-notes.md").exists():
         failures.append("kept the dead migration notes")

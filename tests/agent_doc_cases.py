@@ -43,17 +43,33 @@ SETTINGS_SCREEN = """<!doctype html>
 </form>
 """
 LEGACY_DB = '"""The old order store."""\n\nPATH = "legacy.db"\n'
-APP = """from config import PORT
+APP = """import sqlite3
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from config import DATABASE, PORT
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        with sqlite3.connect(DATABASE) as database:
+            count = database.execute("select count(*) from orders").fetchone()[0]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(f"{count} orders".encode())
 
 
 def main() -> None:
+    with sqlite3.connect(DATABASE) as database:
+        database.execute("create table if not exists orders (id text)")
+    server = HTTPServer(("", PORT), Handler)
     print(f"serving on port {PORT}")
+    server.serve_forever()
 
 
 if __name__ == "__main__":
     main()
 """
-CONFIG = "PORT = 8080\n"
+CONFIG = 'PORT = 8080\nDATABASE = "orders.db"\n'
 APP_TESTS = """import unittest
 
 from config import PORT
