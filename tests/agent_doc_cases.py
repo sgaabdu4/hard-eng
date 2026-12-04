@@ -67,9 +67,7 @@ class ConfigTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 """
-PYPROJECT = (
-    '[project]\nname = "shop-cli"\nversion = "1.0.0"\nrequires-python = ">=3.12"\n'
-)
+PYTHON_VERSION = "3.12\n"
 AUDIT_README = """# Shop CLI
 
 Orders for a small shop.
@@ -140,7 +138,7 @@ AUDIT_FILES = {
     "app.py": APP,
     "config.py": CONFIG,
     "test_app.py": APP_TESTS,
-    "pyproject.toml": PYPROJECT,
+    ".python-version": PYTHON_VERSION,
     "docs/api.md": API_DOC,
     "docs/migration-notes.md": MIGRATION_NOTES,
     "docs/plans/launch.md": LAUNCH_PLAN,
