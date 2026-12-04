@@ -896,3 +896,25 @@ def test_a_link_through_a_tracked_symlink_passes_only_when_the_target_opens(
     message = refusal(root)
     assert message.count(", which is no file") == 1
     assert "README.md:2 links docs/latest/gone.md, which is no file" in message
+
+
+def test_the_copilot_rule_file_reads_a_query_a_fragment_and_an_encoded_hash_like_a_core_doc(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: the Copilot rule file splits a query and a fragment from a destination before it decodes the path, so a tracked file opens through `?plain=1` and `C%23.md`; an ignored or missing target still fails."""
+    files = {
+        ".gitignore": "build/\n",
+        "README.md": "[sharp](docs/C%23.md)\n",
+        "docs/C#.md": "x\n",
+        ".github/copilot-instructions.md": (
+            "[a](../README.md?plain=1)\n[b](../docs/C%23.md)\n[c](../docs/C%23.md#part)\n"
+            "[d](../build/x.md?plain=1)\n[e](../docs/gone%23.md)\n"
+        ),
+    }
+    message = refusal(project(tmp_path, files))
+    lines = [line for line in message.splitlines() if "copilot-instructions" in line]
+    assert len(lines) == 2, message
+    assert "copilot-instructions.md:4 links build/x.md, which is no file" in message
+    assert (
+        "copilot-instructions.md:5 links docs/gone%23.md, which is no file" in message
+    )
