@@ -437,6 +437,27 @@ def test_the_boundary_check_reads_the_config_file_a_gate_names(
     assert tool_starts(log, root, "config")[0][-2:] == ["--config", "named.json"]
 
 
+@pytest.mark.parametrize(
+    "scan",
+    [
+        ["check", ".", "--boundary-violations", "--strict"],
+        ["check", "./", "--boundary-violations", "--strict"],
+        ["check", "--root", ".", "--boundary-violations", "--strict"],
+        ["check", "--root=./", "--boundary-violations", "--strict"],
+        ["check", "--boundary-violations", "--root", ".", "--strict"],
+    ],
+)
+def test_the_boundary_check_reads_a_named_config_in_each_accepted_spelling_of_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scan: list[str]
+) -> None:
+    root, log = fake_repo(tmp_path, monkeypatch, PRINTED)
+    (root / "named.json").write_text("{}")
+    command = ["dart-decimate", *scan, "--config", "named.json"]
+    with pytest.raises(ValueError, match="Dart boundaries are missing or not usable"):
+        validate_dart_boundaries(command, root, 60)
+    assert tool_starts(log, root, "config")[0][-2:] == ["--config", "named.json"]
+
+
 def change_binary(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     program = Path(os.environ["PATH"].split(os.pathsep)[0]) / "dart-decimate"
     program.write_text(program.read_text() + "\n")
