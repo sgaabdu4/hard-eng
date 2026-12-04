@@ -26,6 +26,7 @@ from project_files import (
     parse_project_text,
     read_project_file,
     refuse_ignored_locks,
+    sized_source,
 )
 
 type JsonValue = (
@@ -230,12 +231,10 @@ def validate_file_sizes(
 ) -> None:
     if not isinstance(exceptions, dict):
         raise TypeError("File-size exceptions must be an object")
-    extensions = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts")
-    extensions += (".cts", ".dart", ".sh", ".bash")
     sized = [
         (path, name)
         for path, name in zip(*(listed or regular_files(root)))
-        if os.path.splitext(name)[1] in extensions
+        if sized_source(name)
     ]
     names = [name for _, name in sized]
     for name, justification in exceptions.items():

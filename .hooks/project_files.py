@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Container, Generator, Iterable, Sequence
 from contextlib import contextmanager
 from fnmatch import fnmatchcase
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
@@ -370,4 +370,14 @@ def workspace_matches(relative: str, members: list[str]) -> bool:
         fnmatchcase(relative, pattern[1:])
         for pattern in members
         if pattern.startswith("!")
+    )
+
+
+SIZED_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts")
+SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
+
+
+def sized_source(name: str) -> bool:
+    return (
+        name.endswith(SIZED_SUFFIXES) and PurePosixPath(name).suffix in SIZED_SUFFIXES
     )
