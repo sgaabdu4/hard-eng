@@ -261,21 +261,24 @@ def captured_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str
     return seen
 
 
-def test_the_findings_command_loads_the_same_filtered_rules(
+def test_the_findings_command_loads_every_speed_rule_and_walks_no_ignored_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "main.py").write_text("x = 1\n")
-    real = subprocess.run
+    (tmp_path / ".gitignore").write_text("vendor/\n")
+    (tmp_path / "vendor/deep").mkdir(parents=True)
+    (tmp_path / "vendor/deep/View.swift").write_text("let x = 1\n")
+    walked: list[str] = []
+    scandir = os.scandir
+
+    def noting(path: str | Path) -> object:
+        walked.append(str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", noting)
     (config,) = captured_config(tmp_path, monkeypatch)
-    kept = yaml.safe_load((tmp_path / config).read_text())["rules"]
-    assert languages_of(kept).isdisjoint({"dart", "swift", "rust"})
-    assert ids_of(rules_naming("python")) <= ids_of(kept)
-    (tmp_path / "dep").mkdir()
-    real(["git", "init", "-q", str(tmp_path / "dep")], check=True)
-    (config,) = captured_config(tmp_path, monkeypatch)
-    assert ids_of(yaml.safe_load((tmp_path / config).read_text())["rules"]) == ids_of(
-        ALL_RULES
-    )
+    assert (tmp_path / config).resolve() == RULES
+    assert walked == []
 
 
 def semgrep_languages() -> list[dict[str, Any]]:
@@ -416,10 +419,10 @@ SCAN_GROUPS = {
 @pytest.mark.parametrize(
     "group", ["python", "javascript", "dart", "swift", "rust", "generic"]
 )
-def test_a_filtered_scan_finds_exactly_the_annotated_lines_of_its_language(
+def test_the_findings_scan_finds_exactly_the_annotated_lines_of_its_language(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, group: str
 ) -> None:
-    """Real Semgrep on the annotated fixtures of one language, with the filtered rule copy."""
+    """Real Semgrep on the annotated fixtures of one language, with every speed rule."""
     real = hot_paths.managed_command
     skipping = hot_paths.rules_skipping
     used: list[Present | None] = []
@@ -443,7 +446,6 @@ def test_a_filtered_scan_finds_exactly_the_annotated_lines_of_its_language(
             (tmp_path / "src" / name).write_text(source)
     with patch("hot_paths.require_parsed"):
         results = hot_paths.findings(tmp_path, ["src"], 900)
-    (present,) = used
-    assert present is not None
+    assert used == [None]
     assert expected
     assert sorted(coordinates(results)) == sorted(expected)
