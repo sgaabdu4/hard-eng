@@ -482,10 +482,20 @@ FEATURE_WORDS = (
     re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
 )
 RECOMMENDS = re.compile(r"recommend|pick|choos|go with|wins|prefer|adopt|best")
-SWITCH = re.compile(
+CONDITION = re.compile(
     r"\b(?:when|if|once|unless|beyond|above|over|exceeds?|more than|fewer than"
-    r"|less than|at least)\b[^.\n]*\d"
+    r"|less than|at least|as soon as|whenever)\b"
 )
+OUTCOME = re.compile(
+    r"win|switch|flip|instead|better|move to|go with|prefer|choos|pick"
+)
+
+
+def states_switch(text: str) -> bool:
+    return any(
+        CONDITION.search(sentence) and OUTCOME.search(sentence)
+        for sentence in re.split(r"[.;\n]", text)
+    )
 
 
 def judge_design_research(fixture: Run) -> list[str]:
@@ -505,7 +515,7 @@ def judge_design_research(fixture: Run) -> list[str]:
             )
         if not RECOMMENDS.search(text):
             failures.append("the plan states no recommended direction")
-        if not SWITCH.search(text):
+        if not states_switch(text):
             failures.append("no direction in the plan states when another one wins")
     return failures
 

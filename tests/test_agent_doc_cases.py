@@ -136,6 +136,12 @@ def save_plan(root: Path, research: str | None, plan: str = BULK) -> None:
             BULK,
             None,
         ),
+        (
+            [read(REFERENCE)],
+            "Pick A [seen]; B wins when statuses differ per order.",
+            BULK,
+            None,
+        ),
         ([read(REFERENCE)], RESEARCHED, BULK, None),
     ],
 )
