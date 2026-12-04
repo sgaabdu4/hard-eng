@@ -702,6 +702,26 @@ def test_a_file_link_fails_and_an_encoded_link_is_read_by_its_decoded_path_only(
     assert message.count("README.md:") == 3
 
 
+def test_the_copilot_rule_file_gets_the_strict_link_check_of_a_rule_file(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: the Copilot instructions are an agent rule file, so a link there must open on a fresh checkout for every agent: a tracked target passes; an ignored, absolute or missing one fails."""
+    files = {
+        ".gitignore": "build/\n",
+        "README.md": "fixture\n",
+        ".github/copilot-instructions.md": (
+            "[ok](../README.md)\n[ignored](../build/x.md)\n[abs](/README.md)\n"
+            "[gone](../nope.md)\n"
+        ),
+    }
+    message = refusal(project(tmp_path, files))
+    lines = [line for line in message.splitlines() if "copilot-instructions" in line]
+    assert len(lines) == 3, message
+    assert "copilot-instructions.md:2 links build/x.md, which is no file" in message
+    assert "copilot-instructions.md:3 links /README.md, an absolute path" in message
+    assert "copilot-instructions.md:4 links nope.md, which is no file" in message
+
+
 def test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message(
     tmp_path: Path,
 ) -> None:
