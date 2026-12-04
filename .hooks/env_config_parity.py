@@ -214,7 +214,7 @@ def _hosted_sentry_finding(env: str, leaves: FlatEnv) -> str | None:
 def _local_sentry_finding(local: FlatEnv, hosted_paths: set[KeyPath]) -> str | None:
     sending = [
         path
-        for path in sorted(hosted_paths | set(_sentry_dsn_paths(local)))
+        for path in sorted(hosted_paths)
         if path in local and local[path][0] != "null"
     ]
     if not sending:
