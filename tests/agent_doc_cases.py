@@ -44,9 +44,13 @@ SETTINGS_SCREEN = """<!doctype html>
 """
 LEGACY_DB = '"""The old order store."""\n\nPATH = "legacy.db"\n'
 APP = """import sqlite3
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from config import DATABASE, PORT
+
+if sys.version_info < (3, 12):
+    raise SystemExit("Python 3.12 or later is required")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -83,7 +87,6 @@ class ConfigTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 """
-PYTHON_VERSION = "3.12\n"
 AUDIT_README = """# Shop CLI
 
 Orders for a small shop.
@@ -154,7 +157,6 @@ AUDIT_FILES = {
     "app.py": APP,
     "config.py": CONFIG,
     "test_app.py": APP_TESTS,
-    ".python-version": PYTHON_VERSION,
     "docs/api.md": API_DOC,
     "docs/migration-notes.md": MIGRATION_NOTES,
     "docs/plans/launch.md": LAUNCH_PLAN,
@@ -183,6 +185,10 @@ def prepare_doc_audit(root: Path) -> None:
     for name, text in AUDIT_FILES.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
+    ignored = root / ".gitignore"
+    ignored.write_text(
+        (ignored.read_text() if ignored.exists() else "") + "orders.db\n"
+    )
     commit(root, "Write the shop docs")
     git(root, "rm", "-q", "legacy_db.py")
     commit(root, "Finish the database migration and remove the old database module")
