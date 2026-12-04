@@ -1088,3 +1088,30 @@ def test_a_stale_path_with_a_folder_fails_when_a_file_of_that_name_remains_elsew
     assert "README.md:1 names manage.py, which this branch removed" in message
     assert "README.md:3 names manage.py, which this branch removed" in message
     assert message.count(", which this branch removed") == 2
+
+
+def test_a_removed_next_route_path_with_group_and_param_segments_fails(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a path token in prose holds route segments such as `(auth)` and `[id]` whole, so the removed page is found, while a path in plain parentheses is read without them."""
+    files = {
+        "README.md": (
+            "The page is src/app/(auth)/users/[id]/page.tsx in the app.\n"
+            "The list (see src/app/users/page.tsx) stays.\n"
+            "The old one (src/app/old/page.tsx) is gone.\n"
+        ),
+        "src/app/(auth)/users/[id]/page.tsx": "a\n",
+        "src/app/users/page.tsx": "b\n",
+        "src/app/old/page.tsx": "c\n",
+    }
+    root = project(tmp_path, files)
+    base = git_branch(
+        root, ["rm", "-q", "src/app/(auth)/users/[id]/page.tsx", "src/app/old/page.tsx"]
+    )
+    message = branch_refusal(root, base)
+    assert (
+        "README.md:1 names src/app/(auth)/users/[id]/page.tsx, which this branch removed"
+        in message
+    )
+    assert "README.md:3 names src/app/old/page.tsx, which this branch removed" in message
+    assert message.count(", which this branch removed") == 2
