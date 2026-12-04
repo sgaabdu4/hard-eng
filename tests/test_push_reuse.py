@@ -1,11 +1,13 @@
 """A push to an existing branch reuses a full pass from an earlier branch point, and still runs every rule that reads the push base."""
 
 import json
+import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import git
+from conftest import git, record_challenge, secrets_gates
 from shipping import ShippingPolicy
 from test_push_check import (
     Pushed,
@@ -120,3 +122,86 @@ def test_a_pass_whose_base_is_not_an_ancestor_of_the_push_base_runs_the_full_che
     starts = git_starts(lambda: pushed.push(monkeypatch, second, first))
     assert pushed.runs() == 2
     assert earlier_base_checks(starts) == 1
+
+
+def package_files(policy: ShippingPolicy) -> dict[str, str]:
+    package = {
+        "path": "pkg",
+        "checks": [
+            {"name": name, "role": role, "command": [sys.executable, "-c", f"# {name}"]}
+            for name, role in (
+                ("pkg-check", "format"),
+                ("pkg-locks", "lockfiles"),
+                ("pkg-vulnerabilities", "vulnerabilities"),
+            )
+        ],
+        "depends_on": [],
+    }
+    shared = [
+        *secrets_gates(),
+        {
+            "name": "shared-check",
+            "role": "docs",
+            "command": [sys.executable, "-c", "pass"],
+        },
+    ]
+    config = {"packages": [package], "shipping": policy, "shared": shared}
+    return {"hard-eng.gates.json": json.dumps(config), "pkg/code.txt": "one"}
+
+
+def commit_files(pushed: Pushed, files: dict[str, str]) -> str:
+    for name, text in files.items():
+        (pushed.root / name).write_text(text)
+    git(pushed.root, "add", ".")
+    git(pushed.root, "commit", "-qm", "change")
+    revision = git(pushed.root, "rev-parse", "HEAD").strip()
+    record_challenge(pushed.root, revision, pushed.base)
+    return revision
+
+
+def push_after_pass(
+    pushed: Pushed, monkeypatch: pytest.MonkeyPatch, first: str, second: str
+) -> list[str]:
+    git(pushed.root, "push", "-q", "origin", "feature/pass")
+    pushed.record().write_text(
+        json.dumps({"head": second, "base": pushed.base, "time": time.time()})
+    )
+    calls = recorded_runs(monkeypatch)
+    assert pushed.push(monkeypatch, second, first) == 0
+    return calls[0]
+
+
+def test_a_push_that_selects_a_package_gate_the_pass_never_ran_runs_the_full_check(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pushed = prepared(
+        runner, tmp_path, shipping_policy, monkeypatch, package_files(shipping_policy)
+    )
+    first = commit_files(pushed, {"pkg/code.txt": "two"})
+    git(pushed.root, "push", "-q", "origin", "feature/pass")
+    second = commit_files(pushed, {"pkg/code.txt": "one", "notes.md": "notes"})
+    checked = push_after_pass(pushed, monkeypatch, first, second)
+    assert checked[:3] == ["check", "--base", first]
+    assert "--quick" not in checked
+
+
+def test_a_push_whose_selected_gates_the_pass_also_ran_reuses_the_pass(
+    runner: ModuleType,
+    tmp_path: Path,
+    shipping_policy: ShippingPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pushed = prepared(
+        runner, tmp_path, shipping_policy, monkeypatch, package_files(shipping_policy)
+    )
+    first = commit_files(pushed, {"pkg/code.txt": "two"})
+    second = commit_files(pushed, {"notes.md": "notes"})
+    assert push_after_pass(pushed, monkeypatch, first, second) == [
+        "check",
+        "--base",
+        first,
+        "--quick",
+    ]
