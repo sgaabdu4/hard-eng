@@ -396,3 +396,36 @@ def test_an_ignore_lookup_that_git_cannot_run_is_an_error_not_an_empty_answer(
     with pytest.raises(subprocess.SubprocessError, match="ignore rules"):
         doc_checks.ignored_paths(folder, ["build/"])
     assert doc_checks.ignored_paths(folder, ["../x"]) == set()
+
+
+def ignore_lookups(root: Path, refused: bool) -> int:
+    CALLS.clear()
+    RECORDING[0] = True
+    try:
+        if refused:
+            with pytest.raises(ValueError):
+                validate_whole_project(root)
+        else:
+            validate_whole_project(root)
+    finally:
+        RECORDING[0] = False
+    return sum("check-ignore" in call for call in CALLS)
+
+
+def test_the_dead_link_check_asks_git_about_ignored_paths_once_and_only_after_a_miss(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: links that hit a listed file, folder, submodule or symlink cost no Git call; when some miss, one batched lookup covers them all."""
+    hits = "[a](docs/a.md)\n[folder](docs/)\n[c](CONTRIBUTING.md)\n"
+    files = {
+        "README.md": hits,
+        "CONTRIBUTING.md": "[a](/docs/a.md)\n",
+        "docs/a.md": "a\n",
+    }
+    assert ignore_lookups(project(tmp_path, files, "hits"), False) == 0
+    missing = {
+        **files,
+        "README.md": f"{hits}[x](none.md)\n[y](none/)\n",
+        "CONTRIBUTING.md": "[a](/docs/a.md)\n[z](nope/z.md)\n",
+    }
+    assert ignore_lookups(project(tmp_path, missing, "misses"), True) == 1
