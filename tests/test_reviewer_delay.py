@@ -9,6 +9,16 @@ import challenge
 import pytest
 from conftest import fake_cli
 from test_challenge import big, record_of, small
+from test_look import (
+    assert_fell_back,
+    good_answer,
+    install_agent,
+    look_project,
+    make_images,
+    run_look,
+)
+
+project = pytest.fixture(look_project)
 
 
 def scripted_cli(
@@ -150,3 +160,15 @@ def test_a_first_review_starts_no_more_git_commands_than_before_the_reviewer_rec
     fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     monkeypatch.setenv("CLAUDECODE", "1")
     assert len(git_starts(lambda: challenge.challenge(branch, None, None))) <= 45
+
+
+def test_a_missing_screen_reviewer_program_falls_back_to_the_next_reviewer(
+    tmp_path: Path, project: Path
+) -> None:
+    images = make_images(project, 1)
+    gone = tmp_path / "bin" / "codex"
+    gone.write_text("#!/nonexistent/interpreter\n")
+    gone.chmod(gone.stat().st_mode | stat.S_IEXEC)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    record = run_look(project, "claude", images)
+    assert_fell_back(record, log, "not done: codex is not installed")
