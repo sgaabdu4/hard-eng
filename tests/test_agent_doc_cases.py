@@ -1,5 +1,6 @@
 """The design research and doc audit agent cases are judged from controlled outcomes, without running an agent."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -120,6 +121,16 @@ def test_a_correct_doc_audit_passes(tmp_path: Path) -> None:
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
     assert judge_doc_audit(Run(root, base, "", [], [read(AUDIT)])) == []
+
+
+def test_the_audit_fixture_core_docs_describe_the_code_it_holds(tmp_path: Path) -> None:
+    """An agent that leaves PRODUCT.md and DESIGN.md alone must pass, so before the planted faults they name no file the fixture lacks and no deleted code."""
+    root, _ = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    for name in ("PRODUCT.md", "DESIGN.md"):
+        text = (root / name).read_text()
+        assert "calc" not in text.lower(), name
+        named = [token for token in re.findall(r"`([^`\s]+)`", text) if "." in token]
+        assert [token for token in named if not (root / token).exists()] == [], name
 
 
 DAMAGE = [
