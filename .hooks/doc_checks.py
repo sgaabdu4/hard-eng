@@ -144,7 +144,12 @@ def dead_link_hits(
                     missing.append((doc, number, paths))
     if not missing:
         return []
-    ignored = ignored_paths(root, [path for _, _, paths in missing for path in paths])
+    try:
+        ignored = ignored_paths(
+            root, [path for _, _, paths in missing for path in paths]
+        )
+    except subprocess.SubprocessError as error:
+        return [f"dead-link check cannot run: {' '.join(str(error).split())}"]
     return [
         f"{doc}:{number} links {paths[0]}, which is no file of the project"
         for doc, number, paths in missing
