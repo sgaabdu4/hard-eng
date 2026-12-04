@@ -174,76 +174,55 @@ def push_after_pass(
     monkeypatch: pytest.MonkeyPatch,
     first: str,
     second: str,
-    ran: list[list[str]],
+    ran: list[list[str]] | None,
 ) -> list[str]:
     git(pushed.root, "push", "-q", "origin", "feature/pass")
+    record = {"head": second, "base": pushed.base, "time": time.time()}
     pushed.record().write_text(
-        json.dumps(
-            {
-                "head": second,
-                "base": pushed.base,
-                "time": time.time(),
-                "gates": ran,
-            }
-        )
+        json.dumps(record if ran is None else {**record, "gates": ran})
     )
     calls = recorded_runs(monkeypatch)
     assert pushed.push(monkeypatch, second, first) == 0
     return calls[0]
 
 
-def test_a_push_that_selects_a_package_gate_the_pass_never_ran_runs_the_full_check(
+@pytest.mark.parametrize(
+    ("second_files", "ran", "reused"),
+    [
+        pytest.param(
+            {"pkg/code.txt": "one", "notes.md": "notes"},
+            SECRET_SCAN,
+            False,
+            id="a revert that selects a package gate the pass never ran",
+        ),
+        pytest.param(
+            {"notes.md": "notes"},
+            EVERY_GATE,
+            True,
+            id="a documentation change whose gates the pass ran",
+        ),
+        pytest.param(
+            {"notes.md": "notes"},
+            None,
+            False,
+            id="a pass record without its gate names",
+        ),
+    ],
+)
+def test_an_earlier_base_pass_covers_a_push_only_when_it_ran_every_gate_the_push_selects(
     runner: ModuleType,
     tmp_path: Path,
     shipping_policy: ShippingPolicy,
     monkeypatch: pytest.MonkeyPatch,
+    second_files: dict[str, str],
+    ran: list[list[str]] | None,
+    reused: bool,
 ) -> None:
     pushed = prepared(
         runner, tmp_path, shipping_policy, monkeypatch, package_files(shipping_policy)
     )
     first = commit_files(pushed, {"pkg/code.txt": "two"})
-    git(pushed.root, "push", "-q", "origin", "feature/pass")
-    second = commit_files(pushed, {"pkg/code.txt": "one", "notes.md": "notes"})
-    checked = push_after_pass(pushed, monkeypatch, first, second, SECRET_SCAN)
+    second = commit_files(pushed, second_files)
+    checked = push_after_pass(pushed, monkeypatch, first, second, ran)
     assert checked[:3] == ["check", "--base", first]
-    assert "--quick" not in checked
-
-
-def test_a_push_whose_selected_gates_the_pass_also_ran_reuses_the_pass(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pushed = prepared(
-        runner, tmp_path, shipping_policy, monkeypatch, package_files(shipping_policy)
-    )
-    first = commit_files(pushed, {"pkg/code.txt": "two"})
-    second = commit_files(pushed, {"notes.md": "notes"})
-    assert push_after_pass(pushed, monkeypatch, first, second, EVERY_GATE) == [
-        "check",
-        "--base",
-        first,
-        "--quick",
-    ]
-
-
-def test_a_pass_record_without_its_gate_names_never_covers_an_earlier_base_push(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pushed = prepared(
-        runner, tmp_path, shipping_policy, monkeypatch, package_files(shipping_policy)
-    )
-    first = commit_files(pushed, {"pkg/code.txt": "two"})
-    second = commit_files(pushed, {"notes.md": "notes"})
-    record = pushed.record()
-    git(pushed.root, "push", "-q", "origin", "feature/pass")
-    record.write_text(
-        json.dumps({"head": second, "base": pushed.base, "time": time.time()})
-    )
-    calls = recorded_runs(monkeypatch)
-    assert pushed.push(monkeypatch, second, first) == 0
-    assert "--quick" not in calls[0]
+    assert ("--quick" in checked) is reused
