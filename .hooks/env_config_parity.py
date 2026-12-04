@@ -196,9 +196,10 @@ def _sentry_dsn_paths(leaves: FlatEnv) -> list[KeyPath]:
     return paths
 
 
-def _hosted_sentry_finding(env: str, leaves: FlatEnv) -> str | None:
+def _hosted_sentry_finding(
+    env: str, leaves: FlatEnv, dsn_paths: list[KeyPath]
+) -> str | None:
     where = f"{ENV_DIR}/{env}.json:1"
-    dsn_paths = _sentry_dsn_paths(leaves)
     if not dsn_paths:
         return f'{where} holds no Sentry DSN; add sentry.dsn and sentry.environment set to "{env}"'
     for dsn_path in dsn_paths:
@@ -230,15 +231,14 @@ def sentry_findings(parsed: dict[str, FlatEnv]) -> list[str]:
     hosted = {env: leaves for env, leaves in parsed.items() if env != "local"}
     if not hosted:
         return []
+    dsn_paths = {env: _sentry_dsn_paths(leaves) for env, leaves in hosted.items()}
     findings = [
         finding
         for env, leaves in sorted(hosted.items())
-        if (finding := _hosted_sentry_finding(env, leaves))
+        if (finding := _hosted_sentry_finding(env, leaves, dsn_paths[env]))
     ]
     if "local" in parsed:
-        hosted_paths = {
-            path for leaves in hosted.values() for path in _sentry_dsn_paths(leaves)
-        }
+        hosted_paths = {path for paths in dsn_paths.values() for path in paths}
         if finding := _local_sentry_finding(parsed["local"], hosted_paths):
             findings.append(finding)
     return findings
