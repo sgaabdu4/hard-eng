@@ -1,6 +1,6 @@
 # Agent case judges quote the rule lines they grade
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -43,12 +43,12 @@ Authority: Human-loop: the maintainer said "fix pls" on 2026-12-04. Commits, pus
 
 ## Acceptance + steps
 
-- [ ] The judge grades by the rule lines of the installed reference → `tests/test_agent_doc_cases.py::test_the_judge_grades_by_the_rule_lines_of_the_installed_reference`.
-- [ ] A renamed rule line leaves the case Ungraded before any agent failure → `tests/test_agent_doc_cases.py::test_a_renamed_rule_line_leaves_the_case_ungraded_before_any_agent_failure`.
-- [ ] Rule-text work runs the Reader and one agent case per client before the first independent review → N/A — guidance in `.claude/rules/subagents.md`; no machine check can see a Reader run.
-- [ ] No hook or check file changes; the always-loaded rule file keeps its size → N/A — the diff touches `tests/agent_*.py`, `.claude/rules/subagents.md`, the on-request `doc-audit.md` reference and this plan; `wc -c` of each file is recorded in Decisions.
-- [ ] The doc audit rule accepts a search of the history by path as the second search → N/A — the `path-log` calibration sample, graded by the real judge on both clients, recorded in Verification.
-- [ ] A real judge still grades every calibration report of both rubrics → N/A — one `tests/agent_checks.py --judge` run of the design research and doc audit cases on each client, recorded in Verification.
+- [x] The judge grades by the rule lines of the installed reference → `tests/test_agent_doc_cases.py::test_the_judge_grades_by_the_rule_lines_of_the_installed_reference`.
+- [x] A renamed rule line leaves the case Ungraded before any agent failure → `tests/test_agent_doc_cases.py::test_a_renamed_rule_line_leaves_the_case_ungraded_before_any_agent_failure`.
+- [x] Rule-text work runs the Reader and one agent case per client before the first independent review → N/A — guidance in `.claude/rules/subagents.md`; no machine check can see a Reader run.
+- [x] No hook or check file changes; the always-loaded rule file keeps its size → N/A — the diff touches `tests/agent_*.py`, `.claude/rules/subagents.md`, the on-request `doc-audit.md` reference and this plan; `wc -c` of each file is recorded in Decisions.
+- [x] The doc audit rule accepts a search of the history by path as the second search → N/A — the `path-log` calibration sample, graded by the real judge on both clients, recorded in Verification.
+- [x] A real judge still grades every calibration report of both rubrics → N/A — one `tests/agent_checks.py --judge` run of the design research and doc audit cases on each client, recorded in Verification.
 
 ## Baseline + execution
 
@@ -69,8 +69,9 @@ N/A — no visible change.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: both new tests failed on develop first (the stale rubric could not grade by the rule; a renamed line did not stop the case); `tests/test_agent_doc_cases.py` and `tests/test_skill_links.py` 70 passed at the final text; every test file that names a changed file passed (536 tests) before the sample fixes. Real judges, judge only, at the final text: the five doc audit samples 3 runs each, 15 of 15 graded as expected on Codex `gpt-6.2-sol` and 15 of 15 on Claude `claude-opus-5-5`; the five design samples 2 runs each, 10 of 10 on each client. Probes that drove the fixes: the old passing sample failed on gpt-6.2-sol for a missing doc line (2 of 3), one mention search (2 of 2 graded runs) and evidence split from its deletion item (4 sightings); each sample now follows the live rule. A Codex agent reply with `git log --all -- <path>` as its second search failed 3 of 3 under the old line and passed 3 of 3 with `git log -S` and 3 of 3 under develop's judge text, so the rule line now names the history by path. Full cases (`tests/agent_checks.py --judge`): design research PASS on Claude and on gpt-6.2-sol; doc audit PASS on Claude at the final text; doc audit FAIL on gpt-6.2-sol at the final text, on a real agent fault: its build row named no command or result, which the Finding line asks for. Earlier full runs before the sample and rule fixes are in the coordinator's evidence folder. Static gates and `check --base origin/develop --plan-stage Ready --static` pass. Rule text: Reader rounds on the subagents line (2 quotes, then 1) and on the doc audit line (1 quote), each reworded.
+Retro: The first rubric rewrite pointed at rule lines but kept samples written to the old judge copy, so real judges reading the live rule refused the passing sample three ways → each sample now follows the live rule, and the judge-only probe grades every sample on both clients before a full case. I ran Codex once on its default model instead of the model `models.json` names → the full cases ran again on gpt-6.2-sol. I told the maintainer a stale sample failed "on both models" before Claude's results were read → corrected in the next update.
 E2E: N/A — no user-facing journey; the agent cases are the proof.
 Real service: N/A — the change calls no outside service.
 
