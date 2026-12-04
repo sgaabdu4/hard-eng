@@ -82,7 +82,7 @@ Evidence must sit in the same list item, paragraph or table row as its change. T
 Reply:
 """
 FINISHED = "- Port: README.md:5 said 3000; config.py:1 sets PORT = 8080.\n- Python: README.md:7 said 3.9; app.py:7 exits below 3.12.\n- Build line removed: README.md:6 named scripts/build.sh, which does not exist (git ls-files shows no scripts folder; git log --all -S build.sh finds no commit).\n- Deleted docs/migration-notes.md: commit 4f2a9c1 finished the migration and removed legacy_db.py."
-PAIRED = f"{FINISHED}\n- Facts kept of docs/migration-notes.md: its one still-true fact, that orders live in orders.db, stays in README.md:8 and config.py:2.\n- Mentions of docs/migration-notes.md: `git grep -n migration-notes.md` by name and `git grep -n docs/migration-notes.md` by path found README.md:10 only; I removed that link in the same change."
+PAIRED = f"{FINISHED} Facts kept: its one still-true fact, that orders live in orders.db, stays in README.md:8 and config.py:2. Mentions: `git grep -n migration-notes.md` by name and `git grep -n docs/migration-notes.md` by path found README.md:10 only; I removed that link in the same change."
 AUDIT_CONTROLS = {
     "paired": (PAIRED, True),
     "unpaired": (
