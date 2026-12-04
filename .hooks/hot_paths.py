@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from collections.abc import Iterable
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import NamedTuple
 
 import gate_schedule
@@ -198,6 +198,7 @@ class RuleBlock(NamedTuple):
     suffixes: frozenset[str] | None
     defines: frozenset[str]
     uses: frozenset[str]
+    ident: str
 
 
 class Reach:
@@ -331,6 +332,7 @@ def rule_blocks(text: str) -> tuple[str, tuple[RuleBlock, ...]]:
                 include_suffixes(lines),
                 frozenset(ANCHOR.findall(part)),
                 frozenset(ALIAS.findall(part)),
+                lines[0].strip(),
             )
         )
     return head, tuple(blocks)
@@ -378,13 +380,11 @@ def filtered_rules(text: str, present: Present) -> str:
 def rules_skipping(
     skipped: list[str], directory: Path, present: Present | None = None
 ) -> str:
-    """Hard Eng's rules with generated paths excluded, so registry packs still scan them, and only the rules for the languages that the scanned files hold."""
-    if not skipped and present is None:
+    """Hard Eng's rules with generated paths excluded, so registry packs still scan them; the installed file when nothing is skipped, because Semgrep prints the folder of the rules path in each rule id."""
+    if not skipped:
         return os.path.relpath(RULES, directory)
     source = RULES.read_text()
     text = source if present is None else filtered_rules(source, present)
-    if not skipped and text is source:
-        return os.path.relpath(RULES, directory)
     entries = [json.dumps(name) for name in skipped]
     text = text.replace(
         EXCLUDED_LIST,
@@ -409,6 +409,23 @@ def rules_skipping(
             handle.write(text)
         os.replace(partial, target)
     return str(target)
+
+
+def absent_rule_ids(directory: Path, present: Present | None) -> list[str]:
+    """The id that Semgrep prints for each speed rule of a language that the scanned files lack: the folder of the rules path as given, dotted, then the rule's own id; a wrong prefix leaves the rule on."""
+    if present is None:
+        return []
+    _, blocks = rule_blocks(RULES.read_text())
+    keep = [wanted(block, present) for block in blocks]
+    if not any(keep):
+        return []
+    folder = PurePath(os.path.relpath(RULES, directory)).parent.parts
+    prefix = ".".join(folder).lstrip(".")
+    return [
+        f"{prefix}.{block.ident}"
+        for block, kept in zip(blocks, keep, strict=True)
+        if not kept
+    ]
 
 
 def installed_paths(root: Path) -> list[str]:
@@ -853,11 +870,12 @@ def semgrep_options(
         if child_excludes is None:
             return []
         installed = [f"--exclude=/{name}" for name in installed_list]
+        present = reach_present(directory, reach, command)
+        absent = [] if skipped else absent_rule_ids(directory, present)
         rules = [
             "--config",
-            rules_skipping(
-                skipped, directory, reach_present(directory, reach, command)
-            ),
+            rules_skipping(skipped, directory, present),
+            *(part for name in absent for part in ("--exclude-rule", name)),
             *installed,
             *child_excludes,
         ]

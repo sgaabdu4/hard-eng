@@ -51,7 +51,15 @@ def loaded(runner: ModuleType, gate: Gate | None = None) -> list[dict[str, Any]]
     git(runner.ROOT, "add", ".")
     command = runner.prepare_command(GROUP, gate or security_gate(), 5)
     config = command[command.index("--config") + 1]
-    return yaml.safe_load((runner.ROOT / "app" / config).read_text())["rules"]
+    rules = yaml.safe_load((runner.ROOT / "app" / config).read_text())["rules"]
+    dropped = [
+        command[at + 1] for at, part in enumerate(command) if part == "--exclude-rule"
+    ]
+    return [
+        rule
+        for rule in rules
+        if not any(name.endswith(f".{rule['id']}") for name in dropped)
+    ]
 
 
 def languages_of(rules: list[dict[str, Any]]) -> set[str]:
@@ -235,7 +243,7 @@ def test_two_gates_that_write_the_same_rule_copy_at_once_both_get_it(
 
     def write() -> None:
         try:
-            paths.append(hot_paths.rules_skipping([], tmp_path, present))
+            paths.append(hot_paths.rules_skipping(["/gen.py"], tmp_path, present))
         except OSError as error:
             errors.append(error)
 
@@ -449,3 +457,46 @@ def test_the_findings_scan_finds_exactly_the_annotated_lines_of_its_language(
     assert used == [None]
     assert expected
     assert sorted(coordinates(results)) == sorted(expected)
+
+
+def reported(command: list[str], folder: Path) -> list[tuple[str, str, int]]:
+    """The (rule, path, line) of each finding that real Semgrep reports for a gate command, with the rule id as Semgrep prints it."""
+    run = managed_command(command)
+    done = subprocess.run(
+        run,
+        cwd=folder,
+        env=command_uv_env(run),
+        capture_output=True,
+        text=True,
+        timeout=900,
+        check=False,
+    )
+    results = json.loads(done.stdout)["results"]
+    return sorted((r["check_id"], r["path"], r["start"]["line"]) for r in results)
+
+
+@pytest.mark.scan
+@pytest.mark.parametrize("generated", [False, True])
+def test_a_filtered_gate_reports_the_rule_ids_that_the_unfiltered_gate_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generated: bool
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "app/src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for fixture in performance_fixtures():
+        name = fixture.name.removesuffix(".txt")
+        if os.path.splitext(name)[1] in {".py", ".js"}:
+            (repo / "app/src" / name).write_text(blank_annotations(fixture)[1])
+    if generated:
+        (repo / "app/.gitattributes").write_text("src/gen.py linguist-generated\n")
+        (repo / "app/src/gen.py").write_text("x = 1\n")
+    git(repo, "add", ".")
+    group: Group = {"path": "app", "checks": []}
+    gate = security_gate()
+    filtered = hot_paths.semgrep_options(repo, group, gate, gate["command"])
+    monkeypatch.setattr(hot_paths, "reach_present", lambda *_: None)
+    unfiltered = hot_paths.semgrep_options(repo, group, gate, gate["command"])
+    assert filtered != unfiltered
+    expected = reported(unfiltered, repo / "app")
+    assert expected
+    assert reported(filtered, repo / "app") == expected
