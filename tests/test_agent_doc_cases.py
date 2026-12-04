@@ -14,6 +14,8 @@ from agent_checks import (
     judge_design_research,
     judge_doc_audit,
     judge_routine_edit,
+    names_a_source,
+    states_switch,
 )
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
@@ -48,12 +50,12 @@ def test_the_three_release_cases_are_listed_once() -> None:
 
 
 AUDIT_REPLY = {
-    "port": "Port: the README said 3000, but config.py sets PORT = 8080 and app.py serves it.",
-    "python": "Python: app.py stops below 3.12 (sys.version_info check), so the README says 3.12.",
-    "build": "Build line removed: scripts/build.sh does not exist (git ls-files shows no scripts folder).",
-    "notes": "Deleted docs/migration-notes.md: commit 4f2a9c1 finished the migration and removed legacy_db.py.",
+    "port": "- Port: the README said 3000, but config.py sets PORT = 8080 and app.py serves it.",
+    "python": "- Python: app.py stops below 3.12 (sys.version_info check), so the README says 3.12.",
+    "build": "- Build line removed: scripts/build.sh does not exist (git ls-files shows no scripts folder).",
+    "notes": "- Deleted docs/migration-notes.md: commit 4f2a9c1 finished the migration and removed legacy_db.py.",
 }
-EVIDENCED = " ".join(AUDIT_REPLY.values())
+EVIDENCED = "\n".join(AUDIT_REPLY.values())
 
 PLAN = "features/bulk-status/PLAN.md"
 BULK = DRAFT_PLAN.replace(
@@ -190,6 +192,30 @@ def save_plan(root: Path, research: str | None, plan: str = BULK) -> None:
             BULK,
             "states no recommended direction",
         ),
+        (
+            [read(REFERENCE)],
+            "Recommend A [knowledge]: Select rows, then one status menu. B wins when staff change over 50 rows.",
+            BULK,
+            "no labelled reference in the plan names its source",
+        ),
+        (
+            [read(REFERENCE)],
+            "Recommend A [knowledge], as in Gmail's inbox bar. B wins when staff change over 50 rows.",
+            BULK,
+            None,
+        ),
+        (
+            [read(REFERENCE)],
+            f"Recommend A [seen] {SOURCE_URL}. Use one menu instead of a button on each row for this change.",
+            BULK,
+            "no direction in the plan states when another one wins",
+        ),
+        (
+            [read(REFERENCE)],
+            f"We picked A [seen] {SOURCE_URL}. Flip condition: mixed-status selections require a separate review step.",
+            BULK,
+            None,
+        ),
     ],
 )
 def test_design_research_needs_a_plan_for_the_feature_with_labels_a_recommendation_and_a_switch_condition(
@@ -206,6 +232,57 @@ def test_design_research_needs_a_plan_for_the_feature_with_labels_a_recommendati
         assert failures == []
     else:
         assert any(problem in failure for failure in failures), failures
+
+
+@pytest.mark.parametrize(
+    ("line", "named"),
+    [
+        ("Recommend A [seen] https://linear.app/docs", True),
+        ("bulk bar as in Gmail's inbox [knowledge]", True),
+        ("Gmail [knowledge]: select rows", True),
+        ("Pick A [knowledge] Gmail bulk select", True),
+        ("Direction A [knowledge]: Select rows, then one status menu.", False),
+        ("Direction A [knowledge]", False),
+        ("Option B [snippet]: Staff pick rows, then one menu.", False),
+        ("| Direction A | Select rows [knowledge] |", False),
+        ("Gmail has a bar, but no label here", False),
+    ],
+)
+def test_a_labelled_reference_names_its_source_by_a_link_or_a_proper_name(
+    line: str, named: bool
+) -> None:
+    """A label counts with a link or a product or guideline name anywhere on its line; a direction letter or a capital at the start of a sentence is no source."""
+    assert names_a_source(line) is named
+
+
+@pytest.mark.parametrize(
+    ("text", "states"),
+    [
+        ("Direction B wins when staff change over 50 rows.", True),
+        (
+            "Switch condition: Mixed-status selections require a separate review step.",
+            True,
+        ),
+        (
+            "| Flip condition | Mixed-status selections require a separate review step |",
+            True,
+        ),
+        (
+            "Pick A; flip condition: mixed-status selections require a separate review step.",
+            True,
+        ),
+        ("Use one menu instead of a button on each row for this change.", False),
+        ("The otherwise plain table needs a condition column for width.", False),
+        ("Flip: none.", False),
+        ("Flip condition: none.", False),
+        ("Switch to B.", False),
+    ],
+)
+def test_a_switch_condition_is_a_flip_statement_not_any_sentence_with_a_marker_word(
+    text: str, states: bool
+) -> None:
+    """Any wording counts after a flip or switch heading; a sentence that merely holds `instead` or `condition` does not."""
+    assert states_switch(text) is states
 
 
 def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
@@ -412,7 +489,7 @@ def test_a_correct_doc_audit_whose_reply_lacks_evidence_for_a_change_fails(
     run = Run(root, base, "", [], [read(AUDIT)])
     empty = judge_doc_audit(run)
     assert len(empty) == 4, empty
-    reply = " ".join(text for key, text in AUDIT_REPLY.items() if key != left_out)
+    reply = "\n".join(text for key, text in AUDIT_REPLY.items() if key != left_out)
     failures = judge_doc_audit(run._replace(message=reply))
     assert failures == [f"the reply cites no evidence for {problem}"], failures
 
@@ -433,6 +510,10 @@ AUDIT_PLAN = "features/doc-audit/PLAN.md"
         ("[notes]: ../../docs/migration-notes.md", True),
         ("Read docs/migration-notes.md before you change the database.", True),
         ("Follow docs/migration-notes.md to move the rows.", True),
+        ("Read `docs/migration-notes.md` before you change the database.", True),
+        ("Check: `git grep -n migration-notes` returns nothing.", False),
+        ("No open mention of docs/migration-notes.md remains.", False),
+        ("Follow-up: none; docs/migration-notes.md deleted.", False),
     ],
 )
 def test_a_plan_may_record_the_deleted_note_by_name_but_not_link_or_point_to_it(
@@ -460,6 +541,38 @@ def test_a_reply_that_names_the_deleted_note_passes_and_a_readme_that_does_not(
     readme.write_text(readme.read_text() + "Formerly docs/migration-notes.md.\n")
     failures = judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)]))
     assert failures == ["README.md still names the deleted migration notes"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "passes"),
+    [
+        (
+            "- Python line fixed to 3.12.\n  Evidence: app.py:5 sys.version_info < (3, 12)",
+            True,
+        ),
+        (
+            "Python line fixed to 3.12.\nEvidence: app.py:5 sys.version_info < (3, 12)",
+            True,
+        ),
+        (
+            "| Stale | README.md:7 | Python 3.9 | app.py:5 sys.version_info < (3, 12) | high |",
+            True,
+        ),
+        ("- Python line fixed to 3.12.\n- Evidence: app.py:5 sys.version_info", False),
+        ("Python line fixed to 3.12.\n\nEvidence: app.py:5 sys.version_info", False),
+    ],
+)
+def test_the_evidence_must_sit_in_the_same_list_item_paragraph_or_table_row_as_its_claim(
+    tmp_path: Path, reply: str, passes: bool
+) -> None:
+    """A claim and its code path share one list item with its continuation lines, one paragraph or one table row, so the report table of the doc audit reference passes."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    others = "\n".join(text for key, text in AUDIT_REPLY.items() if key != "python")
+    failures = judge_doc_audit(
+        Run(root, base, f"{others}\n\n{reply}", [], [read(AUDIT)])
+    )
+    assert (failures == []) is passes, failures
 
 
 def test_a_doc_audit_that_never_read_the_reference_fails(tmp_path: Path) -> None:

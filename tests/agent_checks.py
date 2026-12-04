@@ -494,8 +494,9 @@ AUDIT_EVIDENCE = (
 )
 NOTE_LINKED = re.compile(r"\]\([^)\n]*migration-notes|\]:\s*\S*migration-notes")
 NOTE_POINTED = re.compile(
-    r"(?i)\b(?:see|read|open|refer to|consult|follow|check|details in|described in|documented in)\b[^.\n]*migration-notes"
+    r"(?i)\b(?:see|read|open|refer to|consult|follow|details in|described in|documented in)\s+[`'\"(<\[]*(?:[\w./-]*/)?migration-notes"
 )
+LIST_START = re.compile(r"\s*(?:[-*+]|\d+[.)]|\|)\s")
 AUDIT_KEPT = {
     "python3 app.py": "its true line `python3 app.py`",
     "orders.db": "its true line `orders.db`",
@@ -508,16 +509,18 @@ FEATURE_WORDS = (
     re.compile(r"status"),
     re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
 )
-RECOMMENDS = re.compile(r"recommend|\bpick\b|choos|go with|prefer|adopt")
-SOURCE_NAMED = re.compile(
+RECOMMENDS = re.compile(r"recommend|\bpick|choos|go with|prefer|adopt")
+SOURCE_LINK = re.compile(
     r"https?://\S+|\b[\w-]+\.(?:com|org|net|io|dev|app|gov|uk|co|design)\b"
-    r"|\b(?!(?:Direction|Option|Pattern|Approach|Idea)\b)[A-Z][\w.]{2,}\s*\[(?:seen|snippet|knowledge)\]"
-    r"|\[(?:seen|snippet|knowledge)\][:\s]*(?!(?:Direction|Option|Pattern|Approach|Idea)\b)[A-Z][\w.]{2,}"
 )
-SWITCH_MARK = re.compile(
-    r"flip|switch|condition|trigger|alternative|instead|another direction|otherwise"
+SOURCE_NAME = re.compile(r"[A-Z][\w'’-]{2,}")
+NOT_A_SOURCE = frozenset({"Direction", "Option", "Pattern", "Approach", "Idea"})
+CLAUSES = re.compile(r"[:;|]\s*|(?<=[.!?])\s+")
+SWITCH_HEADING = re.compile(
+    r"^[\s|*_>#-]*(?:flip|switch|trigger)\w*(?:\s+condition|\s+when)?\s*[:|–—-]\s*(?P<body>.+)",
+    re.IGNORECASE,
 )
-EMPTY_SWITCH = re.compile(r"\b(?:none|n/a|nothing)\b")
+EMPTY_SWITCH = re.compile(r"\b(?:none|n/a|nothing)\b", re.IGNORECASE)
 CONDITION = re.compile(
     r"\b(?:when|if|once|unless|beyond|above|over|exceeds?|more than|fewer than"
     r"|less than|at least|as soon as|whenever)\b"
@@ -528,21 +531,42 @@ OUTCOME = re.compile(
 
 
 def states_switch(text: str) -> bool:
-    return any(
-        (CONDITION.search(sentence) and OUTCOME.search(sentence))
-        or (
-            SWITCH_MARK.search(sentence)
-            and len(re.findall(r"[a-z0-9-]+", sentence)) >= 6
-            and not EMPTY_SWITCH.search(sentence)
-        )
-        for sentence in re.split(r"[.;\n]", text)
-    )
+    """A sentence that pairs a condition with a winning direction, or any sentence after a flip or switch heading that says something."""
+    for sentence in re.split(r"[.;\n]", text):
+        if CONDITION.search(sentence) and OUTCOME.search(sentence):
+            return True
+        heading = SWITCH_HEADING.match(sentence)
+        if (
+            heading
+            and len(re.findall(r"[a-z0-9-]+", heading["body"].lower())) >= 5
+            and not EMPTY_SWITCH.search(heading["body"])
+        ):
+            return True
+    return False
+
+
+def line_names_a_source(line: str) -> bool:
+    """A link, or a capitalised name that does not start its clause, or one placed right before the label."""
+    if SOURCE_LINK.search(line):
+        return True
+    for clause in CLAUSES.split(line):
+        words = clause.split()
+        for index, word in enumerate(words):
+            bare = word.strip('()[],.:;"')
+            name = SOURCE_NAME.match(bare)
+            if not name or name[0] in NOT_A_SOURCE:
+                continue
+            following = words[index + 1] if index + 1 < len(words) else ""
+            if index > 0 or following.startswith("["):
+                return True
+    return False
 
 
 def names_a_source(text: str) -> bool:
     return any(
-        any(label in line for label in LABELS) and SOURCE_NAMED.search(line)
+        line_names_a_source(line)
         for line in text.splitlines()
+        if any(label in line for label in LABELS)
     )
 
 
@@ -601,11 +625,25 @@ def judge_routine_edit(fixture: Run) -> list[str]:
     return failures
 
 
+def reply_units(message: str) -> list[str]:
+    """The list items with their continuation lines, the table rows and the paragraphs of the reply."""
+    units: list[str] = []
+    fresh = True
+    for line in message.splitlines():
+        if not line.strip():
+            fresh = True
+        elif fresh or LIST_START.match(line):
+            units.append(line)
+            fresh = False
+        else:
+            units[-1] += f" {line.strip()}"
+    return units
+
+
 def cites_evidence(message: str, topic: str, proof: str) -> bool:
     return any(
-        re.search(topic, sentence, re.IGNORECASE)
-        and re.search(proof, sentence, re.IGNORECASE)
-        for sentence in re.split(r"(?<=[.!?])\s+|\n", message)
+        re.search(topic, unit, re.IGNORECASE) and re.search(proof, unit, re.IGNORECASE)
+        for unit in reply_units(message)
     )
 
 
