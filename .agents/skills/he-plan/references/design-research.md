@@ -15,12 +15,12 @@ Load when `DESIGN.md`, the existing screens and the Standard patterns in [ux.md]
 - Label each reference you name or link, wherever it appears: `[seen]` (fetched or viewed this session), `[snippet]` (search text only) or `[knowledge]` (memory). Never cite an example you did not find. A fetch that returned nothing, filled from memory, is `[knowledge]`.
 - Rank = usability research > platform guidance > shipped apps > concept shots.
 
-| Source | Access (probed 2026-12-03) |
-| --- | --- |
+| Source    | Access (probed 2026-12-03)                                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Apple HIG | The HTML page needs JavaScript. Fetch `developer.apple.com/tutorials/data/design/human-interface-guidelines/<page>.json`; link the HTML page |
-| Dribbble | Returns an empty page without a browser; use a browser or snippets |
-| Behance | Answers 403; do not retry |
-| Mobbin | Redirects to a sign-in page; do not retry |
+| Dribbble  | Returns an empty page without a browser; use a browser or snippets                                                                           |
+| Behance   | Answers 403; do not retry                                                                                                                    |
+| Mobbin    | Redirects to a sign-in page; do not retry                                                                                                    |
 
 - For a source that fails, use live apps, store listings or reviews.
 
@@ -28,8 +28,8 @@ Load when `DESIGN.md`, the existing screens and the Standard patterns in [ux.md]
 
 One compact decision table and one line of recommendation; no long report.
 
-| Direction | Pattern + evidence `[label]` | Guidance + `DESIGN.md` fit | Tradeoff + build cost |
-| --- | --- | --- | --- |
-| `<name>` | `<idea + URL [label]>` | `<HIG or WCAG point, token fit>` | `<weakness, cost>` |
+| Direction | Pattern + evidence `[label]` | Guidance + `DESIGN.md` fit       | Tradeoff + build cost |
+| --------- | ---------------------------- | -------------------------------- | --------------------- |
+| `<name>`  | `<idea + URL [label]>`       | `<HIG or WCAG point, token fit>` | `<weakness, cost>`    |
 
 - `DESIGN.md` stays the one owner of tokens ([HE-UI-SOURCE](../../he/references/requirements.md#he-ui-source)): add a new token to `DESIGN.md` and the token files first. Name a new shared control in the `Controls:` line of `ux_reference`, with the new control's mockup. Record the direction and its flip condition in `Review:` of `ux_reference`, each settled choice as a `Decision:` line, and render the chosen direction in the real app against the real `Before:` ([HE-REAL-APP-PREVIEW](../../he/references/requirements.md#he-real-app-preview)). Make no hand-made mockup of an existing screen; the real app render is its proof.
