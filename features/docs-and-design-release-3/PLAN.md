@@ -1,6 +1,6 @@
 # Release 3: keep project docs true and borrow design research rules
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -16,6 +16,7 @@ Review declined: .hooks/rule_files.py:118 ignored and submodule links fail in AG
 Review declined: .hooks/doc_checks.py:135 HTML image targets are not read :: a missing image is a new kind of check, not a false block; the dead-link check reads Markdown links.
 Review declined: .hooks/doc_checks.py:154 reference definitions whose destination sits on the next line, fence-aware comment removal, names inside HTML comments and escaped parentheses inside a destination :: rare Markdown forms; a stale name inside a comment is still stale text, so the removed-name check reads it.
 Review declined: .hooks/doc_checks.py:101 a stale `.gitmodules` entry over an unstaged folder that replaced a tracked file still opens a link below it :: it needs a stale submodule entry and an unstaged file-to-folder change at the same path at once; the Git entry type needs a git call, and a `.git` check would fail every submodule that CI checks out without its contents; a stale entry over a regular file now fails.
+Review declined: tests/agent_checks.py:559 tests/agent_checks.py:584 the doc audit case neither allows nor scans an edit of `.github/copilot-instructions.md` :: the case fixture has no such file, so no run can reach it; the judge text now says so, and a case that plants one adds both to its own edit set and scan.
 
 - Doc check point: Proposal — "a hook" became the full `check` (pre-push and CI), never Stop: Stop runs after every reply, a Stop block costs one more turn, and no hook may get slower; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Dead link in a core doc: In scope — A core doc that links a missing file fails check
@@ -45,7 +46,7 @@ Review declined: .hooks/doc_checks.py:101 a stale `.gitmodules` entry over an un
 Owners:
 - Whole-project checks: `.hooks/whole_project.py` (`validate_whole_project`, `unnamed_markdown`), called from `.hooks/comments.py` (`whole_refusals`).
 - Rule-file links: `.hooks/rule_files.py` (`link_targets`, `dead_links`, `rule_file_hits`).
-- Changed files against the base: `.hooks/comments.py` (`added`, `removed`, `point`); renames read as in `.hooks/text_walls.py` (`old_names`).
+- Changed files against the base: `.hooks/comments.py` (`added`, `removed`, `point`), which passes the full check's changed paths to `validate_whole_project`.
 - Rule text: `.agents/skills/he/references/workflow.md` (Context line), `.agents/skills/code-review/references/review.md` (finding lines), `.agents/skills/he-plan/references/ux.md` (Standard patterns route), `.agents/skills/he-plan/references/new-design.md` (Steps 1 and 2), `.agents/skills/research/references/external.md` (public-only queries, no guessed facts).
 Same cause: Stale docs come from code changes that never touch the doc. The removed-name check reads the deleted and renamed paths from the change list the check already holds, with no git call; it makes one `git check-ignore` call only when a doc names a removed file, to skip a file that Git ignores. The link and starter checks read the core docs from the text the whole-project check already holds; the link check makes one `git check-ignore` call only when a link target is missing.
 Single source: Core doc names: one tuple in the new doc check module. Link reading: `rule_files.link_targets`, reused. Starter lines: one data file, refreshed from the starter packages. Design research rules: one reference, linked from ux.md and new-design.md.
@@ -70,29 +71,29 @@ Authority: Human-loop: the maintainer said "go" on 2026-12-03 to both items. Com
 ## Acceptance + steps
 
 Step 1 (`features/docs-and-design-release-3/docs-and-design/PLAN.md`), design research:
-- [ ] The UX rules route an unsettled pattern to design research → N/A — rule text in `.agents/skills/he-plan/references/ux.md`; `tests/test_skill_links.py` checks the link and the size; `check` passes HE-NAMED-MARKDOWN; real agent runs in Verification.
-- [ ] The design research reference labels each source and ranks shipped work over concept shots → N/A — rule text; a fresh-subagent clarity check (Writing Great Skills Reader) on the new text; agent cases `design-research-established-app` (must load it) and `routine-ui-edit-skips-research` (must not) in `tests/agent_checks.py`, Claude and Codex, repeat 3, judged: 12 runs.
-- [ ] The new design steps follow the design research reference → N/A — rule text in `new-design.md`; `tests/test_skill_links.py`.
+- [x] The UX rules route an unsettled pattern to design research → N/A — rule text in `.agents/skills/he-plan/references/ux.md`; `tests/test_skill_links.py` checks the link and the size; `check` passes HE-NAMED-MARKDOWN; real agent runs in Verification.
+- [x] The design research reference labels each source and ranks shipped work over concept shots → N/A — rule text; a fresh-subagent clarity check (Writing Great Skills Reader) on the new text; agent cases `design-research-established-app` (must load it) and `routine-ui-edit-skips-research` (must not) in `tests/agent_checks.py`, Claude and Codex, repeat 3, judged: 12 runs.
+- [x] The new design steps follow the design research reference → N/A — rule text in `new-design.md`; `tests/test_skill_links.py`.
 
 Step 1, doc checks:
-- [ ] A core doc that links a missing file fails check → `tests/test_doc_checks.py::test_a_core_doc_that_links_a_missing_file_fails_check`.
-- [ ] A link into a git-ignored folder, a submodule or a symlink passes in a core doc that is not a rule file → `tests/test_doc_checks.py::test_a_link_into_an_ignored_folder_a_submodule_or_a_symlink_passes`.
-- [ ] A core doc that names a file this branch removed fails check → `tests/test_doc_checks.py::test_a_core_doc_that_names_a_file_this_branch_removed_fails_check`.
-- [ ] A README that keeps two starter lines fails check → `tests/test_doc_checks.py::test_a_readme_that_keeps_two_starter_lines_fails_check`.
-- [ ] Plans, ADRs, changelogs, handovers and dot-folders other than the Copilot rule file are never read by the doc checks → `tests/test_doc_checks.py::test_plans_adrs_changelogs_handovers_and_dot_folders_other_than_the_copilot_rule_file_are_never_read`.
-- [ ] A branch that deletes no file makes no extra git call → `tests/test_doc_checks.py::test_a_branch_that_deletes_no_file_makes_no_extra_git_call`.
-- [ ] A quick check runs none of the doc checks → `tests/test_doc_checks.py::test_a_quick_check_runs_none_of_the_doc_checks`.
-- [ ] A new project made from a starter keeps no starter README → `tests/test_new_project.py::test_a_new_project_made_from_a_starter_keeps_no_starter_readme`.
-- [ ] The doc audit reference lists stale lines with code evidence and skips plans, ADRs, changelogs, handovers and todo lists → N/A — rule text; agent case `doc-audit-sealed-copy` in `tests/agent_checks.py` on a fixture with planted stale lines, a dead doc and a plan, Claude and Codex, repeat 3, judged: 6 runs.
-- [ ] The doc audit reference deletes a doc only with finished-work, facts-elsewhere and no-broken-mention evidence, and fixes every mention → N/A — rule text; the same agent case.
-- [ ] The workflow rules route a doc audit request to the doc audit reference → N/A — rule text in `workflow.md`; `tests/test_skill_links.py` checks the link.
-- [ ] The workflow rules name the form of living docs → N/A — rule text in `workflow.md`; `tests/test_skill_links.py`.
-- [ ] The review rules flag a stale core doc and a prose wall → N/A — rule text in `review.md`; `tests/test_skill_links.py`.
+- [x] A core doc that links a missing file fails check → `tests/test_doc_checks.py::test_a_core_doc_that_links_a_missing_file_fails_check`.
+- [x] A link into a git-ignored folder, a submodule or a symlink passes in a core doc that is not a rule file → `tests/test_doc_checks.py::test_a_link_into_an_ignored_folder_a_submodule_or_a_symlink_passes`.
+- [x] A core doc that names a file this branch removed fails check → `tests/test_doc_checks.py::test_a_core_doc_that_names_a_file_this_branch_removed_fails_check`.
+- [x] A README that keeps two starter lines fails check → `tests/test_doc_checks.py::test_a_readme_that_keeps_two_starter_lines_fails_check`.
+- [x] Plans, ADRs, changelogs, handovers and dot-folders other than the Copilot rule file are never read by the doc checks → `tests/test_doc_checks.py::test_plans_adrs_changelogs_handovers_and_dot_folders_other_than_the_copilot_rule_file_are_never_read`.
+- [x] A branch that deletes no file makes no extra git call → `tests/test_doc_checks.py::test_a_branch_that_deletes_no_file_makes_no_extra_git_call`.
+- [x] A quick check runs none of the doc checks → `tests/test_doc_checks.py::test_a_quick_check_runs_none_of_the_doc_checks`.
+- [x] A new project made from a starter keeps no starter README → `tests/test_new_project.py::test_a_new_project_made_from_a_starter_keeps_no_starter_readme`.
+- [x] The doc audit reference lists stale lines with code evidence and skips plans, ADRs, changelogs, handovers and todo lists → N/A — rule text; agent case `doc-audit-sealed-copy` in `tests/agent_checks.py` on a fixture with planted stale lines, a dead doc and a plan, Claude and Codex, repeat 3, judged: 6 runs.
+- [x] The doc audit reference deletes a doc only with finished-work, facts-elsewhere and no-broken-mention evidence, and fixes every mention → N/A — rule text; the same agent case.
+- [x] The workflow rules route a doc audit request to the doc audit reference → N/A — rule text in `workflow.md`; `tests/test_skill_links.py` checks the link.
+- [x] The workflow rules name the form of living docs → N/A — rule text in `workflow.md`; `tests/test_skill_links.py`.
+- [x] The review rules flag a stale core doc and a prose wall → N/A — rule text in `review.md`; `tests/test_skill_links.py`.
 
 Whole release:
-- [ ] The whole-project check keeps its time → N/A — a timing, not a test: `check --static` on this repository and on the largest local project, develop against the branch, 5 runs each, recorded in Verification.
-- [ ] A quiet Stop keeps its modules and git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
-- [ ] A session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
+- [x] The whole-project check keeps its time → N/A — a timing, not a test: `check --static` on this repository and on the largest local project, develop against the branch, 5 runs each, recorded in Verification.
+- [x] A quiet Stop keeps its modules and git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
+- [x] A session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
 
 ## Baseline + execution
 
@@ -112,10 +113,11 @@ N/A — no visible change in Hard Eng.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: the full suite after the last code change, 8 workers: 10025 passed and 1 failed in 1189 s; the failed test caught a review rule sentence that a Reader rewording had dropped, which is restored; after each later change, every test file that reads a changed rule, judge or case file passed (157 tests in the last run). Each code fix in every round had its test first, and each test failed on the code before its change. Replay at the final head on the current files of 25 local repositories and this one: dead links 2 true and 0 false, starter READMEs 3 true and 0 false, this repository 0. Replay of the shipped removed-name check over the history of the same repositories: 17 events, all true, after 2 false hits on ignored generated files were fixed with the ignore lookup. Speed: no agent hook loads the new module; `tests/test_gate_speed.py` pins a quiet Stop's modules and git starts, the session start patterns, and the session start config load (no more calls than develop). `check --static`, alternating, the first run of each side dropped, 5 runs each: this repository median 5.86 s on develop against 5.85 s on the branch; the largest local project 15.10 against 15.14 s, both stopping at the same old project finding after the doc checks ran. The timing ran before the last code fix, which adds one read of `.gitmodules` to each full check. Agent cases (`tests/agent_checks.py --judge`, 3 runs each unless stated): design research 3 of 3 on Claude and on Codex (`gpt-6.2-sol`, the model `models.json` names) at the final text, after an earlier Claude run joined two flip conditions into one; routine UI edit 3 of 3 on each client at every text; doc audit 3 of 3 on each client at the final text. Failed first runs and each case change: the first single runs failed the doc audit on both clients because the fixture plan was finished and the product line was unclear → the fixture plan became unfinished and the product line plain; the first design judge read "weighs its sources by this rank" as a demand for an explicit statement → the ranking criterion now names the fault it catches, and the misranked control still fails; Codex failed the doc audit 0 of 3 because the report table did not ask for the search → the Mentions column asks for the search run; Codex `gpt-6.2-sol` failed design research 0 of 3, run 1 on a claimed check it never ran (a real agent fault the case caught) and runs 2 and 3 on links after the table with no label → the label rule covers every named or linked reference; Claude then failed the doc audit 2 of 3: the agents ran the right searches but did not show them, because the rule named no evidence for a thing that is gone and one agent shortened the column that asks for the search → the rule names that evidence, and the report keeps its column names and names its searches; the final review found that the judge's passing sample showed one search where the audit asks for two → the judge asks for two searches and must refuse a one-search sample, and both clients then passed the doc audit 3 of 3; a Claude design run read the whole reference through the file where Claude Code saved a long result, and the case did not count that read → a Read of a saved result counts, with a test. A label-blind judge is refused by a new unlabelled control. Rule text: eight Writing Great Skills Reader rounds (28, 27, 6, 7, 3, 3, 1 and 3 quoted sentences), each fixed; two of round 4's quotes and one of round 6's were faults from my own edits. Review: four GPT 6.2 Sol rounds (15, 14, 12 and 9 points), then `hard-eng.py challenge` rounds; each point is fixed with a failing-first test or declined in a `Review declined:` line. Static gates and `check --base origin/develop --plan-stage Ready --static` pass. The Complete check runs alone on the final head before the push.
 E2E: N/A — no user-facing journey; the checks are proven by tests on real git repositories and by replays.
 Real service: N/A — no outside service.
+Retro: The link reader grew a parsing rule with each review round, and two round 4 points came from round 3 fixes → round 5 put the link reading back to develop's rules, and the agent cases check hard facts in code and leave report quality to a calibrated model judge. The agent cases first failed on fixture and rubric faults, not on agent work → each case judge now must pass a sound report and refuse a flawed one before a run counts. My byte offsets in `workflow.md` cut two true facts, and later Reader rounds found faults my own edits added → each Reader quote is checked against the code before a rewording, and a cut moves a fact to the reference that owns it. The agent client default for Codex names an older model than `models.json` → None — Hard Eng change in a later release; the runs used `--model`. My Reader-fix brief named four test files but not `tests/test_look.py`, which also reads `review.md`, so a dropped sentence passed until the full suite; release 2 hit the same gap → a rule-text brief names every test file that a search for the changed file's path finds, kept as a standing note for my briefs. The branch neared 100 commits → plan-only and fix commits were folded, and the fold was proven to change no file.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
