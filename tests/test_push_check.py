@@ -536,7 +536,13 @@ def test_a_pass_whose_base_is_not_an_ancestor_of_the_push_base_runs_the_full_che
     git(pushed.root, "push", "-q", "origin", "feature/pass")
     second = pushed.task("second")
     side = git(
-        pushed.root, "commit-tree", f"{pushed.base}^{{tree}}", "-p", pushed.base, "-m", "side"
+        pushed.root,
+        "commit-tree",
+        f"{pushed.base}^{{tree}}",
+        "-p",
+        pushed.base,
+        "-m",
+        "side",
     )
     assert pushed.check(base=side) == 0
     assert pushed.runs() == 1
