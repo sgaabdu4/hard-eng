@@ -253,7 +253,7 @@ def test_a_quick_check_runs_none_of_the_doc_checks(
 def starter_lines(count: int) -> str:
     lines = [
         line
-        for line, name in doc_checks.starter_lines().items()
+        for line, name in doc_checks.starter_data()[0].items()
         if name == "create-next-app"
     ]
     return "".join(f"{line}\n" for line in lines[:count])
@@ -763,7 +763,7 @@ def test_an_untouched_bun_init_readme_fails_and_a_readme_with_its_install_and_ru
     assert "(bun init)" in message
     own_lines = {
         line.strip() for line in BUN_STARTER.splitlines() if line.strip()
-    } & set(doc_checks.starter_lines())
+    } & set(doc_checks.starter_data()[0])
     assert len(own_lines) >= 2
 
 
@@ -918,3 +918,13 @@ def test_the_copilot_rule_file_reads_a_query_a_fragment_and_an_encoded_hash_like
     assert (
         "copilot-instructions.md:5 links docs/gone%23.md, which is no file" in message
     )
+
+
+def test_a_readme_with_the_bun_type_check_lines_alone_passes_and_an_untouched_one_fails(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: `To type check:` and `bun check` are lines that any project may write, so they count only beside the sentence that only the `bun init` README holds."""
+    own = BUN_OWN + "\nTo type check:\n\n```bash\nbun check\n```\n"
+    validate_whole_project(project(tmp_path, {"README.md": own}, "own"))
+    message = refusal(project(tmp_path, {"README.md": BUN_STARTER}, "bun"))
+    assert "README.md:1 keeps 3 lines of a starter README (bun init)" in message

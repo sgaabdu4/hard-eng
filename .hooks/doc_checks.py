@@ -249,21 +249,31 @@ def removed_name_hits(
     return hits
 
 
-def starter_lines() -> dict[str, str]:
-    """Each line of the starter READMEs in `doc_starters.txt` and the starter that holds it first."""
+def starter_data() -> tuple[dict[str, str], frozenset[str]]:
+    """Each line of the starter READMEs in `doc_starters.txt` with the starter that holds it first, and the generic lines: those after a `generic:` line, which any project may write."""
     lines: dict[str, str] = {}
+    generic: set[str] = set()
     for block in STARTERS.read_text(encoding="utf-8").split("\n\n"):
         header, *kept = block.strip().splitlines()
         name = header.partition(" | ")[0]
+        plain = True
         for line in kept:
+            if line == "generic:":
+                plain = False
+                continue
             lines.setdefault(line, name)
-    return lines
+            if not plain:
+                generic.add(line)
+    return lines, frozenset(generic)
 
 
-def starter_match(known: dict[str, str], text: str) -> tuple[int, list[str]]:
-    """How many different lines of the text are lines of a starter README (`known`, from `starter_lines`), and which starters hold them; none below two lines."""
+def starter_match(
+    data: tuple[dict[str, str], frozenset[str]], text: str
+) -> tuple[int, list[str]]:
+    """How many different lines of the text are lines of a starter README (`data`, from `starter_data`), and which starters hold them; none below two lines, and none when all are generic lines."""
+    known, generic = data
     kept = {line for raw in text.splitlines() if (line := raw.strip()) in known}
-    if len(kept) < 2:
+    if len(kept) < 2 or kept <= generic:
         return 0, []
     return len(kept), sorted({known[line] for line in kept})
 
@@ -271,7 +281,7 @@ def starter_match(known: dict[str, str], text: str) -> tuple[int, list[str]]:
 def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> list[str]:
     """The READMEs at the root or beside a package manifest that still hold starter text."""
     listed = set(names)
-    known = starter_lines()
+    data = starter_data()
     hits = []
     for doc in docs:
         folder, _, base = doc.rpartition("/")
@@ -279,7 +289,7 @@ def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> li
             continue
         if folder and not any(f"{folder}/{name}" in listed for name in MANIFESTS):
             continue
-        count, starters = starter_match(known, texts[doc])
+        count, starters = starter_match(data, texts[doc])
         if count:
             hits.append(
                 f"{doc}:1 keeps {count} lines of a starter README ({', '.join(starters)}); "

@@ -130,10 +130,10 @@ def drop_template_comments(root: Path) -> None:
 
 def drop_starter_readme(root: Path) -> None:
     """A starter README would fail the first check of the project (HE-LIVING-DOCS)."""
-    from doc_checks import starter_lines, starter_match
+    from doc_checks import starter_data, starter_match
 
     readme = root / "README.md"
-    if readme.is_file() and starter_match(starter_lines(), readme.read_text())[0]:
+    if readme.is_file() and starter_match(starter_data(), readme.read_text())[0]:
         readme.unlink()
 
 
