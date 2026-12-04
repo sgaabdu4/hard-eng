@@ -928,3 +928,15 @@ def test_a_readme_with_the_bun_type_check_lines_alone_passes_and_an_untouched_on
     validate_whole_project(project(tmp_path, {"README.md": own}, "own"))
     message = refusal(project(tmp_path, {"README.md": BUN_STARTER}, "bun"))
     assert "README.md:1 keeps 3 lines of a starter README (bun init)" in message
+
+
+def test_a_readme_with_one_line_of_each_of_two_starters_passes_and_two_lines_of_one_fail(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a Bun-run Next.js README with one Next.js starter line and its own type check section passes, since no starter holds two of its lines; two lines of the Next.js starter still fail."""
+    own = f"# Tracker\n{starter_lines(1)}\nTo type check:\n\n```bash\nbun check\n```\n"
+    validate_whole_project(project(tmp_path, {"README.md": own}, "own"))
+    message = refusal(
+        project(tmp_path, {"README.md": f"# Tracker\n{starter_lines(2)}"}, "next")
+    )
+    assert "README.md:1 keeps 2 lines of a starter README (create-next-app)" in message

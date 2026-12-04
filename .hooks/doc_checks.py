@@ -270,12 +270,14 @@ def starter_data() -> tuple[dict[str, str], frozenset[str]]:
 def starter_match(
     data: tuple[dict[str, str], frozenset[str]], text: str
 ) -> tuple[int, list[str]]:
-    """How many different lines of the text are lines of a starter README (`data`, from `starter_data`), and which starters hold them; none below two lines, and none when all are generic lines."""
+    """How many different lines of the text belong to starter READMEs (`data`, from `starter_data`) that hold two or more of them, and which starters those are. A starter counts only its own lines, and its generic lines only beside a line of it that is no generic one."""
     known, generic = data
-    kept = {line for raw in text.splitlines() if (line := raw.strip()) in known}
-    if len(kept) < 2 or kept <= generic:
-        return 0, []
-    return len(kept), sorted({known[line] for line in kept})
+    counts: dict[str, list[int]] = {}
+    for line in {raw.strip() for raw in text.splitlines()} & known.keys():
+        counts.setdefault(known[line], [0, 0])[line in generic] += 1
+    total = {name: plain + extra for name, (plain, extra) in counts.items() if plain}
+    starters = sorted(name for name, count in total.items() if count >= 2)
+    return sum(total[name] for name in starters), starters
 
 
 def starter_hits(names: list[str], texts: dict[str, str], docs: list[str]) -> list[str]:
