@@ -155,7 +155,8 @@ def test_a_stop_reuses_a_full_pass_from_an_earlier_base(
     record_pass(repository, head, root)
     shown = agent_hooks.completion(repository, payload, "claude")
     assert (shown == {"systemMessage": EARLIER}) is ancestor
-    assert runs.exists() is not ancestor
+    assert runs.exists()
+    assert runs.read_text().count("run") == 1
 
 
 @pytest.mark.parametrize("row", ["plain", "ci", "quick", "ready"])

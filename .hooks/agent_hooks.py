@@ -907,10 +907,12 @@ def checked_changes(
             "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, so this turn's changes are not checked; that check may predate your last edits. You started it after your last edit → read its exit notice + fix its findings. Else → start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
         }
     covered = None if building else covering_minutes(root, passed, tip, base)
-    if covered is None:
+    if covered is None or covered[1]:
         returncode, output = run_check(root, base, building)
     else:
-        returncode, output, notice = 0, "", notice or passed_note(*covered)
+        returncode, output = 0, ""
+    if covered is not None:
+        notice = notice or passed_note(*covered)
     if SMALL_SIZE in output:
         building, notice = False, QUICK_PASS
     decisions = show_decisions(root, changed.splitlines(), state)
