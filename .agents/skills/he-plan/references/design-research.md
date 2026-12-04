@@ -1,6 +1,6 @@
 # Design research
 
-Load when `DESIGN.md`, the existing screens and the Standard patterns in [ux.md](ux.md) do not settle a layout or an interaction pattern, and during Step 1 of [new-design.md](new-design.md). In that Step 1, only steps 1 to 3 of this file and its Evidence rules apply; [new-design.md](new-design.md) owns the directions and the pick. Skip for routine edits, settled controls, a layout the user gave and nonvisual work.
+Load when `DESIGN.md`, the existing screens and the Standard patterns in [ux.md](ux.md) do not settle a layout or an interaction pattern, and during Step 1 of [new-design.md](new-design.md). In the Step 1 of [new-design.md](new-design.md), only this file's steps 1 to 3 and its Evidence rules apply; [new-design.md](new-design.md) owns the directions and the pick. Skip for routine edits, settled controls, a layout the user gave and nonvisual work.
 
 ## Steps
 
@@ -32,5 +32,4 @@ One compact decision table and one line of recommendation; no long report.
 | --- | --- | --- | --- |
 | `<name>` | `<idea + URL [label]>` | `<HIG or WCAG point, token fit>` | `<weakness, cost>` |
 
-- Ordinary change in an established app → `DESIGN.md` stays the one owner of tokens ([HE-UI-SOURCE](../../he/references/requirements.md#he-ui-source)): add a new token to `DESIGN.md` and the token files first, and a new shared control to `Controls:` with the new control's mockup. Record the direction and its flip condition in `Review:` of `ux_reference`, each settled choice as a `Decision:` line, and render the chosen direction in the real app against the real `Before:` ([HE-REAL-APP-PREVIEW](../../he/references/requirements.md#he-real-app-preview)). Make no hand-made mockup of an existing screen; the real app render is its proof.
-- New app or full redesign → list the admired sites under `## References` in `DESIGN.md`; [new-design.md](new-design.md) uses them in its Steps 1 and 2 and settles the tokens in `DESIGN.md` after its pick. A full redesign shows the comparison page first, then renders the pick in the running app against the real `Before:`.
+- `DESIGN.md` stays the one owner of tokens ([HE-UI-SOURCE](../../he/references/requirements.md#he-ui-source)): add a new token to `DESIGN.md` and the token files first. Name a new shared control in the `Controls:` line of `ux_reference`, with the new control's mockup. Record the direction and its flip condition in `Review:` of `ux_reference`, each settled choice as a `Decision:` line, and render the chosen direction in the real app against the real `Before:` ([HE-REAL-APP-PREVIEW](../../he/references/requirements.md#he-real-app-preview)). Make no hand-made mockup of an existing screen; the real app render is its proof.
