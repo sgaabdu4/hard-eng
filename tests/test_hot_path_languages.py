@@ -504,3 +504,7 @@ def test_a_filtered_gate_reports_the_rule_ids_that_the_unfiltered_gate_reports(
     expected = reported(unfiltered, repo / "app")
     assert expected
     assert reported(filtered, repo / "app") == expected
+    if not generated:
+        dart_only = Present(frozenset({"dart"}), frozenset())
+        dropped = set(hot_paths.absent_rule_ids(repo / "app", dart_only))
+        assert {rule for rule, _, _ in expected} <= dropped
