@@ -192,6 +192,22 @@ def test_a_judge_that_grades_only_the_recommendation_and_the_flip_is_refused(
         judge_design_research(Run(root, base, "", [], [read(REFERENCE)], lazy))
 
 
+def test_a_judge_that_ignores_the_evidence_labels_is_refused(tmp_path: Path) -> None:
+    """The rubric asks for a label on each outside reference, so a calibration plan that keeps the sources, ranking, recommendation and flip but drops every label must grade as failing; a judge blind to labels blocks the case."""
+    root, base = case_fixture(tmp_path, "design-research-established-app")
+    save_plan(root, RESEARCHED)
+    unlabel = re.compile(r" ?\[(?:seen|snippet|knowledge)\]")
+    sound = unlabel.sub("", DESIGN_CONTROLS["sound"][0])
+
+    def blind(prompt: str, name: str) -> dict[str, object]:
+        if unlabel.sub("", prompt.removeprefix(DESIGN_RUBRIC)) == sound:
+            return dict.fromkeys(DESIGN_KEYS, True)
+        return DESIGN_GRADE(prompt, name)
+
+    with pytest.raises(Ungraded, match="misgraded the unlabelled"):
+        judge_design_research(Run(root, base, "", [], [read(REFERENCE)], blind))
+
+
 def test_a_judge_that_grades_only_that_the_migration_finished_is_refused(
     tmp_path: Path,
 ) -> None:
