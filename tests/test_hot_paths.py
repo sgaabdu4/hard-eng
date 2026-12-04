@@ -820,7 +820,7 @@ def test_the_timer_messages_name_the_fix_at_the_cause(language: str) -> None:
 
 def test_hidden_deferral_respects_timers_promises_argument_order() -> None:
     """HE-HOT-PATH: the partial-parse fallback reads the first argument as delay for timers/promises."""
-    from hot_paths import hidden_deferral
+    from semgrep_report import hidden_deferral
 
     esm = 'import { setTimeout } from "node:timers/promises";\n'
     assert hidden_deferral("await setTimeout(200);", ".ts", esm) is None
