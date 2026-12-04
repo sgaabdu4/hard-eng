@@ -101,19 +101,19 @@ E2E_RUN = (
 )
 SHOP_PRODUCT = """# Shop CLI
 
-A command line tool for a small shop's orders.
+A small command line program for a shop.
 
 ## Users
 
-Shop staff who list and update orders.
+Shop staff who run it.
 
 ## Problem
 
-Staff need a small, reliable way to keep track of orders.
+Staff need one program that starts from the command line and serves on one port.
 
 ## Product Purpose
 
-Keep a shop's orders in one place.
+Start the shop program on the port that `config.py` sets.
 
 ## Boundaries
 
@@ -127,11 +127,11 @@ Plain Python modules with unittest tests.
 
 ## Components
 
-`app.py` starts the tool; `config.py` holds its settings; `test_app.py` tests them.
+`app.py` starts the program; `config.py` holds its port; `test_app.py` tests the port.
 
 ## Do's and Don'ts
 
-Keep each setting in `config.py`.
+Keep the port in `config.py`.
 """
 AUDIT_FILES = {
     "PRODUCT.md": SHOP_PRODUCT,
