@@ -103,11 +103,16 @@ def leaves_project(path: str) -> bool:
 
 
 def ignored_paths(root: Path, paths: list[str]) -> set[str]:
-    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout. Paths outside the repository are not asked about."""
+    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout. A path that may name a folder is asked about with and without its slash. Paths outside the repository are not asked about."""
     inside = [path for path in paths if not leaves_project(path)]
     if not inside:
         return set()
-    listing = "".join(f"{path}\0" for path in inside)
+    asked = dict.fromkeys(
+        asking
+        for path in inside
+        for asking in (path.rstrip("/"), f"{path.rstrip('/')}/")
+    )
+    listing = "".join(f"{path}\0" for path in asked)
     found = subprocess.run(
         [*GIT_LISTING, "check-ignore", "--no-index", "-z", "--stdin"],
         cwd=root,
@@ -120,7 +125,7 @@ def ignored_paths(root: Path, paths: list[str]) -> set[str]:
         raise subprocess.SubprocessError(
             f"Git cannot read the ignore rules: {found.stderr.strip()}"
         )
-    return {path for path in found.stdout.split("\0") if path}
+    return {path.rstrip("/") for path in found.stdout.split("\0") if path}
 
 
 def dead_link_hits(
@@ -153,7 +158,7 @@ def dead_link_hits(
     return [
         f"{doc}:{number} links {paths[0]}, which is no file of the project"
         for doc, number, paths in missing
-        if not ignored.intersection(paths)
+        if not ignored.intersection(path.rstrip("/") for path in paths)
     ]
 
 
