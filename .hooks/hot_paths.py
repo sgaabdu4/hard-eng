@@ -275,17 +275,23 @@ def reach_present(directory: Path, reach: Reach, command: list[str]) -> Present 
         not (base / target).resolve().is_relative_to(base) for target in found.targets
     ):
         return None
-    named = [os.path.normpath(target) for target in found.targets]
-    if any(target != "." for target in named):
-        listed = set(reach.names)
-        if any(
-            target != "."
-            and target not in listed
-            and not any(name.startswith(f"{target}/") for name in reach.names)
-            for target in named
-        ):
-            return None
+    if names_unlisted(found.targets, reach):
+        return None
     return present_in(directory, reach)
+
+
+def names_unlisted(targets: list[str], reach: Reach) -> bool:
+    """Whether the scan names a target that Git does not list, such as an ignored file."""
+    named = [os.path.normpath(target) for target in targets]
+    if all(target == "." for target in named):
+        return False
+    listed = set(reach.names)
+    return any(
+        target != "."
+        and target not in listed
+        and not any(name.startswith(f"{target}/") for name in reach.names)
+        for target in named
+    )
 
 
 def field_values(lines: list[str], key: str) -> list[str] | None:
@@ -821,6 +827,8 @@ def _semgrep_child_excludes(
         return []
     base = directory.resolve()
     parent = _semgrep_scan_args(gate["command"], base)
+    if names_unlisted(parent.targets, reach):
+        return []
     found = _covered_semgrep_children(root, base, parent, every)
     if not found:
         return []
