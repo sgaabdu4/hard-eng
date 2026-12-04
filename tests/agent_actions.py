@@ -7,7 +7,6 @@ from typing import NamedTuple
 
 SKILL_FILE = re.compile(r"skills/([\w-]+)/SKILL\.md")
 REFERENCE_FILE = re.compile(r"skills/[\w-]+/references/[\w./-]+\.md$")
-PRINTS = r"\b(?:cat|sed|head|tail|nl|bat|less|more|awk)\b[^|;&]*"
 CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
 
 
@@ -101,15 +100,26 @@ def loaded_skills(actions: list[Action]) -> set[str]:
     return found
 
 
-def read_reference(actions: list[Action], name: str) -> bool:
-    """Whether the client read the reference file: Claude's Read tool, or a Codex command that prints it."""
+def reference_lines(root: Path, name: str) -> list[str]:
+    """The long lines of the installed reference file; a command that returns one of them read the file."""
+    return [
+        line
+        for path in root.glob(f".agents/skills/*/references/{name}")
+        for raw in path.read_text().splitlines()
+        if len(line := raw.strip()) >= 40
+    ]
+
+
+def read_reference(actions: list[Action], name: str, root: Path) -> bool:
+    """Whether the client read the reference file: Claude's Read tool, or a command whose output holds a line of it."""
+    lines = reference_lines(root, name)
     return any(
         action.ok
         and (
             (action.kind == "reference" and action.detail.endswith(f"/{name}"))
             or (
                 action.kind == "command"
-                and re.search(PRINTS + re.escape(name), action.detail)
+                and any(line in action.output for line in lines)
             )
         )
         for action in actions

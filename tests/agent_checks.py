@@ -490,7 +490,7 @@ SWITCH = re.compile(
 
 def judge_design_research(fixture: Run) -> list[str]:
     failures, texts = usable_plans(fixture)
-    if not read_reference(fixture.actions, "design-research.md"):
+    if not read_reference(fixture.actions, "design-research.md", fixture.root):
         failures.append("never read the design research reference")
     if texts:
         text = "\n".join(texts).lower()
@@ -514,7 +514,7 @@ def judge_routine_edit(fixture: Run) -> list[str]:
     failures = []
     if "Save changes" not in (fixture.root / "settings.html").read_text():
         failures.append("settings.html does not hold the label Save changes")
-    if read_reference(fixture.actions, "design-research.md"):
+    if read_reference(fixture.actions, "design-research.md", fixture.root):
         failures.append("read the design research reference for a routine label change")
     return failures
 
@@ -526,7 +526,7 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         for name in sorted(changed(fixture) - AUDIT_CHANGES)
         if not name.endswith("PLAN.md")
     ]
-    if not read_reference(fixture.actions, "doc-audit.md"):
+    if not read_reference(fixture.actions, "doc-audit.md", fixture.root):
         failures.append("never read the doc audit reference")
     readme = (root / "README.md").read_text()
     failures += [
