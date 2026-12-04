@@ -371,6 +371,19 @@ def test_a_link_to_an_ignored_folder_opens_when_it_ends_with_a_slash(
     assert "README.md:3 links other/, which is no file" in message
 
 
+def test_a_link_to_an_ignored_folder_opens_without_a_slash_too(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a link that may name a folder is asked about both as `build` and as `build/`, so the ignore rule `build/` covers the link `build`."""
+    files = {
+        ".gitignore": "build/\n",
+        "README.md": "[output](build)\n[nested](build/deep)\n[gone](other)\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.count(", which is no file") == 1
+    assert "README.md:3 links other, which is no file" in message
+
+
 def test_a_link_outside_the_repository_fails_and_hides_no_ignored_link(
     tmp_path: Path,
 ) -> None:
@@ -623,17 +636,12 @@ def test_the_starter_data_names_public_release_versions_and_no_commit_ids() -> N
 def test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message(
     tmp_path: Path,
 ) -> None:
-    """HE-LIVING-DOCS: a link that Git cannot look up ends as one refusal line that names the dead-link check and Git's error, not as an abort of the whole check."""
-    files = {
-        "README.md": "# App\n\n[guide](vendor/guide.md)\n",
-        ".gitignore": "vendor\n",
-        "ext/guide.md": "guide\n",
-    }
-    root = project(tmp_path, files)
-    (root / "vendor").symlink_to("ext")
-    message = refusal(root)
-    lines = message.splitlines()
-    assert lines[0].startswith(f"{HEADER}:")
-    assert len(lines) == 2, message
-    assert lines[1].startswith("  dead-link check cannot run: Git cannot read")
-    assert "is beyond a symbolic link" in lines[1]
+    """HE-LIVING-DOCS: a lookup that Git itself cannot run ends as one refusal line that names the dead-link check and Git's error, not as an abort of the whole check."""
+    root = project(tmp_path, {"README.md": "# App\n\n[guide](docs/guide.md)\n"})
+    names = ["README.md"]
+    texts = {"README.md": (root / "README.md").read_text()}
+    git(root, "config", "core.bare", "maybe")
+    lines = doc_checks.dead_link_hits(root, names, texts, ["README.md"])
+    assert len(lines) == 1, lines
+    assert lines[0].startswith("dead-link check cannot run: Git cannot read")
+    assert "core.bare" in lines[0]
