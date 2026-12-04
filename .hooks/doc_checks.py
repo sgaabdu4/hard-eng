@@ -128,10 +128,18 @@ def ignored_paths(root: Path, paths: list[str]) -> set[str]:
     return {path.rstrip("/") for path in found.stdout.split("\0") if path}
 
 
+def beyond_a_symlink(root: Path, path: str) -> bool:
+    """Whether a folder on the path is a symbolic link; Git refuses to look up a path beyond one."""
+    parts = path.rstrip("/").split("/")
+    return any(
+        (root / "/".join(parts[:end])).is_symlink() for end in range(1, len(parts) + 1)
+    )
+
+
 def dead_link_hits(
     root: Path, names: list[str], texts: dict[str, str], docs: list[str]
 ) -> list[str]:
-    """The links of core docs that lead to no listed file, folder of listed files, submodule, symbolic link or ignored path; rule files have their own link check."""
+    """The links of core docs that lead to no listed file, folder of listed files, submodule, symbolic link or ignored path; a path beyond a symbolic link passes when it opens; rule files have their own link check."""
     known = set(names)
     missing: list[tuple[str, int, list[str]]] = []
     for doc in docs:
@@ -149,12 +157,20 @@ def dead_link_hits(
                     missing.append((doc, number, paths))
     if not missing:
         return []
+    linked = {
+        path
+        for _, _, paths in missing
+        for path in paths
+        if beyond_a_symlink(root, path)
+    }
     try:
         ignored = ignored_paths(
-            root, [path for _, _, paths in missing for path in paths]
+            root,
+            [path for _, _, paths in missing for path in paths if path not in linked],
         )
     except subprocess.SubprocessError as error:
         return [f"dead-link check cannot run: {' '.join(str(error).split())}"]
+    ignored |= {path.rstrip("/") for path in linked if (root / path).exists()}
     return [
         f"{doc}:{number} links {paths[0]}, which is no file of the project"
         for doc, number, paths in missing
