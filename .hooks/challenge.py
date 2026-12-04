@@ -15,9 +15,6 @@ from change_size import _committed_change, size_verdict
 from models import (
     HOSTS,
     cli_flags,
-    common_dir,
-    note_reviewer_failure,
-    ordered_reviewers,
     trusted_base_ref,
 )
 from plan_tests import plan_text_unchanged
@@ -204,6 +201,8 @@ def host_for(host: str | None) -> str:
 
 def reviewers_for(host: str | None, root: Path | None = None) -> tuple[str, ...]:
     """Ordered other agents to try first, those with a live failure record after the rest; `challenge` ends with a fresh host session."""
+    from look_reviewer import ordered_reviewers
+
     return ordered_reviewers(host_for(host), root)
 
 
@@ -273,6 +272,22 @@ def git_text(root: Path, *arguments: str) -> str:
     return subprocess.run(
         ["git", *arguments], cwd=root, capture_output=True, text=True, check=True
     ).stdout.strip()
+
+
+COMMON_DIRS: dict[Path, str] = {}
+
+
+def common_dir(root: Path) -> Path:
+    """The shared git folder; one lookup serves the review records and the reviewer delay record."""
+    if root not in COMMON_DIRS:
+        COMMON_DIRS[root] = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    return Path(COMMON_DIRS[root])
 
 
 def store(root: Path, revision: str, kind: str = "challenge") -> Path:
@@ -605,6 +620,8 @@ def unavailable(outcome: str, reviewer: str) -> bool:
 
 
 def challenge(root: Path, base: str | None, host: str | None) -> int:
+    from look_reviewer import note_reviewer_failure
+
     current = host_for(host)
     candidates = (*reviewers_for(current, root), current)
     reviewer = candidates[0]
