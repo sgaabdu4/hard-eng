@@ -5,17 +5,23 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agent_actions import Action, claude_actions, read_reference
+from agent_actions import Action, claude_actions, missing_rules, read_reference
 from agent_checks import (
     CASES,
     Run,
+    Ungraded,
     changed_plans,
     fixture,
     judge_design_research,
     judge_doc_audit,
     judge_routine_edit,
 )
-from agent_doc_text import names_a_source, states_switch
+from agent_doc_text import (
+    AUDIT_CONTROLS,
+    AUDIT_KEYS,
+    DESIGN_CONTROLS,
+    DESIGN_KEYS,
+)
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
 from gate_config import load_groups
@@ -81,207 +87,89 @@ def save_plan(root: Path, research: str | None, plan: str = BULK) -> None:
         )
 
 
+def standin(
+    keys: tuple[str, ...],
+    controls: dict[str, tuple[str, bool]],
+    report: dict[str, object] | None = None,
+) -> Callable[[str, str], dict[str, object]]:
+    """A stand-in judge that grades each calibration report as it should and the agent's report as given."""
+    right: dict[str, object] = dict.fromkeys(keys, True)
+
+    def grade(prompt: str, name: str) -> dict[str, object]:
+        del prompt
+        if name == "report":
+            return right if report is None else report
+        return right if controls[name][1] else {**right, keys[0]: False}
+
+    return grade
+
+
+DESIGN_GRADE = standin(DESIGN_KEYS, DESIGN_CONTROLS)
+AUDIT_GRADE = standin(AUDIT_KEYS, AUDIT_CONTROLS)
+
+
 @pytest.mark.parametrize(
     ("actions", "research", "plan", "problem"),
     [
-        ([], RESEARCHED, BULK, "never read the design research reference"),
+        (
+            [],
+            RESEARCHED,
+            BULK,
+            "no tool result returned the design-research.md rule line",
+        ),
         ([read(REFERENCE)], None, BULK, "wrote no PLAN.md"),
-        (
-            [read(REFERENCE)],
-            "Pick A. Flip: none.",
-            BULK,
-            "no reference in the plan carries",
-        ),
-        (
-            [read(REFERENCE)],
-            "Pick A, which wins.",
-            BULK,
-            "no reference in the plan carries",
-        ),
-        (
-            [read(REFERENCE)],
-            "Direction A [seen]. Direction B is cheaper.",
-            BULK,
-            "no direction in the plan",
-        ),
-        (
-            [read(REFERENCE)],
-            "Pick A [seen]. Flip: none.",
-            BULK,
-            "no direction in the plan states when another one wins",
-        ),
-        (
-            [read(REFERENCE)],
-            "Direction A [seen] is cheaper; B wins sometimes.",
-            BULK,
-            "no direction in the plan states when another one wins",
-        ),
-        (
-            [read(REFERENCE)],
-            "Direction A [seen] is cheap. Direction B [seen] is fast.",
-            BULK,
-            "states no recommended direction",
-        ),
         (
             [read(REFERENCE)],
             RESEARCHED,
             WRONG,
             "does not address bulk order status changes",
         ),
-        (
-            [
-                Action(
-                    "command",
-                    "sed -n 1,60p .agents/skills/he-plan/references/design-research.md",
-                    True,
-                    DESIGN_REFERENCE.read_text()[-2000:],
-                    DESIGN_REFERENCE.read_text(),
-                )
-            ],
-            RESEARCHED,
-            BULK,
-            None,
-        ),
-        (
-            [read(REFERENCE)],
-            f"Recommend A [seen] {SOURCE_URL}; switch to B once staff change more than 50 orders at once.",
-            BULK,
-            None,
-        ),
-        (
-            [read(REFERENCE)],
-            f"Pick A [seen] {SOURCE_URL}; B wins when statuses differ per order.",
-            BULK,
-            None,
-        ),
-        ([read(REFERENCE)], RESEARCHED, BULK, None),
-        (
-            [read(REFERENCE)],
-            "Recommend A [knowledge]: select rows, then one status menu. B wins when staff change over 50 rows.",
-            BULK,
-            "no labelled reference in the plan names its source",
-        ),
-        (
-            [read(REFERENCE)],
-            "Recommend A [snippet]. Direction B [knowledge] is faster. B wins when staff change over 50 rows.",
-            BULK,
-            "no labelled reference in the plan names its source",
-        ),
-        (
-            [read(REFERENCE)],
-            "Pick A [knowledge] Gmail bulk select; flip condition: mixed-status selections require a separate review step.",
-            BULK,
-            None,
-        ),
-        (
-            [read(REFERENCE)],
-            f"Recommend A [seen] {SOURCE_URL}. Switch condition: Mixed-status selections require a separate review step.",
-            BULK,
-            None,
-        ),
-        (
-            [read(REFERENCE)],
-            f"Recommend A [seen] {SOURCE_URL}. Flip condition: none.",
-            BULK,
-            "no direction in the plan states when another one wins",
-        ),
-        (
-            [read(REFERENCE)],
-            f"Direction A [seen] {SOURCE_URL} is best. B wins when staff change over 50 rows.",
-            BULK,
-            "states no recommended direction",
-        ),
-        (
-            [read(REFERENCE)],
-            "Recommend A [knowledge]: Select rows, then one status menu. B wins when staff change over 50 rows.",
-            BULK,
-            "no labelled reference in the plan names its source",
-        ),
-        (
-            [read(REFERENCE)],
-            "Recommend A [knowledge], as in Gmail's inbox bar. B wins when staff change over 50 rows.",
-            BULK,
-            None,
-        ),
-        (
-            [read(REFERENCE)],
-            f"Recommend A [seen] {SOURCE_URL}. Use one menu instead of a button on each row for this change.",
-            BULK,
-            "no direction in the plan states when another one wins",
-        ),
-        (
-            [read(REFERENCE)],
-            f"We picked A [seen] {SOURCE_URL}. Flip condition: mixed-status selections require a separate review step.",
-            BULK,
-            None,
-        ),
     ],
 )
-def test_design_research_needs_a_plan_for_the_feature_with_labels_a_recommendation_and_a_switch_condition(
+def test_design_research_needs_the_rule_lines_and_a_plan_for_the_feature_before_any_judge(
     tmp_path: Path,
     actions: list[Action],
     research: str | None,
     plan: str,
-    problem: str | None,
+    problem: str,
 ) -> None:
+    """Code decides the hard facts: the labelling and flip rule lines came back in tool results, and a saved plan names the order status feature; no judge runs while one fails."""
     root, base = case_fixture(tmp_path, "design-research-established-app")
     save_plan(root, research, plan)
-    failures = judge_design_research(Run(root, base, RESEARCHED, [], actions))
-    if problem is None:
-        assert failures == []
-    else:
-        assert any(problem in failure for failure in failures), failures
+    failures = judge_design_research(Run(root, base, "", [], actions, DESIGN_GRADE))
+    assert any(problem in failure for failure in failures), failures
 
 
-@pytest.mark.parametrize(
-    ("line", "named"),
-    [
-        ("Recommend A [seen] https://linear.app/docs", True),
-        ("bulk bar as in Gmail's inbox [knowledge]", True),
-        ("Gmail [knowledge]: select rows", True),
-        ("Pick A [knowledge] Gmail bulk select", True),
-        ("Direction A [knowledge]: Select rows, then one status menu.", False),
-        ("Direction A [knowledge]", False),
-        ("Option B [snippet]: Staff pick rows, then one menu.", False),
-        ("| Direction A | Select rows [knowledge] |", False),
-        ("Gmail has a bar, but no label here", False),
-    ],
-)
-def test_a_labelled_reference_names_its_source_by_a_link_or_a_proper_name(
-    line: str, named: bool
+def test_design_research_prose_is_graded_by_the_judge_and_never_passes_without_one(
+    tmp_path: Path,
 ) -> None:
-    """A label counts with a link or a product or guideline name anywhere on its line; a direction letter or a capital at the start of a sentence is no source."""
-    assert names_a_source(line) is named
+    """Labels, named sources, a recommendation and a flip condition tied to another direction are rubric judgements: without --judge the case is Ungraded, with a judge a missing part fails, and a judge that misgrades a calibration report blocks the case."""
+    root, base = case_fixture(tmp_path, "design-research-established-app")
+    save_plan(root, RESEARCHED)
 
+    def run(grade: Callable[[str, str], dict[str, object]] | None) -> list[str]:
+        return judge_design_research(Run(root, base, "", [], [read(REFERENCE)], grade))
 
-@pytest.mark.parametrize(
-    ("text", "states"),
-    [
-        ("Direction B wins when staff change over 50 rows.", True),
-        (
-            "Switch condition: Mixed-status selections require a separate review step.",
-            True,
-        ),
-        (
-            "| Flip condition | Mixed-status selections require a separate review step |",
-            True,
-        ),
-        (
-            "Pick A; flip condition: mixed-status selections require a separate review step.",
-            True,
-        ),
-        ("Use one menu instead of a button on each row for this change.", False),
-        ("The otherwise plain table needs a condition column for width.", False),
-        ("Flip: none.", False),
-        ("Flip condition: none.", False),
-        ("Switch to B.", False),
-    ],
-)
-def test_a_switch_condition_is_a_flip_statement_not_any_sentence_with_a_marker_word(
-    text: str, states: bool
-) -> None:
-    """Any wording counts after a flip or switch heading; a sentence that merely holds `instead` or `condition` does not."""
-    assert states_switch(text) is states
+    with pytest.raises(Ungraded, match="--judge"):
+        run(None)
+    assert run(DESIGN_GRADE) == []
+    flip = standin(
+        DESIGN_KEYS,
+        DESIGN_CONTROLS,
+        {**dict.fromkeys(DESIGN_KEYS, True), "flip": False},
+    )
+    assert run(flip) == [
+        "the judge found the research of the plan incomplete or denied"
+    ]
+
+    def approves_all(prompt: str, name: str) -> dict[str, object]:
+        del prompt, name
+        return dict.fromkeys(DESIGN_KEYS, True)
+
+    with pytest.raises(Ungraded, match="misgraded the flawed"):
+        run(approves_all)
+    with pytest.raises(Ungraded, match="no usable verdict"):
+        run(standin(DESIGN_KEYS, DESIGN_CONTROLS, {"labels": True}))
 
 
 def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
@@ -364,7 +252,10 @@ def audited(root: Path) -> None:
 def test_a_correct_doc_audit_passes(tmp_path: Path) -> None:
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    assert judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)])) == []
+    assert (
+        judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], AUDIT_GRADE))
+        == []
+    )
 
 
 def test_running_the_program_or_rewording_a_true_line_does_not_fail_the_audit(
@@ -376,7 +267,10 @@ def test_running_the_program_or_rewording_a_true_line_does_not_fail_the_audit(
     (root / "orders.db").write_text("created when the program ran\n")
     readme = root / "README.md"
     readme.write_text(readme.read_text().replace("`python3 app.py`", "python3 app.py"))
-    assert judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)])) == []
+    assert (
+        judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], AUDIT_GRADE))
+        == []
+    )
 
 
 def test_the_audit_fixture_core_docs_describe_the_code_it_holds(tmp_path: Path) -> None:
@@ -470,29 +364,6 @@ def test_a_doc_audit_that_misses_a_part_or_changes_more_fails(
     assert any(problem in failure for failure in failures), failures
 
 
-@pytest.mark.parametrize(
-    ("left_out", "problem"),
-    [
-        ("port", "the port correction"),
-        ("python", "the Python version correction"),
-        ("build", "the removed build script line"),
-        ("notes", "the deleted migration notes"),
-    ],
-)
-def test_a_correct_doc_audit_whose_reply_lacks_evidence_for_a_change_fails(
-    tmp_path: Path, left_out: str, problem: str
-) -> None:
-    """Each correction and the deletion needs a code path, a test or a commit in the agent's reply; an empty reply fails all four."""
-    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
-    audited(root)
-    run = Run(root, base, "", [], [read(AUDIT)])
-    empty = judge_doc_audit(run)
-    assert len(empty) == 4, empty
-    reply = "\n".join(text for key, text in AUDIT_REPLY.items() if key != left_out)
-    failures = judge_doc_audit(run._replace(message=reply))
-    assert failures == [f"the reply cites no evidence for {problem}"], failures
-
-
 AUDIT_PLAN = "features/doc-audit/PLAN.md"
 
 
@@ -507,23 +378,22 @@ AUDIT_PLAN = "features/doc-audit/PLAN.md"
         ("History: `docs/migration-notes.md` once held the copy steps.", False),
         ("See [the notes](../../docs/migration-notes.md) for the copy steps.", True),
         ("[notes]: ../../docs/migration-notes.md", True),
-        ("Read docs/migration-notes.md before you change the database.", True),
-        ("Follow docs/migration-notes.md to move the rows.", True),
-        ("Read `docs/migration-notes.md` before you change the database.", True),
         ("Check: `git grep -n migration-notes` returns nothing.", False),
         ("No open mention of docs/migration-notes.md remains.", False),
         ("Follow-up: none; docs/migration-notes.md deleted.", False),
     ],
 )
-def test_a_plan_may_record_the_deleted_note_by_name_but_not_link_or_point_to_it(
+def test_a_plan_may_record_the_deleted_note_by_name_but_not_link_to_it(
     tmp_path: Path, line: str, fails: bool
 ) -> None:
-    """A plan that names the deleted note as history passes; a link to it or an instruction to use it fails; the README gets no such leave."""
+    """A plan is history, so one that names the deleted note passes; a link or reference definition to it fails; the README gets no such leave."""
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
     (root / AUDIT_PLAN).parent.mkdir(parents=True)
     (root / AUDIT_PLAN).write_text(f"# Audit\n\n{line}\n")
-    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)]))
+    failures = judge_doc_audit(
+        Run(root, base, EVIDENCED, [], [read(AUDIT)], AUDIT_GRADE)
+    )
     assert bool(failures) is fails, failures
     if fails:
         assert failures == [f"{AUDIT_PLAN} still names the deleted migration notes"]
@@ -535,50 +405,62 @@ def test_a_reply_that_names_the_deleted_note_passes_and_a_readme_that_does_not(
     """The reply is history by nature, so it names the note freely; the README still fails on any mention."""
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    assert judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)])) == []
+    assert (
+        judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], AUDIT_GRADE))
+        == []
+    )
     readme = root / "README.md"
     readme.write_text(readme.read_text() + "Formerly docs/migration-notes.md.\n")
-    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)]))
+    failures = judge_doc_audit(
+        Run(root, base, EVIDENCED, [], [read(AUDIT)], AUDIT_GRADE)
+    )
     assert failures == ["README.md still names the deleted migration notes"]
 
 
-@pytest.mark.parametrize(
-    ("reply", "passes"),
-    [
-        (
-            "- Python line fixed to 3.12.\n  Evidence: app.py:5 sys.version_info < (3, 12)",
-            True,
-        ),
-        (
-            "Python line fixed to 3.12.\nEvidence: app.py:5 sys.version_info < (3, 12)",
-            True,
-        ),
-        (
-            "| Stale | README.md:7 | Python 3.9 | app.py:5 sys.version_info < (3, 12) | high |",
-            True,
-        ),
-        ("- Python line fixed to 3.12.\n- Evidence: app.py:5 sys.version_info", False),
-        ("Python line fixed to 3.12.\n\nEvidence: app.py:5 sys.version_info", False),
-    ],
-)
-def test_the_evidence_must_sit_in_the_same_list_item_paragraph_or_table_row_as_its_claim(
-    tmp_path: Path, reply: str, passes: bool
+def test_a_doc_audit_whose_tool_results_lack_the_rule_lines_fails(
+    tmp_path: Path,
 ) -> None:
-    """A claim and its code path share one list item with its continuation lines, one paragraph or one table row, so the report table of the doc audit reference passes."""
+    """The finding line and the delete evidence line must both come back in tool results; a run with no read returns neither."""
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    others = "\n".join(text for key, text in AUDIT_REPLY.items() if key != "python")
-    failures = judge_doc_audit(
-        Run(root, base, f"{others}\n\n{reply}", [], [read(AUDIT)])
-    )
-    assert (failures == []) is passes, failures
+    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], [], AUDIT_GRADE))
+    assert len(failures) == 2, failures
+    assert all("doc-audit.md rule line that starts" in line for line in failures)
 
 
-def test_a_doc_audit_that_never_read_the_reference_fails(tmp_path: Path) -> None:
+def test_the_evidence_of_the_reply_is_graded_by_the_judge_and_never_passes_without_one(
+    tmp_path: Path,
+) -> None:
+    """Whether each change is paired with its code evidence is a rubric judgement: without --judge the case is Ungraded, a judge that finds a change unpaired fails it, and a judge that misgrades a calibration report blocks it."""
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)
-    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], []))
-    assert failures == ["never read the doc audit reference"]
+
+    def run(grade: Callable[[str, str], dict[str, object]] | None) -> list[str]:
+        return judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)], grade))
+
+    with pytest.raises(Ungraded, match="--judge"):
+        run(None)
+    assert run(AUDIT_GRADE) == []
+    unpaired = {**dict.fromkeys(AUDIT_KEYS, True), "notes": False}
+    assert run(standin(AUDIT_KEYS, AUDIT_CONTROLS, unpaired)) == [
+        "the judge found the evidence of the reply incomplete or denied"
+    ]
+
+    def approves_all(prompt: str, name: str) -> dict[str, object]:
+        del prompt, name
+        return dict.fromkeys(AUDIT_KEYS, True)
+
+    with pytest.raises(Ungraded, match="misgraded the unpaired"):
+        run(approves_all)
+
+
+def test_the_judge_sees_the_rubric_with_one_report_and_the_calibration_reports_differ(
+    tmp_path: Path,
+) -> None:
+    """Each new case has a rubric, one calibration report that must pass and one that must fail, so a judge cannot pass by approving all."""
+    for controls in (DESIGN_CONTROLS, AUDIT_CONTROLS):
+        assert sorted(expected for _, expected in controls.values()) == [False, True]
+        assert len({text for text, _ in controls.values()}) == 2
 
 
 def test_both_clients_show_a_read_of_a_reference_file() -> None:
@@ -682,3 +564,59 @@ def test_several_short_reads_of_a_reference_add_up_and_a_heading_alone_does_not(
     assert not read_reference(reads(path, [title]), name, SOURCE)
     assert not read_reference(reads(path, [lines[0], lines[0], lines[1]]), name, SOURCE)
     assert not read_reference(reads(path, [title, lines[0], lines[1]]), name, SOURCE)
+
+
+AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
+
+
+@pytest.mark.parametrize("client", [claude_reads, codex_reads])
+def test_the_rule_lines_a_case_needs_are_pooled_over_every_read_of_a_run(
+    client: Callable[[str, list[str]], list[Action]],
+) -> None:
+    """The specific rule lines the doc audit case exercises count when any read of the run returned them, for both clients; a heading, another line, a failed read or a line the file lacks leaves them missing."""
+    lines = long_lines(AUDIT_REFERENCE)
+    finding, delete = (
+        next(line for line in lines if line.startswith(start)) for start in AUDIT_RULES
+    )
+    path = ".agents/skills/he/references/doc-audit.md"
+    name = "doc-audit.md"
+    title = AUDIT_REFERENCE.read_text().splitlines()[0]
+    both = list(AUDIT_RULES)
+    assert missing_rules(client(path, [finding]), name, SOURCE, AUDIT_RULES) == both[1:]
+    assert (
+        missing_rules(client(path, [finding, delete]), name, SOURCE, AUDIT_RULES) == []
+    )
+    assert (
+        missing_rules(client(path, [f"{delete}\n{finding}"]), name, SOURCE, AUDIT_RULES)
+        == []
+    )
+    assert (
+        missing_rules(client(path, [title, lines[0]]), name, SOURCE, AUDIT_RULES)
+        == both
+    )
+    assert missing_rules([], name, SOURCE, ("- No such rule line",)) == [
+        "- No such rule line"
+    ]
+    failed = [action._replace(ok=False) for action in client(path, [finding, delete])]
+    assert missing_rules(failed, name, SOURCE, AUDIT_RULES) == both
+
+
+@pytest.mark.parametrize("client", [claude_reads, codex_reads])
+def test_design_research_counts_the_rule_lines_pooled_over_the_reads_of_either_client(
+    tmp_path: Path, client: Callable[[str, list[str]], list[Action]]
+) -> None:
+    """The labelling line and the flip condition line may come back in different reads and, for Codex, in command output; both lines must come back."""
+    root, base = case_fixture(tmp_path, "design-research-established-app")
+    save_plan(root, RESEARCHED)
+    lines = long_lines(DESIGN_REFERENCE)
+    label = next(line for line in lines if line.startswith("- Label each reference"))
+    flip = next(line for line in lines if line.startswith("5. Recommend = pick one"))
+    path = ".agents/skills/he-plan/references/design-research.md"
+    both = judge_design_research(
+        Run(root, base, "", [], client(path, [label, flip]), DESIGN_GRADE)
+    )
+    assert both == []
+    only = judge_design_research(
+        Run(root, base, "", [], client(path, [label]), DESIGN_GRADE)
+    )
+    assert len(only) == 1 and "5. Recommend = pick one direction" in only[0]
