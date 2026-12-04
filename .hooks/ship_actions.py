@@ -632,8 +632,8 @@ def check_pushes(root: Path) -> int:
             enforce_push_challenge(root, revision, fields[2], policy, base, resolve_tip)
         except ValueError as error:
             raise ValueError(with_look_problem(root, revision, base, error)) from error
-        passed = spared(root, revision, base)
-        if passed and not policy["pre_push_mutation_seconds"]:
+        passed, earlier = spared(root, revision, base)
+        if passed and not earlier and not policy["pre_push_mutation_seconds"]:
             continue
         if base_environment is None:
             warn_ssh(root)

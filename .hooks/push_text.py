@@ -70,14 +70,14 @@ def package_in_submodule(root: Path, revision: str) -> bool:
     )
 
 
-def spared(root: Path, revision: str, base: str | None) -> bool:
-    """Say so when a full check passed on this exact commit and base."""
+def spared(root: Path, revision: str, base: str | None) -> tuple[bool, bool]:
+    """Say so when a full check passed on this exact commit with this base or an earlier one; give whether it did and whether its base was earlier."""
     from process_group import passed_minutes, passed_note
 
-    minutes = None if base is None else passed_minutes(root, revision, base)
-    if minutes is not None:
-        print(passed_note(minutes), flush=True)
-    return minutes is not None
+    found = None if base is None else passed_minutes(root, revision, base)
+    if found is not None:
+        print(passed_note(*found), flush=True)
+    return found is not None, bool(found and found[1])
 
 
 def runner_text(checkout: Path) -> str:
