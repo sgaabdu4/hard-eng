@@ -149,4 +149,4 @@ def test_a_first_review_starts_no_more_git_commands_than_before_the_reviewer_rec
     big(branch)
     fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert len(git_starts(lambda: challenge.challenge(branch, None, None))) <= 47
+    assert len(git_starts(lambda: challenge.challenge(branch, None, None))) <= 45

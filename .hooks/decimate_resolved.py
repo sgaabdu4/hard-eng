@@ -154,9 +154,8 @@ def read_config(
             stderr=subprocess.PIPE,
         )
     except subprocess.CalledProcessError as error:
-        raise ValueError(
-            f"{UNREADABLE}{(error.output or error.stderr or '').strip()}"
-        ) from error
+        detail = (error.output or "").strip() or (error.stderr or "").strip()
+        raise ValueError(f"{UNREADABLE}{detail}") from error
     return json.loads(output)["config"]
 
 

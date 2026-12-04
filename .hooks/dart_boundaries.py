@@ -928,9 +928,15 @@ def package_roots(directory: Path, selectors: list[str], timeout: float) -> list
 
 
 def tree_digests(directory: Path) -> list[str]:
-    """Every `pubspec.yaml` and `.gitignore` below a folder with its bytes: what a package listing reads."""
+    """Every `pubspec.yaml` and `.gitignore` below a folder and each `.gitignore` above it up to the repository, with their bytes: what a package listing reads."""
     found = []
-    for place, folders, names in os.walk(directory.resolve()):
+    folder = directory.resolve()
+    for place in folder.parents:
+        found.append(f"{place / '.gitignore'}={file_digest(place / '.gitignore')}")
+        if (place / ".git").exists():
+            found.append(f"exclude={file_digest(place / '.git/info/exclude')}")
+            break
+    for place, folders, names in os.walk(folder):
         folders[:] = sorted(
             name
             for name in folders
