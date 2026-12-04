@@ -10,6 +10,7 @@ import pytest
 import reports
 import yaml
 from gate_config import Gate, Group
+from hot_paths import LANGUAGE_FILES, RULES, Present, filtered_rules
 from scan_findings import SEMGREP_FELL_BACK
 from tool_setup import command_uv_env, managed_command
 
@@ -145,6 +146,22 @@ def test_semgrep_checks_each_shipped_rule_file_with_its_own_engine(
     tmp_path: Path, rules: Path
 ) -> None:
     reports.validate_scanner_log("semgrep", io.StringIO(load_log(rules, tmp_path)))
+
+
+@pytest.mark.scan
+@pytest.mark.parametrize("language", [*LANGUAGE_FILES, "generic"])
+def test_each_filtered_rule_copy_passes_semgreps_own_rule_check(
+    tmp_path: Path, language: str
+) -> None:
+    present = Present(
+        frozenset() if language == "generic" else frozenset({language}),
+        frozenset({".sql", ".prisma", ".js"}) if language == "generic" else frozenset(),
+    )
+    copy = tmp_path / "filtered.yaml"
+    text = filtered_rules(RULES.read_text(), present)
+    assert text != RULES.read_text()
+    copy.write_text(text)
+    reports.validate_scanner_log("semgrep", io.StringIO(load_log(copy, tmp_path)))
 
 
 @pytest.mark.scan
