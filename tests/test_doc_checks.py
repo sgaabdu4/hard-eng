@@ -1033,3 +1033,41 @@ def test_a_link_that_leaves_the_repository_through_a_symlink_fails(
     assert "README.md:2 links current, which is no file" in message
     assert "README.md:3 links vendor/guide.txt, which is no file" in message
     assert message.count(", which is no file") == 3
+
+
+def test_a_link_to_a_file_deleted_in_the_working_tree_fails_like_one_removed_from_git(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a listed file that a plain `rm` deleted opens on no fresh checkout, so a link to it, to a folder whose only listed file it was and below it fails; a folder with one surviving listed file and a submodule pass."""
+    library = tmp_path / "library"
+    init(library)
+    (library / "x.txt").write_text("x\n")
+    commit(library, "library")
+    files = {
+        "README.md": (
+            "[file](docs/guide.txt)\n[folder](docs/)\n[below](docs/guide.txt/x.txt)\n"
+            "[kept](kept/)\n[lib](vendor/lib/x.txt)\n"
+        ),
+        "docs/guide.txt": "guide\n",
+        "kept/a.txt": "a\n",
+        "kept/b.txt": "b\n",
+    }
+    root = project(tmp_path, files)
+    git(
+        root,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        str(library),
+        "vendor/lib",
+    )
+    commit(root, "submodule")
+    (root / "docs/guide.txt").unlink()
+    (root / "kept/a.txt").unlink()
+    message = refusal(root)
+    assert "README.md:1 links docs/guide.txt, which is no file" in message
+    assert "README.md:2 links docs/, which is no file" in message
+    assert "README.md:3 links docs/guide.txt/x.txt, which is no file" in message
+    assert message.count(", which is no file") == 3

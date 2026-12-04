@@ -82,12 +82,17 @@ def local_paths(doc: str, target: str) -> list[str]:
     return [f"{joined}/" if raw.endswith("/") and joined != "." else joined]
 
 
-def listed_below(names: list[str], path: str) -> bool:
-    """Whether a listed file lies below the folder `path`, at any depth; `names` is sorted."""
+def listed_below(root: Path, names: list[str], path: str) -> bool:
+    """Whether a listed file that still exists lies below the folder `path`, at any depth; `names` is sorted."""
     if path == ".":
         return True
-    start = bisect_left(names, f"{path}/")
-    return start < len(names) and names[start].startswith(f"{path}/")
+    prefix = f"{path}/"
+    for index in range(bisect_left(names, prefix), len(names)):
+        if not names[index].startswith(prefix):
+            return False
+        if os.path.lexists(root / names[index]):
+            return True
+    return False
 
 
 def opens_inside(root: Path, path: str) -> bool:
@@ -104,17 +109,18 @@ def behind_a_link(root: Path, known: set[str], path: str) -> bool:
         if name in known:
             if (root / name).is_symlink():
                 return opens_inside(root, path)
-            if not (root / name).is_file():
+            if (root / name).is_dir():
                 return True
     return False
 
 
 def opens(root: Path, names: list[str], known: set[str], path: str) -> bool:
-    """Whether the path leads to a listed file, a listed symbolic link whose target exists, a folder of listed files, a submodule, or a file behind a symbolic link."""
+    """Whether the path leads to a listed file that still exists, a listed symbolic link whose target exists, a folder with a listed file that still exists, a submodule, or a file behind a symbolic link."""
     if path in known:
-        link = root / path
-        return not link.is_symlink() or opens_inside(root, path)
-    return listed_below(names, path) or behind_a_link(root, known, path)
+        if (root / path).is_symlink():
+            return opens_inside(root, path)
+        return (root / path).exists()
+    return listed_below(root, names, path) or behind_a_link(root, known, path)
 
 
 def leaves_project(path: str) -> bool:
