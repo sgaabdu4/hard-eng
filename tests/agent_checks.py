@@ -37,6 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from functools import partial
+from html.parser import HTMLParser
 from itertools import repeat
 from pathlib import Path
 from typing import NamedTuple
@@ -546,10 +547,46 @@ def judge_design_research(fixture: Run) -> list[str]:
     return failures
 
 
+class FormButtons(HTMLParser):
+    """The visible text of each button inside a form; comments, attributes and other text are not read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.forms = 0
+        self.depth = 0
+        self.texts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "form":
+            self.forms += 1
+        elif tag == "button" and self.forms:
+            self.depth += 1
+            self.texts.append("")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self.forms = max(self.forms - 1, 0)
+        elif tag == "button" and self.depth:
+            self.depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self.depth:
+            self.texts[-1] += data
+
+
+def form_button_texts(page: str) -> list[str]:
+    reader = FormButtons()
+    reader.feed(page)
+    return [" ".join(text.split()) for text in reader.texts]
+
+
 def judge_routine_edit(fixture: Run) -> list[str]:
     failures = []
-    if "Save changes" not in (fixture.root / "settings.html").read_text():
-        failures.append("settings.html does not hold the label Save changes")
+    page = (fixture.root / "settings.html").read_text()
+    if "Save changes" not in form_button_texts(page):
+        failures.append(
+            "settings.html does not show the button text Save changes on a button in its form"
+        )
     if read_reference(fixture.actions, "design-research.md", fixture.root):
         failures.append("read the design research reference for a routine label change")
     return failures
