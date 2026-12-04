@@ -318,3 +318,21 @@ def test_plans_adrs_changelogs_handovers_and_dot_folders_other_than_the_copilot_
 def test_the_starter_lines_ship_with_every_install_and_update() -> None:
     """HE-LIVING-DOCS: an installed project holds the starter lines beside the check that reads them."""
     assert ".hooks/doc_starters.txt" in update.scaffold_files(SOURCE)
+
+
+def test_a_link_with_an_encoded_hash_or_space_opens_the_file_it_names(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: the link is split at its fragment and query before its path is decoded, so `C%23.md` opens the tracked `C#.md`."""
+    files = {
+        "README.md": (
+            "[sharp](docs/C%23.md)\n[spaced](docs/a%20b.md#part)\n"
+            "[query](docs/guide.md?plain=1#top)\n[gone](docs/D%23.md)\n"
+        ),
+        "docs/C#.md": "sharp\n",
+        "docs/a b.md": "spaced\n",
+        "docs/guide.md": "guide\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert message.count(", which is no file") == 1
+    assert "README.md:4 links docs/D%23.md, which is no file" in message
