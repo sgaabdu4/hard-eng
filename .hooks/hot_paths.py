@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -178,6 +179,9 @@ LANGUAGE_FILES: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     "rust": (frozenset({".rs"}), ("run-cargo-script",)),
 }
 LANGUAGE_ALIASES = {"py": "python", "js": "javascript", "ts": "typescript"}
+SPEED_SUFFIXES = frozenset(
+    {".sql", ".prisma"}.union(*(known for known, _ in LANGUAGE_FILES.values()))
+)
 RULE_START = "\n  - id: "
 SHEBANG_BYTES = 256
 ANCHOR = re.compile(r"&([\w-]+)")
@@ -508,9 +512,16 @@ NARROW_SEMGREP_OPTIONS = frozenset(
     }
 )
 SEMGREP_DEFAULT_MAX_TARGET_BYTES = 1_000_000
-STANDARD_SEMGREP_PACKS = frozenset(
-    {"p/python", "p/javascript", "p/typescript", "p/react", "p/nextjs"}
-)
+SECURITY_DIR = ".agents/skills/he/security"
+PACK_SUFFIXES = {
+    "p/python": frozenset({".py", ".pyi"}),
+    **dict.fromkeys(
+        ("p/javascript", "p/typescript", "p/react", "p/nextjs"),
+        frozenset({*JS_SUFFIXES, ".html", ".htm", ".vue", ".svelte"}),
+    ),
+}
+SECURITY_SUFFIXES = frozenset({".dart", ".swift", ".plist"})
+STANDARD_SEMGREP_PACKS = frozenset(PACK_SUFFIXES)
 SCANNABLE_SUFFIXES = frozenset(
     {
         ".py",
@@ -606,49 +617,67 @@ def _semgrep_scan_args(command: list[str], directory: Path) -> _SemgrepArgs:
     )
 
 
-def _child_covers_semgrep(parent: _SemgrepArgs, child: Group, child_dir: Path) -> bool:
+def _covering_gap(
+    parent: _SemgrepArgs, child: Group, child_dir: Path, root: Path
+) -> frozenset[str] | None:
+    """The packs of the parent gate that no scan of the child runs, or None when the child has no gate that covers the parent's scan of its folder."""
     if parent.max_target_bytes is None:
-        return False
+        return None
+    gaps = []
     for gate in child["checks"]:
         if gate.get("role") != "security":
             continue
         found = _semgrep_scan_args(gate["command"], child_dir)
+        missing = parent.configs - found.configs
         if (
             found.targets == ["."]
             and not found.narrowed
-            and parent.configs <= found.configs
+            and (not missing or _standard_configs_only(missing, root))
             and found.excluded_rules <= parent.excluded_rules
             and found.max_target_bytes is not None
             and found.max_target_bytes >= parent.max_target_bytes
-            and (not parent.no_git_ignore or found.no_git_ignore)
+            and (not parent.no_git_ignore or (found.no_git_ignore and not missing))
         ):
-            return True
-    return False
+            gaps.append(frozenset(missing))
+    return min(gaps, key=len, default=None)
 
 
 def _covered_semgrep_children(
     root: Path, base: Path, parent: _SemgrepArgs, groups: list[Group]
-) -> list[Path]:
-    matches = sorted(
-        {
-            child_dir
-            for child in groups
-            if (child_dir := (root / child["path"]).resolve()) != base
-            and child_dir.is_relative_to(base)
-            and _child_covers_semgrep(parent, child, child_dir)
-        }
-    )
-    return [
-        child
-        for child in matches
+) -> dict[Path, frozenset[str]]:
+    matches: dict[Path, frozenset[str]] = {}
+    for child in groups:
+        child_dir = (root / child["path"]).resolve()
+        if child_dir == base or not child_dir.is_relative_to(base):
+            continue
+        gap = _covering_gap(parent, child, child_dir, root)
+        if gap is not None:
+            matches[child_dir] = min(gap, matches.get(child_dir, gap), key=len)
+    return {
+        child: gap
+        for child, gap in sorted(matches.items())
         if not any(other != child and child.is_relative_to(other) for other in matches)
-    ]
+    }
 
 
 def _standard_configs_only(configs: set[str], root: Path) -> bool:
-    security_dir = str((root / ".agents/skills/he/security").resolve())
+    security_dir = str((root / SECURITY_DIR).resolve())
     return all(
         config in STANDARD_SEMGREP_PACKS or config == security_dir for config in configs
+    )
+
+
+def _pack_suffixes(configs: Iterable[str], root: Path) -> frozenset[str]:
+    """The suffixes that the standard packs scan; a config that this table does not name may scan any suffix that a scan can reach."""
+    security_dir = str((root / SECURITY_DIR).resolve())
+    return frozenset(
+        suffix
+        for config in configs
+        for suffix in (
+            SECURITY_SUFFIXES
+            if config == security_dir
+            else PACK_SUFFIXES.get(config, SCANNABLE_SUFFIXES)
+        )
     )
 
 
@@ -658,12 +687,18 @@ def _has_scannable_files(
     names: list[str],
     excluded: tuple[str, ...],
     configs: set[str],
+    partial: tuple[tuple[str, frozenset[str]], ...] = (),
 ) -> bool:
     known_only = _standard_configs_only(configs, root)
     for name in names:
+        suffix = Path(name).suffix
         if any(name.startswith(prefix) for prefix in excluded):
             continue
-        if known_only and Path(name).suffix not in SCANNABLE_SUFFIXES:
+        if any(
+            name.startswith(folder) and suffix in kinds for folder, kinds in partial
+        ):
+            continue
+        if known_only and suffix not in SCANNABLE_SUFFIXES:
             continue
         try:
             if (directory / name).stat().st_size > 0:
@@ -673,11 +708,76 @@ def _has_scannable_files(
     return False
 
 
+def _child_cuts(
+    root: Path,
+    directory: Path,
+    reach: Reach,
+    covered: dict[Path, frozenset[str]],
+    configs: set[str],
+) -> dict[Path, frozenset[str] | None]:
+    """What the root scan skips in each covered child: None for the whole folder, else the suffixes of the child's files that the child's own packs and the speed rules cover and no pack of the root's gap scans."""
+    base = directory.resolve()
+    cuts: dict[Path, frozenset[str] | None] = {}
+    for child, gap in covered.items():
+        if not gap:
+            cuts[child] = None
+            continue
+        prefix = child.relative_to(base).as_posix().rstrip("/") + "/"
+        inside = Reach()
+        inside.names = [name for name in reach.names if name.startswith(prefix)]
+        inside.heads = [name for name in reach.heads if name.startswith(prefix)]
+        inside.suffixes = {os.path.splitext(name)[1].lower() for name in inside.names}
+        scanned = _pack_suffixes(gap, root)
+        needed = {
+            language
+            for language, (known, _) in LANGUAGE_FILES.items()
+            if known & scanned
+        }
+        if not inside.suffixes & scanned and not (
+            present_in(directory, inside).languages & needed
+        ):
+            cuts[child] = None
+            continue
+        covers = (SPEED_SUFFIXES | _pack_suffixes(configs - gap, root)) - scanned
+        cuts[child] = frozenset(inside.suffixes & covers)
+    return cuts
+
+
+def _cut_prefixes(
+    base: Path, cuts: dict[Path, frozenset[str] | None]
+) -> tuple[tuple[str, ...], tuple[tuple[str, frozenset[str]], ...]]:
+    whole, partial = [], []
+    for child, suffixes in cuts.items():
+        prefix = child.relative_to(base).as_posix().rstrip("/") + "/"
+        if suffixes is None:
+            whole.append(prefix)
+        elif suffixes:
+            partial.append((prefix, suffixes))
+    return tuple(whole), tuple(partial)
+
+
+def _exclude_options(
+    prefix: str, base: Path, cuts: dict[Path, frozenset[str] | None]
+) -> list[str]:
+    options = []
+    for child, suffixes in cuts.items():
+        folder = GLOB_SPECIAL.sub(
+            r"\\\g<0>", prefix + child.relative_to(base).as_posix().rstrip("/") + "/"
+        )
+        if suffixes is None:
+            options.append(f"--exclude=/{folder}")
+        else:
+            options += [
+                f"--exclude=/{folder}**/*{suffix}" for suffix in sorted(suffixes)
+            ]
+    return options
+
+
 def _semgrep_child_excludes(
     root: Path,
     directory: Path,
     gate: Gate,
-    names: list[str],
+    reach: Reach,
     installed: list[str],
     prefix: str,
     every: list[Group] | None,
@@ -687,39 +787,38 @@ def _semgrep_child_excludes(
         return []
     base = directory.resolve()
     parent = _semgrep_scan_args(gate["command"], base)
-    covered = _covered_semgrep_children(root, base, parent, every)
-    if not covered:
+    found = _covered_semgrep_children(root, base, parent, every)
+    if not found:
         return []
     chosen = set(
-        covered
+        found
         if selected is None
         else _covered_semgrep_children(root, base, parent, selected)
     )
+    covered = {child: gap for child, gap in found.items() if not gap or child in chosen}
+    if not covered:
+        return []
+    cuts = _child_cuts(root, directory, reach, covered, parent.configs)
     installed_prefixes = tuple(installed) if base == root.resolve() else ()
-    prefixes = tuple(
-        child.relative_to(base).as_posix().rstrip("/") + "/" for child in covered
-    )
+    whole, partial = _cut_prefixes(base, cuts)
+    names = reach.names
     if not _has_scannable_files(
-        root, directory, names, (*installed_prefixes, *prefixes), parent.configs
+        root, directory, names, (*installed_prefixes, *whole), parent.configs, partial
     ):
         if set(covered) <= chosen:
             return None
-        covered = [child for child in covered if child in chosen]
-        kept = tuple(
-            child.relative_to(base).as_posix().rstrip("/") + "/" for child in covered
-        )
-        if not covered or not _has_scannable_files(
-            root, directory, names, (*installed_prefixes, *kept), parent.configs
+        cuts = {child: cut for child, cut in cuts.items() if child in chosen}
+        whole, partial = _cut_prefixes(base, cuts)
+        if not cuts or not _has_scannable_files(
+            root,
+            directory,
+            names,
+            (*installed_prefixes, *whole),
+            parent.configs,
+            partial,
         ):
             return []
-    return [
-        "--exclude=/"
-        + GLOB_SPECIAL.sub(
-            r"\\\g<0>",
-            prefix + child.relative_to(base).as_posix().rstrip("/") + "/",
-        )
-        for child in covered
-    ]
+    return _exclude_options(prefix, base, cuts)
 
 
 def semgrep_options(
@@ -755,7 +854,7 @@ def semgrep_options(
         ]
         installed_list = installed_paths(root)
         child_excludes = _semgrep_child_excludes(
-            root, directory, gate, names, installed_list, prefix, every, selected
+            root, directory, gate, reach, installed_list, prefix, every, selected
         )
         if child_excludes is None:
             return []
