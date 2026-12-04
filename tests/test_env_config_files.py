@@ -402,3 +402,26 @@ def test_a_sentry_dsn_inside_an_array_entry_is_checked_with_its_own_tag(
     assert sending == [
         "environments/local.json:1 must hold apps.[].sentry.dsn as null so local sends no errors; set it to null"
     ]
+
+
+def test_a_sentry_dsn_with_a_trailing_slash_or_no_scheme_fails(tmp_path: Path) -> None:
+    for stored in (SENTRY_DSN + "/", SENTRY_DSN.removeprefix("https:")):
+        findings = _env_file_findings(
+            tmp_path,
+            {
+                "local": _local(),
+                "production": _sentry(stored, "production"),
+            },
+        )
+        assert findings == [
+            "environments/production.json:1 holds a Sentry DSN at sentry.dsn that SDKs cannot read; "
+            "write it as https://<key>@<host>/<project id> with no trailing slash"
+        ]
+    plain_http = "http://0123456789abcdef@errors.example.com/12"
+    assert (
+        _env_file_findings(
+            tmp_path,
+            {"local": _local(), "production": _sentry(plain_http, "production")},
+        )
+        == []
+    )
