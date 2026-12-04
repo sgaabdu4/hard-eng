@@ -398,6 +398,32 @@ def test_the_root_scan_keeps_every_file_that_a_missing_pack_may_scan(
     ]
 
 
+def test_the_root_scan_keeps_an_extensionless_executable_that_a_missing_pack_scans(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    groups = dart_monorepo(repo)
+    for name in ("root_tool.ts", "app/web/index.html"):
+        (repo / name).unlink()
+    (repo / "app/tool").write_text("#!/usr/bin/env python3\n")
+    (repo / "app/tool").chmod(0o755)
+    gate = security_gate("p/python", SECURITY_RULES)
+    groups["root"]["checks"] = [gate]
+    every = list(groups.values())
+
+    def scan(config: Gate) -> list[str]:
+        return hot_paths.semgrep_options(
+            repo, groups["root"], config, config["command"], every=every, selected=every
+        )
+
+    command = scan(gate)
+    assert [part for part in command if part.startswith("--exclude=")] == [
+        "--exclude=/app/**/*.dart",
+        "--exclude=/pure/",
+    ]
+    assert scan(security_gate("p/javascript", SECURITY_RULES)) == []
+
+
 @pytest.mark.scan
 def test_real_semgrep_scans_the_web_files_of_a_dart_package_that_the_root_keeps(
     tmp_path: Path,
