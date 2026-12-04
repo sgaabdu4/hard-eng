@@ -11,7 +11,7 @@ CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"
 
 
 class Action(NamedTuple):
-    """One command or file edit the client recorded, whether it succeeded, its output's end and its whole result."""
+    """One command, file edit or reference read the client recorded, whether it succeeded, its output's end and its whole result."""
 
     kind: str
     detail: str
@@ -84,7 +84,16 @@ def claude_actions(found: list[dict[str, object]]) -> list[Action]:
         elif part.get("name") == "Read" and REFERENCE_FILE.search(
             str(arguments.get("file_path"))
         ):
-            actions.append(Action("reference", str(arguments.get("file_path")), ok))
+            whole = result_text(result.get("content"), None)
+            actions.append(
+                Action(
+                    "reference",
+                    str(arguments.get("file_path")),
+                    ok,
+                    whole[-2000:],
+                    whole,
+                )
+            )
     return actions
 
 
@@ -119,19 +128,13 @@ def reference_lines(root: Path, name: str) -> list[str]:
 
 
 def read_reference(actions: list[Action], name: str, root: Path) -> bool:
-    """Whether the client read the reference file: Claude's Read tool, or a command whose whole result holds at least three different lines of it."""
-    lines = reference_lines(root, name)
-    return any(
-        action.ok
-        and (
-            (action.kind == "reference" and action.detail.endswith(f"/{name}"))
-            or (
-                action.kind == "command"
-                and sum(line in action.result for line in set(lines)) >= 3
-            )
-        )
+    """Whether the client read the reference file: the results of all its successful Read calls and commands, together, hold at least three different lines of it."""
+    seen = "\n".join(
+        action.result
         for action in actions
+        if action.ok and action.kind in {"command", "reference"}
     )
+    return sum(line in seen for line in set(reference_lines(root, name))) >= 3
 
 
 def event_usage(path: Path) -> dict[str, object]:

@@ -1,6 +1,7 @@
 """The design research and doc audit agent cases are judged from controlled outcomes, without running an agent."""
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,8 @@ def case_fixture(tmp_path: Path, name: str) -> tuple[Path, str]:
 
 
 def read(path: str) -> Action:
-    return Action("reference", path, True)
+    text = (SOURCE / path.removeprefix("/tmp/project/")).read_text()
+    return Action("reference", path, True, text[-2000:], text)
 
 
 def test_the_three_release_cases_are_listed_once() -> None:
@@ -328,7 +330,11 @@ def test_both_clients_show_a_read_of_a_reference_file() -> None:
         "name": "Read",
         "input": {"file_path": REFERENCE},
     }
-    result = {"type": "tool_result", "tool_use_id": "r1", "content": "text"}
+    result = {
+        "type": "tool_result",
+        "tool_use_id": "r1",
+        "content": DESIGN_REFERENCE.read_text(),
+    }
     events: list[dict[str, object]] = [{"message": {"content": [use, result]}}]
     assert read_reference(claude_actions(events), "design-research.md", SOURCE)
     assert not read_reference(claude_actions(events), "doc-audit.md", SOURCE)
@@ -372,3 +378,49 @@ def test_a_command_read_counts_when_its_result_holds_the_reference_text() -> Non
     assert not read_reference(command(f"ls {path}", f"{path}\n"), name, SOURCE)
     assert not read_reference(command("cat doc-audit.md", "", ok=False), name, SOURCE)
     assert not read_reference(command(f"cat {path}", text, ok=False), name, SOURCE)
+
+
+def long_lines(path: Path) -> list[str]:
+    return [line for line in path.read_text().splitlines() if len(line.strip()) >= 40]
+
+
+def claude_reads(path: str, results: list[str]) -> list[Action]:
+    parts: list[dict[str, object]] = []
+    for number, text in enumerate(results):
+        parts.append(
+            {
+                "type": "tool_use",
+                "id": f"r{number}",
+                "name": "Read",
+                "input": {"file_path": path},
+            }
+        )
+        parts.append(
+            {"type": "tool_result", "tool_use_id": f"r{number}", "content": text}
+        )
+    return claude_actions([{"message": {"content": parts}}])
+
+
+def codex_reads(path: str, results: list[str]) -> list[Action]:
+    return [
+        action for text in results for action in command(f"sed -n 1,3p {path}", text)
+    ]
+
+
+@pytest.mark.parametrize("client", [claude_reads, codex_reads])
+def test_several_short_reads_of_a_reference_add_up_and_a_heading_alone_does_not(
+    client: Callable[[str, list[str]], list[Action]],
+) -> None:
+    """The reads of a whole run are the evidence, for both clients: three short reads that each show one different long line of the reference are a read; a read that shows the title only, or the same line again, is not."""
+    lines = long_lines(AUDIT_REFERENCE)
+    path = ".agents/skills/he/references/doc-audit.md"
+    name = "doc-audit.md"
+    title = AUDIT_REFERENCE.read_text().splitlines()[0]
+    reads = client
+    assert read_reference(reads(path, [lines[0], lines[1], lines[2]]), name, SOURCE)
+    assert read_reference(
+        reads(path, [f"{lines[0]}\n{lines[1]}", lines[2]]), name, SOURCE
+    )
+    assert not read_reference(reads(path, [title]), name, SOURCE)
+    assert not read_reference(reads(path, [lines[0], lines[0], lines[1]]), name, SOURCE)
+    assert not read_reference(reads(path, [title, lines[0], lines[1]]), name, SOURCE)
