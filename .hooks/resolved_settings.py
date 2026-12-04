@@ -9,9 +9,9 @@ from functools import partial
 from pathlib import Path
 
 from command_words import direct, launch
-from dart_boundaries import nested_package_patterns
 from decimate_resolved import decimate_hits, option_hits, scanned_folder
 from decimate_resolved import default_config as decimate_defaults
+from dependency_graph import nested_package_patterns
 from fallow_report import (
     named_config,
     native_fallow_command,

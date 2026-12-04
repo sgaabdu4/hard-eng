@@ -1,19 +1,28 @@
 """Judge the config that Dart Decimate prints for a gate: no rule off, no limit raised, no hand-written file dropped."""
 
 import json
+import os
 import posixpath
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from dart_boundaries import SETTINGS_FILES, decimate_inputs, file_digest, kept_read
 from fallow_report import HEALTH_LIMITS
 from fallow_resolved import committed
 from fallow_table import GLOB_CHARACTERS, number, strings
+from project_files import keep
 from scope_check import glob_regex, left_out, tracked
 from tool_setup import managed_command
 
+SETTINGS_FILES = (
+    ".dart-decimaterc",
+    ".dart-decimaterc.json",
+    ".dart-decimaterc.jsonc",
+    "dart-decimate.toml",
+    ".dart-decimate.toml",
+)
 DART_SKIPPED = frozenset({".dart_tool", "build"})
 DECIMATE_KEYS = {
     "path": "free",
@@ -119,6 +128,65 @@ VALUE_OPTIONS = frozenset(
 
 
 UNREADABLE = "HE-NO-SWITCH-OFF: dart-decimate cannot read its config: "
+
+
+def file_digest(path: Path) -> str:
+    import hashlib
+
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "absent"
+
+
+def decimate_inputs(directory: Path) -> tuple[str, ...] | None:
+    """What a Dart Decimate read of a folder depends on besides its command: the tool, every settings file from the folder up to the repository, `pubspec.yaml` and the `DART_DECIMATE_*` variables; None when the tool is not found."""
+    import shutil
+
+    program = shutil.which("dart-decimate")
+    if program is None:
+        return None
+    try:
+        resolved = Path(program).resolve()
+        status = resolved.stat()
+    except OSError:
+        return None
+    folder = directory.resolve()
+    settings = []
+    for place in (folder, *folder.parents):
+        settings += [
+            f"{place / name}={file_digest(place / name)}"
+            for name in SETTINGS_FILES
+            if (place / name).is_file()
+        ]
+        if (place / ".git").exists():
+            break
+    variables = [
+        f"{name}={value}"
+        for name, value in sorted(os.environ.items())
+        if name.startswith("DART_DECIMATE_")
+    ]
+    return (
+        f"{resolved}:{status.st_size}:{status.st_mtime_ns}",
+        str(folder),
+        f"pubspec={file_digest(folder / 'pubspec.yaml')}",
+        *settings,
+        *variables,
+    )
+
+
+READ_LOCKS: dict[tuple[str, ...], threading.Lock] = {}
+READING = threading.Lock()
+
+
+def kept_read[T](key: tuple[str, ...] | None, read: Callable[[], T]) -> T:
+    """The answer of a Dart Decimate read, asked once for each key of its inputs in a check; a gate that asks while another gate reads the same key waits for that read."""
+    if key is None:
+        return read()
+    with READING:
+        lock = READ_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        return keep("freshness", key, read)
 
 
 def printed_config(

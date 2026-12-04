@@ -11,7 +11,6 @@ import ci_jobs
 import ci_setup
 import comments
 import coverage_sources
-import dart_boundaries
 import deno_setup
 import dependency_graph
 import freshness
@@ -123,7 +122,7 @@ def test_deno_discovery_workspaces_and_js_coexistence(
     assert dependency_graph.biome_children(
         root, js_group, fmt_gate, [js_group], config["packages"]
     ) == (root / "supabase/functions",)
-    assert dart_boundaries.nested_package_patterns(
+    assert dependency_graph.nested_package_patterns(
         js_group, config["packages"], "dead-code-duplicates"
     ) == frozenset({"supabase/functions/**"})
 

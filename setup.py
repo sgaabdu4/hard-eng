@@ -383,7 +383,7 @@ def configure_dart_generated(
 def configure_dart_scanner(
     root: Path, directory: Path, changes: dict[str, str]
 ) -> None:
-    from dart_boundaries import SETTINGS_FILES
+    from decimate_resolved import SETTINGS_FILES
     from fallow_report import HEALTH_LIMITS
     from gate_config import json_file
 
@@ -399,7 +399,7 @@ def configure_dart_scanner(
 def configure_language(
     root: Path, package: Group, packages: list[Group], changes: dict[str, str]
 ) -> None:
-    from dart_boundaries import nested_package_patterns
+    from dependency_graph import nested_package_patterns
     from python_setup import configure_python
 
     directory = root / package["path"]
