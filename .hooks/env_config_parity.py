@@ -184,6 +184,66 @@ def _is_sentry_dsn(
     return "sentry" in words and "dsn" in words
 
 
+def _sentry_dsn_paths(leaves: FlatEnv) -> list[KeyPath]:
+    paths: list[KeyPath] = []
+    for key_path, (_, value) in leaves.items():
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        canon_url, host = canonical_url_and_host(text)
+        if canon_url is not None and _is_sentry_dsn(key_path, text, canon_url, host):
+            paths.append(key_path)
+    return paths
+
+
+def _hosted_sentry_finding(env: str, leaves: FlatEnv) -> str | None:
+    where = f"{ENV_DIR}/{env}.json:1"
+    dsn_paths = _sentry_dsn_paths(leaves)
+    if not dsn_paths:
+        return f'{where} holds no Sentry DSN; add sentry.dsn and sentry.environment set to "{env}"'
+    for dsn_path in dsn_paths:
+        tag_path = (*dsn_path[:-1], "environment")
+        if leaves.get(tag_path, ("", None))[1] != env:
+            return (
+                f"{where} holds a Sentry DSN at {display_key(dsn_path)} but "
+                f'{display_key(tag_path)} is not "{env}"; set {display_key(tag_path)} to "{env}"'
+            )
+    return None
+
+
+def _local_sentry_finding(local: FlatEnv, hosted_paths: set[KeyPath]) -> str | None:
+    sending = [
+        path
+        for path in sorted(hosted_paths | set(_sentry_dsn_paths(local)))
+        if path in local and local[path][0] != "null"
+    ]
+    if not sending:
+        return None
+    return (
+        f"{ENV_DIR}/local.json:1 must hold {display_key(sending[0])} as null so local sends no errors; "
+        "set it to null"
+    )
+
+
+def sentry_findings(parsed: dict[str, FlatEnv]) -> list[str]:
+    """Require a tagged Sentry DSN in each hosted environment and a null one in local."""
+    hosted = {env: leaves for env, leaves in parsed.items() if env != "local"}
+    if not hosted:
+        return []
+    findings = [
+        finding
+        for env, leaves in sorted(hosted.items())
+        if (finding := _hosted_sentry_finding(env, leaves))
+    ]
+    if "local" in parsed:
+        hosted_paths = {
+            path for leaves in hosted.values() for path in _sentry_dsn_paths(leaves)
+        }
+        if finding := _local_sentry_finding(parsed["local"], hosted_paths):
+            findings.append(finding)
+    return findings
+
+
 def _canonical_bare_domain_token(text: str) -> str | None:
     bare = canonical_bare_domain(text)
     if bare is None:
