@@ -207,12 +207,8 @@ def test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_c
     None
 ):
     hooks = Path(challenge.__file__).parent
-    names = {"challenge", "look_reviewer", "reviewer_delay"}
-    graph = {
-        name: imported_modules(hooks / f"{name}.py") & names
-        for name in names
-        if (hooks / f"{name}.py").is_file()
-    }
+    names = {"challenge", "look_reviewer", "push_text"}
+    graph = {name: imported_modules(hooks / f"{name}.py") & names for name in names}
 
     def reaches(start: str, goal: str) -> bool:
         pending, seen = [start], set()
@@ -227,4 +223,8 @@ def test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_c
 
     cycles = [name for name in graph for after in graph[name] if reaches(after, name)]
     assert cycles == []
-    assert "reviewer_delay" in graph
+    assert not (hooks / "reviewer_delay.py").exists()
+    assert "challenge" in graph["look_reviewer"]
+    assert "look_reviewer" not in graph["challenge"]
+    assert "push_text" not in graph["challenge"]
+    assert "push_text" not in graph["look_reviewer"]

@@ -11,12 +11,12 @@ from challenge import (
     agy_settings,
     common_dir,
     host_for,
+    note_reviewer_failure,
     reviewers_for,
     without_host_markers,
 )
 from models import cli_flags, trusted_base_ref
 from process_group import run_in_group
-from reviewer_delay import note_reviewer_failure
 
 TIMEOUT_SECONDS = 1800
 LOOK_REVIEWERS = ("claude", "codex", "agy")
