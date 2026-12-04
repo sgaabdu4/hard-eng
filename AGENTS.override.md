@@ -3,7 +3,7 @@
 These instructions apply only to work on this source repository. Do not install this file into target projects. Read `AGENTS.md` for the shared engineering rules; the rules below govern this rebuild.
 
 - Before adding files, dependencies or machinery, state the current requirement and why the existing code or a direct command is insufficient. Keep each implementation minimal.
-- Skill creation and revision = follow [Writing Great Skills](.agents/skills/writing-great-skills/SKILL.md), including review of existing skill packages. Use it as the authoring guide instead of Skill Creator; leave the bundled Skill Creator package installed.
+- Skill creation and revision = follow [Writing Great Skills](.agents/skills/writing-great-skills/SKILL.md), including review of existing skill packages. Author with it, not Skill Creator; keep Skill Creator installed. Before the first independent review of changed rule text, run the Writing Great Skills Reader, then one Claude and one Codex `tests/agent_checks.py --judge` case reading that text.
 - Tick a box only after its behavior is implemented and meaningfully verified. Keep external or unsupported acceptance gaps explicit.
 - Review the diff for unnecessary additions and report all changes, actual tests and remaining gaps at the end.
 - Keep source-repository instructions separate from the scaffold distributed to target projects.
