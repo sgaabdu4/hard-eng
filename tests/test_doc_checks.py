@@ -221,7 +221,7 @@ def git_commands(
 def test_a_branch_that_deletes_no_file_makes_no_extra_git_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """HE-LIVING-DOCS: the doc checks add no git call to a branch that deletes no file, and none to a branch that does."""
+    """HE-LIVING-DOCS: the doc checks add no git call to a branch that deletes no file, and none to a branch that deletes a file that no doc names."""
     for deleting in (False, True):
         with_checks = git_commands(
             tmp_path, monkeypatch, f"on-{deleting}", deleting, True
