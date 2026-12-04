@@ -12,11 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from change_size import _committed_change, size_verdict
-from models import (
-    HOSTS,
-    cli_flags,
-    trusted_base_ref,
-)
+from models import HOSTS, cli_flags, trusted_base_ref
 from plan_tests import plan_text_unchanged
 from plans import _git_output, default_branch_point, is_plan_path, plan_status
 from process_group import run_in_group
@@ -199,11 +195,15 @@ def host_for(host: str | None) -> str:
     return host
 
 
-def reviewers_for(host: str | None, root: Path | None = None) -> tuple[str, ...]:
-    """Ordered other agents to try first, those with a live failure record after the rest; `challenge` ends with a fresh host session."""
-    from look_reviewer import ordered_reviewers
+def reviewers_for(
+    host: str | None, root: Path | None = None, common: Path | None = None
+) -> tuple[str, ...]:
+    """Ordered other agents to try first, those with a live failure record after the rest; `challenge` ends with a fresh host session. A caller that already holds the shared git folder passes it."""
+    from reviewer_delay import ordered_reviewers
 
-    return ordered_reviewers(host_for(host), root)
+    if root is not None and common is None:
+        common = common_dir(root)
+    return ordered_reviewers(host_for(host), root, common)
 
 
 def command(reviewer: str, prompt: str, root: Path) -> list[str]:
@@ -274,24 +274,16 @@ def git_text(root: Path, *arguments: str) -> str:
     ).stdout.strip()
 
 
-COMMON_DIRS: dict[Path, str] = {}
-
-
 def common_dir(root: Path) -> Path:
-    """The shared git folder; one lookup serves the review records and the reviewer delay record."""
-    if root not in COMMON_DIRS:
-        COMMON_DIRS[root] = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    return Path(COMMON_DIRS[root])
+    return Path(
+        git_text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    )
 
 
-def store(root: Path, revision: str, kind: str = "challenge") -> Path:
-    return common_dir(root) / "hard-eng" / kind / revision
+def store(
+    root: Path, revision: str, kind: str = "challenge", common: Path | None = None
+) -> Path:
+    return (common or common_dir(root)) / "hard-eng" / kind / revision
 
 
 def clip(text: str, limit: int) -> str:
@@ -311,8 +303,11 @@ def known(root: Path, commit: str) -> bool:
     )
 
 
-def earlier_reviews(root: Path, revision: str) -> list[tuple[str, str, str]]:
+def earlier_reviews(
+    root: Path, revision: str, common: Path | None = None
+) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
+    common = common or common_dir(root)
     try:
         branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
         entries = git_text(
@@ -326,7 +321,7 @@ def earlier_reviews(root: Path, revision: str) -> list[tuple[str, str, str]]:
         commit, _, subject = entry.partition("\0")
         if subject.startswith(RESETS):
             break
-        path = store(root, commit).with_suffix(".json")
+        path = store(root, commit, common=common).with_suffix(".json")
         if (
             commit != revision
             and commit not in found
@@ -491,9 +486,11 @@ def history_block(
     return "\n".join(parts), kept, len(declined)
 
 
-def prompt_for(root: Path, point: str, revision: str) -> str:
+def prompt_for(
+    root: Path, point: str, revision: str, common: Path | None = None
+) -> str:
     """The review prompt with the earlier reviews and plan decisions fenced in; prints what it passed."""
-    reviews = earlier_reviews(root, revision)
+    reviews = earlier_reviews(root, revision, common)
     declined = declined_findings(root, point, revision)
     if closing_points(reviews):
         return closing_prompt((point, revision), reviews[0], declined)
@@ -537,7 +534,11 @@ def prompt_for(root: Path, point: str, revision: str) -> str:
 
 
 def review(
-    root: Path, reviewer: str, base: str | None, revision: str
+    root: Path,
+    reviewer: str,
+    base: str | None,
+    revision: str,
+    common: Path | None = None,
 ) -> tuple[str, str]:
     """Run the reviewer; return its outcome and output."""
     point = base or default_branch_point(root)
@@ -551,7 +552,7 @@ def review(
             "not done: the working tree has uncommitted changes; commit them first",
             "",
         )
-    prompt = prompt_for(root, point, revision)
+    prompt = prompt_for(root, point, revision, common)
     workspace_context = (
         tempfile.TemporaryDirectory(prefix="hard-eng-challenge-")
         if reviewer == "agy"
@@ -620,10 +621,11 @@ def unavailable(outcome: str, reviewer: str) -> bool:
 
 
 def challenge(root: Path, base: str | None, host: str | None) -> int:
-    from look_reviewer import note_reviewer_failure
+    from reviewer_delay import note_reviewer_failure
 
+    common = common_dir(root)
     current = host_for(host)
-    candidates = (*reviewers_for(current, root), current)
+    candidates = (*reviewers_for(current, root, common), current)
     reviewer = candidates[0]
     fresh = ""
     revision = git_text(root, "rev-parse", "HEAD")
@@ -638,18 +640,20 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
         outcome, output = "", ""
         for candidate in candidates:
             reviewer = candidate
-            outcome, output = review(root, candidate, start, revision)
+            outcome, output = review(root, candidate, start, revision, common)
             if not unavailable(outcome, candidate):
                 if candidate == current:
                     fresh = "; ".join(reasons)
                 break
             if candidate != current:
-                note_reviewer_failure(root, candidate, outcome)
+                note_reviewer_failure(common, root, candidate, outcome)
             reasons.append(outcome.removeprefix("not done: "))
         else:
             reviewer = candidates[0]
             outcome = "not done: " + "; ".join(reasons)
-    return save(root, (revision, covers), reviewer, (outcome, output), fresh)
+    return save(
+        root, (revision, covers), reviewer, (outcome, output), fresh, common=common
+    )
 
 
 def save(
@@ -659,15 +663,17 @@ def save(
     result: tuple[str, str],
     fresh: str = "",
     via: str = "",
+    common: Path | None = None,
 ) -> int:
     """Store the review of a revision, keep an earlier completed one over a run that was not done, and say what to do with findings."""
     revision, covers = reviewed
     outcome, output = result
     done = not outcome.startswith("not done")
-    closing = closing_points(earlier_reviews(root, revision)) if done else []
+    common = common or common_dir(root)
+    closing = closing_points(earlier_reviews(root, revision, common)) if done else []
     if closing and outcome == "findings":
         output, outcome = closed(output, closing)
-    path = store(root, revision)
+    path = store(root, revision, common=common)
     path.parent.mkdir(parents=True, exist_ok=True)
     if outcome.startswith("not done") and path.with_suffix(".json").is_file():
         record = json.loads(path.with_suffix(".json").read_text())

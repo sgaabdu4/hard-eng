@@ -14,112 +14,12 @@ from challenge import (
     reviewers_for,
     without_host_markers,
 )
-from models import RoleConfig, cli_flags, reviewer_setup, role_config, trusted_base_ref
+from models import cli_flags, trusted_base_ref
 from process_group import run_in_group
+from reviewer_delay import note_reviewer_failure
 
 TIMEOUT_SECONDS = 1800
 LOOK_REVIEWERS = ("claude", "codex", "agy")
-DELAY_FILE = "reviewer-delays.json"
-DELAY_SECONDS = {"quota": 600, "auth": 600, "connection": 120, "timeout": 300}
-FAILURE_WORDS = (
-    ("quota", ("usage limit", "quota", "rate limit", "limit reached")),
-    (
-        "auth",
-        ("not signed in", "not logged in", "unauthorized", "authentication", "log in"),
-    ),
-    ("connection", ("connection", "network", "unreachable", "could not resolve")),
-)
-
-
-def failure_kind(outcome: str, reviewer: str) -> str | None:
-    """The kind of a confirmed quota, sign-in, connection or timeout failure; any other failure delays nothing."""
-    text = outcome.lower()
-    if text.startswith(f"not done: {reviewer} timed out"):
-        return "timeout"
-    if not text.startswith(f"not done: {reviewer} exited "):
-        return None
-    return next(
-        (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
-        None,
-    )
-
-
-def program_identity(reviewer: str) -> str | None:
-    found = shutil.which(reviewer)
-    if found is None:
-        return None
-    program = Path(found).resolve()
-    status = program.stat()
-    return f"{program}:{status.st_size}:{status.st_mtime_ns}"
-
-
-def delay_path(root: Path) -> Path:
-    return common_dir(root) / "hard-eng" / DELAY_FILE
-
-
-def note_reviewer_failure(root: Path, reviewer: str, outcome: str) -> None:
-    """Record a confirmed failure of a reviewer for a short time; the record only moves the reviewer later in the order and never grants a review."""
-    kind = failure_kind(outcome, reviewer)
-    program = program_identity(reviewer)
-    if kind is None or program is None:
-        return
-    profile = role_config(
-        reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
-    )
-    path = delay_path(root)
-    try:
-        saved = json.loads(path.read_text()) if path.is_file() else {}
-        saved = saved if isinstance(saved, dict) else {}
-        saved[reviewer] = {
-            "kind": kind,
-            "time": time.time(),
-            "program": program,
-            "profile": dict(profile),
-        }
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f"{DELAY_FILE}.tmp")
-        temporary.write_text(json.dumps(saved))
-        temporary.replace(path)
-    except (OSError, ValueError):
-        return
-
-
-def delayed_reviewers(
-    root: Path, names: tuple[str, ...], profiles: dict[str, RoleConfig]
-) -> set[str]:
-    """The reviewers that a live record still delays: same failure window, same program and same profile."""
-    try:
-        saved = json.loads(delay_path(root).read_text())
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(saved, dict):
-        return set()
-    now = time.time()
-    delayed = set()
-    for name in names:
-        held = saved.get(name)
-        if not isinstance(held, dict) or held.get("kind") not in DELAY_SECONDS:
-            continue
-        age = now - held["time"] if isinstance(held.get("time"), float) else -1
-        if (
-            0 <= age <= DELAY_SECONDS[held["kind"]]
-            and held.get("program") == program_identity(name)
-            and held.get("profile") == profiles[name]
-        ):
-            delayed.add(name)
-    return delayed
-
-
-def ordered_reviewers(host: str, root: Path | None = None) -> tuple[str, ...]:
-    """The challenge order of a host with the reviewers that a live failure record delays moved after the rest; a delayed reviewer is still tried when the others fail."""
-    order, profiles = reviewer_setup(host, root, trusted_ref=trusted_base_ref(root))
-    if root is None:
-        return order
-    delayed = delayed_reviewers(root, order, profiles)
-    return (
-        *(name for name in order if name not in delayed),
-        *(name for name in order if name in delayed),
-    )
 
 
 def command(reviewer: str, folder: Path, root: Path | None = None) -> list[str]:
@@ -337,12 +237,12 @@ def run_reviewer(
 
 
 def reviewer_attempts(
-    host: str | None, root: Path | None = None
+    host: str | None, root: Path | None = None, common: Path | None = None
 ) -> list[tuple[str, bool]]:
     """The installed supported other agents in challenge_order, then a fresh same-agent session when supported."""
     current = host_for(host)
     candidates = [
-        name for name in reviewers_for(current, root) if name in LOOK_REVIEWERS
+        name for name in reviewers_for(current, root, common) if name in LOOK_REVIEWERS
     ]
     attempts = [(name, False) for name in candidates if shutil.which(name)]
     if current in LOOK_REVIEWERS:
@@ -355,13 +255,14 @@ def run_first_reviewer(
 ) -> tuple[str, bool, subprocess.CompletedProcess[str] | None, str, list[str]]:
     """Move to the next reviewer only when one could not run its review: it exited non-zero, timed out or is missing; a review that ran is never retried."""
     skipped: list[str] = []
-    attempts = reviewer_attempts(host, root)
+    common = None if root is None else common_dir(root)
+    attempts = reviewer_attempts(host, root, common)
     for reviewer, fresh in attempts[:-1]:
         result, problem, failed = run_reviewer(reviewer, folder, prompt, root)
         if not failed:
             return reviewer, fresh, result, problem, skipped
-        if root is not None:
-            note_reviewer_failure(root, reviewer, problem)
+        if root is not None and common is not None:
+            note_reviewer_failure(common, root, reviewer, problem)
         skipped.append(problem)
     reviewer, fresh = attempts[-1]
     result, problem, _ = run_reviewer(reviewer, folder, prompt, root)

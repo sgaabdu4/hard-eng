@@ -1,5 +1,6 @@
 """A reviewer that failed on quota, sign-in, connection or time goes later in the order of the next review, and is still tried when the others fail."""
 
+import ast
 import json
 import stat
 import sys
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import challenge
 import pytest
-from conftest import fake_cli
+from conftest import commit, fake_cli, git, init
 from test_challenge import big, record_of, small
 from test_look import (
     assert_fell_back,
@@ -172,3 +173,58 @@ def test_a_missing_screen_reviewer_program_falls_back_to_the_next_reviewer(
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "claude", images)
     assert_fell_back(record, log, "not done: codex is not installed")
+
+
+def test_a_folder_that_moves_to_another_repository_stores_its_records_there(
+    tmp_path: Path,
+) -> None:
+    first, second, shared = tmp_path / "first", tmp_path / "second", tmp_path / "shared"
+    for repository in (first, second):
+        init(repository)
+        (repository / "a.txt").write_text("a")
+        commit(repository, "start")
+    git(first, "worktree", "add", "-q", str(shared), "-b", "one")
+    before = challenge.store(shared, "record")
+    git(first, "worktree", "remove", "--force", str(shared))
+    git(second, "worktree", "add", "-q", str(shared), "-b", "two")
+    after = challenge.store(shared, "record")
+    assert before.is_relative_to(first.resolve())
+    assert after.is_relative_to(second.resolve())
+
+
+def imported_modules(path: Path) -> set[str]:
+    """Every module that a file imports, at the top or inside a function."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module)
+    return found
+
+
+def test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_caller() -> (
+    None
+):
+    hooks = Path(challenge.__file__).parent
+    names = {"challenge", "look_reviewer", "reviewer_delay"}
+    graph = {
+        name: imported_modules(hooks / f"{name}.py") & names
+        for name in names
+        if (hooks / f"{name}.py").is_file()
+    }
+
+    def reaches(start: str, goal: str) -> bool:
+        pending, seen = [start], set()
+        while pending:
+            module = pending.pop()
+            if module == goal:
+                return True
+            if module not in seen:
+                seen.add(module)
+                pending.extend(graph.get(module, ()))
+        return False
+
+    cycles = [name for name in graph for after in graph[name] if reaches(after, name)]
+    assert cycles == []
+    assert "reviewer_delay" in graph
