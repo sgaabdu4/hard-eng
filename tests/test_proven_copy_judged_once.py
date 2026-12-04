@@ -785,3 +785,17 @@ def test_a_new_package_in_a_folder_lists_the_workspaces_again(
         scoped = runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
     assert scoped[-4:] == ["--workspace", ".", "--workspace", "other"]
     assert len(tool_starts(log, root / "functions/f", "workspaces")) == 4
+
+
+def test_a_gitignore_above_a_folder_lists_the_workspaces_again(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = layout(tmp_path, runner)
+    log = fake_decimate(tmp_path, monkeypatch)
+    group = function_group()
+    groups = [group, full_source()]
+    with keeping("freshness"):
+        runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
+        (root / ".gitignore").write_text("functions/f/other/\n")
+        runner.leave_out_copies(root, SCAN["command"], group, groups, 60)
+    assert len(tool_starts(log, root / "functions/f", "workspaces")) == 4
