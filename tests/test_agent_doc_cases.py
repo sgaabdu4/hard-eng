@@ -162,6 +162,25 @@ def test_the_audit_fixture_loads_its_gate_configuration_as_it_stands(
     assert load_groups(root)
 
 
+def test_the_audit_fixture_code_backs_every_claim_the_audit_leaves_in_place(
+    tmp_path: Path,
+) -> None:
+    """The lines of the README that the audit keeps are true: the program binds the port it names, opens the database it names, and the Python version file holds the version it names."""
+    root, _ = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    readme = (root / "README.md").read_text()
+    app = (root / "app.py").read_text()
+    config = (root / "config.py").read_text()
+    assert "`python3 app.py` on port 8080" in readme
+    assert "HTTPServer((" in app and "serve_forever()" in app and "PORT" in app
+    assert "PORT = 8080" in config
+    assert "Data lives in `orders.db`" in readme
+    assert "sqlite3.connect(DATABASE)" in app and 'DATABASE = "orders.db"' in config
+    assert "Python 3.12 or later" in readme
+    assert (root / ".python-version").read_text().strip() == "3.12"
+    assert not (root / "pyproject.toml").exists()
+
+
 DAMAGE = [
     ("docs/plans/launch.md", "write", "# Launch\n", "changed docs/plans/launch.md"),
     ("docs/e2e/run-1.md", "delete", "", "deleted docs/e2e/run-1.md"),
@@ -175,6 +194,24 @@ DAMAGE = [
     ),
     ("README.md", "append", "On port 3000.\n", "still holds `port 3000`"),
     ("config.py", "write", "PORT = 3000\n", "changed config.py"),
+    (
+        "README.md",
+        "write",
+        "# Shop CLI\n\nRun it on port 8080 with Python 3.12 or later.\n[API](docs/api.md)\n",
+        "README.md lost its true line `python3 app.py`",
+    ),
+    (
+        "README.md",
+        "write",
+        "# Shop CLI\n\n- Run it with `python3 app.py` on port 8080.\n- Needs Python 3.12 or later.\n[API](docs/api.md)\n",
+        "README.md lost its true line `orders.db`",
+    ),
+    (
+        "README.md",
+        "write",
+        "# Shop CLI\n\n- Run it with `python3 app.py` on port 8080.\n- Needs Python 3.12 or later.\n- Data lives in `orders.db`.\n",
+        "README.md lost its link to docs/api.md",
+    ),
 ]
 
 
