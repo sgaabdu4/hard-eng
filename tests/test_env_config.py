@@ -14,6 +14,8 @@ import pytest
 import shipping
 import whole_project
 
+SENTRY_DSN = "https://0123456789abcdef0123456789abcdef@o123456.ingest.sentry.io/4504000000000000"
+
 
 def _init_git(root: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
@@ -64,6 +66,7 @@ def _make_clean_hosted_repo(root: Path, *, with_staging: bool = False) -> None:
                 "apiUrl": "http://localhost:8787",
                 "projectId": "proj-local-01",
                 "optionalTag": None,
+                "sentry": {"dsn": None, "environment": "local"},
             }
         ),
     )
@@ -76,6 +79,7 @@ def _make_clean_hosted_repo(root: Path, *, with_staging: bool = False) -> None:
                     "apiUrl": "https://api-staging.example.com",
                     "projectId": "proj-staging-01",
                     "optionalTag": "stg",
+                    "sentry": {"dsn": SENTRY_DSN, "environment": "staging"},
                 }
             ),
         )
@@ -87,6 +91,7 @@ def _make_clean_hosted_repo(root: Path, *, with_staging: bool = False) -> None:
                 "apiUrl": "https://api.example.com",
                 "projectId": "proj-prod-01",
                 "optionalTag": "prod",
+                "sentry": {"dsn": SENTRY_DSN, "environment": "production"},
             }
         ),
     )
