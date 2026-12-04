@@ -121,7 +121,7 @@ def boundary_rules(directory: Path) -> list[dict[str, str]]:
 
 
 FAKE_DECIMATE = """#!{python}
-import json, os, sys
+import fnmatch, json, os, sys
 args = sys.argv[1:]
 cwd = os.getcwd()
 open({log!r}, "a").write(json.dumps([cwd, args]) + "\\n")
@@ -149,7 +149,7 @@ else:
         if "pubspec.yaml" in names:
             roots.append(os.path.normpath(folder))
     roots = {roots!r} or sorted(roots)
-    shown = [root for root in roots if not chosen or root in chosen]
+    shown = [root for root in roots if not chosen or any(fnmatch.fnmatchcase(root, name) for name in chosen)]
     print(json.dumps({{"workspaces": [{{"root": "" if r == "." else r}} for r in shown]}}))
 """
 
@@ -755,6 +755,19 @@ def test_a_package_whose_copies_hold_no_workspace_skips_the_second_workspace_lis
     )
     assert command[-2:] == ["--workspace", "."]
     assert len(tool_starts(log, root / "functions/f", "workspaces")) == 1
+
+
+def test_a_workspace_name_with_a_glob_character_keeps_the_second_workspace_listing(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = layout(tmp_path, runner)
+    log = fake_decimate(tmp_path, monkeypatch, [".", "examples/sample[one]"])
+    group = function_group()
+    with pytest.raises(ValueError, match="does not select exactly"):
+        runner.leave_out_copies(
+            root, SCAN["command"], group, [group, full_source()], 60
+        )
+    assert len(tool_starts(log, root / "functions/f", "workspaces")) == 2
 
 
 def test_a_second_gate_in_the_same_folder_reuses_the_workspace_listing(
