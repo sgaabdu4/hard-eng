@@ -30,6 +30,7 @@ from tool_setup import command_uv_env, managed_command
 ALL_RULES: list[dict[str, Any]] = yaml.safe_load(RULES.read_text())["rules"]
 GROUP: Group = {"path": "app", "checks": []}
 SCRIPT = "#!/usr/bin/env python3\nprint('hi')\n"
+DEVELOP_GIT_STARTS = 3
 
 
 def security_gate(*options: str, target: str = ".") -> Gate:
@@ -122,15 +123,13 @@ KEEP_ALL = {
 }
 
 
-@pytest.mark.parametrize("case", [*KEEP_ALL, "symlink", "nested repository"])
+@pytest.mark.parametrize("case", [*KEEP_ALL, "nested repository"])
 def test_a_gate_that_may_reach_other_files_keeps_every_speed_rule(
     runner: ModuleType, case: str
 ) -> None:
     package = runner.ROOT / "app"
     write(package, {"main.py": "x = 1\n"})
     option, target = KEEP_ALL.get(case, ("--quiet", "."))
-    if case == "symlink":
-        (package / "link.py").symlink_to("main.py")
     if case == "nested repository":
         nested = package / "vendor/dep"
         nested.mkdir(parents=True)
@@ -144,6 +143,31 @@ def test_a_gate_that_may_reach_other_files_keeps_every_speed_rule(
     (runner.ROOT / "other").mkdir()
     rules = loaded(runner, security_gate(option, target=target))
     assert ids_of(rules) == ids_of(ALL_RULES)
+
+
+def test_a_symlink_adds_no_language_because_semgrep_scans_none(
+    runner: ModuleType,
+) -> None:
+    package = runner.ROOT / "app"
+    write(package, {"main.py": "x = 1\n"})
+    (package / "View.swift").symlink_to("main.py")
+    (package / "skills").symlink_to(".")
+    languages = languages_of(loaded(runner))
+    assert "python" in languages
+    assert "swift" not in languages
+
+
+def test_a_generic_rule_stays_when_only_one_suffix_of_its_include_list_is_present() -> (
+    None
+):
+    text = RULES.read_text()
+    generic = [rule for rule in ALL_RULES if rule["languages"] == ["generic"]]
+    assert generic
+    for rule in generic:
+        for pattern in rule["paths"]["include"]:
+            present = Present(frozenset(), frozenset({pattern[1:]}))
+            kept = yaml.safe_load(filtered_rules(text, present))["rules"]
+            assert rule["id"] in ids_of(kept), (rule["id"], pattern)
 
 
 def test_an_executable_script_loads_the_rules_of_its_shebang_language(
@@ -170,6 +194,7 @@ def test_the_language_filter_starts_no_git_command(runner: ModuleType) -> None:
     filtered = git_starts(lambda: prepare(security_gate()))
     unfiltered = git_starts(lambda: prepare(security_gate("--no-git-ignore")))
     assert len(filtered) == len(unfiltered)
+    assert len(filtered) <= DEVELOP_GIT_STARTS
 
 
 def test_two_gates_that_write_the_same_rule_copy_at_once_both_get_it(
@@ -220,11 +245,13 @@ def test_the_findings_command_loads_the_same_filtered_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "main.py").write_text("x = 1\n")
+    real = subprocess.run
     (config,) = captured_config(tmp_path, monkeypatch)
     kept = yaml.safe_load((tmp_path / config).read_text())["rules"]
     assert languages_of(kept).isdisjoint({"dart", "swift", "rust"})
     assert ids_of(rules_naming("python")) <= ids_of(kept)
-    (tmp_path / "link.py").symlink_to("main.py")
+    (tmp_path / "dep").mkdir()
+    real(["git", "init", "-q", str(tmp_path / "dep")], check=True)
     (config,) = captured_config(tmp_path, monkeypatch)
     assert ids_of(yaml.safe_load((tmp_path / config).read_text())["rules"]) == ids_of(
         ALL_RULES
@@ -340,7 +367,11 @@ def test_the_language_filter_agrees_with_semgreps_own_language_table(
         text = f"#!/usr/bin/env {shebang}\nvalue = 1\n" if shebang else "value = 1\n"
         (root / name).write_text(text)
         (root / name).chmod(mode)
-    scanned = semgrep_scanned(root, [*SCAN_FILES])
+    links = {"link.py": "a.py", "link-ts.ts": "b.ts", "link": "tool-py", "dir": "."}
+    for name, target in links.items():
+        (root / name).symlink_to(target)
+    scanned = semgrep_scanned(root, ["."])
+    assert not {name for names in scanned.values() for name in names} & set(links)
     agreed = hits = 0
     for language, names in scanned.items():
         for name in names:
