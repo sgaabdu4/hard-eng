@@ -12,7 +12,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from change_size import _committed_change, size_verdict
-from models import HOSTS, challenge_order_for, cli_flags, trusted_base_ref
+from models import (
+    HOSTS,
+    cli_flags,
+    common_dir,
+    note_reviewer_failure,
+    ordered_reviewers,
+    trusted_base_ref,
+)
 from plan_tests import plan_text_unchanged
 from plans import _git_output, default_branch_point, is_plan_path, plan_status
 from process_group import run_in_group
@@ -196,8 +203,8 @@ def host_for(host: str | None) -> str:
 
 
 def reviewers_for(host: str | None, root: Path | None = None) -> tuple[str, ...]:
-    """Ordered other agents to try first; `challenge` ends with a fresh host session."""
-    return challenge_order_for(host_for(host), root, trusted_ref=trusted_base_ref(root))
+    """Ordered other agents to try first, those with a live failure record after the rest; `challenge` ends with a fresh host session."""
+    return ordered_reviewers(host_for(host), root)
 
 
 def command(reviewer: str, prompt: str, root: Path) -> list[str]:
@@ -269,8 +276,7 @@ def git_text(root: Path, *arguments: str) -> str:
 
 
 def store(root: Path, revision: str, kind: str = "challenge") -> Path:
-    common = git_text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common) / "hard-eng" / kind / revision
+    return common_dir(root) / "hard-eng" / kind / revision
 
 
 def clip(text: str, limit: int) -> str:
@@ -620,6 +626,8 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
                 if candidate == current:
                     fresh = "; ".join(reasons)
                 break
+            if candidate != current:
+                note_reviewer_failure(root, candidate, outcome)
             reasons.append(outcome.removeprefix("not done: "))
         else:
             reviewer = candidates[0]
