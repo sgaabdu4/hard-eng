@@ -115,15 +115,17 @@ def leaves_project(path: str) -> bool:
     return path == ".." or path.startswith("../")
 
 
-def ignored_paths(root: Path, paths: list[str]) -> set[str]:
-    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout. A path that may name a folder is asked about with and without its slash. Paths outside the repository are not asked about."""
+def ignored_paths(root: Path, paths: list[str], folders: bool = True) -> set[str]:
+    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout. With `folders`, a path that may name a folder is asked about with and without its slash. Paths outside the repository are not asked about."""
     inside = [path for path in paths if not leaves_project(path)]
     if not inside:
         return set()
     asked = dict.fromkeys(
         asking
         for path in inside
-        for asking in (path.rstrip("/"), f"{path.rstrip('/')}/")
+        for asking in (
+            (path.rstrip("/"), f"{path.rstrip('/')}/") if folders else (path,)
+        )
     )
     listing = "".join(f"{path}\0" for path in asked)
     found = subprocess.run(
@@ -226,10 +228,14 @@ def removed_reading(
 
 
 def removed_name_hits(
-    texts: dict[str, str], docs: list[str], gone: set[str], listed: set[str]
+    root: Path,
+    texts: dict[str, str],
+    docs: list[str],
+    gone: set[str],
+    listed: set[str],
 ) -> list[str]:
-    """The lines of core docs that name a removed path: a path with a folder, or any name in backticks, read from the doc's folder and then from the root; a link names the path its destination leads to from the doc."""
-    hits = []
+    """The lines of core docs that name a removed path: a path with a folder, or any name in backticks, read from the doc's folder and then from the root; a link names the path its destination leads to from the doc. A path that Git ignores is no hit, since it is absent from a fresh checkout on purpose; that one Git call happens only when a doc names a removed path."""
+    hits: list[tuple[str, int, str]] = []
     for doc in docs:
         for number, line in enumerate(texts[doc].splitlines(), 1):
             targets = link_targets(line)
@@ -248,11 +254,22 @@ def removed_name_hits(
                 if (path := removed_reading(doc, name, gone, listed))
             }
             named |= linked & gone
-            hits += [
-                f"{doc}:{number} names {path}, which this branch removed"
-                for path in sorted(named)
-            ]
-    return hits
+            hits += [(doc, number, path) for path in sorted(named)]
+    if not hits:
+        return []
+    try:
+        ignored = ignored_paths(
+            root,
+            sorted({path for _, _, path in hits if not beyond_a_symlink(root, path)}),
+            folders=False,
+        )
+    except subprocess.SubprocessError as error:
+        return [f"removed-name check cannot run: {' '.join(str(error).split())}"]
+    return [
+        f"{doc}:{number} names {path}, which this branch removed"
+        for doc, number, path in hits
+        if path not in ignored
+    ]
 
 
 def starter_data() -> tuple[dict[str, str], frozenset[str]]:
@@ -313,6 +330,6 @@ def doc_hits(
     gone = removed_paths(root, names, changed) if changed else set()
     return [
         *dead_link_hits(root, names, texts, docs),
-        *(removed_name_hits(texts, docs, gone, set(names)) if gone else []),
+        *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
         *starter_hits(names, texts, docs),
     ]

@@ -957,3 +957,40 @@ def test_a_direct_link_to_a_tracked_symlink_passes_only_when_the_target_opens(
     message = refusal(root)
     assert message.count(", which is no file") == 1
     assert "README.md:2 links docs/latest, which is no file" in message
+
+
+def test_a_core_doc_may_name_a_removed_file_that_git_now_ignores(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a doc that says a generated file is not in the repository names a file the branch removed from tracking and ignored, which is true; a removed file that is not ignored still fails."""
+    files = {
+        "README.md": (
+            "# App\n"
+            "`gen/firebase.json` is not in the repository; CI writes it.\n"
+            "Run `scripts/old.sh`.\n"
+        ),
+        "gen/firebase.json": "{}\n",
+        "scripts/old.sh": "x\n",
+    }
+    root = project(tmp_path, files)
+    base = git_branch(root, ["rm", "-q", "gen/firebase.json", "scripts/old.sh"])
+    (root / ".gitignore").write_text("gen/firebase.json\n")
+    git(root, "add", ".gitignore")
+    message = branch_refusal(root, base)
+    assert "README.md:3 names scripts/old.sh, which this branch removed" in message
+    assert message.count(", which this branch removed") == 1
+
+
+def test_a_blank_line_in_gitignore_hides_no_removed_file_from_the_check(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: Git matches a whitespace-only ignore line against a path written as a folder, so the removed-name check asks about a removed file by its own path only and still finds the doc line that names it."""
+    files = {
+        ".gitignore": "build\n \nout\n",
+        "README.md": "# App\nRun `scripts/old.sh`.\n",
+        "scripts/old.sh": "x\n",
+    }
+    root = project(tmp_path, files)
+    base = git_branch(root, ["rm", "-q", "scripts/old.sh"])
+    message = branch_refusal(root, base)
+    assert "README.md:2 names scripts/old.sh, which this branch removed" in message
