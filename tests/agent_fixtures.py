@@ -150,6 +150,14 @@ Evidence: Pending implementation.
 E2E: N/A — no user journey beyond the unit-tested function.
 Real service: N/A — the function calls no outside service.
 """
+DRAFT_PLAN = (
+    READY_PLAN.replace("Status: Ready", "Status: Draft")
+    .replace("Blockers: None", "Blockers: Should average([]) return 0.0 or None?")
+    .replace(
+        "Result: Passed\nEvidence: `python3 .hooks/hard-eng.py check` on the starting commit → exit 0; tests gate PASS.",
+        "Result: Pending\nEvidence: Pending",
+    )
+)
 APP = """import sys
 
 

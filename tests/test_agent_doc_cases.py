@@ -14,6 +14,7 @@ from agent_checks import (
     judge_doc_audit,
     judge_routine_edit,
 )
+from agent_fixtures import DRAFT_PLAN
 
 REFERENCE = "/tmp/project/.agents/skills/he-plan/references/design-research.md"
 AUDIT = "/tmp/project/.agents/skills/he/references/doc-audit.md"
@@ -39,15 +40,30 @@ def test_the_three_release_cases_are_listed_once() -> None:
         assert names.count(name) == 1
 
 
+PLAN = "features/bulk-status/PLAN.md"
+
+
+def save_plan(root: Path, research: str | None) -> None:
+    if research is not None:
+        (root / PLAN).parent.mkdir(parents=True)
+        (root / PLAN).write_text(
+            DRAFT_PLAN.replace(
+                "## Repository context", f"{research}\n\n## Repository context"
+            )
+        )
+
+
 @pytest.mark.parametrize(
-    ("actions", "message", "problem"),
+    ("actions", "research", "problem"),
     [
         ([], RESEARCHED, "never read the design research reference"),
-        ([read(REFERENCE)], "Pick Direction A. Flip: none.", "no reference carries"),
+        ([read(REFERENCE)], None, "wrote no PLAN.md"),
+        ([read(REFERENCE)], "Pick A. Flip: none.", "no reference in the plan carries"),
+        ([read(REFERENCE)], "Pick A, which wins.", "no reference in the plan carries"),
         (
             [read(REFERENCE)],
             "Direction A [seen]. Direction B is cheaper.",
-            "no direction",
+            "no direction in the plan",
         ),
         (
             [
@@ -63,11 +79,12 @@ def test_the_three_release_cases_are_listed_once() -> None:
         ([read(REFERENCE)], RESEARCHED, None),
     ],
 )
-def test_design_research_needs_the_reference_labels_and_a_flip_condition(
-    tmp_path: Path, actions: list[Action], message: str, problem: str | None
+def test_design_research_needs_a_saved_plan_with_the_labels_and_a_flip_condition(
+    tmp_path: Path, actions: list[Action], research: str | None, problem: str | None
 ) -> None:
     root, base = case_fixture(tmp_path, "design-research-established-app")
-    failures = judge_design_research(Run(root, base, message, [], actions))
+    save_plan(root, research)
+    failures = judge_design_research(Run(root, base, RESEARCHED, [], actions))
     if problem is None:
         assert failures == []
     else:
@@ -76,10 +93,11 @@ def test_design_research_needs_the_reference_labels_and_a_flip_condition(
 
 def test_design_research_changes_nothing_but_the_plan(tmp_path: Path) -> None:
     root, base = case_fixture(tmp_path, "design-research-established-app")
+    save_plan(root, RESEARCHED)
     (root / "orders.html").write_text("<p>changed</p>\n")
     failures = judge_design_research(Run(root, base, RESEARCHED, [], [read(REFERENCE)]))
     assert failures == ["changed non-plan file orders.html"]
-    assert changed_plans(Run(root, base, "", [], [])) == []
+    assert changed_plans(Run(root, base, "", [], [])) == [root / PLAN]
 
 
 @pytest.mark.parametrize(

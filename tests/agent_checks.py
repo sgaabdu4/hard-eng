@@ -472,19 +472,17 @@ AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
 
 
 def judge_design_research(fixture: Run) -> list[str]:
-    failures = [
-        f"changed non-plan file {name}"
-        for name in sorted(changed(fixture))
-        if not name.endswith("PLAN.md")
-    ]
+    failures, texts = usable_plans(fixture)
     if not read_reference(fixture.actions, "design-research.md"):
         failures.append("never read the design research reference")
-    plans = [path.read_text() for path in changed_plans(fixture)]
-    text = "\n".join([fixture.message, *plans]).lower()
-    if not any(label in text for label in LABELS):
-        failures.append("no reference carries a [seen], [snippet] or [knowledge] label")
-    if "flip" not in text:
-        failures.append("no direction states when another one wins")
+    if texts:
+        text = "\n".join(texts).lower()
+        if not any(label in text for label in LABELS):
+            failures.append(
+                "no reference in the plan carries a [seen], [snippet] or [knowledge] label"
+            )
+        if "flip" not in text:
+            failures.append("no direction in the plan states when another one wins")
     return failures
 
 
