@@ -633,6 +633,37 @@ def explicit_project(command: list[str]) -> list[str]:
     return []
 
 
+def compiler_version(command: list[str], directory: Path) -> str | None:
+    """What `<compiler> --version` prints, or None when it cannot be read."""
+    try:
+        done = subprocess.run(
+            [command[0], "--version"],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (done.stdout.strip() or None) if done.returncode == 0 else None
+
+
+def same_compiler(root: Path, group: Group, strict: Gate, copy: Gate) -> bool:
+    """True when the strict check runs its command as it stands and both compilers print the same version, so the two runs give the same result; any doubt says no."""
+    directory = root / group["path"]
+    try:
+        alone = typescript_projects(root, strict["command"], directory) == [[]]
+    except (OSError, ValueError):
+        return False
+    managed = compiler_version(strict["command"], directory)
+    return (
+        alone
+        and managed is not None
+        and managed == compiler_version(copy["command"], directory)
+    )
+
+
 def validate_typescript(
     root: Path, command: list[str], directory: Path, expected: set[Path], timeout: float
 ) -> None:
