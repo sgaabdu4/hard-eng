@@ -203,11 +203,9 @@ def imported_modules(path: Path) -> set[str]:
     return found
 
 
-def test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_caller() -> (
-    None
-):
+def import_graph(names: set[str]) -> tuple[dict[str, set[str]], list[str]]:
+    """The imports among some hook modules, and each module that can reach itself through them."""
     hooks = Path(challenge.__file__).parent
-    names = {"challenge", "look_reviewer", "push_text"}
     graph = {name: imported_modules(hooks / f"{name}.py") & names for name in names}
 
     def reaches(start: str, goal: str) -> bool:
@@ -218,12 +216,19 @@ def test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_c
                 return True
             if module not in seen:
                 seen.add(module)
-                pending.extend(graph.get(module, ()))
+                pending.extend(graph[module])
         return False
 
     cycles = [name for name in graph for after in graph[name] if reaches(after, name)]
+    return graph, cycles
+
+
+def test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_caller() -> (
+    None
+):
+    graph, cycles = import_graph({"challenge", "look_reviewer", "push_text"})
     assert cycles == []
-    assert not (hooks / "reviewer_delay.py").exists()
+    assert not (Path(challenge.__file__).parent / "reviewer_delay.py").exists()
     assert "challenge" in graph["look_reviewer"]
     assert "look_reviewer" not in graph["challenge"]
     assert "push_text" not in graph["challenge"]
