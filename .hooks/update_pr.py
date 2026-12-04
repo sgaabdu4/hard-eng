@@ -356,9 +356,7 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     return None
 
 
-def push_lease(
-    root: Path, base: str, check_tip: bool
-) -> tuple[str | None, bool]:
+def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool]:
     if check_tip and (refusal := tip_refusal(root)) is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
