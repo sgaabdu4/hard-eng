@@ -22,7 +22,7 @@ INSTALLED = re.compile(
 )
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 FENCE_OPEN = re.compile(r" *(`{3,}|~{3,})(.*)")
-LINK_START = re.compile(r"\[(?:\\\[|[^\[\]\n]|\[[^\]\n]*\])*\]\(\s*")
+LINK_START = re.compile(r"\[(?:[^\[\]\n]|\[[^\]\n]*\])*\]\(\s*")
 LINK_END = re.compile(r"""\s*(?:"[^"]*"|'[^']*'|\([^)]*\))?\s*\)""")
 DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:\s*")
 DEFINITION_END = re.compile(r"""(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*""")
@@ -97,21 +97,11 @@ def destination(line: str, start: int) -> tuple[str, int] | None:
     return line[start:end], end
 
 
-def escaped(text: str, at: int) -> bool:
-    """Whether an odd number of backslashes stands before the character at `at`, which makes it literal text."""
-    slashes = 0
-    while slashes < at and text[at - slashes - 1] == "\\":
-        slashes += 1
-    return slashes % 2 == 1
-
-
 def link_targets(line: str) -> list[str]:
     """The destinations of the links of a line outside its code spans, also of an image in a label, and of a reference definition; a link title may follow a destination. A reference definition is read from the whole line, since its label may hold a code span, and it ends with its destination or a title, so a `[Note]: ...` sentence is none."""
     shown = CODE_SPAN.sub("", line)
     starts = (
-        LINK_START.match(shown, at)
-        for at, mark in enumerate(shown)
-        if mark == "[" and not escaped(shown, at)
+        LINK_START.match(shown, at) for at, mark in enumerate(shown) if mark == "["
     )
     found = [destination(shown, start.end()) for start in starts if start]
     targets = [

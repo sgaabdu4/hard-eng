@@ -527,17 +527,15 @@ def test_the_existing_rule_file_link_forms_keep_their_destinations(
 @pytest.mark.parametrize(
     ("line", "targets"),
     [
-        ("\\[example](missing.md)", []),
-        ("see \\[a](x.md) and [b](y.md)", ["y.md"]),
-        ("\\\\[real](docs/f.md)", ["docs/f.md"]),
-        ("[real](docs/f.md) and \\[a](x.md)", ["docs/f.md"]),
-        ("[a \\[b](c.md)", ["c.md"]),
+        ("- [(min, max\\] and \\[min, max)](docs/ranges.md)", ["docs/ranges.md"]),
+        ("- `[example](missing.md)` shows the link form", []),
+        ("- ``[example](missing.md)`` shows the link form", []),
     ],
 )
-def test_an_escaped_opening_bracket_is_text_and_an_escaped_backslash_is_not_an_escape(
+def test_a_link_with_escaped_brackets_in_its_label_is_read_and_literal_link_syntax_in_a_code_span_is_not(
     line: str, targets: list[str]
 ) -> None:
-    """HE-LEAN-RULE-FILES: `\\[example](missing.md)` shows literal text, so its destination is no link; a backslash that is itself escaped leaves the bracket a link."""
+    """HE-LEAN-RULE-FILES: an interval link is read, so its missing file fails; a doc that shows literal link syntax writes it in a code span, which no check reads."""
     assert link_targets(line) == targets
 
 
