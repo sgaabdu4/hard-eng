@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from project_files import GIT_LISTING
-from rule_files import ELSEWHERE, is_rule_file, link_targets, prose_lines
+from rule_files import ELSEWHERE, dead_links, is_rule_file, link_targets, prose_lines
 
 DOC_HEADER = (
     "HE-LIVING-DOCS: A core doc links only files that exist, names no file that this branch "
@@ -138,12 +138,15 @@ def beyond_a_symlink(root: Path, path: str) -> bool:
 def dead_link_hits(
     root: Path, names: list[str], texts: dict[str, str], docs: list[str]
 ) -> list[str]:
-    """The links of core docs that lead to no listed file, folder of listed files, submodule, symbolic link or ignored path; a path beyond a symbolic link passes when it opens; rule files have their own link check."""
+    """The links of core docs that lead to no listed file, folder of listed files, submodule, symbolic link or ignored path; a path beyond a symbolic link passes when it opens; rule files have their own link check, which the Copilot rule file gets too."""
     known = set(names)
     missing: list[tuple[str, int, list[str]]] = []
     refused: list[str] = []
     for doc in docs:
         if is_rule_file(doc):
+            continue
+        if doc == COPILOT_RULES:
+            refused += dead_links(root, doc, texts[doc], known)
             continue
         shown = HTML_COMMENT.sub(
             lambda hidden: "\n" * hidden.group().count("\n"), texts[doc]
