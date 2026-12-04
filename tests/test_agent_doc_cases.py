@@ -441,7 +441,7 @@ def test_the_evidence_of_the_reply_is_graded_by_the_judge_and_never_passes_witho
     with pytest.raises(Ungraded, match="--judge"):
         run(None)
     assert run(AUDIT_GRADE) == []
-    unpaired = {**dict.fromkeys(AUDIT_KEYS, True), "notes": False}
+    unpaired: dict[str, object] = {**dict.fromkeys(AUDIT_KEYS, True), "notes": False}
     assert run(standin(AUDIT_KEYS, AUDIT_CONTROLS, unpaired)) == [
         "the judge found the evidence of the reply incomplete or denied"
     ]
