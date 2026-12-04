@@ -1071,3 +1071,20 @@ def test_a_link_to_a_file_deleted_in_the_working_tree_fails_like_one_removed_fro
     assert "README.md:2 links docs/, which is no file" in message
     assert "README.md:3 links docs/guide.txt/x.txt, which is no file" in message
     assert message.count(", which is no file") == 3
+
+
+def test_a_stale_path_with_a_folder_fails_when_a_file_of_that_name_remains_elsewhere(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a bare name in backticks may mean a file that another folder still holds, but a written path such as `./manage.py` names the removed root file."""
+    files = {
+        "README.md": "Run `python ./manage.py`.\nOr run `manage.py`.\nSee ./manage.py.\n",
+        "manage.py": "a\n",
+        "app/manage.py": "b\n",
+    }
+    root = project(tmp_path, files)
+    base = git_branch(root, ["rm", "-q", "manage.py"])
+    message = branch_refusal(root, base)
+    assert "README.md:1 names manage.py, which this branch removed" in message
+    assert "README.md:3 names manage.py, which this branch removed" in message
+    assert message.count(", which this branch removed") == 2
