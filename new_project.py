@@ -213,7 +213,9 @@ def create(root: Path, stack: str) -> None:
         shutil.move(path, aside / path.name)
     try:
         build(root, stack)
-        if not any(path.stem.lower() == "readme" for path in kept):
+        if any(path.stem.lower() == "readme" for path in kept):
+            (root / "README.md").unlink(missing_ok=True)
+        else:
             drop_starter_readme(root)
     finally:
         put_back(root, aside)
