@@ -940,3 +940,20 @@ def test_a_readme_with_one_line_of_each_of_two_starters_passes_and_two_lines_of_
         project(tmp_path, {"README.md": f"# Tracker\n{starter_lines(2)}"}, "next")
     )
     assert "README.md:1 keeps 2 lines of a starter README (create-next-app)" in message
+
+
+def test_a_direct_link_to_a_tracked_symlink_passes_only_when_the_target_opens(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a link to a tracked symbolic link opens when the link's target exists; a link to one whose target was removed fails."""
+    files = {
+        "README.md": "[now](docs/current)\n[old](docs/latest)\n",
+        "docs/v2/guide.txt": "guide\n",
+    }
+    root = project(tmp_path, files)
+    (root / "docs/current").symlink_to("v2")
+    (root / "docs/latest").symlink_to("v1")
+    commit(root, "links")
+    message = refusal(root)
+    assert message.count(", which is no file") == 1
+    assert "README.md:2 links docs/latest, which is no file" in message

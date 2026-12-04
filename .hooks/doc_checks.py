@@ -103,6 +103,14 @@ def behind_a_link(root: Path, known: set[str], path: str) -> bool:
     return False
 
 
+def opens(root: Path, names: list[str], known: set[str], path: str) -> bool:
+    """Whether the path leads to a listed file, a listed symbolic link whose target exists, a folder of listed files, a submodule, or a file behind a symbolic link."""
+    if path in known:
+        link = root / path
+        return not link.is_symlink() or link.exists()
+    return listed_below(names, path) or behind_a_link(root, known, path)
+
+
 def leaves_project(path: str) -> bool:
     return path == ".." or path.startswith("../")
 
@@ -165,9 +173,7 @@ def dead_link_hits(
                     )
                 paths = local_paths(doc, target)
                 if paths and not any(
-                    stripped in known
-                    or listed_below(names, stripped)
-                    or behind_a_link(root, known, stripped)
+                    opens(root, names, known, stripped)
                     for stripped in (path.rstrip("/") or "." for path in paths)
                 ):
                     missing.append((doc, number, paths))
