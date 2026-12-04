@@ -72,7 +72,9 @@ def local_paths(doc: str, target: str) -> list[str]:
         if raw and not raw.startswith("{"):
             folder = "" if raw.startswith("/") else posixpath.dirname(doc)
             joined = posixpath.normpath(posixpath.join(folder, raw.lstrip("/")))
-            paths.append(f"{joined}/" if raw.endswith("/") and joined != "." else joined)
+            paths.append(
+                f"{joined}/" if raw.endswith("/") and joined != "." else joined
+            )
     return paths
 
 
@@ -176,7 +178,9 @@ def removed_name_hits(
         for number, line in enumerate(texts[doc].splitlines(), 1):
             targets = link_targets(line)
             linked = {
-                path.rstrip("/") for target in targets for path in local_paths(doc, target)
+                path.rstrip("/")
+                for target in targets
+                for path in local_paths(doc, target)
             }
             written = {target.partition("#")[0].partition("?")[0] for target in targets}
             tokens = {token.rstrip(".") for token in PATH_TOKEN.findall(line)}
