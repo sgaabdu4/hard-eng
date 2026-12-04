@@ -219,19 +219,15 @@ def dead_link_hits(
     ]
 
 
-def removed_paths(root: Path, names: list[str], changed: set[str]) -> set[str]:
-    """The changed paths that are gone from the project: not a markdown file, not in a plan or dot-folder, and for a bare file name only when no other listed file has it."""
-    gone = {
+def removed_paths(root: Path, changed: set[str]) -> set[str]:
+    """The changed paths that are gone from the project: not a markdown file and not in a plan or dot-folder."""
+    return {
         path
         for path in changed
         if not os.path.lexists(root / path)
         and not path.endswith(".md")
         and living_path(path)
     }
-    if not any("/" not in path for path in gone):
-        return gone
-    kept = {name.rsplit("/", 1)[-1] for name in names}
-    return {path for path in gone if "/" in path or path not in kept}
 
 
 def removed_reading(
@@ -251,8 +247,12 @@ def removed_name_hits(
     gone: set[str],
     listed: set[str],
 ) -> list[str]:
-    """The lines of core docs that name a removed path: a path with a folder, or any name in backticks, read from the doc's folder and then from the root; a link names the path its destination leads to from the doc. A path that Git ignores is no hit, since it is absent from a fresh checkout on purpose; that one Git call happens only when a doc names a removed path."""
+    """The lines of core docs that name a removed path: a path with a folder, or any name in backticks, read from the doc's folder and then from the root; a link names the path its destination leads to from the doc. A bare name in backticks is no hit for a root file that another folder still holds under that name; a written path such as `./name` is. A path that Git ignores is no hit, since it is absent from a fresh checkout on purpose; that one Git call happens only when a doc names a removed path."""
     hits: list[tuple[str, int, str]] = []
+    bare = {path for path in gone if "/" not in path}
+    shared = (
+        bare & {name.rsplit("/", 1)[-1] for name in listed} if bare else set[str]()
+    )
     for doc in docs:
         for number, line in enumerate(texts[doc].splitlines(), 1):
             targets = link_targets(line)
@@ -269,6 +269,7 @@ def removed_name_hits(
                 path
                 for name in candidates
                 if (path := removed_reading(doc, name, gone, listed))
+                and not ("/" not in name and path in shared)
             }
             named |= linked & gone
             hits += [(doc, number, path) for path in sorted(named)]
@@ -344,7 +345,7 @@ def doc_hits(
     root: Path, names: list[str], texts: dict[str, str], changed: set[str] | None
 ) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
-    gone = removed_paths(root, names, changed) if changed else set()
+    gone = removed_paths(root, changed) if changed else set()
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),
