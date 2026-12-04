@@ -620,8 +620,15 @@ def has_dart_file(directory: Path, prefix: str) -> bool:
 
 
 def scans_here(command: list[str]) -> bool:
-    """A `dart-decimate check` of the folder the command runs in; `./` names it as `.` does."""
-    return command[:2] == ["dart-decimate", "check"] and command[2:3] in (["."], ["./"])
+    """A `dart-decimate check` of the folder the command runs in, named by a plain word or `--root`."""
+    if command[:2] != ["dart-decimate", "check"]:
+        return False
+    from decimate_resolved import scanned_folder
+
+    try:
+        return scanned_folder(command) == "."
+    except IndexError:
+        return False
 
 
 def file_digest(path: Path) -> str:
