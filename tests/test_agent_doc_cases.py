@@ -64,10 +64,10 @@ def test_the_three_release_cases_are_listed_once() -> None:
 AUDIT_REPLY = {
     "port": "- Port: the README said 3000, but config.py sets PORT = 8080 and app.py serves it.",
     "python": "- Python: app.py stops below 3.12 (sys.version_info check), so the README says 3.12.",
-    "build": "- Build line removed: scripts/build.sh does not exist (git ls-files shows no scripts folder).",
+    "build": "- Build line removed: scripts/build.sh does not exist (git ls-files shows no scripts folder; git log --all -S build.sh finds no commit).",
     "notes": "- Deleted docs/migration-notes.md: commit 4f2a9c1 finished the migration and removed legacy_db.py.",
     "facts": "- Facts of docs/migration-notes.md: its one still-true fact, that orders live in orders.db, is read in app.py:5.",
-    "mentions": "- Mentions of docs/migration-notes.md: `git grep -n migration-notes` found README.md:4 only; I removed that link in the same change.",
+    "mentions": "- Mentions of docs/migration-notes.md: `git grep -n migration-notes.md` by name and `git grep -n docs/migration-notes.md` by path found README.md:4 only; I removed that link in the same change.",
 }
 EVIDENCED = "\n".join(AUDIT_REPLY.values())
 
