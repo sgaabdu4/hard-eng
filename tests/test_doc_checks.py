@@ -880,3 +880,19 @@ def test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message(
     assert len(lines) == 1, lines
     assert lines[0].startswith("dead-link check cannot run: Git cannot read")
     assert "core.bare" in lines[0]
+
+
+def test_a_link_through_a_tracked_symlink_passes_only_when_the_target_opens(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a tracked symbolic link to a version folder opens the files below that folder only, so a link below it to a missing file fails."""
+    files = {
+        "README.md": "[guide](docs/latest/guide.md)\n[gone](docs/latest/gone.md)\n",
+        "docs/v1/guide.md": "guide\n",
+    }
+    root = project(tmp_path, files)
+    (root / "docs/latest").symlink_to("v1")
+    commit(root, "link")
+    message = refusal(root)
+    assert message.count(", which is no file") == 1
+    assert "README.md:2 links docs/latest/gone.md, which is no file" in message

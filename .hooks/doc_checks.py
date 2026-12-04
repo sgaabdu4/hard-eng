@@ -86,14 +86,15 @@ def listed_below(names: list[str], path: str) -> bool:
 
 
 def behind_a_link(root: Path, known: set[str], path: str) -> bool:
-    """Whether a folder on the path is a submodule or a symbolic link, which hold files that this listing does not."""
+    """Whether a folder on the path is a submodule, which holds files that this listing does not, or a tracked symbolic link whose target opens the path."""
     parts = path.split("/")
     for end in range(1, len(parts) + 1):
-        folder = "/".join(parts[:end])
-        if folder in known and (
-            (root / folder).is_symlink() or not (root / folder).is_file()
-        ):
-            return True
+        name = "/".join(parts[:end])
+        if name in known:
+            if (root / name).is_symlink():
+                return (root / path).exists()
+            if not (root / name).is_file():
+                return True
     return False
 
 
