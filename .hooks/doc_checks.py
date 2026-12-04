@@ -33,26 +33,33 @@ STARTERS = Path(__file__).with_name("doc_starters.txt")
 MANIFESTS = frozenset(
     {"package.json", "pubspec.yaml", "Cargo.toml", "pyproject.toml", "go.mod"}
 )
-PLAN_FOLDERS = ("/features/", "/docs/plans/", "/docs/planning/")
+PLAN_FOLDERS = ("features/", "docs/plans/", "docs/planning/")
+HISTORY_FOLDERS = frozenset(
+    {"adr", "adrs", "handover", "handovers", "changelog", "changelogs"}
+)
 PATH_TOKEN = re.compile(r"[\w./-]+")
 BACKTICKED = re.compile(r"`([^`\s]+)`")
 
 
 def living_path(name: str) -> bool:
-    """Whether the path lies outside plan folders and dot-folders."""
+    """Whether the path lies outside the plan folders at the repository root and outside dot-folders."""
     folders = name.split("/")[:-1]
-    inside = f"/{'/'.join(folders)}/"
     return not (
         any(folder.startswith(".") for folder in folders)
-        or any(plan in inside for plan in PLAN_FOLDERS)
+        or name.startswith(PLAN_FOLDERS)
     )
 
 
 def is_core(name: str) -> bool:
-    """A core doc: a named doc outside plan folders and dot-folders, and the Copilot rule file."""
+    """A core doc: a named doc outside plan folders, history folders and dot-folders, and the Copilot rule file."""
     if name == COPILOT_RULES:
         return True
-    return name.rsplit("/", 1)[-1].lower() in CORE_NAMES and living_path(name)
+    folders = name.split("/")[:-1]
+    return (
+        name.rsplit("/", 1)[-1].lower() in CORE_NAMES
+        and living_path(name)
+        and HISTORY_FOLDERS.isdisjoint(folders)
+    )
 
 
 def local_paths(doc: str, target: str) -> list[str]:

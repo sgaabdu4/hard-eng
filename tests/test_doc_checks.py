@@ -454,3 +454,31 @@ def test_a_link_in_a_nested_doc_names_the_file_below_that_doc_not_one_at_the_roo
     )
     assert "apps/web/README.md:2 names tool.sh, which this branch removed" in message
     assert message.count(", which this branch removed") == 2
+
+
+def test_only_the_plan_folders_at_the_root_and_the_history_folders_are_skipped(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: the plan folders of Hard Eng sit at the repository root, so a feature folder inside the source tree is read; handover and decision record folders are skipped wherever they are."""
+    stale = "[gone](nope.md)\n"
+    files = {
+        "src/features/orders/README.md": stale,
+        "apps/web/docs/plans/README.md": stale,
+        "features/a/README.md": stale,
+        "docs/plans/README.md": stale,
+        "docs/handover/README.md": stale,
+        "docs/handovers/README.md": stale,
+        "docs/adr/README.md": stale,
+        "packages/x/adrs/ARCHITECTURE.md": stale,
+        "docs/changelog/README.md": stale,
+    }
+    message = refusal(project(tmp_path, files))
+    hits = sorted(
+        line.strip().split(" ")[0]
+        for line in message.splitlines()
+        if ", which is no file" in line
+    )
+    assert hits == [
+        "apps/web/docs/plans/README.md:1",
+        "src/features/orders/README.md:1",
+    ]
