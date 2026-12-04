@@ -482,3 +482,126 @@ def test_only_the_plan_folders_at_the_root_and_the_history_folders_are_skipped(
         "apps/web/docs/plans/README.md:1",
         "src/features/orders/README.md:1",
     ]
+
+
+OPENNEXT_README = """# OpenNext Starter
+
+This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+
+## Getting Started
+
+Read the documentation at https://opennext.js.org/cloudflare.
+
+## Develop
+
+Run the Next.js development server:
+
+```bash
+npm run dev
+# or similar package manager command
+```
+
+Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+
+You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+
+## Preview
+
+Preview the application locally on the Cloudflare runtime:
+
+```bash
+npm run preview
+# or similar package manager command
+```
+
+## Deploy
+
+Deploy the application to Cloudflare:
+
+```bash
+npm run deploy
+# or similar package manager command
+```
+
+## Learn More
+
+To learn more about Next.js, take a look at the following resources:
+
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+
+You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+"""
+
+APPWRITE_BODY = """## 🧰 Usage
+
+### GET /ping
+
+- Returns a "Pong" message.
+
+**Response**
+
+Sample `200` Response:
+
+```text
+Pong
+```
+
+### GET, POST, PUT, PATCH, DELETE /
+
+- Returns a "Learn More" JSON response.
+
+**Response**
+
+Sample `200` Response:
+
+```json
+{
+  "motto": "Build like a team of hundreds_",
+  "learn": "https://appwrite.io/docs",
+  "connect": "https://appwrite.io/discord",
+  "getInspired": "https://builtwith.appwrite.io"
+}
+```
+
+## ⚙️ Configuration
+
+| Setting           | Value           |
+| ----------------- | --------------- |
+| Runtime           | Dart (2.17)     |
+| Entrypoint        | `lib/main.dart` |
+| Build Commands    | `dart pub get`  |
+| Permissions       | `any`           |
+| Timeout (Seconds) | 15              |
+
+## 🔒 Environment Variables
+
+No environment variables required.
+"""
+
+GENERIC_README = """# Mine
+
+Preview the application locally on the Cloudflare runtime:
+
+Deploy the application to Cloudflare:
+
+### GET, POST, PUT, PATCH, DELETE /
+
+No environment variables required.
+
+In the project directory, you can run:
+
+Your app is ready to be deployed!
+"""
+
+
+def test_a_custom_readme_with_generic_headings_passes_and_an_untouched_starter_fails(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: stock headings that a real README keeps (preview, deploy, a route, an environment sentence) are no starter text; the untouched starter READMEs that held them still fail."""
+    validate_whole_project(project(tmp_path, {"README.md": GENERIC_README}, "custom"))
+    for name, readme in (("opennext", OPENNEXT_README), ("appwrite", APPWRITE_BODY)):
+        files = {"README.md": readme}
+        message = refusal(project(tmp_path, files, name))
+        assert "README.md:1 keeps" in message
+        assert "lines of a starter README" in message
