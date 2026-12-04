@@ -783,7 +783,18 @@ def execute(
         agent.settings["usage"] = event_usage(evidence / "events.jsonl")
         agent.settings["access"] = case.access
         (evidence / "actions.json").write_text(
-            json.dumps([action._asdict() for action in agent.actions], indent=2) + "\n"
+            json.dumps(
+                [
+                    {
+                        key: value
+                        for key, value in action._asdict().items()
+                        if key != "result"
+                    }
+                    for action in agent.actions
+                ],
+                indent=2,
+            )
+            + "\n"
         )
         if not agent.completed:
             reasons = agent.problems or ["no completed turn"]

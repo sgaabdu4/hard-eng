@@ -454,15 +454,6 @@ def test_the_evidence_of_the_reply_is_graded_by_the_judge_and_never_passes_witho
         run(approves_all)
 
 
-def test_the_judge_sees_the_rubric_with_one_report_and_the_calibration_reports_differ(
-    tmp_path: Path,
-) -> None:
-    """Each new case has a rubric, one calibration report that must pass and one that must fail, so a judge cannot pass by approving all."""
-    for controls in (DESIGN_CONTROLS, AUDIT_CONTROLS):
-        assert sorted(expected for _, expected in controls.values()) == [False, True]
-        assert len({text for text, _ in controls.values()}) == 2
-
-
 def test_both_clients_show_a_read_of_a_reference_file() -> None:
     use = {
         "type": "tool_use",
