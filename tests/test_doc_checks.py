@@ -994,3 +994,14 @@ def test_a_blank_line_in_gitignore_hides_no_removed_file_from_the_check(
     base = git_branch(root, ["rm", "-q", "scripts/old.sh"])
     message = branch_refusal(root, base)
     assert "README.md:2 names scripts/old.sh, which this branch removed" in message
+
+
+def test_a_whitespace_only_gitignore_line_hides_no_dead_link(tmp_path: Path) -> None:
+    """HE-LIVING-DOCS: Git matches a whitespace-only ignore line against a path written as a folder, so a dead file link must still fail, while a link into a folder that a real rule ignores passes."""
+    files = {
+        ".gitignore": "build\n \nout\n",
+        "README.md": "[gone](docs/missing.md)\n[built](build/x.html)\n[out](out/)\n",
+    }
+    message = refusal(project(tmp_path, files))
+    assert "README.md:1 links docs/missing.md, which is no file" in message
+    assert message.count(", which is no file") == 1

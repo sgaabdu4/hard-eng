@@ -116,7 +116,7 @@ def leaves_project(path: str) -> bool:
 
 
 def ignored_paths(root: Path, paths: list[str], folders: bool = True) -> set[str]:
-    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout. With `folders`, a path that may name a folder is asked about with and without its slash. Paths outside the repository are not asked about."""
+    """The paths that Git ignores, from one call; an ignored folder is absent from a fresh checkout. With `folders`, a path that may name a folder is asked about with and without its slash. Paths outside the repository are not asked about. A match by a blank or a negated rule is no ignore: Git matches a whitespace-only line against any path written as a folder."""
     inside = [path for path in paths if not leaves_project(path)]
     if not inside:
         return set()
@@ -129,7 +129,7 @@ def ignored_paths(root: Path, paths: list[str], folders: bool = True) -> set[str
     )
     listing = "".join(f"{path}\0" for path in asked)
     found = subprocess.run(
-        [*GIT_LISTING, "check-ignore", "--no-index", "-z", "--stdin"],
+        [*GIT_LISTING, "check-ignore", "--no-index", "-v", "-z", "--stdin"],
         cwd=root,
         input=listing,
         capture_output=True,
@@ -140,7 +140,12 @@ def ignored_paths(root: Path, paths: list[str], folders: bool = True) -> set[str
         raise subprocess.SubprocessError(
             f"Git cannot read the ignore rules: {found.stderr.strip()}"
         )
-    return {path.rstrip("/") for path in found.stdout.split("\0") if path}
+    fields = found.stdout.split("\0")
+    return {
+        fields[end].rstrip("/")
+        for end in range(3, len(fields), 4)
+        if fields[end - 1].strip() and not fields[end - 1].startswith("!")
+    }
 
 
 def beyond_a_symlink(root: Path, path: str) -> bool:
