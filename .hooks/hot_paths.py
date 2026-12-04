@@ -423,8 +423,9 @@ def rules_skipping(
     target.mkdir(exist_ok=True)
     target /= hashlib.sha256(text.encode()).hexdigest()[:16] + ".yaml"
     if not target.exists():
-        partial = target.with_suffix(f".{os.getpid()}")
-        partial.write_text(text)
+        descriptor, partial = tempfile.mkstemp(dir=target.parent, suffix=".partial")
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(text)
         os.replace(partial, target)
     return str(target)
 

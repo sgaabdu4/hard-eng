@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import threading
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -169,6 +170,38 @@ def test_the_language_filter_starts_no_git_command(runner: ModuleType) -> None:
     filtered = git_starts(lambda: prepare(security_gate()))
     unfiltered = git_starts(lambda: prepare(security_gate("--no-git-ignore")))
     assert len(filtered) == len(unfiltered)
+
+
+def test_two_gates_that_write_the_same_rule_copy_at_once_both_get_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    present = Present(frozenset({"python"}), frozenset({".py"}))
+    both_wrote = threading.Barrier(2, timeout=30)
+    replace = os.replace
+
+    def replace_after_both_wrote(source: str | Path, target: str | Path) -> None:
+        both_wrote.wait()
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", replace_after_both_wrote)
+    paths: list[str] = []
+    errors: list[OSError] = []
+
+    def write() -> None:
+        try:
+            paths.append(hot_paths.rules_skipping([], tmp_path, present))
+        except OSError as error:
+            errors.append(error)
+
+    workers = [threading.Thread(target=write) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert errors == []
+    assert len(set(paths)) == 1
+    assert Path(paths[0]).is_file()
 
 
 def captured_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
