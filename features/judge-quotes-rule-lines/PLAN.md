@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-An agent case judge grades by the rule lines of the installed reference, quoted into its rubric at run time, so a rule change reaches the judge and its calibration at once; a judge that cannot find a rule line it grades by leaves the case Ungraded. Rule-text work runs the Reader and one agent case per client before the first independent review. Non-goals: any hook or `check` change, a wider read check for agents, new cases.
+An agent case judge grades by the rule lines of the installed reference, quoted into its rubric at run time, so a rule change reaches the judge and its calibration at once; a judge that cannot find a rule line it grades by leaves the case Ungraded. Rule-text work runs the Reader and one agent case per client before the first independent review. The doc audit rule names a search of the history by path as a valid second search, which real judges reading the live rule refused. Non-goals: any hook or `check` change, a wider read check for agents, new cases.
 
 ## Sources + coverage
 
@@ -18,7 +18,8 @@ Deliverables: None
 - Fixes landed after a clean review: In scope — Rule-text work runs the Reader and one agent case per client before the first independent review
 - Fresh reviews instead of `challenge` rounds: Proposal — no change: Hard Eng already runs each independent review through `hard-eng.py challenge`, which reviews the change since the last round, rechecks only earlier points after findings and prints the fix rules; the four fresh reviews were the coordinator's own choice, now a coordinator memory; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - "hard-eng is hard for a reason": In scope — A renamed rule line leaves the case Ungraded before any agent failure
-- "Performance, speed, O(1), efficiency without regression": In scope — No hook or check file changes; the rule file keeps its size
+- "Performance, speed, O(1), efficiency without regression": In scope — No hook or check file changes; the always-loaded rule file keeps its size
+- A judge reading the live rule refuses a valid second search: In scope — The doc audit rule accepts a search of the history by path as the second search
 
 ## Repository context
 
@@ -35,7 +36,9 @@ Decisions (mine, per the maintainer's standing rule that Hard Eng design is Clau
 - The read check (`DESIGN_RULES`, `AUDIT_RULES`) stays as it is: widening it would change what agents must read.
 - Kept as grading floors, since no rule line states them: at least two sources for this case, a `[seen]` reference gives its URL, evidence sits beside its change, staging is not graded. The Gather line ("no fixed quota") is not quoted, so the judge reads no conflict with the two-source floor.
 - Cost: the judge lookup reads one installed reference per judged case, once: O(lines of that file), in test tooling only; no hook, `check` or CI gate runs it.
-- The subagents line rewords the existing model-run line instead of adding one, and drops "Using subagents is optional", which `model-roles.md` already states: 795 bytes against 796. It is guidance for the agent with no machine check: no file or command shows when a Reader ran.
+- The subagents line rewords the existing model-run line instead of adding one, and drops "Using subagents is optional", which `model-roles.md` already states: 794 bytes against 796. It is guidance for the agent with no machine check: no file or command shows when a Reader ran.
+- Calibration samples follow the live rule, not the old judge copy: each finding names its doc line, the deleted doc's Finished, Facts kept and Mentions evidence sit in its own item as the delete row asks, and the mention search runs by name and by path. Real judges refused each old form against the live rule.
+- The doc audit's second-search line states its reason (a second search must find what the first could miss) and names the history by content or by path; `git ls-tree` is dropped as a file listing, the same kind as `git ls-files`. Agents on both clients used `git log --all -- <path>`; a Codex judge reading the old line refused it 3 of 3 and accepted the same reply with `git log -S` 3 of 3. The reference loads on request only: 5648 bytes against 5577.
 Authority: Human-loop: the maintainer said "fix pls" on 2026-12-04. Commits, pushes and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green.
 
 ## Acceptance + steps
@@ -43,7 +46,8 @@ Authority: Human-loop: the maintainer said "fix pls" on 2026-12-04. Commits, pus
 - [ ] The judge grades by the rule lines of the installed reference → `tests/test_agent_doc_cases.py::test_the_judge_grades_by_the_rule_lines_of_the_installed_reference`.
 - [ ] A renamed rule line leaves the case Ungraded before any agent failure → `tests/test_agent_doc_cases.py::test_a_renamed_rule_line_leaves_the_case_ungraded_before_any_agent_failure`.
 - [ ] Rule-text work runs the Reader and one agent case per client before the first independent review → N/A — guidance in `.claude/rules/subagents.md`; no machine check can see a Reader run.
-- [ ] No hook or check file changes; the rule file keeps its size → N/A — the diff touches only `tests/agent_*.py`, the rule file and this plan; `wc -c` of the rule file is recorded in Verification.
+- [ ] No hook or check file changes; the always-loaded rule file keeps its size → N/A — the diff touches `tests/agent_*.py`, `.claude/rules/subagents.md`, the on-request `doc-audit.md` reference and this plan; `wc -c` of each file is recorded in Decisions.
+- [ ] The doc audit rule accepts a search of the history by path as the second search → N/A — the `path-log` calibration sample, graded by the real judge on both clients, recorded in Verification.
 - [ ] A real judge still grades every calibration report of both rubrics → N/A — one `tests/agent_checks.py --judge` run of the design research and doc audit cases on each client, recorded in Verification.
 
 ## Baseline + execution
@@ -54,6 +58,7 @@ Execution: by the coordinator, failing tests first.
 
 ## Risks + recovery
 
+- Judges differ on one mention search by stem: Claude's judge accepted the old one-search mention sample once, Codex refused it in every graded run. The passing sample shows both searches, so calibration holds on both.
 - No measure yet shows fewer review rounds; the next rule-text change records its round count in its Verification.
 - A reworded rubric misleads a real judge → the calibration controls fail the case as Ungraded; the real judge runs before the review.
 - Recovery: revert the commits of this branch.
