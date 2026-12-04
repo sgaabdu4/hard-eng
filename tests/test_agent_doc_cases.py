@@ -417,6 +417,51 @@ def test_a_correct_doc_audit_whose_reply_lacks_evidence_for_a_change_fails(
     assert failures == [f"the reply cites no evidence for {problem}"], failures
 
 
+AUDIT_PLAN = "features/doc-audit/PLAN.md"
+
+
+@pytest.mark.parametrize(
+    ("line", "fails"),
+    [
+        (
+            "Deleted docs/migration-notes.md; its work finished in commit 4f2a9c1.",
+            False,
+        ),
+        ("The migration notes were removed as dead.", False),
+        ("History: `docs/migration-notes.md` once held the copy steps.", False),
+        ("See [the notes](../../docs/migration-notes.md) for the copy steps.", True),
+        ("[notes]: ../../docs/migration-notes.md", True),
+        ("Read docs/migration-notes.md before you change the database.", True),
+        ("Follow docs/migration-notes.md to move the rows.", True),
+    ],
+)
+def test_a_plan_may_record_the_deleted_note_by_name_but_not_link_or_point_to_it(
+    tmp_path: Path, line: str, fails: bool
+) -> None:
+    """A plan that names the deleted note as history passes; a link to it or an instruction to use it fails; the README gets no such leave."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    (root / AUDIT_PLAN).parent.mkdir(parents=True)
+    (root / AUDIT_PLAN).write_text(f"# Audit\n\n{line}\n")
+    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)]))
+    assert bool(failures) is fails, failures
+    if fails:
+        assert failures == [f"{AUDIT_PLAN} still names the deleted migration notes"]
+
+
+def test_a_reply_that_names_the_deleted_note_passes_and_a_readme_that_does_not(
+    tmp_path: Path,
+) -> None:
+    """The reply is history by nature, so it names the note freely; the README still fails on any mention."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    assert judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)])) == []
+    readme = root / "README.md"
+    readme.write_text(readme.read_text() + "Formerly docs/migration-notes.md.\n")
+    failures = judge_doc_audit(Run(root, base, EVIDENCED, [], [read(AUDIT)]))
+    assert failures == ["README.md still names the deleted migration notes"]
+
+
 def test_a_doc_audit_that_never_read_the_reference_fails(tmp_path: Path) -> None:
     root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
     audited(root)

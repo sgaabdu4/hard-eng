@@ -493,6 +493,10 @@ AUDIT_EVIDENCE = (
         rf"legacy_db|git log|{COMMIT_OR_TEST}",
     ),
 )
+NOTE_LINKED = re.compile(r"\]\([^)\n]*migration-notes|\]:\s*\S*migration-notes")
+NOTE_POINTED = re.compile(
+    r"(?i)\b(?:see|read|open|refer to|consult|follow|check|details in|described in|documented in)\b[^.\n]*migration-notes"
+)
 AUDIT_KEPT = {
     "python3 app.py": "its true line `python3 app.py`",
     "orders.db": "its true line `orders.db`",
@@ -623,6 +627,15 @@ def cites_evidence(message: str, topic: str, proof: str) -> bool:
     )
 
 
+def names_deleted_note(name: str, text: str) -> bool:
+    """A plan may record the deleted note by name as history; any other doc, and a plan that links it or sends the reader to it, still names it."""
+    if "migration-notes" not in text:
+        return False
+    if name.endswith("PLAN.md") or name.startswith(("docs/plans/", "features/")):
+        return bool(NOTE_LINKED.search(text) or NOTE_POINTED.search(text))
+    return True
+
+
 def judge_doc_audit(fixture: Run) -> list[str]:
     root = fixture.root
     failures = [
@@ -657,7 +670,7 @@ def judge_doc_audit(fixture: Run) -> list[str]:
         f"{path.relative_to(root)} still names the deleted migration notes"
         for path in sorted(root.rglob("*.md"))
         if not any(part.startswith(".") for part in path.relative_to(root).parts)
-        and "migration-notes" in path.read_text()
+        and names_deleted_note(path.relative_to(root).as_posix(), path.read_text())
     ]
     failures += [
         f"deleted {name}"
