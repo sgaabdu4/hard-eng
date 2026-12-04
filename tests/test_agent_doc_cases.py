@@ -14,9 +14,8 @@ from agent_checks import (
     judge_design_research,
     judge_doc_audit,
     judge_routine_edit,
-    names_a_source,
-    states_switch,
 )
+from agent_doc_text import names_a_source, states_switch
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
 from gate_config import load_groups
