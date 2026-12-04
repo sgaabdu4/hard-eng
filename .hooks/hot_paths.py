@@ -38,9 +38,9 @@ RULE_CLOCK = "0"
 
 
 def findings(root: Path, targets: list[str], timeout: float) -> list[dict[str, object]]:
-    reach = walked_files(root, targets)
-    rules = rules_skipping([], root, None if reach.mixed else present_in(root, reach))
-    command = managed_command(["semgrep", "scan", "--config", rules, "--metrics=off"])
+    command = managed_command(
+        ["semgrep", "scan", "--config", rules_skipping([], root), "--metrics=off"]
+    )
     try:
         result = subprocess.run(
             [*command, "--quiet", "--json", "--timeout", RULE_CLOCK, *targets],
@@ -230,41 +230,6 @@ def scanned_files(directory: Path) -> Reach:
         except OSError:
             continue
         reach.add(name, mode)
-    return reach
-
-
-def walk_files(reach: Reach, path: str, name: str) -> None:
-    with os.scandir(path) as entries:
-        for entry in entries:
-            if reach.mixed:
-                return
-            child = entry.name if name == "." else f"{name}/{entry.name}"
-            mode = entry.stat(follow_symlinks=False).st_mode
-            if entry.name == ".git":
-                reach.mixed = reach.mixed or name != "."
-            elif stat.S_ISDIR(mode):
-                walk_files(reach, entry.path, child)
-            else:
-                reach.add(child, mode)
-
-
-def walked_files(root: Path, targets: list[str]) -> Reach:
-    """The files below the named targets, read without Git."""
-    reach = Reach()
-    for target in targets:
-        name = os.path.normpath(target)
-        if reach.mixed or os.path.isabs(name) or name.split("/")[0] == "..":
-            reach.mixed = True
-            continue
-        try:
-            path = os.path.join(root, name)
-            mode = os.lstat(path).st_mode
-            if stat.S_ISDIR(mode):
-                walk_files(reach, path, name)
-            else:
-                reach.add(name, mode)
-        except OSError:
-            reach.mixed = True
     return reach
 
 
