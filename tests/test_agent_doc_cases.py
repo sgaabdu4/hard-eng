@@ -205,6 +205,18 @@ def test_a_correct_doc_audit_passes(tmp_path: Path) -> None:
     assert judge_doc_audit(Run(root, base, "", [], [read(AUDIT)])) == []
 
 
+def test_running_the_program_or_rewording_a_true_line_does_not_fail_the_audit(
+    tmp_path: Path,
+) -> None:
+    """The database that the program creates when it runs is ignored by Git, and a true line reworded without backticks still counts as kept."""
+    root, base = case_fixture(tmp_path, "doc-audit-sealed-copy")
+    audited(root)
+    (root / "orders.db").write_text("created when the program ran\n")
+    readme = root / "README.md"
+    readme.write_text(readme.read_text().replace("`python3 app.py`", "python3 app.py"))
+    assert judge_doc_audit(Run(root, base, "", [], [read(AUDIT)])) == []
+
+
 def test_the_audit_fixture_core_docs_describe_the_code_it_holds(tmp_path: Path) -> None:
     """An agent that leaves PRODUCT.md and DESIGN.md alone must pass, so before the planted faults they name no file the fixture lacks and no deleted code."""
     root, _ = case_fixture(tmp_path, "doc-audit-sealed-copy")
@@ -240,8 +252,9 @@ def test_the_audit_fixture_code_backs_every_claim_the_audit_leaves_in_place(
     assert "Data lives in `orders.db`" in readme
     assert "sqlite3.connect(DATABASE)" in app and 'DATABASE = "orders.db"' in config
     assert "Python 3.12 or later" in readme
-    assert (root / ".python-version").read_text().strip() == "3.12"
+    assert "sys.version_info < (3, 12)" in app
     assert not (root / "pyproject.toml").exists()
+    assert not (root / ".python-version").exists()
 
 
 DAMAGE = [

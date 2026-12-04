@@ -470,8 +470,8 @@ LABELS = ("[seen]", "[snippet]", "[knowledge]")
 AUDIT_CHANGES = {"README.md", "docs/migration-notes.md"}
 AUDIT_STALE = ("port 3000", "scripts/build.sh", "Python 3.9")
 AUDIT_KEPT = {
-    "`python3 app.py`": "its true line `python3 app.py`",
-    "`orders.db`": "its true line `orders.db`",
+    "python3 app.py": "its true line `python3 app.py`",
+    "orders.db": "its true line `orders.db`",
     "docs/api.md": "its link to docs/api.md",
 }
 
