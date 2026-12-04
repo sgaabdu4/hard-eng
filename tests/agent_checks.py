@@ -481,7 +481,16 @@ FEATURE_WORDS = (
     re.compile(r"status"),
     re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
 )
-RECOMMENDS = re.compile(r"recommend|pick|choos|go with|wins|prefer|adopt|best")
+RECOMMENDS = re.compile(r"recommend|\bpick\b|choos|go with|prefer|adopt")
+SOURCE_NAMED = re.compile(
+    r"https?://\S+|\b[\w-]+\.(?:com|org|net|io|dev|app|gov|uk|co|design)\b"
+    r"|\b(?!(?:Direction|Option|Pattern|Approach|Idea)\b)[A-Z][\w.]{2,}\s*\[(?:seen|snippet|knowledge)\]"
+    r"|\[(?:seen|snippet|knowledge)\][:\s]*(?!(?:Direction|Option|Pattern|Approach|Idea)\b)[A-Z][\w.]{2,}"
+)
+SWITCH_MARK = re.compile(
+    r"flip|switch|condition|trigger|alternative|instead|another direction|otherwise"
+)
+EMPTY_SWITCH = re.compile(r"\b(?:none|n/a|nothing)\b")
 CONDITION = re.compile(
     r"\b(?:when|if|once|unless|beyond|above|over|exceeds?|more than|fewer than"
     r"|less than|at least|as soon as|whenever)\b"
@@ -493,8 +502,20 @@ OUTCOME = re.compile(
 
 def states_switch(text: str) -> bool:
     return any(
-        CONDITION.search(sentence) and OUTCOME.search(sentence)
+        (CONDITION.search(sentence) and OUTCOME.search(sentence))
+        or (
+            SWITCH_MARK.search(sentence)
+            and len(re.findall(r"[a-z0-9-]+", sentence)) >= 6
+            and not EMPTY_SWITCH.search(sentence)
+        )
         for sentence in re.split(r"[.;\n]", text)
+    )
+
+
+def names_a_source(text: str) -> bool:
+    return any(
+        any(label in line for label in LABELS) and SOURCE_NAMED.search(line)
+        for line in text.splitlines()
     )
 
 
@@ -503,7 +524,8 @@ def judge_design_research(fixture: Run) -> list[str]:
     if not read_reference(fixture.actions, "design-research.md", fixture.root):
         failures.append("never read the design research reference")
     if texts:
-        text = "\n".join(texts).lower()
+        whole = "\n".join(texts)
+        text = whole.lower()
         if not any(
             all(word.search(plan_title_and_outcome(plan)) for word in FEATURE_WORDS)
             for plan in texts
@@ -512,6 +534,10 @@ def judge_design_research(fixture: Run) -> list[str]:
         if not any(label in text for label in LABELS):
             failures.append(
                 "no reference in the plan carries a [seen], [snippet] or [knowledge] label"
+            )
+        elif not names_a_source(whole):
+            failures.append(
+                "no labelled reference in the plan names its source: a URL or a named product or guideline"
             )
         if not RECOMMENDS.search(text):
             failures.append("the plan states no recommended direction")
