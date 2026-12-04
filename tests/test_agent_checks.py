@@ -408,7 +408,13 @@ def test_both_clients_record_commands_edits_and_results() -> None:
         },
     ]
     assert codex_actions(codex) == [
-        Action("command", "python3 -m unittest", False, "FAILED (failures=1)"),
+        Action(
+            "command",
+            "python3 -m unittest",
+            False,
+            "FAILED (failures=1)",
+            "FAILED (failures=1)",
+        ),
         Action("edit", "/p/calc.py", True),
     ]
     claude: list[dict[str, object]] = [
@@ -460,6 +466,7 @@ def test_both_clients_record_commands_edits_and_results() -> None:
             "command",
             "python3 .hooks/hard-eng.py check",
             False,
+            "Hard Eng: verification failed",
             "Hard Eng: verification failed",
         ),
         Action("edit", "/p/calc.py", True),

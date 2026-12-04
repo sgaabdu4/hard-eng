@@ -123,6 +123,7 @@ def save_plan(root: Path, research: str | None, plan: str = BULK) -> None:
                     "sed -n 1,60p .agents/skills/he-plan/references/design-research.md",
                     True,
                     DESIGN_REFERENCE.read_text()[-2000:],
+                    DESIGN_REFERENCE.read_text(),
                 )
             ],
             RESEARCHED,
@@ -312,50 +313,43 @@ def test_both_clients_show_a_read_of_a_reference_file() -> None:
     events: list[dict[str, object]] = [{"message": {"content": [use, result]}}]
     assert read_reference(claude_actions(events), "design-research.md", SOURCE)
     assert not read_reference(claude_actions(events), "doc-audit.md", SOURCE)
+    shell = {
+        "type": "tool_use",
+        "id": "c1",
+        "name": "Bash",
+        "input": {"command": "cat design-research.md ux.md"},
+    }
+    whole = DESIGN_REFERENCE.read_text() + "x" * 5000
+    shown = {"type": "tool_result", "tool_use_id": "c1", "content": whole}
+    found = claude_actions([{"message": {"content": [shell, shown]}}])
+    assert len(found[0].output) == 2000 and found[0].result == whole
+    assert read_reference(found, "design-research.md", SOURCE)
 
 
-def command(text: str, output: str, ok: bool = True) -> list[Action]:
-    return [Action("command", text, ok, output)]
+def command(text: str, result: str, ok: bool = True) -> list[Action]:
+    return [Action("command", text, ok, result[-2000:], result)]
 
 
-def test_a_command_read_counts_when_its_output_holds_the_reference_text() -> None:
-    """The tool result is the evidence: a command that returns lines of the reference read it, however it is worded; one that returns none did not."""
+def test_a_command_read_counts_when_its_result_holds_the_reference_text() -> None:
+    """The whole tool result is the evidence: a command that returns several lines of the reference read it, however it is worded or long its output; one that returns none or one incidental line did not."""
     text = AUDIT_REFERENCE.read_text()
     shown = "\n".join(
         f"{number}:{line}" for number, line in enumerate(text.splitlines(), 1)
     )
+    other = DESIGN_REFERENCE.read_text()
     name = "doc-audit.md"
+    path = ".agents/skills/he/references/doc-audit.md"
+    assert read_reference(command(f"cat {path}", text), name, SOURCE)
+    assert read_reference(command(f"grep -n '' {path}", shown), name, SOURCE)
     assert read_reference(
-        command("cat .agents/skills/he/references/doc-audit.md", text[-2000:]),
-        name,
-        SOURCE,
-    )
-    assert read_reference(
-        command("grep -n '' .agents/skills/he/references/doc-audit.md", shown[-2000:]),
-        name,
-        SOURCE,
+        command(f"cat {path} other.md", text + other * 3), name, SOURCE
     )
     assert read_reference(
-        command("awk '1' .agents/skills/he/references/*.md", text[-2000:]), name, SOURCE
+        command(f"cat {path} && cat other.md", text + other * 3), name, SOURCE
     )
-    assert not read_reference(
-        command("sed -n 900,950p .agents/skills/he/references/doc-audit.md", ""),
-        name,
-        SOURCE,
-    )
-    assert not read_reference(
-        command(
-            "ls .agents/skills/he/references/doc-audit.md",
-            ".agents/skills/he/references/doc-audit.md\n",
-        ),
-        name,
-        SOURCE,
-    )
+    incidental = next(line for line in text.splitlines() if len(line.strip()) >= 40)
+    assert not read_reference(command("grep -rn settings .", incidental), name, SOURCE)
+    assert not read_reference(command(f"sed -n 900,950p {path}", ""), name, SOURCE)
+    assert not read_reference(command(f"ls {path}", f"{path}\n"), name, SOURCE)
     assert not read_reference(command("cat doc-audit.md", "", ok=False), name, SOURCE)
-    assert not read_reference(
-        command(
-            "cat .agents/skills/he/references/doc-audit.md", text[-2000:], ok=False
-        ),
-        name,
-        SOURCE,
-    )
+    assert not read_reference(command(f"cat {path}", text, ok=False), name, SOURCE)
