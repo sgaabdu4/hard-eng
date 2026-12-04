@@ -268,6 +268,23 @@ def walked_files(root: Path, targets: list[str]) -> Reach:
     return reach
 
 
+def shebang_languages(path: Path) -> set[str]:
+    """The speed languages that the first line of a file names as its interpreter."""
+    try:
+        with open(path, "rb") as handle:
+            line = handle.readline(SHEBANG_BYTES)
+    except OSError:
+        return set()
+    if not line.startswith(b"#!"):
+        return set()
+    text = line.decode(errors="replace").lower()
+    return {
+        language
+        for language, (_, words) in LANGUAGE_FILES.items()
+        if any(word in text for word in words)
+    }
+
+
 def present_in(directory: Path, reach: Reach) -> Present:
     """The speed languages of the reachable files: by suffix, and by a shebang line in an executable or extensionless file."""
     found = {
@@ -278,18 +295,7 @@ def present_in(directory: Path, reach: Reach) -> Present:
     for name in reach.heads:
         if len(found) == len(LANGUAGE_FILES):
             break
-        try:
-            with open(directory / name, "rb") as handle:
-                line = handle.readline(SHEBANG_BYTES)
-        except OSError:
-            continue
-        if line.startswith(b"#!"):
-            text = line.decode(errors="replace").lower()
-            found.update(
-                language
-                for language, (_, words) in LANGUAGE_FILES.items()
-                if any(word in text for word in words)
-            )
+        found |= shebang_languages(directory / name)
     return Present(frozenset(found), frozenset(reach.suffixes))
 
 
@@ -685,13 +691,19 @@ def _pack_suffixes(configs: Iterable[str], root: Path) -> frozenset[str]:
 def _has_scannable_files(
     root: Path,
     directory: Path,
-    names: list[str],
+    reach: Reach,
     excluded: tuple[str, ...],
     configs: set[str],
     partial: tuple[tuple[str, frozenset[str]], ...] = (),
 ) -> bool:
     known_only = _standard_configs_only(configs, root)
-    for name in names:
+    interpreted = {
+        language
+        for language, (known, _) in LANGUAGE_FILES.items()
+        if known & _pack_suffixes(configs, root)
+    }
+    heads = set(reach.heads)
+    for name in reach.names:
         suffix = Path(name).suffix
         if any(name.startswith(prefix) for prefix in excluded):
             continue
@@ -699,7 +711,13 @@ def _has_scannable_files(
             name.startswith(folder) and suffix in kinds for folder, kinds in partial
         ):
             continue
-        if known_only and suffix not in SCANNABLE_SUFFIXES:
+        if (
+            known_only
+            and suffix not in SCANNABLE_SUFFIXES
+            and not (
+                name in heads and shebang_languages(directory / name) & interpreted
+            )
+        ):
             continue
         try:
             if (directory / name).stat().st_size > 0:
@@ -803,9 +821,8 @@ def _semgrep_child_excludes(
     cuts = _child_cuts(root, directory, reach, covered, parent.configs)
     installed_prefixes = tuple(installed) if base == root.resolve() else ()
     whole, partial = _cut_prefixes(base, cuts)
-    names = reach.names
     if not _has_scannable_files(
-        root, directory, names, (*installed_prefixes, *whole), parent.configs, partial
+        root, directory, reach, (*installed_prefixes, *whole), parent.configs, partial
     ):
         if set(covered) <= chosen:
             return None
@@ -814,7 +831,7 @@ def _semgrep_child_excludes(
         if not cuts or not _has_scannable_files(
             root,
             directory,
-            names,
+            reach,
             (*installed_prefixes, *whole),
             parent.configs,
             partial,
