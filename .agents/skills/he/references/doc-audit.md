@@ -24,7 +24,7 @@ On request only ("audit the docs", "remove stale docs"). No command, no hook. Ed
 | Behavior                | Read the code that does it; a path or config check alone misses it |
 
 - Finding = doc `file:line` + the evidence of the truth: a code `file:line` or a commit. For a thing that is gone, the evidence is the commands you ran that show it is gone, with their results. No evidence → no finding.
-- One empty search does not prove that a thing is gone. Before any finding, run a second search that can find what the first could miss: another spelling, or the history (`git log -S`, `git log --all -- <path>`).
+- One empty search does not prove that a thing is gone. Before any finding, run a second search that can find what the first could miss, such as another spelling, a file listing (`git ls-tree`) or the history (`git log -S`, `git log --all -- <path>`).
 - Confidence high or medium; drop the rest.
 - Fix each finding at the cause: write the current truth in the line, or delete the line when nothing true remains. Never fix from memory or from another doc.
 - Prose wall = a section of 8+ lines of running prose that a table or short list says shorter. The audit lists a prose wall that already exists as a style note with its line range and rewrites it per [Writing Great Skills](../../writing-great-skills/SKILL.md); such a wall is not a finding. A change that adds one is a review finding.
