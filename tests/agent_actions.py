@@ -11,12 +11,13 @@ CODEX_STEPS = {"command_execution", "file_change", "mcp_tool_call", "web_search"
 
 
 class Action(NamedTuple):
-    """One command or file edit the client recorded, whether it succeeded, and its output's end."""
+    """One command or file edit the client recorded, whether it succeeded, its output's end and its whole result."""
 
     kind: str
     detail: str
     ok: bool
     output: str = ""
+    result: str = ""
 
 
 def codex_actions(found: list[dict[str, object]]) -> list[Action]:
@@ -27,8 +28,10 @@ def codex_actions(found: list[dict[str, object]]) -> list[Action]:
             continue
         if item.get("type") == "command_execution":
             ok = item.get("exit_code") == 0
-            output = str(item.get("aggregated_output") or "")[-2000:]
-            actions.append(Action("command", str(item.get("command")), ok, output))
+            result = str(item.get("aggregated_output") or "")
+            actions.append(
+                Action("command", str(item.get("command")), ok, result[-2000:], result)
+            )
         elif item.get("type") == "file_change":
             changes = item.get("changes")
             ok = item.get("status") == "completed"
@@ -63,8 +66,12 @@ def claude_actions(found: list[dict[str, object]]) -> list[Action]:
         if part.get("type") != "tool_use":
             continue
         if part.get("name") == "Bash":
-            output = result_text(result.get("content"))
-            actions.append(Action("command", str(arguments.get("command")), ok, output))
+            whole = result_text(result.get("content"), None)
+            actions.append(
+                Action(
+                    "command", str(arguments.get("command")), ok, whole[-2000:], whole
+                )
+            )
         elif part.get("name") in {"Edit", "Write", "MultiEdit", "NotebookEdit"}:
             path = arguments.get("file_path", arguments.get("notebook_path"))
             actions.append(Action("edit", str(path), ok))
@@ -81,12 +88,13 @@ def claude_actions(found: list[dict[str, object]]) -> list[Action]:
     return actions
 
 
-def result_text(content: object) -> str:
+def result_text(content: object, keep: int | None = 2000) -> str:
     if isinstance(content, list):
         content = "\n".join(
             str(p.get("text", "")) for p in content if isinstance(p, dict)
         )
-    return str(content or "")[-2000:]
+    text = str(content or "")
+    return text if keep is None else text[-keep:]
 
 
 def loaded_skills(actions: list[Action]) -> set[str]:
@@ -111,7 +119,7 @@ def reference_lines(root: Path, name: str) -> list[str]:
 
 
 def read_reference(actions: list[Action], name: str, root: Path) -> bool:
-    """Whether the client read the reference file: Claude's Read tool, or a command whose output holds a line of it."""
+    """Whether the client read the reference file: Claude's Read tool, or a command whose whole result holds at least three different lines of it."""
     lines = reference_lines(root, name)
     return any(
         action.ok
@@ -119,7 +127,7 @@ def read_reference(actions: list[Action], name: str, root: Path) -> bool:
             (action.kind == "reference" and action.detail.endswith(f"/{name}"))
             or (
                 action.kind == "command"
-                and any(line in action.output for line in lines)
+                and sum(line in action.result for line in set(lines)) >= 3
             )
         )
         for action in actions
