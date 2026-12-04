@@ -202,7 +202,7 @@ class RuleBlock(NamedTuple):
 
 
 class Reach:
-    """The regular files that a scan can reach, and whether a symlink or nested repository sits in range."""
+    """The regular files that a scan can reach, and whether a nested repository sits in range; Semgrep scans no symlink."""
 
     def __init__(self) -> None:
         self.names: list[str] = []
@@ -217,7 +217,7 @@ class Reach:
             self.suffixes.add(suffix)
             if not suffix or mode & 0o111:
                 self.heads.append(name)
-        elif stat.S_ISLNK(mode) or stat.S_ISDIR(mode):
+        elif stat.S_ISDIR(mode):
             self.mixed = True
 
 
@@ -237,6 +237,8 @@ def scanned_files(directory: Path) -> Reach:
 def walk_files(reach: Reach, path: str, name: str) -> None:
     with os.scandir(path) as entries:
         for entry in entries:
+            if reach.mixed:
+                return
             child = entry.name if name == "." else f"{name}/{entry.name}"
             mode = entry.stat(follow_symlinks=False).st_mode
             if entry.name == ".git":
@@ -252,7 +254,7 @@ def walked_files(root: Path, targets: list[str]) -> Reach:
     reach = Reach()
     for target in targets:
         name = os.path.normpath(target)
-        if os.path.isabs(name) or name.split("/")[0] == "..":
+        if reach.mixed or os.path.isabs(name) or name.split("/")[0] == "..":
             reach.mixed = True
             continue
         try:
