@@ -214,10 +214,22 @@ def _dsn_entries(leaves: FlatEnv) -> list[ScalarEntry]:
     return found
 
 
-def _hosted_sentry_finding(env: str, dsns: list[ScalarEntry]) -> str | None:
+def _missing_dsn_advice(env: str, known_paths: set[KeyPath]) -> str:
+    paths = sorted(known_paths) or [("sentry", "dsn")]
+    dsn_keys = " and ".join(display_key(path) for path in paths)
+    tag_keys = " and ".join(display_key((*path[:-1], "environment")) for path in paths)
+    where = f"{ENV_DIR}/{env}.json:1"
+    if known_paths:
+        return f'{where} holds no Sentry DSN; add one at {dsn_keys} with {tag_keys} set to "{env}"'
+    return f'{where} holds no Sentry DSN; add {dsn_keys} and {tag_keys} set to "{env}"'
+
+
+def _hosted_sentry_finding(
+    env: str, dsns: list[ScalarEntry], known_paths: set[KeyPath]
+) -> str | None:
     where = f"{ENV_DIR}/{env}.json:1"
     if not dsns:
-        return f'{where} holds no Sentry DSN; add sentry.dsn and sentry.environment set to "{env}"'
+        return _missing_dsn_advice(env, known_paths)
     for path, stored, tag in dsns:
         if not stored.startswith(("https://", "http://")) or stored.endswith("/"):
             return (
@@ -255,13 +267,13 @@ def sentry_findings(parsed: dict[str, FlatEnv]) -> list[str]:
     if not hosted:
         return []
     dsns = {env: _dsn_entries(leaves) for env, leaves in hosted.items()}
+    hosted_paths = {path for entries in dsns.values() for path, _, _ in entries}
     findings = [
         finding
         for env in sorted(hosted)
-        if (finding := _hosted_sentry_finding(env, dsns[env]))
+        if (finding := _hosted_sentry_finding(env, dsns[env], hosted_paths))
     ]
     if "local" in parsed:
-        hosted_paths = {path for entries in dsns.values() for path, _, _ in entries}
         if finding := _local_sentry_finding(parsed["local"], hosted_paths):
             findings.append(finding)
     return findings
