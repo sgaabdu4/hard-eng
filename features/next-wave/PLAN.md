@@ -21,9 +21,9 @@ Reviewer: N/A — the coordinator runs the independent review after this build; 
 
 ## Repository context
 
-Owners: `.hooks/look_records.py` (look records, earlier findings and now `Pictures`), `.hooks/look_ends.py` (closing reads), `.hooks/look_dispute.py` (`frame_routes`), `.hooks/pr_create_check.py` (PR text hook), `.hooks/ship_actions.py` (pre-push), `.hooks/gate_runner.py` (`check`), `.hooks/mutation.py` (report).
-Same cause: #888 has three route lookups: `ends_of` (digest only), `earlier_findings` (file name only) and `look_dispute.frame_routes` (file name and digest). The first two now call `Pictures`, and `frame_routes` moves into it. `_recorded_routes` in `look_records.py` stays: it picks the Decision lines for the input key of each image and has only digests, and a change there changes the stored keys of every record. #890: `_bash_view` already drops comments as bash does; it now also reads joins, ANSI-C quotes and heredocs. #889: `push_checks` and `check_pushes` hold the only local mutation run.
-Single source: picture identity → `look_records.Pictures`; searched `.hooks` for `browser_record_files` route reads and `"picture"`. The bash reading of the PR hook → `pr_create_check._bash_view`. The mutation limit → `pre_push_mutation_seconds` in the base policy.
+Owners: `.hooks/look_pictures.py` (new: `Pictures`, the picture identity), `.hooks/look_records.py` (look records and earlier findings), `.hooks/look_ends.py` (closing reads), `.hooks/look_dispute.py` (`frame_routes`), `.hooks/pr_create_check.py` (PR text hook), `.hooks/ship_actions.py` (pre-push), `.hooks/gate_runner.py` (`check`), `.hooks/mutation.py` (report).
+Same cause: #888 has three route lookups: `ends_of` (digest only), `earlier_findings` (file name only) and `look_dispute.frame_routes` (file name and digest). The first two now call `look_pictures.Pictures`, and `frame_routes` moves into it. `_recorded_routes` in `look_records.py` stays: it picks the Decision lines for the input key of each image and has only digests, and a change there changes the stored keys of every record. #890: `_bash_view` already drops comments as bash does; it now also reads joins, ANSI-C quotes and heredocs. #889: `push_checks` and `check_pushes` hold the only local mutation run.
+Single source: picture identity → `look_pictures.Pictures`; searched `.hooks` for `browser_record_files` route reads and `"picture"`. The bash reading of the PR hook → `pr_create_check._bash_view`. The mutation limit → `pre_push_mutation_seconds` in the base policy.
 
 ### #888 answer table
 

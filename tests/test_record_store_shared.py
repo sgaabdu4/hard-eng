@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import look
+import look_pictures
 import look_records
 from challenge import store
 from conftest import commit, git, init
@@ -61,10 +62,10 @@ def test_a_fail_record_of_another_branch_is_no_recheck_item(tmp_path: Path) -> N
     git(first, "commit", "--allow-empty", "-qm", "next")
     next_head = git(first, "rev-parse", "HEAD").strip()
     items, _ = look_records.earlier_findings(
-        first, next_head, pairs, [rule], {}, look_records.Pictures([])
+        first, next_head, pairs, [rule], {}, look_pictures.Pictures([])
     )
     assert len(items) == 1
     unrelated, _ = look_records.earlier_findings(
-        other, other_head, pairs, [rule], {}, look_records.Pictures([])
+        other, other_head, pairs, [rule], {}, look_pictures.Pictures([])
     )
     assert unrelated == []

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import look
 import look_ends
+import look_pictures
 import look_records
 import pytest
 from conftest import commit, git
@@ -62,7 +63,7 @@ def next_read(project: Path, file: str, digest: str) -> tuple[bool, bool]:
     next_head(project)
     head = git(project, "rev-parse", "HEAD").strip()
     pairs = [("image-1.png", file, digest)]
-    known = look_records.Pictures.read(project)
+    known = look_pictures.Pictures.read(project)
     found, _ = look_records.earlier_findings(
         project, head, pairs, judged_rule_names(), {}, known
     )

@@ -13,14 +13,8 @@ from look_answer import (
     reviewer_measured_names,
     with_opening,
 )
-from look_records import (
-    Picture,
-    Pictures,
-    branch_records,
-    on_branch,
-    same_picture,
-    shown_picture,
-)
+from look_pictures import Picture, Pictures, same_picture, shown_picture
+from look_records import branch_records, on_branch
 from plans import split_rule_line
 
 NEW = "new in a closing read"
