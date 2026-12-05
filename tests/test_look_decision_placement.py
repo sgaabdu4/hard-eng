@@ -21,6 +21,15 @@ TAP = "image-1.png: Close button [tap] is too small"
 OWNER = "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session, 2026-12-01"
 
 
+def capture_record(image: Path, route: str) -> None:
+    """Give the image its browser capture record with this route."""
+    image.with_suffix(".json").write_text(
+        json.dumps(
+            {"image": image.name, "sha256": ui_measure_sha(image), "route": route}
+        )
+    )
+
+
 def failing_item(project: Path, images: list[Path], item: str, route: str) -> None:
     """Replace the judgement item of the stored record with this measured item, and give the image its browser record with this route."""
     path = look.record_path(project, head_of(project), [ui_measure_sha(images[0])])
@@ -31,15 +40,7 @@ def failing_item(project: Path, images: list[Path], item: str, route: str) -> No
         for rule in rules
     ]
     path.write_text(json.dumps(record))
-    images[0].with_suffix(".json").write_text(
-        json.dumps(
-            {
-                "image": images[0].name,
-                "sha256": ui_measure_sha(images[0]),
-                "route": route,
-            }
-        )
-    )
+    capture_record(images[0], route)
 
 
 def stamped_far(project: Path, images: list[Path], route: str) -> str:
@@ -56,15 +57,7 @@ def stamped_far(project: Path, images: list[Path], route: str) -> str:
     rules = cast(list[str], record["rules"])
     rules[:] = [line if rule.startswith("Alignment") else rule for rule in rules]
     path.write_text(json.dumps(record))
-    images[0].with_suffix(".json").write_text(
-        json.dumps(
-            {
-                "image": images[0].name,
-                "sha256": ui_measure_sha(images[0]),
-                "route": route,
-            }
-        )
-    )
+    capture_record(images[0], route)
     return held(fail_parts(line)[0][0])
 
 

@@ -10,7 +10,7 @@ import look_answer
 import pytest
 import ui_proof
 from test_look import install_agent, look_project, make_images, run_look
-from test_look_decision_placement import ALIGN, OWNER, decided
+from test_look_decision_placement import ALIGN, OWNER, capture_record, decided
 from test_look_dispute import dispute, stored
 from test_look_ends import NEW, PLAN, decision_plan, ui_measure_sha
 from test_look_findings_cover import answer
@@ -41,10 +41,8 @@ def failing_items(
     for entry in cast(list[dict[str, object]], record["images"]):
         entry["passes"] = no_passes
     path.write_text(json.dumps(record))
-    for image, digest, route in zip(images, hashes, routes, strict=True):
-        image.with_suffix(".json").write_text(
-            json.dumps({"image": image.name, "sha256": digest, "route": route})
-        )
+    for image, route in zip(images, routes, strict=True):
+        capture_record(image, route)
 
 
 def pages(
