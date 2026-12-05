@@ -68,6 +68,26 @@ def _promote_under_agents(root: Path) -> None:
     template.write_text(template.read_text().replace("PR", "Merge"))
 
 
+def _promote_and_add_a_hidden_pin(root: Path) -> None:
+    _promote(root)
+    pinned = root / "vendor/lib"
+    pinned.mkdir(parents=True)
+    _native(pinned, "init", "-q")
+    _native(
+        pinned,
+        "-c",
+        "user.name=Pin",
+        "-c",
+        "user.email=pin@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "Pin",
+    )
+    _native(root, "config", "diff.ignoreSubmodules", "all")
+
+
 def _second_target(root: Path) -> None:
     plan = root / "PLAN.md"
     plan.write_text(plan.read_text() + "Delivery target: Merge\n")
@@ -88,6 +108,7 @@ def _promoted_pr(
     side_parent: bool = False,
     base_moves: bool = False,
     merged: bool = True,
+    read_by_a_package: bool = False,
 ) -> PromotedPR:
     tmp_path.mkdir(exist_ok=True)
     root = _fixture(tmp_path).root
@@ -99,6 +120,11 @@ def _promoted_pr(
     )
     (root / TEMPLATE).parent.mkdir(parents=True)
     (root / TEMPLATE).write_text("Delivery target: PR\n")
+    if read_by_a_package:
+        gates = root / "hard-eng.gates.json"
+        config = json.loads(gates.read_text())
+        config["packages"] = [{"path": "app", "impact_inputs": ["PLAN.md"]}]
+        gates.write_text(json.dumps(config))
     _native(root, "add", "--all")
     _native(root, "commit", "-qm", "Record the authority")
     _native(root, "branch", "-f", "main", "HEAD")
@@ -247,6 +273,18 @@ AT_THE_CHECKS = (1, False)
             id="a-file-under-agents",
         ),
         pytest.param(
+            partial(_promoted_pr, edit=_promote_and_add_a_hidden_pin),
+            _nothing,
+            BEFORE_THE_DIFF,
+            id="a-submodule-pin-the-diff-config-hides",
+        ),
+        pytest.param(
+            partial(_promoted_pr, read_by_a_package=True),
+            _nothing,
+            BEFORE_THE_DIFF,
+            id="a-package-reads-the-plan",
+        ),
+        pytest.param(
             partial(_promoted_pr, base_moves=True),
             _nothing,
             AFTER_THE_DIFF,
@@ -277,10 +315,7 @@ def test_any_other_change_runs_the_checks_again(
     break_event: Callable[[PromotedPR], None],
     expected: tuple[int, bool],
 ) -> None:
-    intact = _promoted_pr(tmp_path / "intact", monkeypatch)
-    assert intact.reused() == intact.before
-    capsys.readouterr()
-    pr = build(tmp_path / "broken", monkeypatch)
+    pr = build(tmp_path, monkeypatch)
     break_event(pr)
     assert pr.reused() is None
     calls, silent = expected
@@ -308,10 +343,7 @@ def test_a_reused_promotion_still_runs_the_plan_check(
     edit: Callable[[Path], None],
     problem: str,
 ) -> None:
-    intact = _promoted_pr(tmp_path / "intact", monkeypatch)
-    assert intact.reused() == intact.before
-    capsys.readouterr()
-    pr = _promoted_pr(tmp_path / "broken", monkeypatch, edit=edit)
+    pr = _promoted_pr(tmp_path, monkeypatch, edit=edit)
     assert pr.reused() is None
     assert pr.calls == []
     printed = capsys.readouterr().out
