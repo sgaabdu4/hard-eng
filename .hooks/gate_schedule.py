@@ -318,13 +318,16 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     return any(path.is_relative_to(folder) for path in touched for folder in dirs)
 
 
+COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
+
+
 def reads_coverage(gate: Gate) -> bool:
-    """A Fallow gate may reuse the coverage of the packages it depends on."""
-    return gate.get("report", {}).get("type") == "fallow"
+    """A Fallow or dart-decimate gate reads the coverage that the tests gate writes."""
+    return gate.get("report", {}).get("type") in COVERAGE_READERS
 
 
 def left_to_ci(gate: Gate) -> bool:
-    """A heavy gate, or a Fallow gate that reads the coverage the tests gate writes."""
+    """A heavy gate, or a gate that reads the coverage the tests gate writes."""
     return gate.get("role") in CI_OWNED_ROLES or reads_coverage(gate)
 
 
@@ -359,7 +362,7 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
 
 
 def blocked_by(ordered: list[Check], index: int, failed: set[int]) -> str | None:
-    """A Fallow gate cannot read coverage that a failed test gate never wrote."""
+    """A coverage reader cannot read coverage that a failed test gate never wrote."""
     if not reads_coverage(ordered[index][1]):
         return None
     for earlier in sorted(failed):
