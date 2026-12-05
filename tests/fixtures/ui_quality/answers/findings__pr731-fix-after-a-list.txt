@@ -11,6 +11,7 @@
   2. The bars use a colour that is not a token.
 
   The outline looks right. Fix: round the chips and use a token for the bars.
+- Craft: Pass. looked at it
 - Messages: Pass. looked at it
 Image image-1.png: a card with a title
 VERDICT: findings

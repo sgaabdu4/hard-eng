@@ -7,5 +7,6 @@
 - Alignment: Pass. looked at it
 - Spacing: Pass. looked at it
 - Design system: Pass. looked at it
+- Craft: Pass. looked at it
 - Messages: Pass. looked at it
 Image image-1.png: a card

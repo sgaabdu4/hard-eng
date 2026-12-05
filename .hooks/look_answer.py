@@ -2,12 +2,15 @@
 
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import NamedTuple
 
 from look_facts import GROUPED_KIND, claim_in, claim_word, decided_by_code
 from plans import split_rule_line, usability_lines, usability_rules
 from ui_measure import NO_REACH_CONTROLS
 
+CRAFT_REFERENCE = ".agents/skills/he-plan/references/craft.md"
+CRAFT_LINE = re.compile(r"\bCraft line \d+\b")
 WORD = re.compile(r"\w")
 FIX_PART = re.compile(r"(?i)\bfix:\s*\S")
 ITEM_START = re.compile(r"image-\d+\.png\s*:")
@@ -307,7 +310,28 @@ def line_refusal(rule_lines: list[str], names: list[str]) -> str | None:
         and not any(name in FRAME.findall(line) for name in names)
     ]:
         return f"not done: a Fail line names no frame (image-N.png) of this run: {unframed[0]}"
+    if unlined := [
+        line
+        for line in rule_lines
+        if split_rule_line(line)[:2] == ("Craft", "Fail")
+        and any(
+            ITEM_START.search(part) and not CRAFT_LINE.search(part)
+            for part in fail_parts(line)[0]
+        )
+    ]:
+        return f"not done: a Craft Fail item names no checklist line (`Craft line N`): {unlined[0]}"
     return None
+
+
+def craft_checklist() -> str:
+    """The Craft checklist, whole, from its one file."""
+    path = Path(__file__).resolve().parents[1] / CRAFT_REFERENCE
+    try:
+        return path.read_text().strip()
+    except OSError as error:
+        raise ValueError(
+            f"Craft checklist cannot read {CRAFT_REFERENCE}: {error}; restore it with `git checkout HEAD -- {CRAFT_REFERENCE}`"
+        ) from error
 
 
 def judged_names(unmeasured: bool = False) -> list[str]:
