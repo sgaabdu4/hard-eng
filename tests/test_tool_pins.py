@@ -367,3 +367,15 @@ def test_a_project_tool_version_is_kept(tmp_path: Path) -> None:
         "          mise --no-config exec uv@0.11.28 -- uv run pytest\n"
     )
     assert ci_jobs.migrate_tool_pins(own_step) == own_step
+    own_check = (
+        "      - name: Python checks\n"
+        "        run: |\n"
+        "          mise --no-config install uv@0.11.28 &&\n"
+        "          mise --no-config exec uv@0.11.28 -- uv run --no-project --with pyyaml"
+        " python .hooks/hard-eng.py check --base \"$BASE_SHA\"\n"
+    )
+    assert ci_jobs.migrate_tool_pins(own_check) == own_check
+    floating = own_check.replace("uv@0.11.28", "uv@latest")
+    assert ci_jobs.migrate_tool_pins(floating) == own_check.replace(
+        "uv@0.11.28", f"uv@{TOOL_VERSIONS['uv']}"
+    )

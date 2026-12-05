@@ -384,20 +384,24 @@ HARD_ENG_CHECK_STEP = re.compile(
     r"(?m)^[^\n]*mise --no-config install [^\n]*&&\n[^\n]*mise --no-config exec [^\n]*"
     r" -- uv run --no-project --with pyyaml python \.hooks/hard-eng\.py check\b[^\n]*"
 )
+DOCS_ONLY_STEP = re.compile(
+    r"(?ms)^ +- name: Run the secret scan for docs-only changes\n.*?(?=^ +- |\Z)"
+)
+UV_LATEST = re.compile(r"(?<![\w-])uv@latest(?![\w.+-])")
 UV_TOOL = re.compile(r"(?<![\w-])uv@[\w.+-]+")
 BUN_FALLBACK = re.compile(r"(steps\.impact\.outputs\.bun \|\| ')[^']*(')")
 
 
 def migrate_tool_pins(content: str) -> str:
-    """Hard Eng's own launcher, uv and Bun lines in a workflow follow the pins of the table."""
+    """Hard Eng's own launcher, Bun and docs-only uv lines follow the table; a project's exact uv stays, `uv@latest` takes the pin."""
     from tool_setup import TOOL_VERSIONS as versions
 
     content = MISE_PACKAGE_LINE.sub(
         lambda found: found[1] + versions["mise"] + found[2], content
     )
-    content = HARD_ENG_CHECK_STEP.sub(
-        lambda found: UV_TOOL.sub("uv@" + versions["uv"], found[0]), content
-    )
+    uv = "uv@" + versions["uv"]
+    content = HARD_ENG_CHECK_STEP.sub(lambda found: UV_LATEST.sub(uv, found[0]), content)
+    content = DOCS_ONLY_STEP.sub(lambda found: UV_TOOL.sub(uv, found[0]), content)
     return BUN_FALLBACK.sub(
         lambda found: found[1] + versions["bun"] + found[2], content
     )
