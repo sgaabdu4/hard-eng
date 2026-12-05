@@ -13,11 +13,23 @@ DIVIDER = "border-top:1px solid #9ca3af"
 ROW_BUTTON = "flex:1;min-height:44px;text-align:left;font-size:16px;border:0;background:transparent"
 
 
-def item(n: int, row: str = "", button: str = "", mark: str = "") -> str:
+GREY = "background:#f3f4f6"
+PIN = "width:44px;height:44px;border:0;background:transparent"
+PIN_ON = "width:44px;height:44px;border:0;background:#fde68a"
+
+
+def item(
+    n: int,
+    row: str = "",
+    button: str = "",
+    mark: str = "",
+    attrs: str = "",
+    pin: str = "",
+) -> str:
     return (
-        f"<li style='display:flex;align-items:center;margin:0;padding:0;{row}'>"
+        f"<li {attrs} style='display:flex;align-items:center;margin:0;padding:0;{row}'>"
         f"<input type=checkbox aria-label='Pick {n}' style='width:24px;height:24px;margin:10px'>"
-        f"<button {mark} style='{ROW_BUTTON};{button}'>Unit {n}</button></li>"
+        f"{pin}<button {mark} style='{ROW_BUTTON};{button}'>Unit {n}</button></li>"
     )
 
 
@@ -26,11 +38,43 @@ def rows(
     chosen_button: str = "",
     rest: str = "",
     mark: str = 'aria-pressed="true"',
+    attrs: str = "",
+    pins: bool = False,
+    panel: str = "",
 ) -> str:
+    off = f"<button aria-label='Pin' aria-pressed=false style='{PIN}'>*</button>"
+    on = f"<button aria-label='Pin' aria-pressed=true style='{PIN_ON}'>*</button>"
     return (
-        "<ul style='margin:0;padding:0;list-style:none'>"
-        f"{item(1, rest)}{item(2, f'{rest};{chosen_row}', chosen_button, mark)}{item(3, rest)}</ul>"
+        f"<ul style='margin:0;padding:0;list-style:none;{panel}'>"
+        f"{item(1, rest, pin=off if pins else '')}"
+        f"{item(2, f'{rest};{chosen_row}', chosen_button, mark, attrs, on if pins else '')}"
+        f"{item(3, rest, pin=off if pins else '')}</ul>"
     )
+
+
+def parent(n: int, selected: bool = False) -> str:
+    mark = " aria-selected='true'" if selected else ""
+    head = FILL if selected else ""
+    return (
+        f"<li style='margin:0;padding:0'><div style='display:flex;align-items:center;{head}'>"
+        f"<input type=checkbox aria-label='Pick {n}' style='width:24px;height:24px;margin:10px'>"
+        f"<button{mark} style='{ROW_BUTTON}'>Group {n}</button></div>"
+        "<ul style='margin:0;padding:0 0 0 40px;list-style:none'><li style='margin:0'>"
+        f"<a href='/c{n}' style='display:block;padding:12px'>Child {n}</a></li></ul></li>"
+    )
+
+
+def grid_row(n: int, selected: bool) -> str:
+    fill = f";{FILL}" if selected else ""
+    return (
+        f"<div role=row aria-selected={str(selected).lower()} "
+        f"style='display:flex;{DIVIDER}{fill}'>"
+        f"<span role=gridcell style='padding:12px'>Cell {n}</span></div>"
+    )
+
+
+RULE = "<hr style='margin:0;border:0;border-top:1px solid {}'>"
+LIST = "<ul style='margin:0;padding:0;list-style:none'>"
 
 
 def counts(tmp_path: Path, site: str, browser: ModuleType, body: str) -> list[int]:
@@ -46,21 +90,45 @@ CHOSEN = {
     "fill-on-the-button-only-with-dividers": (rows("", FILL, DIVIDER), 1),
     "fill-on-the-button-only-without-dividers": (rows("", FILL), 1),
     "fill-on-the-row-with-dividers": (rows(FILL, "", DIVIDER), 1),
-    "fill-on-the-row-with-dividers-only-above": (
-        rows(f"{FILL};{DIVIDER}", "", "border-top:0"),
+    "only-the-row-above-has-a-divider-on-its-bottom-edge": (
+        rows(f"{FILL};border-bottom:0", "", "border-bottom:1px solid #9ca3af"),
         1,
     ),
-    "fill-on-the-row-with-dividers-only-below": (
-        rows(FILL, "", "border-bottom:1px solid #9ca3af"),
+    "only-the-row-below-has-a-divider-on-its-top-edge": (
+        rows(f"{FILL};border-top:0", "", DIVIDER),
         1,
+    ),
+    "a-painted-divider-across-a-gap-does-not-touch": (
+        rows(
+            f"{FILL};margin:4px 0;border-bottom:0",
+            "",
+            "border-bottom:1px solid #9ca3af",
+        ),
+        0,
     ),
     "fill-on-the-row-with-a-divider-line-between-rows": (
         (
-            "<ul style='margin:0;padding:0;list-style:none'>"
-            f"{item(1)}<hr style='margin:0;border:0;border-top:1px solid #9ca3af'>"
-            f"{item(2, FILL, '', 'aria-pressed=true')}"
-            "<hr style='margin:0;border:0;border-top:1px solid #9ca3af'>"
-            f"{item(3)}</ul>"
+            f"{LIST}{item(1)}{RULE.format('#9ca3af')}"
+            f"{item(2, FILL, '', 'aria-pressed=true')}{RULE.format('#9ca3af')}{item(3)}</ul>"
+        ),
+        1,
+    ),
+    "selected-row-with-a-painted-button": (
+        rows("", FILL, mark="", attrs="aria-selected=true"),
+        1,
+    ),
+    "pin-toggle-before-the-selected-action": (
+        rows("", FILL, mark='aria-selected="true"', pins=True),
+        1,
+    ),
+    "white-rows-on-a-grey-panel": (
+        rows("", FILL, "background:#fff", panel=GREY),
+        1,
+    ),
+    "hidden-row-between-the-fill-and-the-next-divider": (
+        (
+            f"{LIST}{item(1, DIVIDER)}{item(2, f'{FILL};border-top:0', '', 'aria-pressed=true')}"
+            f"<li hidden style='display:none'>x</li>{item(3, DIVIDER)}</ul>"
         ),
         1,
     ),
@@ -71,11 +139,48 @@ CHOSEN = {
         rows(FILL, "", "border-top:1px solid transparent"),
         0,
     ),
-    "fill-on-the-row-with-gaps-between-rows": (
-        rows(FILL, "", "margin-bottom:4px"),
+    "dividers-and-no-chosen-row": (rows("", "", DIVIDER, mark=""), 0),
+    "empty-current-value-on-rows-with-a-permanent-fill": (
+        rows("", "", f"background:#fff;{DIVIDER}", mark='aria-current=""', panel=GREY),
         0,
     ),
-    "dividers-and-no-chosen-row": (rows("", "", DIVIDER, mark=""), 0),
+    "permanent-row-fill-and-a-narrow-pressed-toggle": (
+        rows("", "", f"background:#fff;{DIVIDER}", mark="", pins=True, panel=GREY),
+        0,
+    ),
+    "clear-rule-between-rows": (
+        (
+            f"{LIST}{item(1)}{RULE.format('transparent')}"
+            f"{item(2, FILL, '', 'aria-pressed=true')}{RULE.format('transparent')}{item(3)}</ul>"
+        ),
+        0,
+    ),
+    "selected-parent-with-nested-child-links": (
+        f"{LIST}{parent(1)}{parent(2, True)}{parent(3)}</ul>",
+        0,
+    ),
+    "selected-grid-row": (
+        f"<div role=grid>{grid_row(1, False)}{grid_row(2, True)}{grid_row(3, False)}</div>",
+        0,
+    ),
+    "striped-rows": (
+        LIST
+        + "".join(
+            item(
+                n,
+                f"{DIVIDER};{GREY}" if n % 2 else DIVIDER,
+                "",
+                "aria-pressed=true" if n == 3 else "",
+            )
+            for n in range(1, 6)
+        )
+        + "</ul>",
+        0,
+    ),
+    "a-list-of-one-row-has-nothing-to-compare": (
+        f"{LIST}{item(1, '', FILL, 'aria-pressed=true')}</ul>",
+        0,
+    ),
     "button-fill-and-dividers-but-not-chosen": (
         rows("", FILL, DIVIDER, mark='aria-pressed="false"'),
         0,
@@ -104,7 +209,7 @@ def test_a_chosen_row_is_filled_whole_and_no_divider_touches_the_fill(
 
 
 def hovered_count(
-    tmp_path: Path, site: str, browser: ModuleType, hover: bool, style: str
+    tmp_path: Path, site: str, browser: ModuleType, target: str, style: str
 ) -> int:
     (tmp_path / "pages/rows.html").write_text(
         "<!doctype html><html lang=en><title>Rows</title>"
@@ -115,8 +220,8 @@ def hovered_count(
     plain_step(tmp_path, name, "set", "viewport", "1280", "900")
     plain_step(tmp_path, name, "open", f"{site}/rows.html")
     try:
-        if hover:
-            plain_step(tmp_path, name, "hover", "li:nth-child(2) button")
+        if target:
+            plain_step(tmp_path, name, "hover", target)
         code = browser.browser_command(
             tmp_path, ["measure", "--session", name, "--name", "state"]
         )
@@ -132,25 +237,30 @@ def hovered_count(
 HOVER = {
     "fill-on-the-button-only": (
         "li button:hover{background:#dbeafe !important}",
-        True,
+        "li:nth-child(2) button",
         1,
     ),
-    "fill-on-the-row": ("li:hover{background:#dbeafe}", True, 0),
+    "fill-on-the-button-only-with-the-pointer-over-the-checkbox": (
+        "li:hover > button{background:#dbeafe !important}",
+        "li:nth-child(2) input",
+        1,
+    ),
+    "fill-on-the-row": ("li:hover{background:#dbeafe}", "li:nth-child(2) button", 0),
     "fill-on-the-button-only-while-the-pointer-is-away": (
         "li button:hover{background:#dbeafe !important}",
-        False,
+        "",
         0,
     ),
 }
 
 
-@pytest.mark.parametrize(("style", "hover", "count"), HOVER.values(), ids=HOVER)
+@pytest.mark.parametrize(("style", "target", "count"), HOVER.values(), ids=HOVER)
 def test_a_hovered_row_is_filled_whole_like_a_chosen_row(
     tmp_path: Path,
     site: str,
     browser: ModuleType,
     style: str,
-    hover: bool,
+    target: str,
     count: int,
 ) -> None:
-    assert hovered_count(tmp_path, site, browser, hover, style) == count
+    assert hovered_count(tmp_path, site, browser, target, style) == count

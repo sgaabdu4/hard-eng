@@ -13,6 +13,7 @@ TAKING_FILES = frozenset(
         ".hooks/browser.py",
         ".hooks/ui_measure.py",
         ".hooks/ui_flash.py",
+        ".hooks/ui_rows.py",
         ".hooks/tool_setup.py",
     )
 )
