@@ -681,13 +681,6 @@ def _validate_xcode_with_bundles(
     raise _xcode_command_error(f"wrapper command {command[0]!r} is not allowed")
 
 
-def validate_xcode_performance_command(
-    command: list[str], directory: Path, reject_filters: FilterGuard, env: Env = None
-) -> list[str]:
-    pinned, _, _ = _validate_xcode_with_bundles(command, directory, reject_filters, env)
-    return pinned
-
-
 def prepare_performance_gate(
     scanner: str,
     command: list[str],
@@ -695,17 +688,14 @@ def prepare_performance_gate(
     language: str | None,
     reject_filters: FilterGuard,
     env: Env = None,
-    *,
-    clean_bundles: bool = True,
 ) -> list[str]:
     if scanner == "performance-xcode":
         pinned, bundles, rm_targets = _validate_xcode_with_bundles(
             command, directory, reject_filters, env
         )
-        if clean_bundles:
-            for target in sorted(rm_targets - bundles):
-                _reject_tracked_bundle(Path(target))
-            _clean_xcode_bundles(bundles, directory, env)
+        for target in sorted(rm_targets - bundles):
+            _reject_tracked_bundle(Path(target))
+        _clean_xcode_bundles(bundles, directory, env)
         return pinned
     reject_filters(command, directory, language)
     from gate_config import performance_suites

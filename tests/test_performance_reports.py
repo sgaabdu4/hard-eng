@@ -12,9 +12,9 @@ import debt
 import gate_config
 import pytest
 import reports
-import scan_findings
 from conftest import SOURCE
 from gate_config import Gate, Group
+from test_scan_findings import PRINTED_ELSEWHERE
 
 
 def write_json(path: Path, data: object) -> Path:
@@ -550,7 +550,7 @@ def test_gate_config_accepts_new_performance_reports_serially_and_debt_refuses_t
     gate_config.validate_performance(group)
     assert debt.recordable(gate) is False
     assert report_type in reports.FINDING_READERS
-    assert report_type not in scan_findings.PRINTED_ELSEWHERE
+    assert report_type not in PRINTED_ELSEWHERE
 
     gate["parallel"] = True
     with pytest.raises(ValueError, match="serially"):

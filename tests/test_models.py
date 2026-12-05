@@ -115,8 +115,8 @@ def test_local_overlay_merges_partially_and_respects_xdg_config_home(
         "--effort",
         "xhigh",
     ]
-    assert models.challenge_order_for("claude", SOURCE) == ("agy", "codex")
-    assert models.challenge_order_for("codex", SOURCE) == ("claude", "agy")
+    assert models.reviewer_setup("claude", SOURCE)[0] == ("agy", "codex")
+    assert models.reviewer_setup("codex", SOURCE)[0] == ("claude", "agy")
     assert models.load_models(SOURCE)["subagent_overflow"] == {
         "reasoning": ["agy", "claude", "codex"],
         "implementation": ["claude", "agy", "codex"],
@@ -227,7 +227,7 @@ def test_invalid_base_models_json_and_unknown_accessors_raise(tmp_path: Path) ->
         models.load_models(tmp_path)
 
     with pytest.raises(ValueError, match="Unknown host"):
-        models.challenge_order_for("other", SOURCE)
+        models.reviewer_setup("other", SOURCE)
     with pytest.raises(ValueError, match="Unknown host"):
         models.role_config("other", "reasoning", SOURCE)
     with pytest.raises(ValueError, match="Unknown role"):
