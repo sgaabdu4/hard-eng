@@ -184,6 +184,8 @@ def test_a_form_that_shlex_reads_unlike_bash_is_refused(
         "gh pr create --title --dry-run --body-file failing.md",
         "gh pr edit 12 --title Fix#881 --body-file failing.md",
         "echo $'\\'' ; gh pr edit 12 --body-file failing.md\necho '",
+        "gh pr $'edit' 12 --body-file failing.md",
+        "$'\\x67'h pr edit 12 --body-file failing.md",
         'echo "$(gh pr edit 12 --body-file failing.md)"',
         'echo "`gh pr edit 12 --body-file failing.md`"',
         "bash <<'EOF'\ngh pr edit 12 --body-file failing.md\nEOF",
