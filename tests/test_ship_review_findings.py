@@ -271,7 +271,9 @@ def test_a_dot_path_that_names_no_file_keeps_its_own_name(
     head = review_with(
         branch, tmp_path, monkeypatch, ".nowhere/a.py:3 broken\nVERDICT: findings"
     )
-    with pytest.raises(ValueError, match=r"answers: \.nowhere/a\.py:3\. Reviewer output"):
+    with pytest.raises(
+        ValueError, match=r"answers: \.nowhere/a\.py:3\. Reviewer output"
+    ):
         challenge.shipping_note(branch, head)
 
 
