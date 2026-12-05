@@ -191,7 +191,7 @@ def active_plan_errors(
             plans._collect(
                 errors, lambda: plans.proof(verification, {"Passed"}), "Verification: "
             )
-            if changed:
+            if changed and "/actions/runs/" in verification:
                 errors.extend(cited_run_errors(path, verification))
     return errors
 

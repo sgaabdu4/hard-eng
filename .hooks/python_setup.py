@@ -114,6 +114,18 @@ def leave_out_children(
     return [*command[: runner + 1], *ignores, *command[runner + 1 :]]
 
 
+def leave_out_tests(
+    root: Path, command: list[str], group: Group, gate: Gate, related: bool
+) -> list[str]:
+    """What a tests gate leaves out: the files of child groups, then the files that the performance gate runs."""
+    command = leave_out_children(root, command, group, gate)
+    if gate.get("role") != "tests":
+        return command
+    from perf_split import leave_out_performance
+
+    return leave_out_performance(root, command, group, gate, related)
+
+
 def src_children(src: Path) -> list[tuple[str, Path]]:
     """Name and path of each package or module directly under `src`."""
     children = []
