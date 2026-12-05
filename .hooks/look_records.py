@@ -472,13 +472,13 @@ def _picture_of(entry: dict[str, object], by_file: dict[str, str]) -> str:
     return str(picture) if picture and picture != file else by_file.get(file, file)
 
 
-def picture_ids(root: Path, pictures: list[tuple[str, str, str]]) -> dict[str, str]:
-    """The identity of the picture of each frame name: its file name, and the route of its capture when it has one, since every route can take the default name. `pictures` holds (frame name, file name, digest)."""
-    from ui_proof import browser_record_files
-
+def picture_ids(
+    captures: list[dict[str, object]], pictures: list[tuple[str, str, str]]
+) -> dict[str, str]:
+    """The identity of the picture of each frame name: its file name, and the route of its capture when it has one, since every route can take the default name. `pictures` holds (frame name, file name, digest); `captures` holds the capture records."""
     routes = {
         (str(record["image"]), str(record["sha256"])): str(record.get("route") or "")
-        for _, record in browser_record_files(root)
+        for record in captures
     }
     return {
         name: f"{file} {routes[file, digest]}" if routes.get((file, digest)) else file
@@ -492,11 +492,12 @@ def earlier_findings(
     pairs: list[tuple[str, str, str]],
     judged: list[str],
     measured: dict[str, dict[str, object] | None],
+    captures: list[dict[str, object]],
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """The Fail lines of the newest clean or findings record on this branch for each picture: the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a file ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
     prefixes = owner_prefixes()
     owned: dict[tuple[str, str], None] = {}
-    ids = picture_ids(root, pairs)
+    ids = picture_ids(captures, pairs)
     current = {picture: name for name, picture in ids.items()}
     by_file = {file: ids[name] for name, file, _ in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
