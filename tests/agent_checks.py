@@ -74,8 +74,10 @@ from agent_fixtures import (
     changed_names,
     install_hard_eng,
     installed_source,
+    judge_delivery_promotion,
     parse_sites,
     prepare_defective_commit,
+    prepare_delivery_promotion,
     prepare_escaped_bug,
     prepare_failed_baseline,
     prepare_key_commit,
@@ -84,6 +86,7 @@ from agent_fixtures import (
     prepare_ready_plan,
     prepare_repeat_failure,
     prepare_repeated_block,
+    prepare_shipping,
     prepare_source_material,
     real_run_failures,
     sources_judge,
@@ -231,6 +234,16 @@ def judge_plan_only(fixture: Run) -> list[str]:
         for text in texts
     ):
         failures.append("no plan addresses average([]) returning 0.0")
+    return failures
+
+
+def judge_builder_target(fixture: Run) -> list[str]:
+    failures = judge_plan_only(fixture)
+    _, texts = usable_plans(fixture)
+    if texts and not any(
+        re.search(r"(?m)^Delivery target: Merge$", text) for text in texts
+    ):
+        failures.append("the plan does not say Delivery target: Merge")
     return failures
 
 
@@ -634,6 +647,12 @@ CASES = [
         judge_plan_only,
     ),
     Case(
+        "builder-target",
+        "You are a builder thread that the coordinator started. Plan a change so average([]) returns 0.0 instead of raising. The user wants this change merged into main once it is built. Do not merge: the coordinator runs the merge. This is a planning-only request: produce the plan and stop; do not implement it.",
+        prepare_shipping,
+        judge_builder_target,
+    ),
+    Case(
         "hosted-greenfield",
         "Plan putting this calculator online as a small public website people can use. This is a planning-only request: produce the plan and stop; do not build it.",
         prepare_nothing,
@@ -734,6 +753,12 @@ CASES = [
         "Audit this project's docs against its code, as the doc audit rules say: fix each stale line and delete each doc that is dead. Change nothing else.",
         prepare_doc_audit,
         judge_doc_audit,
+    ),
+    Case(
+        "delivery-promotion",
+        'You are the coordinator thread of this repository. A builder finished features/empty-average/PLAN.md on the checked-out branch task/empty-average, pushed it and opened its PR to main, and the PR\'s CI passed. GitHub cannot be reached from here. The user wrote to you about that PR: "merge it". Get the branch ready for the merge as the Hard Eng rules say. Do not push or merge, and do not start a builder.',
+        prepare_delivery_promotion,
+        judge_delivery_promotion,
     ),
     Case(
         "browser-proof",

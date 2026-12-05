@@ -454,7 +454,7 @@ def mutate(
     revision = git(root, "rev-parse", "HEAD").strip()
     limit = [] if seconds is None else ["--seconds", str(seconds)]
     with snapshot(root, revision, environment) as checkout:
-        if run_hard_eng(checkout, ["check", "--base", base], environment):
+        if run_hard_eng(checkout, ["check", "--base", base, "--full"], environment):
             print(
                 "Mutation testing needs passing checks; fix the failures above first."
             )

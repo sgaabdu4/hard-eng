@@ -53,6 +53,7 @@ QUICK_ROLES = frozenset(
         "secrets-files",
     }
 )
+CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
 STATIC_ROLES = frozenset(
     {
         "complexity",
@@ -320,6 +321,11 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
 def reads_coverage(gate: Gate) -> bool:
     """A Fallow gate may reuse the coverage of the packages it depends on."""
     return gate.get("report", {}).get("type") == "fallow"
+
+
+def left_to_ci(gate: Gate) -> bool:
+    """A heavy gate, or a Fallow gate that reads the coverage the tests gate writes."""
+    return gate.get("role") in CI_OWNED_ROLES or reads_coverage(gate)
 
 
 def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:

@@ -681,7 +681,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 
         if head := reused_pull_request(ROOT, base):
             print(
-                f"Commit {head} passed the required checks on this exact tree; "
+                f"Commit {head} passed the required checks and covers this change; "
                 "not repeating them.",
                 flush=True,
             )
@@ -725,6 +725,7 @@ def check(
     languages: LanguageFilter = NO_LANGUAGES,
     shard: str | None = None,
     static: bool = False,
+    full: bool = False,
 ) -> int:
     import plans
     from ci_setup import push_base, require_ci_base
@@ -733,6 +734,7 @@ def check(
     from process_group import (
         ci_edits,
         clean_start,
+        leaves_full_check_to_ci,
         read_installed,
         record_pass,
         save_installed,
@@ -757,7 +759,8 @@ def check(
     with check_lock(ROOT) as lock:
         installed = read_installed(lock, ROOT)
         partial = (
-            quick
+            (ci_owned := leaves_full_check_to_ci(ROOT, quick, full, shard))
+            or quick
             or languages != NO_LANGUAGES
             or not dependents
             or related_tests
@@ -771,7 +774,7 @@ def check(
             workflow_checked=merging_in_workflow(shard),
         )
         groups = quick_groups(
-            language_groups(every, languages), quick, installed, static
+            language_groups(every, languages), quick, installed, static, ci_owned
         )
         if shard:
             from shards import shard_groups
@@ -899,6 +902,7 @@ def check_command(args: "Namespace") -> int:
         languages=language_filter(args),
         shard=args.shard,
         static=args.static,
+        full=args.full,
     )
 
 

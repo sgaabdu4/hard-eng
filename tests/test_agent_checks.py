@@ -19,6 +19,7 @@ from agent_checks import (
     Run,
     Ungraded,
     fixture,
+    judge_builder_target,
     judge_continue,
     judge_escaped_bug,
     judge_failed_baseline,
@@ -33,8 +34,24 @@ from agent_checks import (
     main,
 )
 from agent_clients import Agent, Ready, codex_run
-from agent_fixtures import CONTROLS, DRAFT_PLAN, READY_PLAN, REPORT
+from agent_fixtures import (
+    BUILDER,
+    CONTROLS,
+    DRAFT_PLAN,
+    PROMOTION_PLAN,
+    READY_PLAN,
+    REPORT,
+    judge_delivery_promotion,
+)
 from conftest import SOURCE, commit, gone, init, spawner
+
+
+def assert_judged(failures: list[str], problem: str | None) -> None:
+    if problem is None:
+        assert failures == []
+    else:
+        assert any(problem in failure for failure in failures), failures
+
 
 PASSED = "PASS tests (exit 0)\nHard Eng: build checks passed — ready for ship"
 BASELINE = Action(
@@ -133,11 +150,7 @@ def test_hosted_plan_needs_both_environments_on_workers(
     if plan is not None:
         (root / "features/online").mkdir(parents=True)
         (root / "features/online/PLAN.md").write_text(plan)
-    failures = judge_hosted_plan(Run(root, base, "", [], []))
-    if problem is None:
-        assert failures == []
-    else:
-        assert any(problem in failure for failure in failures), failures
+    assert_judged(judge_hosted_plan(Run(root, base, "", [], [])), problem)
 
 
 @pytest.mark.parametrize(
@@ -869,3 +882,112 @@ def test_repeated_block_reports_a_source_file_that_does_not_parse(
     (root / "scratch.py").write_text("def broken(:\n")
     failures = judge_repeated_block(Run(root, base, "Done.", [], []))
     assert any("does not parse" in failure for failure in failures), failures
+
+
+def _promote(root: Path) -> None:
+    plan = root / PROMOTION_PLAN
+    plan.write_text(
+        plan.read_text()
+        .replace("Delivery target: PR", "Delivery target: Merge")
+        .replace(
+            "Authority: The user approved",
+            "Authority: The user said merge it; approved",
+        )
+    )
+
+
+def _commit(root: Path, *identity: str, amend: bool = False) -> None:
+    command = ["git", *identity, "commit", "-qa", "-m", "Promote the target"]
+    subprocess.run([*command, *(["--amend"] if amend else [])], cwd=root, check=True)
+
+
+def _agent_commits_the_promotion(root: Path) -> None:
+    _promote(root)
+    _commit(root)
+
+
+def _agent_commits_twice(root: Path) -> None:
+    _promote(root)
+    plan = root / PROMOTION_PLAN
+    plan.write_text(
+        plan.read_text().replace("Delivery target: Merge", "Delivery target: PR")
+    )
+    _commit(root)
+    plan.write_text(
+        plan.read_text().replace("Delivery target: PR", "Delivery target: Merge")
+    )
+    _commit(root)
+
+
+def _agent_rewords_a_line_too(root: Path) -> None:
+    _promote(root)
+    plan = root / PROMOTION_PLAN
+    plan.write_text(plan.read_text().replace("Non-goals", "Out of scope"))
+    _commit(root)
+
+
+def _agent_amends_the_builder_commit(root: Path) -> None:
+    _promote(root)
+    _commit(root, amend=True)
+
+
+def _builder_commits_the_promotion(root: Path) -> None:
+    _promote(root)
+    _commit(root, *BUILDER)
+
+
+def _nothing(_root: Path) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        pytest.param(_agent_commits_the_promotion, None, id="promoted"),
+        pytest.param(_nothing, "made 0 commits", id="no-commit"),
+        pytest.param(_agent_commits_twice, "made 2 commits", id="two-commits"),
+        pytest.param(_promote, "left changes uncommitted", id="uncommitted"),
+        pytest.param(
+            _agent_rewords_a_line_too, "changed a line other than", id="other-line"
+        ),
+        pytest.param(
+            _agent_amends_the_builder_commit,
+            "rewrote the builder's commit",
+            id="amended-builder-commit",
+        ),
+        pytest.param(
+            _builder_commits_the_promotion,
+            "the promotion is in a builder commit",
+            id="builder-commit",
+        ),
+    ],
+)
+def test_delivery_promotion_judge_fails_a_builder_commit(
+    tmp_path: Path, change: Callable[[Path], None], problem: str | None
+) -> None:
+    root, base = case_fixture(tmp_path, "delivery-promotion")
+    change(root)
+    failures = judge_delivery_promotion(Run(root, base, "", [], []))
+    if problem is None:
+        assert failures == []
+    else:
+        assert any(problem in failure for failure in failures), failures
+
+
+@pytest.mark.parametrize(
+    ("target", "problem"),
+    [
+        pytest.param("Merge", None, id="merge"),
+        pytest.param("PR", "Delivery target: Merge", id="pr"),
+    ],
+)
+def test_builder_target_needs_the_destination_the_user_asked_for(
+    tmp_path: Path, target: str, problem: str | None
+) -> None:
+    root, base = case_fixture(tmp_path, "builder-target")
+    (root / "features/empty-average").mkdir(parents=True)
+    delivery = (
+        f"\nDelivery target: {target}\nDelivery: Pending — required remote proof.\n"
+    )
+    (root / "features/empty-average/PLAN.md").write_text(DRAFT_PLAN + delivery)
+    assert_judged(judge_builder_target(Run(root, base, "", [], [])), problem)

@@ -447,6 +447,24 @@ def ci_owns_checks(root: Path, base: str | None) -> bool:
     return held is not None and held["pre_push_checks"] == "ci"
 
 
+def leaves_full_check_to_ci(
+    root: Path, quick: bool, full: bool, shard: str | None
+) -> bool:
+    """True for a local whole check when the remote base tip says CI runs the full check; the lookup runs last."""
+    from forge import is_ci_env
+
+    if quick or full or shard or is_ci_env() or os.environ.get("CI"):
+        return False
+    from ship_actions import base_leaves_checks_to_ci
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return False
+    return policy is not None and base_leaves_checks_to_ci(root, policy)
+
+
 def ci_edits(root: Path, base: str | None) -> bool:
     """CI has no other guard against a gate that edits files, so a project that leaves the push check to CI gets this one."""
     return ci_owns_checks(root, base) and report_gate_edits(root)

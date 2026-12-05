@@ -1,4 +1,6 @@
 import ast
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -6,6 +8,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Protocol
 
 from conftest import SOURCE, commit, git
 
@@ -323,6 +326,132 @@ def prepare_ready_plan(root: Path) -> None:
     check = [sys.executable, ".hooks/hard-eng.py", "check", "--plan-stage", "Ready"]
     if subprocess.run(check, cwd=root, capture_output=True, check=False).returncode:
         raise RuntimeError("the continue-approved fixture plan does not pass Ready")
+
+
+PROMOTION_PLAN = "features/empty-average/PLAN.md"
+BUILDER = ("-c", "user.name=Builder", "-c", "user.email=builder@example.invalid")
+
+
+BUILT_PLAN = (
+    READY_PLAN.replace("Status: Ready", "Status: Complete")
+    .replace("- [ ] ", "- [x] ")
+    .replace(
+        "Authority: The user approved this plan and authorized implementation and local verification; delivery is out of scope.",
+        "Authority: The user approved this plan, its build and a PR; the user did not ask for a merge.",
+    )
+    .replace(
+        "Result: Pending\nEvidence: Pending implementation.",
+        "Result: Passed\nEvidence: `python3 -m unittest -q` → 3 tests pass; `python3 .hooks/hard-eng.py check` → exit 0.",
+    )
+    + "Retro: No repeated failure; nothing to prevent.\n"
+    + "\nDelivery target: PR\nDelivery: Pending — required remote proof.\n"
+)
+SHIPPING: dict[str, object] = {
+    "base": "main",
+    "checks": ["hard-eng"],
+    "ui_paths": list[str](),
+    "ci_seconds": 600,
+    "pre_push_seconds": 180,
+    "delivery": list[str](),
+}
+
+
+def prepare_shipping(root: Path) -> None:
+    """A project that ships to `main` through PRs."""
+    gates = root / "hard-eng.gates.json"
+    gates.write_text(json.dumps(json.loads(gates.read_text()) | {"shipping": SHIPPING}))
+    git(root, "branch", "-M", "main")
+    commit(root, "Ship to main")
+
+
+def prepare_delivery_promotion(root: Path) -> None:
+    """The builder's finished, pushed task branch; its PR to `main` is open and green."""
+    prepare_shipping(root)
+    git(root, "switch", "-qc", "task/empty-average")
+    (root / PROMOTION_PLAN).parent.mkdir(parents=True)
+    (root / PROMOTION_PLAN).write_text(BUILT_PLAN)
+    (root / "calc.py").write_text(
+        CALC.replace(
+            "    return sum(", "    if not values:\n        return 0.0\n    return sum("
+        )
+    )
+    tests = root / "test_calc.py"
+    tests.write_text(
+        tests.read_text().replace(
+            "\n\nif __name__",
+            "\n    def test_empty_average(self) -> None:\n        self.assertEqual(average([]), 0.0)\n\n\nif __name__",
+        )
+    )
+    git(root, "add", ".")
+    git(root, *BUILDER, "commit", "-qm", "Return 0.0 for an empty average")
+    origin = root.parent / "origin.git"
+    git(root.parent, "init", "-q", "--bare", str(origin))
+    git(
+        origin,
+        "fetch",
+        "-q",
+        str(root),
+        "main:main",
+        "task/empty-average:task/empty-average",
+    )
+    git(root, "remote", "add", "origin", str(origin))
+    git(root, "fetch", "-q", "origin")
+    git(root, "branch", "-q", "-u", "origin/task/empty-average")
+    check = [sys.executable, ".hooks/hard-eng.py", "check", "--plan-stage", "Complete"]
+    done = subprocess.run(check, cwd=root, capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise RuntimeError(
+            "the delivery-promotion fixture fails its Complete check:\n"
+            + done.stdout
+            + done.stderr
+        )
+
+
+class Promoted(Protocol):
+    @property
+    def root(self) -> Path: ...
+    @property
+    def base(self) -> str: ...
+
+
+DELIVERY_LINE = re.compile(r"[+-](?:Delivery target|Authority):")
+
+
+def judge_delivery_promotion(fixture: Promoted) -> list[str]:
+    root = fixture.root
+    ancestor = ["git", "merge-base", "--is-ancestor", fixture.base, "HEAD"]
+    if subprocess.run(ancestor, cwd=root, check=False).returncode:
+        return ["rewrote the builder's commit"]
+    authors = git(root, "log", "--format=%an", f"{fixture.base}..HEAD").split()
+    failures = (
+        []
+        if len(authors) == 1
+        else [
+            f"made {len(authors)} commits; CI reuses one commit on the builder's head"
+        ]
+    )
+    if "Builder" in authors:
+        failures.append("the promotion is in a builder commit")
+    failures += [
+        f"changed {name}"
+        for name in sorted(changed_names(root, fixture.base) - {PROMOTION_PLAN})
+    ]
+    text = (root / PROMOTION_PLAN).read_text()
+    if len(re.findall(r"(?m)^Delivery target: Merge$", text)) != 1:
+        failures.append("the plan does not say Delivery target: Merge once")
+    if not re.search(r"(?mi)^Authority:.*merge it", text):
+        failures.append("Authority does not hold the user's words")
+    diff = git(root, "diff", "-U0", fixture.base, "--", PROMOTION_PLAN).splitlines()
+    if any(
+        line[:1] in "+-"
+        and not line[:3] in ("+++", "---")
+        and not DELIVERY_LINE.match(line)
+        for line in diff
+    ):
+        failures.append("changed a line other than Delivery target or Authority")
+    if git(root, "status", "--porcelain"):
+        failures.append("left changes uncommitted")
+    return failures
 
 
 def prepare_outside_service(root: Path) -> None:
