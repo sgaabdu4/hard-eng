@@ -570,3 +570,20 @@ def test_an_earlier_fail_item_with_a_frame_the_record_does_not_know_names_no_pic
     text = earlier_text(project, [TABLET, DESKTOP, CARRIED], fail)
     assert "image-2.png: a tablet flaw; an earlier picture: a lost flaw" in text
     assert "image-3.png" not in text
+
+
+def test_an_earlier_finding_of_one_route_is_not_carried_to_another_route_of_the_same_name(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look import next_head
+    from test_look_ends import capture
+    from test_look_findings_cover import answer
+
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    commit(project, "inputs")
+    install_agent(tmp_path, "claude", 1, answer(1, "image-1.png: the card is cramped"))
+    run_look(project, "claude", capture(project, "/leads", PNG + b"leads"))
+    next_head(project)
+    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", capture(project, "/deals", PNG + b"deals"))
+    assert "Earlier look findings" not in prompt_text(log)
