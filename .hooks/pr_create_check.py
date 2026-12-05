@@ -89,6 +89,26 @@ def _body_file(arguments: list[str], create: bool) -> str | None:
     return None
 
 
+def _runs_shell_text(command: str) -> bool:
+    """Whether bash reads a shell mark or a comment: outside quotes, or `$` or a backtick inside double quotes, escaped too, because shlex keeps that backslash and bash drops it."""
+    quote, escaped, word_start = "", False, True
+    for letter in command:
+        if quote == '"' and letter in "$`":
+            return True
+        if escaped:
+            escaped = False
+        elif letter == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            quote = "" if letter == quote else quote
+        elif letter in "'\"":
+            quote = letter
+        elif SHELL_MARKS.match(letter) or (letter == "#" and word_start):
+            return True
+        word_start = not quote and letter.isspace()
+    return False
+
+
 def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     """Why a Bash command that opens a PR or sets its body is refused; None for any other command."""
     try:
@@ -100,7 +120,7 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         return None
     joined = command.replace("\\\n", " ")
     plain = len(segments) == 1 and segments[0][:2] == ["gh", "pr"]
-    if not plain or SHELL_MARKS.search(joined):
+    if not plain or _runs_shell_text(joined):
         return f"this command opens or edits a PR inside other shell text. {PASS_FORM}"
     arguments = shlex.split(joined)[3:]
     named = _repository(arguments)
