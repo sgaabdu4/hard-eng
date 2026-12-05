@@ -191,4 +191,26 @@ def active_plan_errors(
             plans._collect(
                 errors, lambda: plans.proof(verification, {"Passed"}), "Verification: "
             )
+            if changed:
+                errors.extend(cited_run_errors(path, verification))
     return errors
+
+
+def cited_run_errors(path: Path, verification: str) -> list[str]:
+    """A Passed E2E line that cites a CI run needs that run to have passed on this commit."""
+    try:
+        kind, text = run_line(verification, E2E, "Complete")
+    except ValueError:
+        return []
+    if kind != "Passed" or "/actions/runs/" not in text:
+        return []
+    from plan_ci_run import ci_run_errors
+    from shipping import ShippingError, git
+
+    try:
+        root = Path(git(path.parent, "rev-parse", "--show-toplevel").strip())
+    except ShippingError as error:
+        return [
+            f"Verification: plan E2E cites a CI run, and the plan is in no checkout: {error}"
+        ]
+    return [f"Verification: {error}" for error in ci_run_errors(root, text)]

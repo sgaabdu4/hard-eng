@@ -20,6 +20,10 @@ Plan-only edits after a matching passed baseline → use the same stage command 
 
 The check validates structure + declarations, not evidence truth, approval, relevance or delivery chronology. A passing Draft/Ready run is not implementation completion. Baseline Exception is rejected. If the Ready or Complete command fails, return the same plan to Draft with the actual blocker; do not replace failure with N/A or leave a false Ready/Complete claim. Starting failures follow [baseline repair](#baseline-repair); build regressions stay in their current effort. Neither route may weaken checks to bypass actual findings.
 
+## Cited CI run
+
+The `E2E:` line may cite the CI run of the full suite instead of a local run: `E2E: Passed — CI <run URL> on <40-character commit>: <journey and result>`. A changed Complete plan that cites a run is checked on GitHub with the call that `ship ready` makes. It passes only when the run belongs to `origin`, finished and passed, and tested that commit; every `shipping.checks` check passed on it with none skipped; and the commit is `HEAD` or an earlier commit that only plan files differ from. A run of another commit, a failed or unfinished run, or a skipped check is not proof: push, let CI finish on the final commit, then cite that run.
+
 ## Baseline repair
 
 ```mermaid
