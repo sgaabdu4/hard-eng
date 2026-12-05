@@ -27,6 +27,9 @@ Authority: The coordinator gave the brief; the branch is not pushed here.
 - [ ] The weights come from measured JUnit times, and each shard is within 10% of the mean → `tests/test_shard_workflow.py::test_the_committed_weights_name_every_test_file_and_split_the_shards_evenly`
 - [ ] `shard-times` writes the mean time of each file over the runs, scales a file no run has, and drops a deleted file → `tests/test_shard_workflow.py::test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has`
 - [ ] The test PNG reader returns the same rows as before for every filter kind, and runs faster → real browser images in `tests/test_browser.py::test_capture_places_fixed_bars_once_at_their_edge` and `tests/test_browser.py::test_measure_records_an_open_session_state`, which read real captured images with `decode`
+- [ ] The language scan test is gone, since the chunked scan reads the same fixtures with every rule → `tests/test_hot_paths.py::test_each_rule_finds_exactly_the_annotated_lines` + `tests/test_hot_paths.py::test_the_annotated_chunks_cover_every_fixture_and_every_rule`
+  Removed test: tests/test_hot_path_languages.py :: test_the_findings_scan_finds_exactly_the_annotated_lines_of_its_language :: tests/test_hot_paths.py::test_each_rule_finds_exactly_the_annotated_lines scans the same annotated fixtures with no language filter and needs every finding on its line; test_the_annotated_chunks_cover_every_fixture_and_every_rule proves the chunks hold each fixture and each rule
+- [ ] The nine contrast rows that expect no finding share one page, and a weak-contrast case on it fails the page → `tests/test_ui_missed_faults.py::test_text_under_the_contrast_floor_gives_one_finding` (the shared row; mutation run: a #ccc text on it gave [1, 1, 1])
 
 ## Baseline + execution
 
