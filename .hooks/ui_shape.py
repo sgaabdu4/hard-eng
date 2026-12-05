@@ -2,14 +2,19 @@
 
 import json
 
+from ui_alignment import ALIGNMENT_RULES, alignment_script
 from ui_spacing import SPACING_RULES, spacing_script
 
 GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1}
-GEOMETRY_RULES = {
-    "off-scale-radius": "Design system",
-    "nested-radius": "Design system",
-    "radius-mix": "Design system",
-} | SPACING_RULES
+GEOMETRY_RULES = (
+    {
+        "off-scale-radius": "Design system",
+        "nested-radius": "Design system",
+        "radius-mix": "Design system",
+    }
+    | SPACING_RULES
+    | ALIGNMENT_RULES
+)
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const shownOf = memo(shown);
@@ -70,6 +75,26 @@ for (const [parent, own] of kids) {
   }
   for (const group of bySign.values()) if (group.length > 1) repeated.push(group);
 }
+const firstTextOf = memo((el) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n = walker.nextNode();
+  for (let i = 0; n && i < 20; i++, n = walker.nextNode()) {
+    const at = n.nodeValue.trim() && n.parentElement && info.get(n.parentElement);
+    if (!at) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = [...range.getClientRects()].find((q) => q.width > 0);
+    if (r) return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, s: at.s, el: n.parentElement };
+  }
+  return null;
+});
+const hasText = memo((el) => { for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) return true; return false; });
+const LANDMARKS = "main,nav,aside,header,footer,[role=main],[role=navigation],[role=region]";
+const cont = new Map();
+for (const el of els) {
+  const p = el.parentElement;
+  cont.set(el, !p || p === document.body ? document.body : box.has(p) || p.matches(LANDMARKS) ? p : cont.get(p) || document.body);
+}
 const once = new Set();
 const report = (item) => {
   const key = JSON.stringify(item);
@@ -126,5 +151,8 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
     """The geometry rules of a page: the shared element pass, then each rule family."""
     wanted = {group: scale.get(group, []) for group in ("spacing", "rounded")}
     return (
-        BASE_JS.replace("SCALE_JSON", json.dumps(wanted)) + SHAPE_JS + spacing_script()
+        BASE_JS.replace("SCALE_JSON", json.dumps(wanted))
+        + SHAPE_JS
+        + spacing_script()
+        + alignment_script()
     )

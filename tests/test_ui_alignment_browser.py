@@ -94,10 +94,10 @@ def test_a_second_line_9px_in_inside_a_cell_passes(
 
 
 PAGE_BOXES = (
-    "main{padding:24px 24px 24px 298px}.tabs a{margin-right:16px}"
+    "main{padding:24px 24px 24px 322px}.tabs a{margin-right:16px}"
     ".bar,.row{display:block;margin:0 0 4px;border:{edge} solid transparent;padding:6px 12px}"
     ".bar{background:#e8eef7}.row{border-bottom:1px solid #ddd}.picked{background:#dbe6f6}"
-    ".pull{margin-left:-12px}"
+    ".pull{margin-left:-12px;border-left-width:0}"
     "input{display:block;box-sizing:border-box;width:240px;margin:0 0 4px;border:1px solid #888;padding:6px 12px;font:inherit}"
 )
 BOX_BODY = (
@@ -222,7 +222,8 @@ def test_a_cell_baseline_off_by_3px_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     body, css = grid(
-        [["Name", "Owner"], ["Ann", "Bo"]], "td:nth-child(2){padding-top:7px}"
+        [["Name", "Owner"], ["Ann", "Bo"]],
+        "td{vertical-align:top}td:nth-child(2){padding-top:7px}",
     )
     items = found(measure_html(tmp_path, site, browser, body, css), "cell-baseline")
     assert len(items) == 1

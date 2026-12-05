@@ -16,6 +16,7 @@ TAKING_FILES = frozenset(
         ".hooks/ui_rows.py",
         ".hooks/ui_shape.py",
         ".hooks/ui_spacing.py",
+        ".hooks/ui_alignment.py",
         ".hooks/ui_tokens.py",
         ".hooks/ui_exempt.py",
         ".hooks/tool_setup.py",
