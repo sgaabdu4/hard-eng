@@ -1,13 +1,13 @@
 """A Semgrep scan that ran out of time on named files runs again with Semgrep's own include option for each left file, and a file fails the gate only when every scan ran out of time on it."""
 
 import json
-import subprocess
 from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import IO, NamedTuple
 
 import pytest
+from conftest import init
 from gate_config import Gate, Group, JsonObject, JsonValue
 
 SCAN = [
@@ -360,9 +360,9 @@ def test_the_retry_command_only_adds_an_include_for_each_left_file(
 
 
 def git_folder(tmp_path: Path, folder: str) -> Path:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / folder).mkdir(parents=True)
-    return tmp_path / folder
+    init(tmp_path / "repo")
+    (tmp_path / "repo" / folder).mkdir(parents=True)
+    return tmp_path / "repo" / folder
 
 
 def test_each_include_is_anchored_at_the_project_root_below_the_package_folder(
@@ -381,7 +381,7 @@ def test_a_report_path_outside_the_package_folder_gets_the_include_from_the_proj
     from hot_paths import semgrep_retry_command
 
     directory = git_folder(tmp_path, "tests")
-    left = {"../.hooks/x.py", str(tmp_path / ".hooks/y.py"), "./z.py"}
+    left = {"../.hooks/x.py", str(directory.parent / ".hooks/y.py"), "./z.py"}
     command = semgrep_retry_command(["semgrep", "scan", "../.hooks"], left, directory)
     assert sorted(command[2:5]) == [
         "--include=/.hooks/x.py",
