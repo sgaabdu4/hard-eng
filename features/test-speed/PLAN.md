@@ -1,0 +1,54 @@
+# Test suite speed: even shards and fewer slow, repeated tests
+
+Status: Ready
+
+## Outcome + scope
+
+The Hard Eng test jobs finish in the same time on every shard, and the slowest repeated tests do less work, with the same proof. Non-goals: new test machinery beyond one weights command; changes to other gates.
+
+## Sources + coverage
+
+Sources: N/A — the request is the only source: the maintainer's request to remove low-value tests and make CI fast with no loss of proof, with a test audit of the 2026-12-05 CI runs.
+
+## Repository context
+
+Owners: `.hooks/shards.py` owns the shard split and its weights; `hard-eng.shard-times.json` holds them; `tests/` owns each test named below.
+Same cause: the weights file was written by hand, so shards ran 223 to 1,234 worker-seconds and 47 files had no weight. The command writes the file from CI JUnit times, and a fast test fails when a file has no weight or the split is uneven.
+Single source: the weights live only in `hard-eng.shard-times.json`; `shard_weights` and the new command share `scaled_weights`.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: The coordinator gave the brief; the branch is not pushed here.
+
+## Acceptance + steps
+
+- [ ] The weights come from measured JUnit times, and each shard is within 10% of the mean → `tests/test_shard_workflow.py::test_the_committed_weights_name_every_test_file_and_split_the_shards_evenly`
+- [ ] `shard-times` writes the mean time of each file over the runs, scales a file no run has, and drops a deleted file → `tests/test_shard_workflow.py::test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has`
+- [ ] The test PNG reader returns the same rows as before for every filter kind, and runs faster → real browser images in `tests/test_browser.py::test_capture_places_fixed_bars_once_at_their_edge` and `tests/test_browser.py::test_measure_records_an_open_session_state`, which read real captured images with `decode`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: Starting command: the focused tests of each touched file on `origin/develop` 26b05f456 passed before the edits.
+Execution: One builder, one commit for each item.
+
+## Risks + recovery
+
+The weights come from a CI run before these changes, so the first split is a little off for the files this PR speeds up. Recovery: run `shard-times` on the first CI run of this PR.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — the change is test code and the weights file, proved by the tests above.
+Real service: N/A — no service is called.
+Retro: Required on Complete plans.
+
+Delivery target: PR
+Delivery: Pending — required remote proof.

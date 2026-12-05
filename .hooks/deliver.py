@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, tool-pins, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
@@ -20,6 +20,10 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "tool-pins",
         help="Report each pinned tool that trails its newest stable release; exit 1 unless a dated hold names it",
     )
+    add_parser(
+        "shard-times",
+        help="Rewrite hard-eng.shard-times.json from the JUnit files or folders of CI runs",
+    ).add_argument("runs", nargs="*", type=Path)
     add_parser(
         "hot-paths",
         help="List known slow patterns in the named files, else the whole repository",
@@ -108,6 +112,10 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
         from tool_pins import tool_pins_command
 
         return tool_pins_command()
+    if args.command == "shard-times":
+        from shards import shard_times_command
+
+        return shard_times_command(root, args.runs)
     if args.command == "hot-paths":
         from hot_paths import scan_all
 

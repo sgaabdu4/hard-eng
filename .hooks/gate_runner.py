@@ -972,6 +972,7 @@ DELIVER_COMMANDS = frozenset(
         "ci-usage",
         "hot-paths",
         "tool-pins",
+        "shard-times",
         "pr-text",
         "text-walls",
         "ui-library",

@@ -380,6 +380,7 @@ flowchart LR
 | `python3 .hooks/hard-eng.py text-walls` | List UI text over caps (`--stdin` for server-built strings). |
 | `python3 .hooks/hard-eng.py hot-paths` | List `HE-HOT-PATH` and SQL RLS findings. |
 | `python3 .hooks/hard-eng.py tool-pins` | In this repository: list each pinned tool that trails its newest stable release, unless a dated hold names it. |
+| `python3 .hooks/hard-eng.py shard-times <run folder or junit file>...` | Rewrite `hard-eng.shard-times.json`, the shard weights, from the mean time of each test file in CI runs; a file in no run keeps its weight or scales by size. |
 | `python3 .hooks/hard-eng.py bloat-audit` | Rank test-only modules, thin wrappers, and pass-through candidates. |
 | `python3 .hooks/hard-eng.py bug-audit` | Rank surviving bug-fix hotspots lacking property-based tests. |
 | `python3 .hooks/hard-eng.py mutation --base <ref>` | Flag untested changed lines via small injected faults. |

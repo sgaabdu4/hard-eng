@@ -150,7 +150,10 @@ def shard_weights(
     root: Path, group: Group, base: Path, sizes: dict[str, int]
 ) -> dict[str, int]:
     """Use committed deterministic millisecond weights when present, scaling size for new files."""
-    times = _load_shard_times(root, group, base)
+    return scaled_weights(_load_shard_times(root, group, base), sizes)
+
+
+def scaled_weights(times: dict[str, int], sizes: dict[str, int]) -> dict[str, int]:
     if not times:
         return sizes
     known = {
@@ -166,6 +169,62 @@ def shard_weights(
         name: known[name] if name in known else max(1, (size * total_ms) // total_bytes)
         for name, size in sizes.items()
     }
+
+
+def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float]:
+    """Worker seconds of each test file in one run: a JUnit file, or a folder of them."""
+    seconds: dict[str, float] = {}
+    for path in [run] if run.is_file() else sorted(run.rglob(Path(report).name)):
+        for case in junit_root(path).iter("testcase"):
+            parts = case.get("classname", "").split(".")
+            while parts and "/".join(parts) + ".py" not in names:
+                parts.pop()
+            if parts:
+                name = "/".join(parts) + ".py"
+                seconds[name] = seconds.get(name, 0.0) + float(case.get("time", 0))
+    return seconds
+
+
+def shard_times_command(root: Path, runs: list[Path]) -> int:
+    """Rewrite the committed weights from the mean time of each file over the given runs; a file in no run keeps its weight, else scales by size."""
+    from gate_config import parse_config
+
+    config = parse_config(
+        (root / "hard-eng.gates.json").read_text(), require_impact_review=False
+    )
+    found = [
+        (group, gate)
+        for group in config["packages"]
+        for gate in group["checks"]
+        if "shards" in gate
+    ]
+    if not found:
+        raise ValueError(
+            'No gate in hard-eng.gates.json holds "shards", so there are no weights to write.'
+        )
+    group, gate = found[0]
+    base, sizes = discover_test_files(root, group, config["packages"])
+    previous = _load_shard_times(root, group, base)
+    taken = [measured_seconds(run, set(sizes), gate["report"]["tests"]) for run in runs]
+    times: dict[str, int] = {}
+    for name in sizes:
+        seen = [run[name] for run in taken if name in run]
+        if seen:
+            times[name] = max(1, round(1000 * sum(seen) / len(seen)))
+        elif name in previous:
+            times[name] = previous[name]
+    weights = scaled_weights(times, sizes)
+    (root / group["path"] / SHARD_TIMES_FILE).write_text(
+        json.dumps(dict(sorted(weights.items())), indent=2) + "\n"
+    )
+    print(
+        f"Wrote {len(weights)} weights to {SHARD_TIMES_FILE}: "
+        f"{sum(name in times for name in weights)} from times, "
+        f"{sum(name not in times for name in weights)} scaled by size, "
+        f"{len(set(previous) - set(weights))} removed.",
+        flush=True,
+    )
+    return 0
 
 
 def _pytest_table(path: Path) -> dict[str, object] | None:
