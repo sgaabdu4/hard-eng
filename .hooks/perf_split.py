@@ -117,14 +117,3 @@ def leave_out_performance(
         flush=True,
     )
     return changed
-
-
-def leave_out_tests(
-    root: Path, command: list[str], group: Group, gate: Gate, related: bool
-) -> list[str]:
-    """What a tests gate leaves out: the files of child groups, then the files that the performance gate runs."""
-    from python_setup import leave_out_children
-
-    return leave_out_performance(
-        root, leave_out_children(root, command, group, gate), group, gate, related
-    )
