@@ -140,25 +140,16 @@ def test_the_retry_is_the_first_command_plus_one_include_for_each_left_file(
 def test_a_gate_with_its_own_include_retries_unchanged_because_semgrep_joins_includes(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    command = [*SCAN[:-1], "--include=*.py", "."]
-    failed, seen = gate_run(runner, monkeypatch, [ON_A, CLEAN_A], command)
-    assert not failed
-    assert seen[1] == seen[0]
-
-
-def test_a_retry_that_reuses_the_command_asks_git_for_no_folder(
-    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
     import hot_paths
 
     asked: list[Path] = []
-    real = hot_paths.git_prefix
+    real = hot_paths.show_prefix
 
-    def spy(directory: Path) -> str:
+    def spy(directory: Path) -> str | None:
         asked.append(directory)
         return real(directory)
 
-    monkeypatch.setattr(hot_paths, "git_prefix", spy)
+    monkeypatch.setattr(hot_paths, "show_prefix", spy)
     command = [*SCAN[:-1], "--include=*.py", "."]
     failed, seen = gate_run(runner, monkeypatch, [ON_A, CLEAN_A], command)
     assert not failed
@@ -356,7 +347,9 @@ def test_the_retry_command_only_adds_an_include_for_each_left_file(
 ) -> None:
     from hot_paths import semgrep_retry_command
 
-    assert semgrep_retry_command(command, {"a.py"}, git_folder(tmp_path, ".")) == expected
+    assert (
+        semgrep_retry_command(command, {"a.py"}, git_folder(tmp_path, ".")) == expected
+    )
 
 
 def git_folder(tmp_path: Path, folder: str) -> Path:
