@@ -48,6 +48,7 @@ PROOF_KINDS = {
     "Alignment": ("measured", "judgement"),
     "Spacing": ("judgement",),
     "Design system": ("judgement",),
+    "Craft": ("judgement",),
     "Messages": ("judgement",),
     "States": ("test",),
     "Time": ("test",),
