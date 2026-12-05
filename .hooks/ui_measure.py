@@ -337,11 +337,15 @@ const cornersOf = (el) => {
 const spread = (values) => Math.max(...values) - Math.min(...values);
 const labelText = (m) => {
   const walker = document.createTreeWalker(m, NodeFilter.SHOW_TEXT);
+  const box = m.getBoundingClientRect();
   let out = "";
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     let shownHere = true;
     for (let e = n.parentElement; shownHere && e; e = e === m ? null : e.parentElement) shownHere = drawn(e) && !e.matches("[aria-hidden=true]");
-    if (shownHere) out += n.nodeValue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (shownHere && r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom) out += n.nodeValue;
   }
   return out.trim();
 };

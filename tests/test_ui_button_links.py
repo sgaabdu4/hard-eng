@@ -307,6 +307,17 @@ SIBLINGS = {
         ),
         0,
     ),
+    "round-link-with-an-indented-out-label-is-icon-only": (
+        bar(
+            link(
+                "Settings",
+                f"{LINK};height:44px;width:44px;font-size:14px;border-radius:50%;"
+                f"text-indent:-9999px;overflow:hidden;{BORDERED}",
+            ),
+            button("Secondary action"),
+        ),
+        0,
+    ),
     "round-link-with-a-visible-label-is-compared": (
         bar(
             link(
