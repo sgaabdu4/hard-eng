@@ -484,7 +484,7 @@ def frame_routes(
         digest = str(item.get("sha256"))
         if frame := wanted.get((str(item.get("image")), digest)):
             routes.setdefault(frame, route)
-        else:
+        elif route:
             for each in digests.get(digest, ()):
                 by_bytes.setdefault(each, set()).add(route)
     for frame, found in by_bytes.items():
