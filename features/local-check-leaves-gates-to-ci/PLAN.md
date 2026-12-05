@@ -73,11 +73,14 @@ N/A — no screen; the change is a check's scope and one printed line.
 Result: Pending
 Evidence: Builder run, 2026-12-05; the full check, the Reader, the review and the CI run are still to come.
 - Build step 1: the hot-path Semgrep rules join a scan only inside a `security` gate (`semgrep_options`), and the `hot-paths` command is its own entry; no other place in a full local check runs them, so the dropped set stays `tests`, `security` and `performance`.
-- Red first: `tests/test_gate_runner_ci_owned.py` on the hooks of the base commit fails all 6 tests (the tests gate set was empty, the gates still started, `--full` was an unknown option).
+- Red first: `tests/test_gate_runner_ci_owned.py` on the hooks of the base commit fails all 6 tests: no CI line was printed, the marker gates still started, and `--full` was an unknown option. The CI-run and unreadable-remote tests fail only at their control step, because "runs every gate" already held on the base.
 - Green: the same 6 tests pass on the change; 1,042 focused tests pass (the new file, push check, shard, gate speed, skill links, plan, scaffold and every test that names an edited file).
 - Each test runs the real `check` entry on a fixture repository with a real remote; the `tests` and `security` marker gates have no valid report, so the full-run tests count started gates from the `CHECK` lines, and the pass and record tests use the `performance` gate.
 - Share of the dropped gates: see Repository context (66% and 86% of gate seconds).
 - Limit: a kept Fallow health gate may read coverage that an earlier test run wrote, because the tests gate no longer runs; the `--static` run has the same input.
+- Cost: the new test file takes about 40 s on parallel workers; each real `check` run spends 18 to 30 s, mostly where mise prepares gitleaks, actionlint and uv; the secrets-history role needs the real `gitleaks git .` command, so a tool-free gate is refused.
+- Open risk: a non-quick local `check` that reads exit 0 as a whole pass now gets a partial run under a CI-owned base: the full check in `release_canary.py` and the mutation precheck in `ship_actions.py`.
+- Local `check --static` still runs the `security` gate, because static counts as quick.
 - Not probed: the read-only probe of both CI-owned projects at their base branch (row 7 stays open).
 E2E: N/A — no user journey; the tests run the real `check` entry with a fixture repository.
 Real service: N/A — no outside service.
