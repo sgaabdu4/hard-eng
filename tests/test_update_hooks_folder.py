@@ -57,7 +57,8 @@ def installed_project(
         capture_output=True,
     )
     copy_product_docs(project)
-    git(project, "rm", "-q", f"{hooks}/post-checkout")
+    for name in hook_chain.WORKTREE_HOOKS:
+        git(project, "rm", "-q", "--ignore-unmatch", f"{hooks}/{name}")
     commit(project, "installed before the worktree launcher")
     add_origin(project)
     return project
