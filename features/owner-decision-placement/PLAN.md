@@ -5,16 +5,37 @@ Status: Complete
 ## Outcome + scope
 
 An owner's `Decision:` line in the plan's ux_reference section answers two things that loop today:
-- a challenge finding that cites the line or names the element it decides;
-- a measured look item of a placement kind (`far`, `align`, `gap`) when the line names the route and the element and holds a date, through `look --dispute`.
+- a challenge finding that cites the Decision line itself (`<plan>:<line>`);
+- a measured look item of a placement kind (`far`, `align`, `gap`, also when code stamped it) through `look --dispute`, when the line names the exact element in backticks or quotes (for `gap`, the measured pair), names the exact route of the image's capture, and holds a real date in the owner's words.
 
-It never answers `size`, `tap`, contrast or any other measured kind. The answered item stays in the record as "not counted: answered by owner decision <plan:line>".
+It never answers `size`, `tap`, `colour`, `radius`, `weight`, contrast or accessibility items, a finding at a code place, or a finding of a measure rule. A line that lacks the choice, the dash or the owner's words, or that says the approval is still to come, or that sits in a fenced code block, answers nothing. An item that no cited line covers stays open. The answered item stays in the record as "not counted: answered by owner decision <plan:line>".
 
 Non-goals: any weaker rule, a new command or flag.
 
 ## Sources + coverage
 
-Sources: N/A — the request is the only source: the maintainer's brief for the owner-decision slice and its addition for placement items, read in full.
+Sources: the maintainer's brief for the owner-decision slice, read in full; its addition for placement items, read in full; the independent review of 2026-12-05 and the fix-round brief that answers it, read in full.
+
+- A finding that cites the Decision line itself is answered: In scope — A finding on the Decision line itself is answered by it
+- No finding at a code place is answered: In scope — A Decision line that names code places answers no finding there
+- A line without owner's words, outside ux_reference, pending or fenced answers nothing: In scope — A Decision line without the owner's words, or outside the ux_reference section, answers nothing
+- A line that puts the approval off answers nothing: In scope — A Decision line whose owner's words say the approval is still to come answers nothing
+- A fenced example is not an approval: In scope — A Decision line inside a fenced code block is not read
+- A route is read whole: In scope — A route is read whole with its dots and the home route
+- A far item that code stamped can be answered: In scope — A far item that code stamped is answered by a Decision line
+- An align or gap item can be answered: In scope — An align or gap item is answered the same way
+- A tap item is never answered: In scope — A tap item with a matching Decision line still fails
+- Route, element and date are all required: In scope — A Decision line that misses the route, the element or the date answers nothing
+- A decision clears only what it covers: In scope — A Decision line clears only the items of the pages it names
+- A placement decision leaves a judgement item open: In scope — A placement decision leaves a judgement item of the group open
+- The route is the one of the reviewed capture: In scope — The route comes from the capture record of the reviewed image
+- No page below the route: In scope — A Decision line covers the page it names and no page below it
+- Exact element or pair: In scope — A Decision line names the element or the measured pair exactly
+- A real calendar date: In scope — A date that is no day of the calendar answers nothing
+- Rules, captures and image hashes are read once: In scope — A dispute reads the rules, the captures and the images once
+- The review prompt carries the decisions: In scope — The review prompt holds the Decision lines of the plans, also in a closing round
+- The author guidance names one form: In scope — The author guidance names the Decision form beside the decline form
+- look refuses a Decision line that puts the approval off: In scope — look refuses a Decision line whose approval is still to come
 
 ## Repository context
 
@@ -30,23 +51,40 @@ Authority: The maintainer approved the owner-decision fix as its own release, so
 
 ## Acceptance + steps
 
-- [x] One valid `Decision:` line answers a challenge finding that names its element → `tests/test_ship_review_findings.py::test_a_decision_line_that_names_the_element_answers_the_finding`
 - [x] A finding on the Decision line itself is answered by it → `tests/test_ship_review_findings.py::test_a_finding_on_the_decision_line_itself_is_answered_by_it`
-- [x] A Decision line answers only the places it names → `tests/test_ship_review_findings.py::test_a_decision_line_answers_only_the_places_it_names`
-- [x] A Decision line with no owner words, or outside the ux_reference section, answers nothing → `tests/test_ship_review_findings.py::test_a_decision_line_without_the_owners_words_answers_nothing`
-- [x] A far item is answered by a Decision line that names its route and element, and the look block passes → `tests/test_look_decision_placement.py::test_a_far_item_is_answered_by_a_decision_that_names_its_route_and_element`
+- [x] A Decision line that names code places answers no finding there → `tests/test_ship_review_findings.py::test_a_decision_line_that_names_code_places_answers_no_finding_there`
+- [x] A Decision line without the owner's words, or outside the ux_reference section, answers nothing → `tests/test_ship_review_findings.py::test_a_decision_line_without_the_owners_words_answers_nothing`, `tests/test_ship_review_findings.py::test_a_decision_line_outside_the_ux_reference_answers_nothing`
+- [x] A Decision line whose owner's words say the approval is still to come answers nothing → `tests/test_decision_lines.py::test_a_decision_line_that_says_the_approval_is_not_given_yet_is_not_valid`
+- [x] A Decision line inside a fenced code block is not read → `tests/test_decision_lines.py::test_a_decision_line_inside_a_fenced_example_is_not_read`
+- [x] A route is read whole with its dots and the home route → `tests/test_decision_lines.py::test_a_route_is_read_whole_with_dots_and_the_home_route`
+- [x] A far item that code stamped is answered by a Decision line that names its route and element, and the look block passes → `tests/test_look_decision_placement.py::test_a_far_item_that_code_stamped_is_answered_by_a_decision_that_names_its_route_and_element`
+- [x] An align or gap item is answered the same way → `tests/test_look_decision_placement.py::test_an_align_or_gap_item_is_answered_the_same_way`
 - [x] A tap item with a matching Decision line still fails → `tests/test_look_decision_placement.py::test_a_tap_item_with_a_matching_decision_still_fails`
 - [x] A Decision line that misses the route, the element or the date answers nothing → `tests/test_look_decision_placement.py::test_a_decision_that_misses_the_route_the_element_or_the_date_answers_nothing`
+- [x] A Decision line clears only the items of the pages it names → `tests/test_look_decision_reach.py::test_a_decision_clears_only_the_items_of_the_pages_it_names`
+- [x] A placement decision leaves a judgement item of the group open → `tests/test_look_decision_reach.py::test_a_decision_for_a_placement_item_leaves_a_judgement_item_of_the_group_open`
+- [x] The route comes from the capture record of the reviewed image → `tests/test_look_decision_reach.py::test_the_route_comes_from_the_capture_record_of_the_reviewed_image`
+- [x] A Decision line covers the page it names and no page below it → `tests/test_look_decision_reach.py::test_a_decision_covers_the_page_it_names_and_no_page_below_it`
+- [x] A Decision line names the element or the measured pair exactly → `tests/test_look_decision_reach.py::test_a_decision_names_the_element_or_the_measured_pair_exactly`
+- [x] A date that is no day of the calendar answers nothing → `tests/test_look_decision_reach.py::test_a_date_that_is_no_day_of_the_calendar_answers_nothing`
+- [x] A dispute reads the rules, the captures and the images once → `tests/test_look_decision_reach.py::test_a_dispute_reads_the_rules_the_captures_and_the_images_once`
+- [x] The review prompt holds the Decision lines of the plans, also in a closing round → `tests/test_ship_review_findings.py::test_the_review_prompt_holds_the_decision_lines_of_the_plans`, `tests/test_ship_review_findings.py::test_a_closing_round_gets_the_decision_lines_too`
+- [x] The author guidance names the Decision form beside the decline form → `tests/test_ship_review_findings.py::test_the_author_guidance_names_the_decision_form_beside_the_decline_form`
+- [x] look refuses a Decision line whose approval is still to come → `tests/test_decision_lines.py::test_look_refuses_a_decision_line_whose_approval_is_still_to_come`
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: The new tests failed before the fix and passed after it, on the builder's branch.
+Evidence: Each new test was run before its fix. Failed before the fix: the far item that code stamped (refused as code-decided); the code-places finding; seven of the eight pending-approval cases; both fenced-block cases; three of the six route cases (a dotted route, the home route, the home route in backticks); nine reach cases (pages it names, judgement item left open, route from the reviewed capture, a page below the route, a part of a longer name, no quotes, the measured pair, the calendar date, reads once); the three prompt and guidance cases. The look refusal test was added after its fix and was not run red. Passed before the fix, as guards: a finding on the Decision line itself, a line without owner's words, a line outside ux_reference, a finding with no file and line, the valid line with owner's words, a route that ends a sentence, prose with `and/or` and a URL, the whole name of an element, another pair, the page itself and its query, the tap item, the align and gap items, and the cases of a wrong route, element or date in `tests/test_look_decision_placement.py`.
 Execution: One builder wrote the commit; the maintainer moved it onto `develop` as its own release.
 
 ## Risks + recovery
 
-A Decision line could clear a placement item the owner did not mean to keep; it must name the route and the element and hold the owner's words and a date, and accessibility kinds are never answered. Recovery: revert the commit.
+A Decision line could clear a placement item the owner did not mean to keep; it must name the exact route and the exact element in backticks or quotes and hold the owner's words and a real date, and accessibility kinds are never answered. Recovery: revert the commits.
+
+- Review declined: .hooks/look_dispute.py:438 the matcher does not check what the owner approved (centre vs off-centre) :: the decision names the route, the element and the kind, in the owner's words with a date; reading the meaning of the words is model judgement, outside the deterministic scope the maintainer set (2026-12-05: deterministic checks, no guessing).
+- Review declined: .hooks/challenge.py:551 .hooks/challenge.py:84 a paragraph inserted above a Decision line moves its line number :: after the fix a Decision answers only a finding that cites its own line; a moved line gets a new review citation in the next round, which is the existing rule for every cited line.
+- Review declined: .hooks/look_records.py:89 routes are left out of the image key :: the image key change is a separate slice on another branch; this hotfix keeps the develop key.
 
 ## ux_reference
 
@@ -55,10 +93,10 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: On this branch, from `develop`: `tests/test_look_decision_placement.py`, `tests/test_ship_review_findings.py`, `tests/test_look_ends.py` and `tests/test_look_dispute.py` passed (87 tests); `tests/test_skill_links.py`, `tests/test_challenge_carry.py` and `tests/test_capture_freshness.py`, which read the changed skill files, passed (80 tests); all 16 static gates passed. The full suite runs in CI.
+Evidence: Focused tests per fix passed on this branch (`tests/test_look_decision_placement.py`, `tests/test_look_decision_reach.py`, `tests/test_decision_lines.py`, `tests/test_ship_review_findings.py`, `tests/test_look_dispute.py`, `tests/test_look_ends.py`, `tests/test_challenge.py`, `tests/test_challenge_carry.py`, `tests/test_challenge_rules.py`, `tests/test_repointed_old_plans.py`, `tests/test_skill_links.py`, `tests/test_capture_freshness.py`). Reader check on the changed text of `challenge.md` and `checks.md`: five fresh Reader passes, each followed by a rewording; the last pass found no meaning change and no disagreement with the code. Judge cases: `tests/agent_checks.py --judge --case review-only` passed with the Claude client and with the Codex client; that case loads the code-review skill and does not prove that the agent read the two changed reference files. The full suite runs in CI.
 E2E: N/A — the changes are check rules proved by the tests above.
 Real service: N/A — no outside service is called.
-Retro: Escaped bug: no single owner-approval form existed for both checks, so one client release looped about 10 rounds. Fix: one parser read by both checks, with accessibility items never answered.
+Retro: Escaped bug: no single owner-approval form existed for both checks, so one client release looped about 10 rounds, and the first fix did not reach a code-stamped far item. Fix: one parser read by both checks, exact matching, and a test that uses the line that code writes.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
