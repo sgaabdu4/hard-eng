@@ -11,12 +11,15 @@ SPACING_RULES = {
 SPACING_JS = r"""{
 const autoSide = (el, side) => String(el.computedStyleMap().get("margin-" + side)) === "auto";
 const SIDE_NAMES = SIDES_JSON;
+const MARGIN_KEYS = SIDE_NAMES.map((side) => "margin" + side[0].toUpperCase() + side.slice(1));
+const PADDING_KEYS = SIDE_NAMES.map((side) => "padding" + side[0].toUpperCase() + side.slice(1));
 const CONTROLS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"]);
 const inline = (s) => s.display.startsWith("inline");
 if (SCALE.spacing.length) {
+  const offScale = (v) => v > 0 && !near(SCALE.spacing, v);
   const flagSpace = (el, part, value, extra) => {
     const v = Math.abs(value);
-    if (v > 0 && !near(SCALE.spacing, v)) report({ rule: "off-scale-space", at: gist(el), part, px: px1(v), ...extra, scale: SCALE.spacing });
+    if (offScale(v)) report({ rule: "off-scale-space", at: gist(el), part, px: px1(v), ...extra, scale: SCALE.spacing });
   };
   for (const [parent, own] of kids) {
     if (own.length < 2) continue;
@@ -27,14 +30,14 @@ if (SCALE.spacing.length) {
     }
     own.forEach((el, i) => {
       const s = info.get(el).s;
-      SIDE_NAMES.forEach((side, k) => {
-        const horizontal = k % 2 === 1;
+      for (let k = 0; k < 4; k++) {
+        const side = SIDE_NAMES[k];
         const leading = i === 0 && (side === "top" || side === "left");
         const trailing = i === own.length - 1 && (side === "bottom" || side === "right");
-        if (leading || trailing || (horizontal && inline(s))) return;
-        const v = parseFloat(s["margin" + side[0].toUpperCase() + side.slice(1)]) || 0;
-        if (v !== 0 && !autoSide(el, side)) flagSpace(el, "margin", v, { side });
-      });
+        if (leading || trailing || (k % 2 === 1 && inline(s))) continue;
+        const v = Math.abs(parseFloat(s[MARGIN_KEYS[k]]) || 0);
+        if (offScale(v) && !autoSide(el, side)) flagSpace(el, "margin", v, { side });
+      }
     });
   }
   for (const [el, e] of box) {
@@ -42,10 +45,10 @@ if (SCALE.spacing.length) {
     const s = info.get(el).s;
     if (own.length < 2 || CONTROLS.has(el.tagName) || inline(s) || e.b.height < 36) continue;
     let worst = null;
-    SIDE_NAMES.forEach((side) => {
-      const v = parseFloat(s["padding" + side[0].toUpperCase() + side.slice(1)]) || 0;
-      if (v > 0 && !near(SCALE.spacing, v) && (!worst || v > worst.v)) worst = { v, side };
-    });
+    for (let k = 0; k < 4; k++) {
+      const v = parseFloat(s[PADDING_KEYS[k]]) || 0;
+      if (offScale(v) && (!worst || v > worst.v)) worst = { v, side: SIDE_NAMES[k] };
+    }
     if (worst) flagSpace(el, "padding", worst.v, { side: worst.side });
   }
 }
@@ -89,18 +92,8 @@ const partSign = (el) => el.tagName + ":" + kids.get(el).map((c) => c.tagName).j
 const contentLeft = (el) => { const { s, b } = info.get(el); return b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0); };
 const contentRight = (el) => { const { s, b } = info.get(el); return b.right - (parseFloat(s.borderRightWidth) || 0) - (parseFloat(s.paddingRight) || 0); };
 const leftEdgeText = (el) => {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let n = walker.nextNode();
-  for (let i = 0; n && i < 20; i++, n = walker.nextNode()) {
-    if (!n.nodeValue.trim()) continue;
-    const at = n.parentElement && (info.get(n.parentElement) || { s: getComputedStyle(n.parentElement) }).s;
-    if (at && /center|right|end/.test(at.textAlign)) return null;
-    const range = document.createRange();
-    range.selectNodeContents(n);
-    const r = range.getBoundingClientRect();
-    return r.width ? r.left - contentLeft(el) : null;
-  }
-  return null;
+  const t = firstTextOf(el);
+  return t && !/center|right|end/.test(t.s.textAlign) ? t.left - contentLeft(el) : null;
 };
 const dividerOf = (el) => {
   const line = el.querySelector("hr");

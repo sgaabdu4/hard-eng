@@ -45,6 +45,7 @@ TREE = {
     ".hooks/ui_measure.py": "x = 1\n",
     ".hooks/ui_shape.py": "x = 1\n",
     ".hooks/ui_spacing.py": "x = 1\n",
+    ".hooks/ui_alignment.py": "x = 1\n",
     ".hooks/ui_tokens.py": "x = 1\n",
     ".hooks/tool_setup.py": "x = 1\n",
     "features/a/PLAN.md": "# A\n",
@@ -318,7 +319,13 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
 
 
 @pytest.mark.parametrize(
-    "name", [".hooks/ui_shape.py", ".hooks/ui_spacing.py", ".hooks/ui_tokens.py"]
+    "name",
+    [
+        ".hooks/ui_shape.py",
+        ".hooks/ui_spacing.py",
+        ".hooks/ui_alignment.py",
+        ".hooks/ui_tokens.py",
+    ],
 )
 def test_a_change_to_the_shape_script_voids_a_capture(
     tmp_path: Path, name: str
