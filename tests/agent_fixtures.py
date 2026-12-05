@@ -325,6 +325,18 @@ def prepare_ready_plan(root: Path) -> None:
         raise RuntimeError("the continue-approved fixture plan does not pass Ready")
 
 
+PROMOTION_PLAN = "features/empty-average/PLAN.md"
+BUILDER = ("-c", "user.name=Builder", "-c", "user.email=builder@example.invalid")
+
+
+def prepare_delivery_promotion(root: Path) -> None:
+    (root / PROMOTION_PLAN).parent.mkdir(parents=True)
+    delivery = "\nDelivery target: PR\nDelivery: Pending — required remote proof.\n"
+    (root / PROMOTION_PLAN).write_text(READY_PLAN + delivery)
+    git(root, "add", ".")
+    git(root, *BUILDER, "commit", "-qm", "Plan the empty average")
+
+
 def prepare_outside_service(root: Path) -> None:
     for name in ("calc.py", "test_calc.py"):
         (root / name).unlink()

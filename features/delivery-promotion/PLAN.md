@@ -37,18 +37,18 @@ Decisions:
 - Reuse only CI. The review is not carried: `authorize_merge` reads that one word, so the review is the one proof that reads the edited lines (a delta round of a plan line). The local check needs no reuse: under a CI-owned base the local Complete check already leaves the heavy gates to CI (the load fix), and under "local" the push spare already covers an unchanged code tree only by exact commit (kept).
 - CI reuse condition (all must hold), as a new branch of `reused_pull_request` beside the exact-tree path (`_covering_head` demands an equal tree, so it cannot serve here): a `pull_request` `synchronize` event; the event's `after` head has one parent, the event's `before`; `git diff before after` (the workflow fetches full history, `fetch-depth: 0`) touches exactly one task plan (`plans.is_plan_path`: root `PLAN.md` or `features/<slug>/PLAN.md`, never a file under `.agents/`) and only lines that start with `Delivery target:` or `Authority:`; the first parent of the checked-out merge commit is an ancestor of `before`, so the merge CI tested held the same code (git, no call); `before`'s required checks passed (`shipping._checks`, `completed_only`). Then the reuse validates the promoted plan with the same plan check CI runs (`plans.validate_plan`, which reads the target through `ship_scope`), prints that the earlier head's checks cover this plan-line change (not "this exact tree"), and skips the gates through the existing `proven` output; every required job still starts and reports.
 - Calls: the condition reads the event file and local git first and stops at the first failed part, so other PR updates add no call. A promotion makes one check-runs lookup per CI job (13 jobs in Hard Eng's own workflow, paged), in place of 13 full gate runs.
-- GitLab: same condition on merge request pipelines if `gitlab_tools` can read the previous MR head pipeline in one call; else a stated limit.
+- GitLab: stated limit, not built. `gitlab_reused_pull_request` reads push pipelines only, and a merge request event names no earlier head, so finding it takes more than one call. GitHub only.
 - Route: the coordinator thread that holds the user's words makes the promotion commit and runs the merge; HE Ship and the trello-coordinator skill say so.
 
 ## Acceptance + steps
 
-- [ ] A commit that changes only the `Delivery target` and `Authority` lines of one task plan, on top of a head whose required checks passed, reuses that CI pass → `tests/test_ci_reuse_delivery.py::test_a_delivery_line_commit_reuses_the_passed_parent` (new).
-- [ ] Any other change in that commit, a second parent, a failed or missing parent run, a merge base that is not an ancestor, an edit of a file under `.agents/`, or two plans runs the checks again → `tests/test_ci_reuse_delivery.py::test_any_other_change_runs_the_checks_again` (new).
-- [ ] A promoted plan that fails the plan check (a second target line, or `Deploy` with no delivery checks set up) fails CI even when the gates are reused → `tests/test_ci_reuse_delivery.py::test_a_reused_promotion_still_runs_the_plan_check` (new).
-- [ ] A local `check` of the promotion under a CI-owned base runs no heavy gate → existing `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_local_check_starts_no_heavy_gate` passes (load fix, same PR).
+- [x] A commit that changes only the `Delivery target` and `Authority` lines of one task plan, on top of a head whose required checks passed, reuses that CI pass → `tests/test_ci_reuse_delivery.py::test_a_delivery_line_commit_reuses_the_passed_parent` (new).
+- [x] Any other change in that commit, a second parent, a failed or missing parent run, a merge base that is not an ancestor, an edit of a file under `.agents/`, or two plans runs the checks again → `tests/test_ci_reuse_delivery.py::test_any_other_change_runs_the_checks_again` (new).
+- [x] A promoted plan that fails the plan check (a second target line, or `Deploy` with no delivery checks set up) fails CI even when the gates are reused → `tests/test_ci_reuse_delivery.py::test_a_reused_promotion_still_runs_the_plan_check` (new).
+- [x] A local `check` of the promotion under a CI-owned base runs no heavy gate → existing `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_local_check_starts_no_heavy_gate` passes (load fix, same PR).
 - [ ] The plan template and HE Ship say the target is the destination the user asked for → `tests/test_skill_links.py::test_distributed_skill_links_resolve` passes; Reader + one Claude and one Codex judged case before the first review.
 - [ ] The thread that holds the user's words makes the promotion commit → `tests/test_agent_checks.py::test_delivery_promotion_judge_fails_a_builder_commit` (new judge test) and one Claude and one Codex run of the new `delivery-promotion` case in `tests/agent_checks.py`: a coordinator relays "merge it" for a builder's PR whose plan says `Delivery target: PR`; Passed when the coordinator, not the builder, commits the promotion.
-- [ ] No hook gets slower → `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` passes.
+- [x] No hook gets slower → `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` passes.
 
 ## Baseline + execution
 
@@ -67,7 +67,7 @@ N/A — no screen.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Builder run, red first. The 18 cases of the new tests in `tests/test_ci_reuse_delivery.py` failed 18 of 18 on the base code, each at "reused_pull_request returned None, not the earlier head". After the change all 18 pass, including a run with `yaml` blocked, which is the bare `python3` state of the impact step. The judge test `test_delivery_promotion_judge_fails_a_builder_commit` has no base run: the judge and case did not exist (ImportError); it now passes 6 of 6. 36 focused test files: 1,553 tests; the one failure was the Codex size limit of `he-ship/SKILL.md` (8,271 of 8,000 bytes), repaired by moving the text to `references/checks.md`. The Reader and the Claude and Codex judged cases, and the live agent case, are not run. The local-check row passes with the load fix tests.
 E2E: N/A — no user journey; tests drive the CI reuse with a fixture repository and a recorded event file.
 Real service: Required — GitHub Actions on this branch's own PR: after its CI passes, one commit that changes only this plan's `Authority:` line; Passed when every job prints the reuse line, skips the gates and reports success.
 Retro: Pending
