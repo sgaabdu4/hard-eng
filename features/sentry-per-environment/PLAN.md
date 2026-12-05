@@ -38,6 +38,7 @@ Decisions:
 - One finding per file, at `<file>:1`, naming the fix: add the DSN and its `environment` at the path the other hosted files use, or `sentry.dsn` and `sentry.environment` when none has one; or set the local value to null.
 - The check runs where `validate_env_files` runs today: the full check, `check --quick` when an environment file changes, and the `env-config` command. Session start and a quiet Stop load no new module and make no new call.
 - Rule text: the Writing Great Skills Reader read the `env-config.md` change before the second independent review; it quoted 5 sentences, each reworded, and the bullet split into three. No `tests/agent_checks.py` case reads `env-config.md` (searched `tests/agent_*.py`), so the judged-case step has no case to run.
+Review declined: features/sentry-per-environment/PLAN.md:70 the rule-text step needs one judged Claude and one judged Codex case before the first review :: no `tests/agent_checks.py` case reads `env-config.md`, so the step has no case to run; the full check enforces this rule with a finding that names the fix, so a new judged case would only test that agents read text the check already enforces; the Reader ran and its 5 sentences were reworded.
 Authority: Autonomous within the maintainer's request; commits, push and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green. The release to `main` follows the release cadence rule, with a notice to each client coordinator first.
 
 ## Acceptance + steps
