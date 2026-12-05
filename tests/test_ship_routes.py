@@ -19,8 +19,10 @@ from test_shipping import (
 )
 
 
-def develop_policy(tmp_path: Path, branch: str, big: bool = True) -> Fixture:
-    fixture = _fixture(tmp_path)
+def develop_policy(
+    tmp_path: Path, branch: str, big: bool = True, ui_paths: list[str] | None = None
+) -> Fixture:
+    fixture = _fixture(tmp_path, ui_paths=ui_paths)
     git(fixture.root, "branch", "-M", branch)
     gates = json.loads((fixture.root / "hard-eng.gates.json").read_text())
     gates["shipping"]["base"] = "develop"
@@ -90,6 +92,29 @@ def test_a_release_or_join_passes_ship_with_a_merge_commit_beyond_the_commit_lim
     pull = _route_pull(fixture, head_ref, base_ref, 156)
     shipment = _ship(monkeypatch, fixture, pull, behind)
     assert shipment.method == method
+
+
+def test_a_release_needs_no_screens_but_a_hotfix_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = develop_policy(tmp_path, "develop", ui_paths=["src/**"])
+    screen: list[dict[str, object]] = [
+        {"filename": "src/App.ts", "patch": "@@ -1 +1 @@\n-a\n+b"}
+    ]
+    fake = FakeGitHub(
+        _route_pull(fixture, "develop", "main", 3),
+        [_check(git(fixture.root, "rev-parse", "HEAD"))],
+        screen,
+    )
+    _patch_gh(monkeypatch, fake)
+    assert shipping.verify(fixture.root, None, _PR_URL, "ready").method == "merge"
+    (tmp_path / "hotfix").mkdir()
+    hotfix = develop_policy(tmp_path / "hotfix", "hotfix/repair", ui_paths=["src/**"])
+    pull = _route_pull(hotfix, "hotfix/repair", "main", 3)
+    fake = FakeGitHub(pull, [_check(git(hotfix.root, "rev-parse", "HEAD"))], screen)
+    _patch_gh(monkeypatch, fake)
+    with pytest.raises(shipping.ShippingError, match="UI"):
+        shipping.verify(hotfix.root, hotfix.plan, _PR_URL, "ready")
 
 
 def test_a_task_branch_into_the_base_that_lacks_the_default_tip_is_not_a_join(

@@ -1,0 +1,55 @@
+"""The local `pr-text --body-file` command: text rules always, the UI evidence form only for a PR into the shipping base."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+from pr_text import pr_text_command
+from test_pr_text import _GOOD, _VALID, _project
+
+
+def test_local_body_file_for_another_base_checks_text_but_not_ui_evidence(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path, ui_paths=["src/**"])
+    subprocess.run(["git", "branch", "develop"], cwd=root, check=True)
+    (root / "src").mkdir()
+    (root / "src/App.tsx").write_text("export const A = () => <div/>;\n")
+    body = tmp_path / "body.md"
+    body.write_text(_VALID)
+    assert pr_text_command(root, body_file=str(body), base="develop") == 0
+    assert "PASS pr-text:" in capsys.readouterr().out
+    body.write_text(_GOOD)
+    assert pr_text_command(root, body_file=str(body), base="develop") == 1
+    assert "Not checked:" in capsys.readouterr().err
+    body.write_text(_VALID)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    for name in ("origin/develop", "origin/main", "origin/HEAD"):
+        subprocess.run(
+            ["git", "update-ref", f"refs/remotes/{name}", head], cwd=root, check=True
+        )
+    subprocess.run(["git", "branch", "-D", "develop"], cwd=root, check=True)
+    for remote_only in ("develop", "origin/develop"):
+        assert pr_text_command(root, body_file=str(body), base=remote_only) == 0
+    capsys.readouterr()
+    subprocess.run(["git", "checkout", "-qb", "hotfix/repair"], cwd=root, check=True)
+    assert pr_text_command(root, body_file=str(body), base="origin/develop") == 1
+    assert "UI changes require distinct Before and After" in capsys.readouterr().err
+    subprocess.run(["git", "checkout", "-q", "-"], cwd=root, check=True)
+    for shipping_base in (
+        "main",
+        "HEAD",
+        head,
+        "origin/main",
+        "origin/HEAD",
+        "refs/heads/main",
+        "refs/remotes/origin/main",
+    ):
+        assert pr_text_command(root, body_file=str(body), base=shipping_base) == 1
+        assert "UI changes require distinct Before and After" in capsys.readouterr().err
