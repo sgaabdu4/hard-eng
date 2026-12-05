@@ -262,3 +262,119 @@ def test_a_decline_may_describe_the_finding_before_citing_its_file_and_line(
     )
     head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
     assert challenge.shipping_note(branch, head) is not None
+
+
+def decision_plan(root: Path, *lines: str, section: str = "ux_reference") -> None:
+    (root / "features/x").mkdir(parents=True, exist_ok=True)
+    (root / "features/x/PLAN.md").write_text(
+        f"# Plan\n\n## {section}\n\n" + "".join(f"Decision: {line}\n" for line in lines)
+    )
+    commit(root, "decide")
+
+
+PLAN_LINE = "features/x/PLAN.md:5 the choice hides the second action\nVERDICT: findings"
+
+
+def test_a_finding_on_the_decision_line_itself_is_answered_by_it(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    assert challenge.shipping_note(branch, head) is not None
+
+
+def test_a_decision_line_that_names_code_places_answers_no_finding_there(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(
+        branch,
+        "keep the empty read at src/a.py:3 and the leak at src/b.py:9 — maintainer: keep both (chat)",
+    )
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\."):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_decision_line_without_the_owners_words_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action —")
+    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_decision_line_that_puts_the_approval_off_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — pending owner approval, 2026-12-01")
+    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_decision_line_outside_the_ux_reference_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(
+        branch,
+        "one primary action — maintainer: keep it (chat)",
+        section="Risks + recovery",
+    )
+    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_decision_line_does_not_answer_findings_that_name_no_file_and_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "keep it — maintainer: keep it (chat)")
+    head = review_with(
+        branch, tmp_path, monkeypatch, "the change breaks a caller\nVERDICT: findings"
+    )
+    with pytest.raises(ValueError, match="name no file and line"):
+        challenge.shipping_note(branch, head)
+
+
+def test_the_review_prompt_holds_the_decision_lines_of_the_plans(
+    branch: Path,
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    point = git(branch, "merge-base", "HEAD", "main")
+    prompt = challenge.prompt_for(branch, point, git(branch, "rev-parse", "HEAD"))
+    assert "features/x/PLAN.md:5 owner decision" in prompt
+    assert "one primary action — maintainer: keep it (chat)" in prompt
+
+
+def test_a_closing_round_gets_the_decision_lines_too(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    (branch / "later.py").write_text("value = 1\n")
+    head = commit(branch, "later")
+    point = git(branch, "merge-base", "HEAD", "main")
+    prompt = challenge.prompt_for(branch, point, head)
+    assert "closing round" in prompt
+    assert "features/x/PLAN.md:5 owner decision" in prompt
+
+
+def test_the_author_guidance_names_the_decision_form_beside_the_decline_form(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "`Decision: <choice> — " in challenge.FIX_RULES
+    assert "Review declined:" in challenge.FIX_RULES
+    big(branch)
+    review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError) as refusal:
+        challenge.shipping_note(branch, git(branch, "rev-parse", "HEAD"))
+    assert "`Decision: <choice> — " in str(refusal.value)

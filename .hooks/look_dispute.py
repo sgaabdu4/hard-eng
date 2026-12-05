@@ -12,7 +12,14 @@ from typing import NamedTuple, cast
 
 import look
 from challenge import git_text
-from look_answer import fail_parts, part_item, with_opening
+from decision_lines import (
+    DECISION,
+    DECISION_ROUTE,
+    folded,
+    has_real_day,
+    quoted_names,
+)
+from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
 from look_passes import branch_point, read_notice
@@ -21,6 +28,7 @@ from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line
 
 MAX_CITES = 6
+PLACEMENT_KINDS = frozenset({"far", "align", "gap"})
 MAX_RANGE_LINES = 120
 CITE = re.compile(r"(.+):(\d+)-(\d+)")
 ANSWER = re.compile(r"(?i)^dispute\s*:\s*(stands|disproved)\s*$")
@@ -102,12 +110,17 @@ def read_cite(root: Path, spec: str, rev: str = "HEAD") -> Cite:
     return Cite(path, start, end, "".join(lines[start - 1 : end]))
 
 
-def code_part(part: str) -> bool:
+def code_part(part: str, placed: bool = False) -> bool:
+    """True when code decided the part; with `placed` (a cited Decision line), a code-stamped item of a placement kind is left to the owner."""
     shown = part_item(part)[1]
+    if placed and shown is not None and shown.kind in PLACEMENT_KINDS:
+        return False
     return CODE_STAMP in part and (shown is None or decided_by_code(shown.kind))
 
 
-def named_labels(record: dict[str, object], item: str) -> tuple[set[str], str]:
+def named_labels(
+    record: dict[str, object], item: str, placed: bool = False
+) -> tuple[set[str], str]:
     """The rules whose Fail lines hold the item (the same item can stand under two rules) and the element key of the item; a line from an owner check, a part that code decided and a part under `reviewer_fails` are refused."""
     labels: set[str] = set()
     element = ""
@@ -118,7 +131,7 @@ def named_labels(record: dict[str, object], item: str) -> tuple[set[str], str]:
                 continue
             if text.startswith(owner_prefixes()):
                 raise problem("an owner check decides this line, not a reviewer")
-            if code_part(part):
+            if code_part(part, placed):
                 raise problem("code decides this item (`— code:`); fix the screen")
             labels.add(label)
             shown = part_item(part)[1]
@@ -131,19 +144,24 @@ def named_labels(record: dict[str, object], item: str) -> tuple[set[str], str]:
     raise problem("the item is no Fail item of this head's record for these images")
 
 
-def in_group(part: str, item: str, element: str) -> bool:
+def in_group(part: str, item: str, element: str, placed: bool = False) -> bool:
     """True for the named item and for each other part about the same element key; a part that code decided is never in the group."""
     if held(part) == item:
         return True
     shown = part_item(part)[1]
-    return bool(element and shown and shown.element == element and not code_part(part))
+    return bool(
+        element and shown and shown.element == element and not code_part(part, placed)
+    )
 
 
 def locate(
-    record: dict[str, object], item: str, skip: set[str] | None = None
+    record: dict[str, object],
+    item: str,
+    skip: set[str] | None = None,
+    placed: bool = False,
 ) -> tuple[list[Found], list[str]]:
     """The Fail lines of this head's record that hold the group of the item, and the items of the group in record order. The group is the named item and every judged item of the same element key under the same rules, in any image of the run; the rules in `skip` are left out."""
-    labels, element = named_labels(record, item)
+    labels, element = named_labels(record, item, placed)
     labels -= skip or set()
     founds: list[Found] = []
     items: list[str] = []
@@ -156,7 +174,9 @@ def locate(
         ):
             continue
         parts, fix = fail_parts(line)
-        members = [held(part) for part in parts if in_group(part, item, element)]
+        members = [
+            held(part) for part in parts if in_group(part, item, element, placed)
+        ]
         if members:
             founds.append(
                 Found(index, label, parts, fix, part_item(parts[0])[0].strip())
@@ -209,16 +229,17 @@ def frame_of(item: str) -> str:
 
 
 def image_of(
-    record: dict[str, object], frame: str, images: list[Path]
+    record: dict[str, object], frame: str, passed: list[tuple[Path, str]]
 ) -> tuple[Path, str]:
-    """The image file and digest that the item's frame names in this record."""
+    """The image file and digest that the item's frame names in this record: among the passed images of that digest, the file that the entry names, so two files of the same pixels stay apart."""
     entries = cast(list[dict[str, object]], record.get("images", []))
-    digests = {look.sha256(image.read_bytes()): image for image in images}
     for entry in entries:
         digest = str(entry.get("sha256"))
         if entry.get("name") == frame and "carried_from" not in entry:
-            if digest in digests:
-                return digests[digest], digest
+            same = [image for image, hashed in passed if hashed == digest]
+            named = [image for image in same if image.name == entry.get("file")]
+            if named or len(same) == 1:
+                return (named or same)[0], digest
             raise problem(f"pass the image of the item ({entry.get('file')}) too")
     raise problem(f"the item names no image of this run ({frame})")
 
@@ -327,12 +348,14 @@ def decided_rules(record: dict[str, object], items: list[str]) -> set[str]:
     }
 
 
-def group_of(record: dict[str, object], item: str) -> tuple[list[Found], list[str]]:
+def group_of(
+    record: dict[str, object], item: str, placed: bool = False
+) -> tuple[list[Found], list[str]]:
     """The group of the item under the rules that no dispute of this head has decided for it; a refusal when each rule was decided."""
-    found, items = locate(record, item)
+    found, items = locate(record, item, placed=placed)
     done = decided_rules(record, items)
     if done:
-        found, items = locate(record, item, done)
+        found, items = locate(record, item, done, placed)
     if not found:
         raise problem("this head already decided a dispute for this element")
     return found, items
@@ -389,10 +412,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def decision_cites(
     root: Path, record: dict[str, object], cites: list[Cite]
-) -> list[str]:
-    """The places (`<plan>:<line>`) of the Decision lines of a plan's ux_reference that the cites hold. A cited Decision line that the reviewer of this record did not get is refused."""
+) -> list[tuple[str, str]]:
+    """The place (`<plan>:<line>`) and the line of each Decision line of a plan's ux_reference that the cites hold. A cited Decision line that the reviewer of this record did not get is refused."""
     given = set(cast(list[str], record.get("decisions", [])))
-    found: list[str] = []
+    found: list[tuple[str, str]] = []
     for cite in cites:
         if not is_plan_path(Path(cite.path)):
             continue
@@ -409,36 +432,144 @@ def decision_cites(
                     f"the Decision line {place} was not passed to the reviewer of this "
                     f"record; run `look --plan {cite.path}` first"
                 )
-            found.append(place)
+            found.append((place, entry.partition(" ")[2]))
     return found
 
 
+class Owner(NamedTuple):
+    place: str
+    names: frozenset[str]
+    routes: list[str]
+    dated: bool
+
+
+def owners(decisions: list[tuple[str, str]]) -> list[Owner]:
+    """Each cited Decision line as its place, the exact names and routes of its choice, and whether its approval part holds a real date."""
+    found: list[Owner] = []
+    for place, line in decisions:
+        if match := DECISION.fullmatch(line):
+            found.append(
+                Owner(
+                    place,
+                    quoted_names(match[1]),
+                    DECISION_ROUTE.findall(match[1]),
+                    has_real_day(match[2]),
+                )
+            )
+    return found
+
+
+def frame_routes(
+    root: Path,
+    record: dict[str, object],
+    frames: list[str],
+    passed: list[tuple[Path, str]],
+) -> dict[str, str]:
+    """The page path of each frame, from the capture record of the reviewed image file itself (its name and its digest), never from another capture of the same bytes."""
+    from ui_proof import browser_record_files
+
+    wanted: dict[tuple[str, str], str] = {}
+    for frame in frames:
+        image, digest = image_of(record, frame, passed)
+        wanted[(image.name, digest)] = frame
+    routes: dict[str, str] = {}
+    for _, item in browser_record_files(root):
+        frame = wanted.get((str(item.get("image")), str(item.get("sha256"))))
+        if frame and isinstance(route := item.get("route"), str):
+            routes.setdefault(frame, route)
+    return routes
+
+
+def pair_named(key: str, names: frozenset[str]) -> bool:
+    """True when the key `A to B` splits into two names that the choice holds."""
+    start = key.find(" to ")
+    while start != -1:
+        if key[:start] in names and key[start + 4 :] in names:
+            return True
+        start = key.find(" to ", start + 1)
+    return False
+
+
+def placed_by(owned: list[Owner], route: str, shown: Item) -> str | None:
+    """The place of the first Decision line that holds a real date, names the element (or, for a gap, the measured pair) exactly, and names the route of the image exactly; None when no line does."""
+    from ui_proof import exact_route
+
+    key = folded(shown.element)
+    for owner in owned:
+        if (
+            route
+            and owner.dated
+            and (
+                key in owner.names
+                or (shown.kind == "gap" and pair_named(key, owner.names))
+            )
+            and any(exact_route(route, each) for each in owner.routes)
+        ):
+            return owner.place
+    return None
+
+
 def by_decision(
-    record: dict[str, object], items: list[str], found: list[Found], places: list[str]
-) -> str:
-    """Move each item of the group out of its Fail line, as not counted against the cited decisions, and return the reason. Only a judgement item can go against a decision."""
+    root: Path,
+    record: dict[str, object],
+    scope: tuple[list[Found], list[str]],
+    decisions: list[tuple[str, str]],
+    item: str,
+    passed: list[tuple[Path, str]],
+) -> tuple[str, list[str]]:
+    """Move each item that a cited decision covers out of its Fail line, as not counted, and return the reasons and the covered items; an item that no decision covers stays. A judgement item goes against any cited decision when the named item is a judgement item. An item of a placement kind (far, align, gap) goes only against a decision with a real date that names its element and the exact route of its image. The named item must be covered."""
     from look_answer import reviewer_measured_names
     from ui_measure import MEASURED_KINDS
 
+    found, items = scope
     labels = {each.label for each in found}
-    if labels & reviewer_measured_names() or any(
-        (shown := part_item(each)[1]) is None or shown.kind in MEASURED_KINDS
-        for each in items
+    shown = {each: part_item(each)[1] for each in items}
+    named = shown[item]
+    if (
+        labels & reviewer_measured_names()
+        or named is None
+        or named.kind in MEASURED_KINDS - PLACEMENT_KINDS
     ):
         raise problem(
-            "a Decision line clears only a judgement item; dispute a measured item "
+            "a Decision line clears only a judgement item or an item of a "
+            "placement kind (far, align, gap); dispute another measured item "
             "with its measured fact or the markup"
         )
-    reason = f"against decision {', '.join(places)}"
+    placement = named.kind in PLACEMENT_KINDS
+    places = ", ".join(place for place, _ in decisions)
+    owned = owners(decisions)
+    frames = list(
+        dict.fromkeys(
+            part.frame
+            for part in shown.values()
+            if part and part.kind in PLACEMENT_KINDS
+        )
+    )
+    routes = frame_routes(root, record, frames, passed) if frames else {}
+    reasons: dict[str, str] = {}
+    for each, part in shown.items():
+        if part is None:
+            continue
+        if part.kind in PLACEMENT_KINDS:
+            if owner := placed_by(owned, routes.get(part.frame, ""), part):
+                reasons[each] = f"answered by owner decision {owner}"
+        elif part.kind not in MEASURED_KINDS and not placement:
+            reasons[each] = f"against decision {places}"
+    if item not in reasons:
+        raise problem(
+            f"no cited Decision line names the route and the element of {named.text} "
+            "and holds a date: a placement item needs a Decision line that "
+            "names the route and the element in backticks or quotes, with the owner's words and a date"
+        )
     lines, moved = drop_parts(
         cast(list[str], record["rules"]),
-        lambda label, part: reason if label in labels and held(part) in items else None,
+        lambda label, part: reasons.get(held(part)) if label in labels else None,
     )
     record["rules"] = lines
     record["not_counted"] = [*cast(list[object], record.get("not_counted", [])), *moved]
     failed = any(split_rule_line(line)[1] == "Fail" for line in lines)
     record["outcome"] = "findings" if failed else "clean"
-    return reason
+    return "; ".join(dict.fromkeys(reasons.values())), list(reasons)
 
 
 def cite_entries(cites: list[Cite]) -> list[dict[str, object]]:
@@ -466,6 +597,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     cites = [read_cite(root, spec) for spec in args.cite]
     head = git_text(root, "rev-parse", "HEAD")
     hashes = [look.sha256(image.read_bytes()) for image in images]
+    passed = list(zip(images, hashes, strict=True))
     path = look.record_path(root, head, hashes)
     try:
         record = json.loads(path.read_text())
@@ -474,25 +606,39 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     if not isinstance(record, dict) or record.get("outcome") != "findings":
         raise problem("no findings record at this head for these images; run `look`")
     item = " ".join(args.dispute.split())
-    found, items = group_of(record, item)
+    decisions = decision_cites(root, record, cites)
+    found, items = group_of(record, item, bool(decisions))
     entry: dict[str, object] = {
         "item": item,
         "items": items,
         "rules": sorted({each.label for each in found}),
         "cites": cite_entries(cites),
     }
-    if places := decision_cites(root, record, cites):
+    if decisions:
         if args.measured:
             raise problem("a cite of a Decision line takes no --measured")
-        said = by_decision(record, items, found, places)
-        with_cleared(record, head, {frame_of(each) for each in items})
-        entry.update(verdict="decision", relied=", ".join(places))
+        said, covered = by_decision(
+            root, record, (found, items), decisions, item, passed
+        )
+        with_cleared(record, head, {frame_of(each) for each in covered})
+        entry.update(
+            items=covered,
+            rules=sorted(
+                {
+                    each.label
+                    for each in found
+                    if any(held(part) in covered for part in each.parts)
+                }
+            ),
+            verdict="decision",
+            relied=", ".join(p for p, _ in decisions),
+        )
         record["disputes"] = [*record.get("disputes", []), entry]
         return settled(root, head, path, record, f"Look dispute at {head}: {said}")
     frames = list(dict.fromkeys(frame_of(each) for each in items))
     shown: list[tuple[Path, str, str]] = []
     for frame in frames:
-        image, digest = image_of(record, frame, images)
+        image, digest = image_of(record, frame, passed)
         shown.append((image, frame, digest))
     measured = measured_text(root, shown, args.measured) if args.measured else ""
     prompt = PROMPT.format(

@@ -31,6 +31,8 @@ LAYOUT_RULES = {
     "shared-edge",
     "field-control",
     "extra-text",
+    "chosen-row",
+    "unequal-buttons",
 }
 
 

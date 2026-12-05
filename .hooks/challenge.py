@@ -121,7 +121,10 @@ FIX_RULES = (
     "the fix left unused. For a finding that is disproved, outside a heuristic's "
     "documented scope, or that the user chose not to repair, add `Review declined: "
     "<file:line> <finding> :: <reason>` to a plan this branch changes, with every "
-    "file:line of the finding before the `::`."
+    "file:line of the finding before the `::`. For an owner's product choice, add one "
+    "`Decision: <choice> — <the owner's words and a date>` line to the plan's "
+    "ux_reference section instead; a finding that cites that line (`<plan>:<line>`) "
+    "is answered by it."
 )
 ROUNDS = (
     "This change has had {count} review rounds with findings. Before one more fix "
@@ -502,25 +505,64 @@ def _is_unedited_plan(
     return plan_text_unchanged(_blob_text(root, point, name), after)
 
 
-def declined_findings(root: Path, point: str, revision: str) -> list[str]:
-    """The `finding :: reason` part of each `Review declined:` line in the plans this branch changes."""
+def changed_plan_texts(root: Path, point: str, revision: str) -> list[tuple[str, str]]:
+    """The name and text at `revision` of each plan that this branch edits."""
     raw = git_text(
         root, "diff", "--name-status", "--no-renames", "-z", point, revision
     ).split("\0")
     changed, deleted = _plan_diff_entries(raw)
     deleted_blobs = _deleted_plan_blobs(root, point, changed, deleted)
-    prefix = "Review declined:"
-    lines = [
-        line.strip().lstrip("-* ").strip()
+    return [
+        (name, text)
         for kind, name in changed
         if (text := _blob_text(root, revision, name)) is not None
         and not _is_unedited_plan(root, point, kind, name, text, deleted_blobs)
+    ]
+
+
+def declined_in(texts: list[tuple[str, str]]) -> list[str]:
+    """The `finding :: reason` part of each `Review declined:` line in these plan texts."""
+    prefix = "Review declined:"
+    lines = [
+        line.strip().lstrip("-* ").strip()
+        for _, text in texts
         for line in text.splitlines()
     ]
     return [
         line.removeprefix(prefix).strip()
         for line in lines
         if line.startswith(prefix) and " :: " in line
+    ]
+
+
+def decided_in(texts: list[tuple[str, str]]) -> list[str]:
+    """Each valid `Decision:` line in these plan texts as `<plan>:<line> owner decision :: <line>`, the form that the reviewer reads beside the declined findings."""
+    from decision_lines import scan_decisions
+
+    return [
+        f"{name}:{number} owner decision :: {line}"
+        for name, text in texts
+        for number, line, match in scan_decisions(text)
+        if match
+    ]
+
+
+def declined_findings(root: Path, point: str, revision: str) -> list[str]:
+    """The `finding :: reason` part of each `Review declined:` line in the plans this branch changes."""
+    return declined_in(changed_plan_texts(root, point, revision))
+
+
+def decided_places(texts: list[tuple[str, str]]) -> list[str]:
+    """The `file:line` of each valid `Decision:` line in these plan texts: a finding answers only by citing the line itself."""
+    if not texts:
+        return []
+    from decision_lines import scan_decisions
+
+    return [
+        f"{name}:{number}"
+        for name, text in texts
+        for number, _, match in scan_decisions(text)
+        if match
     ]
 
 
@@ -599,7 +641,8 @@ def prompt_for(
 ) -> str:
     """The review prompt with the earlier reviews and plan decisions fenced in; prints what it passed."""
     reviews = earlier_reviews(root, revision, common)
-    declined = declined_findings(root, point, revision)
+    texts = changed_plan_texts(root, point, revision)
+    declined = [*declined_in(texts), *decided_in(texts)]
     if closing_points(reviews):
         return closing_prompt((point, revision), reviews[0], declined)
     prompt = PROMPT.format(point=point, revision=revision)
@@ -854,14 +897,15 @@ def unanswered_findings(
         match[1] for line in text.splitlines() if (match := FINDING_START.match(line))
     )
     branch_start = default_branch_point(root) if point is None else point
-    declined = declined_findings(root, branch_start, revision) if branch_start else []
+    texts = changed_plan_texts(root, branch_start, revision) if branch_start else []
+    declined = declined_in(texts)
     if not found:
         return [] if declined else ["findings that name no file and line"]
     answered = {
         cited
         for line in declined
         for cited in CITED_LINE.findall(line.split(" :: ")[0])
-    }
+    } | set(decided_places(texts))
     return [item for item in found if item not in answered]
 
 
@@ -899,7 +943,9 @@ def shipping_note(
             f"{', '.join(open_findings)}. Reviewer output: {record['output']}. "
             "Answer each one in one of two ways, then run `python3 .hooks/hard-eng.py challenge` again: "
             "fix it in a commit, or add the plan line `Review declined: <file:line> <finding> :: <reason>`; "
-            "a decline answers each file:line that it names before the `::`."
+            "a decline answers each file:line that it names before the `::`. For an owner's "
+            "choice, add a `Decision: <choice> — <the owner's words and a date>` line to the "
+            "plan's ux_reference section; a finding that cites that line is answered."
         )
     kind = ", closing round" if record.get("closing") else ""
     return f"{reviewed_by(record)}: {record['outcome']}{kind}"

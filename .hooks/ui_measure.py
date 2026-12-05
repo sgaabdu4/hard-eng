@@ -10,6 +10,7 @@ LIMITS = {
     "text_px": 11,
     "control_px": 44,
     "link_px": 24,
+    "button_height_px": 4,
     "desktop_px": 1280,
     "wide_row_px": 768,
     "far_gap_share": 0.5,
@@ -69,12 +70,14 @@ ITEM_KINDS = {
 MEASURED_KINDS = frozenset(ITEM_KINDS) - {"judgement"}
 FINDING_RULES = {
     "competing-buttons": "Hierarchy",
+    "unequal-buttons": "Hierarchy",
     "accent-colours": "Hierarchy",
     "heading-hierarchy": "Hierarchy",
     "duplicate-buttons": "No clutter",
     "extra-text": "No clutter",
     "field-control": "No clutter",
     "shared-edge": "Alignment",
+    "chosen-row": "Alignment",
     "press-style": "Design system",
     "blank-main": "States",
     "frame-remount": "States",
@@ -259,12 +262,52 @@ const inSentence = (el) => {
   return false;
 };
 const factName = (el) => hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()).slice(0, 30);
+const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
+const pageBar = (bar) => {
+  if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
+  const r = bar.getBoundingClientRect(), root = document.documentElement;
+  if (r.width < LIMITS.page_bar_share * root.clientWidth) return false;
+  const edge = bar.matches("footer,[role=contentinfo]") ? Math.abs(document.body.getBoundingClientRect().bottom - r.bottom) : r.top + scrollY;
+  return edge <= LIMITS.page_bar_edge_px;
+};
+const inNavBar = (el) => {
+  for (let n = el; n; n = n.parentElement) if (n.matches("header,nav,[role=banner],[role=navigation]") && pageBar(n)) return true;
+  return false;
+};
+const boxed = (el) => {
+  const s = getComputedStyle(el);
+  const border = s.borderTopWidth !== "0px" && s.borderTopStyle !== "none" && opaque(s.borderTopColor);
+  const fill = (opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor) || /gradient/.test(s.backgroundImage);
+  return border || fill;
+};
+const textOnLine = (el) => {
+  let block = el.parentElement;
+  while (block && getComputedStyle(block).display === "inline") block = block.parentElement;
+  const lines = [];
+  let line = 0, mine = -1;
+  const walk = (parent) => {
+    for (const n of parent.childNodes) {
+      if (n === el) mine = line;
+      else if (n.nodeType === 3) {
+        if (n.nodeValue.trim().length > 1 && !parent.closest("a[href],[role=link]") && visible(parent)) lines.push(line);
+      } else if (n.nodeType === 1 && n.tagName === "BR") line += 1;
+      else if (n.nodeType === 1 && /^(inline|contents)/.test(getComputedStyle(n).display)) walk(n);
+      else if (n.nodeType === 1) { line += 1; walk(n); line += 1; }
+    }
+  };
+  walk(block);
+  return lines.includes(mine);
+};
 const controlFacts = new Map();
+const buttonLinks = new Set();
 for (const el of controls) {
   const b = el.getBoundingClientRect();
   const link = isLink(el);
-  const exempt = link && inSentence(el);
-  const floor = link && innerWidth >= LIMITS.desktop_px ? LIMITS.link_px : LIMITS.control_px;
+  const sentence = link && inSentence(el);
+  const asButton = link && el.matches("a[href]") && boxed(el) && !(sentence && textOnLine(el)) && !inNavBar(el);
+  if (asButton) buttonLinks.add(el);
+  const exempt = sentence && !asButton;
+  const floor = link && !asButton && innerWidth >= LIMITS.desktop_px ? LIMITS.link_px : LIMITS.control_px;
   const under = !exempt && (b.width < floor || b.height < floor);
   const fact = { at: factName(el), w: Math.round(b.width), h: Math.round(b.height), floor, under, exempt };
   controlFacts.set(JSON.stringify(fact), fact);
@@ -281,7 +324,43 @@ const textOf = (el) => {
   for (const e of [el, ...el.querySelectorAll("*")]) if (visible(e)) out += pseudoText(e);
   return (el.value && el.tagName === "INPUT" ? el.value : out).trim();
 };
+const cornersOf = (el) => {
+  const s = getComputedStyle(el);
+  const b = el.getBoundingClientRect();
+  const half = Math.round(Math.min(b.width, b.height) / 2);
+  return ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => {
+    const value = s["border" + corner + "Radius"];
+    const declared = value.endsWith("%") ? Math.round(Math.min(b.width, b.height) * parseFloat(value) / 100) : Math.round(parseFloat(value) || 0);
+    return { px: Math.min(declared, half), clamped: declared > 0 && declared >= half };
+  });
+};
+const spread = (values) => Math.max(...values) - Math.min(...values);
+const labelText = (m) => {
+  const walker = document.createTreeWalker(m, NodeFilter.SHOW_TEXT);
+  const box = m.getBoundingClientRect();
+  let out = "";
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    let shownHere = true;
+    for (let e = n.parentElement; shownHere && e; e = e === m ? null : e.parentElement) shownHere = drawn(e) && !e.matches("[aria-hidden=true]");
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (shownHere && r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom) out += n.nodeValue;
+  }
+  return out.trim();
+};
+const compared = (members) => {
+  const labelled = members.filter((m) => labelText(m) && boxed(m));
+  if (labelled.length < 2) return;
+  const facts = labelled.map((m) => ({ h: m.getBoundingClientRect().height, px: parseFloat(getComputedStyle(m).fontSize), corners: cornersOf(m).map((c) => c.px) }));
+  const differs = [];
+  if (spread(facts.map((f) => f.h)) > LIMITS.button_height_px) differs.push("height");
+  if (spread(facts.map((f) => f.px)) > 0.5) differs.push("font size");
+  if ([0, 1, 2, 3].some((i) => spread(facts.map((f) => f.corners[i])) > 1)) differs.push("radius");
+  if (differs.length) found.push({ rule: "unequal-buttons", at: labelled.map(name).join(" + "), differs });
+};
 const groups = new Map();
+const linked = new Map();
 const fields = [...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible).map((f) => f.getBoundingClientRect());
 const inField = (el) => { const b = el.getBoundingClientRect(); return fields.some((f) => b.left < f.right && f.left < b.right && b.top < f.bottom && f.top < b.bottom); };
 const seatOf = (button) => {
@@ -290,10 +369,14 @@ const seatOf = (button) => {
   return seat;
 };
 const seats = new Map();
-for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribute("role") === "button") && !inField(c))) {
-  groups.set(el.parentElement, [...(groups.get(el.parentElement) || []), el]);
+for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribute("role") === "button" || buttonLinks.has(c)) && !inField(c))) {
+  if (!buttonLinks.has(el)) groups.set(el.parentElement, [...(groups.get(el.parentElement) || []), el]);
+  linked.set(el.parentElement, [...(linked.get(el.parentElement) || []), el]);
   const seat = seatOf(el);
   seats.set(seat, [...(seats.get(seat) || []), el]);
+}
+for (const map of [linked, seats]) {
+  for (const [key, members] of map) if (members.every((m) => buttonLinks.has(m))) map.delete(key);
 }
 const colourOf = (el, s) => [ownText(el) ? s.color : "", s.backgroundColor, s.borderTopWidth !== "0px" ? s.borderTopColor : ""];
 const rgbKey = (c) => rgb(c).slice(0, 3).join(",");
@@ -318,17 +401,19 @@ for (const members of seats.values()) {
   const filled = members.length > 1 ? members.filter(isFilled) : [];
   if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
 }
-for (const [parent, members] of groups) {
-  if (members.length > 1) {
-    const seenLabels = new Map();
-    for (const m of members) {
-      const label = textOf(m).replace(/\\s+/g, " ").trim().toLowerCase();
-      if (label) seenLabels.set(label, (seenLabels.get(label) || 0) + 1);
-    }
-    for (const [label, count] of seenLabels) {
-      if (count > 1) found.push({ rule: "duplicate-buttons", at: label.slice(0, 30), count });
-    }
+for (const members of linked.values()) {
+  if (members.length < 2) continue;
+  const seenLabels = new Map();
+  for (const m of members) {
+    const label = textOf(m).replace(/\\s+/g, " ").trim().toLowerCase();
+    if (label) seenLabels.set(label, (seenLabels.get(label) || 0) + 1);
   }
+  for (const [label, count] of seenLabels) {
+    if (count > 1) found.push({ rule: "duplicate-buttons", at: hide(label).slice(0, 30), count });
+  }
+  if (members.some((m) => buttonLinks.has(m))) compared(members);
+}
+for (const [parent, members] of groups) {
   if (members.length > 1) {
   const block = pageLevel(parent.parentElement) ? parent : parent.parentElement;
   const colours = new Set();
@@ -499,6 +584,7 @@ for (const el of controls) {
     found.push({ rule: "clipped-control", at: name(el), why: "button text clipped" });
   }
 }
+CHOSEN_ROW_JS
 PRESS_STYLE_JS
 const inScroller = (node, stop) => {
   for (let p = node.parentElement; p && p !== stop; p = p.parentElement) {
@@ -719,14 +805,6 @@ const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
 const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
 const regionOf = (el) => (el ? el.closest(REGIONS) : null);
-const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
-const pageBar = (bar) => {
-  if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
-  const r = bar.getBoundingClientRect(), root = document.documentElement;
-  if (r.width < LIMITS.page_bar_share * root.clientWidth) return false;
-  const edge = bar.matches("footer,[role=contentinfo]") ? Math.abs(document.body.getBoundingClientRect().bottom - r.bottom) : r.top + scrollY;
-  return edge <= LIMITS.page_bar_edge_px;
-};
 const grouped = (el) => {
   if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
   for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
@@ -764,21 +842,11 @@ for (const el of controls) {
   }
   const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
   const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
-  const fact = { at, to: best.text.replace(/\\s+/g, " ").trim().slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
+  const fact = { at, to: hide(best.text.replace(/\\s+/g, " ").trim()).slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
   const key = JSON.stringify(fact);
   if (!seenReach.has(key)) { seenReach.add(key); reach.push(fact); }
 }
 const sizes = { controls: [...controlFacts.values()] };
-const cornersOf = (el) => {
-  const s = getComputedStyle(el);
-  const b = el.getBoundingClientRect();
-  const half = Math.round(Math.min(b.width, b.height) / 2);
-  return ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => {
-    const value = s["border" + corner + "Radius"];
-    const declared = value.endsWith("%") ? Math.round(Math.min(b.width, b.height) * parseFloat(value) / 100) : Math.round(parseFloat(value) || 0);
-    return { px: Math.min(declared, half), clamped: declared > 0 && declared >= half };
-  });
-};
 const isChip = (el) => { const s = getComputedStyle(el); return ownText(el) && (opaque(s.backgroundColor) || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")); };
 const squareHolders = new Set([...controls, ...texts.filter(isChip)]);
 const rounded = [...controls, ...[...document.body.querySelectorAll("*")].filter(visible)];
@@ -804,9 +872,11 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
     from browser import HIDE_JS
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
+    from ui_rows import chosen_row_script
 
     script = script.replace("HIDE_JSFN", HIDE_JS)
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
+    script = script.replace("CHOSEN_ROW_JS", chosen_row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
 
