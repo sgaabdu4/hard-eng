@@ -554,8 +554,11 @@ def _parsed_project_ref(parsed: ParseResult) -> str | None:
 def _raw_supabase_entries(
     root: Path, parsed_cache: dict[str, ParseResult] | None = None
 ) -> list[tuple[str, JsonObject]]:
+    from agy_plugins import plugin_mcp_files
+
     found: list[tuple[str, JsonObject]] = []
-    for name, section in MCP_FILES:
+    files = (*MCP_FILES, *((name, "mcpServers") for name in plugin_mcp_files(root)))
+    for name, section in files:
         path = root / name
         if not path.is_file():
             continue
@@ -586,7 +589,12 @@ def _validate_url_entry(
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; use 'url' instead of 'serverUrl'"
         )
-    allowed_keys = CLOUD_MCP_KEYS.get(host_file, frozenset({"type", "url"}))
+    key_owner = (
+        ".agents/mcp_config.json"
+        if host_file.startswith(".agents/plugins/")
+        else host_file
+    )
+    allowed_keys = CLOUD_MCP_KEYS.get(key_owner, frozenset({"type", "url"}))
     if unexpected := sorted(set(server) - allowed_keys):
         raise ValueError(
             f"Unsupported existing Supabase MCP entry in {host_file}; remove unsupported fields ({', '.join(unexpected)}) so no credentials are stored in tracked MCP config"
