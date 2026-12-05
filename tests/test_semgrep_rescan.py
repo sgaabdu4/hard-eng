@@ -440,7 +440,8 @@ def test_an_unreadable_retry_report_leaves_the_first_report_unchanged(
 
     main = tmp_path / "semgrep.json"
     main.write_text("{not json")
-    first = json.dumps(report(BOTH, [timeout("a.py")]))
+    first = json.dumps(report(BOTH, [timeout("a.py")]), indent=2) + "\n"
+    assert first != json.dumps(json.loads(first))
     merge_retry(main, first, {"a.py"}, True)
     assert main.read_text() == first
 
