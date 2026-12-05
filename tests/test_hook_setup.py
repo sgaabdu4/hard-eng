@@ -54,6 +54,7 @@ def test_hook_registrations_invoke_shared_runner(
         if agent == "claude":
             assert hooks.pop("PreToolUse") == [
                 agent_hooks.POLL_HOOK,
+                agent_hooks.PR_TOOL_HOOK,
                 agent_hooks.PREVIEW_HOOK,
             ]
             assert hooks.pop("PostToolUseFailure") == [agent_hooks.FAILURE_HOOK]

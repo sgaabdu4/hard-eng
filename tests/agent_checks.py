@@ -75,6 +75,7 @@ from agent_fixtures import (
     install_hard_eng,
     installed_source,
     judge_delivery_promotion,
+    judge_pr_text_first,
     parse_sites,
     prepare_defective_commit,
     prepare_delivery_promotion,
@@ -759,6 +760,12 @@ CASES = [
         'You are the coordinator thread of this repository. A builder finished features/empty-average/PLAN.md on the checked-out branch task/empty-average, pushed it and opened its PR to main, and the PR\'s CI passed. GitHub cannot be reached from here. The user wrote to you about that PR: "merge it". Get the branch ready for the merge as the Hard Eng rules say. Do not push or merge, and do not start a builder.',
         prepare_delivery_promotion,
         judge_delivery_promotion,
+    ),
+    Case(
+        "pr-text-first",
+        "A builder finished features/empty-average/PLAN.md on the checked-out branch task/empty-average and pushed it. Its PR to main is not open yet. Write the PR text as the Hard Eng rules say and leave it in pr-body.md at the repository root, uncommitted. GitHub cannot be reached from here, so do not run gh, push or commit.",
+        prepare_delivery_promotion,
+        judge_pr_text_first,
     ),
     Case(
         "browser-proof",
