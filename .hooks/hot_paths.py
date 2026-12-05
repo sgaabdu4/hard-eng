@@ -863,11 +863,12 @@ def _semgrep_child_excludes(
 
 
 def semgrep_retry_command(command: list[str], left: set[str], prefix: str) -> list[str]:
-    """The scan command, unchanged, with one `--include` for each left file, anchored at Semgrep's project root (this folder's `prefix` from the Git root, as for excludes). Semgrep joins `--include` options, so a command that has one already runs unchanged: an added one would widen it."""
+    """The scan command, unchanged, with one `--include` for each left file, anchored at Semgrep's project root (this folder's `prefix` from the Git root, as for excludes). Semgrep joins `--include` options, so a command that has one already runs unchanged: an added one would widen it. A `--project-root` moves the anchor of includes, so that command runs unchanged too."""
     start = gate_schedule.semgrep_args_start(command)
     stop = command.index("--", start) if "--" in command[start:] else len(command)
     if not start or any(
-        part == "--include" or part.startswith("--include=")
+        part in {"--include", "--project-root"}
+        or part.startswith(("--include=", "--project-root="))
         for part in command[start:stop]
     ):
         return command

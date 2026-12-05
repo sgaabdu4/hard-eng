@@ -280,13 +280,13 @@ def test_a_finding_in_the_rescan_fails_the_gate_with_that_finding(
             id="uvx-keeps-its-executable",
         ),
         pytest.param(
-            ["semgrep", "scan", "--project-root", ".", "-ofile.json", "."],
+            ["semgrep", "scan", "--max-memory", "0", "-ofile.json", "."],
             [
                 "semgrep",
                 "scan",
                 "--include=/a.py",
-                "--project-root",
-                ".",
+                "--max-memory",
+                "0",
                 "-ofile.json",
                 ".",
             ],
@@ -296,6 +296,16 @@ def test_a_finding_in_the_rescan_fails_the_gate_with_that_finding(
             ["semgrep", "scan", "--include", "*.py", "."],
             ["semgrep", "scan", "--include", "*.py", "."],
             id="own-include",
+        ),
+        pytest.param(
+            ["semgrep", "scan", "--project-root", ".", "."],
+            ["semgrep", "scan", "--project-root", ".", "."],
+            id="own-project-root",
+        ),
+        pytest.param(
+            ["env", "--", "semgrep", "scan", "--project-root=.", "."],
+            ["env", "--", "semgrep", "scan", "--project-root=.", "."],
+            id="own-project-root-behind-a-wrapper",
         ),
         pytest.param(
             ["semgrep", "scan", "--", "--include"],
