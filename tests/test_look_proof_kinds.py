@@ -349,7 +349,6 @@ JUDGED_BY_CODE = [
     ("extra-text", "No clutter"),
     ("field-control", "No clutter"),
     ("shared-edge", "Alignment"),
-    ("unequal-buttons", "Design system"),
     ("chosen-row", "Alignment"),
 ]
 

@@ -79,7 +79,6 @@ FINDING_RULES = {
     "shared-edge": "Alignment",
     "chosen-row": "Alignment",
     "press-style": "Design system",
-    "unequal-buttons": "Design system",
     "blank-main": "States",
     "frame-remount": "States",
     "page-loading": "States",
@@ -263,19 +262,48 @@ const inSentence = (el) => {
   return false;
 };
 const factName = (el) => hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()).slice(0, 30);
-const chip = (el) => {
+const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
+const pageBar = (bar) => {
+  if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
+  const r = bar.getBoundingClientRect(), root = document.documentElement;
+  if (r.width < LIMITS.page_bar_share * root.clientWidth) return false;
+  const edge = bar.matches("footer,[role=contentinfo]") ? Math.abs(document.body.getBoundingClientRect().bottom - r.bottom) : r.top + scrollY;
+  return edge <= LIMITS.page_bar_edge_px;
+};
+const grouped = (el) => {
+  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
+  for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
+  return false;
+};
+const boxed = (el) => {
   const s = getComputedStyle(el);
-  const filled = opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor;
-  return filled || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none");
+  const border = s.borderTopWidth !== "0px" && s.borderTopStyle !== "none" && opaque(s.borderTopColor);
+  const fill = (opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor) || /gradient/.test(s.backgroundImage);
+  return border || fill;
+};
+const textOnLine = (el) => {
+  let block = el.parentElement;
+  while (block && getComputedStyle(block).display === "inline") block = block.parentElement;
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  const lines = [];
+  let line = 0, mine = -1;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n === el) mine = line;
+    else if (n.nodeType === 1 && n.tagName === "BR") line += 1;
+    else if (n.nodeType === 3 && n.nodeValue.trim().length > 1 && n.parentElement && !n.parentElement.closest("a[href],[role=link]") && visible(n.parentElement)) lines.push(line);
+  }
+  return lines.includes(mine);
 };
 const controlFacts = new Map();
 const buttonLinks = new Set();
 for (const el of controls) {
   const b = el.getBoundingClientRect();
   const link = isLink(el);
-  const exempt = link && inSentence(el);
-  if (link && !exempt && el.matches("a[href]") && chip(el)) buttonLinks.add(el);
-  const floor = link && !buttonLinks.has(el) && innerWidth >= LIMITS.desktop_px ? LIMITS.link_px : LIMITS.control_px;
+  const sentence = link && inSentence(el);
+  const asButton = link && el.matches("a[href]") && boxed(el) && !(sentence && textOnLine(el)) && !grouped(el);
+  if (asButton) buttonLinks.add(el);
+  const exempt = sentence && !asButton;
+  const floor = link && !asButton && innerWidth >= LIMITS.desktop_px ? LIMITS.link_px : LIMITS.control_px;
   const under = !exempt && (b.width < floor || b.height < floor);
   const fact = { at: factName(el), w: Math.round(b.width), h: Math.round(b.height), floor, under, exempt };
   controlFacts.set(JSON.stringify(fact), fact);
@@ -303,15 +331,20 @@ const cornersOf = (el) => {
   });
 };
 const spread = (values) => Math.max(...values) - Math.min(...values);
-const unequal = (members) => {
-  const facts = members.map((m) => {
-    const corners = cornersOf(m);
-    return { h: m.getBoundingClientRect().height, px: parseFloat(getComputedStyle(m).fontSize), r: corners.some((c) => c.clamped) ? Infinity : Math.max(...corners.map((c) => c.px)) };
-  });
-  return [["height", spread(facts.map((f) => f.h)) > LIMITS.button_height_px], ["font size", spread(facts.map((f) => f.px)) > 0.5], ["radius", spread(facts.map((f) => f.r)) > 1]].filter(([, differs]) => differs).map(([what]) => what);
+const siblings = [];
+const compared = (members) => {
+  const labelled = members.filter((m) => m.innerText.trim() && boxed(m));
+  if (labelled.length < 2) return;
+  const facts = labelled.map((m) => ({ h: m.getBoundingClientRect().height, px: parseFloat(getComputedStyle(m).fontSize), corners: cornersOf(m).map((c) => c.px) }));
+  const differs = [];
+  if (spread(facts.map((f) => f.h)) > LIMITS.button_height_px) differs.push("height");
+  if (spread(facts.map((f) => f.px)) > 0.5) differs.push("font size");
+  if ([0, 1, 2, 3].some((i) => spread(facts.map((f) => f.corners[i])) > 1)) differs.push("radius");
+  siblings.push({ at: labelled.map(name).join(" + "), differs });
 };
 const groups = new Map();
-const fields =[...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible).map((f) => f.getBoundingClientRect());
+const linked = new Map();
+const fields = [...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible).map((f) => f.getBoundingClientRect());
 const inField = (el) => { const b = el.getBoundingClientRect(); return fields.some((f) => b.left < f.right && f.left < b.right && b.top < f.bottom && f.top < b.bottom); };
 const seatOf = (button) => {
   let seat = button.parentElement;
@@ -320,7 +353,8 @@ const seatOf = (button) => {
 };
 const seats = new Map();
 for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribute("role") === "button" || buttonLinks.has(c)) && !inField(c))) {
-  groups.set(el.parentElement, [...(groups.get(el.parentElement) || []), el]);
+  if (!buttonLinks.has(el)) groups.set(el.parentElement, [...(groups.get(el.parentElement) || []), el]);
+  linked.set(el.parentElement, [...(linked.get(el.parentElement) || []), el]);
   const seat = seatOf(el);
   seats.set(seat, [...(seats.get(seat) || []), el]);
 }
@@ -347,20 +381,19 @@ for (const members of seats.values()) {
   const filled = members.length > 1 ? members.filter(isFilled) : [];
   if (filled.length > 1) found.push({ rule: "competing-buttons", at: filled.map(name).join(" + "), count: filled.length });
 }
-for (const [parent, members] of groups) {
-  if (members.length > 1) {
-    const seenLabels = new Map();
-    for (const m of members) {
-      const label = textOf(m).replace(/\\s+/g, " ").trim().toLowerCase();
-      if (label) seenLabels.set(label, (seenLabels.get(label) || 0) + 1);
-    }
-    for (const [label, count] of seenLabels) {
-      if (count > 1) found.push({ rule: "duplicate-buttons", at: label.slice(0, 30), count });
-    }
+for (const members of linked.values()) {
+  if (members.length < 2) continue;
+  const seenLabels = new Map();
+  for (const m of members) {
+    const label = textOf(m).replace(/\\s+/g, " ").trim().toLowerCase();
+    if (label) seenLabels.set(label, (seenLabels.get(label) || 0) + 1);
   }
-  const styled = members.filter((m) => textOf(m) && chip(m));
-  const differs = styled.length > 1 ? unequal(styled) : [];
-  if (differs.length) found.push({ rule: "unequal-buttons", at: styled.map(name).join(" + "), differs });
+  for (const [label, count] of seenLabels) {
+    if (count > 1) found.push({ rule: "duplicate-buttons", at: hide(label).slice(0, 30), count });
+  }
+  if (members.some((m) => buttonLinks.has(m))) compared(members);
+}
+for (const [parent, members] of groups) {
   if (members.length > 1) {
   const block = pageLevel(parent.parentElement) ? parent : parent.parentElement;
   const colours = new Set();
@@ -441,7 +474,12 @@ const labelLines = (el) => {
   boxes.sort((a, b) => a.mid - b.mid);
   return boxes.filter((b, i) => i === 0 || b.mid - boxes[i - 1].mid > Math.min(b.h, boxes[i - 1].h) / 2).length;
 };
-const pill =(el) => chip(el) && labelLines(el) <= 1 && textOf(el).split(/\\s+/).filter(Boolean).length <= LIMITS.pill_words;
+const chip = (el) => {
+  const s = getComputedStyle(el);
+  const filled = opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor;
+  return filled || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none");
+};
+const pill = (el) => chip(el) && labelLines(el) <= 1 && textOf(el).split(/\\s+/).filter(Boolean).length <= LIMITS.pill_words;
 const inPill = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) if (pill(n)) return true; return false; };
 const lineOf = (el) => {
   const text = textOf(el);
@@ -747,19 +785,6 @@ const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
 const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
 const regionOf = (el) => (el ? el.closest(REGIONS) : null);
-const BARS = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
-const pageBar = (bar) => {
-  if (["sticky", "fixed"].includes(getComputedStyle(bar).position)) return true;
-  const r = bar.getBoundingClientRect(), root = document.documentElement;
-  if (r.width < LIMITS.page_bar_share * root.clientWidth) return false;
-  const edge = bar.matches("footer,[role=contentinfo]") ? Math.abs(document.body.getBoundingClientRect().bottom - r.bottom) : r.top + scrollY;
-  return edge <= LIMITS.page_bar_edge_px;
-};
-const grouped = (el) => {
-  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
-  for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
-  return false;
-};
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;
@@ -792,7 +817,7 @@ for (const el of controls) {
   }
   const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
   const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
-  const fact = { at, to: best.text.replace(/\\s+/g, " ").trim().slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
+  const fact = { at, to: hide(best.text.replace(/\\s+/g, " ").trim()).slice(0, 30), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
   const key = JSON.stringify(fact);
   if (!seenReach.has(key)) { seenReach.add(key); reach.push(fact); }
 }
@@ -809,7 +834,7 @@ for (const el of rounded) {
   const key = fact && JSON.stringify(fact);
   if (fact && !seenRadii.has(key)) { seenRadii.add(key); radii.push(fact); }
 }
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, siblings, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
