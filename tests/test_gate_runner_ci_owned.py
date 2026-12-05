@@ -189,3 +189,16 @@ def test_a_gate_that_reads_coverage_is_left_to_ci_with_the_tests(
         for gate in kept
     )
     assert kept_role in {gate.get("role") for gate in kept}
+
+
+def test_a_ci_owned_push_on_a_hook_python_without_pyyaml_does_not_crash(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pushed = project("ci", [])
+    first = git(pushed.root, "rev-parse", "HEAD").strip()
+    git(pushed.root, "push", "-q", "origin", "HEAD:feature/pass")
+    second = pushed.task("second")
+    assert pushed.check("--full") == 0
+    assert pushed.record().exists()
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    assert pushed.push(monkeypatch, second, first) == 0
