@@ -37,6 +37,7 @@ Authority: The maintainer asked to fix all open issues, fast and hard, with no c
 ## Acceptance + steps
 
 - [x] A push with no PyYAML runs the check instead of reusing an earlier base pass → `tests/test_push_reuse.py::test_a_push_on_a_python_without_pyyaml_runs_the_check_instead_of_reusing_an_earlier_base_pass`
+- [x] A CI-owned push whose hook Python cannot import PyYAML does not crash; on the old code it fails at `ci_jobs.ci_check_gap`, the trace of #895 → `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_push_on_a_hook_python_without_pyyaml_does_not_crash`
 - [x] The Dart template's dart-decimate gate is left to CI with the tests → `tests/test_gate_runner_ci_owned.py::test_a_gate_that_reads_coverage_is_left_to_ci_with_the_tests`
 - [x] A parallel dart-decimate or Fallow gate starts after the tests of its package → `tests/test_ci_speed.py::test_a_parallel_coverage_reader_starts_after_the_tests_of_its_package`
 - [x] A `.features/...` or `./features/...` finding meets its `features/...` decline → `tests/test_ship_review_findings.py::test_a_stray_leading_dot_on_a_finding_path_still_meets_its_decline`
