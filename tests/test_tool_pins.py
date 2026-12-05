@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import quote
 
 import ci_jobs
 import freshness
@@ -39,10 +40,25 @@ def bumped(version: str) -> str:
     return f"{head}.{int(last) + 1}"
 
 
+RELEASE_PAGES = {"uv": "astral-sh/uv", "deno": "denoland/deno", "bun": "oven-sh/bun"}
+
+
+def release_source(tool: str) -> tuple[str, str]:
+    """Where each table tool publishes its releases, and the URL the check reads."""
+    spec = PACKAGES.get(tool, "")
+    if tool in RELEASE_PAGES or spec.startswith("aqua:"):
+        page = RELEASE_PAGES.get(tool) or spec.removeprefix("aqua:")
+        return "github", f"https://api.github.com/repos/{page}/releases?per_page=30"
+    if tool == "mise" or spec.startswith("npm:"):
+        name = "@jdxcode/mise" if tool == "mise" else spec.removeprefix("npm:")
+        return "npm", f"https://registry.npmjs.org/{quote(name, safe='@')}"
+    return "pypi", f"https://pypi.org/pypi/{tool}/json"
+
+
 def record(tool: str, releases: Releases) -> object:
     """The reply of the tool's release source, in the shape that source really sends."""
-    url = tool_pins.lookup_url(tool)
-    if "pypi.org" in url:
+    kind = release_source(tool)[0]
+    if kind == "pypi":
         return {
             "releases": {
                 version: [
@@ -54,11 +70,10 @@ def record(tool: str, releases: Releases) -> object:
                 for version, (age, flags) in releases.items()
             }
         }
-    if "registry.npmjs.org" in url:
+    if kind == "npm":
         return {
             "versions": dict.fromkeys(releases, True),
             "time": {version: stamp(age) for version, (age, _) in releases.items()},
-            "dist-tags": {"latest": min(releases, key=lambda v: releases[v][0])},
         }
     prefix = "bun-v" if tool == "bun" else "v"
     return [
@@ -76,7 +91,7 @@ def replies(extra: dict[str, Releases] | None = None) -> Callable[[str], object]
     """Every table tool sits on its pin, 30 days old, plus the extra releases named."""
     extra = extra or {}
     by_url = {
-        tool_pins.lookup_url(tool): record(
+        release_source(tool)[1]: record(
             tool, {TOOL_VERSIONS[tool]: (30, PLAIN), **extra.get(tool, {})}
         )
         for tool in TOOL_VERSIONS
@@ -179,6 +194,11 @@ def test_no_started_tool_takes_a_floating_version(
         launcher = re.findall(r"\[:lower:\]'\)@([\w.+-]+)", text)
         assert launcher and set(launcher) == {TOOL_VERSIONS["mise"]}
         assert "uv@latest" not in text
+        bun = re.findall(
+            r"bun-version: \$\{\{ steps\.impact\.outputs\.bun \|\| '([^']+)'|bun-version: (\S+)",
+            text,
+        )
+        assert bun and {pin or plain for pin, plain in bun} == {TOOL_VERSIONS["bun"]}
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert ci_setup.BOOTSTRAP_TOOLS == [f"uv@{TOOL_VERSIONS['uv']}", "python@3.12"]
     assert ci_jobs.bootstrap_bun(ci_setup.BOOTSTRAP_TOOLS) == TOOL_VERSIONS["bun"]
@@ -186,6 +206,9 @@ def test_no_started_tool_takes_a_floating_version(
         uv=TOOL_VERSIONS["uv"], bun=TOOL_VERSIONS["bun"]
     )
     assert f"uv@{TOOL_VERSIONS['uv']}" in line and "latest" not in line
+    script = gitlab_ci._script_block("", "", "")
+    assert f"MISE_VERSION=v{TOOL_VERSIONS['mise']} " in script
+    assert "command -v mise" not in script
     assert not [spec for spec in started if FLOATING.search(spec)]
 
 
@@ -247,11 +270,11 @@ def test_a_trailing_pin_fails_unless_held(
     assert tool_pins.pin_check(replies({tool: young}), NOW, []) == 0
     preview: Releases = {newer + "rc1": (3.0, PLAIN)}
     assert tool_pins.pin_check(replies({tool: preview}), NOW, []) == 0
-    flags = UNSTABLE_FLAGS[tool_pins.source(tool)[0]]
+    flags = UNSTABLE_FLAGS[release_source(tool)[0]]
     flagged: Releases = {newer: (3.0, flags)}
     expected = 1 if not flags else 0
     assert tool_pins.pin_check(replies({tool: flagged}), NOW, []) == expected
-    if tool_pins.source(tool)[0] == "github":
+    if release_source(tool)[0] == "github":
         draft: Releases = {newer: (3.0, {"draft": True})}
         assert tool_pins.pin_check(replies({tool: draft}), NOW, []) == 0
     hold: JsonObject = {
@@ -265,10 +288,13 @@ def test_a_trailing_pin_fails_unless_held(
     assert tool_pins.pin_check(replies({tool: both}), NOW, [hold]) == 1
 
 
-def test_a_pin_with_no_stable_release_follows_the_latest_tag() -> None:
+def test_a_preview_pin_trails_only_a_stable_release() -> None:
+    assert TOOL_VERSIONS["tsgo"] == "7.0.0-dev.20260707.2"
     assert tool_pins.pin_check(replies(), NOW, []) == 0
-    moved: Releases = {"7.0.0-dev.29990101.1": (3.0, PLAIN)}
-    assert tool_pins.pin_check(replies({"tsgo": moved}), NOW, []) == 1
+    preview: Releases = {"7.0.0-dev.29990101.1": (3.0, PLAIN)}
+    assert tool_pins.pin_check(replies({"tsgo": preview}), NOW, []) == 0
+    stable: Releases = {"7.0.0": (3.0, PLAIN)}
+    assert tool_pins.pin_check(replies({"tsgo": stable}), NOW, []) == 1
 
 
 def test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug(
@@ -333,3 +359,11 @@ def test_a_project_tool_version_is_kept(tmp_path: Path) -> None:
     group: Group = {"path": ".", "language": "javascript", "checks": []}
     assert "bun@1.1.0" in ci_setup.impact_tools(tmp_path, [group])
     assert ci_jobs.bootstrap_bun(["uv@x", "bun@1.1.0"]) == "1.1.0"
+    (tmp_path / "package.json").write_text(json.dumps({"packageManager": "bun@latest"}))
+    tools = ci_setup.impact_tools(tmp_path, [group])
+    assert f"bun@{TOOL_VERSIONS['bun']}" in tools and "bun@latest" not in tools
+    own_step = (
+        "          mise --no-config install uv@0.11.28 &&\n"
+        "          mise --no-config exec uv@0.11.28 -- uv run pytest\n"
+    )
+    assert ci_jobs.migrate_tool_pins(own_step) == own_step

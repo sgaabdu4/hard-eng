@@ -152,21 +152,27 @@ def test_concurrent_checks_share_one_installation(
     assert launchers(tmp_path) == [MISE]
 
 
-def test_a_new_pin_replaces_unheld_launchers_only(
+def test_alternating_pins_keep_their_launchers_and_older_ones_go(
     tmp_path: Path, registry: Path
 ) -> None:
     owned = tmp_path / "runner/hard-eng-tools"
     unrelated = owned / "bun/cache/earlier/pkg"
     unrelated.mkdir(parents=True)
-    assert provision(tmp_path, pin="2026.9.11").returncode == 0
+    for version in ("2026.9.11", "2026.9.12", "2026.9.11", "2026.9.12"):
+        assert provision(tmp_path, pin=version).returncode == 0
+    assert adds(registry) == ["2026.9.11", "2026.9.12"]
     with (owned / "mise-launcher/2026.9.11.lock").open("a") as running_check:
         fcntl.flock(running_check, fcntl.LOCK_SH)
-        for version in ("2026.9.12", "2026.9.13"):
+        for version in ("2026.9.13", "2026.9.14"):
             assert provision(tmp_path, pin=version).returncode == 0
-            assert launchers(tmp_path) == ["2026.9.11", version]
-    assert provision(tmp_path, pin="2026.9.13").returncode == 0
-    assert launchers(tmp_path) == ["2026.9.13"]
-    assert adds(registry) == ["2026.9.11", "2026.9.12", "2026.9.13"]
+        assert launchers(tmp_path) == [
+            "2026.9.11",
+            "2026.9.12",
+            "2026.9.13",
+            "2026.9.14",
+        ]
+    assert provision(tmp_path, pin="2026.9.14").returncode == 0
+    assert launchers(tmp_path) == ["2026.9.12", "2026.9.13", "2026.9.14"]
     assert unrelated.is_dir()
 
 
@@ -439,6 +445,9 @@ def test_a_new_pin_is_installed_online_once_before_quick_checks(
     (state / "calls").unlink()
     tool_setup.warm_scanner_cache(["ruff", "vulture"], 30)
     assert not (state / "calls").exists()
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "other-uv-cache"))
+    tool_setup.warm_scanner_cache(["ruff"], 30)
+    assert (state / "calls").read_text().splitlines() == [f"--offline {ruff} --version"]
     (state / "down").touch()
     with pytest.raises(ValueError, match="Tools are not installed yet"):
         tool_setup.warm_scanner_cache(["zizmor"], 30)

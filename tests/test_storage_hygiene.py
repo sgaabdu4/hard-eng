@@ -46,9 +46,11 @@ def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
         (legacy / name / "checkout").write_text(str(owner))
     installs = shared / "shared/mise/data/installs"
     old_tool = installs / "npm-biomejs-biome"
-    (old_tool / "1.0.0").mkdir(parents=True)
-    (old_tool / BIOME).mkdir(parents=True)
-    (old_tool / "latest").symlink_to("1.0.0")
+    for minutes, version in enumerate(("1.1.0", "1.0.0", "0.9.0", BIOME)):
+        (old_tool / version).mkdir(parents=True)
+        stamp = time.time() - minutes * 60
+        os.utime(old_tool / version, (stamp, stamp))
+    (old_tool / "latest").symlink_to("0.9.0")
     (installs / "node/20.1.0").mkdir(parents=True)
     (installs / ".mise-installs.toml").write_text("")
 
@@ -65,7 +67,9 @@ def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
 
     assert store_a == store_b == shared / "shared"
     assert sorted(path.name for path in legacy.iterdir()) == []
-    assert sorted(path.name for path in old_tool.iterdir()) == [BIOME]
+    assert sorted(path.name for path in old_tool.iterdir()) == sorted(
+        ["1.0.0", "1.1.0", BIOME]
+    )
     assert (installs / "node/20.1.0").is_dir()
 
 

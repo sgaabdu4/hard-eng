@@ -18,6 +18,7 @@ from tool_setup import RELEASE_AGE_SECONDS, release_cutoff
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
 DIGIT_RUN = re.compile(r"\d+")
 RELEASE_VERSION = re.compile(r"(\d+(?:\.\d+)*)(?:\.post(\d+))?")
+PRE_RELEASE = re.compile(r"(\d+(?:\.\d+)*)[-.]?[A-Za-z]")
 PUB_PIN = re.compile(
     r"\b([a-z][a-z0-9_]*) (\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]*[0-9A-Za-z])?)"
 )
@@ -93,14 +94,17 @@ def fetch_json(url: str) -> object:
 
 
 def version_key(version: str, *, strict: bool) -> tuple[tuple[int, ...], int] | None:
-    """Release numbers, then post number; strict allows no suffix except `.postN`."""
+    """Release numbers, then post number; strict allows no suffix except `.postN`; a pre-release ranks below its release."""
     release = version.partition("+")[0]
     match = RELEASE_VERSION.fullmatch(release)
     if strict and match is None:
         return None
-    numbers = [int(part) for part in DIGIT_RUN.findall(match[1] if match else release)]
+    lead = match or PRE_RELEASE.match(release)
+    numbers = [int(part) for part in DIGIT_RUN.findall(lead[1] if lead else release)]
     while numbers and numbers[-1] == 0:
         numbers.pop()
+    if match is None and lead is not None:
+        return tuple(numbers), -2
     return tuple(numbers), int(match[2]) if match and match[2] else -1
 
 
@@ -131,21 +135,9 @@ def pub_eligible(name: str, fetch: Fetch, cutoff: datetime, ceiling: str) -> str
     )
 
 
-def npm_url(name: str) -> str:
-    return f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}"
-
-
-def pypi_url(name: str) -> str:
-    return f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json"
-
-
-def github_url(repository: str) -> str:
-    return f"https://api.github.com/repos/{repository}/releases?per_page=30"
-
-
 def npm_record(name: str, fetch: Fetch) -> tuple[list[str], JsonObject]:
     """The version names and the whole registry record of one npm package."""
-    package = fetch(npm_url(name))
+    package = fetch(f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}")
     versions = package.get("versions") if isinstance(package, dict) else None
     if not isinstance(package, dict) or not isinstance(versions, dict):
         raise TypeError(f"npm returned an unreadable record for {name}")
@@ -157,14 +149,14 @@ def npm_versions(name: str, fetch: Fetch) -> list[str]:
 
 
 def github_releases(repository: str, fetch: Fetch) -> list[JsonObject]:
-    releases = fetch(github_url(repository))
+    releases = fetch(f"https://api.github.com/repos/{repository}/releases?per_page=30")
     if not isinstance(releases, list):
         raise TypeError(f"GitHub returned an unreadable record for {repository}")
     return [item for item in releases if isinstance(item, dict)]
 
 
 def pypi_releases(name: str, fetch: Fetch) -> dict[str, list[JsonObject]]:
-    package = fetch(pypi_url(name))
+    package = fetch(f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json")
     if not isinstance(package, dict) or not isinstance(package.get("releases"), dict):
         raise TypeError(f"PyPI returned an unreadable record for {name}")
     return package["releases"]

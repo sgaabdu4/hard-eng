@@ -22,6 +22,7 @@ from gate_config import Gate, Group, JsonObject
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
+KEPT_OTHER_VERSIONS = 2
 UV_LOST_SCANNER = " was not found in the cache and you require "
 TOOL_VERSION_SUFFIX = re.compile(r"@[^@/]+$")
 MISSING_MODULE_NAME = re.compile(r"Cannot find module '([^']+)'")
@@ -378,7 +379,10 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
     """A quick check runs scanners offline, so each new pin gets one online install first."""
     from project_files import parallel_map
 
-    stamps = scanner_uv_cache() / "warmed"
+    environment = scanner_uv_env()
+    stamps = (
+        Path(environment.get("UV_CACHE_DIR") or scanner_uv_cache()) / "hard-eng-warmed"
+    )
 
     def warm(name: str) -> None:
         tool = f"{name}@{TOOL_VERSIONS[name]}"
@@ -392,7 +396,7 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
                     capture_output=True,
                     timeout=timeout,
                     check=True,
-                    env=scanner_uv_env(),
+                    env=environment,
                 )
             except (subprocess.SubprocessError, OSError):
                 continue
@@ -510,12 +514,24 @@ def prune_tool_versions(storage: Path) -> None:
             entries = list(tool.iterdir())
             if not any(entry.name in pinned for entry in entries):
                 continue
+            installed = [
+                entry for entry in entries if entry.is_dir() and not entry.is_symlink()
+            ]
+            for entry in unneeded_versions(installed, pinned):
+                shutil.rmtree(entry, ignore_errors=True)
             for entry in entries:
-                if entry.is_symlink():
-                    if not entry.exists():
-                        entry.unlink()
-                elif entry.is_dir() and entry.name not in pinned:
-                    shutil.rmtree(entry, ignore_errors=True)
+                if entry.is_symlink() and not entry.exists():
+                    entry.unlink()
+
+
+def unneeded_versions(installed: list[Path], pinned: set[str]) -> list[Path]:
+    """Checkouts on other Hard Eng revisions run other pins, so the newest installs stay too."""
+    others = sorted(
+        (path for path in installed if path.name not in pinned),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    return others[KEPT_OTHER_VERSIONS:]
 
 
 def prune_checkouts(checkouts: Path, current: Path | None = None) -> None:
@@ -859,14 +875,17 @@ def install_launcher(
 
 
 def prune_launchers(launchers: Path, current: str) -> None:
-    """Under the install lock, drop interrupted installs and unheld older versions."""
+    """Under the install lock, drop interrupted installs and unheld versions past those kept."""
+    versions: list[Path] = []
     for path in launchers.iterdir():
         if path.name.startswith(".staging-"):
             shutil.rmtree(path, ignore_errors=True)
-        elif path.is_dir() and path.name != current:
-            with (launchers / f"{path.name}.lock").open("a") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    continue
-                shutil.rmtree(path, ignore_errors=True)
+        elif path.is_dir():
+            versions.append(path)
+    for path in unneeded_versions(versions, {current}):
+        with (launchers / f"{path.name}.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            shutil.rmtree(path, ignore_errors=True)

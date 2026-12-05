@@ -114,7 +114,9 @@ def bun_specification(root: Path, package: Group, groups: list[Group]) -> str:
             manifest = read_project_file(owners[0] / "package.json", root)
     pinned_bun = f"bun@{TOOL_VERSIONS['bun']}"
     declared = manifest.get("packageManager", pinned_bun)
-    if isinstance(declared, str) and not declared.startswith("bun@"):
+    if isinstance(declared, str) and (
+        not declared.startswith("bun@") or declared == "bun@latest"
+    ):
         declared = pinned_bun
     if (
         not isinstance(declared, str)

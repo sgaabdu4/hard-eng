@@ -99,8 +99,6 @@ SETUP_LINES = (
     'export BUN_INSTALL_CACHE_DIR="${BUN_INSTALL_CACHE_DIR:-$TOOL_ROOT/bun/cache}"',
     'export GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"',
     'export BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"',
-    'command -v mise >/dev/null 2>&1 || curl -fsSL https://mise.run | MISE_INSTALL_PATH="$TOOL_ROOT/bin/mise" sh',
-    'export PATH="$TOOL_ROOT/bin:$PATH"',
 )
 IMPACT_TOOLS_LINE = (
     "SDK_TOOLS=$(python3 -c 'import os, subprocess; "
@@ -144,6 +142,8 @@ def _script_block(shard_arg: str, default_tools: str, extra_tools: str) -> str:
     check_args = f" --shard {shard_arg}" if shard_arg else ""
     lines = [
         *SETUP_LINES,
+        f'[ -x "$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}/mise" ] || curl -fsSL https://mise.run | MISE_VERSION=v{TOOL_VERSIONS["mise"]} MISE_INSTALL_PATH="$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}/mise" sh',
+        f'export PATH="$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}:$PATH"',
         IMPACT_TOOLS_LINE.format(uv=TOOL_VERSIONS["uv"], bun=TOOL_VERSIONS["bun"]),
         'read -r -a tools <<< "$SDK_TOOLS"',
         'mise --no-config install "${tools[@]}" &&',
