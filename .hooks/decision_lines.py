@@ -9,7 +9,8 @@ NOT_GIVEN = re.compile(
     r"\b(?:pending|awaiting|tbd|tbc|unconfirmed|not yet|to be (?:confirmed|decided|approved))\b",
     re.IGNORECASE,
 )
-DECISION_ROUTE = re.compile(r"(?<![\w/.:\])-])(/[\w\-\[\]]+(?:/[\w\-\[\]]+)*)")
+SEGMENT = r"[\w\-\[\]]+(?:\.[\w\-\[\]]+)*"
+DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])(/(?:{SEGMENT}(?:/{SEGMENT})*)?)")
 
 
 def given(match: re.Match[str] | None) -> re.Match[str] | None:

@@ -1,7 +1,7 @@
 """One parser reads the `Decision:` lines of a plan's ux_reference section."""
 
 import pytest
-from decision_lines import scan_decisions
+from decision_lines import DECISION_ROUTE, scan_decisions
 
 GIVEN = "maintainer, in session, 2026-12-01"
 
@@ -51,3 +51,20 @@ def test_a_decision_line_inside_a_fenced_example_is_not_read() -> None:
 
 def test_a_fence_that_never_closes_hides_the_lines_after_it() -> None:
     assert valid(plan("```", f"Decision: sample — {GIVEN}")) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "routes"),
+    [
+        ("on /users/jane.doe only", ["/users/jane.doe"]),
+        ("on /leads.", ["/leads"]),
+        ("on / and /leads, not /orders", ["/", "/leads", "/orders"]),
+        ("on `/` only", ["/"]),
+        ("on /leads/[id]/notes", ["/leads/[id]/notes"]),
+        ("a and/or b, see https://example.com/page, or src/file.py", []),
+    ],
+)
+def test_a_route_is_read_whole_with_dots_and_the_home_route(
+    text: str, routes: list[str]
+) -> None:
+    assert DECISION_ROUTE.findall(text) == routes
