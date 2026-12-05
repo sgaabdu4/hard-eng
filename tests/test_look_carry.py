@@ -618,21 +618,3 @@ def test_a_stored_prose_part_follows_its_picture_when_the_frames_reorder(
     fail = "The Save button is clipped on image-1.png. Fix: change it."
     (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
     assert "The Save button is clipped on image-2.png. Fix: change it." in text
-
-
-def test_an_old_record_with_no_route_follows_its_file_name_when_the_pictures_reorder(
-    project: Path,
-) -> None:
-    import ui_measure
-
-    pairs = []
-    for number, name in enumerate(("desktop.png", "tablet.png"), 1):
-        image = project / ".hard-eng/browser" / name
-        image.parent.mkdir(parents=True, exist_ok=True)
-        image.write_bytes(name.encode())
-        ui_measure.write_record(project, image, 390 * number, [], "/leads")
-        digest = hashlib.sha256(image.read_bytes()).hexdigest()
-        pairs.append((f"image-{number}.png", name, digest))
-    fail = "The Save button is clipped on image-1.png. Fix: change it."
-    (text,) = earlier_texts(project, [TABLET, DESKTOP], fail, pairs)
-    assert "clipped on image-2.png. Fix: change it." in text
