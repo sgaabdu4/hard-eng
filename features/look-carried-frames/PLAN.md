@@ -33,6 +33,7 @@ Authority: Autonomous, set by the coordinator thread; build only, no push.
 - [x] Only the frame field of an item is renamed; the element words and the Fix part stay as written → `tests/test_look_carry.py::test_an_earlier_fail_line_keeps_the_fix_part_and_the_element_words`.
 - [x] A stored prose part with no colon (`The Save button is clipped on image-1.png.`) follows its picture after a reorder → `tests/test_look_carry.py::test_a_stored_prose_part_follows_its_picture_when_the_frames_reorder`.
 - [x] An unknown frame keeps its own item through the checks and shows `an earlier picture` only in the reviewer's text → `tests/test_look_carry.py::test_an_earlier_fail_item_with_a_frame_the_record_does_not_know_names_no_picture`.
+- [x] A frame named in the Fix text of an earlier Fail stays as written and the line says that the frame names in its Fix are from the earlier run; a Fix with no frame gets no note → `tests/test_look_carry.py::test_a_frame_in_the_fix_text_of_an_earlier_fail_is_marked_as_the_earlier_runs`, `tests/test_look_carry.py::test_a_fix_text_with_no_frame_is_not_marked`.
 - [x] An item is dropped by its parsed frame field, not by a file name inside its element → `tests/test_look_carry.py::test_an_earlier_item_is_dropped_by_its_frame_field_not_by_a_file_name_in_its_element`.
 
 ## Baseline + execution

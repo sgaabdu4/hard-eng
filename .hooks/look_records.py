@@ -509,7 +509,7 @@ def earlier_findings(
                 and not text.startswith(prefixes)
             ):
                 shown, fails = earlier_split(
-                    _reframed(live, _namer(then, current)), measured
+                    _marked(_reframed(live, _namer(then, current))), measured
                 )
                 owned.update({(label, fail): None for fail in fails})
                 if shown:
@@ -541,7 +541,14 @@ def _reframed(line: str, rename: Callable[[str], str]) -> str:
     return line[: line.rindex(text)] + "".join(pieces) + text[cursor:]
 
 
-def _namer(then: dict[str, str], current: dict[str, str]) -> Callable[[str], str]:
+def _marked(line: str) -> str:
+    """The line with a note that the frame names in its Fix text are from the earlier run, since that text stays as written while the item's frame is renamed."""
+    if not FRAME.search(fail_parts(line)[1]):
+        return line
+    return f"{line} (frame names in this Fix are from the earlier run)"
+
+
+def _namer(then:dict[str, str], current: dict[str, str]) -> Callable[[str], str]:
     return lambda frame: current.get(then.get(frame, ""), UNKNOWN_FRAME)
 
 
