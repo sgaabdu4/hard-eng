@@ -2,6 +2,7 @@
 
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -31,42 +32,44 @@ FILES = {
         "          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}\n"
     ),
 }
+Project = Callable[[str, list[str]], Pushed]
 
 
-def marker_gates(marks: Path, names: list[str]) -> list[dict[str, object]]:
-    return [
-        {
-            "name": name,
-            "role": HEAVY[name],
-            "command": [
-                sys.executable,
-                *("-c", RECORD_CODE.format(marks=str(marks)), name),
-            ],
-        }
-        | ({"report": BUDGET} if HEAVY[name] == "performance" else {})
-        for name in names
-    ]
+def marker_gate(marks: Path, name: str) -> dict[str, object]:
+    gate: dict[str, object] = {
+        "name": name,
+        "role": HEAVY[name],
+        "command": [
+            sys.executable,
+            *("-c", RECORD_CODE.format(marks=str(marks)), name),
+        ],
+    }
+    if HEAVY[name] == "performance":
+        gate["report"] = BUDGET
+    return gate
 
 
-def ci_owned(
+@pytest.fixture
+def project(
     runner: ModuleType,
     tmp_path: Path,
-    policy: ShippingPolicy,
+    shipping_policy: ShippingPolicy,
     monkeypatch: pytest.MonkeyPatch,
-    key: str = "ci",
-    names: list[str] | None = None,
-) -> Pushed:
+) -> Project:
     for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
         monkeypatch.delenv(name, raising=False)
-    policy["pre_push_checks"] = key
-    policy["pre_push_mutation_seconds"] = 0.0
-    marks = tmp_path.parent / f"{tmp_path.name}-marks.txt"
-    gates = [
-        HISTORY_SCAN,
-        *WORKFLOW_GATES,
-        *marker_gates(marks, names or ["speed"]),
-    ]
-    return Pushed(runner, tmp_path, policy, gates, FILES)
+    shipping_policy["pre_push_mutation_seconds"] = 0.0
+
+    def make(key: str, names: list[str]) -> Pushed:
+        shipping_policy["pre_push_checks"] = key
+        marks = tmp_path.parent / f"{tmp_path.name}-marks.txt"
+        gates = [HISTORY_SCAN, *WORKFLOW_GATES]
+        gates += [marker_gate(marks, name) for name in names]
+        pushed = Pushed(runner, tmp_path, shipping_policy, gates, FILES)
+        pushed.task()
+        return pushed
+
+    return make
 
 
 def marks_file(pushed: Pushed) -> Path:
@@ -83,14 +86,9 @@ def scheduled(output: str) -> set[str]:
 
 
 def test_a_local_complete_check_leaves_the_heavy_gates_to_ci(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    project: Project, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    pushed = ci_owned(runner, tmp_path, shipping_policy, monkeypatch, names=list(HEAVY))
-    pushed.task()
+    pushed = project("ci", list(HEAVY))
     assert pushed.check("--plan-stage", "Complete") == 0
     output = capfd.readouterr().out
     lines = [line for line in output.splitlines() if CI_LINE in line]
@@ -101,14 +99,8 @@ def test_a_local_complete_check_leaves_the_heavy_gates_to_ci(
     assert pushed.runs() == 1
 
 
-def test_a_ci_owned_local_check_starts_no_heavy_gate(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pushed = ci_owned(runner, tmp_path, shipping_policy, monkeypatch)
-    pushed.task()
+def test_a_ci_owned_local_check_starts_no_heavy_gate(project: Project) -> None:
+    pushed = project("ci", ["speed"])
     assert pushed.check() == 0
     assert started(pushed) == []
     assert pushed.runs() == 1
@@ -119,14 +111,9 @@ def test_a_ci_owned_local_check_starts_no_heavy_gate(
 
 
 def test_full_runs_every_gate_under_a_ci_owned_base(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    project: Project, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    pushed = ci_owned(runner, tmp_path, shipping_policy, monkeypatch, names=list(HEAVY))
-    pushed.task()
+    pushed = project("ci", list(HEAVY))
     pushed.check("--full")
     output = capfd.readouterr().out
     assert scheduled(output) == set(HEAVY)
@@ -134,13 +121,8 @@ def test_full_runs_every_gate_under_a_ci_owned_base(
     assert pushed.runs() == 1
 
 
-def test_a_branch_cannot_switch_its_own_check_to_ci(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pushed = ci_owned(runner, tmp_path, shipping_policy, monkeypatch, key="local")
+def test_a_branch_cannot_switch_its_own_check_to_ci(project: Project) -> None:
+    pushed = project("local", ["speed"])
     pushed.policy["pre_push_checks"] = "ci"
     pushed.write_config()
     pushed.task("turn the key on")
@@ -152,30 +134,18 @@ def test_a_branch_cannot_switch_its_own_check_to_ci(
     assert started(pushed) == []
 
 
-def test_a_ci_run_under_a_ci_owned_base_runs_every_gate(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pushed = ci_owned(runner, tmp_path, shipping_policy, monkeypatch)
-    pushed.task()
+def test_a_ci_run_under_a_ci_owned_base_runs_every_gate(project: Project) -> None:
+    pushed = project("ci", ["speed"])
     assert pushed.check() == 0
     assert started(pushed) == []
     assert pushed.check(env={"GITHUB_ACTIONS": "true"}) == 0
     assert started(pushed) == ["speed"]
 
 
-def test_an_unreadable_remote_base_runs_the_whole_check(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pushed = ci_owned(runner, tmp_path, shipping_policy, monkeypatch)
-    pushed.task()
+def test_an_unreadable_remote_base_runs_the_whole_check(project: Project) -> None:
+    pushed = project("ci", ["speed"])
     assert pushed.check() == 0
     assert started(pushed) == []
-    git(pushed.root, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    git(pushed.root, "remote", "set-url", "origin", str(pushed.root / "missing.git"))
     assert pushed.check() == 0
     assert started(pushed) == ["speed"]

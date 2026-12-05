@@ -84,9 +84,10 @@ def quick_groups(
     quick: bool = True,
     installed: frozenset[str] = frozenset(),
     static: bool = False,
+    ci_owned: bool = False,
 ) -> list[Group]:
     if not quick:
-        return groups
+        return leave_to_ci(groups) if ci_owned else groups
     from process_group import INSTALL_ROLES, install_key
 
     roles = STATIC_ROLES if static else QUICK_ROLES
@@ -108,15 +109,22 @@ def quick_groups(
     ]
 
 
-def without_ci_gates(groups: list[Group]) -> tuple[list[Group], list[str]]:
-    """The groups without the gates that CI runs, and the names of those gates."""
+def leave_to_ci(groups: list[Group]) -> list[Group]:
+    """The groups without the gates that CI runs; one printed line names those gates."""
     left = [
         gate["name"]
         for group in groups
         for gate in group["checks"]
         if gate.get("role") in CI_OWNED_ROLES
     ]
-    kept = [
+    if left:
+        print(
+            "Hard Eng: the full check is left to CI. These gates did not run here: "
+            f"{', '.join(dict.fromkeys(left))}. CI runs them on the PR. "
+            "Use --full to run them here.",
+            flush=True,
+        )
+    return [
         {
             **group,
             "checks": [
@@ -127,7 +135,6 @@ def without_ci_gates(groups: list[Group]) -> tuple[list[Group], list[str]]:
         }
         for group in groups
     ]
-    return kept, list(dict.fromkeys(left))
 
 
 def related_test_flags(
