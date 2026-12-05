@@ -641,7 +641,7 @@ def prompt_for(
 ) -> str:
     """The review prompt with the earlier reviews and plan decisions fenced in; prints what it passed."""
     reviews = earlier_reviews(root, revision, common)
-    texts = changed_plan_texts(root, point, revision)
+    texts = changed_plan_texts(root, default_branch_point(root) or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
     if closing_points(reviews):
         return closing_prompt((point, revision), reviews[0], declined)
@@ -741,7 +741,11 @@ def covered_point(root: Path, base: str | None) -> tuple[str | None, str | None]
     """The commit `base` names and the branch point that reviews up to it cover; None covers when no completed review reaches it."""
     point = default_branch_point(root)
     if base is None:
-        return None, point
+        if point is None:
+            return None, None
+        from challenge_host import clean_start
+
+        return clean_start(root, point)
     try:
         start = git_text(root, "rev-parse", "--verify", f"{base}^{{commit}}")
     except subprocess.CalledProcessError:
