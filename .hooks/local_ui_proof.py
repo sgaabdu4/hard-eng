@@ -518,6 +518,17 @@ def local_ui_proof_problem(
             if problem:
                 return problem
             route_hashes.append(hashes)
+        from ui_drift import screens_problem
+
+        if problem := screens_problem(
+            root,
+            head,
+            evidence,
+            changed,
+            sorted({route for group in plan_routes for route in group}),
+            allow_dirty=bool(dirty_ui),
+        ):
+            return problem
     scopes = [*plan_routes, *(routes for _, routes in unchanged)]
     listed = [route for scope in scopes for route in scope] if all(scopes) else []
     return _local_look_problem(

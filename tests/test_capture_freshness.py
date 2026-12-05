@@ -46,6 +46,7 @@ TREE = {
     ".hooks/ui_shape.py": "x = 1\n",
     ".hooks/ui_spacing.py": "x = 1\n",
     ".hooks/ui_alignment.py": "x = 1\n",
+    ".hooks/ui_motion.py": "x = 1\n",
     ".hooks/ui_tokens.py": "x = 1\n",
     ".hooks/tool_setup.py": "x = 1\n",
     "features/a/PLAN.md": "# A\n",
@@ -324,6 +325,7 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
         ".hooks/ui_shape.py",
         ".hooks/ui_spacing.py",
         ".hooks/ui_alignment.py",
+        ".hooks/ui_motion.py",
         ".hooks/ui_tokens.py",
     ],
 )
