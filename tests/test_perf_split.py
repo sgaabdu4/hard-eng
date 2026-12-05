@@ -171,7 +171,9 @@ def test_the_runner_runs_the_tests_gate_without_the_performance_files(
     )
     seen: list[list[str]] = []
 
-    def fake(_names: object, command: list[str], *_rest: object, **_more: object):
+    def fake(
+        _names: object, command: list[str], *_rest: object, **_more: object
+    ) -> subprocess.CompletedProcess[bytes]:
         seen.append(command)
         return subprocess.CompletedProcess(command, 0)
 

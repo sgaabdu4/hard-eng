@@ -153,16 +153,22 @@ def test_without_pyyaml_and_without_uv_an_absent_key_stays_local_and_does_not_ra
     assert "uv could not read the workflows" in capsys.readouterr().err
 
 
-def test_setup_writes_ci_without_pyyaml_through_the_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "yaml", None)
-    (tmp_path / WORKFLOW).parent.mkdir(parents=True)
-    (tmp_path / WORKFLOW).write_text(CHECK)
+def with_check_workflow(root: Path) -> GateConfig:
+    (root / WORKFLOW).parent.mkdir(parents=True)
+    (root / WORKFLOW).write_text(CHECK)
     config = cast(
         GateConfig,
         {"packages": [], "shared": [HISTORY], "shipping": dict(SHIPPING)},
     )
+    (root / "hard-eng.gates.json").write_text(json.dumps(config))
+    return config
+
+
+def test_setup_writes_ci_without_pyyaml_through_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    config = with_check_workflow(tmp_path)
     write_push_checks(tmp_path, config, {})
     assert config["shipping"]["pre_push_checks"] == "ci"
 
@@ -229,12 +235,6 @@ def test_setup_leaves_the_key_alone_without_the_history_gate_or_with_local(
 
 
 def test_setup_writes_ci_beside_an_existing_check_workflow(tmp_path: Path) -> None:
-    (tmp_path / WORKFLOW).parent.mkdir(parents=True)
-    (tmp_path / WORKFLOW).write_text(CHECK)
-    config = cast(
-        GateConfig,
-        {"packages": [], "shared": [HISTORY], "shipping": dict(SHIPPING)},
-    )
-    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    config = with_check_workflow(tmp_path)
     ci_setup.configure_ci(tmp_path, SOURCE, config, {})
     assert config["shipping"]["pre_push_checks"] == "ci"
