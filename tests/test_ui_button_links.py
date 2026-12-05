@@ -101,6 +101,16 @@ DESKTOP = {
         f"<p style='margin:0'>Need help?<br>{INLINE}Contact support</a></p>",
         1,
     ),
+    "styled-link-alone-on-its-line-before-a-block": (
+        f"<div style='margin:0'>Need help?<br>{INLINE}Contact support</a>"
+        "<div>Office hours 9 to 5</div></div>",
+        1,
+    ),
+    "styled-link-before-an-inline-span-on-its-line": (
+        f"<div style='margin:0'>Need help?<br>{INLINE}Contact support</a>"
+        "<span> any time</span></div>",
+        0,
+    ),
     "styled-link-in-a-page-bar": (
         f"<header style='padding:8px 16px'>{link()}</header>",
         0,
@@ -199,6 +209,7 @@ SAME = (
 )
 PAINTED = "color:#fff;background:#2d6a4f"
 BORDERED = "border:1px solid #333;color:#111;background:transparent"
+HIDDEN = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"
 SIBLINGS = {
     "link-shorter-and-smaller-with-another-radius": (
         ACTION_BAR,
@@ -271,6 +282,36 @@ SIBLINGS = {
             button("Secondary action"),
         ),
         0,
+    ),
+    "round-link-with-a-screen-reader-label-is-icon-only": (
+        bar(
+            link(
+                f"<span style='{HIDDEN}'>Settings</span>",
+                f"{LINK};height:44px;width:44px;font-size:14px;border-radius:50%;{BORDERED}",
+            ),
+            button("Secondary action"),
+        ),
+        0,
+    ),
+    "round-link-with-an-aria-hidden-label-is-icon-only": (
+        bar(
+            link(
+                "<span aria-hidden=true>Settings</span>",
+                f"{LINK};height:44px;width:44px;font-size:14px;border-radius:50%;{BORDERED}",
+            ),
+            button("Secondary action"),
+        ),
+        0,
+    ),
+    "round-link-with-a-visible-label-is-compared": (
+        bar(
+            link(
+                "Settings",
+                f"{LINK};height:44px;min-width:44px;font-size:14px;border-radius:50%;{BORDERED}",
+            ),
+            button("Secondary action"),
+        ),
+        1,
     ),
     "plain-text-link-is-left-out": (
         bar(

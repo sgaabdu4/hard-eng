@@ -284,14 +284,19 @@ const boxed = (el) => {
 const textOnLine = (el) => {
   let block = el.parentElement;
   while (block && getComputedStyle(block).display === "inline") block = block.parentElement;
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   const lines = [];
   let line = 0, mine = -1;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (n === el) mine = line;
-    else if (n.nodeType === 1 && n.tagName === "BR") line += 1;
-    else if (n.nodeType === 3 && n.nodeValue.trim().length > 1 && n.parentElement && !n.parentElement.closest("a[href],[role=link]") && visible(n.parentElement)) lines.push(line);
-  }
+  const walk = (parent) => {
+    for (const n of parent.childNodes) {
+      if (n === el) mine = line;
+      else if (n.nodeType === 3) {
+        if (n.nodeValue.trim().length > 1 && !parent.closest("a[href],[role=link]") && visible(parent)) lines.push(line);
+      } else if (n.nodeType === 1 && n.tagName === "BR") line += 1;
+      else if (n.nodeType === 1 && /^(inline|contents)/.test(getComputedStyle(n).display)) walk(n);
+      else if (n.nodeType === 1) { line += 1; walk(n); line += 1; }
+    }
+  };
+  walk(block);
   return lines.includes(mine);
 };
 const controlFacts = new Map();
@@ -331,8 +336,18 @@ const cornersOf = (el) => {
   });
 };
 const spread = (values) => Math.max(...values) - Math.min(...values);
+const labelText = (m) => {
+  const walker = document.createTreeWalker(m, NodeFilter.SHOW_TEXT);
+  let out = "";
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    let shownHere = true;
+    for (let e = n.parentElement; shownHere && e; e = e === m ? null : e.parentElement) shownHere = drawn(e) && !e.matches("[aria-hidden=true]");
+    if (shownHere) out += n.nodeValue;
+  }
+  return out.trim();
+};
 const compared = (members) => {
-  const labelled = members.filter((m) => m.innerText.trim() && boxed(m));
+  const labelled = members.filter((m) => labelText(m) && boxed(m));
   if (labelled.length < 2) return;
   const facts = labelled.map((m) => ({ h: m.getBoundingClientRect().height, px: parseFloat(getComputedStyle(m).fontSize), corners: cornersOf(m).map((c) => c.px) }));
   const differs = [];
