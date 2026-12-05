@@ -328,14 +328,57 @@ def carry_source(root: Path, revision: str) -> tuple[str, dict[str, str]]:
     return "", {}
 
 
+def change_of(root: Path, point: str, head: str) -> tuple[str, str]:
+    """The change from a point to a head, file for file and blob for blob, and its commit messages."""
+    return git_text(root, *RAW_DIFF, point, head), git_text(
+        root, "log", MESSAGES, f"{point}..{head}"
+    )
+
+
 def same_change(root: Path, old: tuple[str, str], new: tuple[str, str]) -> bool:
     """Whether the change from one point to one head is, file for file and blob for blob, the change from the other, with the same commit messages."""
-    (before, first), (after, second) = old, new
-    return git_text(root, *RAW_DIFF, before, first) == git_text(
-        root, *RAW_DIFF, after, second
-    ) and git_text(root, "log", MESSAGES, f"{before}..{first}") == git_text(
-        root, "log", MESSAGES, f"{after}..{second}"
-    )
+    return change_of(root, *old) == change_of(root, *new)
+
+
+def rebased_head(
+    root: Path, old: tuple[str, str], point: str, revision: str
+) -> str | None:
+    """The commit below `revision` that holds the change from `old`, after a rebase onto `point`; None when no commit does."""
+    wanted = change_of(root, *old)
+    for commit in git_text(root, "rev-list", f"{point}..{revision}").split()[1:]:
+        if change_of(root, point, commit) == wanted:
+            return commit
+    return None
+
+
+def carry_to(
+    root: Path, record: dict[str, str], revision: str, point: str, source: str
+) -> dict[str, str]:
+    """A clean review of the commit `source`, written as the review of `revision`, which covers the branch from `point`."""
+    found = {**record, "revision": revision, "covers": point, "carried_from": source}
+    store(root, revision).with_suffix(".json").write_text(json.dumps(found))
+    return found
+
+
+def clean_start(root: Path, point: str) -> tuple[str | None, str]:
+    """Where a plain `challenge` starts: the newest clean review of this branch when it covers the branch from `point`, or, after a rebase, its commit that holds the same change; else the branch point."""
+    revision = git_text(root, "rev-parse", "HEAD")
+    head, record = carry_source(root, revision)
+    covers = record.get("covers")
+    if not (head and isinstance(covers, str)):
+        return None, point
+    try:
+        if covers == point:
+            git_text(root, "merge-base", "--is-ancestor", head, revision)
+            return head, point
+        git_text(root, "merge-base", "--is-ancestor", covers, point)
+        start = rebased_head(root, (covers, head), point, revision)
+    except subprocess.CalledProcessError:
+        return None, point
+    if start is None:
+        return None, point
+    carry_to(root, record, start, point, head)
+    return start, point
 
 
 def only_hard_eng_files(root: Path, old: str, point: str) -> bool:
@@ -373,9 +416,7 @@ def carried(root: Path, revision: str) -> dict[str, str]:
             return {}
     except subprocess.CalledProcessError:
         return {}
-    found = {**record, "revision": revision, "covers": point, "carried_from": head}
-    store(root, revision).with_suffix(".json").write_text(json.dumps(found))
-    return found
+    return carry_to(root, record, revision, point, head)
 
 
 def reviews_here(root: Path, revision: str) -> bool:
