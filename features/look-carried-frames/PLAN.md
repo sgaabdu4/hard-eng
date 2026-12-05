@@ -12,7 +12,7 @@ Sources: issue 860, read in full
 Reviewer: N/A — one small source
 Deliverables: None
 
-- A carried Fail line never names another picture of this run: In scope — A carried Fail line names the file of its carried entry and never an `image-N.png` of this run for another picture
+- An earlier Fail item never names another picture of this run: In scope — An earlier Fail item never names another picture of this run: a frame the record has no file for shows `an earlier picture`, also when one item of a line is known and another is not
 
 ## Repository context
 
@@ -54,6 +54,6 @@ Review round 1: the frame rewrite also renamed an element name that looks like a
 Review round 2: three faults of one line-wide substitution. `image-1.png :` (a space before the colon, which the answer parser accepts) was missed and sent a finding to the wrong picture; the `Fix:` part was rewritten (`"image-3.png: upload failed"` became `"an earlier picture: upload failed"`); and the carried-name lookup (`_carried_names`) took a frame number of an older review for a line of a fresh review, so an unseen frame went to a held screenshot. A real `look` cannot write the hand-made record that the lookup needed: `combined` keeps the older frame names on carried entries only for images with no Fail, while its Fail lines come from the fresh review (or, with no fresh review, name images that the record no longer holds). The lookup and `FRAME_REF` are removed; `_renamed` sets only the frame field of each item parsed by `fail_parts` and `ITEM_START`.
 E2E: N/A — no user journey changes; the tests call `earlier_findings` on records in the real store format.
 Real service: N/A — the change calls no outside service.
-Retro: (1) the issue had no small repro, so the test writes a record in the real format with a carried entry and calls `earlier_findings` → `tests/test_look_carry.py::test_a_carried_fail_line_never_names_another_picture_of_this_run`.
+Retro: (1) the issue had no small repro, so the test writes a record in the real format with two frames and calls `earlier_findings` → `tests/test_look_carry.py::test_an_earlier_fail_item_with_a_frame_the_record_does_not_know_names_no_picture`.
 Delivery target: Merge
 Delivery: Pending — required remote proof.
