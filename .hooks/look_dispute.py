@@ -23,7 +23,7 @@ from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
 from look_passes import branch_point, read_notice
-from look_records import CODE_STAMP, owner_prefixes
+from look_records import CODE_STAMP, Pictures, owner_prefixes
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line
 
@@ -465,31 +465,12 @@ def frame_routes(
     frames: list[str],
     passed: list[tuple[Path, str]],
 ) -> dict[str, str]:
-    """The page path of each frame, from the capture record of the reviewed image file itself (its name and its digest); a renamed copy with no record of its own takes the route of its bytes only when every capture of those bytes names one route."""
-    from ui_proof import browser_record_files
-
-    wanted: dict[tuple[str, str], str] = {}
+    """The page path of each frame, from the picture of the reviewed image file (see `look_records.Pictures`)."""
+    known = Pictures.read(root)
+    routes: dict[str, str] = {}
     for frame in frames:
         image, digest = image_of(record, frame, passed)
-        wanted[(image.name, digest)] = frame
-    digests: dict[str, list[str]] = {}
-    for (_, digest), frame in wanted.items():
-        digests.setdefault(digest, []).append(frame)
-    routes: dict[str, str] = {}
-    by_bytes: dict[str, set[str]] = {}
-    for _, item in browser_record_files(root):
-        route = item.get("route")
-        if not isinstance(route, str):
-            continue
-        digest = str(item.get("sha256"))
-        if frame := wanted.get((str(item.get("image")), digest)):
-            routes.setdefault(frame, route)
-        elif route:
-            for each in digests.get(digest, ()):
-                by_bytes.setdefault(each, set()).add(route)
-    for frame, found in by_bytes.items():
-        if frame not in routes and len(found) == 1:
-            routes[frame] = next(iter(found))
+        routes[frame] = known.route(image.name, digest)
     return routes
 
 

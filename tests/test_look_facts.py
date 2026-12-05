@@ -680,6 +680,7 @@ def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_lis
         [("image-1.png", images[1].name, digest)],
         judged_rule_names(),
         {"image-1.png": held},
+        look_records.Pictures.read(project),
     )
     assert listed == []
     assert fails == []
