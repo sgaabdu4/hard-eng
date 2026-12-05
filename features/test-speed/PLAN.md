@@ -30,6 +30,9 @@ Authority: The coordinator gave the brief; the branch is not pushed here.
 - [ ] The language scan test is gone, since the chunked scan reads the same fixtures with every rule → `tests/test_hot_paths.py::test_each_rule_finds_exactly_the_annotated_lines` + `tests/test_hot_paths.py::test_the_annotated_chunks_cover_every_fixture_and_every_rule`
   Removed test: tests/test_hot_path_languages.py :: test_the_findings_scan_finds_exactly_the_annotated_lines_of_its_language :: tests/test_hot_paths.py::test_each_rule_finds_exactly_the_annotated_lines scans the same annotated fixtures with no language filter and needs every finding on its line; test_the_annotated_chunks_cover_every_fixture_and_every_rule proves the chunks hold each fixture and each rule
 - [ ] The nine contrast rows that expect no finding share one page, and a weak-contrast case on it fails the page → `tests/test_ui_missed_faults.py::test_text_under_the_contrast_floor_gives_one_finding` (the shared row; mutation run: a #ccc text on it gave [1, 1, 1])
+- [ ] The Dart tests that only check a message, a command or the export barrel rule stop the real classifier; the real classifier stays in → `tests/test_dart_coverage.py::test_native_dart_declarations_and_runtime_controls` + `tests/test_dart_coverage.py::test_native_dart_lcov_omits_declaration_only_libraries`
+- [ ] The inputs of the constants test are rows of the big classifier table → `tests/test_dart_coverage.py::test_native_dart_declarations_and_runtime_controls`
+  Removed test: tests/test_dart_coverage.py :: test_a_concrete_class_of_constants_needs_no_coverage_entry :: its five inputs are rows of the table in test_native_dart_declarations_and_runtime_controls (four new names; explicit_constructor repeats the constructor.dart row), asserted with the same erased and kept results
 
 ## Baseline + execution
 

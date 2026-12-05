@@ -835,6 +835,11 @@ def branch(repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     return repository
 
 
+def no_dart_file_erased(files: set[Path]) -> set[Path]:
+    del files
+    return set()
+
+
 def line_coverage(
     path: Path, kind: str, directory: Path, expected: set[Path]
 ) -> tuple[int, int]:

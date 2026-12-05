@@ -4,7 +4,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import line_coverage
+import reports
+from conftest import line_coverage, no_dart_file_erased
 from dart_coverage import erased_dart
 from gate_config import Group
 from project_setup import (
@@ -72,6 +73,10 @@ def test_native_dart_declarations_and_runtime_controls(tmp_path: Path) -> None:
         "static final created = DateTime.now(); }\n",
         "malformed.dart": "const int value = ;\n",
         "comment_trick.dart": "/* before */ int call() => 1; /* after */\n",
+        "concrete_constants.dart": "class Constants { static const a = 'x'; }\n",
+        "empty.dart": "class Marker {}\n",
+        "instance_field.dart": "class Value { final int a = 1; }\n",
+        "method_body.dart": "class Value { int call() => 1; }\n",
     }
     for name, source in sources.items():
         (tmp_path / name).write_text(source)
@@ -87,27 +92,13 @@ def test_native_dart_declarations_and_runtime_controls(tmp_path: Path) -> None:
         "concrete_interface.dart",
         "enum_field.dart",
         "enum_default.dart",
+        "concrete_constants.dart",
+        "empty.dart",
     }
     report = tmp_path / "lcov.info"
     report.write_text("SF:runtime.dart\nDA:1,1\nend_of_record\n")
     with pytest.raises(ValueError, match="no executable lines"):
         line_coverage(report, "dart-tests", tmp_path, erased)
-
-
-def test_a_concrete_class_of_constants_needs_no_coverage_entry(
-    tmp_path: Path,
-) -> None:
-    sources = {
-        "constants.dart": "class Constants { static const a = 'x'; }\n",
-        "empty.dart": "class Marker {}\n",
-        "instance_field.dart": "class Value { final int a = 1; }\n",
-        "method_body.dart": "class Value { int call() => 1; }\n",
-        "explicit_constructor.dart": "class Value { const Value(); }\n",
-    }
-    for name, source in sources.items():
-        (tmp_path / name).write_text(source)
-    erased = erased_dart({tmp_path / name for name in sources})
-    assert {path.name for path in erased} == {"constants.dart", "empty.dart"}
 
 
 def test_missing_dart_parser_keeps_sources_required(
@@ -286,7 +277,10 @@ def test_only_generated_flutter_commands_gain_dart_vm_coverage(tmp_path: Path) -
     assert vm_step < browser[2].index("dart test --platform=chrome")
 
 
-def test_flutter_dart_outside_lib_is_measured_on_the_dart_vm(tmp_path: Path) -> None:
+def test_flutter_dart_outside_lib_is_measured_on_the_dart_vm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reports, "erased_dart", no_dart_file_erased)
     """Flutter's LCOV keeps only package: URIs, so scripts/ needs dart test's."""
     for directory in ("lib", "scripts", "test/scripts", "coverage/vm", "bin"):
         (tmp_path / directory).mkdir(parents=True)
@@ -365,8 +359,9 @@ def test_flutter_dart_outside_lib_is_measured_on_the_dart_vm(tmp_path: Path) -> 
     ],
 )
 def test_a_flutter_project_is_not_told_to_use_package_test(
-    tmp_path: Path, pubspec: str, both_ways: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pubspec: str, both_ways: bool
 ) -> None:
+    monkeypatch.setattr(reports, "erased_dart", no_dart_file_erased)
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/check.dart").write_text("int two() => 2;\n")
     coverage = tmp_path / "lcov.info"

@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 import reports
-from conftest import line_coverage
+from conftest import line_coverage, no_dart_file_erased
 from test_setup import repository
 
 
@@ -25,10 +25,10 @@ def test_coverage_requires_unexecuted_files_and_merges_lcov(tmp_path: Path) -> N
         reports.lcov_coverage(path, tmp_path)
 
 
-@pytest.mark.dart
 def test_dart_coverage_allows_export_barrels_but_requires_executable_files(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(reports, "erased_dart", no_dart_file_erased)
     path = tmp_path / "lcov.info"
     path.write_text("SF:total.dart\nDA:1,1\nend_of_record\n")
     barrel = tmp_path / "api.dart"
