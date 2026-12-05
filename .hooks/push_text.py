@@ -97,7 +97,14 @@ def runs_every_gate(root: Path, revision: str, base: str) -> bool:
             return False
         with contextlib.redirect_stdout(io.StringIO()):
             groups = load_groups(root, base)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ImportError,
+        subprocess.SubprocessError,
+    ):
         return False
     return {
         (group["path"], gate["name"]) for group in groups for gate in group["checks"]

@@ -229,3 +229,22 @@ def test_an_earlier_base_pass_covers_a_push_only_when_it_ran_every_gate_the_push
     checked = push_after_pass(pushed, monkeypatch, first, second, ran)
     assert checked[:3] == ["check", "--base", first]
     assert ("--quick" in checked) is reused
+
+
+def test_a_push_on_a_python_without_pyyaml_runs_the_check_instead_of_reusing_an_earlier_base_pass(
+    pushed: Pushed,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gate_config
+
+    first = pushed.task()
+    git(pushed.root, "push", "-q", "origin", "feature/pass")
+    second = pushed.task("second")
+    assert pushed.check() == 0
+
+    def no_yaml(*_: object, **__: object) -> None:
+        raise ModuleNotFoundError("No module named 'yaml'", name="yaml")
+
+    monkeypatch.setattr(gate_config, "load_groups", no_yaml)
+    pushed.push(monkeypatch, second, first)
+    assert pushed.runs() == 2
