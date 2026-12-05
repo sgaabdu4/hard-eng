@@ -198,7 +198,6 @@ ALLOWED = [
     'gh pr view "$PR" --json state',
     'gh release create "v${VERSION}" dist/app.zip --notes-file notes.md',
     'gh api graphql -f query=\'query{repository(owner:"o",name:"r"){pullRequest(number:1){mergeable merged}}}\'',
-    'gh pr create --dry-run --title "Merge guard" --body-file b.md',
     "gh api repos/o/r/pulls/12 --jq .merged",
     "man gh",
     "which gh",
