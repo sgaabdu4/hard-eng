@@ -1,9 +1,12 @@
 """The push check that an absent shipping key means: CI, when the CI requirements hold in the tree that is read."""
 
 import importlib.util
+import json
+import subprocess
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 GATES = "hard-eng.gates.json"
 WORKFLOWS = ".github/workflows/"
@@ -46,12 +49,42 @@ def default_gap(
     texts = workflows()
     if not texts:
         return f"it needs {needs_workflow('no workflow in .github/workflows')}"
+    sharded = is_sharded(payload)
     if importlib.util.find_spec("yaml") is None:
-        return "PyYAML is not installed here, so the workflows were not read"
-    from ci_jobs import parse_workflows, workflow_gap
+        found = gap_with_yaml(texts, sharded)
+        if found is False:
+            return "PyYAML is not installed here and uv could not read the workflows"
+        gap = found
+    else:
+        from ci_jobs import parse_workflows, workflow_gap
 
-    gap = workflow_gap(parse_workflows(texts), is_sharded(payload))
+        gap = workflow_gap(parse_workflows(texts), sharded)
     return None if gap is None else f"it needs {needs_workflow(gap)}"
+
+
+JUDGE = (
+    "import json, sys; sys.path.insert(0, sys.argv[1]); import ci_jobs; "
+    "found = json.load(sys.stdin); print(json.dumps(ci_jobs.workflow_gap("
+    'ci_jobs.parse_workflows(found["texts"]), found["sharded"])))'
+)
+
+
+def gap_with_yaml(texts: dict[str, str], sharded: bool) -> str | None | Literal[False]:
+    """The workflow judge in a child that has PyYAML, as `check` runs it; False when no child could run."""
+    from tool_setup import yaml_python
+
+    try:
+        done = subprocess.run(
+            yaml_python("-c", JUDGE, str(Path(__file__).parent)),
+            input=json.dumps({"texts": texts, "sharded": sharded}),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return json.loads(done.stdout) if done.returncode == 0 else False
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
 
 
 def disk_workflows(root: Path) -> dict[str, str]:

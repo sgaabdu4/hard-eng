@@ -626,7 +626,6 @@ def shell_runs_it(raw: str, text: str, start: int) -> bool:
 
 def step_runs_check(job: object, step: object, scope: str = "") -> bool:
     """The step runs `check` whole, or the one `scope` of its shards, and neither the job, the step nor the shell line turns a failure into a pass."""
-    from ci_setup import HARD_ENG_CHECK_COMMAND
     from workflow_blocking import SAFE_FALSE
 
     if not isinstance(job, dict) or not isinstance(step, dict):
@@ -716,6 +715,7 @@ def ci_check_gap(root: Path, sharded: bool = False) -> str | None:
 
 
 PR_TEXT = ".github/workflows/pr-text.yml"
+HARD_ENG_CHECK_COMMAND = re.compile(r"\.hooks/hard-eng\.py\s+check(?=\s|$)[^\n;|&]*")
 
 
 def is_project_workflow(relative: str) -> bool:

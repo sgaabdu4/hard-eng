@@ -634,7 +634,7 @@ def _script_check_scopes(script_items: list[str]) -> tuple[set[str], list[str]]:
         whole_check_arguments,
         without_comment,
     )
-    from ci_setup import HARD_ENG_CHECK_COMMAND
+    from ci_jobs import HARD_ENG_CHECK_COMMAND
 
     scopes: set[str] = set()
     problems: list[str] = []
