@@ -121,7 +121,10 @@ FIX_RULES = (
     "the fix left unused. For a finding that is disproved, outside a heuristic's "
     "documented scope, or that the user chose not to repair, add `Review declined: "
     "<file:line> <finding> :: <reason>` to a plan this branch changes, with every "
-    "file:line of the finding before the `::`."
+    "file:line of the finding before the `::`. For an owner's product choice, add one "
+    "`Decision: <choice> — <the owner's words and a date>` line to the plan's "
+    "ux_reference section instead; a finding that cites that line (`<plan>:<line>`) "
+    "is answered by it."
 )
 ROUNDS = (
     "This change has had {count} review rounds with findings. Before one more fix "
@@ -532,6 +535,18 @@ def declined_in(texts: list[tuple[str, str]]) -> list[str]:
     ]
 
 
+def decided_in(texts: list[tuple[str, str]]) -> list[str]:
+    """Each valid `Decision:` line in these plan texts as `<plan>:<line> owner decision :: <line>`, the form that the reviewer reads beside the declined findings."""
+    from decision_lines import scan_decisions
+
+    return [
+        f"{name}:{number} owner decision :: {line}"
+        for name, text in texts
+        for number, line, match in scan_decisions(text)
+        if match
+    ]
+
+
 def declined_findings(root: Path, point: str, revision: str) -> list[str]:
     """The `finding :: reason` part of each `Review declined:` line in the plans this branch changes."""
     return declined_in(changed_plan_texts(root, point, revision))
@@ -626,7 +641,8 @@ def prompt_for(
 ) -> str:
     """The review prompt with the earlier reviews and plan decisions fenced in; prints what it passed."""
     reviews = earlier_reviews(root, revision, common)
-    declined = declined_findings(root, point, revision)
+    texts = changed_plan_texts(root, point, revision)
+    declined = [*declined_in(texts), *decided_in(texts)]
     if closing_points(reviews):
         return closing_prompt((point, revision), reviews[0], declined)
     prompt = PROMPT.format(point=point, revision=revision)
@@ -927,7 +943,9 @@ def shipping_note(
             f"{', '.join(open_findings)}. Reviewer output: {record['output']}. "
             "Answer each one in one of two ways, then run `python3 .hooks/hard-eng.py challenge` again: "
             "fix it in a commit, or add the plan line `Review declined: <file:line> <finding> :: <reason>`; "
-            "a decline answers each file:line that it names before the `::`."
+            "a decline answers each file:line that it names before the `::`. For an owner's "
+            "choice, add a `Decision: <choice> — <the owner's words and a date>` line to the "
+            "plan's ux_reference section; a finding that cites that line is answered."
         )
     kind = ", closing round" if record.get("closing") else ""
     return f"{reviewed_by(record)}: {record['outcome']}{kind}"

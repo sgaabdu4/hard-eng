@@ -331,3 +331,40 @@ def test_a_decision_line_does_not_answer_findings_that_name_no_file_and_line(
     )
     with pytest.raises(ValueError, match="name no file and line"):
         challenge.shipping_note(branch, head)
+
+
+def test_the_review_prompt_holds_the_decision_lines_of_the_plans(
+    branch: Path,
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    point = git(branch, "merge-base", "HEAD", "main")
+    prompt = challenge.prompt_for(branch, point, git(branch, "rev-parse", "HEAD"))
+    assert "features/x/PLAN.md:5 owner decision" in prompt
+    assert "one primary action — maintainer: keep it (chat)" in prompt
+
+
+def test_a_closing_round_gets_the_decision_lines_too(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    (branch / "later.py").write_text("value = 1\n")
+    head = commit(branch, "later")
+    point = git(branch, "merge-base", "HEAD", "main")
+    prompt = challenge.prompt_for(branch, point, head)
+    assert "closing round" in prompt
+    assert "features/x/PLAN.md:5 owner decision" in prompt
+
+
+def test_the_author_guidance_names_the_decision_form_beside_the_decline_form(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "`Decision: <choice> — " in challenge.FIX_RULES
+    assert "Review declined:" in challenge.FIX_RULES
+    big(branch)
+    review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError) as refusal:
+        challenge.shipping_note(branch, git(branch, "rev-parse", "HEAD"))
+    assert "`Decision: <choice> — " in str(refusal.value)
