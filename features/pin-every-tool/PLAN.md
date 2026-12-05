@@ -1,6 +1,6 @@
 # Pin every tool Hard Eng starts (issue 870)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -41,12 +41,12 @@ Authority: The maintainer's words: "can we fix all issues" and "It should call t
 
 ## Acceptance + steps
 
-- [ ] Every tool in the table runs its exact version → new `tests/test_tool_pins.py::test_no_started_tool_takes_a_floating_version` lists every command Hard Eng builds to start a tool (each `MANAGED_PYTHON_SCANNERS` scanner and Skylos through `managed_command`, each `PACKAGES` install line through `provision_batch`, the installed workflow's launcher and `uv`, `browser.py`'s install and `bootstrap_bun`) and fails on `@latest`, a bare tool name, `--exclude-newer` or a version that differs from `TOOL_VERSIONS`; and `test_the_table_names_every_started_tool` fails when a `PACKAGES` or `MANAGED_PYTHON_SCANNERS` name has no table entry.
-- [ ] A pinned tool needs no release lookup → new `tests/test_tool_pins.py::test_a_check_makes_no_release_lookup` replaces `freshness.fetch_json`, `ci_jobs.bun_releases` and the uvx version call with functions that raise, then builds every command and runs `bootstrap_bun`; the existing lookup tests in `tests/test_tool_setup.py`, `tests/test_storage_hygiene.py` and `tests/test_bootstrap_bun.py` change to expect no lookup.
-- [ ] The daily pin check fails for a trailing pin unless a hold names it → new `tests/test_tool_pins.py::test_a_trailing_pin_fails_unless_held` with recorded lookups: a newer stable release exits 1 and names the tool; a pre-release, a yanked release or one younger than two days does not; a hold for that version exits 0; a later release exits 1 again; and `test_the_pin_check_runs_daily_in_this_repository_only` reads `.github/workflows/tool-pins.yml` (schedule, `tool-pins` command) and a fresh scaffold (no such workflow).
-- [ ] A version a project sets itself is kept → new `tests/test_tool_pins.py::test_a_project_tool_version_is_kept`: a `uvx ruff@0.6.0` gate and a `bun@1.1.0` package manager keep their versions.
-- [ ] The hot-path scan keeps every expected finding → existing `tests/test_hot_paths.py::test_exact_reported_inputs_keep_all_expected_findings` passes.
-- [ ] No hook gets slower → existing `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before` pass; the table is a module constant, so importing `tool_setup` reads no new file.
+- [x] Every tool in the table runs its exact version → new `tests/test_tool_pins.py::test_no_started_tool_takes_a_floating_version` lists every command Hard Eng builds to start a tool (each `MANAGED_PYTHON_SCANNERS` scanner and Skylos through `managed_command`, each `PACKAGES` install line through `provision_batch`, the installed workflow's launcher and `uv`, `browser.py`'s install and `bootstrap_bun`) and fails on `@latest`, a bare tool name, `--exclude-newer` or a version that differs from `TOOL_VERSIONS`; and `test_the_table_names_every_started_tool` fails when a `PACKAGES` or `MANAGED_PYTHON_SCANNERS` name has no table entry.
+- [x] A pinned tool needs no release lookup → new `tests/test_tool_pins.py::test_a_check_makes_no_release_lookup` replaces `freshness.fetch_json`, `ci_jobs.bun_releases` and the uvx version call with functions that raise, then builds every command and runs `bootstrap_bun`; the existing lookup tests in `tests/test_tool_setup.py`, `tests/test_storage_hygiene.py` and `tests/test_bootstrap_bun.py` change to expect no lookup.
+- [x] The daily pin check fails for a trailing pin unless a hold names it → new `tests/test_tool_pins.py::test_a_trailing_pin_fails_unless_held` with recorded lookups: a newer stable release exits 1 and names the tool; a pre-release, a yanked release or one younger than two days does not; a hold for that version exits 0; a later release exits 1 again; and `test_the_pin_check_runs_daily_in_this_repository_only` reads `.github/workflows/tool-pins.yml` (schedule, `tool-pins` command) and a fresh scaffold (no such workflow).
+- [x] A version a project sets itself is kept → new `tests/test_tool_pins.py::test_a_project_tool_version_is_kept`: a `uvx ruff@0.6.0` gate and a `bun@1.1.0` package manager keep their versions.
+- [x] The hot-path scan keeps every expected finding → existing `tests/test_hot_paths.py::test_exact_reported_inputs_keep_all_expected_findings` passes.
+- [x] No hook gets slower → existing `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before` pass; the table is a module constant, so importing `tool_setup` reads no new file.
 
 ## Baseline + execution
 
@@ -64,11 +64,11 @@ N/A — no screen; the change is tool versions and one gate.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending implementation.
+Result: Passed
+Evidence: Full suite 10192 passed, exit 0. `tests/test_tool_pins.py` 41 passed; each named test was written first and seen to fail on an import error (`tool_pins` missing), then passed. `test_a_check_makes_no_release_lookup` makes `freshness.fetch_json`, the uvx version call and every process start raise, builds every command, runs `bootstrap_bun` and confirms `ci_jobs.bun_releases` is gone. All static checks print `failed: none`; `check --quick --base origin/develop --plan-stage Ready` exit 0; `hot-paths` 0 findings.
 E2E: N/A — no user journey; the tests build the real commands.
-Real service: Required — PyPI, npm, GitHub releases and the Bun releases: one real `tool-pins` run on this branch at the final table; Passed when every lookup returns a version, the run exits 0 with only the Semgrep hold, and a second run with one table value set one release back exits 1 and names that tool.
-Retro: Pending
+Real service: Passed — PyPI, npm and GitHub releases: one real `tool-pins` run on this branch at the final table looked up 27 tools and exited 0 with only the Semgrep hold; a second run with Ruff set one release back (0.17.5 against 0.17.6) exited 1 and named Ruff. A third run in a sparse checkout of `.hooks` on Python 3.12 exited 0.
+Retro: The plan did not say how a pin with no plain release (`tsgo`) follows its latest tag, nor how Stryker is pinned; the code now does both with tests. A pinned `uvx` scanner with dependencies fails offline when its cache is missing, so quick mode warms each new pin once.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
