@@ -11,6 +11,7 @@ LIMITS = {
     "control_px": 44,
     "link_px": 24,
     "button_height_px": 4,
+    "row_fill_share": 0.5,
     "desktop_px": 1280,
     "wide_row_px": 768,
     "far_gap_share": 0.5,
@@ -76,6 +77,7 @@ FINDING_RULES = {
     "extra-text": "No clutter",
     "field-control": "No clutter",
     "shared-edge": "Alignment",
+    "chosen-row": "Alignment",
     "press-style": "Design system",
     "unequal-buttons": "Design system",
     "blank-main": "States",
@@ -523,6 +525,41 @@ for (const el of controls) {
   ) {
     found.push({ rule: "clipped-control", at: name(el), why: "button text clipped" });
   }
+}
+const ROWS = "li,[role=listitem],[role=option],[role=row],[role=treeitem]";
+const MARKED = "[aria-pressed=true],[aria-selected=true],[aria-current]:not([aria-current=false])";
+const chosenRows = new Map();
+for (const mark of document.querySelectorAll(MARKED)) {
+  const row = mark.closest(ROWS);
+  if (row && visible(mark) && !chosenRows.has(row)) chosenRows.set(row, mark);
+}
+const hovered = [...document.querySelectorAll(":hover")].pop();
+const hoveredRow = hovered && hovered.closest(ROWS);
+if (hoveredRow && visible(hoveredRow) && !chosenRows.has(hoveredRow)) chosenRows.set(hoveredRow, hovered);
+const edgeOf = (r, side) => {
+  const s = getComputedStyle(r), w = parseFloat(s["border" + side + "Width"]);
+  const b = r.getBoundingClientRect();
+  if (!(w > 0) || s["border" + side + "Style"] === "none" || !opaque(s["border" + side + "Color"])) return null;
+  return side === "Top" ? { left: b.left, right: b.right, top: b.top, bottom: b.top + w } : { left: b.left, right: b.right, top: b.bottom - w, bottom: b.bottom };
+};
+for (const [row, start] of chosenRows) {
+  let fill = null;
+  for (let n = start; n; n = n.parentElement) {
+    const c = getComputedStyle(n).backgroundColor;
+    if (opaque(c) && c !== getComputedStyle(n.parentElement).backgroundColor) fill = n;
+    if (n === row) break;
+  }
+  if (!fill) continue;
+  const f = fill.getBoundingClientRect(), r = row.getBoundingClientRect();
+  if (f.width < r.width * LIMITS.row_fill_share) continue;
+  const why = [];
+  const left = controls.find((c) => { const b = c.getBoundingClientRect(); return row.contains(c) && (b.left < f.left - 1 || b.right > f.right + 1 || b.top < f.top - 1 || b.bottom > f.bottom + 1); });
+  if (left) why.push("fill misses " + name(left));
+  const before = row.previousElementSibling, after = row.nextElementSibling;
+  const lines = [edgeOf(row, "Top"), edgeOf(row, "Bottom"), before && edgeOf(before, "Bottom"), after && edgeOf(after, "Top")];
+  for (const bar of [before, after]) if (bar && bar.matches("hr,[role=separator]")) lines.push(bar.getBoundingClientRect());
+  if (lines.some((l) => l && l.left < f.right + 1 && f.left < l.right + 1 && l.top <= f.bottom + 1 && f.top <= l.bottom + 1)) why.push("divider touches the fill");
+  if (why.length) found.push({ rule: "chosen-row", at: name(start), why });
 }
 PRESS_STYLE_JS
 const inScroller = (node, stop) => {
