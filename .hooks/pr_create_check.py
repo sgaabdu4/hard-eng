@@ -160,6 +160,12 @@ def _bash_view(command: str) -> str:
     return "".join(kept)
 
 
+def _dry_run(segment: list[str]) -> bool:
+    """Whether gh reads `--dry-run` as a flag of this command, not as the value of a flag before it."""
+    words = segment[3:]
+    return any(words[index] == "--dry-run" for index in _flag_positions(words))
+
+
 def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     """Why a Bash command that opens a PR or sets its body is refused; None for any other command."""
     try:
@@ -167,7 +173,7 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     except ValueError:
         return f"a command that opens or edits a PR must be readable. {PASS_FORM}"
     writing = [segment for segment in segments if _writes(segment)]
-    if all("--dry-run" in segment for segment in writing):
+    if all(_dry_run(segment) for segment in writing):
         return None
     plain = len(segments) == 1 and segments[0][:2] == ["gh", "pr"]
     if not plain or _runs_shell_text(command):

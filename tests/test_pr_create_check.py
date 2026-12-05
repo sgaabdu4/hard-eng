@@ -195,6 +195,7 @@ def test_a_form_that_shlex_reads_unlike_bash_is_refused(
         "gh pr create --title 'a\\\nb' --body-file passing.md",
         "gh pr edit 12 --title Fix#881 --body-file failing.md",
         "gh pr create --title Fix\\ 881 --body-file passing.md",
+        "gh pr create --title --dry-run --body Summary",
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
