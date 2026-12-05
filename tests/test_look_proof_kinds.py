@@ -357,6 +357,15 @@ JUDGED_BY_CODE = [
     ("off-scale-space", "Spacing"),
     ("uneven-gap", "Spacing"),
     ("part-drift", "Spacing"),
+    ("near-edge", "Alignment"),
+    ("column-edge", "Alignment"),
+    ("cell-baseline", "Alignment"),
+    ("list-header-edge", "Alignment"),
+    ("leading-align", "Alignment"),
+    ("stacked-card-edges", "Alignment"),
+    ("same-style-facts", "Craft"),
+    ("type-scale", "Craft"),
+    ("corner-stripe", "Craft"),
 ]
 
 

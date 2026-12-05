@@ -26,6 +26,21 @@ def measure_html(
     name: str = "t",
 ) -> dict[str, object]:
     page = f"<!doctype html><html lang=en><title>T</title><style>{BASE}{css}</style><body><main>{body}</main></body>"
+    return measure_page_text(
+        tmp_path, site, browser, page, width=width, design=design, name=name
+    )
+
+
+def measure_page_text(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    page: str,
+    *,
+    width: int = 1280,
+    design: str | None = SCALE,
+    name: str = "t",
+) -> dict[str, object]:
     (tmp_path / "pages" / f"{name}.html").write_text(page)
     if design is not None:
         (tmp_path / "DESIGN.md").write_text(design)
