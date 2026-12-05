@@ -166,7 +166,7 @@ ALLOWED = [
     'git commit -m "merge notes"',
     "gh api repos/o/r/pulls/12",
     "gh pr view 12 --json mergeStateStatus,mergeCommit",
-    'gh pr create --body "Undo: revert the merge commit"',
+    'gh pr create --dry-run --body "Undo: revert the merge commit"',
     'gh pr comment 12 --body "ready to merge"',
     "rg -n 'gh pr merge' .hooks",
     "gh pr checks 12; git merge --ff-only origin/develop",
@@ -178,13 +178,13 @@ ALLOWED = [
     "python3 -c 'print(1)'",
     "gh alias list",
     "echo 12 | xargs echo",
-    'gh pr create --title "Merge the guard" --body-file body.md',
+    'gh pr create --dry-run --title "Merge the guard" --body-file body.md',
     "gh pr view 12 --json mergeStateStatus,mergeable",
     "grep -rn 'gh pr merge' docs",
     "gh pr list --search 'merge guard'",
     "gh issue create --title 'merge guard misses a form' --body 'see the merge hook'",
-    "gh pr edit 12 --body 'Merge with ship'",
-    'gh pr create --base develop --head feature/merge-guard --title "x" --body "y"',
+    "gh pr edit 12 --title 'Merge with ship'",
+    'gh pr create --dry-run --base develop --head feature/merge-guard --title "x" --body "y"',
     "gh pr view 12 --json title -q .title",
     "gh api repos/o/r/pulls/12 --jq '.mergeable'",
     "gh pr checks 12 --watch=false",
@@ -198,7 +198,7 @@ ALLOWED = [
     'gh pr view "$PR" --json state',
     'gh release create "v${VERSION}" dist/app.zip --notes-file notes.md',
     'gh api graphql -f query=\'query{repository(owner:"o",name:"r"){pullRequest(number:1){mergeable merged}}}\'',
-    'gh pr create --title "Merge guard" --body "$(cat b.md)"',
+    'gh pr create --dry-run --title "Merge guard" --body "$(cat b.md)"',
     "gh api repos/o/r/pulls/12 --jq .merged",
     "man gh",
     "which gh",
@@ -246,8 +246,7 @@ def test_near_misses_and_a_recorded_merge_stay_allowed(
     repo: Path, command: str
 ) -> None:
     record_ship(repo, 12, HEAD, "rebase")
-    output = hook(bash(repo, command))
-    assert not denied(output) or "Merge refused" not in output
+    assert not denied(hook(bash(repo, command)))
 
 
 @pytest.mark.parametrize(

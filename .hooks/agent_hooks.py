@@ -227,7 +227,11 @@ PREVIEW_HOOK: JsonObject = {
     "matcher": "Artifact",
     "hooks": [{"type": "command", "command": PREVIEW_COMMAND, "timeout": 5}],
 }
-CLAUDE_TOOL_HOOKS = [POLL_HOOK, PREVIEW_HOOK]
+PR_TOOL_HOOK: JsonObject = {
+    "matcher": "mcp__.*pull_request_(create|update)",
+    "hooks": [{"type": "command", "command": POLL_COMMAND, "timeout": 5}],
+}
+CLAUDE_TOOL_HOOKS = [POLL_HOOK, PR_TOOL_HOOK, PREVIEW_HOOK]
 # Its own script: hard-eng.py loads gate_runner, which loads every gate module.
 FAILURE_COMMAND = TOOL_COMMAND.format("failures")
 FAILURE_HOOK: JsonObject = {

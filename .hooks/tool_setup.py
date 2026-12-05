@@ -60,7 +60,7 @@ UVX_TOOLS = MANAGED_PYTHON_SCANNERS | {"skylos"}
 TOOL_VERSIONS: dict[str, str] = {
     "actionlint": "1.7.12",
     "agent-browser": "0.45.0",
-    "biome": "2.6.9",
+    "biome": "2.6.10",
     "bun": "1.4.5",
     "dart-decimate": "0.0.82",
     "deno": "2.9.8",

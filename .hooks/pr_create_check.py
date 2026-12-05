@@ -1,82 +1,130 @@
-"""Refuse a `gh pr create` or `gh pr edit` whose body breaks the PR text rules, before the PR opens."""
+"""Refuse a PR whose body breaks the PR text rules before it opens or its text changes; a Bash write must take one exact form."""
 
+import re
 import shlex
+import subprocess
 from pathlib import Path
 
-SHELL_BREAKS = frozenset({"&&", "||", ";", "|", "&", "<", ">"})
-BODY_FILE = ("--body-file", "-F")
-BODY_TEXT = ("--body", "-b")
-OTHER_REPO = ("--repo", "-R")
-BASE = ("--base", "-B")
+from gate_config import JsonObject
+from merge_guard import SHELL_MARKS, SHELLS, command_segments, effective_command
+
+PASS_FORM = (
+    "Open or edit a PR with one plain `gh pr create` or `gh pr edit` and one "
+    "`--body-file <file>` that exists now; check the file first with "
+    "`python3 .hooks/hard-eng.py pr-text --body-file <file> --base <base>`."
+)
+PR_TOOL = re.compile(r"pull_request_(?:create|update)$")
+CREATE_BODY = ("--body", "-b", "--body-file", "-F", "--fill", "-f", "--fill-first")
+CREATE_BODY += ("--fill-verbose", "--template", "-T", "--editor", "-e", "--web", "-w")
+EDIT_BODY = ("--body", "-b", "--body-file", "-F")
 
 
-def _pr_arguments(words: list[str]) -> list[str] | None:
-    """The arguments of the first `gh pr create` or `gh pr edit`, up to the next shell operator."""
-    for start in range(len(words) - 2):
-        if words[start].rsplit("/", 1)[-1] == "gh" and words[start + 1] == "pr":
-            if words[start + 2] not in {"create", "edit"}:
-                return None
-            rest = words[start + 3 :]
-            end = next(
-                (i for i, word in enumerate(rest) if word in SHELL_BREAKS), len(rest)
-            )
-            return rest[:end]
+def _flag(word: str, flags: tuple[str, ...]) -> str | None:
+    """The flag a word sets, as `--flag`, `--flag=value` or a short `-Xvalue`."""
+    for flag in flags:
+        if word == flag or word.startswith(f"{flag}="):
+            return flag
+        if not flag.startswith("--") and word.startswith(flag) and len(word) > 2:
+            return flag
     return None
 
 
-def _options(arguments: list[str]) -> dict[str, str]:
-    """Each watched flag's first value, as `--flag value`, `--flag=value` or `-F value`."""
-    found: dict[str, str] = {}
+def _pr_write(words: list[str]) -> bool:
+    """Whether the words, after `gh`, open a PR or set a PR's body."""
+    positionals = [word for word in words if not word.startswith("-")]
+    if positionals[:2] == ["pr", "create"]:
+        return True
+    return positionals[:2] == ["pr", "edit"] and any(
+        _flag(word, EDIT_BODY) for word in words
+    )
+
+
+def _writes(segment: list[str]) -> bool:
+    name, rest = effective_command(segment)
+    if name == "gh":
+        return _pr_write(rest[1:])
+    code = set(" ".join(rest[1:]).split())
+    return (name in SHELLS or name.startswith("python")) and {"gh", "pr"} <= code
+
+
+def _this_repository(root: Path, named: str) -> bool:
+    origin = subprocess.run(
+        ["git", "-C", str(root), "remote", "get-url", "origin"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return origin.removesuffix(".git").lower().endswith("/" + named.lower())
+
+
+def _repository(arguments: list[str]) -> str | None:
     for index, word in enumerate(arguments):
-        name, equals, value = word.partition("=")
-        if not equals:
-            value = arguments[index + 1] if index + 1 < len(arguments) else ""
-        for names in (BODY_FILE, BODY_TEXT, OTHER_REPO, BASE):
-            if name in names:
-                found.setdefault(names[0], value)
-    return found
+        if word in ("--repo", "-R") and index + 1 < len(arguments):
+            return arguments[index + 1]
+        if (flag := _flag(word, ("--repo", "-R"))) is not None:
+            return word.removeprefix(flag).removeprefix("=")
+    return None
 
 
-def _body(options: dict[str, str], cwd: Path, command: str) -> str | None:
-    """The body as gh gets it; None when the shell fills it in or no file holds it."""
-    if "--body" in options:
-        text = options["--body"]
-        literal = not ("$" in text or "`" in text) or shlex.quote(text) in command
-        return text if literal else None
-    path = options.get("--body-file")
-    if not path or path == "-":
+def _body_file(arguments: list[str], create: bool) -> str | None:
+    """The one `--body-file` path, or None when the body comes from anywhere else or twice."""
+    flags = CREATE_BODY if create else EDIT_BODY
+    found = [
+        (index, word) for index, word in enumerate(arguments) if _flag(word, flags)
+    ]
+    if len(found) != 1:
         return None
-    try:
-        return (cwd / path).read_text()
-    except (OSError, UnicodeDecodeError):
-        return None
+    index, word = found[0]
+    if word.startswith("--body-file="):
+        return word.removeprefix("--body-file=") or None
+    if word == "--body-file" and index + 1 < len(arguments):
+        return arguments[index + 1]
+    return None
 
 
-def pr_body_problem(command: str, cwd: str, root: Path) -> str | None:
-    """Every PR text rule the body breaks; None for a body CI's `pr text` would not check or this cannot read."""
+def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
+    """Why a Bash command that opens a PR or sets its body is refused; None for any other command."""
     try:
-        words = shlex.split(command, posix=True)
+        segments = command_segments(command)
     except ValueError:
+        return f"a command that opens or edits a PR must be readable. {PASS_FORM}"
+    writing = [segment for segment in segments if _writes(segment)]
+    if all("--dry-run" in segment for segment in writing):
         return None
-    arguments = _pr_arguments(words)
-    if arguments is None:
+    plain = len(segments) == 1 and segments[0][:2] == ["gh", "pr"]
+    if not plain or SHELL_MARKS.search(command):
+        return f"this command opens or edits a PR inside other shell text. {PASS_FORM}"
+    arguments = shlex.split(command)[3:]
+    named = _repository(arguments)
+    if named is not None and not _this_repository(root, named):
         return None
-    options = _options(arguments)
-    if "--repo" in options:
-        return None
-    if base := options.get("--base"):
-        from shipping import ShippingError, load_policy
+    path = _body_file(arguments, segments[0][2] == "create")
+    if path is None:
+        return f"the body must come from one `--body-file`. {PASS_FORM}"
+    try:
+        body = (Path(cwd) / path).read_text()
+    except (OSError, UnicodeDecodeError):
+        return f"the body file {path} cannot be read now. {PASS_FORM}"
+    return _body_problem(body)
 
-        try:
-            policy = load_policy(root, required=False)
-        except ShippingError:
-            policy = None
-        if policy is not None and base != policy["base"]:
-            return None
-    body = _body(options, Path(cwd), command)
-    if body is None:
-        return None
-    from pr_text import body_problems
 
-    problems = body_problems(body)
-    return "\n".join(problems) if problems else None
+def pr_tool_problem(tool: str, tool_input: JsonObject, root: Path) -> str | None:
+    """Why a host's PR create or update tool call is refused; None when it sets no body or another repository."""
+    body = tool_input.get("body")
+    if not PR_TOOL.search(tool) or not isinstance(body, str):
+        return None
+    named = tool_input.get("repository")
+    if isinstance(named, str) and named and not _this_repository(root, named):
+        return None
+    return _body_problem(body)
+
+
+def _body_problem(body: str) -> str | None:
+    from pr_text import body_problem
+
+    problem = body_problem(body)
+    return (
+        None
+        if problem is None
+        else f"{problem}\nFix the body, then run the command again."
+    )

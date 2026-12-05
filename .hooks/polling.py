@@ -27,6 +27,13 @@ WATCHED_WORDS = frozenset(
 )
 SPLIT = str.maketrans({c: " " for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"})
 API_WRITES = ("--method", "--input", "--field", "--raw-field")
+PR_TOOLS = ("pull_request_create", "pull_request_update")
+
+
+def pr_write_words(bare: str) -> bool:
+    """Whether the command has the whole words `gh`, `pr` and `create` or `edit`."""
+    words = set(bare.translate(SPLIT).split())
+    return {"gh", "pr"} <= words and not words.isdisjoint(("create", "edit"))
 
 
 def writes_api(words: list[str]) -> bool:
@@ -91,20 +98,42 @@ def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | 
     return command, False, skip_poll, str(payload.get("cwd") or ".")
 
 
+def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
+    """A host tool call that opens or updates a PR with a body that breaks the PR text rules."""
+    tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(tool_input, dict):
+        return None
+    from pathlib import Path
+
+    from pr_create_check import pr_tool_problem
+
+    problem = pr_tool_problem(tool, tool_input, Path(__file__).resolve().parents[1])
+    return deny(f"PR text refused: {problem}") if problem else None
+
+
 def decision(payload: object) -> dict[str, object] | None:
-    if not isinstance(payload, dict) or (parsed := _parse_command(payload)) is None:
+    if not isinstance(payload, dict):
+        return None
+    tool = payload.get("tool_name")
+    if tool != "Bash" and isinstance(tool, str) and tool.endswith(PR_TOOLS):
+        return pr_text_refusal(payload)
+    if (parsed := _parse_command(payload)) is None:
         return None
     command, agy, skip_poll, cwd = parsed
     bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
-    if " pr " in f" {bare_lower} " and ("create" in bare_lower or "edit" in bare_lower):
+    if (
+        "gh" in bare_lower
+        and ("create" in bare_lower or "edit" in bare_lower)
+        and pr_write_words(bare_lower)
+    ):
         from pathlib import Path
 
-        from pr_create_check import pr_body_problem
+        from pr_create_check import pr_write_problem
 
-        if problem := pr_body_problem(
+        if problem := pr_write_problem(
             command, cwd, Path(__file__).resolve().parents[1]
         ):
-            return deny(f"PR text refused before the PR opens: {problem}", agy)
+            return deny(f"PR text refused: {problem}", agy)
     if watched_gh(command):
         from merge_guard import merge_problem
 
