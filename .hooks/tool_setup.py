@@ -236,10 +236,12 @@ def scanner_uv_cache() -> Path:
 
 
 def scanner_uv_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Point managed uvx scanners at Hard Eng's prunable cache outside CI."""
+    """Point managed uvx scanners at Hard Eng's prunable cache outside CI; a relative cache is the check's own, not each package's."""
     environment = dict(os.environ if base is None else base)
     if "CI" not in environment and "UV_CACHE_DIR" not in environment:
         environment["UV_CACHE_DIR"] = str(scanner_uv_cache())
+    elif cache := environment.get("UV_CACHE_DIR"):
+        environment["UV_CACHE_DIR"] = str(Path(cache).absolute())
     return environment
 
 
@@ -380,9 +382,7 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
     from project_files import parallel_map
 
     environment = scanner_uv_env()
-    stamps = (
-        Path(environment.get("UV_CACHE_DIR") or scanner_uv_cache()) / "hard-eng-warmed"
-    )
+    stamps = Path(environment.get("UV_CACHE_DIR", scanner_uv_cache())) / "hard-eng-warmed"
 
     def warm(name: str) -> None:
         tool = f"{name}@{TOOL_VERSIONS[name]}"

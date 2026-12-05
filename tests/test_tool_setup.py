@@ -448,6 +448,12 @@ def test_a_new_pin_is_installed_online_once_before_quick_checks(
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "other-uv-cache"))
     tool_setup.warm_scanner_cache(["ruff"], 30)
     assert (state / "calls").read_text().splitlines() == [f"--offline {ruff} --version"]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UV_CACHE_DIR", "relative-uv-cache")
+    tool_setup.warm_scanner_cache(["ruff"], 30)
+    cache = Path(tool_setup.scanner_uv_env()["UV_CACHE_DIR"])
+    assert cache == tmp_path / "relative-uv-cache"
+    assert (cache / "hard-eng-warmed" / ruff).is_file()
     (state / "down").touch()
     with pytest.raises(ValueError, match="Tools are not installed yet"):
         tool_setup.warm_scanner_cache(["zizmor"], 30)
