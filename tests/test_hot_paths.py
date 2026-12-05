@@ -285,6 +285,16 @@ def test_exact_reported_inputs_keep_all_expected_findings(
     )
 
 
+def test_semgrep_runs_its_pinned_version_even_when_a_newer_one_was_resolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tool_setup
+
+    monkeypatch.setitem(tool_setup.SCANNER_VERSIONS, "semgrep", "1.188.0")
+    command = tool_setup.managed_command(["semgrep", "scan"])
+    assert command[-2:] == ["semgrep@1.187.0", "scan"]
+
+
 def test_the_reported_input_chunks_cover_every_input_and_every_expectation() -> None:
     files = reviewer_fixtures()
     chunks = [
