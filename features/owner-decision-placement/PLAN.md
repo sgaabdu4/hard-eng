@@ -73,6 +73,7 @@ Authority: The maintainer asked for the owner-decision fix and for the twelve fi
 - [x] A gap item on a measured pair that look kept is answered by a Decision line naming both controls → `tests/test_look_decision_placement.py::test_a_gap_item_on_a_measured_pair_that_look_kept_is_answered_by_a_decision_naming_both_controls`
 - [x] An item of an owner check is never answered by a Decision line → `tests/test_look_decision_placement.py::test_an_item_of_an_owner_check_is_never_answered_by_a_decision`
 - [x] A dispute on a measure-rule line (an owner check such as Widths) is refused → `tests/test_look_dispute.py::test_a_dispute_on_a_code_item_or_an_owner_line_is_refused`
+- [x] A Decision cite does not clear a measured rule that the reviewer judges, such as Widths on an image with no capture record → `tests/test_look_ends.py::test_a_decision_cite_does_not_clear_a_measured_rule_that_the_reviewer_judges`
 - [x] A Decision line that names another pair does not answer a measured pair → `tests/test_look_decision_reach.py::test_a_decision_that_names_another_pair_does_not_answer_a_measured_pair`
 - [x] Two captures of the same pixels keep their own routes → `tests/test_look_decision_reach.py::test_two_captures_of_the_same_pixels_keep_their_own_routes`
 - [x] A tap, size, colour, radius or weight item with a matching Decision line still fails → `tests/test_look_decision_placement.py::test_an_item_of_another_measured_kind_with_a_matching_decision_still_fails`
@@ -104,6 +105,7 @@ A Decision line could clear a placement item the owner did not mean to keep; it 
 - Review declined: .hooks/challenge.py:893 .agents/skills/code-review/references/challenge.md:15 a finding that says the owner never approved the choice is cleared by the line it disputes :: the reviewer cannot see the owner's session; the line must hold the owner's words and a date, and the owner reads the plan in the PR; a false attribution is a plan fault the owner settles, not a check the reviewer can decide.
 - Review declined: .hooks/decision_lines.py:17 a four-backtick fence holding a three-backtick fence :: far-fetched: plans hold no nested fence examples of Decision lines; the fence rule matches CommonMark for the common three-backtick case.
 - Review declined: .hooks/look_records.py:89 routes are left out of the image key :: the image key change is a separate slice on another branch; this hotfix keeps the develop key.
+- Review declined: features/owner-decision-placement/PLAN.md:58 no judge case shows that Claude and Codex read the changed reference text :: no case in tests/agent_checks.py grades those two reference lines; the routes-to-ship and review-only cases passed with both clients on the changed skill packages, five Reader passes covered the text, and a new judge case for two lines is outside this hotfix; the gap is recorded as Not checked in Verification.
 
 ## ux_reference
 
