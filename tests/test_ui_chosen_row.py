@@ -55,11 +55,13 @@ CHOSEN = {
         1,
     ),
     "fill-on-the-row-with-a-divider-line-between-rows": (
-        "<ul style='margin:0;padding:0;list-style:none'>"
-        f"{item(1)}<hr style='margin:0;border:0;border-top:1px solid #9ca3af'>"
-        f"{item(2, FILL, '', 'aria-pressed=true')}"
-        "<hr style='margin:0;border:0;border-top:1px solid #9ca3af'>"
-        f"{item(3)}</ul>",
+        (
+            "<ul style='margin:0;padding:0;list-style:none'>"
+            f"{item(1)}<hr style='margin:0;border:0;border-top:1px solid #9ca3af'>"
+            f"{item(2, FILL, '', 'aria-pressed=true')}"
+            "<hr style='margin:0;border:0;border-top:1px solid #9ca3af'>"
+            f"{item(3)}</ul>"
+        ),
         1,
     ),
     "selected-mark": (rows("", FILL, mark='aria-selected="true"'), 1),
@@ -119,14 +121,20 @@ def hovered_count(
             tmp_path, ["measure", "--session", name, "--name", "state"]
         )
         assert code == 0
-        record = json.loads((tmp_path / ".hard-eng/browser/state-1280.json").read_text())
+        record = json.loads(
+            (tmp_path / ".hard-eng/browser/state-1280.json").read_text()
+        )
         return sum(item["rule"] == "chosen-row" for item in record["findings"])
     finally:
         plain_step(tmp_path, name, "close")
 
 
 HOVER = {
-    "fill-on-the-button-only": ("li button:hover{background:#dbeafe !important}", True, 1),
+    "fill-on-the-button-only": (
+        "li button:hover{background:#dbeafe !important}",
+        True,
+        1,
+    ),
     "fill-on-the-row": ("li:hover{background:#dbeafe}", True, 0),
     "fill-on-the-button-only-while-the-pointer-is-away": (
         "li button:hover{background:#dbeafe !important}",
