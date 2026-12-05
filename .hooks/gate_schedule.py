@@ -53,6 +53,7 @@ QUICK_ROLES = frozenset(
         "secrets-files",
     }
 )
+CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
 STATIC_ROLES = frozenset(
     {
         "complexity",

@@ -19,7 +19,7 @@ from fallow_report import (
     option,
 )
 from fallow_resolved import default_config, fallow_hits
-from gate_config import Gate, Group
+from gate_config import Gate, GateConfig, Group
 from project_files import keep
 from project_setup import package_script_invocation
 from ruff_settings import option_words
@@ -467,6 +467,20 @@ def validate_resolved(
             "HE-NO-SWITCH-OFF: The settings that Ruff, Fallow and Dart Decimate print switch a check off, raise a limit or drop files:\n"
             + "\n".join(f"  {line}" for line in dict.fromkeys(refused))
         )
+
+
+def judge_settings(
+    root: Path, groups: list[Group], timeout: float, config: GateConfig
+) -> None:
+    """The full check judges what the tools print and what the ignore file hides, once they are installed; each group is judged against every group of the project, not only the changed ones."""
+    from gitleaks_entries import validate_entries
+
+    all_groups: list[Group] = [
+        *config["packages"],
+        {"path": ".", "checks": config["shared"]},
+    ]
+    validate_entries(root, timeout)
+    validate_resolved(root, groups, timeout, all_groups, defer_gate_judges=True)
 
 
 def judge_before_run(
