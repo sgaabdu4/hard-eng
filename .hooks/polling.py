@@ -81,9 +81,9 @@ def writes_api(words: list[str]) -> bool:
 
 
 def watched_gh(command: str) -> bool:
-    """Whether the command, with its quotes removed, has a word that is `gh` or a path to it, in any letter case, and a word, mark or api write the merge guard must read."""
+    """Whether the command, with its quotes removed, has a word that is `gh` or a path to it, in any letter case, and a word, mark or api write the merge guard must read; or an ANSI-C quote, which can spell any word."""
     bare = command.replace("\\\n", "").translate(UNQUOTE).lower()
-    return (
+    return "$'" in command or (
         "gh" in bare
         and (
             any(mark in bare for mark in WATCHED_MARKS)
@@ -149,10 +149,12 @@ def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
 def pr_write_refusal(
     command: str, bare: str, cwd: str, agy: bool
 ) -> dict[str, object] | None:
-    """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules."""
-    if "gh" not in bare or not ("create" in bare or "edit" in bare):
-        return None
-    if not pr_write_words(bare):
+    """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules. An ANSI-C quote can spell any word, so a command with one is always read."""
+    if "$'" not in command and (
+        "gh" not in bare
+        or not ("create" in bare or "edit" in bare)
+        or not pr_write_words(bare)
+    ):
         return None
     from pathlib import Path
 

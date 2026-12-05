@@ -160,6 +160,7 @@ REFUSED = [
     "git config alias.m '!gh pr merge'; git m 12 --rebase",
     'gh api graphql -f a="x\\"\'" -f query="$Q"',
     "echo $'\\'' ; gh pr merge 12 --rebase\necho '",
+    "$'\\x67'h pr merge 12 --rebase",
     'echo "$(gh pr merge 12 --rebase)"',
     "bash <<'EOF'\ngh pr merge 12 --rebase\nEOF",
 ]
