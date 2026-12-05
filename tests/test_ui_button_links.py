@@ -99,6 +99,11 @@ DESKTOP = {
         f"<header style='padding:8px 16px'>{link()}</header>",
         0,
     ),
+    "styled-link-in-a-toolbar": (f"<div role=toolbar>{link()}</div>", 1),
+    "styled-link-in-a-sticky-footer": (
+        f"<footer style='position:sticky;bottom:0;padding:8px 16px'>{link()}</footer>",
+        1,
+    ),
     "styled-link-on-a-sentence-line": (
         f"<p style='margin:0'>Need help? {INLINE}Contact support</a> any time.</p>",
         0,
@@ -119,6 +124,16 @@ GROUPS = {
             link(style=f"{FILLED_LINK};height:44px;min-width:44px"),
             button("Save", FILLED_BUTTON),
         ),
+        "competing-buttons",
+        1,
+    ),
+    "filled-link-beside-a-filled-button-in-a-sticky-footer": (
+        "<footer style='position:sticky;bottom:0'>"
+        + bar(
+            link(style=f"{FILLED_LINK};height:44px;min-width:44px"),
+            button("Save", FILLED_BUTTON),
+        )
+        + "</footer>",
         "competing-buttons",
         1,
     ),
