@@ -1,6 +1,7 @@
 """A PR body that breaks the PR text rules is refused before the PR opens or its text changes."""
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import pytest
 from agent_actions import Action
 from agent_checks import Run
 from agent_fixtures import judge_pr_text_first
-from conftest import SOURCE
+from conftest import SEAL, SOURCE
 from test_agent_checks import assert_judged, case_fixture
 
 HOOK = SOURCE / ".hooks/polling.py"
@@ -112,18 +113,60 @@ def test_a_quoted_title_is_checked_on_the_body_file_that_bash_passes(
 
 
 @pytest.mark.parametrize(
+    "form",
+    [
+        'gh pr create --title "-R other/repo (#881)" --body-file {}',
+        'gh pr edit 12 --title "-R other/repo" --body-file {}',
+        'gh pr create --title "-b loses input" --body-file {}',
+        "gh pr create --draft --body-file {} --base develop",
+        "gh pr create -t T -B develop --body-file={}",
+    ],
+)
+def test_the_hook_reads_the_body_file_that_gh_opens(tmp_path: Path, form: str) -> None:
+    import pr_create_check
+
+    missing = str(tmp_path / "missing" / "body.md")
+    command = form.format(missing)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    remote = ["git", "remote", "add", "origin", "https://github.com/o/r.git"]
+    subprocess.run(remote, cwd=tmp_path, check=True)
+    real = os.pathsep.join(
+        part for part in os.environ["PATH"].split(os.pathsep) if part != str(SEAL)
+    )
+    environment = {"PATH": real, "HOME": str(tmp_path)}
+    environment |= {"GH_TOKEN": "unused", "GH_PROMPT_DISABLED": "1"}
+    shown = subprocess.run(
+        ["bash", "-c", command],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stderr
+    arguments = shlex.split(command)[3:]
+    flags = pr_create_check._flag_positions(arguments)
+    read = pr_create_check._body_file(arguments, flags, "create" in command)
+    assert f"open {missing}: no such file" in shown
+    assert read == missing
+
+
+@pytest.mark.parametrize(
     "command",
     [
         "gh pr create --title T # --body-file passing.md",
         'gh pr create --title T --body-file "passing\\$.md"',
         "gh pr create --title 'a\\\nb' --body-file passing.md",
         "gh pr edit 12 --title Fix#881 --body-file failing.md",
+        "gh pr create --title T --body-file failing.md # --dry-run",
     ],
 )
-def test_a_refused_form_is_one_that_shlex_reads_unlike_bash(command: str) -> None:
+def test_a_form_that_shlex_reads_unlike_bash_is_refused(
+    bodies: Path, command: str
+) -> None:
     joined = command.replace("\\\n", "")
     readings = (shlex.split(joined)[1:], shlex.split(joined, comments=True)[1:])
     assert any(reading != bash_arguments(command) for reading in readings)
+    assert "one `--body-file <file>` that exists now" in bash(command, bodies)
 
 
 @pytest.mark.parametrize(
@@ -170,6 +213,7 @@ def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> 
         "rg '(/opt/homebrew/bin/gh|gh) pr edit' .hooks",
         "bash -lc 'gh pr view 12 --json title && rg \"gh pr (create|edit)\" .hooks'",
         "git commit -m 'Edit the create step'",
+        "gh pr edit 12 --add-label docs # don't",
     ],
 )
 def test_a_command_that_sets_no_body_here_passes(bodies: Path, command: str) -> None:
