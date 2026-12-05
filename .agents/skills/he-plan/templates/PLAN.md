@@ -5,6 +5,7 @@ Status: Draft
 ## Outcome + scope
 
 [TODO: One sentence: result + non-goals.]
+Journeys: [TODO: Each affected person's end-to-end journey across channels (screens + email/SMS/chat/push) with a step count (taps, typed fields, pages, messages) compared with the current version or a named reference; no user-facing or cross-channel journey → N/A — reason]
 
 ## Sources + coverage
 
