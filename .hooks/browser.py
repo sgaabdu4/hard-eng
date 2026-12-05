@@ -682,7 +682,7 @@ def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, objec
 
 
 def measure_page(
-    tool: str, folder: Path, session: str
+    tool: str, folder: Path, session: str, scale: dict[str, list[float]]
 ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from ui_measure import measure_script, same_element_script
@@ -694,7 +694,7 @@ def measure_page(
             session,
             "eval",
             "--stdin",
-            text=measure_script(session_actions(folder, session)),
+            text=measure_script(session_actions(folder, session), scale),
         )
     )
     page = json.loads(json.loads(reply))
@@ -733,7 +733,9 @@ def shoot_page(
     require_readable_document(tool, folder, session)
     if not pointer_held(folder, session):
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
-    findings, measured = measure_page(tool, folder, session)
+    from ui_tokens import design_scale
+
+    findings, measured = measure_page(tool, folder, session, design_scale(root))
     script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     page_result = json.loads(json.loads(reply))

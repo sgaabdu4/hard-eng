@@ -44,7 +44,7 @@ TREE = {
     ".hooks/browser.py": "x = 1\n",
     ".hooks/ui_measure.py": "x = 1\n",
     ".hooks/ui_shape.py": "x = 1\n",
-    ".hooks/ui_scale.py": "x = 1\n",
+    ".hooks/ui_tokens.py": "x = 1\n",
     ".hooks/tool_setup.py": "x = 1\n",
     "features/a/PLAN.md": "# A\n",
     "tests/test_app.py": "def test_a() -> None: ...\n",
@@ -316,7 +316,7 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
     assert problem is not None and ".hooks/tool_setup.py" in problem
 
 
-@pytest.mark.parametrize("name", [".hooks/ui_shape.py", ".hooks/ui_scale.py"])
+@pytest.mark.parametrize("name", [".hooks/ui_shape.py", ".hooks/ui_tokens.py"])
 def test_a_change_to_the_shape_script_voids_a_capture(
     tmp_path: Path, name: str
 ) -> None:
@@ -393,6 +393,8 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     (root / ".gitignore").write_text(".hard-eng/\n")
     commit(root, "base")
     threads = threading.active_count()
+    for name in ("ui_tokens", "ui_exempt"):
+        sys.modules.pop(name, None)
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert threading.active_count() == threads
     assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES

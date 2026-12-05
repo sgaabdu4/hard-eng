@@ -6,6 +6,8 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from ui_shape import GEOMETRY_LIMITS, GEOMETRY_RULES, MEMO_JS, geometry_script
+
 LIMITS = {
     "text_px": 11,
     "control_px": 44,
@@ -33,7 +35,7 @@ LIMITS = {
     "blank_frames": 2,
     "remount_window_ms": 1000,
     "revisit_text_share": 0.5,
-}
+} | GEOMETRY_LIMITS
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
     f"{LIMITS['page_bar_share']:.0%} as wide as the page at its top or bottom), a toolbar, a menu bar or a tab list"
@@ -83,7 +85,7 @@ FINDING_RULES = {
     "blank-main": "States",
     "frame-remount": "States",
     "page-loading": "States",
-}
+} | GEOMETRY_RULES
 DECORATION = '[aria-hidden="true"],[role=img]'
 COLOUR_JS = (
     "const rgb = (() => { const cv = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); "
@@ -204,8 +206,7 @@ const LIMITS = LIMITS_JSON;
 const found = [];
 if (!window.__heHold || !window.__heFrames) return JSON.stringify({ found: [{ rule: "request-delay-missing" }], measured: {} });
 SHOWN_JSFN
-const decorated = DECORATED_JSFN;
-const visible = (el) => !decorated(el) && shown(el);
+MEMO_JS
 COLOUR_JSFN
 HIDE_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
@@ -860,13 +861,18 @@ for (const el of rounded) {
   const key = fact && JSON.stringify(fact);
   if (fact && !seenRadii.has(key)) { seenRadii.add(key); radii.push(fact); }
 }
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+GEOMETRY_JS
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
 
-def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
-    script = MEASURE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
+def measure_script(
+    actions: Sequence[tuple[int, str]] = (), scale: dict[str, list[float]] | None = None
+) -> str:
+    script = MEASURE_SCRIPT.replace("MEMO_JS", MEMO_JS).replace(
+        "LIMITS_JSON", json.dumps(LIMITS)
+    )
     script = script.replace("ACTIONS_JSON", json.dumps(list(actions)))
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
@@ -879,6 +885,7 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
     script = script.replace("CHOSEN_ROW_JS", chosen_row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
+    script = script.replace("GEOMETRY_JS", geometry_script(scale or {}))
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
 
 
