@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-import ci_jobs
 import pytest
 import tool_setup
 import yaml
@@ -23,8 +22,11 @@ from ci_setup import (
 from conftest import WORKFLOW_TEMPLATE, commit, load_module, use_installed_mise
 from gate_config import GateConfig, Group, parse_config
 from shipping import ShippingError, ShippingPolicy
+from tool_setup import TOOL_VERSIONS
 
 SOURCE = Path(__file__).resolve().parents[1]
+UV = TOOL_VERSIONS["uv"]
+BUN = TOOL_VERSIONS["bun"]
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
@@ -96,7 +98,7 @@ def test_native_tool_bootstrap_preserves_ci_sdk_executables(
         "--no-config",
         "env",
         "--json",
-        "aqua:gitleaks/gitleaks@latest",
+        f"aqua:gitleaks/gitleaks@{TOOL_VERSIONS['gitleaks']}",
     ]
 
 
@@ -119,7 +121,7 @@ def test_managed_python_scanner_provisions_project_local_uv(
         command: list[str], **_kwargs: object
     ) -> subprocess.CompletedProcess[str]:
         commands.append(command)
-        if command[-3:] == ["env", "--json", "uv@latest"]:
+        if command[-3:] == ["env", "--json", f"uv@{UV}"]:
             uv_bin.mkdir(parents=True)
             binary = uv_bin / "uv"
             binary.write_text("#!/bin/sh\nexit 0\n")
@@ -140,8 +142,8 @@ def test_managed_python_scanner_provisions_project_local_uv(
         ],
         30,
     )
-    assert commands[0][-2:] == ["install", "uv@latest"]
-    assert commands[1][-3:] == ["env", "--json", "uv@latest"]
+    assert commands[0][-2:] == ["install", f"uv@{UV}"]
+    assert commands[1][-3:] == ["env", "--json", f"uv@{UV}"]
     assert shutil.which("uv") == str(uv_bin / "uv")
 
 
@@ -354,7 +356,6 @@ def test_ci_comparison_is_required_before_project_execution(
     )
     monkeypatch.setenv("GITHUB_ACTIONS", ci)
     monkeypatch.setenv("GITHUB_EVENT_NAME", event)
-    monkeypatch.setattr(ci_jobs, "bun_releases", list)
     if rejected:
         with pytest.raises(ValueError, match="require --base"):
             runner.check(base=base)
@@ -407,9 +408,9 @@ jobs:
     assert step["name"] == "Project checks"
     commands = step["run"].splitlines()
     assert len(commands) == 2
-    assert " install uv@latest" in commands[0] and commands[0].endswith("&&")
+    assert f" install uv@{UV}" in commands[0] and commands[0].endswith("&&")
     assert commands[1].startswith("MISE_FETCH_REMOTE_VERSIONS_CACHE=1h ")
-    assert " exec uv@latest python@3.12 flutter@latest" in commands[1]
+    assert f" exec uv@{UV} python@3.12 flutter@latest" in commands[1]
     assert "flutter@latest" in commands[0]
     assert not any("node@latest" in c or "pnpm" in c for c in commands)
     assert all(c.count("bun x --package=") == 1 for c in commands)
@@ -515,7 +516,7 @@ def test_dart_workflow_uses_packaged_scanner_without_rust(
     )
     (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
     workflow, installed, executed = generated_tools(tmp_path, config)
-    tools = ["uv@latest", "python@3.12", manager + "@latest"]
+    tools = [f"uv@{UV}", "python@3.12", manager + "@latest"]
     assert installed == executed == tools
     assert "rust@latest" not in workflow
 
@@ -709,7 +710,7 @@ def test_impact_reports_docs_only_before_tools(
     module.__dict__["ROOT"] = repository
     assert module.impact("HEAD") == 0
     assert capsys.readouterr().out == (
-        f"docs_only={expected}\ntools=uv@latest python@3.12\nrunner=ubuntu-latest\napple=false\n"
+        f"docs_only={expected}\ntools=uv@{UV} python@3.12\nrunner=ubuntu-latest\napple=false\n"
     )
 
 
@@ -742,10 +743,10 @@ def test_impact_provisions_selected_sdks_without_yaml_and_falls_back_to_all(
     module = load_module("selected_impact_runner", SOURCE / ".hooks/gate_runner.py")
     module.__dict__["ROOT"] = repository
     assert module.impact("HEAD") == 0
-    assert "tools=uv@latest python@3.12 bun@1.3.0\n" in capsys.readouterr().out
+    assert f"tools=uv@{UV} python@3.12 bun@1.3.0\n" in capsys.readouterr().out
     assert module.impact("missing-base") == 0
     assert (
-        "tools=uv@latest python@3.12 bun@1.3.0 flutter@latest\n"
+        f"tools=uv@{UV} python@3.12 bun@1.3.0 flutter@latest\n"
         in capsys.readouterr().out
     )
     code = (
@@ -773,8 +774,8 @@ def test_impact_provisions_selected_sdks_without_yaml_and_falls_back_to_all(
     [
         (None, False, False, ["bun@1.3.0"]),
         ("bun@1.4.0", True, True, ["bun@1.3.0", "bun@1.4.0"]),
-        (None, True, True, ["bun@1.3.0", "bun@latest"]),
-        (None, False, True, ["bun@1.3.0", "bun@latest"]),
+        (None, True, True, ["bun@1.3.0", f"bun@{BUN}"]),
+        (None, False, True, ["bun@1.3.0", f"bun@{BUN}"]),
     ],
 )
 def test_workspace_sdks_reuse_the_dependency_install_owners_pin(
@@ -840,7 +841,7 @@ def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> 
     start, end = old.index("    env:\n"), old.index("    steps:\n")
     old = old[:start] + old[end:]
     old = old.replace(
-        "          SDK_TOOLS: ${{ steps.impact.outputs.tools || 'uv@latest python@3.12' }}\n",
+        f"          SDK_TOOLS: ${{{{ steps.impact.outputs.tools || 'uv@{UV} python@3.12' }}}}\n",
         "",
     ).replace('          read -r -a tools <<< "$SDK_TOOLS ${EXTRA_SDK_TOOLS:-}"\n', "")
     old = old.replace(
@@ -866,7 +867,7 @@ def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> 
     config = flutter_app_config(tmp_path)
     workflow, installed, executed = generated_tools(tmp_path, config)
     tools = [
-        "uv@latest",
+        f"uv@{UV}",
         "python@3.12",
         "flutter@latest",
         "bun@1.3.0",

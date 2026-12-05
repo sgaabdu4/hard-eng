@@ -106,10 +106,9 @@ IMPACT_TOOLS_LINE = (
     "SDK_TOOLS=$(python3 -c 'import os, subprocess; "
     'r = subprocess.run(["python3", ".hooks/hard-eng.py", "impact", "--base", os.environ.get("BASE_SHA", "")], capture_output=True, text=True); '
     'd = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l); '
-    't = "uv@latest" if d.get("docs_only") == "true" else d.get("tools") or os.environ["DEFAULT_SDK_TOOLS"]; '
-    'h = any(x.startswith("bun@") for x in t.split()); '
-    'n = t.split() + [x for x in os.environ.get("EXTRA_SDK_TOOLS", "").split() if not (h and x.startswith("bun@"))]; '
-    'print(" ".join(n if any(x.startswith("bun@") for x in n) else n + ["bun@" + (d.get("bun") or "latest")]))\')'
+    't = "uv@{uv}" if d.get("docs_only") == "true" else d.get("tools") or os.environ["DEFAULT_SDK_TOOLS"]; '
+    'h = any(x.startswith("bun@") for x in t.split()); n = t.split() + [x for x in os.environ.get("EXTRA_SDK_TOOLS", "").split() if not (h and x.startswith("bun@"))]; '
+    'print(" ".join(n if any(x.startswith("bun@") for x in n) else n + ["bun@" + (d.get("bun") or "{bun}")]))\')'
 )
 PR_TEXT_COMMAND = (
     'python3 -I -c \'import sys; sys.path.insert(0, ".hooks"); '
@@ -140,10 +139,12 @@ def _runner_block(config: GateConfig) -> str:
 
 
 def _script_block(shard_arg: str, default_tools: str, extra_tools: str) -> str:
+    from tool_setup import TOOL_VERSIONS
+
     check_args = f" --shard {shard_arg}" if shard_arg else ""
     lines = [
         *SETUP_LINES,
-        IMPACT_TOOLS_LINE,
+        IMPACT_TOOLS_LINE.format(uv=TOOL_VERSIONS["uv"], bun=TOOL_VERSIONS["bun"]),
         'read -r -a tools <<< "$SDK_TOOLS"',
         'mise --no-config install "${tools[@]}" &&',
         f'MISE_FETCH_REMOTE_VERSIONS_CACHE=1h mise --no-config exec "${{tools[@]}}" -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"{check_args}',

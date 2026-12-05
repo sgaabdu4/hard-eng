@@ -5,6 +5,12 @@ from pathlib import Path
 import pytest
 from ci_setup import configure_ci, migrate_bun
 from conftest import SOURCE, WORKFLOW_TEMPLATE, migrates_to_template
+from tool_setup import TOOL_VERSIONS
+
+BUN_STEP_VERSION = (
+    "bun-version: ${{ steps.impact.outputs.bun || '" + TOOL_VERSIONS["bun"] + "' }}\n"
+)
+UV_TOOLS = "'uv@" + TOOL_VERSIONS["uv"] + " python@3.12"
 
 
 @pytest.mark.parametrize(
@@ -27,7 +33,7 @@ def test_pnpm_setup_step_with_a_condition_migrates_as_one_step(step: str) -> Non
     old = template.replace(
         "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n"
         "        if: steps.impact.outputs.proven != 'true'\n"
-        "        with:\n          bun-version: ${{ steps.impact.outputs.bun || 'latest' }}\n",
+        "        with:\n          " + BUN_STEP_VERSION,
         step,
     )
     assert old != template
@@ -39,7 +45,7 @@ def test_pnpm_bootstrap_migrates_to_the_template_bun_steps(tmp_path: Path) -> No
     bun_step = (
         "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n"
         "        if: steps.impact.outputs.proven != 'true'\n"
-        "        with:\n          bun-version: ${{ steps.impact.outputs.bun || 'latest' }}\n"
+        "        with:\n          " + BUN_STEP_VERSION
     )
     pnpm_step = (
         "      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0\n"
@@ -61,7 +67,7 @@ def test_pnpm_bootstrap_migrates_to_the_template_bun_steps(tmp_path: Path) -> No
     pairs = (
         (bun_step, pnpm_step),
         ('bun x --package="$MISE_PACKAGE" mise', pnpm_launcher),
-        ("'uv@latest python@3.12'", "'uv@latest python@3.12 node@latest'"),
+        (UV_TOOLS + "'", UV_TOOLS + " node@latest'"),
         (bun_cache, pnpm_cache),
     )
     old = template
