@@ -3,6 +3,7 @@
 import math
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 from time import sleep
@@ -14,6 +15,8 @@ if TYPE_CHECKING:
     from shipping import ShippingPolicy
 
 SERVER_ERROR = re.compile(r"HTTP 5\d\d")
+DELIVERY_EDIT = re.compile(r"[+-](?:Delivery target|Authority):")
+DIFF_HEAD = re.compile(r"(?:index |--- a/|\+\+\+ b/)")
 LOOKUP_WAITS = (2.0, 6.0)
 RUNNER_MULTIPLIERS = {"windows": 2, "macos": 10}
 SETUP_STEP = re.compile(
@@ -295,15 +298,21 @@ def _pull_request_head(
     return head, _text(_object(commit.get("tree"), "PR tree"), "sha", "PR tree")
 
 
-def _release_revision(base_branch: str) -> str | None:
-    """The head commit of a PR from the base branch into another branch of this repository."""
-    from shipping import ShippingError, _json, _object, _repo, _sha, _text
+def _event() -> dict[str, JsonValue]:
+    from shipping import ShippingError, _json, _object
 
     try:
         text = Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text()
     except OSError as error:
         raise ShippingError("the event file is unreadable") from error
-    pull = _object(_object(_json(text, "event"), "event").get("pull_request"), "PR")
+    return _object(_json(text, "event"), "event")
+
+
+def _release_revision(event: dict[str, JsonValue], base_branch: str) -> str | None:
+    """The head commit of a PR from the base branch into another branch of this repository."""
+    from shipping import _object, _repo, _sha, _text
+
+    pull = _object(event.get("pull_request"), "PR")
     head = _object(pull.get("head"), "PR head")
     base = _object(pull.get("base"), "PR base")
     if (
@@ -344,6 +353,112 @@ def _covering_head(
     return head
 
 
+def _delivery_plan(diff: str) -> str | None:
+    """The plan path when the diff changes only Delivery target and Authority lines of one file."""
+    names: list[str] = []
+    files = hunks = 0
+    in_hunk = False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            files += 1
+            in_hunk = False
+        elif line.startswith("@@ "):
+            hunks += 1
+            in_hunk = True
+        elif in_hunk:
+            if not DELIVERY_EDIT.match(line):
+                return None
+        elif not DIFF_HEAD.match(line):
+            return None
+        elif line.startswith("+++ b/"):
+            names.append(line.removeprefix("+++ b/"))
+    return names[0] if files == len(names) == 1 and hunks else None
+
+
+def _promoted_plan(
+    root: Path, event: dict[str, JsonValue]
+) -> tuple[str, str, str] | None:
+    """The earlier head, the new head and the plan of a push that adds one commit moving only delivery lines; None for any other update."""
+    from shipping import _object, _repo, _sha, git
+
+    if event.get("action") != "synchronize":
+        return None
+    before, after = (
+        _sha(event.get("before"), "before"),
+        _sha(event.get("after"), "after"),
+    )
+    pull = _object(event.get("pull_request"), "PR")
+    sides = [_object(pull.get(side), f"PR {side}") for side in ("head", "base")]
+    repositories = {
+        _repo(_object(side.get("repo"), "PR repository").get("full_name"), "PR")
+        for side in sides
+    }
+    if len(repositories) != 1 or _sha(sides[0].get("sha"), "PR head") != after:
+        return None
+    if git(root, "rev-list", "--parents", "-n", "1", after).split() != [after, before]:
+        return None
+    diff = git(root, "diff", "-U0", "--no-renames", "--no-ext-diff", before, after)
+    name = _delivery_plan(diff)
+    if not name:
+        return None
+    from plans import is_plan_path
+
+    return (before, after, name) if is_plan_path(Path(name)) else None
+
+
+def _promoted_head(
+    root: Path, base: str, policy: "ShippingPolicy", promoted: tuple[str, str, str]
+) -> str:
+    """The earlier head when its passed checks cover this plan-line commit; a ShippingError says why not."""
+    from gate_config import changed_files
+    from plans import plan_stage
+    from shipping import ShippingError, _checks, _repo, git
+
+    before, after, name = promoted
+    if git(root, "status", "--porcelain"):
+        raise ShippingError("the checkout has uncommitted changes")
+    merge = git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()
+    if len(merge) != 3 or merge[2] != after:
+        raise ShippingError("the checkout is not the merge of the PR head")
+    try:
+        git(root, "merge-base", "--is-ancestor", merge[1], before)
+    except ShippingError as error:
+        raise ShippingError("the base moved since the earlier head") from error
+    changed = changed_files(root, base)
+    if changed is None:
+        raise ShippingError("the changed files cannot be listed")
+    try:
+        plan_stage(root, root / name, changed, base)
+    except (ValueError, KeyError, OSError) as error:
+        raise ShippingError(str(error)) from error
+    repository = _repo(os.environ.get("GITHUB_REPOSITORY"), "workflow")
+    _checks(root, repository, before, policy, False, completed_only=True)
+    print(
+        f"Only the Delivery target and Authority lines of {name} changed since {before}; "
+        "the checks that passed there cover this change.",
+        flush=True,
+    )
+    return before
+
+
+def _covered_by(cover: Callable[[], str], who: str, where: str) -> str | None:
+    from shipping import ShippingError
+
+    waits = list(LOOKUP_WAITS)
+    while True:
+        try:
+            return cover()
+        except ShippingError as error:
+            if waits and SERVER_ERROR.search(str(error)):
+                sleep(waits.pop(0))
+                continue
+            print(
+                f"Running the checks again; the {who} checks do not cover this {where}: {error}",
+                flush=True,
+            )
+            return None
+
+
 def reused_pull_request(root: Path, base: str) -> str | None:
     """The commit whose passed required checks already cover this branch push or release PR; a GitHub server error is asked again."""
     from shipping import ShippingError, load_policy
@@ -372,23 +487,21 @@ def reused_pull_request(root: Path, base: str) -> str | None:
             or not (on_push or event == "pull_request")
         ):
             return None
-        release = "" if on_push else _release_revision(policy["base"]) or ""
-        if not (on_push or release):
+        release, promoted = "", None
+        if not on_push:
+            pull_event = _event()
+            release = _release_revision(pull_event, policy["base"]) or ""
+            promoted = None if release else _promoted_plan(root, pull_event)
+        if not (on_push or release or promoted):
             return None
     except ShippingError:
         return None
-    waits = list(LOOKUP_WAITS)
-    while True:
-        try:
-            return _covering_head(root, base, policy, ref, release)
-        except ShippingError as error:
-            if waits and SERVER_ERROR.search(str(error)):
-                sleep(waits.pop(0))
-                continue
-            who = "merged PR's" if on_push else "earlier"
-            where = "push" if on_push else "PR"
-            print(
-                f"Running the checks again; the {who} checks do not cover this {where}: {error}",
-                flush=True,
-            )
-            return None
+    if promoted:
+        return _covered_by(
+            lambda: _promoted_head(root, base, policy, promoted), "earlier", "PR"
+        )
+    return _covered_by(
+        lambda: _covering_head(root, base, policy, ref, release),
+        "merged PR's" if on_push else "earlier",
+        "push" if on_push else "PR",
+    )

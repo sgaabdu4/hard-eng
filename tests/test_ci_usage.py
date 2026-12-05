@@ -562,20 +562,19 @@ class ReleasePR:
         return reused_pull_request(self.root, self.head)
 
 
-def _release_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleasePR:
-    root = _fixture(tmp_path).root
-    head = _native(root, "rev-parse", "HEAD")
-    _native(
-        root, "commit", "-q", "--allow-empty", "-m", "Merge the PR into the release"
-    )
-    runs = [_check(head)]
-    pull: dict[str, dict[str, object]] = {
-        "head": {"ref": "main", "sha": head, "repo": {"full_name": "acme/widget"}},
-        "base": {"ref": "release", "repo": {"full_name": "acme/widget"}},
-    }
+def pull_request_ci(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    head: str,
+    runs: list[dict[str, object]],
+    asked: list[str] | None = None,
+) -> Path:
+    """A pull request event file, and a GitHub that answers only the check runs of `head`."""
 
     def github(_root: Path, *args: str) -> str:
         endpoint = args[-1]
+        if asked is not None:
+            asked.append(endpoint)
         assert endpoint == (
             f"repos/acme/widget/commits/{head}/check-runs?per_page=100&filter=all"
         )
@@ -590,6 +589,22 @@ def _release_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleasePR:
         "GITHUB_REPOSITORY": "acme/widget",
     }.items():
         monkeypatch.setenv(name, value)
+    return event_path
+
+
+def _release_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleasePR:
+    root = _fixture(tmp_path).root
+    head = _native(root, "rev-parse", "HEAD")
+    _native(
+        root, "commit", "-q", "--allow-empty", "-m", "Merge the PR into the release"
+    )
+    runs = [_check(head)]
+    pull: dict[str, dict[str, object]] = {
+        "head": {"ref": "main", "sha": head, "repo": {"full_name": "acme/widget"}},
+        "base": {"ref": "release", "repo": {"full_name": "acme/widget"}},
+    }
+
+    event_path = pull_request_ci(monkeypatch, tmp_path, head, runs)
     return ReleasePR(root, head, pull, runs, event_path)
 
 
