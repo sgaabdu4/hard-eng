@@ -30,15 +30,36 @@ API_WRITES = ("--method", "--input", "--field", "--raw-field")
 PR_TOOLS = ("pull_request_create", "pull_request_update")
 
 
-FLAGS = r"(?:\s+-\S+(?:\s+[^-\s]\S*)?)*"
-PR_WRITE = rf"\bgh{FLAGS}\s+pr{FLAGS}\s+(?:create|edit)\b"
+def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
+    """The index after the first wanted word from `start`, with only flags and one value after each flag before it; 0 when another word comes first."""
+    value_allowed = False
+    for index in range(start, len(words)):
+        if wanted(words[index]):
+            return index + 1
+        if words[index].startswith("-"):
+            value_allowed = True
+        elif value_allowed:
+            value_allowed = False
+        else:
+            return 0
+    return 0
+
+
+def _first_part(word: str) -> str:
+    return next(iter(word.translate(SPLIT).split()), "")
 
 
 def pr_write_words(bare: str) -> bool:
     """Whether the command has `gh`, then `pr`, then `create` or `edit`, with only flags between."""
-    import re
-
-    return re.search(PR_WRITE, bare) is not None
+    words = bare.split()
+    for index, word in enumerate(words):
+        if word.translate(SPLIT).split()[-1:] == ["gh"]:
+            after = _after_flags(words, index + 1, "pr".__eq__)
+            if after and _after_flags(
+                words, after, lambda name: _first_part(name) in ("create", "edit")
+            ):
+                return True
+    return False
 
 
 def writes_api(words: list[str]) -> bool:
