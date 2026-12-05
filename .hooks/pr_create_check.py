@@ -61,7 +61,7 @@ def _this_repository(root: Path, named: str) -> bool:
         check=False,
     ).stdout.strip()
     slug = origin.removesuffix(".git").replace(":", "/").lower()
-    return slug.endswith("/" + named.lower())
+    return slug.endswith("/" + "/".join(named.lower().split("/")[-2:]))
 
 
 def _repository(arguments: list[str]) -> str | None:

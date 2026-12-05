@@ -113,6 +113,7 @@ def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> 
         "gh pr edit 12 --add-label docs",
         "gh pr view 12 --json createdAt,body",
         "gh pr list --search 'edit in:title'",
+        "gh pr list --search '\"pr edit\" in:title'",
         "git commit -m 'Edit the create step'",
     ],
 )
@@ -138,7 +139,7 @@ def test_other_commands_load_no_pr_text_module() -> None:
 import sys
 sys.path.insert(0, {str(SOURCE / ".hooks")!r})
 import polling
-for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "python3 -m pytest tests"):
+for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "gh pr list --search '\\"pr edit\\" in:title'", "python3 -m pytest tests"):
     polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
 print(*(name in sys.modules for name in ("pr_text", "pr_create_check", "merge_guard")))
 """
@@ -217,4 +218,5 @@ def test_this_repository_is_found_from_an_ssh_or_https_origin(
         ["git", "-C", str(tmp_path), "remote", "add", "origin", origin], check=True
     )
     assert pr_create_check._this_repository(tmp_path, "Owner/App")
+    assert pr_create_check._this_repository(tmp_path, "github.com/owner/app")
     assert not pr_create_check._this_repository(tmp_path, "owner/other")
