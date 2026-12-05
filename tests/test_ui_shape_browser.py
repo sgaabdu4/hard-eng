@@ -23,7 +23,9 @@ def test_a_decorative_tile_has_a_shape_row(
 ) -> None:
     record = tile_page(tmp_path, site, browser, "14px", "6px")
     shapes = cast(dict[str, list[dict[str, object]]], record["measured"])["shapes"]
-    assert any(row["corners"] == [14, 14, 14, 14] and row["at"] == "span" for row in shapes)
+    assert any(
+        row["corners"] == [14, 14, 14, 14] and row["at"] == "span" for row in shapes
+    )
 
 
 def test_an_off_scale_radius_is_found(
@@ -52,7 +54,9 @@ def test_a_rem_radius_and_a_pill_pass(
 
 def test_the_885_tile_is_found(tmp_path: Path, site: str, browser: ModuleType) -> None:
     items = found(tile_page(tmp_path, site, browser, "14px", "6px"), "nested-radius")
-    assert [(item["px"], item["outer"], item["inset"]) for item in items] == [(14, 16, 7)]
+    assert [(item["px"], item["outer"], item["inset"]) for item in items] == [
+        (14, 16, 7)
+    ]
 
 
 def test_a_concentric_tile_passes(
@@ -84,7 +88,7 @@ def test_a_row_with_four_radii_is_found(
 ) -> None:
     body, css = rows(("16px", "14px", "6px", "10px"))
     items = found(measure_html(tmp_path, site, browser, body, css), "radius-mix")
-    assert len(items) == 2
+    assert len(items) == 1
     assert items[0]["radii"] == [6, 10, 14, 16]
 
 

@@ -2,6 +2,7 @@
 
 import math
 import re
+from pathlib import Path
 from typing import NamedTuple
 
 from ui_exempt import code_of
@@ -424,6 +425,19 @@ def scale_lengths(group: object) -> set[float]:
         return set().union(*(scale_lengths(member) for member in group.values()))
     length = length_px(str(group))
     return set() if length is None else {length}
+
+
+def design_scale(root: Path) -> dict[str, list[float]]:
+    """The spacing and rounded lengths of the DESIGN.md front matter in px, for the page rules; a missing or empty group gives an empty list."""
+    import yaml
+
+    try:
+        front = FRONT_MATTER.match((root / DESIGN_NAME).read_text())
+        data = yaml.safe_load(front[1]) if front else None
+    except (OSError, yaml.YAMLError):
+        data = None
+    values = data if isinstance(data, dict) else {}
+    return {group: sorted(scale_lengths(values.get(group))) for group in SCALE_GROUPS}
 
 
 def scale_example(group: str, token_texts: list[str]) -> str:

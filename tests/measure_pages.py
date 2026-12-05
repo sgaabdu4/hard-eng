@@ -33,7 +33,12 @@ def measure_html(
     plain_step(tmp_path, tab, "set", "viewport", str(width), "900")
     plain_step(tmp_path, tab, "open", f"{site}/{name}.html")
     try:
-        assert browser.browser_command(tmp_path, ["measure", "--session", tab, "--name", name]) == 0
+        assert (
+            browser.browser_command(
+                tmp_path, ["measure", "--session", tab, "--name", name]
+            )
+            == 0
+        )
     finally:
         plain_step(tmp_path, tab, "close")
     record: dict[str, object] = json.loads(
