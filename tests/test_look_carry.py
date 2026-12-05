@@ -515,76 +515,58 @@ def test_a_look_record_of_another_branch_does_not_carry(
 
 TABLET = "image-2.png: a tablet flaw"
 FIX = "Fix: change it."
+PAIRS = [("image-1.png", "desktop.png", "aa"), ("image-2.png", "tablet.png", "bb")]
+PHONE = {"name": "image-1.png", "file": "phone.png", "carried_from": "0" * 40}
+TABLET_ENTRY = {"name": "image-2.png", "file": "tablet.png"}
 
 
-def a_findings_record_with_a_carried_phone_frame(project: Path) -> tuple[str, str]:
-    """A findings record whose Fail line names image-1.png, the phone picture that the record carried; returns the rule and the next head."""
+def carried_fail_text(project: Path, images: list[dict[str, str]], first: str) -> str:
+    """The listed text of a findings record's Fail line `<first>; TABLET FIX`, read at the next head."""
     import look
+    import look_records
     from test_look import judged_rule_names, next_head
 
     rule = judged_rule_names()[0]
     head = git(project, "rev-parse", "HEAD").strip()
     path = look.record_path(project, head, ["aa"])
     path.parent.mkdir(parents=True, exist_ok=True)
+    line = f"{rule}: Fail — {first}; {TABLET} {FIX}"
     path.write_text(
         json.dumps(
-            {
-                "head": head,
-                "outcome": "findings",
-                "images": [
-                    {
-                        "name": "image-1.png",
-                        "file": "phone.png",
-                        "carried_from": "0" * 40,
-                    },
-                    {"name": "image-2.png", "file": "tablet.png"},
-                ],
-                "rules": [f"{rule}: Fail — image-1.png: a phone flaw; {TABLET} {FIX}"],
-            }
+            {"head": head, "outcome": "findings", "images": images, "rules": [line]}
         )
     )
     next_head(project)
-    return rule, git(project, "rev-parse", "HEAD").strip()
+    new_head = git(project, "rev-parse", "HEAD").strip()
+    found, _ = look_records.earlier_findings(project, new_head, PAIRS, [rule], {})
+    return found[0][1]
 
 
 def test_a_carried_fail_line_never_names_another_picture_of_this_run(
-    tmp_path: Path, project: Path
+    project: Path,
 ) -> None:
-    import look_records
-
-    rule, head = a_findings_record_with_a_carried_phone_frame(project)
-    pairs = [("image-1.png", "desktop.png", "aa"), ("image-2.png", "tablet.png", "bb")]
-    listed_items, _ = look_records.earlier_findings(project, head, pairs, [rule], {})
-    (_, text) = listed_items[0]
+    text = carried_fail_text(
+        project, [PHONE, TABLET_ENTRY], "image-1.png: a phone flaw"
+    )
     assert "phone.png: a phone flaw" in text
     assert "image-1.png" not in text
     assert TABLET in text
 
 
 def test_a_carried_fail_line_with_a_frame_that_no_entry_names_names_no_picture(
-    tmp_path: Path, project: Path
+    project: Path,
 ) -> None:
-    import look
-    import look_records
-    from test_look import judged_rule_names, next_head
+    text = carried_fail_text(project, [TABLET_ENTRY], "image-1.png: a lost flaw")
+    assert "image-1.png" not in text
+    assert "an earlier picture: a lost flaw" in text
 
-    rule = judged_rule_names()[0]
-    head = git(project, "rev-parse", "HEAD").strip()
-    path = look.record_path(project, head, ["aa"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "head": head,
-                "outcome": "findings",
-                "images": [{"name": "image-2.png", "file": "tablet.png"}],
-                "rules": [f"{rule}: Fail — image-1.png: a lost flaw; {TABLET} {FIX}"],
-            }
-        )
+
+def test_a_carried_fail_line_keeps_an_element_name_that_looks_like_a_frame(
+    project: Path,
+) -> None:
+    text = carried_fail_text(
+        project,
+        [PHONE, TABLET_ENTRY],
+        "image-1.png: the gallery file label image-3.png [judgement] is cut",
     )
-    next_head(project)
-    pairs = [("image-1.png", "desktop.png", "aa"), ("image-2.png", "tablet.png", "bb")]
-    new_head = git(project, "rev-parse", "HEAD").strip()
-    found, _ = look_records.earlier_findings(project, new_head, pairs, [rule], {})
-    assert "image-1.png" not in found[0][1]
-    assert "an earlier picture: a lost flaw" in found[0][1]
+    assert "phone.png: the gallery file label image-3.png [judgement]" in text

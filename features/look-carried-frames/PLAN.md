@@ -30,6 +30,7 @@ Authority: Autonomous, set by the coordinator thread; build only, no push.
 
 - [x] A carried Fail line names the file of its carried entry and never an `image-N.png` of this run for another picture → `tests/test_look_carry.py::test_a_carried_fail_line_never_names_another_picture_of_this_run`.
 - [x] A frame name that no entry names shows `an earlier picture` → `tests/test_look_carry.py::test_a_carried_fail_line_with_a_frame_that_no_entry_names_names_no_picture`.
+- [x] Only a frame name that starts a Fail part (`image-N.png:`) is renamed; an element name that looks like a frame stays as it is → `tests/test_look_carry.py::test_a_carried_fail_line_keeps_an_element_name_that_looks_like_a_frame`.
 
 ## Baseline + execution
 
@@ -48,7 +49,8 @@ N/A — no visible UI; the text of one recheck line changes.
 ## Verification
 
 Result: Passed
-Evidence: 382 look tests passed (every test file that names `look_records` or `look.py`). Static gates pass in `check --quick`.
+Evidence: 382 look tests passed (every test file that names `look_records` or `look.py`). Static gates pass in `check --quick`. After review round 1: the element name test failed first (`image-3.png` became `an earlier picture`), then passed; `tests/test_look_carry.py`, `tests/test_look.py` and `tests/test_look_full_read.py` passed; every static gate of the gates file passed; `performance.yaml` on `look_records.py`: 0 findings.
+Review round 1: the frame rewrite also renamed an element name that looks like a frame; the rewrite now takes only a frame name followed by `:`.
 E2E: N/A — no user journey changes; the tests call `earlier_findings` on records in the real store format.
 Real service: N/A — the change calls no outside service.
 Retro: (1) the issue had no small repro, so the test writes a record in the real format with a carried entry and calls `earlier_findings` → `tests/test_look_carry.py::test_a_carried_fail_line_never_names_another_picture_of_this_run`.
