@@ -1,6 +1,6 @@
 # Fewer slow loops in ship, challenge and look
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -36,18 +36,18 @@ Authority: The maintainer's brief approves slices A to D; the owner changed slic
 
 ## Acceptance + steps
 
-- [ ] `ship` at ready and merge prints one notice for a newer verified revision published after the PR opened and continues → `tests/test_ship_freshness.py::test_shipping_with_a_release_after_the_pr_opened_prints_one_notice_and_goes_on`
-- [ ] `ship` refuses, and names the update step, for a newer verified revision published before the PR opened → `tests/test_ship_freshness.py::test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step`
-- [ ] `ship` refuses an installed revision with no passing Hard Eng check → `tests/test_ship_freshness.py::test_shipping_refuses_an_installed_revision_that_is_not_verified`
-- [ ] The walk of upstream commits calls the check only for the commits it needs → `tests/test_update_freshness.py::test_the_walk_checks_only_the_commits_it_needs`
-- [ ] A Decision edit for one screen reads the images of that screen again and keeps the clean read of the others → `tests/test_look_decision_keys.py::test_a_decision_edit_for_one_screen_rereads_only_that_screen`
-- [ ] A plain `challenge` after a clean review reviews only the new commits → `tests/test_challenge_delta.py::test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits`
-- [ ] The clean base survives a rebase that leaves the branch change as it was → `tests/test_challenge_delta.py::test_the_clean_base_survives_a_rebase_that_leaves_the_branch_change_as_it_was`
-- [ ] A rebase that changes a blob of the branch change reviews the whole branch → `tests/test_challenge_delta.py::test_a_rebase_that_changes_a_blob_of_the_branch_change_reviews_the_whole_branch`
-- [ ] A switch, a fast-forward merge and a rebase that move a pointer sync a clean submodule → `tests/test_submodule_sync.py::test_a_moved_pointer_syncs_a_clean_submodule`
-- [ ] A submodule with a local edit or a local commit is left alone with one line naming it → `tests/test_submodule_sync.py::test_a_submodule_with_a_local_edit_is_left_alone_with_one_line`
-- [ ] No pointer change starts no Python → `tests/test_submodule_sync.py::test_no_pointer_change_starts_no_submodule_work`
-- [ ] A submodule checkout that differs from the record, with nothing changed inside it, asks for no plan and names the fix command → `tests/test_change_size.py::test_a_submodule_checkout_that_differs_from_the_record_asks_for_no_plan`
+- [x] `ship` at ready and merge prints one notice for a newer verified revision published after the PR opened and continues → `tests/test_ship_freshness.py::test_shipping_with_a_release_after_the_pr_opened_prints_one_notice_and_goes_on`
+- [x] `ship` refuses, and names the update step, for a newer verified revision published before the PR opened → `tests/test_ship_freshness.py::test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step`
+- [x] `ship` refuses an installed revision with no passing Hard Eng check → `tests/test_ship_freshness.py::test_shipping_refuses_an_installed_revision_that_is_not_verified`
+- [x] The walk of upstream commits calls the check only for the commits it needs → `tests/test_update_freshness.py::test_the_walk_checks_only_the_commits_it_needs`
+- [x] A Decision edit for one screen reads the images of that screen again and keeps the clean read of the others → `tests/test_look_decision_keys.py::test_a_decision_edit_for_one_screen_rereads_only_that_screen`
+- [x] A plain `challenge` after a clean review reviews only the new commits → `tests/test_challenge_delta.py::test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits`
+- [x] The clean base survives a rebase that leaves the branch change as it was → `tests/test_challenge_delta.py::test_the_clean_base_survives_a_rebase_that_leaves_the_branch_change_as_it_was`
+- [x] A rebase that changes a blob of the branch change reviews the whole branch → `tests/test_challenge_delta.py::test_a_rebase_that_changes_a_blob_of_the_branch_change_reviews_the_whole_branch`
+- [x] A switch, a fast-forward merge and a rebase that move a pointer sync a clean submodule → `tests/test_submodule_sync.py::test_a_moved_pointer_syncs_a_clean_submodule`
+- [x] A submodule with a local edit or a local commit is left alone with one line naming it → `tests/test_submodule_sync.py::test_a_submodule_with_a_local_edit_is_left_alone_with_one_line`
+- [x] No pointer change starts no Python → `tests/test_submodule_sync.py::test_no_pointer_change_starts_no_submodule_work`
+- [x] A submodule checkout that differs from the record, with nothing changed inside it, asks for no plan and names the fix command → `tests/test_change_size.py::test_a_submodule_checkout_that_differs_from_the_record_asks_for_no_plan`
 
 ## Baseline + execution
 
@@ -70,7 +70,7 @@ Result: Passed
 Evidence: Slice B at its own commit: 249 focused tests passed, all 16 static gates passed, hot-paths 0 findings. Slices A to E: the full suite ran once on the finished tree with 10354 passed and 2 failed; both were real and are fixed (a first review started 52 git commands against a limit of 45, now fewer; the background update read a commit date it does not need). Focused reruns after the fixes: 180 passed (challenge, reviewer, update and freshness tests), 48 passed (hooks folder and hook chain tests), 242 passed (ship, update, join and adoption tests). All 16 static gates and hot-paths passed after the last edit. The Ready-stage check passed. CI runs the full suite on push.
 E2E: N/A — the changes are check rules proved by the tests above.
 Real service: N/A — no outside service is called.
-Retro: Pending.
+Retro: (1) Escaped bug: none found on the base branch. (2) None — each loop is closed by a check rule and its tests.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.

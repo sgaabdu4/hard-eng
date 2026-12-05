@@ -1,6 +1,6 @@
 # Four small fixes from open issues and the last review loop
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -64,7 +64,7 @@ Result: Passed
 Evidence: Focused tests passed: push reuse (10), CI-owned gates (9), ship review findings (29), dispute, placement and reach (67). The 16 static gates passed after a format fix. Reader tests of `he-ship/references/checks.md`: see the joined branch run.
 E2E: N/A — check rules proved by the tests above.
 Real service: N/A — no outside service is called.
-Retro: Pending.
+Retro: (1) Escaped bugs: #895 and #887 were on the base branch; each now has a test that failed on the old code. (2) None — the leading-dot and renamed-copy faults are each guarded by their own tests.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.
