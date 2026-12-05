@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-The PR text hook accepts a plain `gh pr create` or `gh pr edit` whose quoted title holds brackets, `#`, `;` or `&`, such as `--title "Fix the list (#881)"`. It looked for shell marks in the whole command, also inside quotes, so it refused that common title form. It still refuses a command that runs other shell text: marks or a comment outside quotes, and `$` or a backtick inside double quotes, also after a backslash. Non-goals: a change to the merge guard's own scan or to the PR text rules.
+The PR text hook accepts a plain `gh pr create` or `gh pr edit` whose quoted title holds brackets, `#`, `;` or `&`, such as `--title "Fix the list (#881)"`. It looked for shell marks in the whole command, also inside quotes, so it refused that common title form. It still refuses any form that bash and the hook's reader can read apart: shell marks or `#` outside quotes, `$` or a backtick inside double quotes, and any backslash but a line end outside quotes. It reads a flag's value as gh does, so a title that starts with `-R` or `-b` is a title. Non-goals: a change to the merge guard's own scan or to the PR text rules.
 
 ## Sources + coverage
 
@@ -22,15 +22,17 @@ Single source: `SHELL_MARKS` stays the one list of shell marks; the hook now tes
 Blockers: None
 Decisions:
 - Text inside single quotes never runs. Inside double quotes only `$` and a backtick can run, so the hook refuses only those two there.
-- Inside double quotes bash drops the backslash before `$` or a backtick, but shlex keeps it, so the two would read different files. The hook refuses that form.
-- A `#` at the start of a word outside quotes starts a comment in bash, but shlex reads the rest as arguments. The hook refuses it.
+- Backslashes: bash and shlex treat a backslash in quotes and before most letters differently, so the hook refuses every backslash but a line end outside quotes, which it removes as bash does. A title with a space is quoted instead.
+- `#`: shlex starts a comment inside a word and bash does not, so the hook refuses any `#` outside quotes, and reads which command writes a PR with `#` read as a space.
+- Flag values: a gh flag that is not a switch takes the next word whole, so the hook looks for `--repo` and the body flags only where gh reads a flag.
+- Review declined: .hooks/pr_create_check.py:108 an escaped space such as `Fix\ #881` is now refused although the base allowed it :: the hook refuses every backslash on purpose, because the base read other backslash forms unlike bash; the refusal names the plain form, and a quoted title passes.
 Authority: The maintainer's standing request of 2026-12-05 to fix all Hard Eng faults; commits, push and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green.
 
 ## Acceptance + steps
 
-- [x] A quoted title with brackets, `#`, `;` or `&`, and a `#` inside a word, pass the hook with a passing body file and are refused with a failing one → `tests/test_pr_create_check.py::test_a_failing_pr_body_is_refused_before_it_opens` (three new rows).
-- [x] A title with `$(...)` or a backtick inside double quotes, a comment that hides `--body-file`, and an escaped `$` inside double quotes are refused → `tests/test_pr_create_check.py::test_a_pr_write_in_any_other_form_is_refused` (four new rows).
-- [x] For each form the hook accepts, the hook reads the same arguments that real bash passes → `tests/test_pr_create_check.py::test_the_hook_reads_the_arguments_that_bash_passes`.
+- [x] A quoted title with brackets, `#`, `;` or `&`, or one that starts with `-R` or `-b`, in a create or an edit, passes with a passing body file and is refused with a failing one, and real bash passes that same body file → `tests/test_pr_create_check.py::test_a_quoted_title_is_checked_on_the_body_file_that_bash_passes` (4 forms, 8 cases; all 8 agree with bash).
+- [x] `$(...)` or a backtick in double quotes, a comment that hides `--body-file`, an escaped `$`, a backslash in quotes, an unquoted `#` in an edit title and an escaped space are refused → `tests/test_pr_create_check.py::test_a_pr_write_in_any_other_form_is_refused` (seven new rows).
+- [x] Each refused backslash or comment form is one that real bash reads unlike shlex → `tests/test_pr_create_check.py::test_a_refused_form_is_one_that_shlex_reads_unlike_bash` (3 inputs; all 3 differ).
 
 ## Baseline + execution
 
@@ -40,7 +42,7 @@ Execution: Built in this thread; joins the next open-issues PR after its own rev
 
 ## Risks + recovery
 
-An odd quote form that the scan reads wrongly could let a mark through; the hook still parses the command into one plain `gh pr` segment first (`command_segments`), which refuses chained commands. Recovery: revert the commit.
+A gh switch missing from `SWITCHES` takes the next word as its value, so the hook finds no body file and refuses; that errs toward a refusal. The hook still parses the command into one plain `gh pr` segment first (`command_segments`), which refuses chained commands. Recovery: revert the commit.
 
 ## ux_reference
 
@@ -49,7 +51,7 @@ N/A — no screen; the change is a hook rule.
 ## Verification
 
 Result: Passed
-Evidence: the title rows failed first with the shell text refusal; the comment row and the escaped `$` row failed on the first fix, then passed; `tests/test_pr_create_check.py`: 53 passed.
+Evidence: the quoted title rows failed first on the base with the shell text refusal; the `-R` and `-b` title rows, the edit `#` row, the backslash rows and the escaped space row failed on the first fix (5 failed), then passed; `tests/test_pr_create_check.py`: 56 passed.
 E2E: N/A — no user journey; the tests run the real hook on real commands.
 Real service: N/A — no outside service.
 Retro: the hook's scan read quoted text as shell text; a scan of a command checks only the text that can run, and a test compares the hook's reading with real bash.
