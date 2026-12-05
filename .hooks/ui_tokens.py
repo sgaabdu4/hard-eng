@@ -1,5 +1,6 @@
 """HE-UI-SOURCE: the DESIGN.md front matter and the token files hold the same colours, lengths and font families."""
 
+import functools
 import math
 import re
 from typing import NamedTuple
@@ -78,6 +79,7 @@ GROUP_WORDS = re.compile(
 GROUP_KINDS = ("c", "s", "r", "t")
 NOT_ALNUM = re.compile(r"[^a-z0-9]")
 DESIGN_NAME = "DESIGN.md"
+INVALID_YAML = object()
 SCALE_GROUPS = ("spacing", "rounded")
 COMPONENT_SCALES = {"rounded": "rounded", "padding": "spacing"}
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
@@ -361,9 +363,18 @@ def design_facts(data: dict[str, object]) -> Facts:
     return Facts(colours, lengths, families, named)
 
 
-def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
+@functools.cache
+def front_yaml(text: str) -> object:
+    """The front matter parsed once for the token compare and the scale contract; `INVALID_YAML` when it is no YAML."""
     import yaml
 
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError:
+        return INVALID_YAML
+
+
+def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
     if design is None:
         return [
             f"{DESIGN_NAME} is missing; add it with the front matter of the design tokens"
@@ -373,9 +384,8 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
         return [
             f"{DESIGN_NAME} has no front matter; add the design tokens as YAML front matter"
         ]
-    try:
-        data = yaml.safe_load(front[1])
-    except yaml.YAMLError:
+    data = front_yaml(front[1])
+    if data is INVALID_YAML:
         return [f"{DESIGN_NAME} front matter is not valid YAML; fix its syntax"]
     values = data if isinstance(data, dict) else {}
     doc = design_facts(values)
@@ -454,13 +464,8 @@ def is_scale_value(value: object, group: str, scale: set[float]) -> bool:
 
 def scale_findings(design: str | None, token_texts: list[str]) -> list[str]:
     """The scale contract of a project with `ui_paths`: DESIGN.md holds a `spacing` and a `rounded` group with at least one length, and a component spec writes its `rounded` and `padding` as a token reference or a scale value. The `omitted` list of the design.md format does not meet it."""
-    import yaml
-
     front = FRONT_MATTER.match(design or "")
-    try:
-        data = yaml.safe_load(front[1]) if front else None
-    except yaml.YAMLError:
-        data = None
+    data = front_yaml(front[1]) if front else None
     if not isinstance(data, dict):
         return []
     scales = {group: scale_lengths(data.get(group)) for group in SCALE_GROUPS}
