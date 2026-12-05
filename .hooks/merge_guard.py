@@ -99,7 +99,6 @@ MARKS = re.compile(r"[;&|()\n]+")
 WORD = re.compile(r"[a-z0-9_]+")
 UNSAFE = re.compile(r"[{}$`]")
 ASSIGNMENT = re.compile(r"[a-z_][a-z0-9_]*=")
-SHELL_MARKS = re.compile(r"[;&|<>`$(){}\n]")
 API_WORDS = frozenset(
     ("merge", "merges", "mergebranch", "enqueuepullrequest", "mergepullrequest")
     + ("enablepullrequestautomerge",)
