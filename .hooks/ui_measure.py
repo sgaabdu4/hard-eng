@@ -270,9 +270,8 @@ const pageBar = (bar) => {
   const edge = bar.matches("footer,[role=contentinfo]") ? Math.abs(document.body.getBoundingClientRect().bottom - r.bottom) : r.top + scrollY;
   return edge <= LIMITS.page_bar_edge_px;
 };
-const grouped = (el) => {
-  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
-  for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
+const inNavBar = (el) => {
+  for (let n = el; n; n = n.parentElement) if (n.matches("header,nav,[role=banner],[role=navigation]") && pageBar(n)) return true;
   return false;
 };
 const boxed = (el) => {
@@ -300,7 +299,7 @@ for (const el of controls) {
   const b = el.getBoundingClientRect();
   const link = isLink(el);
   const sentence = link && inSentence(el);
-  const asButton = link && el.matches("a[href]") && boxed(el) && !(sentence && textOnLine(el)) && !grouped(el);
+  const asButton = link && el.matches("a[href]") && boxed(el) && !(sentence && textOnLine(el)) && !inNavBar(el);
   if (asButton) buttonLinks.add(el);
   const exempt = sentence && !asButton;
   const floor = link && !asButton && innerWidth >= LIMITS.desktop_px ? LIMITS.link_px : LIMITS.control_px;
@@ -785,6 +784,11 @@ const seenReach = new Set();
 const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
 const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
 const regionOf = (el) => (el ? el.closest(REGIONS) : null);
+const grouped = (el) => {
+  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]")) return true;
+  for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
+  return false;
+};
 for (const el of controls) {
   const at = factName(el);
   if (!at) continue;

@@ -121,7 +121,7 @@ def test_the_prompt_says_what_each_check_covered(tmp_path: Path, project: Path) 
     )
     assert (
         "tap size: checked for all 2 controls: 1 under their floor "
-        "(44 px; 24 px for a plain link at 1280 px and wider)" in prompt
+        "(44 px; 24 px for a link at 1280 px and wider)" in prompt
     )
     assert "gap: code checks only a claim that two neighbours touch, for 1 " in prompt
     assert "radius: code checks only a claim that corners are square, for 1 " in prompt
