@@ -13,7 +13,7 @@ Non-goals: the picture identity owner of #888, the mutation report move of #889.
 
 ## Sources + coverage
 
-Sources: issues #895 and #887 (bodies read in full; no comments), and two faults seen while shipping the owner-decision release: a decline that missed a `.features/...` path, and an installed project whose dispute found no route for renamed `ux/after-*.png` copies.
+Sources: issue #895 body, read in full; issue #887 body, read in full; the stray-dot decline fault from the owner-decision release review, read in full; the renamed-copy dispute fault that an installed project reported, read in full.
 - #895 pre-push crash with no PyYAML: In scope — `tests/test_push_reuse.py`
 - #887 dart-decimate reads coverage: In scope — `tests/test_gate_runner_ci_owned.py`
 - Leading dot on a finding path: In scope — `tests/test_ship_review_findings.py`
