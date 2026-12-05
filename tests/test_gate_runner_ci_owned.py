@@ -142,11 +142,20 @@ def test_a_ci_run_under_a_ci_owned_base_runs_every_gate(project: Project) -> Non
     assert started(pushed) == ["speed"]
 
 
-def test_an_unreadable_remote_base_runs_the_whole_check(project: Project) -> None:
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param(["origin", "missing.git"], id="missing-remote"),
+        pytest.param(["--push", "origin", "no-push"], id="release-canary-no-push"),
+    ],
+)
+def test_an_unreadable_remote_base_runs_the_whole_check(
+    project: Project, url: list[str]
+) -> None:
     pushed = project("ci", ["speed"])
     assert pushed.check() == 0
     assert started(pushed) == []
-    git(pushed.root, "remote", "set-url", "origin", str(pushed.root / "missing.git"))
+    git(pushed.root, "remote", "set-url", *url)
     assert pushed.check() == 0
     assert started(pushed) == ["speed"]
 
@@ -163,13 +172,8 @@ def test_a_fallow_gate_that_reads_coverage_is_left_to_ci_with_the_tests() -> Non
             "command": ["fallow"],
             "report": fallow,
         },
-        {
-            "name": "dupes",
-            "role": "duplicates",
-            "command": ["fallow", "--only", "dupes"],
-            "report": fallow,
-        },
+        {"name": "suite", "role": "tests", "command": ["pytest"]},
         {"name": "lint", "role": "lint", "command": ["ruff", "check"]},
     ]
     kept = leave_to_ci([{"path": ".", "checks": gates}])
-    assert [gate["name"] for gate in kept[0]["checks"]] == ["dupes", "lint"]
+    assert [gate["name"] for gate in kept[0]["checks"]] == ["lint"]
