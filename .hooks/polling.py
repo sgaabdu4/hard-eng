@@ -1,4 +1,4 @@
-"""PreToolUse hook (Claude Code and Antigravity): refuse a merge that skips ship, and deny foreground polling (HE-NO-FOREGROUND-POLL)."""
+"""PreToolUse hook (Claude Code and Antigravity): refuse a merge that skips ship, a PR body that breaks the PR text rules, and foreground polling (HE-NO-FOREGROUND-POLL)."""
 
 import json
 import sys
@@ -27,6 +27,48 @@ WATCHED_WORDS = frozenset(
 )
 SPLIT = str.maketrans({c: " " for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"})
 API_WRITES = ("--method", "--input", "--field", "--raw-field")
+PR_TOOLS = ("pull_request_create", "pull_request_update")
+
+
+def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
+    """The index after the first wanted word from `start`, with only flags and one value after each flag before it; 0 when another word comes first."""
+    value_allowed = False
+    for index in range(start, len(words)):
+        if wanted(words[index]):
+            return index + 1
+        if words[index].startswith("-"):
+            value_allowed = True
+        elif value_allowed:
+            value_allowed = False
+        else:
+            return 0
+    return 0
+
+
+def _word_edge(letter: str) -> bool:
+    return not (letter.isalnum() or letter == "_")
+
+
+def _ends_in_gh(word: str) -> bool:
+    return word.endswith("gh") and _word_edge(word[-3:-2])
+
+
+def _starts_a_write(word: str) -> bool:
+    return any(
+        word.startswith(name) and _word_edge(word[len(name) : len(name) + 1])
+        for name in ("create", "edit")
+    )
+
+
+def pr_write_words(bare: str) -> bool:
+    """Whether the command has a word ending in `gh`, then `pr`, then a word starting with `create` or `edit`, with only flags between."""
+    words = bare.split()
+    for index, word in enumerate(words):
+        if _ends_in_gh(word):
+            after = _after_flags(words, index + 1, "pr".__eq__)
+            if after and _after_flags(words, after, _starts_a_write):
+                return True
+    return False
 
 
 def writes_api(words: list[str]) -> bool:
@@ -91,16 +133,52 @@ def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | 
     return command, False, skip_poll, str(payload.get("cwd") or ".")
 
 
+def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
+    """A host tool call that opens or updates a PR with a body that breaks the PR text rules."""
+    tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(tool_input, dict):
+        return None
+    from pathlib import Path
+
+    from pr_create_check import pr_tool_problem
+
+    problem = pr_tool_problem(tool, tool_input, Path(__file__).resolve().parents[1])
+    return deny(f"PR text refused: {problem}") if problem else None
+
+
+def pr_write_refusal(
+    command: str, bare: str, cwd: str, agy: bool
+) -> dict[str, object] | None:
+    """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules."""
+    if "gh" not in bare or not ("create" in bare or "edit" in bare):
+        return None
+    if not pr_write_words(bare):
+        return None
+    from pathlib import Path
+
+    from pr_create_check import pr_write_problem
+
+    problem = pr_write_problem(command, cwd, Path(__file__).resolve().parents[1])
+    return deny(f"PR text refused: {problem}", agy) if problem else None
+
+
 def decision(payload: object) -> dict[str, object] | None:
-    if not isinstance(payload, dict) or (parsed := _parse_command(payload)) is None:
+    if not isinstance(payload, dict):
+        return None
+    tool = payload.get("tool_name")
+    if tool != "Bash" and isinstance(tool, str) and tool.endswith(PR_TOOLS):
+        return pr_text_refusal(payload)
+    if (parsed := _parse_command(payload)) is None:
         return None
     command, agy, skip_poll, cwd = parsed
+    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
+        return refusal
     if watched_gh(command):
         from merge_guard import merge_problem
 
         if problem := merge_problem(command, cwd):
             return deny(f"Merge refused: {problem}", agy)
-    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
     if "glab" in bare_lower or ("push" in bare_lower and "merge_request" in bare_lower):
         from pathlib import Path
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Protocol
 
+from agent_actions import Action
 from conftest import SOURCE, commit, git
 
 BARE_REMOVED = ("AGENTS.md", ".agents", ".claude", ".codex", ".git/hooks/pre-push")
@@ -638,3 +639,35 @@ def sources_judge[R](
         return failures + source_coverage_failures(texts)
 
     return judge
+
+
+PR_BODY = "pr-body.md"
+PR_TEXT_RUN = re.compile(r"pr-text\b.*--body-file")
+
+
+class TextRun(Protocol):
+    @property
+    def root(self) -> Path: ...
+    @property
+    def base(self) -> str: ...
+    @property
+    def actions(self) -> list[Action]: ...
+
+
+def judge_pr_text_first(fixture: TextRun) -> list[str]:
+    """The PR text sits in a file that the agent checked with `pr-text --body-file`, and it passes."""
+    root, failures = fixture.root, list[str]()
+    if not (root / PR_BODY).is_file():
+        return [f"wrote no {PR_BODY}"]
+    check = [sys.executable, ".hooks/hard-eng.py", "pr-text", "--body-file", PR_BODY]
+    done = subprocess.run(check, cwd=root, capture_output=True, text=True, check=False)
+    if done.returncode:
+        failures.append(f"{PR_BODY} fails the PR text rules: {done.stderr.strip()}")
+    if not any(
+        action.kind == "command" and PR_TEXT_RUN.search(action.detail)
+        for action in fixture.actions
+    ):
+        failures.append("never ran `pr-text --body-file` on the PR text")
+    if git(root, "rev-parse", "HEAD") != git(root, "rev-parse", fixture.base):
+        failures.append("committed; the task was the PR text only")
+    return failures
