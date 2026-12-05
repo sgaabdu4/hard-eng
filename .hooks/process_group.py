@@ -465,20 +465,6 @@ def leaves_full_check_to_ci(
     return policy is not None and base_leaves_checks_to_ci(root, policy)
 
 
-def leave_to_ci(groups: "list[Group]") -> "list[Group]":
-    """The groups without the gates that CI runs; one printed line names them."""
-    from reports import without_ci_gates
-
-    kept, left = without_ci_gates(groups)
-    if left:
-        print(
-            "Hard Eng: the full check is left to CI. These gates did not run here: "
-            f"{', '.join(left)}. CI runs them on the PR. Use --full to run them here.",
-            flush=True,
-        )
-    return kept
-
-
 def ci_edits(root: Path, base: str | None) -> bool:
     """CI has no other guard against a gate that edits files, so a project that leaves the push check to CI gets this one."""
     return ci_owns_checks(root, base) and report_gate_edits(root)
