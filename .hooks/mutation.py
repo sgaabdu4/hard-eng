@@ -133,11 +133,11 @@ def javascript(
     deadline: float | None,
     work: Path,
 ) -> Result:
-    from tool_setup import provision_batch
+    from tool_setup import package_spec, provision_batch
 
     tests = gate_command(group, "tests")
     remaining = 600 if deadline is None else max(deadline - time.monotonic(), 1)
-    provision_batch(["npm:@stryker-mutator/core@latest"], remaining)
+    provision_batch([package_spec("stryker")], remaining)
     report, config, output = work / "report.json", work / "stryker.json", work / "log"
     # Stryker reads each path as a minimatch glob; brackets wrap its metacharacters.
     literal = {name: GLOB.sub(r"[\g<0>]", name) for name in files}

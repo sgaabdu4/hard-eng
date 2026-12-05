@@ -22,6 +22,7 @@ from gate_config import (
     validate_package_services,
 )
 from test_tool_execution import execute_provisioned_scanner
+from tool_setup import package_spec
 
 
 @pytest.mark.parametrize(
@@ -78,7 +79,7 @@ def test_delegated_fallow_reuses_only_its_completed_coverage_owner(
         monkeypatch,
         {"path": ".", "checks": [scan]},
         "fallow",
-        "npm:fallow@latest",
+        package_spec("fallow"),
         stale_local=True,
     ) == [
         "managed",

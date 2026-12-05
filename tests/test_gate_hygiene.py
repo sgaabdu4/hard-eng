@@ -875,7 +875,7 @@ def test_tsgo_passes_real_group_loader_and_still_refuses_subsumed_project_typech
 
     monkeypatch.setattr(tool_setup, "provision_batch", record_batch)
     tool_setup.provision_tools(root, config["packages"], 30)
-    assert any("npm:@typescript/native-preview@latest" in b for b in provisioned)
+    assert any(tool_setup.package_spec("tsgo") in b for b in provisioned)
 
     config["packages"][0]["checks"].append(
         _gate("project-typecheck", ["bun", "run", "typecheck"], "project-typecheck")

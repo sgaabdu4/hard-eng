@@ -18,17 +18,13 @@ from typing import IO
 
 from bun_reach import bun_node, link_bun_outside_mise
 from fallow_report import native_scanner_command
-from gate_config import Gate, Group
+from gate_config import Gate, Group, JsonObject
 from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
-DIGIT_RUN = re.compile(r"\d+")
-TOOL_VERSION = re.compile(r"\d[\w.+-]*")
-VERSION_NUMBER = re.compile(r"\d+(?:\.\d+)+")
 UV_LOST_SCANNER = " was not found in the cache and you require "
-TOOL_BRACKETS_OR_LATEST = re.compile(r"\[[^\]]*\]|@latest$")
+TOOL_VERSION_SUFFIX = re.compile(r"@[^@/]+$")
 MISSING_MODULE_NAME = re.compile(r"Cannot find module '([^']+)'")
-NPM_LATEST_PACKAGE = re.compile(r"^(npm:[^\[]+?)(@latest)$")
 # mise names each tool that no config file lists; Hard Eng runs it with no config on purpose.
 ACTIVATION_NOTE = re.compile(
     r"(?m)^mise WARN .* installed but not activated .*\n"
@@ -54,8 +50,47 @@ PACKAGES = {
     "k6": "aqua:grafana/k6",
     "agent-browser": "npm:agent-browser",
     "deno": "deno",
+    "stryker": "npm:@stryker-mutator/core",
 }
 MANAGED_PYTHON_SCANNERS = {"ruff", "pyrefly", "vulture", "semgrep", "zizmor", "poetry"}
+UVX_TOOLS = MANAGED_PYTHON_SCANNERS | {"skylos"}
+TOOL_VERSIONS: dict[str, str] = {
+    "actionlint": "1.7.12",
+    "agent-browser": "0.45.0",
+    "biome": "2.6.9",
+    "bun": "1.4.5",
+    "dart-decimate": "0.0.82",
+    "deno": "2.9.8",
+    "fallow": "3.52.0",
+    "gitleaks": "8.30.1",
+    "jscpd": "5.4.3",
+    "k6": "2.4.0",
+    "lhci": "0.16.1",
+    "mise": "2026.12.2",
+    "osv-scanner": "2.7.1",
+    "poetry": "2.5.2",
+    "pyrefly": "1.5.2",
+    "react-doctor": "0.9.23",
+    "ruff": "0.17.6",
+    "semgrep": "1.187.0",
+    "shellcheck": "0.12.0",
+    "skylos": "5.9.0",
+    "stryker": "10.1.1",
+    "trivy": "0.77.0",
+    "tsc": "7.0.2",
+    "tsgo": "7.0.0-dev.20260707.2",
+    "uv": "0.13.12",
+    "vulture": "2.16",
+    "zizmor": "1.33.1",
+}
+TOOL_HOLDS: list[JsonObject] = [
+    {
+        "package": "semgrep",
+        "version": "1.188.0",
+        "reason": "Semgrep 1.188.0 misses 22 await-in-loop findings that 1.187.0 reports (semgrep/semgrep#12131); the pin moves when a release passes the hot-path tests",
+        "until": "2026-12-19",
+    }
+]
 ROLE_TOOLS: dict[str, dict[str, tuple[str, ...]]] = {
     "python": {
         "format": ("ruff", "format"),
@@ -93,9 +128,6 @@ OTHER_ROLE_TOOLS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("python", "dead-code"): (("uvx", "skylos"), "--strict"),
     ("javascript", "types"): (("tsgo",), ""),
 }
-SCANNER_VERSIONS: dict[str, str] = {}
-# Semgrep 1.188.0 misses 22 await-in-loop findings that 1.187.0 reports; a bump lands only with the hot-path tests passing.
-PINNED_SCANNERS: dict[str, str] = {"semgrep": "1.187.0"}
 # The platform package installs without the npm-only preinstall of @jdxcode/mise.
 MISE_PACKAGE = "@jdxcode/mise-{}-{}".format(
     {"darwin": "darwin", "linux": "linux"}[sys.platform],
@@ -103,7 +135,6 @@ MISE_PACKAGE = "@jdxcode/mise-{}-{}".format(
         platform.machine().lower()
     ],
 )
-MISE_LATEST = MISE_PACKAGE + "@latest"
 MISE_BINARY = Path("node_modules", MISE_PACKAGE, "bin/mise")
 CHECKOUT = Path(__file__).resolve().parents[1]
 TOOL_OWNER = "HARD_ENG_TOOL_OWNER"
@@ -177,11 +208,15 @@ def require_role_tool(language: str, gate: Gate, command: list[str]) -> None:
         )
 
 
+def package_spec(name: str) -> str:
+    return f"{PACKAGES[name]}@{TOOL_VERSIONS[name]}"
+
+
 def uvx_scanner(command: list[str]) -> list[str]:
-    """A configured `uvx ruff@latest …` gate runs like `ruff …`, so it is pinned too."""
+    """A bare or `@latest` `uvx ruff …` gate runs like `ruff …`; a version the gate names stays."""
     tool = command[1] if len(command) > 1 and command[0] == "uvx" else ""
     name = tool.removesuffix("@latest")
-    if tool.endswith("@latest") and name in MANAGED_PYTHON_SCANNERS:
+    if name in UVX_TOOLS:
         return [name, *command[2:]]
     return command
 
@@ -216,9 +251,7 @@ def command_uv_env(
     return None if base is None else dict(base)
 
 
-def managed_command(
-    command: list[str], directory: Path | None = None, now: datetime | None = None
-) -> list[str]:
+def managed_command(command: list[str], directory: Path | None = None) -> list[str]:
     command = uvx_scanner(command)
     if directory is not None:
         from python_setup import with_entry_points
@@ -226,12 +259,10 @@ def managed_command(
         command = with_entry_points(
             managed_scanner_command(command, directory), directory
         )
-    if command[0] in MANAGED_PYTHON_SCANNERS:
+    if command[0] in UVX_TOOLS:
         offline = ["--offline"] if quick_mode() else []
-        version = PINNED_SCANNERS.get(command[0]) or SCANNER_VERSIONS.get(command[0])
-        tool = f"{command[0]}@{version or 'latest'}"
-        wait = ["--exclude-newer", release_cutoff(now)]
-        return ["uvx", *offline, *wait, tool, *command[1:]]
+        tool = f"{command[0]}@{TOOL_VERSIONS[command[0]]}"
+        return ["uvx", *offline, tool, *command[1:]]
     if command[:2] == ["dart", "analyze"] and not any(
         argument == "--cache" or argument.startswith("--cache=")
         for argument in command[2:]
@@ -323,7 +354,7 @@ def provision_tools(
         for gate in group["checks"]
     ]
     executables = {command[0] for command in commands}
-    if executables & MANAGED_PYTHON_SCANNERS:
+    if executables & UVX_TOOLS:
         executables.add("uv")
     executables.update(
         argument
@@ -333,43 +364,44 @@ def provision_tools(
     )
     if "uv" in executables and _uv_from_mise():
         executables.discard("uv")
-    selected = sorted(
-        PACKAGES[name] + "@latest" for name in executables & PACKAGES.keys()
-    )
+    selected = sorted(package_spec(name) for name in executables & PACKAGES.keys())
     if selected:
         if offline is None:
             provision_batch(selected, timeout)
         else:
             provision_batch(selected, timeout, offline=offline)
-    pin_python_scanners(sorted(executables & MANAGED_PYTHON_SCANNERS), timeout)
+    if quick_mode() if offline is None else offline:
+        warm_scanner_cache(sorted(executables & UVX_TOOLS), timeout)
 
 
-def scanner_version(
-    name: str, offline: bool, timeout: float, now: datetime | None = None
-) -> str | None:
-    """The scanner's latest version, or None when it cannot run."""
-    flags = ["--offline"] if offline else []
-    command = [
-        "uvx",
-        *flags,
-        "--exclude-newer",
-        release_cutoff(now),
-        f"{name}@latest",
-        "--version",
-    ]
-    try:
-        done = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=True,
-            env=scanner_uv_env(),
-        )
-    except (subprocess.SubprocessError, OSError):
-        return None
-    found = VERSION_NUMBER.search(done.stdout)
-    return found[0] if found else ""
+def warm_scanner_cache(names: list[str], timeout: float) -> None:
+    """A quick check runs scanners offline, so each new pin gets one online install first."""
+    from project_files import parallel_map
+
+    stamps = scanner_uv_cache() / "warmed"
+
+    def warm(name: str) -> None:
+        tool = f"{name}@{TOOL_VERSIONS[name]}"
+        stamp = stamps / tool
+        if stamp.exists():
+            return
+        for flags in (("--offline",), ()):
+            try:
+                subprocess.run(
+                    ["uvx", *flags, tool, "--version"],
+                    capture_output=True,
+                    timeout=timeout,
+                    check=True,
+                    env=scanner_uv_env(),
+                )
+            except (subprocess.SubprocessError, OSError):
+                continue
+            stamps.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
+            return
+        raise ValueError(NOT_INSTALLED.format(error=f"{tool} could not be run"))
+
+    parallel_map(warm, names)
 
 
 def shared_tool_folder() -> Path:
@@ -391,101 +423,22 @@ def persistent_tool_folder() -> Path:
     return shared_tool_folder()
 
 
-def scanner_store() -> Path:
-    """The file, shared by every checkout, that holds the versions of one cutoff day."""
-    return persistent_tool_folder() / "scanner-versions.json"
-
-
-def stored_scanner_versions(cutoff: str) -> dict[str, str]:
-    """The versions stored for this cutoff day; none when the file is missing or old."""
-    try:
-        stored = json.loads(scanner_store().read_text())
-        versions: object = stored["versions"] if stored["cutoff"] == cutoff else {}
-    except (OSError, ValueError, KeyError, TypeError):
-        return {}
-    if not isinstance(versions, dict):
-        return {}
-    return {
-        name: version
-        for name, version in versions.items()
-        if isinstance(name, str)
-        and isinstance(version, str)
-        and VERSION_NUMBER.fullmatch(version)
-    }
-
-
 def lost_scanner_note(output: str) -> str:
-    """The step for a failed quick gate whose stored scanner version left uv's cache."""
+    """The step for a failed quick gate whose pinned scanner left uv's cache."""
     before, lost, _ = output.partition(UV_LOST_SCANNER)
     if not (lost and before.split() and quick_mode()):
         return ""
     return NOT_INSTALLED.format(error=f"{before.split()[-1]} is not in uv's cache")
 
 
-def _resolve_scanner(name: str, quick: bool, timeout: float) -> str | None:
-    version = scanner_version(name, quick, timeout)
-    if version is None and quick:
-        version = scanner_version(name, False, timeout)
-        if version is None:
-            raise ValueError(NOT_INSTALLED.format(error=f"{name} could not be run"))
-    return version
-
-
-def pin_python_scanners(names: list[str], timeout: float) -> None:
-    """Resolve each scanner's latest version once before parallel gates run it pinned.
-    A quick check reuses the versions that a lookup of the same cutoff day stored."""
-    cutoff, quick = release_cutoff(), quick_mode()
-    stored = stored_scanner_versions(cutoff)
-    pending: list[str] = []
-    for name in names:
-        if name in PINNED_SCANNERS:
-            continue
-        if quick and name in stored:
-            SCANNER_VERSIONS[name] = stored[name]
-        else:
-            pending.append(name)
-
-    def resolve(name: str) -> str | None:
-        return _resolve_scanner(name, quick, timeout)
-
-    if len(pending) > 1:
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=min(len(pending), 4)) as pool:
-            resolved = list(pool.map(resolve, pending))
-    else:
-        resolved = [resolve(name) for name in pending]
-    found = False
-    for name, version in zip(pending, resolved, strict=True):
-        if version:
-            SCANNER_VERSIONS[name] = stored[name] = version
-            found = True
-    if found:
-        try:
-            path = scanner_store()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            replace_file(path, json.dumps({"cutoff": cutoff, "versions": stored}))
-        except OSError:
-            pass
-
-
-def bun_age(tool: str, seconds: int) -> str:
-    """Bun ignores MISE_MINIMUM_RELEASE_AGE, so an npm tool also passes its own."""
-    return NPM_LATEST_PACKAGE.sub(
-        rf'\1[bun_args="--minimum-release-age={seconds}"]\2', tool
-    )
-
-
 def tool_name(tool: str) -> str:
-    """The tool without its install options or version, as mise names it."""
-    return TOOL_BRACKETS_OR_LATEST.sub("", tool)
+    """The tool without its version, as mise names it."""
+    return TOOL_VERSION_SUFFIX.sub("", tool)
 
 
 def provision_batch(
     batch: list[str], timeout: float, offline: bool | None = None
 ) -> None:
-    # Two days avoids newly broken releases.
-    batch = [bun_age(tool, RELEASE_AGE_SECONDS) for tool in batch]
     shared = shared_tool_folder()
     persistent = persistent_tool_folder()
     # Checkouts on other Hard Eng revisions rewrite these files while this one runs.
@@ -510,12 +463,12 @@ def provision_batch(
             if use_installed_tools(batch, storage, environment, timeout, launchers):
                 return
             print("Install missing native tools: " + ", ".join(batch), flush=True)
-            provision_latest(batch, storage, environment, timeout, launchers)
+            provision_pinned(batch, storage, environment, timeout, launchers)
         except (subprocess.SubprocessError, OSError, ValueError) as error:
             raise ValueError(NOT_INSTALLED.format(error=error)) from error
         return
-    print("Prepare latest native tools: " + ", ".join(batch), flush=True)
-    provision_latest(batch, storage, environment, timeout, launchers)
+    print("Prepare native tools: " + ", ".join(batch), flush=True)
+    provision_pinned(batch, storage, environment, timeout, launchers)
 
 
 def temporary_root() -> Path:
@@ -541,27 +494,27 @@ def checkout_storage(shared: Path) -> Path:
 
 
 def prune_tool_versions(storage: Path) -> None:
-    """Drop older installed tool versions when no check holds the shared store."""
+    """Drop installed tool versions that the table no longer names when no check holds the shared store."""
     installs = storage / "mise/data/installs"
     if not installs.is_dir():
         return
+    pinned = set(TOOL_VERSIONS.values())
     with (storage / "use.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
         for tool in installs.iterdir():
-            latest = tool / "latest"
-            if not latest.is_symlink() or not latest.exists():
+            if not tool.is_dir():
                 continue
-            keep = latest.resolve()
-            for entry in tool.iterdir():
-                if (
-                    entry != latest
-                    and entry.is_dir()
-                    and not entry.is_symlink()
-                    and entry.resolve() != keep
-                ):
+            entries = list(tool.iterdir())
+            if not any(entry.name in pinned for entry in entries):
+                continue
+            for entry in entries:
+                if entry.is_symlink():
+                    if not entry.exists():
+                        entry.unlink()
+                elif entry.is_dir() and entry.name not in pinned:
                     shutil.rmtree(entry, ignore_errors=True)
 
 
@@ -590,22 +543,16 @@ def prune_checkouts(checkouts: Path, current: Path | None = None) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
-def newest_launcher(launchers: Path) -> Path | None:
-    found = [
-        path for path in launchers.glob("[0-9]*/") if (path / MISE_BINARY).is_file()
-    ]
-    return max(
-        found,
-        key=lambda path: [int(part) for part in DIGIT_RUN.findall(path.name)],
-        default=None,
-    )
+def pinned_launcher(launchers: Path) -> Path | None:
+    path = launchers / TOOL_VERSIONS["mise"]
+    return path if (path / MISE_BINARY).is_file() else None
 
 
 @contextmanager
 def held_launcher(launchers: Path) -> Generator[Path | None]:
-    """Hold LOCK_SH on the newest installed mise launcher so pruning cannot drop it."""
+    """Hold LOCK_SH on the pinned mise launcher so pruning cannot drop it."""
     for _ in range(2):
-        launcher = newest_launcher(launchers)
+        launcher = pinned_launcher(launchers)
         if launcher is None:
             yield None
             return
@@ -728,7 +675,7 @@ def run_mise(
     return result
 
 
-def provision_latest(
+def provision_pinned(
     batch: list[str],
     storage: Path,
     environment: dict[str, str],
@@ -760,7 +707,6 @@ def _install_and_export(
         "MISE_NPM_PACKAGE_MANAGER=bun",
         "MISE_PREFER_OFFLINE=false",
         "MISE_USE_VERSIONS_HOST=false",
-        f"MISE_MINIMUM_RELEASE_AGE={RELEASE_AGE_SECONDS // 86400}d",
         "mise",
         "--no-config",
     ]
@@ -773,24 +719,19 @@ def _install_and_export(
         print(result.stderr, file=sys.stderr, end="")
         result.check_returncode()
         if "Failed to resolve tool version" in result.stderr:
-            raise ValueError(
-                "Latest tool versions could not be resolved; retry provisioning"
-            )
+            raise ValueError("Tool versions could not be resolved; retry provisioning")
     data_directory = Path(environment["MISE_DATA_DIR"])
     export_tool_paths(result.stdout, data_directory)
     broken = broken_tools(batch, data_directory, timeout)
     if not broken:
         return
-    # An age-allowed release can lack its platform binary while a newer one fixes it.
     print(
-        "Reinstall at the newest release: "
-        + "; ".join(reason for _, reason in broken.values()),
+        "Reinstall: " + "; ".join(reason for _, reason in broken.values()),
         file=sys.stderr,
         flush=True,
     )
     remove = [f"{tool_name(tool)}@{version}" for tool, (version, _) in broken.items()]
-    retry = [bun_age(tool_name(tool) + "@latest", 0) for tool in broken]
-    command[4] = "MISE_MINIMUM_RELEASE_AGE=0"
+    retry = list(broken)
     for arguments in (
         ["uninstall", *remove],
         ["install", *retry],
@@ -856,28 +797,14 @@ def export_tool_paths(output: str, data_directory: Path) -> None:
 def mise_launcher(
     launchers: Path, environment: dict[str, str], timeout: float
 ) -> Generator[Path]:
-    """Yield the newest published mise, installed once per version and held while used."""
+    """Yield the pinned mise, installed once and held while used."""
     if shutil.which("bun", path=environment.get("PATH")) is None:
         raise ValueError(
             "Hard Eng installs its tools with Bun: install Bun, or in CI add an "
             "oven-sh/setup-bun step before the check"
         )
     launchers.mkdir(parents=True, exist_ok=True)
-    if not (launchers / "package.json").is_file():
-        replace_file(launchers / "package.json", '{"private": true}\n')
-    version = json.loads(
-        subprocess.run(
-            ["bun", "pm", "view", MISE_LATEST, "version", "--json"],
-            cwd=launchers,
-            env=environment,
-            text=True,
-            timeout=timeout,
-            capture_output=True,
-            check=True,
-        ).stdout
-    )
-    if not isinstance(version, str) or not TOOL_VERSION.fullmatch(version):
-        raise TypeError("Bun did not return a usable latest mise version")
+    version = TOOL_VERSIONS["mise"]
     installation = launchers / version
     with (launchers / f"{version}.lock").open("a") as use:
         fcntl.flock(use, fcntl.LOCK_SH)

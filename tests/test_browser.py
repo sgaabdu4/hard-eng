@@ -19,8 +19,10 @@ from types import ModuleType
 from typing import override
 
 import pytest
+from tool_setup import package_spec
 
 SOURCE = Path(__file__).resolve().parents[1]
+AGENT_BROWSER = package_spec("agent-browser")
 SECRET_WORD = "typed-only-on-stdin"
 LOGIN = (
     "<form method=post action=/session>"
@@ -293,10 +295,10 @@ def test_installs_like_other_tools(
     browser.ensure_tool()
 
     assert calls == [
-        (["npm:agent-browser@latest"], False),
-        (["npm:agent-browser@latest"], True),
-        (["npm:agent-browser@latest"], False),
-        (["npm:agent-browser@latest"], True),
+        ([AGENT_BROWSER], False),
+        ([AGENT_BROWSER], True),
+        ([AGENT_BROWSER], False),
+        ([AGENT_BROWSER], True),
     ]
     assert log.read_text().splitlines() == ["install"]
     assert sorted(path.name for path in project.iterdir()) == before

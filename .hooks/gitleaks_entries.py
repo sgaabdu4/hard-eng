@@ -114,9 +114,9 @@ def current_findings(
 
 def ensure_gitleaks(timeout: float) -> None:
     if shutil.which("gitleaks") is None:
-        from tool_setup import PACKAGES, provision_batch
+        from tool_setup import package_spec, provision_batch
 
-        provision_batch([PACKAGES["gitleaks"] + "@latest"], timeout)
+        provision_batch([package_spec("gitleaks")], timeout)
 
 
 def validate_entries(root: Path, timeout: float = 900.0) -> None:
