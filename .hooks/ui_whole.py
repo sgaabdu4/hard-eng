@@ -34,7 +34,6 @@ from ui_tokens import (
     DESIGN_NAME,
     colours_in,
     length_px,
-    scale_findings,
     token_facts,
     token_findings,
 )
@@ -439,7 +438,6 @@ def ui_findings_whole(
         + index_findings(owned, library)
         + mixed_token_note(owned, ui_paths, gaps)
         + gaps
-        + scale_findings(texts.get(DESIGN_NAME), token_texts)
         + [
             item
             for name in judged_names(root, texts, ui_paths)

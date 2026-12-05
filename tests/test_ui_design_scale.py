@@ -49,11 +49,13 @@ def test_a_square_design_with_rounded_none_passes(tmp_path: Path) -> None:
 def test_a_component_padding_off_the_scale_fails(tmp_path: Path) -> None:
     components = (
         "components:\n  button-primary:\n    rounded: '{rounded.none}'\n    padding: 14px\n"
+        "  card:\n    padding:\n      x: 18px\n"
     )
     message = refusal(
         scale_project(tmp_path, COLOURS + SPACING + SQUARE + components)
     )
     assert "the DESIGN.md component button-primary padding 14px is off the spacing scale" in message
+    assert "the DESIGN.md component card padding 18px is off the spacing scale" in message
 
 
 def test_a_component_with_token_references_passes(tmp_path: Path) -> None:

@@ -1,6 +1,5 @@
 """HE-UI-SOURCE: the DESIGN.md front matter and the token files hold the same colours, lengths and font families."""
 
-import functools
 import math
 import re
 from typing import NamedTuple
@@ -79,7 +78,6 @@ GROUP_WORDS = re.compile(
 GROUP_KINDS = ("c", "s", "r", "t")
 NOT_ALNUM = re.compile(r"[^a-z0-9]")
 DESIGN_NAME = "DESIGN.md"
-INVALID_YAML = object()
 SCALE_GROUPS = ("spacing", "rounded")
 COMPONENT_SCALES = {"rounded": "rounded", "padding": "spacing"}
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
@@ -363,18 +361,9 @@ def design_facts(data: dict[str, object]) -> Facts:
     return Facts(colours, lengths, families, named)
 
 
-@functools.cache
-def front_yaml(text: str) -> object:
-    """The front matter parsed once for the token compare and the scale contract; `INVALID_YAML` when it is no YAML."""
+def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
     import yaml
 
-    try:
-        return yaml.safe_load(text)
-    except yaml.YAMLError:
-        return INVALID_YAML
-
-
-def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
     if design is None:
         return [
             f"{DESIGN_NAME} is missing; add it with the front matter of the design tokens"
@@ -384,8 +373,9 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
         return [
             f"{DESIGN_NAME} has no front matter; add the design tokens as YAML front matter"
         ]
-    data = front_yaml(front[1])
-    if data is INVALID_YAML:
+    try:
+        data = yaml.safe_load(front[1])
+    except yaml.YAMLError:
         return [f"{DESIGN_NAME} front matter is not valid YAML; fix its syntax"]
     values = data if isinstance(data, dict) else {}
     doc = design_facts(values)
@@ -425,7 +415,7 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
             found.append(
                 f"the token {key[1]} is {describe(min(code.named[key]))} but {DESIGN_NAME} says {describe(min(doc.named[key]))}"
             )
-    return found
+    return found + scale_findings(values, token_texts)
 
 
 def scale_lengths(group: object) -> set[float]:
@@ -454,6 +444,13 @@ def scale_example(group: str, token_texts: list[str]) -> str:
     return f"add it to the front matter, for example:\n{group}:{lines}"
 
 
+def leaf_values(value: object) -> list[object]:
+    """The values of a component property; a per-side map such as `padding: {x: 8px}` gives each side."""
+    if isinstance(value, dict):
+        return [leaf for member in value.values() for leaf in leaf_values(member)]
+    return [] if value is None else [value]
+
+
 def is_scale_value(value: object, group: str, scale: set[float]) -> bool:
     """A reference to the group, or a length of the group."""
     if re.fullmatch(rf"\{{{group}\.[^{{}}]+\}}", str(value).strip()):
@@ -462,12 +459,8 @@ def is_scale_value(value: object, group: str, scale: set[float]) -> bool:
     return length is not None and any(abs(length - member) < 0.01 for member in scale)
 
 
-def scale_findings(design: str | None, token_texts: list[str]) -> list[str]:
+def scale_findings(data: dict[str, object], token_texts: list[str]) -> list[str]:
     """The scale contract of a project with `ui_paths`: DESIGN.md holds a `spacing` and a `rounded` group with at least one length, and a component spec writes its `rounded` and `padding` as a token reference or a scale value. The `omitted` list of the design.md format does not meet it."""
-    front = FRONT_MATTER.match(design or "")
-    data = front_yaml(front[1]) if front else None
-    if not isinstance(data, dict):
-        return []
     scales = {group: scale_lengths(data.get(group)) for group in SCALE_GROUPS}
     found = [
         f"{DESIGN_NAME} has no `{group}` group with a length; {scale_example(group, token_texts)}"
@@ -477,16 +470,12 @@ def scale_findings(design: str | None, token_texts: list[str]) -> list[str]:
     components = data.get("components")
     for name, spec in (components if isinstance(components, dict) else {}).items():
         for prop, group in COMPONENT_SCALES.items():
-            value = spec.get(prop) if isinstance(spec, dict) else None
-            if (
-                value is not None
-                and scales[group]
-                and not is_scale_value(value, group, scales[group])
-            ):
-                found.append(
-                    f"the {DESIGN_NAME} component {name} {prop} {value} is off the {group} scale; "
-                    f"write a {{{group}.*}} reference or a value of the {group} group"
-                )
+            for value in leaf_values(spec.get(prop) if isinstance(spec, dict) else None):
+                if scales[group] and not is_scale_value(value, group, scales[group]):
+                    found.append(
+                        f"the {DESIGN_NAME} component {name} {prop} {value} is off the {group} scale; "
+                        f"write a {{{group}.*}} reference or a value of the {group} group"
+                    )
     return found
 
 
