@@ -1,6 +1,6 @@
 # Local check leaves the full gates to CI
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -72,8 +72,8 @@ N/A — no screen; the change is a check's scope and one printed line.
 
 ## Verification
 
-Result: Pending
-Evidence: Builder run, 2026-12-05; the full check, the Reader, the review and the CI run are still to come.
+Result: Passed
+Evidence: Builder run and the maintainer's session, 2026-12-05. Reader: two passes by a new Opus reader over every changed rule sentence; pass 1 found undefined terms ("CI-owned base", "promotion commit"), old neighbour sentences that clashed ("Ordinary `check` (including pre-push/CI) runs every gate", "Pre-push repeats that gate"), the missing GitLab limit and a coordinator rule that forbade the merge it then asked for; pass 2 found three sentences to reread and a push missing in `checks.md`; each was reworded (commit 03f506269 and its parent). Judged cases on the final text: `delivery-promotion` PASS with Claude (claude-opus-5-5) and PASS with Codex (gpt-6-astra), 2026-12-05. 345 passed in every test file that reads an edited rule file. The whole full check runs in CI on the PR: with this change a local Complete check under a CI-owned base leaves the heavy gates to CI by design.
 - Build step 1: the hot-path Semgrep rules join a scan only inside a `security` gate (`semgrep_options`), and the `hot-paths` command is its own entry; no other place in a full local check runs them, so the dropped set stays `tests`, `security` and `performance`.
 - Red first: `tests/test_gate_runner_ci_owned.py` on the hooks of the base commit fails all 6 tests: no CI line was printed, the marker gates still started, and `--full` was an unknown option. The CI-run and unreadable-remote tests fail only at their control step, because "runs every gate" already held on the base.
 - Green: the same 6 tests pass on the change; 1,042 focused tests pass (the new file, push check, shard, gate speed, skill links, plan, scaffold and every test that names an edited file).
@@ -88,7 +88,7 @@ Evidence: Builder run, 2026-12-05; the full check, the Reader, the review and th
 - Limit: the remote lookup runs inside the check lock; a hung network holds it up to the git timeouts (about 150 s) for other checks in the same checkout, then the whole check runs.
 E2E: N/A — no user journey; the tests run the real `check` entry with a fixture repository.
 Real service: N/A — no outside service.
-Retro: Pending
+Retro: The load came from builder Complete checks, not pushes; my first draft blamed pushes and a client's "local" setting, which a probe on a current copy disproved (a stale copy 4,684 commits behind had read "local") → probe a copy at the base branch before naming a project's setting. A quick run keeps no tests at all, so the first trigger design would have run no tests → read `QUICK_ROLES` before reusing a mode. The builder left two callers that read a pass as whole and a Fallow gate on stale coverage → the canary passes `--full`, and coverage-reading Fallow gates leave with the tests gate, each with a red-first test.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
