@@ -4,7 +4,7 @@ Apply to web apps and PWAs alongside [E2E](../SKILL.md) and [Modern Web Guidance
 
 ## Version skew + forward-compatible parsing
 
-- **Additive server payloads**: client parsers reading server responses or synced rows ignore unknown fields and handle unknown enum values cleanly (safe fallback value or explicit version-upgrade prompt) instead of throwing on open tabs after a backend deploy. Keep strict enum validation for user and API *request* inputs.
+- **Additive server payloads**: client parsers reading server responses or synced rows ignore unknown fields and handle unknown enum values cleanly (safe fallback value or explicit version-upgrade prompt) instead of throwing on open tabs after a backend deploy. Keep strict enum validation for user and API _request_ inputs.
 - **Test skew**: add unit or contract tests proving client parsers survive an added field and an unknown enum value during sign-in and sync.
 
 ## Service worker lifecycle
