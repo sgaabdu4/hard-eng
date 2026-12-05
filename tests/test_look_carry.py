@@ -618,3 +618,19 @@ def test_a_fix_text_with_no_frame_is_not_marked(project: Path) -> None:
     )
     assert "earlier run" not in text
 
+
+def test_an_unknown_frame_item_alone_is_not_listed_for_a_recheck(
+    project: Path,
+) -> None:
+    fail = "image-1.png: a tablet flaw; image-3.png: a lost flaw Fix: change it."
+    desktop = [("image-1.png", "desktop.png", "aa")]
+    assert earlier_texts(project, [TABLET, DESKTOP, CARRIED], fail, desktop) == []
+
+
+def test_the_frame_list_of_an_earlier_fail_names_only_the_frames_of_its_items(
+    project: Path,
+) -> None:
+    (text,) = earlier_texts(
+        project, [TABLET, DESKTOP], "image-1.png: a tablet flaw Fix: change it."
+    )
+    assert text.endswith("(frames: image-2.png)")
