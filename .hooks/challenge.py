@@ -538,17 +538,16 @@ def declined_findings(root: Path, point: str, revision: str) -> list[str]:
 
 
 def decided_places(texts: list[tuple[str, str]]) -> list[str]:
-    """The `file:line` that each valid `Decision:` line in these plan texts answers: its own place and each place its choice names."""
+    """The `file:line` of each valid `Decision:` line in these plan texts: a finding answers only by citing the line itself."""
     if not texts:
         return []
     from decision_lines import scan_decisions
 
     return [
-        place
+        f"{name}:{number}"
         for name, text in texts
         for number, _, match in scan_decisions(text)
         if match
-        for place in (f"{name}:{number}", *CITED_LINE.findall(match[1]))
     ]
 
 
