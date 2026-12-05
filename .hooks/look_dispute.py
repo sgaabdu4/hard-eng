@@ -105,12 +105,17 @@ def read_cite(root: Path, spec: str, rev: str = "HEAD") -> Cite:
     return Cite(path, start, end, "".join(lines[start - 1 : end]))
 
 
-def code_part(part: str) -> bool:
+def code_part(part: str, placed: bool = False) -> bool:
+    """True when code decided the part; with `placed` (a cited Decision line), a code-stamped item of a placement kind is left to the owner."""
     shown = part_item(part)[1]
+    if placed and shown is not None and shown.kind in PLACEMENT_KINDS:
+        return False
     return CODE_STAMP in part and (shown is None or decided_by_code(shown.kind))
 
 
-def named_labels(record: dict[str, object], item: str) -> tuple[set[str], str]:
+def named_labels(
+    record: dict[str, object], item: str, placed: bool = False
+) -> tuple[set[str], str]:
     """The rules whose Fail lines hold the item (the same item can stand under two rules) and the element key of the item; a line from an owner check, a part that code decided and a part under `reviewer_fails` are refused."""
     labels: set[str] = set()
     element = ""
@@ -121,7 +126,7 @@ def named_labels(record: dict[str, object], item: str) -> tuple[set[str], str]:
                 continue
             if text.startswith(owner_prefixes()):
                 raise problem("an owner check decides this line, not a reviewer")
-            if code_part(part):
+            if code_part(part, placed):
                 raise problem("code decides this item (`— code:`); fix the screen")
             labels.add(label)
             shown = part_item(part)[1]
@@ -134,19 +139,24 @@ def named_labels(record: dict[str, object], item: str) -> tuple[set[str], str]:
     raise problem("the item is no Fail item of this head's record for these images")
 
 
-def in_group(part: str, item: str, element: str) -> bool:
+def in_group(part: str, item: str, element: str, placed: bool = False) -> bool:
     """True for the named item and for each other part about the same element key; a part that code decided is never in the group."""
     if held(part) == item:
         return True
     shown = part_item(part)[1]
-    return bool(element and shown and shown.element == element and not code_part(part))
+    return bool(
+        element and shown and shown.element == element and not code_part(part, placed)
+    )
 
 
 def locate(
-    record: dict[str, object], item: str, skip: set[str] | None = None
+    record: dict[str, object],
+    item: str,
+    skip: set[str] | None = None,
+    placed: bool = False,
 ) -> tuple[list[Found], list[str]]:
     """The Fail lines of this head's record that hold the group of the item, and the items of the group in record order. The group is the named item and every judged item of the same element key under the same rules, in any image of the run; the rules in `skip` are left out."""
-    labels, element = named_labels(record, item)
+    labels, element = named_labels(record, item, placed)
     labels -= skip or set()
     founds: list[Found] = []
     items: list[str] = []
@@ -159,7 +169,9 @@ def locate(
         ):
             continue
         parts, fix = fail_parts(line)
-        members = [held(part) for part in parts if in_group(part, item, element)]
+        members = [
+            held(part) for part in parts if in_group(part, item, element, placed)
+        ]
         if members:
             founds.append(
                 Found(index, label, parts, fix, part_item(parts[0])[0].strip())
@@ -330,12 +342,14 @@ def decided_rules(record: dict[str, object], items: list[str]) -> set[str]:
     }
 
 
-def group_of(record: dict[str, object], item: str) -> tuple[list[Found], list[str]]:
+def group_of(
+    record: dict[str, object], item: str, placed: bool = False
+) -> tuple[list[Found], list[str]]:
     """The group of the item under the rules that no dispute of this head has decided for it; a refusal when each rule was decided."""
-    found, items = locate(record, item)
+    found, items = locate(record, item, placed=placed)
     done = decided_rules(record, items)
     if done:
-        found, items = locate(record, item, done)
+        found, items = locate(record, item, done, placed)
     if not found:
         raise problem("this head already decided a dispute for this element")
     return found, items
@@ -527,14 +541,15 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     if not isinstance(record, dict) or record.get("outcome") != "findings":
         raise problem("no findings record at this head for these images; run `look`")
     item = " ".join(args.dispute.split())
-    found, items = group_of(record, item)
+    decisions = decision_cites(root, record, cites)
+    found, items = group_of(record, item, bool(decisions))
     entry: dict[str, object] = {
         "item": item,
         "items": items,
         "rules": sorted({each.label for each in found}),
         "cites": cite_entries(cites),
     }
-    if decisions := decision_cites(root, record, cites):
+    if decisions:
         if args.measured:
             raise problem("a cite of a Decision line takes no --measured")
         said = by_decision(root, record, (found, items, images), decisions)
