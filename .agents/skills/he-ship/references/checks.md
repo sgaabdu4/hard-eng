@@ -46,7 +46,7 @@ Delivery target: Deploy
 Delivery: Pending — production verification and cleanup remain required.
 ```
 
-Allowed targets: `PR`, `Merge`, `Deploy`. Local build acceptance stays in the existing checklist; full remote requirements stay explicitly pending until proven. No new plan Status values or unchecked future-delivery checkbox that prevents the necessary pre-push Complete gate.
+Allowed targets: `PR`, `Merge`, `Deploy`. A delegated builder told not to merge still writes the target the user asked for; the brief says who merges. The thread that holds the user's words makes any promotion commit and runs the merge. A commit that changes only the `Delivery target` and `Authority` lines of one plan reuses the CI pass; the review runs again. Local build acceptance stays in the existing checklist; full remote requirements stay explicitly pending until proven. No new plan Status values or unchecked future-delivery checkbox that prevents the necessary pre-push Complete gate.
 
 ## UI evidence in the PR
 
