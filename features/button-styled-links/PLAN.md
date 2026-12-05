@@ -12,9 +12,9 @@ Sources: issue 858, read in full
 Reviewer: N/A — one small source, read in full by the builder; the independent review runs later through challenge.
 Deliverables: None
 
-- Desktop tap floor of a button-styled link: In scope — "A filled link and a bordered link, both 28 px tall, fail `tap-size` at 1280 px; a plain text link of the same height and a 44 px filled link do not".
-- Button group rules for a button-styled link: In scope — "A filled link beside a filled button gives `competing-buttons`, and two bordered links with one label give `duplicate-buttons`, at 390, 768 and 1280 px".
-- Sibling size check: In scope — "The issue's action bar (28 px link, 12 px text, 8 px radius, beside 44 px, 14 px, 12 px buttons) gives `unequal-buttons`".
+- Desktop tap floor of a button-styled link: In scope — A filled link and a bordered link, both 28 px tall, fail `tap-size` at 1280 px; a plain text link of the same height and a 44 px filled link do not
+- Button group rules for a button-styled link: In scope — A filled link beside a filled button gives `competing-buttons`, and two bordered links with one label give `duplicate-buttons`, at 390, 768 and 1280 px
+- Sibling size check: In scope — The issue's action bar (28 px link, 12 px text, 8 px radius, beside 44 px, 14 px, 12 px buttons) gives `unequal-buttons`
 
 ## Repository context
 
