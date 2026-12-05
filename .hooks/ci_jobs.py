@@ -5,9 +5,8 @@ import re
 import subprocess
 import sys
 from argparse import ArgumentParser, ArgumentTypeError, Namespace
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import redirect_stdout, suppress
-from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -425,30 +424,48 @@ def migrate_runner_variable(content: str) -> str:
     return content
 
 
+def lacks_history_scan(config: Mapping[str, object]) -> bool:
+    shared = config.get("shared")
+    return config.get("scan_git_history", True) is False or not any(
+        isinstance(gate, dict) and gate.get("role") == "secrets-history"
+        for gate in (shared if isinstance(shared, list) else [])
+    )
+
+
+def is_sharded(config: Mapping[str, object]) -> bool:
+    packages = config.get("packages")
+    return any(
+        isinstance(gate, dict) and "shards" in gate
+        for package in (packages if isinstance(packages, list) else [])
+        if isinstance(package, dict)
+        for gate in (package.get("checks") or [])
+    )
+
+
+def needs_workflow(gap: str) -> str:
+    return f"a workflow that runs `hard-eng.py check` on every pull request: {gap}"
+
+
 def load_checked_policy(
     root: Path, config: GateConfig, workflow_checked: bool = False
 ) -> None:
-    """Load the shipping policy; leaving the push check to CI needs that CI and a commit secret scan. A run inside the workflow needs no check of the workflow."""
-    from ci_default import (
-        default_gap,
-        disk_workflows,
-        is_sharded,
-        lacks_history_scan,
-        needs_workflow,
-    )
+    """Load the shipping policy; leaving the push check to CI needs that CI and a commit secret scan. A run inside the workflow needs no check of the workflow. A policy without the key runs the full check here, and one line says that setup writes it."""
     from shipping import ShippingError, load_policy
 
     policy = load_policy(root)
-    if policy is not None and policy["pre_push_checks"] == "default":
-        if why := default_gap(
-            config, None if workflow_checked else partial(disk_workflows, root)
-        ):
-            print(
-                f'Hard Eng: shipping pre_push_checks stays "local" because {why}.',
-                file=sys.stderr,
-            )
+    if policy is None:
         return
-    if policy is None or policy["pre_push_checks"] != "ci":
+    shipping = config.get("shipping")
+    if (
+        policy["pre_push_checks"] == "local"
+        and isinstance(shipping, dict)
+        and "pre_push_checks" not in shipping
+    ):
+        print(
+            'Hard Eng: shipping pre_push_checks is not set, so the full check runs here. Setup writes "ci" once the project has the Hard Eng CI workflow and the secrets-history gate.',
+            file=sys.stderr,
+        )
+    if policy["pre_push_checks"] != "ci":
         return
     if lacks_history_scan(config):
         raise ShippingError(

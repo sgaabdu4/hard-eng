@@ -32,7 +32,6 @@ from process_group import (
     exit_when_stopped,
     policy_at,
     report_gate_edits,
-    resolved_push_checks,
 )
 from push_text import (
     PUSH_REF,
@@ -532,10 +531,9 @@ def base_leaves_checks_to_ci(
     root: Path,
     policy: ShippingPolicy,
     remote_tips: dict[str, str | None] | None = None,
-    revision: str | None = None,
 ) -> bool:
-    """True only when the remote base tip's own policy also says "ci" for this base; the pushed commit cannot switch itself on. An absent key is judged from the tree of the revision that holds it."""
-    if resolved_push_checks(root, policy, revision) != "ci":
+    """True only when the remote base tip's own policy also says "ci" for this base; the pushed commit cannot switch itself on."""
+    if policy["pre_push_checks"] != "ci":
         return False
     try:
         tip = _cached_remote_base(root, policy["base"], remote_tips)
@@ -544,7 +542,7 @@ def base_leaves_checks_to_ci(
     held = None if tip is None else policy_at(root, tip)
     return (
         held is not None
-        and resolved_push_checks(root, held, tip) == "ci"
+        and held["pre_push_checks"] == "ci"
         and held["base"] == policy["base"]
     )
 
@@ -640,7 +638,7 @@ def check_pushes(root: Path) -> int:
             warn_ssh(root)
             base_environment = snapshot_environment(root)
         environment = base_environment.copy()
-        ci = base_leaves_checks_to_ci(root, policy, remote_tips, revision)
+        ci = base_leaves_checks_to_ci(root, policy, remote_tips)
         scan_only = (
             ci
             and (base is None or not policy["pre_push_mutation_seconds"])
