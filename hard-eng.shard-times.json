@@ -9,6 +9,7 @@
   "tests/test_agent_checks.py": 113268,
   "tests/test_agent_doc_cases.py": 57806,
   "tests/test_agent_hooks.py": 19311,
+  "tests/test_agy_plugins.py": 1800,
   "tests/test_ai_retries.py": 1200,
   "tests/test_apple_jobs.py": 3161,
   "tests/test_banned_api_update.py": 9462,

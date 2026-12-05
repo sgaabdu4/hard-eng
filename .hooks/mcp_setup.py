@@ -44,6 +44,29 @@ APPWRITE_CLI_FILES = (
     ".agents/skills/appwrite-backend/scripts/appwrite-schema-guard.mjs",
     ".agents/skills/appwrite-backend/scripts/appwrite-schema-guard.test.mjs",
 )
+APPWRITE_SCAN_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".ps1",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".dart",
+        ".json",
+        ".jsonc",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".cfg",
+    }
+)
 
 
 def retire_appwrite_cli(root: Path, source: Path, previous: Path | None) -> list[str]:
@@ -64,28 +87,7 @@ def retire_appwrite_cli(root: Path, source: Path, previous: Path | None) -> list
         if (
             name in owned
             or not contained(root, path)
-            or path.suffix
-            not in {
-                ".py",
-                ".sh",
-                ".bash",
-                ".zsh",
-                ".ps1",
-                ".js",
-                ".mjs",
-                ".cjs",
-                ".jsx",
-                ".ts",
-                ".tsx",
-                ".dart",
-                ".json",
-                ".jsonc",
-                ".yaml",
-                ".yml",
-                ".toml",
-                ".ini",
-                ".cfg",
-            }
+            or path.suffix not in APPWRITE_SCAN_SUFFIXES
         ):
             continue
         if RETIRED_APPWRITE_REFERENCE.search(
@@ -148,12 +150,15 @@ def appwrite_cloud_endpoint(endpoint_value: str) -> bool:
 
 
 def existing_servers(root: Path, service: str) -> list[JsonObject]:
+    from agy_plugins import plugin_mcp_files
+
     existing: list[JsonObject] = []
     for name in (
         ".mcp.json",
         ".github/mcp.json",
         ".codex/config.toml",
         ".agents/mcp_config.json",
+        *plugin_mcp_files(root),
     ):
         path = root / name
         if not path.exists():
@@ -813,45 +818,6 @@ def _agy_server_from_codex(settings: JsonValue) -> JsonObject | None:
     return mirrored
 
 
-def _git_tracked(root: Path, relative: str) -> bool:
-    spec = ":(literal)" + relative
-    return (
-        subprocess.run(
-            ["git", "ls-files", "--error-unmatch", "--", spec],
-            cwd=root,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-        == 0
-    )
-
-
-def _is_git_ignored(root: Path, name: str) -> bool:
-    path = root / name
-    if not path.exists() and not path.is_symlink():
-        return False
-    resolved = path.resolve()
-    root_resolved = root.resolve()
-    if not resolved.is_relative_to(root_resolved):
-        return True
-    target = resolved.relative_to(root_resolved).as_posix()
-    if target != name:
-        return not (_git_tracked(root, name) and _git_tracked(root, target))
-    ignored = subprocess.run(
-        ["git", "check-ignore", "-q", "--", name],
-        cwd=root,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    if ignored.returncode == 1:
-        return False
-    if ignored.returncode != 0:
-        return (root / ".git").exists()
-    return not _git_tracked(root, name)
-
-
 def _mirror_agy_servers(
     existing: JsonObject,
     covered: set[str],
@@ -904,32 +870,37 @@ def configure_agy_mcp(
         key for key, settings in existing.items() if retired_server(key, settings)
     }:
         del existing[server]
-    for plugin in sorted(detected.keys() - existing.keys()):
-        existing[plugin] = detected[plugin]
+    from agy_plugins import is_git_ignored, sync_agy_plugins
+
     parsed_codex = (
         tomllib.loads(codex_config).get("mcp_servers", {}) if codex_config else {}
     )
     codex_servers: JsonObject = parsed_codex if isinstance(parsed_codex, dict) else {}
     mirrored_claude = (
-        {} if claude_servers and _is_git_ignored(root, ".mcp.json") else claude_servers
+        {} if claude_servers and is_git_ignored(root, ".mcp.json") else claude_servers
     )
     mirrored_codex = (
         {}
-        if codex_servers and _is_git_ignored(root, ".codex/config.toml")
+        if codex_servers and is_git_ignored(root, ".codex/config.toml")
         else codex_servers
     )
+    plugin_retired, plugin_covered = sync_agy_plugins(
+        root, changes, detected, mirrored_claude, mirrored_codex
+    )
+    for plugin in sorted(detected.keys() - existing.keys() - plugin_covered):
+        existing[plugin] = detected[plugin]
     _mirror_agy_servers(
         existing,
-        detected.keys() | (pending or set()),
+        detected.keys() | (pending or set()) | plugin_covered,
         mirrored_claude,
         mirrored_codex,
     )
     if json.dumps(current) == before:
-        return []
+        return plugin_retired
     if current == {"mcpServers": {}}:
-        return [name] if target.exists() else []
+        return [*plugin_retired, name] if target.exists() else plugin_retired
     changes[name] = json_file(root, current)
-    return []
+    return plugin_retired
 
 
 def configure_codex_mcp(

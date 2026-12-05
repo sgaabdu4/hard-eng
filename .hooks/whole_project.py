@@ -555,6 +555,11 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
 
         if retry_hits := ai_retry_hits(texts, ai_candidates):
             kinds.append((AI_RETRY_HEADER, retry_hits))
+    if any(name.startswith(".agents/plugins/") for name in texts):
+        from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
+
+        if plugin_hits := agy_plugin_hits(root, texts):
+            kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])
         for header, found in kinds
