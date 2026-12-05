@@ -134,10 +134,36 @@ def _flag_positions(arguments: list[str]) -> list[int]:
     return found
 
 
+def _bash_view(command: str) -> str:
+    """The command as bash splits its words: a comment dropped, and a `#` inside a word kept as a letter that shlex does not read as a comment."""
+    if "#" not in command:
+        return command
+    kept, quote, escaped, start, comment = list[str](), "", False, True, False
+    for letter in command:
+        literal = escaped
+        if comment and letter != "\n":
+            continue
+        comment = False
+        if escaped:
+            escaped = False
+        elif letter == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            quote = "" if letter == quote else quote
+        elif letter in "'\"":
+            quote = letter
+        elif letter == "#":
+            comment, letter = start, "_"
+        start = not (quote or escaped or literal) and letter in " \t\n;&|()"
+        if not comment:
+            kept.append(letter)
+    return "".join(kept)
+
+
 def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     """Why a Bash command that opens a PR or sets its body is refused; None for any other command."""
     try:
-        segments = command_segments(command.replace("#", " "))
+        segments = command_segments(_bash_view(command))
     except ValueError:
         return f"a command that opens or edits a PR must be readable. {PASS_FORM}"
     writing = [segment for segment in segments if _writes(segment)]
