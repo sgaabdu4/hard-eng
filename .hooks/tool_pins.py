@@ -7,16 +7,13 @@ from freshness import (
     Fetch,
     fetch_json,
     github_releases,
-    github_url,
     hold_for,
+    newer,
     newest,
     npm_record,
-    npm_url,
     pypi_eligible,
-    pypi_url,
     released_before,
     validate_holds,
-    version_key,
 )
 from gate_config import JsonObject
 from project_files import parallel_map
@@ -41,24 +38,13 @@ def source(tool: str) -> tuple[str, str]:
     return "pypi", tool
 
 
-def lookup_url(tool: str) -> str:
-    kind, name = source(tool)
-    return {"pypi": pypi_url, "npm": npm_url, "github": github_url}[kind](name)
-
-
 def npm_newest(name: str, fetch: Fetch, cutoff: datetime) -> str | None:
-    """The newest plain release old enough; a package that has none follows its latest tag."""
     versions, package = npm_record(name, fetch)
     times = package.get("time")
     times = times if isinstance(times, dict) else {}
-    old = [item for item in versions if released_before(times.get(item), cutoff)]
-    if found := newest(old):
-        return found
-    if any(version_key(item, strict=True) for item in versions):
-        return None
-    tags = package.get("dist-tags")
-    latest = tags.get("latest") if isinstance(tags, dict) else None
-    return latest if isinstance(latest, str) and latest in old else None
+    return newest(
+        [item for item in versions if released_before(times.get(item), cutoff)]
+    )
 
 
 def github_newest(repository: str, fetch: Fetch, cutoff: datetime) -> str | None:
@@ -88,20 +74,13 @@ def newest_release(tool: str, fetch: Fetch, now: datetime) -> str | None:
     return github_newest(name, fetch, cutoff)
 
 
-def trails(target: str | None, pinned: str) -> bool:
-    if target is None:
-        return False
-    want, have = version_key(target, strict=False), version_key(pinned, strict=False)
-    return want is not None and have is not None and want > have
-
-
 def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
     validate_holds(holds, now.date())
     tools = sorted(TOOL_VERSIONS)
 
-    def look(tool: str) -> str | Exception:
+    def look(tool: str) -> str | None | Exception:
         try:
-            return newest_release(tool, fetch, now) or ""
+            return newest_release(tool, fetch, now)
         except (OSError, TypeError, ValueError, KeyError) as error:
             return error
 
@@ -112,7 +91,7 @@ def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
         if isinstance(target, Exception):
             print(f"{tool}: lookup failed: {target!r}")
             failed += 1
-        elif trails(target, TOOL_VERSIONS[tool]):
+        elif newer(target, TOOL_VERSIONS[tool]):
             row = (tool, TOOL_VERSIONS[tool], target)
             if hold := hold_for(row, holds, now.date()):
                 print(

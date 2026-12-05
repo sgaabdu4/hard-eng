@@ -380,8 +380,11 @@ def migrate_bun_version(content: str) -> str:
 MISE_PACKAGE_LINE = re.compile(
     r'(?m)^( *echo "MISE_PACKAGE=@jdxcode/mise-.*\)@)[^"\n]+(")$'
 )
-MISE_UV_TOOL = re.compile(r"(mise --no-config (?:install|exec) uv)@[\w.+-]+")
-UV_FALLBACK = re.compile(r"(\|\| 'uv)@[\w.+-]+( python@3\.12')")
+HARD_ENG_CHECK_STEP = re.compile(
+    r"(?m)^[^\n]*mise --no-config install [^\n]*&&\n[^\n]*mise --no-config exec [^\n]*"
+    r" -- uv run --no-project --with pyyaml python \.hooks/hard-eng\.py check\b[^\n]*"
+)
+UV_TOOL = re.compile(r"(?<![\w-])uv@[\w.+-]+")
 BUN_FALLBACK = re.compile(r"(steps\.impact\.outputs\.bun \|\| ')[^']*(')")
 
 
@@ -392,9 +395,8 @@ def migrate_tool_pins(content: str) -> str:
     content = MISE_PACKAGE_LINE.sub(
         lambda found: found[1] + versions["mise"] + found[2], content
     )
-    content = MISE_UV_TOOL.sub(lambda found: found[1] + "@" + versions["uv"], content)
-    content = UV_FALLBACK.sub(
-        lambda found: found[1] + "@" + versions["uv"] + found[2], content
+    content = HARD_ENG_CHECK_STEP.sub(
+        lambda found: UV_TOOL.sub("uv@" + versions["uv"], found[0]), content
     )
     return BUN_FALLBACK.sub(
         lambda found: found[1] + versions["bun"] + found[2], content
