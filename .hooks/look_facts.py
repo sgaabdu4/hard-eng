@@ -353,7 +353,7 @@ def _covered(kind: str, facts: list[Fact], measured: dict[str, object]) -> str:
     if kind == "tap":
         return (
             f"tap size: checked for all {count} controls: {outside} under their floor "
-            f"({LIMITS['control_px']} px; {LIMITS['link_px']} px for a link at {LIMITS['desktop_px']} px and wider)"
+            f"({LIMITS['control_px']} px; {LIMITS['link_px']} px for a plain link at {LIMITS['desktop_px']} px and wider)"
         )
     if kind == "far":
         if not _has_reach(measured):

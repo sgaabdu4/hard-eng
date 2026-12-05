@@ -1,5 +1,7 @@
 """A link styled as a button is measured as a button: its tap floor, its button group and its size beside its sibling buttons."""
 
+import json
+from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
@@ -26,17 +28,33 @@ def bar(*controls: str) -> str:
     return f"<div style='display:flex;gap:8px;align-items:center'>{''.join(controls)}</div>"
 
 
-def counts(
-    tmp_path: Path, site: str, browser: ModuleType, body: str, rule: str
-) -> list[int]:
+def visit(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, style: str = ""
+) -> dict[int, Counter[str]]:
     (tmp_path / "pages/page.html").write_text(
         "<!doctype html><html lang=en><title>Page</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}</style><body>{body}</body>"
+        f"<style>body{{margin:0;font:16px sans-serif}}{style}</style><body>{body}</body>"
     )
-    found = capture(browser, tmp_path, site, "page")
+    return capture(browser, tmp_path, site, "page")
+
+
+def counts(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    body: str,
+    rule: str,
+    style: str = "",
+) -> list[int]:
+    found = visit(tmp_path, site, browser, body, style)
     return [found[width][rule] for width in WIDTHS]
 
 
+def record_text(tmp_path: Path, width: int) -> str:
+    return (tmp_path / f".hard-eng/browser/page-{width}.json").read_text()
+
+
+INLINE = "<a href='/help' style='display:inline;padding:6px 12px;font-size:12px;color:#fff;background:#2d6a4f;text-decoration:none'>"
 ACTION_BAR = bar(link(), button("Secondary action"), button("Other action"))
 DESKTOP = {
     "filled-link-in-an-action-bar": (ACTION_BAR, 1),
@@ -54,6 +72,35 @@ DESKTOP = {
     ),
     "filled-link-at-the-floor": (
         bar(link(style=f"{FILLED_LINK};height:44px;min-width:44px")),
+        0,
+    ),
+    "gradient-link": (
+        bar(
+            link(
+                style=f"{LINK};height:28px;font-size:12px;color:#fff;background:linear-gradient(#2d6a4f,#1b4332)"
+            )
+        ),
+        1,
+    ),
+    "transparent-border-link": (
+        bar(
+            link(
+                "Docs",
+                f"{LINK};height:28px;font-size:12px;border:1px solid transparent;color:#1d4ed8",
+            )
+        ),
+        0,
+    ),
+    "styled-link-alone-on-a-line-after-a-break": (
+        f"<p style='margin:0'>Need help?<br>{INLINE}Contact support</a></p>",
+        1,
+    ),
+    "styled-link-in-a-page-bar": (
+        f"<header style='padding:8px 16px'>{link()}</header>",
+        0,
+    ),
+    "styled-link-on-a-sentence-line": (
+        f"<p style='margin:0'>Need help? {INLINE}Contact support</a> any time.</p>",
         0,
     ),
 }
@@ -137,63 +184,121 @@ def test_a_button_styled_link_joins_the_button_group_rules(
 SAME = (
     "height:44px;min-width:44px;font-size:14px;border-radius:12px;box-sizing:border-box"
 )
-SIBLINGS = {
-    "link-shorter-and-smaller-with-another-radius": (ACTION_BAR, 1),
+PAINTED = "color:#fff;background:#2d6a4f"
+BORDERED = "border:1px solid #333;color:#111;background:transparent"
+SIBLINGS: dict[str, tuple[str, list[list[str]]]] = {
+    "link-shorter-and-smaller-with-another-radius": (
+        ACTION_BAR,
+        [["height", "font size", "radius"]],
+    ),
     "same-size-font-and-radius": (
         bar(
-            link(style=f"{LINK};{SAME};color:#fff;background:#2d6a4f"),
+            link(style=f"{LINK};{SAME};{PAINTED}"),
             button("Secondary action"),
             button("Other action"),
         ),
-        0,
+        [[]],
     ),
     "radius-only": (
         bar(
-            link(
-                style=f"{LINK};{SAME};border-radius:8px;color:#fff;background:#2d6a4f"
-            ),
+            link(style=f"{LINK};{SAME};border-radius:8px;{PAINTED}"),
             button("Secondary action"),
         ),
-        1,
+        [["radius"]],
     ),
     "font-only": (
         bar(
-            link(style=f"{LINK};{SAME};font-size:12px;color:#fff;background:#2d6a4f"),
+            link(style=f"{LINK};{SAME};font-size:12px;{PAINTED}"),
             button("Secondary action"),
         ),
-        1,
+        [["font size"]],
+    ),
+    "height-only": (
+        bar(
+            link(style=f"{LINK};{SAME};height:52px;{PAINTED}"),
+            button("Secondary action"),
+        ),
+        [["height"]],
     ),
     "height-within-four-pixels": (
         bar(
-            link(style=f"{LINK};{SAME};height:46px;color:#fff;background:#2d6a4f"),
+            link(style=f"{LINK};{SAME};height:46px;{PAINTED}"),
             button("Secondary action"),
         ),
-        0,
+        [[]],
+    ),
+    "same-radius-on-two-heights-within-the-limit": (
+        bar(
+            link(style=f"{LINK};{SAME};height:46px;border-radius:22px;{BORDERED}"),
+            button("Secondary action", f"{OUTLINED};border-radius:22px"),
+        ),
+        [[]],
+    ),
+    "two-square-corners-beside-a-rounded-button": (
+        bar(
+            link(style=f"{LINK};{SAME};border-radius:12px 12px 0 0;{BORDERED}"),
+            button("Secondary action"),
+        ),
+        [["radius"]],
     ),
     "icon-only-link-is-left-out": (
         bar(
             link(
                 "",
-                f"{LINK};height:44px;width:44px;font-size:14px;border-radius:50%;color:#111;border:1px solid #333",
+                f"{LINK};height:44px;width:44px;font-size:14px;border-radius:50%;{BORDERED}",
             ),
             button("Secondary action"),
         ),
-        0,
+        [],
+    ),
+    "icon-font-link-is-left-out": (
+        bar(
+            "<a href='/next' class=icon style='"
+            f"{LINK};height:44px;width:44px;font-size:14px;border-radius:50%;{BORDERED}'></a>",
+            button("Secondary action"),
+        ),
+        [],
     ),
     "plain-text-link-is-left-out": (
         bar(
             link("Read more", f"{LINK};height:28px;font-size:12px;color:#1d4ed8"),
             button("Secondary action"),
         ),
-        0,
+        [],
+    ),
+    "native-buttons-only": (
+        bar(
+            button("First", f"{OUTLINED};height:44px"),
+            button("Second", f"{OUTLINED};height:60px"),
+        ),
+        [],
     ),
 }
 
 
-@pytest.mark.parametrize(("body", "count"), SIBLINGS.values(), ids=SIBLINGS)
-def test_sibling_action_buttons_share_a_size_font_and_radius(
-    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
+@pytest.mark.parametrize(("body", "rows"), SIBLINGS.values(), ids=SIBLINGS)
+def test_a_button_styled_link_is_compared_with_its_sibling_buttons_in_the_record(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, rows: list[list[str]]
 ) -> None:
-    assert counts(tmp_path, site, browser, body, "unequal-buttons") == [count] * len(
-        WIDTHS
+    visit(tmp_path, site, browser, body, ".icon::before{content:'+'}")
+    for width in WIDTHS:
+        measured = json.loads(record_text(tmp_path, width))["measured"]
+        assert [row["differs"] for row in measured["siblings"]] == rows, width
+
+
+def test_a_styled_link_does_not_join_the_accent_and_edge_rules(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    accents = (
+        "<div><p style='color:#b00;margin:0'>a</p><p style='color:#060;margin:0'>b</p>"
+        + bar(button("Save"), link(style=f"{FILLED_LINK};height:44px;background:#00b"))
+        + "</div>"
     )
+    edge = (
+        "<div style='padding:16px'><h2 style='margin:0;font-size:20px'>Plan</h2>"
+        "<div style='display:flex;justify-content:flex-end'>"
+        + link(style=f"{FILLED_LINK};height:44px;min-width:44px")
+        + "</div></div>"
+    )
+    assert counts(tmp_path, site, browser, accents, "accent-colours") == [0, 0, 0]
+    assert counts(tmp_path, site, browser, edge, "shared-edge") == [0, 0, 0]
