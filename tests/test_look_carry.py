@@ -664,3 +664,12 @@ def test_two_routes_with_the_same_picture_bytes_keep_their_own_earlier_finding(
     deals = {"name": "image-2.png", "file": "b.png", "picture": "b.png /deals"}
     (text,) = earlier_texts(project, [leads, deals], "image-1.png: a flaw", pairs)
     assert "image-1.png: a flaw" in text
+
+
+def test_a_bare_stored_picture_follows_its_file_name_when_the_capture_has_a_route(
+    project: Path,
+) -> None:
+    pairs = captured_pairs(project, [("tablet.png", "/leads", b"tablet")])
+    stored = {"name": "image-1.png", "file": "tablet.png", "picture": "tablet.png"}
+    (text,) = earlier_texts(project, [stored], "image-1.png: a flaw", pairs)
+    assert "image-1.png: a flaw" in text
