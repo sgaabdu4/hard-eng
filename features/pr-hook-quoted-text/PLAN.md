@@ -30,9 +30,9 @@ Authority: The maintainer's standing request of 2026-12-05 to fix all Hard Eng f
 
 ## Acceptance + steps
 
-- [x] A quoted title with brackets, `#`, `;` or `&`, or one that starts with `-R` or `-b`, in a create or an edit, passes with a passing body file and is refused with a failing one, and real bash passes that same body file → `tests/test_pr_create_check.py::test_a_quoted_title_is_checked_on_the_body_file_that_bash_passes` (4 forms, 8 cases; all 8 agree with bash).
+- [x] A quoted title with brackets, `#`, `;` or `&`, or one that starts with `-R` or `-b`, in a create or an edit, passes with no refusal at all for a passing body file and is refused by the PR text rules for a failing one, and real bash passes that same body file → `tests/test_pr_create_check.py::test_a_quoted_title_is_checked_on_the_body_file_that_bash_passes` (4 forms, 8 cases; all 8 agree with bash).
 - [x] `$(...)` or a backtick in double quotes, a comment that hides `--body-file`, an escaped `$`, a backslash in quotes, an unquoted `#` in an edit title and an escaped space are refused → `tests/test_pr_create_check.py::test_a_pr_write_in_any_other_form_is_refused` (seven new rows).
-- [x] Each refused backslash or comment form is one that real bash reads unlike shlex → `tests/test_pr_create_check.py::test_a_refused_form_is_one_that_shlex_reads_unlike_bash` (3 inputs; all 3 differ).
+- [x] Each refused backslash, comment or in-word `#` form is one that real bash reads unlike one of the hook's two shlex readings (with and without comments) → `tests/test_pr_create_check.py::test_a_refused_form_is_one_that_shlex_reads_unlike_bash` (4 inputs; all 4 differ).
 
 ## Baseline + execution
 
