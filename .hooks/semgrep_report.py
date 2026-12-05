@@ -1,4 +1,4 @@
-"""The checks of a Semgrep report. A scan that ran out of time on named files runs again, unchanged; a file fails the gate only when no scan analysed it in full."""
+"""The checks of a Semgrep report. A scan that ran out of time on named files runs again on those files; a file fails the gate only when no scan analysed it in full."""
 
 import json
 import re
@@ -279,25 +279,44 @@ def validate_semgrep(path: Path, directory: Path | None = None) -> None:
         )
 
 
-def timed_out(path: Path, directory: Path) -> tuple[set[str], set[str]] | None:
-    """The files that the scan behind this report ran out of time on, and the files that it analysed in full. None when the report has no timeout, or one more scan cannot settle it: it has any other fault, or a timeout names no file."""
+def timed_out(path: Path, directory: Path) -> set[str] | None:
+    """The files that the scan behind this report ran out of time on. None when the report has no timeout, or one more scan cannot settle it: it has any other fault, or a timeout names no file."""
     try:
-        scanned, entries = semgrep_complete(path, directory)
+        entries = semgrep_complete(path, directory)[1]
     except (OSError, ValueError):
         return None
     names = set(named(entries))
     if not names or "" in names:
         return None
-    return names, scanned - names
+    return names
 
 
-def settle(path: Path, left: set[str]) -> None:
-    """Keep in this report only the timeouts of the files that no scan analysed in full."""
-    report = json.loads(path.read_text())
-    entries = report["time"]["fixpoint_timeouts"]
-    report["time"]["fixpoint_timeouts"] = [
-        entry
-        for entry, name in zip(entries, named(entries), strict=True)
-        if name in left
-    ]
+def merge_retry(path: Path, first: str, left: set[str]) -> None:
+    """Write the first report to this path, changed only for the left files: a timeout of a left file that the retry report here lists as scanned goes; the retry's timeouts, results and errors for left files come in. An unreadable retry report leaves the first report as it was."""
+    report = json.loads(first)
+    try:
+        retry = json.loads(path.read_text())
+        scanned = set(retry["paths"]["scanned"])
+        report["results"] += [
+            item for item in retry["results"] if item.get("path") in left
+        ]
+        report["errors"] += [
+            item
+            for item in retry["errors"]
+            if "path" not in item or item["path"] in left
+        ]
+        report["skipped_rules"] += retry["skipped_rules"]
+        entries = report["time"]["fixpoint_timeouts"]
+        more = retry["time"].get("fixpoint_timeouts", [])
+        report["time"]["fixpoint_timeouts"] = [
+            entry
+            for entry, name in zip(entries, named(entries), strict=True)
+            if name not in scanned
+        ] + [
+            entry
+            for entry, name in zip(more, named(more), strict=True)
+            if name in left or not name
+        ]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        report = json.loads(first)
     path.write_text(json.dumps(report))
