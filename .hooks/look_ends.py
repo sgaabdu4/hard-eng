@@ -1,11 +1,11 @@
 """The end of the design review: the plan decisions that the reviewer judges with, which reads of a picture are closing reads, which pictures the change did not touch, and the items that do not count. Every item that does not count stays in the record and in the printed block, with its reason."""
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from decision_lines import scan_decisions
 from look_answer import (
     Item,
     fail_parts,
@@ -14,9 +14,8 @@ from look_answer import (
     with_opening,
 )
 from look_records import branch_records, on_branch
-from plans import SECTION_HEADING, split_rule_line
+from plans import split_rule_line
 
-DECISION = re.compile(r"Decision:\s*(\S.*?)\s+—\s+(\S.*)")
 NEW = "new in a closing read"
 UNTOUCHED = "picture not touched by this change"
 NONE_COUNTED = "no counted item; each Fail item is listed under not counted"
@@ -45,19 +44,11 @@ NO_POINT = (
 
 def decisions_of(rel: str, committed: bytes) -> list[str]:
     """Each `Decision:` line of the ux_reference section of the committed plan, as `<plan>:<line> <the line>`. A Decision line needs the choice, then a dash and the maintainer's words or the place where it was approved; any other form is refused."""
-    lines = (
-        committed.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n")
-    )
     found: list[str] = []
-    inside = False
-    for number, raw in enumerate(lines, 1):
-        if heading := SECTION_HEADING.match(raw + "\n"):
-            inside = heading[1].strip() == "ux_reference"
-            continue
-        line = raw.strip()
-        if not inside or not line.startswith("Decision:"):
-            continue
-        if not DECISION.fullmatch(line):
+    for number, line, match in scan_decisions(
+        committed.decode("utf-8", errors="replace")
+    ):
+        if match is None:
             raise ValueError(
                 f"look: {rel}:{number}: a Decision line needs the choice, then ` — ` "
                 f"and the maintainer's words or the place where it was approved: {line}"

@@ -1,0 +1,23 @@
+"""The `Decision:` lines of a plan's ux_reference section: one parser for look and challenge."""
+
+import re
+
+from plans import SECTION_HEADING
+
+DECISION = re.compile(r"Decision:\s*(\S.*?)\s+—\s+(\S.*)")
+DECISION_ROUTE = re.compile(r"(?<![\w/.:\])-])(/[\w\-\[\]]+(?:/[\w\-\[\]]+)*)")
+
+
+def scan_decisions(text: str) -> list[tuple[int, str, re.Match[str] | None]]:
+    """Each `Decision:` line of the ux_reference section as its line number, the stripped line and its match; the match is None when the line lacks the choice, the dash or the maintainer's words."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    found: list[tuple[int, str, re.Match[str] | None]] = []
+    inside = False
+    for number, raw in enumerate(lines, 1):
+        if heading := SECTION_HEADING.match(raw + "\n"):
+            inside = heading[1].strip() == "ux_reference"
+            continue
+        line = raw.strip()
+        if inside and line.startswith("Decision:"):
+            found.append((number, line, DECISION.fullmatch(line)))
+    return found
