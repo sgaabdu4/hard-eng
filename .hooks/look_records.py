@@ -19,6 +19,7 @@ STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
 CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
+FRAME_REF = re.compile(r"image-\d+\.png(?=:)")
 
 
 def _read_record(path: Path) -> dict[str, object] | None:
@@ -519,7 +520,7 @@ def earlier_findings(
                 and label in judged
                 and not text.startswith(prefixes)
             ):
-                shown, fails = earlier_split(FRAME.sub(now, live), measured)
+                shown, fails = earlier_split(FRAME_REF.sub(now, live), measured)
                 owned.update({(label, fail): None for fail in fails})
                 if shown:
                     items.setdefault(shown, (label, []))[1].extend(
