@@ -9,7 +9,6 @@ from types import ModuleType
 import look_critique
 import pytest
 from conftest import SOURCE
-from plans import usability_rules
 from test_browser import plain_step, session
 from test_look import (
     good_answer,
@@ -30,6 +29,8 @@ PAGES = SOURCE / "tests/fixtures/craft"
 NUMBERED = re.compile(r"^(\d+)\. ")
 SOURCE_CODE = re.compile(r"\b[AB]\d+\b|\bemil\b")
 MAX_TELLS = 14
+MAX_ITEM = 320
+OWNER = re.compile(r"\[(?:final|code: slice \d)")
 ALWAYS_LOADED = {
     "AGENTS.md": 3919,
     ".agents/skills/appwrite-backend/SKILL.md": 10593,
@@ -57,59 +58,36 @@ def checklist_lines() -> list[str]:
     return [line for line in CRAFT.read_text().splitlines() if NUMBERED.match(line)]
 
 
-def test_every_look_review_carries_the_craft_checklist_from_one_file(
+def test_the_craft_rule_is_one_short_item_and_look_adds_no_checklist(
     tmp_path: Path, project: Path
 ) -> None:
+    from ui_measure import PROOF_KINDS
+
     lines = checklist_lines()
-    assert lines
+    item = next(
+        line
+        for line in (REFERENCES / "ux.md").read_text().splitlines()
+        if line.startswith("  - Craft:")
+    )
+    assert len(item) <= MAX_ITEM and "](craft.md)" in item
+    assert PROOF_KINDS["Craft"] == ("judgement",)
     images = make_images(project, 1)
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "codex", images)
     prompt = prompt_text(log)
     assert "Craft" in judged_rule_names()
-    assert "Craft line" in prompt
-    assert all(line in prompt for line in lines)
+    assert not any(line in prompt for line in lines)
     critique = look_critique.prompt_for(["ref-1.png"], ["image-1.png"])
     assert all(line in critique for line in lines)
 
 
-def test_the_checklist_lines_cite_a_source() -> None:
+def test_the_checklist_lines_cite_a_source_and_say_who_decides() -> None:
     lines = checklist_lines()
     assert [int(line.split(".")[0]) for line in lines] == list(
         range(1, len(lines) + 1)
     )
     assert len([line for line in lines if "emil" not in line]) <= MAX_TELLS
-    assert all(SOURCE_CODE.search(line) for line in lines)
-    assert "](craft.md)" in (REFERENCES / "ux.md").read_text()
-
-
-def craft_answer(item: str) -> str:
-    rules = [
-        f"Craft: Fail — image-1.png: {item} Fix: use one radius for each level."
-        if name == "Craft"
-        else f"{name}: Pass — ok"
-        for name, _ in usability_rules()
-    ]
-    return "\n".join([*rules, "Image image-1.png: a card", "VERDICT: findings"])
-
-
-def test_a_craft_item_without_a_checklist_line_is_refused(
-    tmp_path: Path, project: Path
-) -> None:
-    images = make_images(project, 1)
-    install_agent(
-        tmp_path, "claude", 1, craft_answer("four corner radii in one row [judgement].")
-    )
-    refused = run_look(project, "codex", images)
-    assert str(refused["outcome"]).startswith("not done")
-    assert "Craft line" in str(refused["outcome"])
-    install_agent(
-        tmp_path,
-        "claude",
-        1,
-        craft_answer("Craft line 1: four corner radii in one row [judgement]."),
-    )
-    assert run_look(project, "codex", images)["outcome"] == "findings"
+    assert all(SOURCE_CODE.search(line) and OWNER.search(line) for line in lines)
 
 
 def test_always_loaded_text_keeps_its_size() -> None:
