@@ -385,8 +385,9 @@ def test_the_committed_weights_name_every_test_file_and_split_the_shards_evenly(
     _, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
     weights = json.loads((SOURCE / shards.SHARD_TIMES_FILE).read_text())
     assert sorted(weights) == sorted(sizes), (
-        "Run `python3 .hooks/hard-eng.py shard-times <downloaded CI run folder>` "
-        "to add new files and drop deleted ones"
+        "Run `python3 .hooks/hard-eng.py shard-times` to add a new file by its "
+        "size and drop a deleted one, or add the folder of a CI run's shard "
+        "reports to take times from it"
     )
     loads = [
         sum(weights[name] for name in part) for part in shards.split(weights, count)
