@@ -1,0 +1,464 @@
+"""Alignment rules of `browser measure`: shared edges, columns, baselines, list headers, leads, stacked cards, cut labels and the type scale."""
+
+from pathlib import Path
+from types import ModuleType
+
+from measure_pages import found, measure_html, measure_page_text
+
+FIXTURES = Path(__file__).parent / "fixtures/alignment"
+EDGE_RULES = ("near-edge", "column-edge")
+
+
+def edge_findings(record: dict[str, object]) -> list[tuple[object, ...]]:
+    return sorted(
+        (item["rule"], *item["edges"])
+        for rule in EDGE_RULES
+        for item in found(record, rule)
+    )
+
+
+def near(record: dict[str, object]) -> list[list[int]]:
+    return [item["edges"] for item in found(record, "near-edge")]
+
+
+TABS = "<div class=tabs><a href=#>Open</a><a href=#>Closed</a></div>"
+TABLE = "<table><tr><th>Name</th><th>Role</th></tr><tr><td>Ann</td><td>Lead</td></tr></table>"
+PLAIN = ".tabs a{margin-right:16px;color:#1d1d1f}table{border-collapse:collapse}th,td{text-align:left;padding:8px 12px 8px 0}"
+
+
+def test_a_table_12px_in_from_the_tabs_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = f"{TABS}<p>3 results</p>{TABLE}"
+    record = measure_html(
+        tmp_path, site, browser, body, PLAIN + "table{margin-left:12px}"
+    )
+    assert near(record) == [[24, 36]]
+
+
+def test_a_heading_1px_off_the_list_edge_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<h2 style='margin:0 0 8px 1px'>Tasks</h2><ul class=plain><li>First</li><li>Second</li></ul>"
+    css = ".plain{list-style:none;margin:0;padding:0}"
+    assert near(measure_html(tmp_path, site, browser, body, css)) == [[24, 25]]
+
+
+def test_chip_text_inside_its_padding_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<p>Plain line</p><span class=chip>Open</span>"
+    css = (
+        ".chip{display:inline-block;background:#e8eef7;padding:0 8px;border-radius:8px}"
+    )
+    assert near(measure_html(tmp_path, site, browser, body, css)) == []
+
+
+def test_a_nested_list_indent_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<p>Heading line</p><ul><li>One<ul><li>Child</li></ul></li></ul>"
+    css = "ul{list-style:none;margin:0;padding:0}ul ul{padding-left:12px}"
+    assert near(measure_html(tmp_path, site, browser, body, css)) == []
+
+
+def test_a_subpixel_offset_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<h2 style='margin:0 0 8px 0.3px'>Tasks</h2><p>Count line</p>"
+    assert near(measure_html(tmp_path, site, browser, body)) == []
+
+
+def test_an_icon_led_line_24px_in_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    icon = "<svg width=16 height=16 aria-hidden=true style='margin-right:8px'><circle cx=8 cy=8 r=6 fill=none stroke=#555 /></svg>"
+    body = f"<p>Plain line</p><p>{icon}Led line</p>"
+    assert near(measure_html(tmp_path, site, browser, body)) == []
+
+
+def test_visually_hidden_text_off_the_edge_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<p>Plain line</p><span class=sr>Only for readers</span><p>Next line</p>"
+    css = ".sr{position:absolute;left:44px;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}"
+    assert near(measure_html(tmp_path, site, browser, body, css)) == []
+
+
+def test_a_second_line_9px_in_inside_a_cell_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<table><tr><td>First line<br><span style='margin-left:9px'>second</span></td></tr></table>"
+    css = "table{border-collapse:collapse}td{padding:0}"
+    assert near(measure_html(tmp_path, site, browser, body, css)) == []
+
+
+PAGE_BOXES = (
+    "main{padding:24px 24px 24px 298px}.tabs a{margin-right:16px}"
+    ".bar,.row{display:block;margin:0 0 4px;border:{edge} solid transparent;padding:6px 12px}"
+    ".bar{background:#e8eef7}.row{border-bottom:1px solid #ddd}.picked{background:#dbe6f6}"
+    ".pull{margin-left:-12px}"
+    "input{display:block;box-sizing:border-box;width:240px;margin:0 0 4px;border:1px solid #888;padding:6px 12px;font:inherit}"
+)
+BOX_BODY = (
+    "{tabs}<p class=count>3 results</p>"
+    "<div class='bar{pull}'>Task name</div>"
+    "<input aria-label=Filter value=Filter>"
+    "<div class='row picked{pull}'>Picked row</div>"
+    "<div class=row>Other row</div><div class=row>Last row</div>"
+    "<p>Footer line</p>"
+)
+
+
+def box_page(
+    tmp_path: Path, site: str, browser: ModuleType, *, pull: bool, edge: str
+) -> dict[str, object]:
+    body = BOX_BODY.format(tabs=TABS, pull=" pull" if pull else "")
+    css = PAGE_BOXES.replace("{edge}", edge)
+    return measure_html(tmp_path, site, browser, body, css)
+
+
+def test_boxes_pulled_12px_left_are_found_when_text_agrees(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = box_page(tmp_path, site, browser, pull=True, edge="1px")
+    assert [(item["group"], item["edges"]) for item in found(record, "near-edge")] == [
+        ("box", [310, 322]),
+        ("text", [322, 335]),
+    ]
+
+
+def test_the_fixed_box_page_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = box_page(tmp_path, site, browser, pull=False, edge="1px")
+    assert found(record, "near-edge") == []
+
+
+def test_inner_text_1px_apart_without_the_matching_border_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = box_page(tmp_path, site, browser, pull=False, edge="0")
+    assert [(item["group"], item["edges"]) for item in found(record, "near-edge")] == [
+        ("text", [334, 335])
+    ]
+
+
+def test_the_before_list_gives_its_four_edge_findings(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = (FIXTURES / "list-before.html").read_text()
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert edge_findings(record) == [
+        ("column-edge", 549, 551),
+        ("column-edge", 662, 676),
+        ("near-edge", 321, 322),
+        ("near-edge", 322, 334),
+    ]
+
+
+def test_the_after_list_gives_only_the_heading_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = (FIXTURES / "list-after.html").read_text()
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert edge_findings(record) == [("near-edge", 321, 322)]
+
+
+def grid(rows: list[list[str]], css: str = "") -> tuple[str, str]:
+    head = "".join(f"<th>{cell}</th>" for cell in rows[0])
+    body = "".join(
+        "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>"
+        for row in rows[1:]
+    )
+    style = f"table{{border-collapse:collapse;table-layout:fixed;width:600px}}th,td{{text-align:left;padding:4px 0;font-weight:400;vertical-align:baseline}}{css}"
+    return f"<table><tr>{head}</tr>{body}</table>", style
+
+
+def test_a_header_2px_off_its_column_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = grid(
+        [["Name", "Owner"], ["Ann", "Bo"], ["Cy", "Di"]],
+        "td:nth-child(2){padding-left:2px}",
+    )
+    items = found(measure_html(tmp_path, site, browser, body, css), "column-edge")
+    assert [(item["column"], item["edges"]) for item in items] == [(2, [324, 326])]
+
+
+def test_one_cell_14px_off_its_column_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = grid(
+        [["Name", "Due"], ["Ann", "Mon"], ["Bo", "Tue"], ["Cy", "Wed"]],
+        "tr:nth-child(3) td:nth-child(2){padding-left:14px}",
+    )
+    items = found(measure_html(tmp_path, site, browser, body, css), "column-edge")
+    assert [(item["column"], item["edges"]) for item in items] == [(2, [324, 338])]
+
+
+def test_a_right_aligned_number_column_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = grid(
+        [["Name", "Total"], ["Ann", "9"], ["Bo", "1,250"]],
+        "th:last-child,td:last-child{text-align:right}",
+    )
+    assert found(measure_html(tmp_path, site, browser, body, css), "column-edge") == []
+
+
+def test_a_header_aligned_unlike_its_cells_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = grid(
+        [["Name", "Total"], ["Ann", "9"], ["Bo", "1,250"]],
+        "td:last-child{text-align:right}",
+    )
+    items = found(measure_html(tmp_path, site, browser, body, css), "column-edge")
+    assert [item["column"] for item in items] == [2]
+
+
+def test_a_cell_baseline_off_by_3px_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = grid(
+        [["Name", "Owner"], ["Ann", "Bo"]], "td:nth-child(2){padding-top:7px}"
+    )
+    items = found(measure_html(tmp_path, site, browser, body, css), "cell-baseline")
+    assert len(items) == 1
+    assert 2.5 < items[0]["off"] < 3.5
+
+
+def test_a_16px_title_and_13px_meta_on_one_baseline_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = grid(
+        [["Name", "Owner"], ["Ann", "Bo"]],
+        "td:first-child{font-size:16px}td:nth-child(2){font-size:13px}",
+    )
+    record = measure_html(tmp_path, site, browser, body, css)
+    assert found(record, "cell-baseline") == []
+
+
+FACTS = "td{padding:4px 0;vertical-align:top}.meta{font-size:13px;color:#555}"
+
+
+def test_two_stacked_facts_in_one_style_are_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<table><tr><td><div>Fix the build</div><div>Due Monday</div></td></tr></table>"
+    )
+    items = found(
+        measure_html(tmp_path, site, browser, body, FACTS), "same-style-facts"
+    )
+    assert [(item["size"], item["weight"]) for item in items] == [(16, 400)]
+
+
+def test_a_16px_title_and_13px_meta_stack_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<table><tr><td><div>Fix the build</div><div class=meta>Due Monday</div></td></tr></table>"
+    assert (
+        found(measure_html(tmp_path, site, browser, body, FACTS), "same-style-facts")
+        == []
+    )
+
+
+ICON_ROWS = (
+    ".head{display:flex}.head span{width:160px}.rows{list-style:none;margin:0;padding:0}"
+    ".rows li{display:flex}.cell{display:flex;gap:10px;width:160px;align-items:center}"
+    ".rows li span{width:160px}.ic{width:28px;height:28px;flex:none;background:#ccd}"
+)
+ROWS = (
+    "<ul class=rows>"
+    + "".join(
+        f"<li><span class=cell><i class=ic></i><b>{name}</b></span><span>{role}</span></li>"
+        for name, role in (("Ann", "Lead"), ("Bo", "Dev"))
+    )
+    + "</ul>"
+)
+
+
+def test_a_list_header_over_an_icon_led_cell_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = f"<div class=head><span>Name</span><span>Role</span></div>{ROWS}"
+    items = found(
+        measure_html(tmp_path, site, browser, body, ICON_ROWS), "list-header-edge"
+    )
+    assert [(item["header"], item["row"]) for item in items] == [(24, 62)]
+
+
+def test_a_list_header_with_the_icon_gutter_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = f"<div class='head gutter'><span>Name</span><span>Role</span></div>{ROWS}"
+    css = (
+        ICON_ROWS + ".gutter span:first-child{box-sizing:border-box;padding-left:38px}"
+    )
+    assert (
+        found(measure_html(tmp_path, site, browser, body, css), "list-header-edge")
+        == []
+    )
+
+
+def test_a_table_header_gives_no_list_header_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = grid(
+        [["Name", "Owner"], ["Ann", "Bo"], ["Cy", "Di"]],
+        "td:nth-child(2){padding-left:30px}",
+    )
+    record = measure_html(tmp_path, site, browser, body, css)
+    assert found(record, "list-header-edge") == []
+
+
+LEAD = ".item{display:flex;gap:12px;margin-bottom:12px}.tile{flex:none;width:{size}px;height:{size}px;margin-top:{top}px;background:#c9d6ea}.text{line-height:24px}"
+
+
+def lead_page(
+    tmp_path: Path, site: str, browser: ModuleType, *, size: int, top: int
+) -> dict[str, object]:
+    css = LEAD.replace("{size}", str(size)).replace("{top}", str(top))
+    body = "<div class=item><span class=tile aria-hidden=true></span><div class=text><div>Fix the build</div><div>Due Monday</div><div>Owned by Ann</div></div></div>"
+    return measure_html(tmp_path, site, browser, body, css)
+
+
+def test_a_lead_off_both_lines_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = lead_page(tmp_path, site, browser, size=32, top=14)
+    assert len(found(record, "leading-align")) == 1
+
+
+def test_a_top_aligned_tile_beside_three_lines_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = lead_page(tmp_path, site, browser, size=48, top=0)
+    assert found(record, "leading-align") == []
+
+
+def test_an_icon_centred_on_the_title_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = lead_page(tmp_path, site, browser, size=16, top=4)
+    assert found(record, "leading-align") == []
+
+
+RAIL = "nav{width:120px}nav a{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+RAIL_BODY = "<nav><a href=#>Quarterly planning overview</a><a href=#>Home</a></nav>"
+
+
+def test_a_cut_nav_label_is_found_at_desktop(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    items = found(measure_html(tmp_path, site, browser, RAIL_BODY, RAIL), "cut-label")
+    assert [item["at"] for item in items] == ["Quarterly planning overview"]
+
+
+def test_the_same_rail_at_390_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = measure_html(tmp_path, site, browser, RAIL_BODY, RAIL, width=390)
+    assert found(record, "cut-label") == []
+
+
+def sizes_page(count: int) -> tuple[str, str]:
+    body = "".join(
+        f"<p style='font-size:{10 + 2 * i}px;margin:0'>Line {i}</p>"
+        for i in range(count)
+    )
+    return body, ""
+
+
+def test_nine_font_sizes_on_one_screen_are_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body, css = sizes_page(9)
+    items = found(measure_html(tmp_path, site, browser, body, css), "type-scale")
+    assert [item["count"] for item in items] == [9]
+
+
+def test_five_font_sizes_pass(tmp_path: Path, site: str, browser: ModuleType) -> None:
+    body, css = sizes_page(5)
+    assert found(measure_html(tmp_path, site, browser, body, css), "type-scale") == []
+
+
+CARD = ".card{border:1px solid #ccc;border-radius:8px;padding:12px;background:#fff;margin-bottom:8px}"
+
+
+def test_a_thick_left_stripe_on_a_rounded_card_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = (
+        CARD
+        + ".card{border-left:4px solid #0b57d0;border-top:0;border-right:0;border-bottom:0}"
+    )
+    body = "<div class=card>Status card</div>"
+    items = found(measure_html(tmp_path, site, browser, body, css), "corner-stripe")
+    assert [(item["side"], item["width"]) for item in items] == [("left", 4)]
+
+
+def test_a_full_border_on_a_rounded_card_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div class=card>Status card</div>"
+    assert (
+        found(measure_html(tmp_path, site, browser, body, CARD), "corner-stripe") == []
+    )
+
+
+STACK = ".card{border:1px solid #ccc;border-radius:8px;padding:12px;background:#fff;min-height:60px;margin-bottom:12px}.row{display:flex}.fit{width:fit-content}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}"
+
+
+def test_a_short_card_above_a_full_width_card_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div class=row><div class='card fit'>Short summary</div></div>"
+        "<div class='card two'><div>Left cell</div><div>Right cell</div></div>"
+    )
+    items = found(
+        measure_html(tmp_path, site, browser, body, STACK), "stacked-card-edges"
+    )
+    assert len(items) == 1
+    assert items[0]["left"] == 0
+    assert items[0]["right"] > 100
+
+
+def test_stacked_cards_with_equal_edges_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div class=card>One</div><div class=card>Two</div>"
+    assert (
+        found(measure_html(tmp_path, site, browser, body, STACK), "stacked-card-edges")
+        == []
+    )
+
+
+def test_two_cards_in_a_row_above_a_wide_card_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div class=two><div class=card>Half</div><div class=card>Half</div></div>"
+        "<div class=card>Full width</div>"
+    )
+    assert (
+        found(measure_html(tmp_path, site, browser, body, STACK), "stacked-card-edges")
+        == []
+    )
+
+
+def test_a_short_inline_button_above_a_card_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<button class=pill>Add</button><div class=card>Full width</div>"
+    css = (
+        STACK
+        + ".pill{display:block;width:100px;height:64px;border:1px solid #888;background:#fff}"
+    )
+    assert (
+        found(measure_html(tmp_path, site, browser, body, css), "stacked-card-edges")
+        == []
+    )
