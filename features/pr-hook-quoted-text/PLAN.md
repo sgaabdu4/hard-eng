@@ -35,6 +35,7 @@ Authority: The maintainer's standing request of 2026-12-05 to fix all Hard Eng f
 - [x] The hook takes the same body file that real `gh` opens: with a body file that does not exist, `gh` names the file it tried to open, offline, with a dummy token → `tests/test_pr_create_check.py::test_the_hook_reads_the_body_file_that_gh_opens` (5 inputs, titles that start with `-R` or `-b`, a switch, short flags and `--body-file=`; all 5 agree).
 - [x] A label-only `gh pr edit` with a trailing comment that holds an apostrophe passes, and a `--dry-run` only in a comment does not exempt a write → `tests/test_pr_create_check.py::test_a_command_that_sets_no_body_here_passes` and `tests/test_pr_create_check.py::test_a_form_that_shlex_reads_unlike_bash_is_refused` (one new row each).
 - [x] Each refused backslash, comment or in-word `#` form is one that real bash reads unlike one of the hook's two shlex readings (with and without comments) → `tests/test_pr_create_check.py::test_a_form_that_shlex_reads_unlike_bash_is_refused` (5 inputs; all 5 differ), and the hook refuses each of them.
+- [x] The hook refuses a command exactly when real bash runs a PR body write in it: a heredoc body with a `#` line and an apostrophe, `$#`, `>#` (bash runs nothing), `#` in a file name after `>`, a comment after `;`, a trailing comment, `# --dry-run`, a title whose value is `--dry-run` and an in-word `#` in a title → `tests/test_pr_create_check.py::test_the_hook_refuses_exactly_the_commands_that_bash_runs_as_a_pr_body_write` (9 rows, each run by bash with a gh function that records its calls).
 
 ## Baseline + execution
 
@@ -53,10 +54,10 @@ N/A — no screen; the change is a hook rule.
 ## Verification
 
 Result: Passed
-Evidence: the quoted title rows failed first on the base with the shell text refusal; the `-R` and `-b` title rows, the edit `#` row, the backslash rows and the escaped space row failed on the first fix (5 failed), then passed; `tests/test_pr_create_check.py`: 64 passed on the final revision of this slice.
+Evidence: the quoted title rows failed first on the base with the shell text refusal; the `-R` and `-b` title rows, the edit `#` row, the backslash rows and the escaped space row failed on the first fix (5 failed), then passed; the `>#` row failed while `>` did not start a word for a comment, then passed; `tests/test_pr_create_check.py`: 74 passed on the final revision of this slice.
 E2E: N/A — no user journey; the tests run the real hook on real commands.
 Real service: N/A — no outside service.
-Speed: a command with no quote, backslash or `#` takes the old single regex search. `pr_write_problem` on three plain PR commands, 300 alternating runs, two times: develop 299 µs and 306 µs median, branch 293 µs and 298 µs; after the comment fix (a command with no `#` skips the bash view), develop 184 µs and 223 µs, branch 182 µs and 219 µs. Semgrep 1.187.0 `performance.yaml` on `pr_create_check.py` and `merge_guard.py`: no findings.
+Speed: a command with no quote, backslash or `#` takes the old single regex search. `pr_write_problem` on three plain PR commands, 300 alternating runs, two times: develop 299 µs and 306 µs median, branch 293 µs and 298 µs; after the comment fix (a command with no `#` skips the bash view), develop 184 µs and 223 µs, branch 182 µs and 219 µs. After the `--dry-run` flag fix and the bash table: develop 177 µs and 178 µs median, branch 178 µs and 178 µs. Semgrep 1.187.0 `performance.yaml` on `pr_create_check.py` and `merge_guard.py`: no findings.
 Retro: the hook's scan read quoted text as shell text; a scan of a command checks only the text that can run, and a test compares the hook's reading with real bash.
 
 Delivery target: Merge

@@ -172,6 +172,37 @@ def test_a_form_that_shlex_reads_unlike_bash_is_refused(
 @pytest.mark.parametrize(
     "command",
     [
+        "cat > n.md <<'EOF'\n# don't\nEOF\ngh pr edit 12 --body-file failing.md",
+        "echo $# ; gh pr edit 12 --body-file failing.md",
+        "echo hi >#out; gh pr create --title T --body-file failing.md",
+        "echo hi >out#x; gh pr create --title T --body-file failing.md",
+        "true ; # gh pr edit 12 --body-file failing.md",
+        "gh pr edit 12 --add-label docs # don't",
+        "gh pr create --title T --body-file failing.md # --dry-run",
+        "gh pr create --title --dry-run --body-file failing.md",
+        "gh pr edit 12 --title Fix#881 --body-file failing.md",
+    ],
+)
+def test_the_hook_refuses_exactly_the_commands_that_bash_runs_as_a_pr_body_write(
+    bodies: Path, command: str
+) -> None:
+    shown = subprocess.run(
+        ["bash", "-c", 'gh() { printf "%s\\0" "$@"; echo; }\n' + command],
+        cwd=bodies,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = [line.split("\0") for line in shown.stdout.splitlines() if "\0" in line]
+    writes = any(
+        call[:2] == ["pr", "create"] or "--body-file" in call for call in calls
+    )
+    assert (bash(command, bodies) != "") == writes
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
         "gh pr create --title T --body 'Summary'",
         "gh pr edit 12 -b 'Summary'",
         "gh pr create --title T -Fpassing.md",

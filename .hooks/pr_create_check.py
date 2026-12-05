@@ -154,7 +154,7 @@ def _bash_view(command: str) -> str:
             quote = letter
         elif letter == "#":
             comment, letter = start, "_"
-        start = not (quote or escaped or literal) and letter in " \t\n;&|()"
+        start = not (quote or escaped or literal) and letter in " \t\n;&|()<>"
         if not comment:
             kept.append(letter)
     return "".join(kept)
