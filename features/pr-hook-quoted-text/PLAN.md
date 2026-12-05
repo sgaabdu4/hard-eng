@@ -54,6 +54,7 @@ Result: Passed
 Evidence: the quoted title rows failed first on the base with the shell text refusal; the `-R` and `-b` title rows, the edit `#` row, the backslash rows and the escaped space row failed on the first fix (5 failed), then passed; `tests/test_pr_create_check.py`: 56 passed.
 E2E: N/A — no user journey; the tests run the real hook on real commands.
 Real service: N/A — no outside service.
+Speed: a command with no quote, backslash or `#` takes the old single regex search. `pr_write_problem` on three plain PR commands, 300 alternating runs, two times: develop 299 µs and 306 µs median, branch 293 µs and 298 µs. Semgrep 1.187.0 `performance.yaml` on `pr_create_check.py` and `merge_guard.py`: no findings.
 Retro: the hook's scan read quoted text as shell text; a scan of a command checks only the text that can run, and a test compares the hook's reading with real bash.
 
 Delivery target: Merge

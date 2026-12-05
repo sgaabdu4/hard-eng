@@ -101,6 +101,8 @@ def _body_file(arguments: list[str], flags: list[int], create: bool) -> str | No
 
 def _runs_shell_text(command: str) -> bool:
     """Whether the command holds text that bash and shlex can read apart: a shell mark or `#` outside quotes, `$` or a backtick inside double quotes, or any backslash but a line end outside quotes."""
+    if set(command).isdisjoint("'\"\\#"):
+        return SHELL_MARKS.search(command) is not None
     quote = ""
     for index, letter in enumerate(command):
         if letter == "\\":
