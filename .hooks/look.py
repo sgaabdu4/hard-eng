@@ -555,7 +555,6 @@ def review(
     point: str = "",
 ) -> dict[str, object]:
     from look_records import earlier_findings, image_keys, shown_line
-    from ui_proof import browser_record_files
 
     names = [f"image-{number}.png" for number in range(1, len(images) + 1)]
     record: dict[str, object] = {}
@@ -593,19 +592,12 @@ def review(
         pictures = [
             (n, i.name, d) for n, i, d in zip(names, images, digests, strict=True)
         ]
-        captures = [record for _, record in browser_record_files(root)] if root else []
         items, earlier_fails = (
-            earlier_findings(
-                root, head, pictures, judged_names(unmeasured), frames, captures
-            )
+            earlier_findings(root, head, pictures, judged_names(unmeasured), frames)
             if root and head
             else ([], [])
         )
-        ends = (
-            ends_of(root, head, point, pictures, items, captures)
-            if root and head
-            else Ends()
-        )
+        ends = ends_of(root, head, point, pictures, items) if root and head else Ends()
         ends.mark(listed)
         earlier = [
             f"R{number}: {shown_line(text)}"

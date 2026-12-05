@@ -673,8 +673,6 @@ def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_lis
     ui_measure.write_record(project, images[1], 1280, [], "/kpi", measured=held)
     import hashlib
 
-    import ui_proof
-
     digest = hashlib.sha256(images[1].read_bytes()).hexdigest()
     listed, fails = look_records.earlier_findings(
         project,
@@ -682,7 +680,6 @@ def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_lis
         [("image-1.png", images[1].name, digest)],
         judged_rule_names(),
         {"image-1.png": held},
-        [record for _, record in ui_proof.browser_record_files(project)],
     )
     assert listed == []
     assert fails == []
