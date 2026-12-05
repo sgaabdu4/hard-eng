@@ -43,7 +43,7 @@ NO_POINT = (
 
 
 def decisions_of(rel: str, committed: bytes) -> list[str]:
-    """Each `Decision:` line of the ux_reference section of the committed plan, as `<plan>:<line> <the line>`. A Decision line needs the choice, then a dash and the maintainer's words or the place where it was approved; any other form is refused."""
+    """Each `Decision:` line of the ux_reference section of the committed plan, as `<plan>:<line> <the line>`. A Decision line needs the choice, then a dash and the owner's words that give the approval; any other form, and words that say the approval is still to come, are refused."""
     found: list[str] = []
     for number, line, match in scan_decisions(
         committed.decode("utf-8", errors="replace")
@@ -51,7 +51,8 @@ def decisions_of(rel: str, committed: bytes) -> list[str]:
         if match is None:
             raise ValueError(
                 f"look: {rel}:{number}: a Decision line needs the choice, then ` — ` "
-                f"and the maintainer's words or the place where it was approved: {line}"
+                f"and the owner's words that give the approval, not words that say it is "
+                f"still to come: {line}"
             )
         found.append(f"{rel}:{number} {line}")
     return found

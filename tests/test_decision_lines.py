@@ -68,3 +68,11 @@ def test_a_route_is_read_whole_with_dots_and_the_home_route(
     text: str, routes: list[str]
 ) -> None:
     assert DECISION_ROUTE.findall(text) == routes
+
+
+def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
+    from look_ends import decisions_of
+
+    text = plan("Decision: keep it at the end — pending owner approval, 2026-12-01")
+    with pytest.raises(ValueError, match="still to come"):
+        decisions_of("features/x/PLAN.md", text.encode())
