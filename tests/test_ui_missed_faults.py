@@ -91,7 +91,16 @@ CONTRAST = {
 }
 
 
-@pytest.mark.parametrize(("body", "count"), CONTRAST.values(), ids=CONTRAST)
+CONTRAST_PAGES = {
+    **{name: row for name, row in CONTRAST.items() if row[1]},
+    "every-passing-case-on-one-page": (
+        "".join(body for body, count in CONTRAST.values() if not count),
+        0,
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "count"), CONTRAST_PAGES.values(), ids=CONTRAST_PAGES)
 def test_text_under_the_contrast_floor_gives_one_finding(
     tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
 ) -> None:
