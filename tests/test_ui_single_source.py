@@ -52,7 +52,12 @@ def write_design(texts: dict[str, str], root: Path) -> None:
     typography = {
         f"t{i}": {"fontFamily": value} for i, value in enumerate(sorted(facts.families))
     }
-    data = {"colors": colours, "spacing": spacing, "typography": typography}
+    data = {
+        "colors": colours,
+        "spacing": spacing or {"none": "0px"},
+        "rounded": {"none": "0px"},
+        "typography": typography,
+    }
     (root / "DESIGN.md").write_text(f"---\n{yaml.safe_dump(data)}---\n\n# Fixture\n")
 
 
