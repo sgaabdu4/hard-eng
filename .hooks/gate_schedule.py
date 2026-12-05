@@ -836,18 +836,41 @@ def admissions(
     return started
 
 
+def action_for(
+    run: Callable[[Group, Gate], bool],
+    plan: Plan,
+    index: int,
+    finished: set[int],
+    broken: set[int],
+    same: Callable[[Group, Gate, Gate], bool] | None,
+) -> Callable[[Group, Gate], bool]:
+    """What to run for the gate at `index`: itself, a notice that it is blocked, or
+    the result of its finished strict twin."""
+    action = start(run, blocked_by(plan.ordered, index, plan.needs[index] & broken))
+    if same is None:
+        return action
+    from compiler_twin import reusing, twin_of
+
+    twin = twin_of(plan.ordered, index)
+    if twin is None or twin not in finished:
+        return action
+    return reusing(action, plan.ordered[twin][1], twin in broken, same)
+
+
 def run_checks(
     checks: list[Check],
     run: Callable[[Group, Gate], bool],
     packages: list[Group],
     peaks: Callable[[Group, Gate], int | None] | None = None,
     observed: Callable[[Group, Gate], int | None] | None = None,
+    same: Callable[[Group, Gate, Gate], bool] | None = None,
 ) -> bool | None:
     """Start each gate once the gates it waits for finish, in their configured order;
     heavy serial gates and security scans share a memory budget bounded by CPU cores
     and available memory, each booked by its recorded peak when `peaks` has one.
-    `observed` gives the size a running gate has now. None when dependency setup
-    failed."""
+    `observed` gives the size a running gate has now. A project compiler check that
+    repeats a finished strict check reports its result when `same` agrees. None when
+    dependency setup failed."""
     plan = make_plan(checks, packages, peaks)
     ordered = plan.ordered
     waiting = list(range(len(ordered)))
@@ -864,8 +887,8 @@ def run_checks(
                     ):
                         group, gate = ordered[index]
                         waiting.remove(index)
-                        source = blocked_by(ordered, index, plan.needs[index] & broken)
-                        running[pool.submit(start(run, source), group, gate)] = index
+                        action = action_for(run, plan, index, finished, broken, same)
+                        running[pool.submit(action, group, gate)] = index
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in done:
                         index = running.pop(future)
