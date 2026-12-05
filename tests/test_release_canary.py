@@ -655,6 +655,22 @@ def test_a_new_project_gets_its_full_check_only_in_ci(
             assert [name for name, _ in checks] == ["full check"]
 
 
+def test_an_installed_project_full_check_runs_every_gate_even_when_ci_owns_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def update_installed(*_: object) -> str:
+        return "b" * 40
+
+    monkeypatch.setattr(release_canary, "update_installed", update_installed)
+    with (tmp_path / "log").open("w") as log:
+        checks = dict(
+            release_canary.prepare(
+                ("installed", "owner/name"), "a" * 40, tmp_path, tmp_path / "w", log
+            )
+        )
+    assert checks["full check"][-2:] == ["check", "--full"]
+
+
 def test_a_new_javascript_project_in_ci_also_runs_its_own_lint_script(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
