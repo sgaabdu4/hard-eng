@@ -5,16 +5,18 @@ from pathlib import Path
 from typing import cast
 
 import look
+import look_records
 import pytest
 from test_look import install_agent, look_project, make_images, run_look
 from test_look_dispute import dispute, stored
 from test_look_ends import NEW, PLAN, decision_plan, ui_measure_sha
 from test_look_findings_cover import answer
 from test_look_full_read import head_of
+from test_look_reach import PAGE
 
 project = pytest.fixture(look_project)
 
-FAR = "image-1.png: Close button [far] sits away from its text"
+ALIGN = "image-1.png: Close button [align] is not centred in its row"
 TAP = "image-1.png: Close button [tap] is too small"
 OWNER = "Decision: Close button stays at the row end on /leads — maintainer, in session, 2026-12-01"
 
@@ -40,6 +42,32 @@ def failing_item(project: Path, images: list[Path], item: str, route: str) -> No
     )
 
 
+def stamped_far(project: Path, images: list[Path], route: str) -> str:
+    """Replace the Alignment line of the stored record with the Fail line that code writes for a far control, and return its item."""
+    from look_answer import fail_parts
+    from look_ends import held
+
+    path = look.record_path(project, head_of(project), [ui_measure_sha(images[0])])
+    record = json.loads(path.read_text())
+    line = look_records.decide_line(
+        "Alignment: Fail — image-1.png: Pay rent [far] far from its text Fix: move it.",
+        {"image-1.png": PAGE},
+    )
+    rules = cast(list[str], record["rules"])
+    rules[:] = [line if rule.startswith("Alignment") else rule for rule in rules]
+    path.write_text(json.dumps(record))
+    images[0].with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "image": images[0].name,
+                "sha256": ui_measure_sha(images[0]),
+                "route": route,
+            }
+        )
+    )
+    return held(fail_parts(line)[0][0])
+
+
 def decided(
     tmp_path: Path, project: Path, decision: str, item: str, route: str = "/leads"
 ) -> tuple[list[Path], int]:
@@ -52,20 +80,25 @@ def decided(
     return images, line
 
 
-def test_a_far_item_is_answered_by_a_decision_that_names_its_route_and_element(
-    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+def test_a_far_item_that_code_stamped_is_answered_by_a_decision_that_names_its_route_and_element(
+    tmp_path: Path, project: Path
 ) -> None:
-    images, line = decided(tmp_path, project, OWNER, FAR)
-    capsys.readouterr()
-    assert dispute(project, images, FAR, [f"{PLAN}:{line}-{line}"]) == 0
+    decision = OWNER.replace("Close button", "Pay rent")
+    line = decision_plan(project, decision)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    run_look(project, "claude", images, extra=["--plan", PLAN])
+    item = stamped_far(project, images, "/leads")
+    assert " — code:" in item
+    assert dispute(project, images, item, [f"{PLAN}:{line}-{line}"]) == 0
     record = stored(project, images)
     assert record["outcome"] == "clean"
     reason = f"answered by owner decision {PLAN}:{line}"
     assert record["not_counted"] == [
-        {"rule": "Alignment", "item": FAR, "reason": reason}
+        {"rule": "Alignment", "item": item, "reason": reason}
     ]
     block = look.block_text(record)
-    assert f"- not counted: Alignment: {FAR} ({reason})" in block
+    assert f"- not counted: Alignment: {item} ({reason})" in block
     assert look.block_problem(block, 1) is None
 
 
@@ -73,7 +106,7 @@ def test_a_far_item_is_answered_by_a_decision_that_names_its_route_and_element(
 def test_an_align_or_gap_item_is_answered_the_same_way(
     tmp_path: Path, project: Path, kind: str
 ) -> None:
-    item = FAR.replace("[far]", f"[{kind}]")
+    item = ALIGN.replace("[align]", f"[{kind}]")
     images, line = decided(tmp_path, project, OWNER, item)
     assert dispute(project, images, item, [f"{PLAN}:{line}-{line}"]) == 0
     assert stored(project, images)["outcome"] == "clean"
@@ -117,7 +150,7 @@ def test_a_tap_item_with_a_matching_decision_still_fails(
 def test_a_decision_that_misses_the_route_the_element_or_the_date_answers_nothing(
     tmp_path: Path, project: Path, decision: str, route: str
 ) -> None:
-    images, line = decided(tmp_path, project, decision, FAR, route)
+    images, line = decided(tmp_path, project, decision, ALIGN, route)
     with pytest.raises(ValueError, match="names the route and the element"):
-        dispute(project, images, FAR, [f"{PLAN}:{line}-{line}"])
+        dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"])
     assert stored(project, images)["outcome"] == "findings"
