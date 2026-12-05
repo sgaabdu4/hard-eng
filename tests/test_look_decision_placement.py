@@ -10,6 +10,7 @@ import pytest
 from test_look import install_agent, look_project, make_images, run_look
 from test_look_dispute import dispute, stored
 from test_look_ends import NEW, PLAN, decision_plan, ui_measure_sha
+from test_look_facts import values
 from test_look_findings_cover import answer
 from test_look_full_read import head_of
 from test_look_reach import PAGE
@@ -21,13 +22,37 @@ TAP = "image-1.png: Close button [tap] is too small"
 OWNER = "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session, 2026-12-01"
 
 
-def capture_record(image: Path, route: str) -> None:
-    """Give the image its browser capture record with this route."""
-    image.with_suffix(".json").write_text(
-        json.dumps(
-            {"image": image.name, "sha256": ui_measure_sha(image), "route": route}
-        )
-    )
+def capture_record(
+    image: Path,
+    route: str,
+    measured: dict[str, object] | None = None,
+    commit: str = "",
+) -> None:
+    """Give the image its browser capture record with this route; a record with measured values is a capture of the commit."""
+    record: dict[str, object] = {
+        "image": image.name,
+        "sha256": ui_measure_sha(image),
+        "route": route,
+    }
+    if measured is not None:
+        record.update(measured=measured, commit=commit, width=1280, findings=[])
+    image.with_suffix(".json").write_text(json.dumps(record))
+
+
+TOUCHING = values(gaps=[{"at": "Save", "to": "Cancel", "px": 0, "axis": "y"}])
+GAP = "image-1.png: Save to Cancel [gap] chips touch"
+
+
+def real_gap(tmp_path: Path, project: Path, decision: str) -> tuple[list[Path], str]:
+    """A look run whose capture record holds the measured pair Save to Cancel, so that normal look keeps the gap item as a Fail; returns the images and the cite of the Decision line."""
+    line = decision_plan(project, decision)
+    images = make_images(project, 1)
+    capture_record(images[0], "/leads", TOUCHING, head_of(project))
+    install_agent(tmp_path, "claude", 1, answer(1, GAP))
+    found = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert found["outcome"] == "findings"
+    assert GAP in "\n".join(cast(list[str], found["rules"]))
+    return images, f"{PLAN}:{line}-{line}"
 
 
 def failing_item(project: Path, images: list[Path], item: str, route: str) -> None:
@@ -95,13 +120,18 @@ def test_a_far_item_that_code_stamped_is_answered_by_a_decision_that_names_its_r
     assert look.block_problem(block, 1) is None
 
 
-@pytest.mark.parametrize("kind", ["align", "gap"])
-def test_an_align_or_gap_item_is_answered_the_same_way(
-    tmp_path: Path, project: Path, kind: str
+def test_an_align_item_is_answered_the_same_way(tmp_path: Path, project: Path) -> None:
+    images, line = decided(tmp_path, project, OWNER, ALIGN)
+    assert dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"]) == 0
+    assert stored(project, images)["outcome"] == "clean"
+
+
+def test_a_gap_item_on_a_measured_pair_that_look_kept_is_answered_by_a_decision_naming_both_controls(
+    tmp_path: Path, project: Path
 ) -> None:
-    item = ALIGN.replace("[align]", f"[{kind}]")
-    images, line = decided(tmp_path, project, OWNER, item)
-    assert dispute(project, images, item, [f"{PLAN}:{line}-{line}"]) == 0
+    decision = "Decision: `Save` and `Cancel` may touch on `/leads` — maintainer, in session, 2026-12-01"
+    images, cite = real_gap(tmp_path, project, decision)
+    assert dispute(project, images, GAP, [cite]) == 0
     assert stored(project, images)["outcome"] == "clean"
 
 
@@ -114,6 +144,25 @@ def test_an_item_of_another_measured_kind_with_a_matching_decision_still_fails(
     with pytest.raises(ValueError, match="only a judgement item"):
         dispute(project, images, item, [f"{PLAN}:{line}-{line}"])
     assert stored(project, images)["outcome"] == "findings"
+
+
+@pytest.mark.parametrize("rule", ["Accessibility", "Hierarchy"])
+def test_an_item_of_an_owner_check_is_never_answered_by_a_decision(
+    tmp_path: Path, project: Path, rule: str
+) -> None:
+    images, line = decided(tmp_path, project, OWNER, ALIGN)
+    path = look.record_path(project, head_of(project), [ui_measure_sha(images[0])])
+    record = json.loads(path.read_text())
+    rules = cast(list[str], record["rules"])
+    rules[:] = [
+        f"{rule}: Fail — measured: {ALIGN} Fix: change it."
+        if text.startswith(rule)
+        else text
+        for text in rules
+    ]
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="an owner check decides this line"):
+        dispute(project, images, ALIGN, [f"{PLAN}:{line}-{line}"])
 
 
 @pytest.mark.parametrize(
