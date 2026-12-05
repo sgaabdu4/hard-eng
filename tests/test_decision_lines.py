@@ -28,6 +28,8 @@ def test_a_decision_line_with_the_owners_words_is_valid() -> None:
         "tbc",
         "not yet approved",
         "unconfirmed",
+        "approval still required",
+        "Still needed from the maintainer",
     ],
 )
 def test_a_decision_line_that_says_the_approval_is_not_given_yet_is_not_valid(
@@ -61,6 +63,7 @@ def test_a_fence_that_never_closes_hides_the_lines_after_it() -> None:
         ("on / and /leads, not /orders", ["/", "/leads", "/orders"]),
         ("on `/` only", ["/"]),
         ("on /leads/[id]/notes", ["/leads/[id]/notes"]),
+        ("on /users/Jane%20Doe only", ["/users/Jane%20Doe"]),
         ("a and/or b, see https://example.com/page, or src/file.py", []),
     ],
 )
