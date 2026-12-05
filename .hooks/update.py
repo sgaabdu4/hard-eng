@@ -144,7 +144,8 @@ def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
                 return
             if not isinstance(revision, str) or not COMMIT_ID.fullmatch(revision):
                 raise ValueError("GitHub returned an invalid commit")
-            yield revision, str(commit["commit"]["committer"]["date"])
+            committed = commit.get("commit")
+            yield revision, str(committed["committer"]["date"]) if committed else ""
         page += 1
 
 
@@ -161,9 +162,9 @@ def latest_verified(previous: str) -> str | None:
     )
 
 
-def moment(text: str | None) -> datetime:
+def moment(text: str | None, what: str) -> datetime:
     if not text:
-        raise ValueError("the time the pull request was opened is unknown")
+        raise ValueError(f"the time {what} is unknown")
     return datetime.fromisoformat(text)
 
 
@@ -171,10 +172,10 @@ def newer_revisions(previous: str, opened: str | None) -> tuple[str | None, str 
     """The newest verified revision after `previous`, and the newest verified one published before the pull request opened at `opened`."""
     if not upstream_moved(previous):
         return None, None
-    cutoff = moment(opened)
+    cutoff = moment(opened, "the pull request was opened")
     newest = None
     for revision, published in newer_commits(previous):
-        before = moment(published) < cutoff
+        before = moment(published, "a newer commit was made") < cutoff
         if (newest is not None and not before) or not verified_revision(revision):
             continue
         newest = newest or revision
