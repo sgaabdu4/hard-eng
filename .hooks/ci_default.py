@@ -79,7 +79,7 @@ def revision_workflows(root: Path, revision: str) -> dict[str, str]:
 
 def gates_at(root: Path, revision: str | None) -> Mapping[str, object] | None:
     from project_files import parse_project_text, read_project_file
-    from shipping import ShippingError, git
+    from shipping import git
 
     try:
         payload = (
@@ -89,7 +89,7 @@ def gates_at(root: Path, revision: str | None) -> Mapping[str, object] | None:
                 git(root, "cat-file", "blob", f"{revision}:{GATES}"), GATES
             )
         )
-    except (OSError, ValueError, ShippingError):
+    except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
 
