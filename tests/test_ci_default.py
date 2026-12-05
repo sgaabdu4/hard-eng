@@ -10,6 +10,7 @@ import ci_setup
 import process_group
 import pytest
 import shipping
+from ci_default import write_push_checks
 from conftest import SOURCE, commit, git
 from gate_config import GateConfig
 from ship_actions import base_leaves_checks_to_ci
@@ -129,13 +130,41 @@ def test_an_absent_key_that_meets_the_requirements_prints_nothing(
     assert capsys.readouterr().err == ""
 
 
-def test_without_pyyaml_an_absent_key_stays_local_and_does_not_raise(
+def test_without_pyyaml_the_workflows_are_judged_in_a_child_that_has_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = project(tmp_path / "project")
     monkeypatch.setitem(sys.modules, "yaml", None)
+    assert mode(root) == "ci"
+    assert mode(root, "HEAD") == "ci"
+    no_check = project(tmp_path / "other", workflow="on: [push]\n")
+    assert mode(no_check) == "local"
+
+
+def test_without_pyyaml_and_without_uv_an_absent_key_stays_local_and_does_not_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = project(tmp_path / "project")
+    config = json.loads((root / "hard-eng.gates.json").read_text())
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    monkeypatch.setenv("PATH", str(tmp_path))
     assert mode(root) == "local"
-    assert mode(root, "HEAD") == "local"
+    ci_jobs.load_checked_policy(root, cast(GateConfig, config))
+    assert "uv could not read the workflows" in capsys.readouterr().err
+
+
+def test_setup_writes_ci_without_pyyaml_through_the_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    (tmp_path / WORKFLOW).parent.mkdir(parents=True)
+    (tmp_path / WORKFLOW).write_text(CHECK)
+    config = cast(
+        GateConfig,
+        {"packages": [], "shared": [HISTORY], "shipping": dict(SHIPPING)},
+    )
+    write_push_checks(tmp_path, config, {})
+    assert config["shipping"]["pre_push_checks"] == "ci"
 
 
 @pytest.mark.parametrize("key", ["local", "ci"])

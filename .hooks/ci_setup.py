@@ -13,6 +13,7 @@ import forge
 import gitlab_ci
 from ci_cache import TOOL_DIRECTORIES, report_cache_problems
 from ci_jobs import (
+    HARD_ENG_CHECK_COMMAND,
     PR_TEXT,
     migrate_bun_version,
     migrate_runner_variable,
@@ -50,7 +51,6 @@ DART_COMMAND = re.compile(r"\bdart\s+(?:pub|test|analyze|compile|run|format)\b")
 BUN_TOOL_SPECIFICATION = re.compile(
     r"bun@(?:latest|\d+(?:\.\d+){0,2}(?:-[\w.-]+)?)(?:\+[\w.-]+)?"
 )
-HARD_ENG_CHECK_COMMAND = re.compile(r"\.hooks/hard-eng\.py\s+check(?=\s|$)[^\n;|&]*")
 PNPM_STEP_BLOCK = re.compile(r"(?m)^      - [^\n]*\n(?:        [^\n]*\n)*")
 PNPM_ENV_LINES = re.compile(
     r'(?m)^( +)echo "PNPM_CONFIG_STORE_DIR=[^\n]*\n +echo "PNPM_CONFIG_CACHE_DIR=[^\n]*\n'
