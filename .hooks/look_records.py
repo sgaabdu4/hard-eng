@@ -476,11 +476,11 @@ def picture_ids(root: Path, pictures: list[tuple[str, str, str]]) -> dict[str, s
     from ui_proof import browser_record_files
 
     routes = {
-        str(record["sha256"]): str(record.get("route") or "")
+        (str(record["image"]), str(record["sha256"])): str(record.get("route") or "")
         for _, record in browser_record_files(root)
     }
     return {
-        name: f"{file} {routes[digest]}" if routes.get(digest) else file
+        name: f"{file} {routes[file, digest]}" if routes.get((file, digest)) else file
         for name, file, digest in pictures
     }
 

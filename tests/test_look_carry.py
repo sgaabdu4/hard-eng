@@ -636,3 +636,31 @@ def test_an_old_record_with_no_route_follows_its_file_name_when_the_pictures_reo
     fail = "The Save button is clipped on image-1.png. Fix: change it."
     (text,) = earlier_texts(project, [TABLET, DESKTOP], fail, pairs)
     assert "clipped on image-2.png. Fix: change it." in text
+
+
+def captured_pairs(
+    project: Path, captures: list[tuple[str, str, bytes]]
+) -> list[tuple[str, str, str]]:
+    """The pictures of a run, (frame name, file name, digest) each, with a capture record of the given route for every file."""
+    import ui_measure
+
+    pairs = []
+    for number, (name, route, data) in enumerate(captures, 1):
+        image = project / ".hard-eng/browser" / name
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(data)
+        ui_measure.write_record(project, image, 390, [], route)
+        pairs.append((f"image-{number}.png", name, hashlib.sha256(data).hexdigest()))
+    return pairs
+
+
+def test_two_routes_with_the_same_picture_bytes_keep_their_own_earlier_finding(
+    project: Path,
+) -> None:
+    pairs = captured_pairs(
+        project, [("a.png", "/leads", b"empty"), ("b.png", "/deals", b"empty")]
+    )
+    leads = {"name": "image-1.png", "file": "a.png", "picture": "a.png /leads"}
+    deals = {"name": "image-2.png", "file": "b.png", "picture": "b.png /deals"}
+    (text,) = earlier_texts(project, [leads, deals], "image-1.png: a flaw", pairs)
+    assert "image-1.png: a flaw" in text
