@@ -11,7 +11,6 @@ LIMITS = {
     "control_px": 44,
     "link_px": 24,
     "button_height_px": 4,
-    "row_fill_share": 0.5,
     "desktop_px": 1280,
     "wide_row_px": 768,
     "far_gap_share": 0.5,
