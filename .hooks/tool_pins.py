@@ -91,7 +91,7 @@ def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
         if isinstance(target, Exception):
             print(f"{tool}: lookup failed: {target!r}")
             failed += 1
-        elif newer(target, TOOL_VERSIONS[tool]):
+        elif target and newer(target, TOOL_VERSIONS[tool]):
             row = (tool, TOOL_VERSIONS[tool], target)
             if hold := hold_for(row, holds, now.date()):
                 print(
