@@ -122,7 +122,12 @@ def test_the_route_comes_from_the_capture_record_of_the_reviewed_image(
 
 @pytest.mark.parametrize(
     ("routes", "answered"),
-    [(["/leads"], True), (["/leads", "/leads"], True), (["/leads", "/orders"], False)],
+    [
+        (["/leads"], True),
+        (["/leads", "/leads"], True),
+        (["/leads", ""], True),
+        (["/leads", "/orders"], False),
+    ],
 )
 def test_a_renamed_copy_takes_its_route_from_its_bytes_only_when_they_name_one_route(
     tmp_path: Path, project: Path, routes: list[str], answered: bool
