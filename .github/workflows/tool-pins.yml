@@ -8,7 +8,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: tool-pins-${{ github.ref }}
+  group: tool-pins-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:

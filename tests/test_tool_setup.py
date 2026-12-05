@@ -125,7 +125,7 @@ def provision(
 def launchers(tmp_path: Path) -> list[str]:
     return sorted(
         path.name
-        for path in (tmp_path / "runner/hard-eng-tools/mise-launcher").iterdir()
+        for path in (tmp_path / "runner/hard-eng-tools/pinned-mise-launcher").iterdir()
         if path.is_dir()
     )
 
@@ -161,7 +161,7 @@ def test_alternating_pins_keep_their_launchers_and_older_ones_go(
     for version in ("2026.9.11", "2026.9.12", "2026.9.11", "2026.9.12"):
         assert provision(tmp_path, pin=version).returncode == 0
     assert adds(registry) == ["2026.9.11", "2026.9.12"]
-    with (owned / "mise-launcher/2026.9.11.lock").open("a") as running_check:
+    with (owned / "pinned-mise-launcher/2026.9.11.lock").open("a") as running_check:
         fcntl.flock(running_check, fcntl.LOCK_SH)
         for version in ("2026.9.13", "2026.9.14"):
             assert provision(tmp_path, pin=version).returncode == 0
@@ -186,8 +186,12 @@ def test_failed_installation_leaves_no_launcher(
     assert "registry unavailable" in result.stdout or "installation check" in (
         result.stdout
     )
-    assert not list((tmp_path / "runner/hard-eng-tools/mise-launcher").glob("[!.]*/"))
-    assert not list((tmp_path / "runner/hard-eng-tools/mise-launcher").glob(".*"))
+    assert not list(
+        (tmp_path / "runner/hard-eng-tools/pinned-mise-launcher").glob("[!.]*/")
+    )
+    assert not list(
+        (tmp_path / "runner/hard-eng-tools/pinned-mise-launcher").glob(".*")
+    )
     (registry / marker).unlink()
     assert provision(tmp_path).returncode == 0
     assert launchers(tmp_path) == [MISE]
@@ -204,7 +208,7 @@ def test_interrupted_installation_is_replaced_cleanly(
         time.sleep(0.05)
     os.killpg(interrupted.pid, signal.SIGKILL)
     interrupted.wait()
-    storage = tmp_path / "runner/hard-eng-tools/mise-launcher"
+    storage = tmp_path / "runner/hard-eng-tools/pinned-mise-launcher"
     assert [path.name[:9] for path in storage.iterdir() if path.is_dir()] == [
         ".staging-"
     ]
@@ -215,7 +219,7 @@ def test_interrupted_installation_is_replaced_cleanly(
 def test_pnpm_era_launcher_folder_is_replaced(tmp_path: Path, registry: Path) -> None:
     import tool_setup
 
-    storage = tmp_path / "runner/hard-eng-tools/mise-launcher"
+    storage = tmp_path / "runner/hard-eng-tools/pinned-mise-launcher"
     old = storage / MISE / "node_modules/@jdxcode/mise/bin/mise"
     old.parent.mkdir(parents=True)
     old.write_text("#!/bin/sh\nexit 0\n")
@@ -655,7 +659,7 @@ def test_checkouts_on_different_revisions_keep_their_own_shims(
     old = tmp_path / "tmp/hard-eng-tools"
     (old / "bun-node").mkdir(parents=True)
     (old / "bun-node/node").write_text("#!/bin/sh\nexit 0\n")
-    old_launcher = old / f"mise-launcher/{MISE}/node_modules"
+    old_launcher = old / f"pinned-mise-launcher/{MISE}/node_modules"
     shutil.copytree(SOURCE / ".hooks", tmp_path / "a/.hooks")
     shutil.copytree(SOURCE / ".hooks", tmp_path / "b/.hooks")
     other = tmp_path / "b/.hooks/bun_reach.py"

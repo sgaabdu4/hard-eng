@@ -400,7 +400,9 @@ def migrate_tool_pins(content: str) -> str:
         lambda found: found[1] + versions["mise"] + found[2], content
     )
     uv = "uv@" + versions["uv"]
-    content = HARD_ENG_CHECK_STEP.sub(lambda found: UV_LATEST.sub(uv, found[0]), content)
+    content = HARD_ENG_CHECK_STEP.sub(
+        lambda found: UV_LATEST.sub(uv, found[0]), content
+    )
     content = DOCS_ONLY_STEP.sub(lambda found: UV_TOOL.sub(uv, found[0]), content)
     return BUN_FALLBACK.sub(
         lambda found: found[1] + versions["bun"] + found[2], content
