@@ -102,13 +102,17 @@ DESKTOP = {
         1,
     ),
     "styled-link-alone-on-its-line-before-a-block": (
-        f"<div style='margin:0'>Need help?<br>{INLINE}Contact support</a>"
-        "<div>Office hours 9 to 5</div></div>",
+        (
+            f"<div style='margin:0'>Need help?<br>{INLINE}Contact support</a>"
+            "<div>Office hours 9 to 5</div></div>"
+        ),
         1,
     ),
     "styled-link-before-an-inline-span-on-its-line": (
-        f"<div style='margin:0'>Need help?<br>{INLINE}Contact support</a>"
-        "<span> any time</span></div>",
+        (
+            f"<div style='margin:0'>Need help?<br>{INLINE}Contact support</a>"
+            "<span> any time</span></div>"
+        ),
         0,
     ),
     "styled-link-in-a-page-bar": (

@@ -1,4 +1,4 @@
-"""A chosen or hovered list row: its fill covers every control of the row, and no divider line touches the fill."""
+"""A list row that the page marks as chosen: its fill covers every control of the row, and no divider line touches the fill."""
 
 import json
 from pathlib import Path
@@ -73,7 +73,9 @@ def grid_row(n: int, selected: bool) -> str:
     )
 
 
+PRESSED = f"<button aria-label='Pin' aria-pressed=true style='{PIN_ON}'>*</button>"
 RULE = "<hr style='margin:0;border:0;border-top:1px solid {}'>"
+HIDDEN_RULE = "<hr style='margin:0;border:0;border-top:1px solid #9ca3af;{}'>"
 LIST = "<ul style='margin:0;padding:0;list-style:none'>"
 
 
@@ -117,9 +119,36 @@ CHOSEN = {
         rows("", FILL, mark="", attrs="aria-selected=true"),
         1,
     ),
-    "pin-toggle-before-the-selected-action": (
+    "mark-on-one-of-two-buttons-is-not-the-row-mark": (
         rows("", FILL, mark='aria-selected="true"', pins=True),
+        0,
+    ),
+    "status-badge-before-the-selected-action": (
+        rows("", FILL).replace(
+            '<button aria-pressed="true"',
+            '<span style="padding:0 8px">New</span><button aria-pressed="true"',
+        ),
         1,
+    ),
+    "pressed-toggle-in-a-row-with-a-permanent-tint": (
+        rows("background:#fef3c7", "", DIVIDER, mark="").replace(
+            "Unit 2</button>", f"Unit 2</button>{PRESSED}"
+        ),
+        0,
+    ),
+    "hidden-rule-between-rows-with-zero-opacity": (
+        (
+            f"{LIST}{item(1)}{HIDDEN_RULE.format('opacity:0')}"
+            f"{item(2, FILL, '', 'aria-pressed=true')}{HIDDEN_RULE.format('opacity:0')}{item(3)}</ul>"
+        ),
+        0,
+    ),
+    "hidden-rule-between-rows-with-hidden-visibility": (
+        (
+            f"{LIST}{item(1)}{HIDDEN_RULE.format('visibility:hidden')}"
+            f"{item(2, FILL, '', 'aria-pressed=true')}{HIDDEN_RULE.format('visibility:hidden')}{item(3)}</ul>"
+        ),
+        0,
     ),
     "white-rows-on-a-grey-panel": (
         rows("", FILL, "background:#fff", panel=GREY),
@@ -192,10 +221,7 @@ CHOSEN = {
             "",
             DIVIDER,
             mark="",
-        ).replace(
-            "Unit 2</button>",
-            "Unit 2</button><button aria-pressed=true style='width:44px;height:44px;border:0;background:#fde68a'>*</button>",
-        ),
+        ).replace("Unit 2</button>", f"Unit 2</button>{PRESSED}"),
         0,
     ),
 }
@@ -208,20 +234,20 @@ def test_a_chosen_row_is_filled_whole_and_no_divider_touches_the_fill(
     assert counts(tmp_path, site, browser, body) == [count] * len(WIDTHS)
 
 
-def hovered_count(
-    tmp_path: Path, site: str, browser: ModuleType, target: str, style: str
-) -> int:
+def test_a_hovered_row_is_not_a_chosen_row(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
     (tmp_path / "pages/rows.html").write_text(
         "<!doctype html><html lang=en><title>Rows</title>"
-        f"<style>body{{margin:0;font:16px sans-serif}}{style}</style>"
+        "<style>body{margin:0;font:16px sans-serif}"
+        "li button:hover{background:#dbeafe !important}</style>"
         f"<body>{rows(mark='')}</body>"
     )
     name = session()
     plain_step(tmp_path, name, "set", "viewport", "1280", "900")
     plain_step(tmp_path, name, "open", f"{site}/rows.html")
     try:
-        if target:
-            plain_step(tmp_path, name, "hover", target)
+        plain_step(tmp_path, name, "hover", "li:nth-child(2) button")
         code = browser.browser_command(
             tmp_path, ["measure", "--session", name, "--name", "state"]
         )
@@ -229,38 +255,8 @@ def hovered_count(
         record = json.loads(
             (tmp_path / ".hard-eng/browser/state-1280.json").read_text()
         )
-        return sum(item["rule"] == "chosen-row" for item in record["findings"])
+        assert [
+            item for item in record["findings"] if item["rule"] == "chosen-row"
+        ] == []
     finally:
         plain_step(tmp_path, name, "close")
-
-
-HOVER = {
-    "fill-on-the-button-only": (
-        "li button:hover{background:#dbeafe !important}",
-        "li:nth-child(2) button",
-        1,
-    ),
-    "fill-on-the-button-only-with-the-pointer-over-the-checkbox": (
-        "li:hover > button{background:#dbeafe !important}",
-        "li:nth-child(2) input",
-        1,
-    ),
-    "fill-on-the-row": ("li:hover{background:#dbeafe}", "li:nth-child(2) button", 0),
-    "fill-on-the-button-only-while-the-pointer-is-away": (
-        "li button:hover{background:#dbeafe !important}",
-        "",
-        0,
-    ),
-}
-
-
-@pytest.mark.parametrize(("style", "target", "count"), HOVER.values(), ids=HOVER)
-def test_a_hovered_row_is_filled_whole_like_a_chosen_row(
-    tmp_path: Path,
-    site: str,
-    browser: ModuleType,
-    style: str,
-    target: str,
-    count: int,
-) -> None:
-    assert hovered_count(tmp_path, site, browser, target, style) == count
