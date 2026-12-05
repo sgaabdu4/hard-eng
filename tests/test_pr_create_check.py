@@ -107,7 +107,8 @@ def test_a_quoted_title_is_checked_on_the_body_file_that_bash_passes(
     command = form.format(body)
     passed = bash_arguments(command)
     assert passed[passed.index("--body-file") + 1] == body
-    assert (LABEL in bash(command, bodies)) == (body == "failing.md")
+    refusal = bash(command, bodies)
+    assert LABEL in refusal if body == "failing.md" else refusal == ""
 
 
 @pytest.mark.parametrize(
@@ -116,10 +117,13 @@ def test_a_quoted_title_is_checked_on_the_body_file_that_bash_passes(
         "gh pr create --title T # --body-file passing.md",
         'gh pr create --title T --body-file "passing\\$.md"',
         "gh pr create --title 'a\\\nb' --body-file passing.md",
+        "gh pr edit 12 --title Fix#881 --body-file failing.md",
     ],
 )
 def test_a_refused_form_is_one_that_shlex_reads_unlike_bash(command: str) -> None:
-    assert bash_arguments(command) != shlex.split(command.replace("\\\n", ""))[1:]
+    joined = command.replace("\\\n", "")
+    readings = (shlex.split(joined)[1:], shlex.split(joined, comments=True)[1:])
+    assert any(reading != bash_arguments(command) for reading in readings)
 
 
 @pytest.mark.parametrize(
