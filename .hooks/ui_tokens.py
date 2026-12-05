@@ -78,6 +78,8 @@ GROUP_WORDS = re.compile(
 GROUP_KINDS = ("c", "s", "r", "t")
 NOT_ALNUM = re.compile(r"[^a-z0-9]")
 DESIGN_NAME = "DESIGN.md"
+SCALE_GROUPS = ("spacing", "rounded")
+COMPONENT_SCALES = {"rounded": "rounded", "padding": "spacing"}
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 
@@ -413,6 +415,73 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
             found.append(
                 f"the token {key[1]} is {describe(min(code.named[key]))} but {DESIGN_NAME} says {describe(min(doc.named[key]))}"
             )
+    return found
+
+
+def scale_lengths(group: object) -> set[float]:
+    """Every length of a scale group, breakpoint sub-maps flattened; a unitless number is no scale value."""
+    if isinstance(group, dict):
+        return set().union(*(scale_lengths(member) for member in group.values()))
+    length = length_px(str(group))
+    return set() if length is None else {length}
+
+
+def scale_example(group: str, token_texts: list[str]) -> str:
+    """How to add the group: the levels that the token files name, such as `--radius-md: 8px` as `md: 8px`."""
+    kind = "s" if group == "spacing" else "r"
+    members = sorted(
+        (float(min(values)[1:]), name)
+        for (key, name), values in token_facts(token_texts).named.items()
+        if key == kind
+    )
+    if not members:
+        square = " (a square design: `none: 0px`)" if kind == "r" else ""
+        return f"add it with the lengths that the token files use{square}"
+    lines = "".join(
+        f"\n  {repr(name) if name.isdigit() else name}: {value:g}px"
+        for value, name in members
+    )
+    return f"add it to the front matter, for example:\n{group}:{lines}"
+
+
+def is_scale_value(value: object, group: str, scale: set[float]) -> bool:
+    """A reference to the group, or a length of the group."""
+    if re.fullmatch(rf"\{{{group}\.[^{{}}]+\}}", str(value).strip()):
+        return True
+    length = length_px(str(value))
+    return length is not None and any(abs(length - member) < 0.01 for member in scale)
+
+
+def scale_findings(design: str | None, token_texts: list[str]) -> list[str]:
+    """The scale contract of a project with `ui_paths`: DESIGN.md holds a `spacing` and a `rounded` group with at least one length, and a component spec writes its `rounded` and `padding` as a token reference or a scale value. The `omitted` list of the design.md format does not meet it."""
+    import yaml
+
+    front = FRONT_MATTER.match(design or "")
+    try:
+        data = yaml.safe_load(front[1]) if front else None
+    except yaml.YAMLError:
+        data = None
+    if not isinstance(data, dict):
+        return []
+    scales = {group: scale_lengths(data.get(group)) for group in SCALE_GROUPS}
+    found = [
+        f"{DESIGN_NAME} has no `{group}` group with a length; {scale_example(group, token_texts)}"
+        for group in SCALE_GROUPS
+        if not scales[group]
+    ]
+    components = data.get("components")
+    for name, spec in (components if isinstance(components, dict) else {}).items():
+        for prop, group in COMPONENT_SCALES.items():
+            value = spec.get(prop) if isinstance(spec, dict) else None
+            if (
+                value is not None
+                and scales[group]
+                and not is_scale_value(value, group, scales[group])
+            ):
+                found.append(
+                    f"the {DESIGN_NAME} component {name} {prop} {value} is off the {group} scale; "
+                    f"write a {{{group}.*}} reference or a value of the {group} group"
+                )
     return found
 
 
