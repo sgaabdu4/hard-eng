@@ -513,15 +513,14 @@ def test_a_look_record_of_another_branch_does_not_carry(
     assert look_records.records_for(project, head) == []
 
 
-TABLET = "image-2.png: a tablet flaw"
-FIX = "Fix: change it."
 PAIRS = [("image-1.png", "desktop.png", "aa"), ("image-2.png", "tablet.png", "bb")]
-PHONE = {"name": "image-1.png", "file": "phone.png", "carried_from": "0" * 40}
-TABLET_ENTRY = {"name": "image-2.png", "file": "tablet.png"}
+TABLET = {"name": "image-1.png", "file": "tablet.png"}
+DESKTOP = {"name": "image-2.png", "file": "desktop.png"}
+CARRIED = {"name": "image-3.png", "file": "phone.png", "carried_from": "0" * 40}
 
 
-def carried_fail_text(project: Path, images: list[dict[str, str]], first: str) -> str:
-    """The listed text of a findings record's Fail line `<first>; TABLET FIX`, read at the next head."""
+def earlier_text(project: Path, images: list[dict[str, str]], fail: str) -> str:
+    """The listed text of a findings record's Fail line `fail`, read at the next head, with this run's frame names image-1.png (desktop) and image-2.png (tablet)."""
     import look
     import look_records
     from test_look import judged_rule_names, next_head
@@ -530,7 +529,7 @@ def carried_fail_text(project: Path, images: list[dict[str, str]], first: str) -
     head = git(project, "rev-parse", "HEAD").strip()
     path = look.record_path(project, head, ["aa"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    line = f"{rule}: Fail — {first}; {TABLET} {FIX}"
+    line = f"{rule}: Fail — {fail}"
     path.write_text(
         json.dumps(
             {"head": head, "outcome": "findings", "images": images, "rules": [line]}
@@ -542,31 +541,32 @@ def carried_fail_text(project: Path, images: list[dict[str, str]], first: str) -
     return found[0][1]
 
 
-def test_a_carried_fail_line_never_names_another_picture_of_this_run(
+def test_an_earlier_fail_item_follows_its_picture_when_the_frames_reorder(
     project: Path,
 ) -> None:
-    text = carried_fail_text(
-        project, [PHONE, TABLET_ENTRY], "image-1.png: a phone flaw"
+    text = earlier_text(
+        project, [TABLET, DESKTOP], "image-1.png : a tablet flaw Fix: change it."
     )
-    assert "phone.png: a phone flaw" in text
-    assert "image-1.png" not in text
-    assert TABLET in text
+    assert "image-2.png : a tablet flaw Fix: change it." in text
+    assert "image-1.png :" not in text
 
 
-def test_a_carried_fail_line_with_a_frame_that_no_entry_names_names_no_picture(
+def test_an_earlier_fail_line_keeps_the_fix_part_and_the_element_words(
     project: Path,
 ) -> None:
-    text = carried_fail_text(project, [TABLET_ENTRY], "image-1.png: a lost flaw")
-    assert "image-1.png" not in text
-    assert "an earlier picture: a lost flaw" in text
-
-
-def test_a_carried_fail_line_keeps_an_element_name_that_looks_like_a_frame(
-    project: Path,
-) -> None:
-    text = carried_fail_text(
-        project,
-        [PHONE, TABLET_ENTRY],
-        "image-1.png: the gallery file label image-3.png [judgement] is cut",
+    fail = (
+        'image-1.png: the label image-3.png [judgement] is cut Fix: show "image-3.png: '
+        'upload failed" instead.'
     )
-    assert "phone.png: the gallery file label image-3.png [judgement]" in text
+    text = earlier_text(project, [TABLET, DESKTOP], fail)
+    assert "image-2.png: the label image-3.png [judgement] is cut" in text
+    assert 'Fix: show "image-3.png: upload failed" instead.' in text
+
+
+def test_an_earlier_fail_item_with_a_frame_the_record_does_not_know_names_no_picture(
+    project: Path,
+) -> None:
+    fail = "image-1.png: a tablet flaw; image-3.png: a lost flaw Fix: change it."
+    text = earlier_text(project, [TABLET, DESKTOP, CARRIED], fail)
+    assert "image-2.png: a tablet flaw; an earlier picture: a lost flaw" in text
+    assert "image-3.png" not in text
