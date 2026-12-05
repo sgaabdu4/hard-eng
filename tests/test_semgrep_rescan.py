@@ -146,6 +146,26 @@ def test_a_gate_with_its_own_include_retries_unchanged_because_semgrep_joins_inc
     assert seen[1] == seen[0]
 
 
+def test_a_retry_that_reuses_the_command_asks_git_for_no_folder(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hot_paths
+
+    asked: list[Path] = []
+    real = hot_paths.git_prefix
+
+    def spy(directory: Path) -> str:
+        asked.append(directory)
+        return real(directory)
+
+    monkeypatch.setattr(hot_paths, "git_prefix", spy)
+    command = [*SCAN[:-1], "--include=*.py", "."]
+    failed, seen = gate_run(runner, monkeypatch, [ON_A, CLEAN_A], command)
+    assert not failed
+    assert seen[1] == seen[0]
+    assert len(asked) == 1
+
+
 def test_the_merged_report_keeps_the_scope_and_every_field_of_the_first_scan(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
