@@ -159,6 +159,9 @@ REFUSED = [
     "git config --global alias.m '!gh pr merge'",
     "git config alias.m '!gh pr merge'; git m 12 --rebase",
     'gh api graphql -f a="x\\"\'" -f query="$Q"',
+    "echo $'\\'' ; gh pr merge 12 --rebase\necho '",
+    'echo "$(gh pr merge 12 --rebase)"',
+    "bash <<'EOF'\ngh pr merge 12 --rebase\nEOF",
 ]
 ALLOWED = [
     "gh pr view 12",
@@ -214,6 +217,8 @@ ALLOWED = [
     "gh api repos/{owner}/{repo}/pulls/12/comments -f body='Fixed' -F in_reply_to=99",
     'gh api repos/o/r/issues/12/comments -f body="$MSG"',
     'gh api repos/o/r/issues/12/labels -f labels[]="$LABEL"',
+    "echo $'don\\'t' ; gh pr view 12",
+    "cat > n.md <<'EOF'\nnever gh pr merge 12, don't\nEOF",
 ]
 
 

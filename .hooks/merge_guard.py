@@ -141,8 +141,186 @@ def literal_dollars(command: str) -> str:
     return "".join(out)
 
 
+def bash_view(command: str) -> str:
+    """The command as bash reads its words, in a form that shlex reads the same: a line join and a comment dropped; a `#` inside a word kept as a letter that shlex does not read as a comment; an ANSI-C quote `$'...'` as a plain quote of its text; a command substitution inside double quotes as its own command; and each heredoc body as one quoted word of its command, double-quoted with its substitutions as commands when bash expands it."""
+    if (
+        "#" not in command
+        and "$'" not in command
+        and "<<" not in command
+        and ('"' not in command or ("$(" not in command and "`" not in command))
+    ):
+        return command
+    return _BashReader(command).read()
+
+
+class _BashReader:
+    """One pass over a command that keeps what bash reads as words; `start` says whether the next letter starts a word."""
+
+    def __init__(self, command: str) -> None:
+        self.command, self.index, self.quote, self.start = command, 0, "", True
+        self.kept: list[str] = []
+        self.bodies: list[tuple[str, bool, bool]] = []
+
+    def read(self) -> str:
+        command = self.command
+        while self.index < len(command):
+            letter, pair = command[self.index], command[self.index : self.index + 2]
+            self.index += 1
+            if pair == "\\\n" and self.quote != "'":
+                self.index += 1
+            elif self.quote == "'":
+                self.quote = "" if letter == "'" else "'"
+                self.kept.append(letter)
+            elif letter == "\\":
+                self.kept.append(pair)
+                self.index, self.start = self.index + 1, False
+            elif self.quote:
+                self.in_double_quotes(letter, pair)
+            else:
+                self.bare(letter, pair)
+        if self.quote:
+            raise ValueError("an open quote")
+        return "".join(self.kept)
+
+    def in_double_quotes(self, letter: str, pair: str) -> None:
+        if pair == "$(" or letter == "`":
+            inner, self.index = _substitution(self.command, self.index - 1)
+            self.kept.append(f'$" ; ( {inner} ) ; "')
+            return
+        self.quote = "" if letter == '"' else '"'
+        self.kept.append(letter)
+
+    def bare(self, letter: str, pair: str) -> None:
+        command, index = self.command, self.index
+        if pair == "$'":
+            text, self.index = _ansi_c(command, index + 1)
+            self.kept.append("'" + text.replace("'", "'\\''") + "'")
+            self.start = False
+        elif letter == "#" and self.start:
+            end = command.find("\n", index)
+            self.index = len(command) if end < 0 else end
+        elif (
+            pair == "<<"
+            and command[index + 1 : index + 2] != "<" != command[index - 2 : index - 1]
+        ):
+            word, self.index = _heredoc(command, index + 1, self.bodies)
+            self.kept.append(word)
+            self.start = False
+        elif letter == "\n" and self.bodies:
+            words, self.index = _heredoc_bodies(command, index, self.bodies)
+            self.kept.append(words + "\n")
+            self.bodies, self.start = [], True
+        else:
+            self.quote = letter if letter in "'\"" else ""
+            self.start = not self.quote and letter in " \t\n;&|()"
+            self.kept.append("_" if letter == "#" else letter)
+
+
+def _substitution(command: str, index: int) -> tuple[str, int]:
+    """The text of the command substitution that starts at `index` (`$(` or a backtick) and the index after it."""
+    if command[index] == "`":
+        end = command.find("`", index + 1)
+        if end < 0:
+            raise ValueError("an open backtick")
+        return command[index + 1 : end], end + 1
+    depth, quote, at = 1, "", index + 2
+    while at < len(command):
+        letter = command[at]
+        if quote:
+            quote = "" if letter == quote else quote
+        elif letter in "'\"":
+            quote = letter
+        elif letter == "(":
+            depth += 1
+        elif letter == ")":
+            depth -= 1
+            if not depth:
+                return command[index + 2 : at], at + 1
+        at += 1
+    raise ValueError("an open command substitution")
+
+
+ANSI_C = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?", strict=True))
+ANSI_C_CODES = {"x": (16, 2), "u": (16, 4), "U": (16, 8)}
+OCTAL, HEX = "01234567", "0123456789abcdefABCDEF"
+
+
+def _ansi_c(command: str, index: int) -> tuple[str, int]:
+    """The text of the ANSI-C quote whose text starts at `index`, decoded as bash decodes it, and the index after its closing quote."""
+    text: list[str] = []
+    while index < len(command):
+        letter = command[index]
+        index += 1
+        if letter == "'":
+            return "".join(text), index
+        if letter == "\\" and index < len(command):
+            letter, index = _ansi_c_escape(command, index)
+        text.append(letter)
+    raise ValueError("an open ANSI-C quote")
+
+
+def _ansi_c_escape(command: str, index: int) -> tuple[str, int]:
+    """The letter that the escape after a backslash at `index` stands for, and the index after it; bash keeps the backslash of an escape it does not know."""
+    letter = command[index]
+    if letter in ANSI_C:
+        return ANSI_C[letter], index + 1
+    if letter == "c" and index + 1 < len(command):
+        return chr(ord(command[index + 1]) & 0x1F), index + 2
+    base, most = ANSI_C_CODES.get(letter, (8, 3))
+    start = index + (letter in ANSI_C_CODES)
+    digits = OCTAL if base == 8 else HEX
+    end = start
+    while end < len(command) and end - start < most and command[end] in digits:
+        end += 1
+    if end == start:
+        return "\\" + letter, index + 1
+    return chr(int(command[start:end], base)), end
+
+
+def _heredoc(
+    command: str, index: int, bodies: list[tuple[str, bool, bool]]
+) -> tuple[str, int]:
+    """The `<<` word that starts the heredoc whose operator ends before `index`, and the index after its delimiter; adds the delimiter, whether `<<-` strips tabs, and whether bash expands the body, to `bodies`."""
+    strip = command[index : index + 1] == "-"
+    at = index + strip
+    while command[at : at + 1] in (" ", "\t"):
+        at += 1
+    end = at
+    while end < len(command) and command[end] not in " \t\n;&|()<>":
+        end += 1
+    raw = command[at:end]
+    delimiter = raw.replace("'", "").replace('"', "").replace("\\", "")
+    if not delimiter:
+        raise ValueError("a heredoc with no delimiter")
+    bodies.append((delimiter, strip, raw == delimiter))
+    return command[index - 2 : end], end
+
+
+def _heredoc_bodies(
+    command: str, index: int, bodies: list[tuple[str, bool, bool]]
+) -> tuple[str, int]:
+    """The heredoc bodies that start at `index`, each as one quoted word, and the index after the last delimiter line."""
+    words: list[str] = []
+    for delimiter, strip, expands in bodies:
+        lines: list[str] = []
+        while index < len(command):
+            end = len(command) if (found := command.find("\n", index)) < 0 else found
+            line = command[index:end]
+            index = end + 1
+            line = line.lstrip("\t") if strip else line
+            if line == delimiter:
+                break
+            lines.append(line)
+        body = "\n".join(lines)
+        if expands:
+            words.append(bash_view('"' + body.replace('"', '\\"') + '"'))
+        else:
+            words.append("'" + body.replace("'", "'\\''") + "'")
+    return " " + " ".join(words), min(index, len(command))
+
+
 def command_segments(command: str) -> list[list[str]]:
-    text = LOOKUP.sub("gh", literal_dollars(command.replace("\\\n", "")))
+    text = literal_dollars(bash_view(LOOKUP.sub("gh", command)).replace("\\\n", ""))
     text = text.replace("`", "$ ; ").replace("$(", "$ ; ( ").replace("<(", "$ ; ( ")
     lexer = shlex.shlex(text.lower(), posix=True, punctuation_chars=";&|()\n")
     vars(lexer).update(whitespace=" \t\r", whitespace_split=True)
