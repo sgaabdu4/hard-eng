@@ -49,10 +49,7 @@ def test_refs_requires_critique_and_validates_count_and_files(project: Path) -> 
     with pytest.raises(ValueError, match="--refs requires --critique"):
         look.look_command(project, [str(images[0]), "--refs", str(refs[0])])
 
-    with pytest.raises(ValueError, match="1 to 3 reference screenshots"):
-        look.look_command(project, [str(images[0]), "--critique"])
-
-    with pytest.raises(ValueError, match="1 to 3 reference screenshots"):
+    with pytest.raises(ValueError, match="0 to 3 reference screenshots"):
         look.look_command(
             project, [str(images[0]), "--critique", "--refs", *map(str, refs)]
         )
@@ -81,6 +78,47 @@ def test_refs_requires_critique_and_validates_count_and_files(project: Path) -> 
             project,
             [str(images[0]), "--critique", "--refs", str(refs[0]), "--all"],
         )
+
+
+def test_a_critique_with_no_references_runs(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = make_images(project, 1)
+    log = install_agent(tmp_path, "claude", 0, GOOD_CRITIQUE, read_names=["image-1.png"])
+    code = look.look_command(project, ["--host", "codex", "--critique", str(images[0])])
+    assert code == 0
+    assert "Look critique by claude: 7/10" in capsys.readouterr().out
+    sent = json.loads(log.read_text())
+    assert sent["files"] == ["image-1.png"]
+    assert "Reference screenshots" not in sent["stdin"]
+    assert "Craft line" in sent["stdin"]
+
+
+def test_a_critique_takes_the_references_that_design_md_names(
+    tmp_path: Path, project: Path
+) -> None:
+    images = make_images(project, 1)
+    refs = make_refs(project, 3)
+    (tmp_path / "outside.png").write_bytes(PNG + b"\x07" * 20)
+    (project / "DESIGN.md").write_text(
+        "# Design\n\n## References\n\n"
+        f"- ![first]({refs[0].relative_to(project)}) layout\n"
+        f"- `{refs[1].relative_to(project)}` spacing\n"
+        "- `.hard-eng/refs/gone.png` was removed\n"
+        "- `../outside.png` is outside the checkout\n\n"
+        f"## Colors\n\n`{refs[2].relative_to(project)}` is not a reference.\n"
+    )
+    log = install_agent(
+        tmp_path,
+        "claude",
+        0,
+        GOOD_CRITIQUE,
+        read_names=["ref-1.png", "ref-2.png", "image-1.png"],
+    )
+    code = look.look_command(project, ["--host", "codex", "--critique", str(images[0])])
+    assert code == 0
+    sent = json.loads(log.read_text())
+    assert sent["files"] == ["image-1.png", "ref-1.png", "ref-2.png"]
 
 
 def test_prompt_includes_refs_targets_and_stranger_rubric() -> None:
