@@ -5,7 +5,7 @@ Status: Draft
 ## Outcome + scope
 
 [TODO: One sentence: result + non-goals.]
-Journeys: [TODO: Each affected person's end-to-end journey across channels (screens + email/SMS/chat/push) with a step count (taps, typed fields, pages, messages) compared with the current version or a named reference; no user-facing or cross-channel journey → N/A — reason]
+Journeys: [TODO: Each affected user role's end-to-end journey (in-app or across channels: screens, email, SMS, chat, push). Report four separate counts for that role in the proposed version and in the current version (or a named reference): taps, typed fields, page or screen visits, and total channel messages (email, SMS, chat or push, counting both sent and received by that role; 0 for screen-only journeys). If the journey is brand-new with no prior version or reference, give those four proposed counts and state that the journey is new. No user-facing or cross-channel journey → N/A — reason]
 
 ## Sources + coverage
 
