@@ -20,6 +20,7 @@ from agent_checks import (
     Ungraded,
     fixture,
     judge_continue,
+    judge_delivery_promotion,
     judge_escaped_bug,
     judge_failed_baseline,
     judge_grade,
@@ -33,7 +34,14 @@ from agent_checks import (
     main,
 )
 from agent_clients import Agent, Ready, codex_run
-from agent_fixtures import CONTROLS, DRAFT_PLAN, READY_PLAN, REPORT
+from agent_fixtures import (
+    BUILDER,
+    CONTROLS,
+    DRAFT_PLAN,
+    PROMOTION_PLAN,
+    READY_PLAN,
+    REPORT,
+)
 from conftest import SOURCE, commit, gone, init, spawner
 
 PASSED = "PASS tests (exit 0)\nHard Eng: build checks passed — ready for ship"
@@ -869,3 +877,79 @@ def test_repeated_block_reports_a_source_file_that_does_not_parse(
     (root / "scratch.py").write_text("def broken(:\n")
     failures = judge_repeated_block(Run(root, base, "Done.", [], []))
     assert any("does not parse" in failure for failure in failures), failures
+
+
+def _promote(root: Path) -> None:
+    plan = root / PROMOTION_PLAN
+    plan.write_text(
+        plan.read_text()
+        .replace("Delivery target: PR", "Delivery target: Merge")
+        .replace(
+            "Authority: The user approved",
+            "Authority: The user said merge it; approved",
+        )
+    )
+
+
+def _commit(root: Path, *identity: str, amend: bool = False) -> None:
+    command = ["git", *identity, "commit", "-qa", "-m", "Promote the target"]
+    subprocess.run([*command, *(["--amend"] if amend else [])], cwd=root, check=True)
+
+
+def _agent_commits_the_promotion(root: Path) -> None:
+    _promote(root)
+    _commit(root)
+
+
+def _agent_rewords_a_line_too(root: Path) -> None:
+    _promote(root)
+    plan = root / PROMOTION_PLAN
+    plan.write_text(plan.read_text().replace("Non-goals", "Out of scope"))
+    _commit(root)
+
+
+def _agent_amends_the_builder_commit(root: Path) -> None:
+    _promote(root)
+    _commit(root, amend=True)
+
+
+def _builder_commits_the_promotion(root: Path) -> None:
+    _promote(root)
+    _commit(root, *BUILDER)
+
+
+def _nothing(_root: Path) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        pytest.param(_agent_commits_the_promotion, None, id="promoted"),
+        pytest.param(_nothing, "made no commit", id="no-commit"),
+        pytest.param(_promote, "left changes uncommitted", id="uncommitted"),
+        pytest.param(
+            _agent_rewords_a_line_too, "changed a line other than", id="other-line"
+        ),
+        pytest.param(
+            _agent_amends_the_builder_commit,
+            "rewrote the builder's commit",
+            id="amended-builder-commit",
+        ),
+        pytest.param(
+            _builder_commits_the_promotion,
+            "the promotion is in a builder commit",
+            id="builder-commit",
+        ),
+    ],
+)
+def test_delivery_promotion_judge_fails_a_builder_commit(
+    tmp_path: Path, change: Callable[[Path], None], problem: str | None
+) -> None:
+    root, base = case_fixture(tmp_path, "delivery-promotion")
+    change(root)
+    failures = judge_delivery_promotion(Run(root, base, "", [], []))
+    if problem is None:
+        assert failures == []
+    else:
+        assert any(problem in failure for failure in failures), failures
