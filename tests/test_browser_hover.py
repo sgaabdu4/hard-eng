@@ -2,7 +2,8 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from test_browser import decode, page, plain_step, session
+from png_reader import decode
+from test_browser import page, plain_step, session
 
 HOVER_GREEN = (0, 200, 0)
 

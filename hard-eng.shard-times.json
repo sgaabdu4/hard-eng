@@ -163,6 +163,7 @@
   "tests/test_plan_runs.py": 241,
   "tests/test_planning_handoffs.py": 4320,
   "tests/test_plans.py": 21356,
+  "tests/test_png_reader.py": 2202,
   "tests/test_poetry_gates.py": 138,
   "tests/test_polling.py": 919,
   "tests/test_pr_create_check.py": 12236,
