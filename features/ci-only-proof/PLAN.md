@@ -1,6 +1,6 @@
 # Hard Eng runs its heavy checks in CI by default
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -24,20 +24,20 @@ Authority: Autonomous — the maintainer approved this work in the brief (5 Dec 
 
 ## Acceptance + steps
 
-- [ ] New install with the CI workflow and the history gate writes `"pre_push_checks": "ci"` into an existing shipping block that lacks the key → `tests/test_ci_default.py::test_setup_writes_ci_when_it_installs_the_workflow`.
-- [ ] Key absent with the workflow and the history gate behaves as `"ci"` for the working tree and for a pushed revision and the remote base tip → `tests/test_ci_default.py::test_an_absent_key_with_the_ci_requirements_behaves_as_ci`.
-- [ ] Key absent without the workflow, without the history gate or without PyYAML stays `"local"` and prints one line naming what is missing → `tests/test_ci_default.py::test_an_absent_key_without_the_ci_requirements_stays_local_with_one_reason`.
-- [ ] An explicit `"local"` stays local even when the CI requirements hold → `tests/test_ci_default.py::test_an_explicit_local_stays_local`.
-- [ ] A branch cannot switch the default on for its own push: the remote tip is judged from its own tree → `tests/test_ci_default.py::test_the_remote_tip_is_judged_from_its_own_tree`.
-- [ ] A plan `E2E: Passed — CI <run URL> on <sha>` is accepted when the run passed on HEAD, or on an earlier commit that only plan files differ from → `tests/test_plan_ci_proof.py::test_a_passing_run_on_the_head_commit_is_accepted`.
-- [ ] A run on another commit is refused → `tests/test_plan_ci_proof.py::test_a_run_on_another_commit_is_refused`.
-- [ ] A failed run, an unfinished run and a run whose required check was skipped are refused → `tests/test_plan_ci_proof.py::test_a_failed_or_skipped_run_is_refused`.
-- [ ] Skill and reference text tell an agent to run only the tests it writes or fixes and to cite the CI run for the full suite → `tests/test_skill_links.py` passes and the edited paths' other tests pass.
+- [x] New install with the CI workflow and the history gate writes `"pre_push_checks": "ci"` into an existing shipping block that lacks the key → `tests/test_ci_default.py::test_setup_writes_ci_when_it_installs_the_workflow`.
+- [x] Key absent with the workflow and the history gate behaves as `"ci"` for the working tree and for a pushed revision and the remote base tip → `tests/test_ci_default.py::test_an_absent_key_with_the_ci_requirements_behaves_as_ci` and, through pre-push, `tests/test_push_check_default.py::test_a_policy_without_the_key_leaves_the_check_to_ci_when_the_base_has_the_workflow`.
+- [x] Key absent without the workflow, without the history gate or without PyYAML stays `"local"` and prints one line naming what is missing → `tests/test_ci_default.py::test_an_absent_key_without_the_ci_requirements_stays_local_with_one_reason`.
+- [x] An explicit `"local"` stays local even when the CI requirements hold → `tests/test_ci_default.py::test_an_explicit_local_stays_local`.
+- [x] A branch cannot switch the default on for its own push: the remote tip is judged from its own tree → `tests/test_ci_default.py::test_the_remote_tip_is_judged_from_its_own_tree` and `tests/test_push_check_default.py::test_a_branch_that_adds_the_workflow_does_not_leave_its_own_push_to_ci`.
+- [x] A plan `E2E: Passed — CI <run URL> on <sha>` is accepted when the run passed on HEAD, or on an earlier commit that only plan files differ from → `tests/test_plan_ci_proof.py::test_a_passing_run_on_the_head_commit_is_accepted`.
+- [x] A run on another commit is refused → `tests/test_plan_ci_proof.py::test_a_run_on_another_commit_is_refused`.
+- [x] A failed run, an unfinished run and a run whose required check was skipped are refused → `tests/test_plan_ci_proof.py::test_a_failed_or_skipped_run_is_refused`.
+- [x] Skill and reference text tell an agent to run only the tests it writes or fixes and to cite the CI run for the full suite → `tests/test_skill_links.py::test_distributed_skill_links_resolve`: the new `#cited-ci-run` link resolves; the skill size tests and the tests that name an edited path pass.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Starting command `.venv/bin/python -m pytest tests/test_shipping_policy.py tests/test_push_check.py tests/test_gate_runner_ci_owned.py tests/test_pre_push_challenge_and_speed.py`; the result is recorded here when the run ends.
+Result: Passed
+Evidence: Starting command `.venv/bin/python -m pytest tests/test_shipping_policy.py tests/test_push_check.py tests/test_gate_runner_ci_owned.py tests/test_pre_push_challenge_and_speed.py` on develop 26b05f456: 208 passed in 329 s (a few edits began mid-run).
 Execution: One builder, this checkout. Slice F first, then slice G.
 
 ## Risks + recovery
@@ -50,8 +50,8 @@ N/A — no visible UI; hook output, policy and skill text only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending until the build ends.
-E2E: Required — the pre-push path with a fixture project that omits the key: it runs the secret scan only; recorded in the tests above.
+Result: Passed
+Evidence: 817 passed in 540 s over the tests of both slices and the tests that name an edited path. Static gates (`all_static.py`): 16 pass. `hot-paths`: 0 findings. Policy load time, 60 interleaved runs: explicit `"ci"` 55.95 to 56.06 ms, explicit `"local"` 13.86 to 14.00 ms, key absent 13.80 to 46.00 ms (it now judges the workflows, then skips the heavy gates).
+E2E: N/A — no user interface; `tests/test_push_check.py` runs the real pre-push path with a real snapshot checkout for a project that omits the key.
 Real service: N/A — no outside service is called; the plan check reads CI through the same `gh` call that `ship ready` makes, faked at the command boundary in tests.
-Retro: Required on Complete plans.
+Retro: (1) Escaped bug: none found on the base branch. (2) None — the 1000-line file limit left no room in shipping.py, so the resolver lives in process_group.py and ci_default.py.
