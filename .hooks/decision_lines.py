@@ -7,10 +7,10 @@ from plans import SECTION_HEADING
 
 DECISION = re.compile(r"Decision:\s*(\S.*?)\s+—\s+(\S.*)")
 NOT_GIVEN = re.compile(
-    r"\b(?:pending|awaiting|tbd|tbc|unconfirmed|not yet|to be (?:confirmed|decided|approved))\b",
+    r"\b(?:pending|awaiting|tbd|tbc|unconfirmed|not yet|still (?:required|needed)|to be (?:confirmed|decided|approved))\b",
     re.IGNORECASE,
 )
-SEGMENT = r"[\w\-\[\]]+(?:\.[\w\-\[\]]+)*"
+SEGMENT = r"[\w\-\[\]%]+(?:\.[\w\-\[\]%]+)*"
 DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])(/(?:{SEGMENT}(?:/{SEGMENT})*)?)")
 
 
