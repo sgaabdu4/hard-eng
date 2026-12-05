@@ -231,6 +231,7 @@ def test_the_hook_refuses_each_command_where_bash_runs_a_pr_body_write(
         "gh pr create --title Fix\\ 881 --body-file passing.md",
         "gh pr create --title --dry-run --body Summary",
         "gh pr edit 12 --add-label docs \\\n# don't",
+        "cd . && gh pr create --dry-run --title T --body Summary",
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
