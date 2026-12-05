@@ -33,6 +33,9 @@ Authority: The coordinator gave the brief; the branch is not pushed here.
 - [ ] The Dart tests that only check a message, a command or the export barrel rule stop the real classifier; the real classifier stays in → `tests/test_dart_coverage.py::test_native_dart_declarations_and_runtime_controls` + `tests/test_dart_coverage.py::test_native_dart_lcov_omits_declaration_only_libraries`
 - [ ] The inputs of the constants test are rows of the big classifier table → `tests/test_dart_coverage.py::test_native_dart_declarations_and_runtime_controls`
   Removed test: tests/test_dart_coverage.py :: test_a_concrete_class_of_constants_needs_no_coverage_entry :: its five inputs are rows of the table in test_native_dart_declarations_and_runtime_controls (four new names; explicit_constructor repeats the constructor.dart row), asserted with the same erased and kept results
+- [ ] An update with a changed manifest or lock file keeps the freshness gate; four rows keep both branch forms, a language manifest, a lock file and a nested path, since the rule matches the file name only → `tests/test_updates.py::test_update_with_dependency_change_keeps_freshness`
+- [ ] The Hard Eng Python rules run over `.hooks` in the security gate of Hard Eng's own workflow, which scans `.hooks` because no install record excludes it, with every performance rule and the async rules too → `hard-eng.gates.json` security gate (`.hooks` in its command; `hot_paths.semgrep_options` adds `python.yaml` and the performance rules)
+  Removed test: tests/test_own_hooks_semgrep.py :: test_the_consumer_semgrep_rules_find_nothing_in_the_hooks :: the security gate of hard-eng.gates.json scans .hooks with p/python, python.yaml and every performance rule that semgrep_options adds, and fails on a finding
 
 ## Baseline + execution
 
