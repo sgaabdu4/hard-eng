@@ -13,6 +13,7 @@ import mutation
 import pytest
 from conftest import SOURCE, commit, gone, init, spawner
 from gate_config import Group
+from tool_setup import TOOL_VERSIONS
 
 PRICE = """\
 def discount(total: float, member: bool) -> float:
@@ -467,7 +468,7 @@ ship_actions.mutate(Path({str(root)!r}), "HEAD~1", None, True, production)
 def test_the_mutation_run_starts_poetry_the_way_the_gates_do() -> None:
     """A machine with no Poetry on its path still runs the gates, through uvx."""
     command = mutation.mutmut("poetry", "run")
-    assert command[0] == "uvx" and "poetry@latest" in command
+    assert command[0] == "uvx" and f"poetry@{TOOL_VERSIONS['poetry']}" in command
     assert command[-2:] == ["mutmut", "run"]
     assert mutation.mutmut("uv", "run")[:3] == ["uv", "run", "--no-sync"]
 

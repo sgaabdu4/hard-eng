@@ -13,6 +13,7 @@ from basic_mode import language_label
 from conftest import SOURCE, commit, copy_product_docs, init, load_module
 from gate_config import parse_config, repository_files, validate_required_checks
 from shipping import ShippingPolicy
+from tool_setup import TOOL_VERSIONS
 
 GO_MODULE = "module example\n\ngo 1.22\n\nrequire github.com/pkg/errors v0.9.1\n"
 
@@ -67,7 +68,7 @@ def test_go_project_installs_with_only_shared_gates(
     validate_required_checks(repository, installed)
     workflow = (repository / ".github/workflows/hard-eng.yml").read_text()
     assert "EXTRA_SDK_TOOLS: ''" in workflow or 'EXTRA_SDK_TOOLS: ""' in workflow
-    assert "|| 'uv@latest python@3.12'" in workflow
+    assert f"|| 'uv@{TOOL_VERSIONS['uv']} python@3.12'" in workflow
     assert "dart@" not in workflow and "flutter@" not in workflow
     assert "poetry@" not in workflow and "pnpm@" not in workflow
 
@@ -111,7 +112,7 @@ def test_basic_mode_check_impact_and_mutation_run_without_packages(
     assert "PASS secrets-files" in capsys.readouterr().out
     assert runner.impact(base) == 0
     assert capsys.readouterr().out == (
-        "docs_only=false\ntools=uv@latest python@3.12\nrunner=ubuntu-latest\napple=false\n"
+        f"docs_only=false\ntools=uv@{TOOL_VERSIONS['uv']} python@3.12\nrunner=ubuntu-latest\napple=false\n"
     )
     assert mutation.report(repository, base, None, lambda *_arguments: set()) == 0
     assert "Mutation testing" not in capsys.readouterr().out

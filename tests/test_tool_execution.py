@@ -8,7 +8,6 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -227,7 +226,7 @@ def test_existing_fallow_audit_must_be_the_enforced_gate(
         monkeypatch,
         group,
         "fallow",
-        "npm:fallow@latest",
+        tool_setup.package_spec("fallow"),
         stale_local=True,
     ) == [
         "managed",
@@ -309,8 +308,8 @@ def test_native_tools_install_before_reading_environment(
         assert len(calls) == 2 and "install" in calls[0]
         assert environment["MISE_FETCH_REMOTE_VERSIONS_CACHE"] == "1h"
         assert command[-2:] == [
-            "aqua:gitleaks/gitleaks@latest",
-            'npm:dart-decimate[bun_args="--minimum-release-age=172800"]@latest',
+            tool_setup.package_spec("gitleaks"),
+            tool_setup.package_spec("dart-decimate"),
         ]
         return subprocess.CompletedProcess(command, 0, '{"PATH":""}', "")
 
@@ -380,13 +379,13 @@ def test_the_install_step_does_not_pass_on_the_activation_note_of_mise(
         (
             "dart-decimate",
             "dart-decimate check . --threshold 0 --strict --format json",
-            "npm:dart-decimate@latest",
+            tool_setup.package_spec("dart-decimate"),
             ["check", ".", "--threshold", "0", "--strict", "--format", "json"],
         ),
         (
             "react-doctor",
             "react-doctor --scope full --blocking warning --no-respect-inline-disables --json --json-out coverage/react.json",
-            "npm:react-doctor@latest",
+            tool_setup.package_spec("react-doctor"),
             [
                 "--scope",
                 "full",
@@ -468,7 +467,7 @@ def test_python_security_gate_replaces_only_the_registry_sha1_rule(
         "command": [part.format("p/javascript") for part in scan],
     }
 
-    assert runner.prepare_command(group, python, 5)[7:] == [
+    assert runner.prepare_command(group, python, 5)[5:] == [
         "--config",
         os.path.relpath(RULES, runner.ROOT),
         "--config",
@@ -802,30 +801,6 @@ sys.exit(int(sys.argv[2]))
         ]
         assert [future.result() for future in futures] == [bool(exit_code)] * 2
     assert all((tmp_path / str(index)).exists() for index in range(2))
-
-
-def test_uvx_tools_wait_two_days_after_a_release(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = datetime(2026, 11, 10, 13, 45, 10, tzinfo=UTC)
-    cutoff = ["--exclude-newer", "2026-11-08T00:00:00Z"]
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-    monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
-    assert tool_setup.managed_command(["ruff", "check"], now=now) == [
-        "uvx",
-        *cutoff,
-        "ruff@latest",
-        "check",
-    ]
-    asked: list[list[str]] = []
-
-    def answer(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        asked.append(command)
-        return subprocess.CompletedProcess(command, 0, "ruff 9.9.9\n", "")
-
-    monkeypatch.setattr(subprocess, "run", answer)
-    assert tool_setup.scanner_version("ruff", False, 30, now=now) == "9.9.9"
-    assert asked == [["uvx", *cutoff, "ruff@latest", "--version"]]
 
 
 def test_release_age_has_one_value() -> None:

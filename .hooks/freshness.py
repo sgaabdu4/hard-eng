@@ -1,6 +1,7 @@
 """Fail when a direct dependency trails its newest stable release that is two days old."""
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -17,6 +18,7 @@ from tool_setup import RELEASE_AGE_SECONDS, release_cutoff
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
 DIGIT_RUN = re.compile(r"\d+")
 RELEASE_VERSION = re.compile(r"(\d+(?:\.\d+)*)(?:\.post(\d+))?")
+PRE_RELEASE = re.compile(r"(\d+(?:\.\d+)*)[-.]?[A-Za-z]")
 PUB_PIN = re.compile(
     r"\b([a-z][a-z0-9_]*) (\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]*[0-9A-Za-z])?)"
 )
@@ -68,9 +70,12 @@ def fetch_json(url: str) -> object:
             return cached
         raise cast(Exception, cached)
     try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "hard-eng-freshness"}
-        )
+        headers = {"User-Agent": "hard-eng-freshness"}
+        if url.startswith("https://api.github.com/") and (
+            token := os.environ.get("GH_TOKEN")
+        ):
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(url, headers=headers)
         with https_open.open_https(request, timeout=60) as response:
             payload = json.load(response)
         with _FETCH_LOCK:
@@ -89,14 +94,17 @@ def fetch_json(url: str) -> object:
 
 
 def version_key(version: str, *, strict: bool) -> tuple[tuple[int, ...], int] | None:
-    """Release numbers, then post number; strict allows no suffix except `.postN`."""
+    """Release numbers, then post number; strict allows no suffix except `.postN`; a pre-release ranks below its release."""
     release = version.partition("+")[0]
     match = RELEASE_VERSION.fullmatch(release)
     if strict and match is None:
         return None
-    numbers = [int(part) for part in DIGIT_RUN.findall(match[1] if match else release)]
+    lead = match or PRE_RELEASE.match(release)
+    numbers = [int(part) for part in DIGIT_RUN.findall(lead[1] if lead else release)]
     while numbers and numbers[-1] == 0:
         numbers.pop()
+    if match is None and lead is not None:
+        return tuple(numbers), -2
     return tuple(numbers), int(match[2]) if match and match[2] else -1
 
 
@@ -127,11 +135,24 @@ def pub_eligible(name: str, fetch: Fetch, cutoff: datetime, ceiling: str) -> str
     )
 
 
-def npm_versions(name: str, fetch: Fetch) -> list[str]:
+def npm_record(name: str, fetch: Fetch) -> tuple[list[str], JsonObject]:
+    """The version names and the whole registry record of one npm package."""
     package = fetch(f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}")
-    if not isinstance(package, dict) or not isinstance(package.get("versions"), dict):
+    versions = package.get("versions") if isinstance(package, dict) else None
+    if not isinstance(package, dict) or not isinstance(versions, dict):
         raise TypeError(f"npm returned an unreadable record for {name}")
-    return list(package["versions"])
+    return list(versions), package
+
+
+def npm_versions(name: str, fetch: Fetch) -> list[str]:
+    return npm_record(name, fetch)[0]
+
+
+def github_releases(repository: str, fetch: Fetch) -> list[JsonObject]:
+    releases = fetch(f"https://api.github.com/repos/{repository}/releases?per_page=30")
+    if not isinstance(releases, list):
+        raise TypeError(f"GitHub returned an unreadable record for {repository}")
+    return [item for item in releases if isinstance(item, dict)]
 
 
 def pypi_releases(name: str, fetch: Fetch) -> dict[str, list[JsonObject]]:
@@ -142,7 +163,7 @@ def pypi_releases(name: str, fetch: Fetch) -> dict[str, list[JsonObject]]:
 
 
 def pypi_eligible(
-    name: str, fetch: Fetch, cutoff: datetime, ceiling: str
+    name: str, fetch: Fetch, cutoff: datetime, ceiling: str | None
 ) -> str | None:
     """The ceiling is uv's latest: it obeys the project's Python range, a newer release may not."""
     return newest(
@@ -151,7 +172,7 @@ def pypi_eligible(
             for version, files in pypi_releases(name, fetch).items()
             if files
             and not all(item.get("yanked") for item in files)
-            and not newer(version, ceiling)
+            and (ceiling is None or not newer(version, ceiling))
             and released_before(
                 min(str(item["upload_time_iso_8601"]) for item in files), cutoff
             )
@@ -360,14 +381,22 @@ def freshness_waiting(gate: Gate, directory: Path) -> Callable[[str], bool] | No
     return None
 
 
-def held(stale: Stale, holds: list[JsonObject], today: date) -> bool:
+def hold_for(stale: Stale, holds: list[JsonObject], today: date) -> JsonObject | None:
     name, _, target = stale
-    return any(
-        hold["package"] == name
-        and hold["version"] == target
-        and today <= date.fromisoformat(str(hold["until"]))
-        for hold in holds
+    return next(
+        (
+            hold
+            for hold in holds
+            if hold["package"] == name
+            and hold["version"] == target
+            and today <= date.fromisoformat(str(hold["until"]))
+        ),
+        None,
     )
+
+
+def held(stale: Stale, holds: list[JsonObject], today: date) -> bool:
+    return hold_for(stale, holds, today) is not None
 
 
 def validate_holds(holds: object, today: date | None = None) -> None:

@@ -1,20 +1,16 @@
 """CI jobs for a project with Swift: Linux checks, macOS Swift checks and one required check."""
 
-import json
 import os
 import re
 import subprocess
 import sys
-import urllib.request
 from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from collections.abc import Callable
 from contextlib import redirect_stdout, suppress
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-import https_open
-from gate_config import LANGUAGES, GateConfig, Group, JsonObject
+from gate_config import LANGUAGES, GateConfig, Group
 
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
 CHECK_BASE_COMMAND = re.compile(
@@ -183,58 +179,19 @@ def impact_runner(groups: list[Group]) -> str:
     return "macos-latest" if has_swift(groups) else "ubuntu-latest"
 
 
-BUN_RELEASES = "https://api.github.com/repos/oven-sh/bun/releases?per_page=5"
 EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
-BUN_TAG = re.compile(r"bun-v(\d+\.\d+\.\d+)")
 
 
-def bun_releases() -> list[JsonObject]:
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "hard-eng"}
-    if token := os.environ.get("GH_TOKEN"):
-        headers["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(BUN_RELEASES, headers=headers)
-    with https_open.open_https(request, timeout=10) as response:
-        releases = json.load(response)
-    return [item for item in releases if isinstance(item, dict)]
-
-
-def released_bun(release: JsonObject, cutoff: datetime) -> str | None:
-    tag, stamp = release.get("tag_name"), release.get("published_at")
-    found = BUN_TAG.fullmatch(tag) if isinstance(tag, str) else None
-    if (
-        found is None
-        or release.get("draft") is not False
-        or release.get("prerelease") is not False
-        or not isinstance(stamp, str)
-        or datetime.fromisoformat(stamp) > cutoff
-    ):
-        return None
-    return found[1]
-
-
-def bootstrap_bun(
-    tools: list[str], releases: Callable[[], list[JsonObject]] | None = None
-) -> str | None:
+def bootstrap_bun(tools: list[str]) -> str | None:
     """An exact Bun version lets a runner's installed or cached Bun serve setup-bun."""
     pinned = next((tool[4:] for tool in tools if tool.startswith("bun@")), "")
     if EXACT_VERSION.fullmatch(pinned):
         return pinned
     if os.environ.get("GITHUB_ACTIONS") != "true":
         return None
-    from freshness import cutoff_moment
+    from tool_setup import TOOL_VERSIONS
 
-    cutoff = cutoff_moment()
-    try:
-        versions = [
-            released_bun(release, cutoff) for release in (releases or bun_releases)()
-        ]
-    except (OSError, ValueError):
-        return None
-    return max(
-        (version for version in versions if version),
-        key=lambda version: tuple(map(int, version.split("."))),
-        default=None,
-    )
+    return TOOL_VERSIONS["bun"]
 
 
 def impact_outputs(
@@ -404,17 +361,51 @@ def migrate_swift_runner(config: GateConfig, content: str) -> str:
 BUN_LATEST = re.compile(
     r"(?m)^(      - uses: oven-sh/setup-bun@[^\n]*\n(?:        if: [^\n]*\n)?        with:\n          bun-version: )latest$"
 )
-BUN_VERSION = "${{ steps.impact.outputs.bun || 'latest' }}"
 
 
 def migrate_bun_version(content: str) -> str:
     """Ask setup-bun for the exact version the impact step resolved, in every job that has that step."""
+    from tool_setup import TOOL_VERSIONS
+
+    bun_version = "${{ steps.impact.outputs.bun || '" + TOOL_VERSIONS["bun"] + "' }}"
     jobs = JOB_BOUNDARY.split(content)
     return "".join(
-        BUN_LATEST.sub(lambda match: match[1] + BUN_VERSION, job)
+        BUN_LATEST.sub(lambda match: match[1] + bun_version, job)
         if "        id: impact\n" in job
         else job
         for job in jobs
+    )
+
+
+MISE_PACKAGE_LINE = re.compile(
+    r'(?m)^( *echo "MISE_PACKAGE=@jdxcode/mise-.*\)@)[^"\n]+(")$'
+)
+HARD_ENG_CHECK_STEP = re.compile(
+    r"(?m)^[^\n]*mise --no-config install [^\n]*&&\n[^\n]*mise --no-config exec [^\n]*"
+    r" -- uv run --no-project --with pyyaml python \.hooks/hard-eng\.py check\b[^\n]*"
+)
+DOCS_ONLY_STEP = re.compile(
+    r"(?ms)^ +- name: Run the secret scan for docs-only changes\n.*?(?=^ +- |\Z)"
+)
+UV_LATEST = re.compile(r"(?<![\w-])uv@latest(?![\w.+-])")
+UV_TOOL = re.compile(r"(?<![\w-])uv@[\w.+-]+")
+BUN_FALLBACK = re.compile(r"(steps\.impact\.outputs\.bun \|\| ')[^']*(')")
+
+
+def migrate_tool_pins(content: str) -> str:
+    """Hard Eng's own launcher, Bun and docs-only uv lines follow the table; a project's exact uv stays, `uv@latest` takes the pin."""
+    from tool_setup import TOOL_VERSIONS as versions
+
+    content = MISE_PACKAGE_LINE.sub(
+        lambda found: found[1] + versions["mise"] + found[2], content
+    )
+    uv = "uv@" + versions["uv"]
+    content = HARD_ENG_CHECK_STEP.sub(
+        lambda found: UV_LATEST.sub(uv, found[0]), content
+    )
+    content = DOCS_ONLY_STEP.sub(lambda found: UV_TOOL.sub(uv, found[0]), content)
+    return BUN_FALLBACK.sub(
+        lambda found: found[1] + versions["bun"] + found[2], content
     )
 
 

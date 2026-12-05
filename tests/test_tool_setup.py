@@ -1,5 +1,4 @@
 import fcntl
-import json
 import os
 import shutil
 import signal
@@ -7,16 +6,16 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from conftest import gate
+from tool_setup import TOOL_VERSIONS
 
 SOURCE = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 11, 10, 13, 45, tzinfo=UTC)
-WAIT = ["--exclude-newer", "2026-11-08T00:00:00Z"]
+MISE = TOOL_VERSIONS["mise"]
+BIOME = TOOL_VERSIONS["biome"]
 ISOLATED_TOOL_ENV = (
     "HARD_ENG_TOOLS_DIR",
     "MISE_STATE_DIR",
@@ -31,23 +30,14 @@ def isolate_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
 
 
-def fixed_cutoff(monkeypatch: pytest.MonkeyPatch) -> None:
-    import tool_setup
-
-    monkeypatch.setattr(tool_setup, "release_cutoff", lambda now=None: WAIT[1])
-
-
 BUN = """#!{python}
 import json, os, sys, time
 from pathlib import Path
 state = Path({state!r})
-if sys.argv[1] == "pm" and sys.argv[2] == "view":
-    if (state / "offline").exists():
-        raise SystemExit("network unreachable")
-    print(json.dumps((state / "latest").read_text().strip()))
-    raise SystemExit
 target = Path.cwd()
 package, version = sys.argv[-1].rsplit("@", 1)
+if (state / "offline").exists():
+    raise SystemExit("network unreachable")
 with (state / "adds").open("a") as log:
     log.write(version + "\\n")
 time.sleep(float(os.environ.get("FAKE_ADD_SECONDS", "0")))
@@ -67,10 +57,12 @@ binary.write_text(
 )
 binary.chmod(0o755)
 """
-PROVISION = """import sys
+PROVISION = """import os, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import tool_setup
+if os.environ.get("FAKE_MISE_PIN"):
+    tool_setup.TOOL_VERSIONS["mise"] = os.environ["FAKE_MISE_PIN"]
 tool_setup.provision_tools(
     Path(sys.argv[2]),
     [{"path": ".", "checks": [{"name": "secrets", "command": ["gitleaks"]}]}],
@@ -85,7 +77,6 @@ def registry(tmp_path: Path) -> Path:
     bin_directory = tmp_path / "bin"
     state.mkdir()
     bin_directory.mkdir()
-    (state / "latest").write_text("2026.9.13")
     bun = bin_directory / "bun"
     bun.write_text(BUN.format(python=sys.executable, state=str(state)))
     bun.chmod(0o755)
@@ -93,7 +84,7 @@ def registry(tmp_path: Path) -> Path:
 
 
 def launch(
-    tmp_path: Path, add_seconds: float = 0, quick: bool = False
+    tmp_path: Path, add_seconds: float = 0, quick: bool = False, pin: str = ""
 ) -> subprocess.Popen[str]:
     environment = {
         name: value
@@ -114,6 +105,7 @@ def launch(
             "RUNNER_TEMP": str(tmp_path / "runner"),
             "PATH": str(tmp_path / "bin") + os.pathsep + environment["PATH"],
             "FAKE_ADD_SECONDS": str(add_seconds),
+            "FAKE_MISE_PIN": pin,
         },
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -122,8 +114,10 @@ def launch(
     )
 
 
-def provision(tmp_path: Path, quick: bool = False) -> subprocess.CompletedProcess[str]:
-    process = launch(tmp_path, quick=quick)
+def provision(
+    tmp_path: Path, quick: bool = False, pin: str = ""
+) -> subprocess.CompletedProcess[str]:
+    process = launch(tmp_path, quick=quick, pin=pin)
     output, _ = process.communicate(timeout=60)
     return subprocess.CompletedProcess(process.args, process.returncode, output)
 
@@ -131,7 +125,7 @@ def provision(tmp_path: Path, quick: bool = False) -> subprocess.CompletedProces
 def launchers(tmp_path: Path) -> list[str]:
     return sorted(
         path.name
-        for path in (tmp_path / "runner/hard-eng-tools/mise-launcher").iterdir()
+        for path in (tmp_path / "runner/hard-eng-tools/pinned-mise-launcher").iterdir()
         if path.is_dir()
     )
 
@@ -140,13 +134,11 @@ def adds(registry: Path) -> list[str]:
     return (registry / "adds").read_text().split()
 
 
-def test_unchanged_latest_version_is_installed_once(
-    tmp_path: Path, registry: Path
-) -> None:
+def test_the_pinned_launcher_is_installed_once(tmp_path: Path, registry: Path) -> None:
     for _ in range(3):
         assert provision(tmp_path).returncode == 0
-    assert adds(registry) == ["2026.9.13"]
-    assert launchers(tmp_path) == ["2026.9.13"]
+    assert adds(registry) == [MISE]
+    assert launchers(tmp_path) == [MISE]
 
 
 def test_concurrent_checks_share_one_installation(
@@ -156,27 +148,31 @@ def test_concurrent_checks_share_one_installation(
     for process in processes:
         output, _ = process.communicate(timeout=60)
         assert process.returncode == 0, output
-    assert adds(registry) == ["2026.9.13"]
-    assert launchers(tmp_path) == ["2026.9.13"]
+    assert adds(registry) == [MISE]
+    assert launchers(tmp_path) == [MISE]
 
 
-def test_new_version_replaces_unheld_launchers_only(
+def test_alternating_pins_keep_their_launchers_and_older_ones_go(
     tmp_path: Path, registry: Path
 ) -> None:
     owned = tmp_path / "runner/hard-eng-tools"
     unrelated = owned / "bun/cache/earlier/pkg"
     unrelated.mkdir(parents=True)
-    (registry / "latest").write_text("2026.9.11")
-    assert provision(tmp_path).returncode == 0
-    with (owned / "mise-launcher/2026.9.11.lock").open("a") as running_check:
+    for version in ("2026.9.11", "2026.9.12", "2026.9.11", "2026.9.12"):
+        assert provision(tmp_path, pin=version).returncode == 0
+    assert adds(registry) == ["2026.9.11", "2026.9.12"]
+    with (owned / "pinned-mise-launcher/2026.9.11.lock").open("a") as running_check:
         fcntl.flock(running_check, fcntl.LOCK_SH)
-        for version in ("2026.9.12", "2026.9.13"):
-            (registry / "latest").write_text(version)
-            assert provision(tmp_path).returncode == 0
-            assert launchers(tmp_path) == ["2026.9.11", version]
-    assert provision(tmp_path).returncode == 0
-    assert launchers(tmp_path) == ["2026.9.13"]
-    assert adds(registry) == ["2026.9.11", "2026.9.12", "2026.9.13"]
+        for version in ("2026.9.13", "2026.9.14"):
+            assert provision(tmp_path, pin=version).returncode == 0
+        assert launchers(tmp_path) == [
+            "2026.9.11",
+            "2026.9.12",
+            "2026.9.13",
+            "2026.9.14",
+        ]
+    assert provision(tmp_path, pin="2026.9.14").returncode == 0
+    assert launchers(tmp_path) == ["2026.9.12", "2026.9.13", "2026.9.14"]
     assert unrelated.is_dir()
 
 
@@ -190,11 +186,15 @@ def test_failed_installation_leaves_no_launcher(
     assert "registry unavailable" in result.stdout or "installation check" in (
         result.stdout
     )
-    assert not list((tmp_path / "runner/hard-eng-tools/mise-launcher").glob("[!.]*/"))
-    assert not list((tmp_path / "runner/hard-eng-tools/mise-launcher").glob(".*"))
+    assert not list(
+        (tmp_path / "runner/hard-eng-tools/pinned-mise-launcher").glob("[!.]*/")
+    )
+    assert not list(
+        (tmp_path / "runner/hard-eng-tools/pinned-mise-launcher").glob(".*")
+    )
     (registry / marker).unlink()
     assert provision(tmp_path).returncode == 0
-    assert launchers(tmp_path) == ["2026.9.13"]
+    assert launchers(tmp_path) == [MISE]
 
 
 def test_interrupted_installation_is_replaced_cleanly(
@@ -208,28 +208,28 @@ def test_interrupted_installation_is_replaced_cleanly(
         time.sleep(0.05)
     os.killpg(interrupted.pid, signal.SIGKILL)
     interrupted.wait()
-    storage = tmp_path / "runner/hard-eng-tools/mise-launcher"
+    storage = tmp_path / "runner/hard-eng-tools/pinned-mise-launcher"
     assert [path.name[:9] for path in storage.iterdir() if path.is_dir()] == [
         ".staging-"
     ]
     assert provision(tmp_path).returncode == 0
-    assert [path.name for path in storage.iterdir() if path.is_dir()] == ["2026.9.13"]
+    assert [path.name for path in storage.iterdir() if path.is_dir()] == [MISE]
 
 
 def test_pnpm_era_launcher_folder_is_replaced(tmp_path: Path, registry: Path) -> None:
     import tool_setup
 
-    storage = tmp_path / "runner/hard-eng-tools/mise-launcher"
-    old = storage / "2026.9.13/node_modules/@jdxcode/mise/bin/mise"
+    storage = tmp_path / "runner/hard-eng-tools/pinned-mise-launcher"
+    old = storage / MISE / "node_modules/@jdxcode/mise/bin/mise"
     old.parent.mkdir(parents=True)
     old.write_text("#!/bin/sh\nexit 0\n")
     assert provision(tmp_path).returncode == 0
-    assert adds(registry) == ["2026.9.13"]
-    installed = storage / "2026.9.13" / tool_setup.MISE_BINARY
+    assert adds(registry) == [MISE]
+    installed = storage / MISE / tool_setup.MISE_BINARY
     assert installed.is_file()
     assert not old.exists()
     assert provision(tmp_path).returncode == 0
-    assert adds(registry) == ["2026.9.13"]
+    assert adds(registry) == [MISE]
 
 
 def test_tools_are_provisioned_outside_a_project_that_pins_bun(
@@ -326,16 +326,15 @@ def test_dead_code_gate_treats_console_script_targets_as_used(tmp_path: Path) ->
         'other = "demo.cli:run_app"\n'
     )
     command = ["vulture", "src", "--min-confidence", "60"]
-    assert tool_setup.managed_command(command, tmp_path, NOW) == [
+    assert tool_setup.managed_command(command, tmp_path) == [
         "uvx",
-        *WAIT,
-        "vulture@latest",
+        f"vulture@{TOOL_VERSIONS['vulture']}",
         *command[1:],
         "--ignore-names",
         "main,run_app",
     ]
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
-    assert tool_setup.managed_command(command, tmp_path, NOW)[4:] == command[1:]
+    assert tool_setup.managed_command(command, tmp_path)[2:] == command[1:]
 
 
 def test_quick_check_uses_installed_tools_while_offline(
@@ -343,10 +342,9 @@ def test_quick_check_uses_installed_tools_while_offline(
 ) -> None:
     assert provision(tmp_path).returncode == 0
     (registry / "offline").touch()
-    assert provision(tmp_path).returncode != 0
     result = provision(tmp_path, quick=True)
     assert result.returncode == 0, result.stdout
-    assert adds(registry) == ["2026.9.13"]
+    assert adds(registry) == [MISE]
 
 
 def test_tools_install_from_the_mise_host_when_github_refuses_release_lists(
@@ -384,104 +382,18 @@ def test_quick_check_runs_python_scanners_from_the_cache(
 ) -> None:
     import tool_setup
 
-    command = ["ruff", "check"]
+    ruff = f"ruff@{TOOL_VERSIONS['ruff']}"
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-    assert tool_setup.managed_command(command, now=NOW)[:3] == ["uvx", *WAIT]
+    assert tool_setup.managed_command(["ruff", "check"])[:2] == ["uvx", ruff]
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--quick"])
-    assert tool_setup.managed_command(command, now=NOW)[:4] == [
+    assert tool_setup.managed_command(["ruff", "check"])[:3] == [
         "uvx",
         "--offline",
-        *WAIT,
+        ruff,
     ]
 
 
-def test_parallel_scanners_run_the_version_found_once_before_them(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tool_setup
-
-    calls = fake_uvx(tmp_path, monkeypatch, "check")
-    tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
-    assert calls.read_text().splitlines() == [
-        f"--exclude-newer {WAIT[1]} ruff@latest --version"
-    ]
-    assert tool_setup.managed_command(["ruff", "check"])[3:5] == ["ruff@9.9.9", "check"]
-    assert tool_setup.managed_command(["semgrep", "scan"])[3:5] == [
-        "semgrep@1.187.0",
-        "scan",
-    ]
-
-
-def fake_uvx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: str) -> Path:
-    import tool_setup
-
-    calls = tmp_path / "calls.txt"
-    uvx = tmp_path / "bin/uvx"
-    uvx.parent.mkdir()
-    uvx.write_text(
-        "#!/bin/sh\n"
-        f'echo "$*" >> {calls}\n'
-        'for a in "$@"; do case "$a" in *@latest) echo "${a%@latest} 9.9.9";; esac; done\n'
-    )
-    uvx.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{uvx.parent}:{os.environ['PATH']}")
-    isolate_runner(tmp_path, monkeypatch)
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", argv])
-    monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
-    fixed_cutoff(monkeypatch)
-    return calls
-
-
-def test_a_full_check_looks_up_the_scanner_versions_and_stores_them(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tool_setup
-
-    calls = fake_uvx(tmp_path, monkeypatch, "check")
-    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
-    tool_setup.SCANNER_VERSIONS.clear()
-    tool_setup.pin_python_scanners(["ruff"], 30)
-    assert len(calls.read_text().splitlines()) == 3
-    stored = json.loads(tool_setup.scanner_store().read_text())
-    assert stored == {
-        "cutoff": WAIT[1],
-        "versions": {"ruff": "9.9.9", "vulture": "9.9.9"},
-    }
-
-
-def test_a_quick_check_reuses_the_scanner_versions_of_its_cutoff_hour(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tool_setup
-
-    calls = fake_uvx(tmp_path, monkeypatch, "check")
-    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--quick"])
-    tool_setup.SCANNER_VERSIONS.clear()
-    calls.unlink()
-    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
-    assert not calls.exists()
-    assert tool_setup.SCANNER_VERSIONS == {"ruff": "9.9.9", "vulture": "9.9.9"}
-    tool_setup.pin_python_scanners(["ruff", "zizmor"], 30)
-    assert len(calls.read_text().splitlines()) == 1
-
-
-def test_a_stored_value_that_is_no_version_is_dropped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import tool_setup
-
-    calls = fake_uvx(tmp_path, monkeypatch, "check")
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--quick"])
-    tool_setup.scanner_store().parent.mkdir(parents=True)
-    broken = {"cutoff": WAIT[1], "versions": {"ruff": "latest; rm -rf"}}
-    tool_setup.scanner_store().write_text(json.dumps(broken))
-    tool_setup.pin_python_scanners(["ruff"], 30)
-    assert tool_setup.SCANNER_VERSIONS == {"ruff": "9.9.9"}
-    assert len(calls.read_text().splitlines()) == 1
-
-
-def test_a_quick_check_names_the_full_check_when_uv_lost_a_stored_scanner(
+def test_a_quick_check_names_the_full_check_when_uv_lost_a_pinned_scanner(
     runner: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -496,24 +408,59 @@ def test_a_quick_check_names_the_full_check_when_uv_lost_a_stored_scanner(
     assert "uv's cache" not in capsys.readouterr().out
 
 
-def test_a_new_cutoff_hour_ends_the_stored_scanner_versions(
+FAKE_UVX = """#!{python}
+import sys
+from pathlib import Path
+state = Path({state!r})
+arguments = sys.argv[1:]
+tool = next(argument for argument in arguments if "@" in argument)
+with (state / "calls").open("a") as log:
+    log.write(" ".join(arguments) + "\\n")
+if (state / "down").exists() or ("--offline" in arguments and not (state / tool).exists()):
+    raise SystemExit(1)
+(state / tool).touch()
+"""
+
+
+def test_a_new_pin_is_installed_online_once_before_quick_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import tool_setup
 
-    calls = fake_uvx(tmp_path, monkeypatch, "check")
-    tool_setup.pin_python_scanners(["ruff"], 30)
+    state = tmp_path / "state"
+    state.mkdir()
+    uvx = tmp_path / "bin/uvx"
+    uvx.parent.mkdir()
+    uvx.write_text(FAKE_UVX.format(python=sys.executable, state=str(state)))
+    uvx.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{uvx.parent}{os.pathsep}{os.environ['PATH']}")
+    isolate_runner(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--quick"])
-    monkeypatch.setattr(
-        tool_setup, "release_cutoff", lambda now=None: "2026-11-08T14:00:00Z"
+    ruff, vulture = (f"{name}@{TOOL_VERSIONS[name]}" for name in ("ruff", "vulture"))
+    tool_setup.warm_scanner_cache(["ruff", "vulture"], 30)
+    assert sorted((state / "calls").read_text().splitlines()) == sorted(
+        [
+            f"--offline {ruff} --version",
+            f"{ruff} --version",
+            f"--offline {vulture} --version",
+            f"{vulture} --version",
+        ]
     )
-    tool_setup.pin_python_scanners(["ruff"], 30)
-    assert len(calls.read_text().splitlines()) == 2
-    stored = json.loads(tool_setup.scanner_store().read_text())
-    assert stored["cutoff"] == "2026-11-08T14:00:00Z"
-    tool_setup.scanner_store().write_text("not json")
-    tool_setup.pin_python_scanners(["ruff"], 30)
-    assert len(calls.read_text().splitlines()) == 3
+    (state / "calls").unlink()
+    tool_setup.warm_scanner_cache(["ruff", "vulture"], 30)
+    assert not (state / "calls").exists()
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "other-uv-cache"))
+    tool_setup.warm_scanner_cache(["ruff"], 30)
+    assert (state / "calls").read_text().splitlines() == [f"--offline {ruff} --version"]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UV_CACHE_DIR", "relative-uv-cache")
+    tool_setup.warm_scanner_cache(["ruff"], 30)
+    cache = Path(tool_setup.scanner_uv_env()["UV_CACHE_DIR"])
+    assert cache == tmp_path / "relative-uv-cache"
+    assert (cache / "hard-eng-warmed" / ruff).is_file()
+    (state / "down").touch()
+    with pytest.raises(ValueError, match="Tools are not installed yet"):
+        tool_setup.warm_scanner_cache(["zizmor"], 30)
 
 
 def test_configured_uvx_scanners_are_pinned_like_bare_ones(
@@ -522,24 +469,29 @@ def test_configured_uvx_scanners_are_pinned_like_bare_ones(
     import tool_setup
     from gate_config import Group
 
-    pinned: list[str] = []
-
-    def pin(names: list[str], timeout: float) -> None:
-        del timeout
-        pinned.extend(names)
+    batches: list[list[str]] = []
 
     def batch(selected: list[str], timeout: float) -> None:
-        del selected, timeout
+        del timeout
+        batches.append(selected)
 
-    monkeypatch.setattr(tool_setup, "pin_python_scanners", pin)
     monkeypatch.setattr(tool_setup, "provision_batch", batch)
-    monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {"ruff": "9.9.9"})
+
+    def uv_not_from_mise() -> bool:
+        return False
+
+    monkeypatch.setattr(tool_setup, "_uv_from_mise", uv_not_from_mise)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     command = ["uvx", "ruff@latest", "check", "src"]
     group: Group = {"path": ".", "checks": [{"name": "lint", "command": command}]}
     tool_setup.provision_tools(tmp_path, [group], 30)
-    assert pinned == ["ruff"]
-    assert tool_setup.managed_command(command)[3:] == ["ruff@9.9.9", "check", "src"]
+    assert batches == [[tool_setup.package_spec("uv")]]
+    assert tool_setup.managed_command(command) == [
+        "uvx",
+        f"ruff@{TOOL_VERSIONS['ruff']}",
+        "check",
+        "src",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -712,7 +664,7 @@ def test_checkouts_on_different_revisions_keep_their_own_shims(
     old = tmp_path / "tmp/hard-eng-tools"
     (old / "bun-node").mkdir(parents=True)
     (old / "bun-node/node").write_text("#!/bin/sh\nexit 0\n")
-    old_launcher = old / "mise-launcher/2026.9.13/node_modules"
+    old_launcher = old / f"pinned-mise-launcher/{MISE}/node_modules"
     shutil.copytree(SOURCE / ".hooks", tmp_path / "a/.hooks")
     shutil.copytree(SOURCE / ".hooks", tmp_path / "b/.hooks")
     other = tmp_path / "b/.hooks/bun_reach.py"
@@ -749,12 +701,11 @@ def test_checkouts_on_different_revisions_keep_their_own_shims(
     assert len({a_shim, b_shim, str(old / "bun-node/node")}) == 3
     assert "# other revision" not in a_script and "# other revision" in b_script
     assert Path(a_shim).read_text() == a_script
-    assert adds(registry) == ["2026.9.13"]
+    assert adds(registry) == [MISE]
     assert not old_launcher.exists()
 
 
 def test_a_running_check_never_reads_a_partly_written_file(tmp_path: Path) -> None:
-    import threading
 
     import tool_setup
 
@@ -886,34 +837,34 @@ import json, os, shutil, sys
 from pathlib import Path
 state = Path({state!r})
 arguments = sys.argv[2:]
-age = "offline" if "MISE_OFFLINE" in os.environ else os.environ["MISE_MINIMUM_RELEASE_AGE"]
 with (state / "calls").open("a") as log:
-    log.write(arguments[0] + " " + age + "\\n")
+    log.write(arguments[0] + (" offline" if "MISE_OFFLINE" in os.environ else "") + "\\n")
 tool = Path(os.environ["MISE_DATA_DIR"], "installs/npm-biomejs-biome")
-version = "2.0.1" if age == "2d" else "2.0.2"
+version = arguments[-1].rpartition("@")[2]
 if arguments[0] == "uninstall":
     shutil.rmtree(tool)
 elif arguments[0] == "install":
     biome = tool / version / "bin/biome"
     biome.parent.mkdir(parents=True, exist_ok=True)
     error = "Error: Cannot find module '@biomejs/cli-test/biome'"
+    once = state / "broken-once"
+    broken = (state / "broken-always").exists() or once.exists()
+    once.unlink(missing_ok=True)
     biome.write_text(
         f"#!/bin/sh\\necho \\"{{error}}\\" >&2\\nexit 1\\n"
-        if (state / f"broken-{{version}}").exists()
+        if broken
         else f"#!/bin/sh\\necho {{version}}\\n"
     )
     biome.chmod(0o755)
-    (tool / "latest").unlink(missing_ok=True)
-    (tool / "latest").symlink_to(version)
 elif arguments[0] == "env":
-    print(json.dumps({{"PATH": str(tool / "latest/bin")}}))
+    print(json.dumps({{"PATH": str(tool / version / "bin")}}))
 """
 
 
 def provision_biome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quick: bool = False
 ) -> None:
-    """Provision Biome with a fake mise whose age-limited release is 2.0.1."""
+    """Provision Biome with a fake mise that installs the pinned version."""
     from collections.abc import Generator
     from contextlib import contextmanager
 
@@ -931,11 +882,11 @@ def provision_biome(
     def installed(*_arguments: object) -> Generator[Path]:
         yield mise
 
-    def newest(_launchers: Path) -> Path:
+    def pinned(_launchers: Path) -> Path:
         return launcher
 
     monkeypatch.setattr(tool_setup, "mise_launcher", installed)
-    monkeypatch.setattr(tool_setup, "newest_launcher", newest)
+    monkeypatch.setattr(tool_setup, "pinned_launcher", pinned)
     monkeypatch.setattr(
         sys, "argv", ["hard-eng.py", "check", *(["--quick"] if quick else [])]
     )
@@ -950,48 +901,46 @@ def provision_biome(
     tool_setup.provision_tools(tmp_path, [biome], 30)
 
 
-def test_a_release_without_its_platform_binary_is_replaced_by_the_newest(
+def test_a_broken_install_is_replaced_by_a_clean_one_of_the_same_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "broken-2.0.1").touch()
+    (tmp_path / "broken-once").touch()
     provision_biome(tmp_path, monkeypatch)
     assert (
         subprocess.run(["biome"], check=False, capture_output=True, text=True).stdout
-        == "2.0.2\n"
+        == f"{BIOME}\n"
     )
     assert (tmp_path / "calls").read_text().splitlines() == [
-        "install 2d",
-        "env 2d",
-        "uninstall 0",
-        "install 0",
-        "env 0",
+        "install",
+        "env",
+        "uninstall",
+        "install",
+        "env",
     ]
 
 
 def test_a_tool_still_broken_after_reinstall_names_what_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "broken-2.0.1").touch()
-    (tmp_path / "broken-2.0.2").touch()
+    (tmp_path / "broken-always").touch()
     with pytest.raises(ValueError) as error:
         provision_biome(tmp_path, monkeypatch)
     assert str(error.value) == (
-        "tool install broken: biome 2.0.2 missing @biomejs/cli-test/biome"
+        f"tool install broken: biome {BIOME} missing @biomejs/cli-test/biome"
     )
 
 
 def test_quick_check_repairs_a_broken_installed_tool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "broken-2.0.1").touch()
-    (tmp_path / "broken-2.0.2").touch()
+    (tmp_path / "broken-always").touch()
     with pytest.raises(ValueError):
         provision_biome(tmp_path, monkeypatch)
-    (tmp_path / "broken-2.0.2").unlink()
+    (tmp_path / "broken-always").unlink()
     (tmp_path / "calls").unlink()
     provision_biome(tmp_path, monkeypatch, quick=True)
     assert (
         subprocess.run(["biome"], check=False, capture_output=True, text=True).stdout
-        == "2.0.2\n"
+        == f"{BIOME}\n"
     )
     assert (tmp_path / "calls").read_text().splitlines()[0] == "env offline"

@@ -24,6 +24,9 @@ import tidy_guards
 import tool_setup
 from conftest import OLD, commit, git, init
 from test_tidy import age, age_folders, linked, tidy
+from tool_setup import TOOL_VERSIONS
+
+BIOME = TOOL_VERSIONS["biome"]
 
 
 def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
@@ -41,10 +44,15 @@ def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
     ):
         (legacy / name / "mise").mkdir(parents=True)
         (legacy / name / "checkout").write_text(str(owner))
-    old_tool = shared / "shared/mise/data/installs/npm-biomejs-biome"
-    (old_tool / "1.0.0").mkdir(parents=True)
-    (old_tool / "2.0.0").mkdir(parents=True)
-    (old_tool / "latest").symlink_to("2.0.0")
+    installs = shared / "shared/mise/data/installs"
+    old_tool = installs / "npm-biomejs-biome"
+    for minutes, version in enumerate(("1.1.0", "1.0.0", "0.9.0", BIOME)):
+        (old_tool / version).mkdir(parents=True)
+        stamp = time.time() - minutes * 60
+        os.utime(old_tool / version, (stamp, stamp))
+    (old_tool / "latest").symlink_to("0.9.0")
+    (installs / "node/20.1.0").mkdir(parents=True)
+    (installs / ".mise-installs.toml").write_text("")
 
     monkeypatch.setattr(tool_setup, "CHECKOUT", first.resolve())
     monkeypatch.setattr(tool_setup, "HELD", [])
@@ -59,7 +67,10 @@ def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
 
     assert store_a == store_b == shared / "shared"
     assert sorted(path.name for path in legacy.iterdir()) == []
-    assert sorted(path.name for path in old_tool.iterdir()) == ["2.0.0", "latest"]
+    assert sorted(path.name for path in old_tool.iterdir()) == sorted(
+        ["1.0.0", "1.1.0", BIOME]
+    )
+    assert (installs / "node/20.1.0").is_dir()
 
 
 def test_release_cutoff_floors_to_the_utc_day() -> None:
@@ -89,17 +100,10 @@ def test_managed_uvx_scanners_use_the_shared_scanner_uv_cache_outside_ci(
     expected = _configure_scanner_cache(tmp_path, monkeypatch)
     assert tool_setup.scanner_uv_env({})["UV_CACHE_DIR"] == expected
 
-    seen: list[str | None] = []
-
-    def fake_run(
-        command: list[str], *, env: dict[str, str] | None = None, **_: object
-    ) -> subprocess.CompletedProcess[str]:
-        seen.append(None if env is None else env.get("UV_CACHE_DIR"))
-        return subprocess.CompletedProcess(command, 0, "ruff 9.9.9\n", "")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert tool_setup.scanner_version("ruff", False, 30) == "9.9.9"
-    assert seen == [expected]
+    assert tool_setup.command_uv_env(["uvx", "ruff@9.9.9"], {}) == {
+        "UV_CACHE_DIR": expected
+    }
+    assert tool_setup.command_uv_env(["uv", "run"], {}) == {}
 
     gate_seen: list[str | None] = []
 
@@ -407,32 +411,19 @@ def test_use_installed_tools_holds_launcher_and_install_locks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = tmp_path / "shared"
-    launchers = storage / "mise-launcher"
-    stale = launchers / "2026.11.15"
+    launchers = storage / "pinned-mise-launcher"
     current = launchers / "2026.11.14"
-    for directory in (stale, current):
-        binary = directory / tool_setup.MISE_BINARY
-        binary.parent.mkdir(parents=True)
-        binary.write_text("#!/bin/sh\nexit 0\n")
-        binary.chmod(0o755)
+    monkeypatch.setitem(tool_setup.TOOL_VERSIONS, "mise", current.name)
+    binary = current / tool_setup.MISE_BINARY
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\nexit 0\n")
+    binary.chmod(0o755)
     data = storage / "mise/data"
-    tool_bin = data / "installs/npm-biomejs-biome/2.0.1/bin"
+    tool_bin = data / f"installs/npm-biomejs-biome/{BIOME}/bin"
     tool_bin.mkdir(parents=True)
-    (data / "installs/npm-biomejs-biome/latest").symlink_to("2.0.1")
     biome = tool_bin / "biome"
-    biome.write_text("#!/bin/sh\necho 2.0.1\n")
+    biome.write_text(f"#!/bin/sh\necho {BIOME}\n")
     biome.chmod(0o755)
-
-    real_newest = tool_setup.newest_launcher
-    picks = 0
-
-    def racing_newest(folder: Path) -> Path | None:
-        nonlocal picks
-        picked = real_newest(folder)
-        picks += 1
-        if picks == 1 and picked == stale:
-            shutil.rmtree(stale)
-        return picked
 
     locks_held: list[bool] = []
 
@@ -446,22 +437,19 @@ def test_use_installed_tools_holds_launcher_and_install_locks(
                 else:
                     locks_held.append(False)
                     fcntl.flock(probe, fcntl.LOCK_UN)
-        latest_bin = str(data / "installs/npm-biomejs-biome/latest/bin")
         return subprocess.CompletedProcess(
-            command, 0, json.dumps({"PATH": latest_bin}), ""
+            command, 0, json.dumps({"PATH": str(tool_bin)}), ""
         )
 
-    monkeypatch.setattr(tool_setup, "newest_launcher", racing_newest)
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setenv("PATH", os.environ["PATH"])
     ok = tool_setup.use_installed_tools(
-        ["npm:@biomejs/biome@latest"],
+        [f"npm:@biomejs/biome@{BIOME}"],
         storage,
         {"MISE_DATA_DIR": str(data)},
         30,
     )
     assert ok
-    assert picks == 2
     assert locks_held == [True, True]
     assert os.environ["PATH"].split(os.pathsep)[0] == str(tool_bin.resolve())
 
@@ -476,6 +464,7 @@ def test_broken_tool_reinstall_uninstalls_only_the_broken_version(
     working.mkdir(parents=True)
     (working / "biome").write_text("#!/bin/sh\necho 2.0.0\n")
     (working / "biome").chmod(0o755)
+    (tmp_path / "broken-once").touch()
 
     mise = tmp_path / "bin/mise"
     mise.parent.mkdir(parents=True)
@@ -488,38 +477,36 @@ def test_broken_tool_reinstall_uninstalls_only_the_broken_version(
         "with (state / 'commands').open('a') as log:\n"
         "    log.write(' '.join(args) + '\\n')\n"
         "tool = Path(os.environ['MISE_DATA_DIR'], 'installs/npm-biomejs-biome')\n"
-        "age = os.environ['MISE_MINIMUM_RELEASE_AGE']\n"
-        "version = '2.0.1' if age == '2d' else '2.0.2'\n"
+        "version = args[-1].rsplit('@', 1)[1]\n"
         "if args[0] == 'uninstall':\n"
         "    for spec in args[1:]:\n"
         "        shutil.rmtree(tool / spec.rsplit('@', 1)[1])\n"
         "elif args[0] == 'install':\n"
         "    bin_dir = tool / version / 'bin'\n"
         "    bin_dir.mkdir(parents=True, exist_ok=True)\n"
-        "    script = '#!/bin/sh\\nexit 1\\n' if version == '2.0.1' else '#!/bin/sh\\necho 2.0.2\\n'\n"
+        "    once = state / 'broken-once'\n"
+        "    script = '#!/bin/sh\\nexit 1\\n' if once.exists() else f'#!/bin/sh\\necho {version}\\n'\n"
+        "    once.unlink(missing_ok=True)\n"
         "    (bin_dir / 'biome').write_text(script)\n"
         "    (bin_dir / 'biome').chmod(0o755)\n"
-        "    (tool / 'latest').unlink(missing_ok=True)\n"
-        "    (tool / 'latest').symlink_to(version)\n"
         "elif args[0] == 'env':\n"
-        "    print(json.dumps({'PATH': str(tool / 'latest/bin')}))\n"
+        "    print(json.dumps({'PATH': str(tool / version / 'bin')}))\n"
     )
     mise.chmod(0o755)
     monkeypatch.setenv("PATH", os.environ["PATH"])
     tool_setup._install_and_export(
-        ["npm:@biomejs/biome@latest"],
+        [f"npm:@biomejs/biome@{BIOME}"],
         storage,
         {"PATH": os.environ["PATH"], "MISE_DATA_DIR": str(data)},
         mise,
         30,
     )
     commands = (tmp_path / "commands").read_text().splitlines()
-    assert "uninstall npm:@biomejs/biome@2.0.1" in commands
+    assert f"uninstall npm:@biomejs/biome@{BIOME}" in commands
     assert not any("--all" in line for line in commands)
     assert (working / "biome").is_file()
-    assert not (installs / "2.0.1").exists()
     assert os.environ["PATH"].split(os.pathsep)[0] == str(
-        (installs / "2.0.2/bin").resolve()
+        (installs / f"{BIOME}/bin").resolve()
     )
 
 
@@ -574,31 +561,6 @@ def test_a_bun_that_only_mise_installed_stays_reachable_for_the_npm_installs(
     assert shutil.which("bun", path=plain["PATH"]) == str(outside / "bun")
 
 
-def test_pin_python_scanners_runs_concurrently_and_records_deterministic_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import threading
-
-    barrier = threading.Barrier(2, timeout=5)
-
-    def probe(name: str, _offline: bool, _timeout: float) -> str:
-        barrier.wait()
-        return "2.0.0" if name == "vulture" else "1.0.0"
-
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
-    monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
-    monkeypatch.setattr(tool_setup, "scanner_version", probe)
-    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
-    monkeypatch.delenv("HARD_ENG_TOOLS_DIR", raising=False)
-    for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
-        monkeypatch.delenv(key, raising=False)
-    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
-    assert list(tool_setup.SCANNER_VERSIONS.items()) == [
-        ("ruff", "1.0.0"),
-        ("vulture", "2.0.0"),
-    ]
-
-
 def test_provision_tools_skips_uv_when_already_provided_by_mise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -617,11 +579,7 @@ def test_provision_tools_skips_uv_when_already_provided_by_mise(
     def fake_batch(batch: list[str], _timeout: float) -> None:
         seen.append(list(batch))
 
-    def fake_pin(_names: list[str], _timeout: float) -> None:
-        return None
-
     monkeypatch.setattr(tool_setup, "provision_batch", fake_batch)
-    monkeypatch.setattr(tool_setup, "pin_python_scanners", fake_pin)
     groups: list[Group] = [
         {"path": ".", "checks": [{"name": "lock", "command": ["uv", "sync"]}]}
     ]
@@ -631,7 +589,7 @@ def test_provision_tools_skips_uv_when_already_provided_by_mise(
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("__MISE_DIFF", raising=False)
     tool_setup.provision_tools(tmp_path, groups, 30)
-    assert seen == [["uv@latest"]]
+    assert seen == [[tool_setup.package_spec("uv")]]
 
     seen.clear()
     monkeypatch.setenv("__MISE_DIFF", "1")
@@ -647,7 +605,7 @@ def test_provision_tools_skips_uv_when_already_provided_by_mise(
     seen.clear()
     monkeypatch.setenv("PATH", f"{other_bin}{os.pathsep}{os.environ['PATH']}")
     tool_setup.provision_tools(tmp_path, groups, 30)
-    assert seen == [["uv@latest"]]
+    assert seen == [[tool_setup.package_spec("uv")]]
 
 
 def test_persistent_tool_folder_precedence_and_consumers(
@@ -672,10 +630,6 @@ def test_persistent_tool_folder_precedence_and_consumers(
     monkeypatch.setenv("RUNNER_TEMP", str(runner_temp))
 
     assert tool_setup.persistent_tool_folder() == runner_temp / "hard-eng-tools"
-    assert (
-        tool_setup.scanner_store()
-        == runner_temp / "hard-eng-tools/scanner-versions.json"
-    )
     assert readers.tool_folder() == runner_temp / "hard-eng-tools"
 
     monkeypatch.setenv("MISE_DATA_DIR", str(runner_temp / "hard-eng-tools/mise/data"))
@@ -683,17 +637,15 @@ def test_persistent_tool_folder_precedence_and_consumers(
 
     monkeypatch.setenv("MISE_STATE_DIR", str(outside))
     assert tool_setup.persistent_tool_folder() == outside / "hard-eng"
-    assert tool_setup.scanner_store() == outside / "hard-eng/scanner-versions.json"
     assert readers.tool_folder() == outside / "hard-eng"
 
     monkeypatch.setenv("HARD_ENG_TOOLS_DIR", str(custom))
     assert tool_setup.persistent_tool_folder() == custom
-    assert tool_setup.scanner_store() == custom / "scanner-versions.json"
     assert readers.tool_folder() == custom
 
     seen_launchers: list[Path | None] = []
 
-    def fake_provision_latest(
+    def fake_provision_pinned(
         _batch: list[str],
         _storage: Path,
         _env: dict[str, str],
@@ -702,9 +654,9 @@ def test_persistent_tool_folder_precedence_and_consumers(
     ) -> None:
         seen_launchers.append(launchers)
 
-    monkeypatch.setattr(tool_setup, "provision_latest", fake_provision_latest)
+    monkeypatch.setattr(tool_setup, "provision_pinned", fake_provision_pinned)
     tool_setup.provision_batch(["aqua:gitleaks/gitleaks@latest"], 30, offline=False)
-    assert seen_launchers == [custom / "mise-launcher"]
+    assert seen_launchers == [custom / "pinned-mise-launcher"]
 
 
 def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
