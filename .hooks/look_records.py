@@ -455,6 +455,18 @@ def combined(
     return record
 
 
+UNKNOWN_PICTURE = "an earlier picture"
+
+
+def _carried_names(entries: list[dict[str, object]]) -> dict[str, str]:
+    """The file of each frame name that only carried entries use; a name that two carried files share names no picture."""
+    files: dict[str, set[str]] = {}
+    for item in entries:
+        if "carried_from" in item:
+            files.setdefault(str(item.get("name")), set()).add(str(item.get("file")))
+    return {name: next(iter(named)) for name, named in files.items() if len(named) == 1}
+
+
 def earlier_findings(
     root: Path,
     head: str,
@@ -475,6 +487,7 @@ def earlier_findings(
             for item in entries
             if "carried_from" not in item
         }
+        carried = _carried_names(entries)
         recorded = {str(item.get("file")) for item in entries}
         unclaimed = [
             file for file in current if file not in claimed and file in recorded
@@ -485,9 +498,13 @@ def earlier_findings(
             continue
         names = [current[file] for file in files]
 
-        def now(found: re.Match[str], table: dict[str, str] = then) -> str:
-            file = table.get(found[0], found[0])
-            return current.get(file, file)
+        def now(
+            found: re.Match[str],
+            table: dict[str, str] = then,
+            other: dict[str, str] = carried,
+        ) -> str:
+            file = table.get(found[0]) or other.get(found[0])
+            return current.get(file, file) if file else UNKNOWN_PICTURE
 
         lines = [
             *cast(list[str], record.get("rules", [])),
