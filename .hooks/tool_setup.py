@@ -94,6 +94,8 @@ OTHER_ROLE_TOOLS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     ("javascript", "types"): (("tsgo",), ""),
 }
 SCANNER_VERSIONS: dict[str, str] = {}
+# Semgrep 1.188.0 misses 22 await-in-loop findings that 1.187.0 reports; a bump lands only with the hot-path tests passing.
+PINNED_SCANNERS: dict[str, str] = {"semgrep": "1.187.0"}
 # The platform package installs without the npm-only preinstall of @jdxcode/mise.
 MISE_PACKAGE = "@jdxcode/mise-{}-{}".format(
     {"darwin": "darwin", "linux": "linux"}[sys.platform],
@@ -226,7 +228,7 @@ def managed_command(
         )
     if command[0] in MANAGED_PYTHON_SCANNERS:
         offline = ["--offline"] if quick_mode() else []
-        version = SCANNER_VERSIONS.get(command[0])
+        version = PINNED_SCANNERS.get(command[0]) or SCANNER_VERSIONS.get(command[0])
         tool = f"{command[0]}@{version or 'latest'}"
         wait = ["--exclude-newer", release_cutoff(now)]
         return ["uvx", *offline, *wait, tool, *command[1:]]
@@ -436,6 +438,8 @@ def pin_python_scanners(names: list[str], timeout: float) -> None:
     stored = stored_scanner_versions(cutoff)
     pending: list[str] = []
     for name in names:
+        if name in PINNED_SCANNERS:
+            continue
         if quick and name in stored:
             SCANNER_VERSIONS[name] = stored[name]
         else:

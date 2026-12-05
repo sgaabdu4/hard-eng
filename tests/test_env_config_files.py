@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import base64
+import json
+from pathlib import Path
 
+import env_config
 import env_config_parity as parity
 import env_config_values as values
+from test_env_config import SENTRY_DSN
 
 
 def _jwt_sample() -> str:
@@ -253,3 +257,191 @@ def test_only_production_must_be_isolated_and_account_level_ids_may_be_shared() 
         "share the same projectId value; production needs its own" in f
         for f in findings
     )
+
+
+def _sentry(dsn: object, environment: object = "unset") -> dict[str, object]:
+    sentry: dict[str, object] = {"dsn": dsn}
+    if environment != "unset":
+        sentry["environment"] = environment
+    return {"apiUrl": "https://example.com", "sentry": sentry}
+
+
+def _env_file_findings(root: Path, files: dict[str, dict[str, object]]) -> list[str]:
+    names = []
+    for env, data in files.items():
+        path = f"environments/{env}.json"
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(json.dumps(data), encoding="utf-8")
+        names.append(path)
+    declared = list(files)
+    return env_config.validate_env_files(root, names, {}, declared, declared)[1]
+
+
+def _local() -> dict[str, object]:
+    return {
+        "apiUrl": "http://localhost:8787",
+        "sentry": {"dsn": None, "environment": "local"},
+    }
+
+
+def _hosted(env: str) -> dict[str, object]:
+    return {
+        "apiUrl": f"https://{env}.example.com",
+        "sentry": {"dsn": SENTRY_DSN, "environment": env},
+    }
+
+
+def test_a_hosted_environment_without_a_sentry_dsn_fails(tmp_path: Path) -> None:
+    plain: dict[str, object] = {"apiUrl": "https://example.com"}
+    findings = _env_file_findings(
+        tmp_path,
+        {
+            "local": {"apiUrl": "http://localhost:8787"},
+            "staging": {"apiUrl": "https://staging.example.com"},
+            "production": plain,
+        },
+    )
+    assert findings == [
+        'environments/production.json:1 holds no Sentry DSN; add sentry.dsn and sentry.environment set to "production"',
+        'environments/staging.json:1 holds no Sentry DSN; add sentry.dsn and sentry.environment set to "staging"',
+    ]
+
+
+def test_a_sentry_dsn_tagged_with_another_environment_fails(tmp_path: Path) -> None:
+    staging_tag = (
+        'environments/staging.json:1 holds a Sentry DSN at sentry.dsn but sentry.environment is not "staging"; '
+        'set sentry.environment to "staging"'
+    )
+    wrong = _env_file_findings(
+        tmp_path,
+        {
+            "local": _local(),
+            "staging": _sentry(SENTRY_DSN, "production"),
+            "production": _hosted("production"),
+        },
+    )
+    assert staging_tag in wrong
+    missing = _env_file_findings(
+        tmp_path,
+        {
+            "local": _local(),
+            "staging": _sentry(SENTRY_DSN),
+            "production": _hosted("production"),
+        },
+    )
+    assert staging_tag in missing
+
+
+def test_local_must_hold_the_sentry_dsn_as_null(tmp_path: Path) -> None:
+    sending = _env_file_findings(
+        tmp_path,
+        {
+            "local": _sentry(SENTRY_DSN, "local"),
+            "production": _hosted("production"),
+        },
+    )
+    assert sending == [
+        "environments/local.json:1 must hold sentry.dsn as null so local sends no errors; set it to null"
+    ]
+    quiet = _env_file_findings(
+        tmp_path, {"local": _local(), "production": _hosted("production")}
+    )
+    assert quiet == []
+
+
+def test_a_local_only_project_needs_no_sentry_dsn(tmp_path: Path) -> None:
+    findings = _env_file_findings(tmp_path, {"local": {"apiUrl": "http://localhost"}})
+    assert findings == []
+
+
+def test_a_self_hosted_sentry_dsn_passes(tmp_path: Path) -> None:
+    own_host = "https://0123456789abcdef0123456789abcdef@errors.example.com/12"
+    findings = _env_file_findings(
+        tmp_path,
+        {
+            "local": _local(),
+            "production": _sentry(own_host, "production"),
+        },
+    )
+    assert findings == []
+
+
+def _apps(env: str, dsn: object, tag: object) -> dict[str, object]:
+    return {
+        "apiUrl": f"https://{env}.example.com",
+        "apps": [{"name": "web", "sentry": {"dsn": dsn, "environment": tag}}],
+    }
+
+
+def test_a_sentry_dsn_inside_an_array_entry_is_checked_with_its_own_tag(
+    tmp_path: Path,
+) -> None:
+    only_array = _env_file_findings(
+        tmp_path,
+        {
+            "local": _apps("local", None, "local"),
+            "production": _apps("production", SENTRY_DSN, "production"),
+        },
+    )
+    assert only_array == []
+
+    wrong_tag = _apps("production", SENTRY_DSN, "staging")
+    wrong_tag["sentry"] = {"dsn": SENTRY_DSN, "environment": "production"}
+    local = _apps("local", None, "local")
+    local["sentry"] = {"dsn": None, "environment": "local"}
+    findings = _env_file_findings(tmp_path, {"local": local, "production": wrong_tag})
+    assert findings == [
+        'environments/production.json:1 holds a Sentry DSN at apps.[].sentry.dsn but apps.[].sentry.environment is not "production"; set apps.[].sentry.environment to "production"'
+    ]
+
+    live_local = _apps("local", SENTRY_DSN, "local")
+    live_local["sentry"] = {"dsn": None, "environment": "local"}
+    prod = _apps("production", SENTRY_DSN, "production")
+    prod["sentry"] = {"dsn": SENTRY_DSN, "environment": "production"}
+    sending = _env_file_findings(tmp_path, {"local": live_local, "production": prod})
+    assert sending == [
+        "environments/local.json:1 must hold apps.[].sentry.dsn as null so local sends no errors; set it to null"
+    ]
+
+
+def test_a_sentry_dsn_with_a_trailing_slash_or_no_scheme_fails(tmp_path: Path) -> None:
+    for stored in (SENTRY_DSN + "/", SENTRY_DSN.removeprefix("https:")):
+        findings = _env_file_findings(
+            tmp_path,
+            {
+                "local": _local(),
+                "production": _sentry(stored, "production"),
+            },
+        )
+        assert findings == [
+            (
+                "environments/production.json:1 holds a Sentry DSN at sentry.dsn that SDKs cannot read; "
+                "write it as https://<key>@<host>/<project id> with no trailing slash"
+            )
+        ]
+    plain_http = "http://0123456789abcdef@errors.example.com/12"
+    assert (
+        _env_file_findings(
+            tmp_path,
+            {"local": _local(), "production": _sentry(plain_http, "production")},
+        )
+        == []
+    )
+
+
+def test_the_missing_dsn_advice_names_the_path_other_environments_use(
+    tmp_path: Path,
+) -> None:
+    findings = _env_file_findings(
+        tmp_path,
+        {
+            "local": {"sentryDsn": None, "environment": "local"},
+            "staging": {"sentryDsn": SENTRY_DSN, "environment": "staging"},
+            "production": {"apiUrl": "https://example.com"},
+        },
+    )
+    assert (
+        'environments/production.json:1 holds no Sentry DSN; add one at sentryDsn with environment set to "production"'
+        in findings
+    )
+    assert not any("sentry.dsn" in finding for finding in findings)

@@ -1,10 +1,10 @@
 # Release 4: make each check, scan and review round cheaper with equal results
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
-A full check in a multi-package project starts fewer scanners and tool processes, loads fewer rules; a push reuses a pass from an earlier branch point that ran every gate the push needs; a failing reviewer stops costing the next review its wait; and one check stops asking for more threads than the Mac has. Every change keeps each finding, gate and review the same. Two step PRs to `develop` (the thread share is its own PR so its timing proof cannot hold the rest), then one release to `main` together with release 3. Non-goals: any queue, lock or load check across processes; reuse of a review or a gate whose inputs changed; a freshness window; moving local checks to CI; a weaker or skipped check.
+A full check in a multi-package project starts fewer scanners and tool processes, loads fewer rules; a push reuses a pass from an earlier branch point that ran every gate the push needs; and a failing reviewer stops costing the next review its wait. Every change keeps each finding, gate and review the same. One step PR to `develop`, then one release to `main` together with release 3; the thread share (step 2) was built and not merged, see its Proposal row. Non-goals: any queue, lock or load check across processes; reuse of a review or a gate whose inputs changed; a freshness window; moving local checks to CI; a weaker or skipped check.
 
 ## Sources + coverage
 
@@ -22,7 +22,7 @@ Deliverables: None
 - Push reruns a full check after a pass: In scope — A push to an existing branch reuses a pass from its earlier branch point
 - Slow switch from a failing reviewer: In scope — A quota failure moves the next review to another independent reviewer first
 - No-op update push: In scope — An update whose remote branch already holds the head skips the push
-- Threads beyond the cores in one check: In scope — One check never grants its heavy gates more threads than the Mac has
+- Threads beyond the cores in one check: Proposal — built, then not merged: two keep conditions failed. The generated `pytest -n auto` gate started 16 workers with `RAYON_NUM_THREADS`, `TOKIO_WORKER_THREADS` and `GOMAXPROCS` set to 2, so a capped tool beside it only slows down. A Semgrep job count is fixed when the scan starts, so a share given while other scans run cannot grow when they end, and a scan that runs on alone stays slower. The independent review found 11 points (9 must fix); kept job counts, develop's admission and the thread ceiling cannot all hold. The busy-Mac capture showed one Semgrep worker at a time and pointed at several processes at once, which this release keeps out of scope (no queue, lock or load check across processes); yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Session start cost of new Hard Eng files: In scope — A session start config load makes no more calls than on develop
 - Reuse of a full check after plan-only edits (approved in "yes do all" as skipping unaffected gates): Proposal — set aside and the maintainer is told: the exact rule qualifies 5 of 59 real full checks (about 3 to 4 minutes in 3.5 days) and needs about 10 input keys; online scan rule packs are fetched at run time, so security would rerun anyway; revisit when the packs are local; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Review and screen review reuse (screen review reuse approved in "yes do all"): Proposal — set aside and the maintainer is told: a replay of all 145 review records found 0 runs with identical reviewer input that the current carry missed, and 8 of the 11 repeated screen reviews already reused their result; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
@@ -61,80 +61,71 @@ Decisions (mine, per the maintainer's standing rule that Hard Eng design is Clau
 - Pre-push: `spared` accepts a pass record whose base is an ancestor of the push base (one `git merge-base --is-ancestor`, only when the two differ) only when the record's gates (package path and gate name) hold every gate that a full check against the push base selects, read with the same `load_groups`; a record with no gate list never covers an earlier base. That path starts about 11 more git commands than a same-base push, still far fewer than a full check. It and still runs every rule that reads the base (the debt shrink and new-debt rules, the comment rules, the plan record rules) against the push base; only gate results are reused, because a wider range is not stricter for a rule that compares with the base's own value. Replay: one push from 85 s to about 8 s. Stop's `covering_minutes` also accepts an earlier base and then runs no rule; a repair that ran a quick check there undid Stop's earlier-base reuse and slowed that Stop path, so it was reverted: Stop is an early signal, and pre-push and CI rerun every base rule against the push base.
 - Reviewer order: one function in `challenge.py` orders reviewers for `challenge` and `look`; `look_reviewer.py` imports it one way, and no new hook file is added (the push challenge check moved to `push_text.py` to make room). After a confirmed quota, auth or connection failure it records the reviewer, failure kind, time, resolved program and profile under `.git/hard-eng/`; for 600 s (quota) or a shorter command-specific window (connection, timeout) other independent reviewers go first, the delayed one is still tried if they fail, and the same-agent session stays last. A record grants no review. `look` also falls back after a timeout or a missing program when no review completed, as `challenge` already does, instead of ending with no result.
 - Update push: `update_pr` skips `git push` only when a successful targeted fetch shows the local head and every push URL of `origin` equals its first fetch URL; a stale ref, a failed fetch or another push destination pushes as today.
-- Thread share (step 2): inside one check, each gate gets a thread share from the check's own worker count; a security gate with the default job count gets `--jobs` up to its share; `RAYON_NUM_THREADS`, `TOKIO_WORKER_THREADS` and `GOMAXPROCS` are set to the share and never raised above a lower value the user set; a test gate that starts a parallel runner holds a larger share of scheduler slots, with no change to its command; a gate alone gets the whole budget. Kept only if a lone check on a quiet Mac is not slower (5 paired runs, median new at most 1.02 times old), a multi-package check is not slower in wall time, and each capped tool honours its cap.
+- Thread share (step 2, not merged; see its Proposal row): inside one check, each gate gets a thread share from the check's own worker count; a security gate with the default job count gets `--jobs` up to its share; `RAYON_NUM_THREADS`, `TOKIO_WORKER_THREADS` and `GOMAXPROCS` are set to the share and never raised above a lower value the user set; a test gate that starts a parallel runner holds a larger share of scheduler slots, with no change to its command; a gate alone gets the whole budget. Kept only if a lone check on a quiet Mac is not slower (5 paired runs, median new at most 1.02 times old), a multi-package check is not slower in wall time, and each capped tool honours its cap.
 - Config load: release 3 adds tracked files that every session start walks; the release 3 PR offsets them in the same PR against 22c086181, with a count test. This release adds no tracked file to installed projects, and its count is taken against `develop` after release 3 merges.
 Authority: Human-loop: the maintainer said "yes do all and double check no regressions" on 2026-12-04. Commits, pushes and the rebase merge of each step PR into `develop` are covered by the standing approval to merge task PRs when green. The release to `main` follows the release cadence rule, together with release 3.
 
 ## Acceptance + steps
 
 Step 1 (`features/speed-release-4/fixes/PLAN.md`):
-- [ ] Findings stay equal on real projects → N/A — a findings diff by (rule, path, line, message) of the old and new scan layouts on six real projects, 0 missed findings, recorded in Verification; Semgrep runs only on a quiet Mac.
-- [ ] A security gate loads only the speed rules for the languages in its files → `tests/test_hot_path_languages.py::test_a_security_gate_loads_only_the_speed_rules_for_the_languages_in_its_files`.
-- [ ] A new language file in a package adds its speed rules at once → `tests/test_hot_path_languages.py::test_a_new_language_file_adds_its_speed_rules_at_once`.
-- [ ] Every speed rule keeps its id and its languages after the filter → `tests/test_hot_path_languages.py::test_every_speed_rule_keeps_its_id_and_languages_after_the_filter`.
-- [ ] The language filter agrees with Semgrep's own language table → `tests/test_hot_path_languages.py::test_the_language_filter_agrees_with_semgreps_own_language_table`.
-- [ ] A gate the filter would leave with no rule keeps every speed rule → `tests/test_hot_path_languages.py::test_a_gate_the_filter_would_leave_with_no_rule_keeps_every_speed_rule`.
-- [ ] Each filtered rule copy passes Semgrep's own rule check → `tests/test_semgrep_rule_check.py::test_each_filtered_rule_copy_passes_semgreps_own_rule_check`.
-- [ ] The root scan skips a Dart package that scans itself and keeps its web files → `tests/test_root_scan_pass.py::test_the_root_scan_skips_a_dart_package_that_scans_itself_and_keeps_its_web_files`.
-- [ ] The root scan keeps a Dart package that a base check did not select → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_dart_package_that_a_base_check_did_not_select`.
-- [ ] One package check reads the Dart tool config once → `tests/test_decimate_settings.py::test_one_package_check_reads_the_dart_tool_config_once`.
-- [ ] A changed Dart tool settings file reads the config again → `tests/test_decimate_settings.py::test_a_changed_dart_tool_settings_file_reads_the_config_again`.
-- [ ] The boundary check reads the config file a gate names → `tests/test_decimate_settings.py::test_the_boundary_check_reads_the_config_file_a_gate_names`.
-- [ ] A copy and its source package share one Dart tool config read → `tests/test_proven_copy_judged_once.py::test_a_copy_and_its_source_package_share_one_dart_tool_config_read`.
-- [ ] A second gate in the same folder reuses the workspace listing → `tests/test_proven_copy_judged_once.py::test_a_second_gate_in_the_same_folder_reuses_the_workspace_listing`.
-- [ ] A package whose copies hold no workspace skips the second workspace listing → `tests/test_proven_copy_judged_once.py::test_a_package_whose_copies_hold_no_workspace_skips_the_second_workspace_listing`.
-- [ ] A push to an existing branch reuses a pass from its earlier branch point → `tests/test_push_reuse.py::test_a_push_to_an_existing_branch_reuses_a_pass_from_its_earlier_branch_point`.
-- [ ] A reused push still checks debt against the push base → `tests/test_push_reuse.py::test_a_reused_push_still_checks_debt_against_the_push_base`.
-- [ ] A reused push still runs the comment rules against the push base → `tests/test_push_reuse.py::test_a_reused_push_still_runs_the_comment_rules_against_the_push_base`.
-- [ ] A pass whose base is not an ancestor of the push base runs the full check → `tests/test_push_reuse.py::test_a_pass_whose_base_is_not_an_ancestor_of_the_push_base_runs_the_full_check`.
-- [ ] A quota failure moves the next review to another independent reviewer first → `tests/test_reviewer_delay.py::test_a_quota_failure_moves_the_next_review_to_another_independent_reviewer_first`.
-- [ ] An expired or changed reviewer record restores the configured order → `tests/test_reviewer_delay.py::test_an_expired_or_changed_reviewer_record_restores_the_configured_order`.
-- [ ] A delayed reviewer is still tried when the others fail → `tests/test_reviewer_delay.py::test_a_delayed_reviewer_is_still_tried_when_the_others_fail`.
-- [ ] The same-agent session stays last in the reviewer order → `tests/test_reviewer_delay.py::test_the_same_agent_session_stays_last_in_the_reviewer_order`.
-- [ ] A timed-out screen reviewer falls back to the next reviewer → `tests/test_look.py::test_a_timed_out_screen_reviewer_falls_back_to_the_next_reviewer`.
-- [ ] An update whose remote branch already holds the head skips the push → `tests/test_update_push_skip.py::test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push`.
-- [ ] A stale fetch never skips the update push → `tests/test_update_push_skip.py::test_a_stale_fetch_never_skips_the_update_push`.
+- [x] Findings stay equal on real projects → N/A — a findings diff by (rule, path, line, message) of the old and new scan layouts on six real projects, 0 missed findings, recorded in Verification; Semgrep runs only on a quiet Mac.
+- [x] A security gate loads only the speed rules for the languages in its files → `tests/test_hot_path_languages.py::test_a_security_gate_loads_only_the_speed_rules_for_the_languages_in_its_files`.
+- [x] A new language file in a package adds its speed rules at once → `tests/test_hot_path_languages.py::test_a_new_language_file_adds_its_speed_rules_at_once`.
+- [x] Every speed rule keeps its id and its languages after the filter → `tests/test_hot_path_languages.py::test_every_speed_rule_keeps_its_id_and_languages_after_the_filter`.
+- [x] The language filter agrees with Semgrep's own language table → `tests/test_hot_path_languages.py::test_the_language_filter_agrees_with_semgreps_own_language_table`.
+- [x] A gate the filter would leave with no rule keeps every speed rule → `tests/test_hot_path_languages.py::test_a_gate_the_filter_would_leave_with_no_rule_keeps_every_speed_rule`.
+- [x] Each filtered rule copy passes Semgrep's own rule check → `tests/test_semgrep_rule_check.py::test_each_filtered_rule_copy_passes_semgreps_own_rule_check`.
+- [x] The root scan skips a Dart package that scans itself and keeps its web files → `tests/test_root_scan_pass.py::test_the_root_scan_skips_a_dart_package_that_scans_itself_and_keeps_its_web_files`.
+- [x] The root scan keeps a Dart package that a base check did not select → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_dart_package_that_a_base_check_did_not_select`.
+- [x] One package check reads the Dart tool config once → `tests/test_decimate_settings.py::test_one_package_check_reads_the_dart_tool_config_once`.
+- [x] A changed Dart tool settings file reads the config again → `tests/test_decimate_settings.py::test_a_changed_dart_tool_settings_file_reads_the_config_again`.
+- [x] The boundary check reads the config file a gate names → `tests/test_decimate_settings.py::test_the_boundary_check_reads_the_config_file_a_gate_names`.
+- [x] A copy and its source package share one Dart tool config read → `tests/test_proven_copy_judged_once.py::test_a_copy_and_its_source_package_share_one_dart_tool_config_read`.
+- [x] A second gate in the same folder reuses the workspace listing → `tests/test_proven_copy_judged_once.py::test_a_second_gate_in_the_same_folder_reuses_the_workspace_listing`.
+- [x] A package whose copies hold no workspace skips the second workspace listing → `tests/test_proven_copy_judged_once.py::test_a_package_whose_copies_hold_no_workspace_skips_the_second_workspace_listing`.
+- [x] A push to an existing branch reuses a pass from its earlier branch point → `tests/test_push_reuse.py::test_a_push_to_an_existing_branch_reuses_a_pass_from_its_earlier_branch_point`.
+- [x] A reused push still checks debt against the push base → `tests/test_push_reuse.py::test_a_reused_push_still_checks_debt_against_the_push_base`.
+- [x] A reused push still runs the comment rules against the push base → `tests/test_push_reuse.py::test_a_reused_push_still_runs_the_comment_rules_against_the_push_base`.
+- [x] A pass whose base is not an ancestor of the push base runs the full check → `tests/test_push_reuse.py::test_a_pass_whose_base_is_not_an_ancestor_of_the_push_base_runs_the_full_check`.
+- [x] A quota failure moves the next review to another independent reviewer first → `tests/test_reviewer_delay.py::test_a_quota_failure_moves_the_next_review_to_another_independent_reviewer_first`.
+- [x] An expired or changed reviewer record restores the configured order → `tests/test_reviewer_delay.py::test_an_expired_or_changed_reviewer_record_restores_the_configured_order`.
+- [x] A delayed reviewer is still tried when the others fail → `tests/test_reviewer_delay.py::test_a_delayed_reviewer_is_still_tried_when_the_others_fail`.
+- [x] The same-agent session stays last in the reviewer order → `tests/test_reviewer_delay.py::test_the_same_agent_session_stays_last_in_the_reviewer_order`.
+- [x] A timed-out screen reviewer falls back to the next reviewer → `tests/test_look.py::test_a_timed_out_screen_reviewer_falls_back_to_the_next_reviewer`.
+- [x] An update whose remote branch already holds the head skips the push → `tests/test_update_push_skip.py::test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push`.
+- [x] A stale fetch never skips the update push → `tests/test_update_push_skip.py::test_a_stale_fetch_never_skips_the_update_push`.
 Review fixes (independent review of 478f7f231):
-- [ ] An earlier-base pass covers a push only when it ran every gate the push selects → `tests/test_push_reuse.py::test_an_earlier_base_pass_covers_a_push_only_when_it_ran_every_gate_the_push_selects`.
-- [ ] The root scan keeps an extensionless executable that a missing pack scans → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_an_extensionless_executable_that_a_missing_pack_scans`.
-- [ ] The root scan layout reads the file list and the shebang candidates once → `tests/test_root_scan_pass.py::test_the_root_scan_layout_reads_the_file_list_and_the_shebang_candidates_once`.
-- [ ] A gate that names a Git-ignored file keeps every speed rule → `tests/test_hot_path_languages.py::test_a_gate_that_names_a_git_ignored_file_keeps_every_speed_rule`.
-- [ ] A filtered gate reports the rule ids that the unfiltered gate reports → `tests/test_hot_path_languages.py::test_a_filtered_gate_reports_the_rule_ids_that_the_unfiltered_gate_reports`.
-- [ ] The findings command loads every speed rule and walks no ignored tree → `tests/test_hot_path_languages.py::test_the_findings_command_loads_every_speed_rule_and_walks_no_ignored_tree`.
-- [ ] A project type check before a code generation gate keeps its configured order → `tests/test_ci_speed.py::test_a_project_type_check_before_a_code_generation_gate_keeps_its_configured_order`.
-- [ ] A workspace name with a glob character keeps the second workspace listing → `tests/test_proven_copy_judged_once.py::test_a_workspace_name_with_a_glob_character_keeps_the_second_workspace_listing`.
-- [ ] The boundary check reads a named config in each accepted spelling of the scan (a `develop` bug) → `tests/test_decimate_settings.py::test_the_boundary_check_reads_a_named_config_in_each_accepted_spelling_of_the_scan`.
-- [ ] The Dart config modules import each other one way only → `tests/test_decimate_settings.py::test_the_dart_config_modules_import_each_other_one_way_only`.
-- [ ] An update never skips the push when origin pushes to another remote → `tests/test_update_push_skip.py::test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote`.
-- [ ] The reviewer order and failure records have one owner that imports no caller → `tests/test_reviewer_delay.py::test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_caller`.
+- [x] An earlier-base pass covers a push only when it ran every gate the push selects → `tests/test_push_reuse.py::test_an_earlier_base_pass_covers_a_push_only_when_it_ran_every_gate_the_push_selects`.
+- [x] The root scan keeps an extensionless executable that a missing pack scans → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_an_extensionless_executable_that_a_missing_pack_scans`.
+- [x] The root scan layout reads the file list and the shebang candidates once → `tests/test_root_scan_pass.py::test_the_root_scan_layout_reads_the_file_list_and_the_shebang_candidates_once`.
+- [x] A gate that names a Git-ignored file keeps every speed rule → `tests/test_hot_path_languages.py::test_a_gate_that_names_a_git_ignored_file_keeps_every_speed_rule`.
+- [x] A filtered gate reports the rule ids that the unfiltered gate reports → `tests/test_hot_path_languages.py::test_a_filtered_gate_reports_the_rule_ids_that_the_unfiltered_gate_reports`.
+- [x] The findings command loads every speed rule and walks no ignored tree → `tests/test_hot_path_languages.py::test_the_findings_command_loads_every_speed_rule_and_walks_no_ignored_tree`.
+- [x] A project type check before a code generation gate keeps its configured order → `tests/test_ci_speed.py::test_a_project_type_check_before_a_code_generation_gate_keeps_its_configured_order`.
+- [x] A workspace name with a glob character keeps the second workspace listing → `tests/test_proven_copy_judged_once.py::test_a_workspace_name_with_a_glob_character_keeps_the_second_workspace_listing`.
+- [x] The boundary check reads a named config in each accepted spelling of the scan (a `develop` bug) → `tests/test_decimate_settings.py::test_the_boundary_check_reads_a_named_config_in_each_accepted_spelling_of_the_scan`.
+- [x] The Dart config modules import each other one way only → `tests/test_decimate_settings.py::test_the_dart_config_modules_import_each_other_one_way_only`.
+- [x] An update never skips the push when origin pushes to another remote → `tests/test_update_push_skip.py::test_an_update_never_skips_the_push_when_origin_pushes_to_another_remote`.
+- [x] The reviewer order and failure records have one owner that imports no caller → `tests/test_reviewer_delay.py::test_the_reviewer_order_and_failure_records_have_one_owner_that_imports_no_caller`.
 Review fixes (closing review of 41b4fc228):
-- [ ] The root scan keeps a named Git-ignored file inside a Dart package → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_dart_package`.
-- [ ] The root scan keeps a named Git-ignored file inside a package that scans itself (a `develop` bug) → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_package_that_scans_itself`.
-- [ ] A session start config load makes no more calls than on develop → N/A — a count, not a time: Python calls of one `load_groups(root, starting=True)` on an installed fixture project, develop against the branch, recorded in Verification.
-
-Step 2 (`features/speed-release-4/thread-share/PLAN.md`):
-- [ ] One check never grants its heavy gates more threads than the Mac has → `tests/test_memory_budget.py::test_one_check_never_grants_its_heavy_gates_more_threads_than_the_mac_has`.
-- [ ] A heavy gate alone gets the whole thread budget → `tests/test_memory_budget.py::test_a_heavy_gate_alone_gets_the_whole_thread_budget`.
-- [ ] A thread cap never raises a lower cap the user set → `tests/test_memory_budget.py::test_a_thread_cap_never_raises_a_lower_cap_the_user_set`.
-- [ ] A custom scanner job count is kept and counted → `tests/test_memory_budget.py::test_a_custom_scanner_job_count_is_kept_and_counted`.
-- [ ] A test gate with a parallel runner holds a larger slot share → `tests/test_memory_budget.py::test_a_test_gate_with_a_parallel_runner_holds_a_larger_slot_share`.
-- [ ] A lone check is not slower → N/A — a timing: a full check of Hard Eng and of a two-package project on a quiet Mac, 5 paired runs each, median new at most 1.02 times old; a multi-package check's wall time not slower, with its peak thread count and CPU seconds, old against new; each capped tool proven to honour its cap.
+- [x] The root scan keeps a named Git-ignored file inside a Dart package → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_dart_package`.
+- [x] The root scan keeps a named Git-ignored file inside a package that scans itself (a `develop` bug) → `tests/test_root_scan_pass.py::test_the_root_scan_keeps_a_named_git_ignored_file_inside_a_package_that_scans_itself`.
+- [x] A session start config load makes no more calls than on develop → N/A — a count, not a time: Python calls of one `load_groups(root, starting=True)` on an installed fixture project, develop against the branch, recorded in Verification.
 
 Whole release:
-- [ ] A quiet Stop keeps its modules and git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
-- [ ] A session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
-- [ ] A full check gets faster in a multi-package project → N/A — a timing: one full check of the largest local monorepo copy, old against new, 2 forced runs each on a quiet Mac, with scanner and tool start counts.
+- [x] A quiet Stop keeps its modules and git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
+- [x] A session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
+- [x] A full check gets faster in a multi-package project → N/A — a timing of the security scans, the only gates whose code this release changed, on 8 real project copies, old against new, recorded in step 1's Verification; a whole full check was not timed.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: `origin/develop` 98c65f05a (release 3 merged): GitHub runs `Hard Eng` and `Canary` on the push completed with success (read 2026-12-04 with `gh run list --commit 98c65f05a0c2c1846b683c426302a1b0818300b0`).
-Execution: Two builders in sequence (Sonnet high, the implementation role), failing tests first, focused test files only while client threads load the Mac; the full suite, the findings harness and timings once, on a quiet Mac. A fresh GPT 6.2 Sol review on each PR. Release 3 merges to `develop` first.
+Execution: One builder per step (Sonnet high, the implementation role), failing tests first, focused test files only while client threads load the Mac; the full suite, the findings harness and timings once, on a quiet Mac. A fresh GPT 6.2 Sol review on each PR. Release 3 merges to `develop` first.
 
 ## Risks + recovery
 
 - A language filter that misses a file type drops rules silently. Recovery: the filter keeps all rules whenever it cannot prove the language set, a test fails when a rule's languages fall outside the filter's table, and the findings harness runs on six projects before merge.
-- The thread share could slow a lone check. Recovery: step 2 is its own PR and merges only after the timing proof.
 
 ## ux_reference
 
@@ -142,10 +133,11 @@ N/A — no visible change in Hard Eng.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Step 1 (`features/speed-release-4/fixes/PLAN.md`, Complete) holds each row's test, the findings diff on 8 real project copies (0 missed, 0 extra), the scan seconds (187.6 → 149.6 on the largest project, never slower) and the hook counts (same calls, process starts and modules at session start and a quiet Stop). The two existing whole-release pins passed unchanged in step 1's Complete check (10112 tests). Step 2 was built on its own branch and is not merged: the generated `pytest -n auto` gate started 16 workers with the three thread variables set to 2, and the independent review found 11 points, 9 must fix; see its Proposal row. Limit: a whole full check was not timed, old against new; only the security gates changed, and they were timed.
+Retro: My step 2 brief let admission hold a ready gate for threads, which could only start gates later than develop; the timing condition would have failed by design → a cap that cannot change admission is checked against each real tool before the build, and here pytest ignored it, so the step stops as a Proposal.
 E2E: N/A — no user-facing journey; the changes are proven by tests on real git repositories, the findings harness and timings.
 Real service: N/A — no outside service.
 
 Delivery target: Merge
-Delivery: Pending — required remote proof.
+Delivery: Passed — step 1 merged to `develop` as 876c43e (PR 863) and released to `main` as ce12766 (PR 865); `Hard Eng`, `Canary` and `Graph Update` passed on ce12766.

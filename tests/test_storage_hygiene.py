@@ -583,7 +583,7 @@ def test_pin_python_scanners_runs_concurrently_and_records_deterministic_order(
 
     def probe(name: str, _offline: bool, _timeout: float) -> str:
         barrier.wait()
-        return "2.0.0" if name == "semgrep" else "1.0.0"
+        return "2.0.0" if name == "vulture" else "1.0.0"
 
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {})
@@ -592,10 +592,10 @@ def test_pin_python_scanners_runs_concurrently_and_records_deterministic_order(
     monkeypatch.delenv("HARD_ENG_TOOLS_DIR", raising=False)
     for key in ("MISE_STATE_DIR", "MISE_DATA_DIR", "MISE_CACHE_DIR"):
         monkeypatch.delenv(key, raising=False)
-    tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
+    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
     assert list(tool_setup.SCANNER_VERSIONS.items()) == [
         ("ruff", "1.0.0"),
-        ("semgrep", "2.0.0"),
+        ("vulture", "2.0.0"),
     ]
 
 
