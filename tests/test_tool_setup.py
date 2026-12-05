@@ -402,11 +402,14 @@ def test_parallel_scanners_run_the_version_found_once_before_them(
 
     calls = fake_uvx(tmp_path, monkeypatch, "check")
     tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
-    assert sorted(calls.read_text().splitlines()) == [
-        f"--exclude-newer {WAIT[1]} ruff@latest --version",
-        f"--exclude-newer {WAIT[1]} semgrep@latest --version",
+    assert calls.read_text().splitlines() == [
+        f"--exclude-newer {WAIT[1]} ruff@latest --version"
     ]
     assert tool_setup.managed_command(["ruff", "check"])[3:5] == ["ruff@9.9.9", "check"]
+    assert tool_setup.managed_command(["semgrep", "scan"])[3:5] == [
+        "semgrep@1.187.0",
+        "scan",
+    ]
 
 
 def fake_uvx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: str) -> Path:
@@ -435,14 +438,14 @@ def test_a_full_check_looks_up_the_scanner_versions_and_stores_them(
     import tool_setup
 
     calls = fake_uvx(tmp_path, monkeypatch, "check")
-    tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
+    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
     tool_setup.SCANNER_VERSIONS.clear()
     tool_setup.pin_python_scanners(["ruff"], 30)
     assert len(calls.read_text().splitlines()) == 3
     stored = json.loads(tool_setup.scanner_store().read_text())
     assert stored == {
         "cutoff": WAIT[1],
-        "versions": {"ruff": "9.9.9", "semgrep": "9.9.9"},
+        "versions": {"ruff": "9.9.9", "vulture": "9.9.9"},
     }
 
 
@@ -452,13 +455,13 @@ def test_a_quick_check_reuses_the_scanner_versions_of_its_cutoff_hour(
     import tool_setup
 
     calls = fake_uvx(tmp_path, monkeypatch, "check")
-    tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
+    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--quick"])
     tool_setup.SCANNER_VERSIONS.clear()
     calls.unlink()
-    tool_setup.pin_python_scanners(["ruff", "semgrep"], 30)
+    tool_setup.pin_python_scanners(["ruff", "vulture"], 30)
     assert not calls.exists()
-    assert tool_setup.SCANNER_VERSIONS == {"ruff": "9.9.9", "semgrep": "9.9.9"}
+    assert tool_setup.SCANNER_VERSIONS == {"ruff": "9.9.9", "vulture": "9.9.9"}
     tool_setup.pin_python_scanners(["ruff", "zizmor"], 30)
     assert len(calls.read_text().splitlines()) == 1
 
