@@ -35,7 +35,7 @@ Deliverables: None
 - The before data flags every pair and the after data only the heading (added data): In scope — The added list geometry
 - Boxes pulled left so text agrees while box edges differ (added input 4): In scope — Box and text edges together
 - Box edges, inner text and plain text outside boxes as one paired rule (added input 4): In scope — Box and text edges together
-- The fixed page is still "a little better but not the best design", so the taste review stays (added input 4): In scope — Craft rule in look
+- The fixed page is still "a little better but not the best design", so the taste review stays (added input 4): In scope — Craft rule, final pass only
 - A column header 2px off its cell text, and one cell 14px off its column (added input): In scope — Column edge rule
 - Cells of one row off a shared baseline (added input): In scope — Cell baseline rule
 - Two stacked facts in one cell with the same size, weight and colour (added input): In scope — Same-style stacked facts
@@ -49,7 +49,7 @@ Deliverables: None
 - The design.md spec's `omitted` list for `spacing` or `rounded`: Proposal — `omitted` does not meet the contract in a project with `ui_paths`; a square design declares `rounded: {none: 0px}`; yes — user, standing rule of 2026-11-11 (Hard Eng design is Claude's call), restated in the brief of 2026-12-05
 - Shape levels and spacing roles as their own DESIGN.md fields: Proposal — no level or role fields; the nested corner rule, the radius mix limit and part drift give the same consistency with no markup hook; flip condition: drift found by the maintainer after this effort ships; yes — user, standing rule of 2026-11-11 (Hard Eng design is Claude's call), restated in the brief of 2026-12-05
 - Existing projects meet the contract on their next update, with no suppression or baseline: In scope — Derived YAML in the finding
-- A taste review on every changed screen, with or without reference screenshots (886): In scope — Craft rule in look
+- A taste review on every changed screen, with or without reference screenshots (886): In scope — Craft rule, final pass only
 - A compact cited checklist of app-screen tells with fixes (886): In scope — Craft checklist file
 - Motion craft from the MIT sources (brief item 4): In scope — Motion limits rule
 - The critique runs without reference screenshots (886): In scope — Critique with no references

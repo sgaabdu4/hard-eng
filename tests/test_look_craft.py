@@ -83,9 +83,7 @@ def test_the_craft_rule_is_one_short_item_and_look_adds_no_checklist(
 
 def test_the_checklist_lines_cite_a_source_and_say_who_decides() -> None:
     lines = checklist_lines()
-    assert [int(line.split(".")[0]) for line in lines] == list(
-        range(1, len(lines) + 1)
-    )
+    assert [int(line.split(".")[0]) for line in lines] == list(range(1, len(lines) + 1))
     assert len([line for line in lines if "emil" not in line]) <= MAX_TELLS
     assert all(SOURCE_CODE.search(line) and OWNER.search(line) for line in lines)
 

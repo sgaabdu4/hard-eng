@@ -84,7 +84,9 @@ def test_a_critique_with_no_references_runs(
     tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     images = make_images(project, 1)
-    log = install_agent(tmp_path, "claude", 0, GOOD_CRITIQUE, read_names=["image-1.png"])
+    log = install_agent(
+        tmp_path, "claude", 0, GOOD_CRITIQUE, read_names=["image-1.png"]
+    )
     code = look.look_command(project, ["--host", "codex", "--critique", str(images[0])])
     assert code == 0
     assert "Look critique by claude: 7/10" in capsys.readouterr().out

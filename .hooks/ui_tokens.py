@@ -470,7 +470,9 @@ def scale_findings(data: dict[str, object], token_texts: list[str]) -> list[str]
     components = data.get("components")
     for name, spec in (components if isinstance(components, dict) else {}).items():
         for prop, group in COMPONENT_SCALES.items():
-            for value in leaf_values(spec.get(prop) if isinstance(spec, dict) else None):
+            for value in leaf_values(
+                spec.get(prop) if isinstance(spec, dict) else None
+            ):
                 if scales[group] and not is_scale_value(value, group, scales[group]):
                     found.append(
                         f"the {DESIGN_NAME} component {name} {prop} {value} is off the {group} scale; "
