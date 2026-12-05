@@ -53,5 +53,5 @@ N/A — no visible UI; hook output, policy and skill text only.
 Result: Passed
 Evidence: 817 passed in 540 s over the tests of both slices and the tests that name an edited path. Static gates (`all_static.py`): 16 pass. `hot-paths`: 0 findings. Policy load time, 60 interleaved runs: explicit `"ci"` 55.95 to 56.06 ms, explicit `"local"` 13.86 to 14.00 ms, key absent 13.80 to 46.00 ms (it now judges the workflows, then skips the heavy gates).
 E2E: N/A — no user interface; `tests/test_push_check.py` runs the real pre-push path with a real snapshot checkout for a project that omits the key.
-Real service: N/A — no outside service is called; the plan check reads CI through the same `gh` call that `ship ready` makes, faked at the command boundary in tests.
+Real service: N/A — no outside service is called by a test or by the default; the plan check reads CI only when a plan cites a run, through the `gh` call that `ship ready` makes.
 Retro: (1) Escaped bug: none found on the base branch. (2) None — the 1000-line file limit left no room in shipping.py, so the resolver lives in process_group.py and ci_default.py.
