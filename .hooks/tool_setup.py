@@ -438,6 +438,8 @@ def pin_python_scanners(names: list[str], timeout: float) -> None:
     stored = stored_scanner_versions(cutoff)
     pending: list[str] = []
     for name in names:
+        if name in PINNED_SCANNERS:
+            continue
         if quick and name in stored:
             SCANNER_VERSIONS[name] = stored[name]
         else:

@@ -22,8 +22,10 @@ Single source: the pinned version lives only in `PINNED_SCANNERS` in `.hooks/too
 Blockers: None
 Handoff: Approval
 Decisions:
-- The pin applies where the command is built (`managed_command`), not at the lookup, because the stored lookup for today's cutoff already holds 1.188.0 and a quick check copies it back.
+- The pin applies where the command is built (`managed_command`), because the stored lookup for today's cutoff already holds 1.188.0 and a quick check copies it back. `pin_python_scanners` also skips the lookup of a pinned scanner, so no run downloads or starts 1.188.0 for a `--version` call.
 - An exact version, with no version comparison: 1.187.0 is the newest release that passes the expected findings.
+- Route: a PR to `develop`, then the normal `develop` → `main` release. `develop` holds only two plan-note commits beyond `main`, so it can release at once and the hotfix route (for a `develop` that cannot release yet) does not apply.
+Review declined: features/pin-semgrep/PLAN.md:28 base the fix on `main` by the hotfix rule :: the hotfix rule applies only when `develop` cannot release before projects need the change; `develop` is two plan-note commits ahead of `main` and releases right after this merge, so the normal route is the rule's route
 - Proof that the pinned command gives the expected findings: `uvx --exclude-newer 2026-12-03T00:00:00Z semgrep@1.187.0 scan --config .agents/skills/he/semgrep/performance.yaml --timeout 0 --json` over the reviewer inputs found 2,909 of 2,909, 0 missing, 0 extra; `semgrep@1.188.0` found 2,887, 22 missing, 0 extra.
 Authority: The maintainer chose the pin in the session ("go with your recomendation"). Commits, push and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green; the release to `main` follows the release cadence rule.
 
@@ -31,7 +33,7 @@ Authority: The maintainer chose the pin in the session ("go with your recomendat
 
 - [x] The hot-path scan reports every expected finding again → `tests/test_hot_paths.py::test_exact_reported_inputs_keep_all_expected_findings` (existing; failed on `develop` with 1.188.0) passes.
 - [x] A Semgrep command runs 1.187.0 even when a newer version was looked up → `tests/test_hot_paths.py::test_semgrep_runs_its_pinned_version_even_when_a_newer_one_was_resolved`.
-- [x] The version lookup for other scanners is unchanged → `tests/test_tool_setup.py::test_parallel_scanners_run_the_version_found_once_before_them` (existing) passes unchanged.
+- [x] A pinned scanner is not looked up, and other scanners are looked up as before → `tests/test_tool_setup.py::test_parallel_scanners_run_the_version_found_once_before_them` (now expects only the Ruff lookup and the pinned Semgrep command), `test_a_full_check_looks_up_the_scanner_versions_and_stores_them` and `test_a_quick_check_reuses_the_scanner_versions_of_its_cutoff_hour` (their second scanner is now Vulture, which keeps its lookup).
 
 ## Baseline + execution
 
@@ -50,7 +52,7 @@ N/A — no screen; the change is a tool version in a check.
 ## Verification
 
 Result: Passed
-Evidence: With the gate's pytest command, 603 passed in `tests/test_hot_paths.py`, `tests/test_tool_setup.py`, `tests/test_own_hooks_semgrep.py`, `tests/test_semgrep_rule_check.py`, `tests/test_swift.py`, `tests/test_hot_path_languages.py`, `tests/test_ci_speed.py`, `tests/test_memory_budget.py`, `tests/test_direct_commands.py`, `tests/test_tool_execution.py` and `tests/test_runner.py`, on the commit that records this line. Format, lint and types (pyrefly) pass on the same commit. Escaped bug: no PR gate could catch it, because no commit changed; the hot-path test caught it on the first run after the cutoff moved. The new pinned-command test fails on `develop` b8310e304 (`managed_command` gives `semgrep@1.188.0`) and passes after the fix. The whole full check runs in CI on the PR.
+Evidence: After review round 1, 173 passed in `tests/test_tool_setup.py` and `tests/test_hot_paths.py` with the lookup skip. Before it, with the gate's pytest command, 603 passed in `tests/test_hot_paths.py`, `tests/test_tool_setup.py`, `tests/test_own_hooks_semgrep.py`, `tests/test_semgrep_rule_check.py`, `tests/test_swift.py`, `tests/test_hot_path_languages.py`, `tests/test_ci_speed.py`, `tests/test_memory_budget.py`, `tests/test_direct_commands.py`, `tests/test_tool_execution.py` and `tests/test_runner.py`, on the commit that records this line. Format, lint and types (pyrefly) pass on the same commit. Escaped bug: no PR gate could catch it, because no commit changed; the hot-path test caught it on the first run after the cutoff moved. The new pinned-command test fails on `develop` b8310e304 (`managed_command` gives `semgrep@1.188.0`) and passes after the fix. The whole full check runs in CI on the PR.
 E2E: N/A — no user journey; the hot-path test runs the real Semgrep on the real inputs.
 Real service: N/A — no outside service; Semgrep runs locally.
 Retro: Semgrep 1.188.0 reached every project at a date cutoff with no commit, and dropped 22 findings → the version is pinned, and issue 870 pins every tool Hard Eng starts, with bumps only through tested PRs.
