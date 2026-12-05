@@ -130,8 +130,11 @@ def test_the_hook_reads_the_body_file_that_gh_opens(tmp_path: Path, form: str) -
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     remote = ["git", "remote", "add", "origin", "https://github.com/o/r.git"]
     subprocess.run(remote, cwd=tmp_path, check=True)
+    sealed = SEAL.name[: SEAL.name.rindex("-") + 1]
     real = os.pathsep.join(
-        part for part in os.environ["PATH"].split(os.pathsep) if part != str(SEAL)
+        part
+        for part in os.environ["PATH"].split(os.pathsep)
+        if not Path(part).name.startswith(sealed)
     )
     environment = {"PATH": real, "HOME": str(tmp_path)}
     environment |= {"GH_TOKEN": "unused", "GH_PROMPT_DISABLED": "1"}
