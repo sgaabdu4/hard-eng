@@ -161,19 +161,19 @@ def test_an_unreadable_remote_base_runs_the_whole_check(
 
 
 def test_a_fallow_gate_that_reads_coverage_is_left_to_ci_with_the_tests() -> None:
-    from gate_config import Gate
+    from conftest import SOURCE
+    from gate_config import parse_config
     from reports import leave_to_ci
 
-    fallow = {"type": "fallow", "path": "coverage/fallow.json"}
-    gates: list[Gate] = [
-        {
-            "name": "health",
-            "role": "dead-code",
-            "command": ["fallow"],
-            "report": fallow,
-        },
-        {"name": "suite", "role": "tests", "command": ["pytest"]},
-        {"name": "lint", "role": "lint", "command": ["ruff", "check"]},
-    ]
-    kept = leave_to_ci([{"path": ".", "checks": gates}])
-    assert [gate["name"] for gate in kept[0]["checks"]] == ["lint"]
+    template = SOURCE / ".agents/skills/he/templates/hard-eng.javascript.json"
+    config = parse_config(template.read_text())
+    groups = [*config["packages"], {"path": ".", "checks": config["shared"]}]
+    every = [gate for group in groups for gate in group["checks"]]
+    assert any(gate.get("report", {}).get("type") == "fallow" for gate in every)
+    kept = [gate for group in leave_to_ci(groups) for gate in group["checks"]]
+    assert kept and all(
+        gate.get("report", {}).get("type") != "fallow"
+        and gate.get("role") not in {"tests", "security", "performance"}
+        for gate in kept
+    )
+    assert "format-lint" in {gate.get("role") for gate in kept}
