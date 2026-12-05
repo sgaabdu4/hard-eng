@@ -163,11 +163,33 @@ def open_sessions(browser: ModuleType, root: Path) -> str:
 
 def paeth(left: int, above: int, corner: int) -> int:
     guess = left + above - corner
-    nearest = min(abs(guess - value) for value in (left, above, corner))
-    for value in (left, above, corner):
-        if abs(guess - value) == nearest:
-            return value
-    raise AssertionError
+    from_left, from_above, from_corner = (
+        abs(guess - left),
+        abs(guess - above),
+        abs(guess - corner),
+    )
+    if from_left <= from_above and from_left <= from_corner:
+        return left
+    return above if from_above <= from_corner else corner
+
+
+def unfilter(kind: int, line: bytearray, above: bytes, step: int) -> bytes:
+    if kind == 0:
+        return bytes(line)
+    if kind == 2:
+        return bytes((a + b) % 256 for a, b in zip(line, above, strict=True))
+    if kind not in (1, 3, 4):
+        raise IndexError(kind)
+    for x in range(len(line)):
+        left = line[x - step] if x >= step else 0
+        corner = above[x - step] if x >= step else 0
+        if kind == 1:
+            line[x] = (line[x] + left) % 256
+        elif kind == 3:
+            line[x] = (line[x] + (left + above[x]) // 2) % 256
+        elif kind == 4:
+            line[x] = (line[x] + paeth(left, above[x], corner)) % 256
+    return bytes(line)
 
 
 def decode(path: Path) -> tuple[int, int, list[bytes], int]:
@@ -191,20 +213,7 @@ def decode(path: Path) -> tuple[int, int, list[bytes], int]:
         start = y * (width * step + 1)
         kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + width * step])
         above = rows[-1] if rows else bytes(width * step)
-        for x in range(len(line)):
-            left = line[x - step] if x >= step else 0
-            corner = above[x - step] if x >= step else 0
-            line[x] = (
-                line[x]
-                + [
-                    0,
-                    left,
-                    above[x],
-                    (left + above[x]) // 2,
-                    paeth(left, above[x], corner),
-                ][kind]
-            ) % 256
-        rows.append(bytes(line))
+        rows.append(unfilter(kind, line, above, step))
     return width, height, rows, step
 
 
