@@ -10,6 +10,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, TextIO
 
@@ -645,6 +646,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool | None:
     """Gate chains of separate packages overlap; None when dependency setup failed."""
     import gate_memory
+    from compiler_twin import same_compiler
     from gate_config import parse_config
     from gate_schedule import run_checks
 
@@ -653,6 +655,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
     CONFIGURED[:] = config["packages"]
     peaks, observed = gate_memory.scheduling(ROOT, related)
+    twin = None if RECORDING.is_set() else partial(same_compiler, ROOT)
     result = run_checks(
         [(group, gate) for group in groups for gate in group["checks"]],
         lambda group, gate: run_gate(
@@ -661,6 +664,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
         config["packages"],
         peaks,
         observed,
+        twin,
     )
     gate_memory.report_peaks(ROOT, related)
     return result
