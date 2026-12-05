@@ -466,10 +466,9 @@ UNKNOWN_FRAME = "image-0.png"
 
 
 def _picture_of(entry: dict[str, object], by_file: dict[str, str]) -> str:
-    """The picture of a stored entry: its stored identity, or, for an entry with no route (stored before routes, or a bare file name), the picture of this run with its file name."""
+    """The picture of a stored entry: its stored identity, or, for an entry from before routes were stored, the picture of this run with its file name."""
     file = str(entry.get("file"))
-    picture = entry.get("picture")
-    return str(picture) if picture and picture != file else by_file.get(file, file)
+    return str(entry.get("picture") or by_file.get(file, file))
 
 
 def picture_ids(root: Path, pictures: list[tuple[str, str, str]]) -> dict[str, str]:
