@@ -76,7 +76,8 @@ for (const [parent, own] of kids) {
     const s = info.get(el).s;
     const flows = !inline(s) && s.position !== "absolute" && s.position !== "fixed" && s.float === "none";
     const prev = run[run.length - 1];
-    const next = flows && prev && prev.tagName === el.tagName ? lineOf(info.get(prev).b, info.get(el).b) : "";
+    const like = prev && prev.tagName === el.tagName && ["fontSize", "fontWeight"].every((k) => info.get(prev).s[k] === s[k]);
+    const next = flows && like ? lineOf(info.get(prev).b, info.get(el).b) : "";
     if (next && (!axis || axis === next)) {
       axis = next;
       run.push(el);
@@ -110,7 +111,7 @@ const PART_VALUES = [
 ];
 for (const group of repeated) {
   const bySign = new Map();
-  for (const part of group) bySign.set(partSign(part), [...(bySign.get(partSign(part)) || []), part]);
+  for (const part of group) if (!inline(info.get(part).s)) bySign.set(partSign(part), [...(bySign.get(partSign(part)) || []), part]);
   for (const parts of bySign.values()) {
     if (parts.length < 2) continue;
     const best = new Map();

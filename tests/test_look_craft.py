@@ -33,7 +33,7 @@ MAX_ITEM = 320
 OWNER = re.compile(r"\[(?:final|code: slice \d)")
 ALWAYS_LOADED = {
     "AGENTS.md": 3919,
-    ".agents/skills/appwrite-backend/SKILL.md": 10593,
+    ".agents/skills/appwrite-backend/SKILL.md": 10606,
     ".agents/skills/building-flutter-apps/SKILL.md": 20324,
     ".agents/skills/client-report/SKILL.md": 1332,
     ".agents/skills/code-review/SKILL.md": 690,
@@ -102,22 +102,24 @@ def test_always_loaded_text_keeps_its_size() -> None:
     assert found == set(ALWAYS_LOADED) - {"AGENTS.md"}
 
 
-def radius_pixels(
+def render_fixture(
     page: str, tmp_path: Path, site: str, browser: ModuleType
-) -> set[int]:
+) -> tuple[set[str], set[int]]:
     shutil.copy(PAGES / f"{page}.html", tmp_path / "pages" / f"{page}.html")
     name = session()
     open_board(tmp_path, site, name, page)
     try:
-        assert measured(tmp_path, browser, name) == []
+        rules = {rule for rule, _ in measured(tmp_path, browser, name)}
     finally:
         plain_step(tmp_path, name, "close")
     record = json.loads((tmp_path / ".hard-eng/browser/state-768.json").read_text())
-    return {item["px"] for item in record["measured"]["radii"] if item["px"]}
+    return rules, {item["px"] for item in record["measured"]["radii"] if item["px"]}
 
 
 def test_the_craft_fixture_pages_render_with_their_known_faults(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    assert radius_pixels("faulty", tmp_path, site, browser) == {6, 10, 16, 22}
-    assert radius_pixels("clean", tmp_path, site, browser) == {4, 8, 12}
+    rules, radii = render_fixture("faulty", tmp_path, site, browser)
+    assert radii == {6, 10, 16, 22}
+    assert {"nested-radius", "radius-mix"} <= rules
+    assert render_fixture("clean", tmp_path, site, browser) == (set(), {4, 8, 12})
