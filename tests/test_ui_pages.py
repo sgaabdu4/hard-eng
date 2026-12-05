@@ -32,6 +32,7 @@ LAYOUT_RULES = {
     "field-control",
     "extra-text",
     "chosen-row",
+    "unequal-buttons",
 }
 
 

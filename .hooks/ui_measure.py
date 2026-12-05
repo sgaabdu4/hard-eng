@@ -71,6 +71,7 @@ ITEM_KINDS = {
 MEASURED_KINDS = frozenset(ITEM_KINDS) - {"judgement"}
 FINDING_RULES = {
     "competing-buttons": "Hierarchy",
+    "unequal-buttons": "Hierarchy",
     "accent-colours": "Hierarchy",
     "heading-hierarchy": "Hierarchy",
     "duplicate-buttons": "No clutter",
@@ -330,7 +331,6 @@ const cornersOf = (el) => {
   });
 };
 const spread = (values) => Math.max(...values) - Math.min(...values);
-const siblings = [];
 const compared = (members) => {
   const labelled = members.filter((m) => m.innerText.trim() && boxed(m));
   if (labelled.length < 2) return;
@@ -339,7 +339,7 @@ const compared = (members) => {
   if (spread(facts.map((f) => f.h)) > LIMITS.button_height_px) differs.push("height");
   if (spread(facts.map((f) => f.px)) > 0.5) differs.push("font size");
   if ([0, 1, 2, 3].some((i) => spread(facts.map((f) => f.corners[i])) > 1)) differs.push("radius");
-  siblings.push({ at: labelled.map(name).join(" + "), differs });
+  if (differs.length) found.push({ rule: "unequal-buttons", at: labelled.map(name).join(" + "), differs });
 };
 const groups = new Map();
 const linked = new Map();
@@ -356,6 +356,9 @@ for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribut
   linked.set(el.parentElement, [...(linked.get(el.parentElement) || []), el]);
   const seat = seatOf(el);
   seats.set(seat, [...(seats.get(seat) || []), el]);
+}
+for (const map of [linked, seats]) {
+  for (const [key, members] of map) if (members.every((m) => buttonLinks.has(m))) map.delete(key);
 }
 const colourOf = (el, s) => [ownText(el) ? s.color : "", s.backgroundColor, s.borderTopWidth !== "0px" ? s.borderTopColor : ""];
 const rgbKey = (c) => rgb(c).slice(0, 3).join(",");
@@ -838,7 +841,7 @@ for (const el of rounded) {
   const key = fact && JSON.stringify(fact);
   if (fact && !seenRadii.has(key)) { seenRadii.add(key); radii.push(fact); }
 }
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, siblings, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 

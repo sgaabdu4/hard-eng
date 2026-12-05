@@ -55,6 +55,12 @@ def record_text(tmp_path: Path, width: int) -> str:
 
 
 INLINE = "<a href='/help' style='display:inline;padding:6px 12px;font-size:12px;color:#fff;background:#2d6a4f;text-decoration:none'>"
+CHIPPED = f"{LINK};height:44px;min-width:44px;border:1px solid #333;color:#111"
+PILLS = bar(
+    link("Tag", f"{FILLED_LINK};height:44px;min-width:44px"),
+    link("Tag", f"{FILLED_LINK};height:30px;min-width:44px;border-radius:15px"),
+    link("Other", f"{FILLED_LINK};height:44px;min-width:44px;background:#1d4ed8"),
+)
 ACTION_BAR = bar(link(), button("Secondary action"), button("Other action"))
 DESKTOP = {
     "filled-link-in-an-action-bar": (ACTION_BAR, 1),
@@ -150,34 +156,26 @@ GROUPS = {
         "competing-buttons",
         0,
     ),
-    "two-bordered-links-with-one-label": (
+    "two-bordered-links-with-one-label-beside-a-button": (
         bar(
-            link(
-                "Open",
-                f"{LINK};height:44px;min-width:44px;border:1px solid #333;color:#111",
-            ),
-            link(
-                "Open",
-                f"{LINK};height:44px;min-width:44px;border:1px solid #333;color:#111",
-            ),
+            link("Open", CHIPPED),
+            link("Open", CHIPPED),
+            button("Save"),
         ),
         "duplicate-buttons",
         1,
     ),
-    "two-bordered-links-with-two-labels": (
+    "two-bordered-links-with-two-labels-beside-a-button": (
         bar(
-            link(
-                "Open",
-                f"{LINK};height:44px;min-width:44px;border:1px solid #333;color:#111",
-            ),
-            link(
-                "Edit",
-                f"{LINK};height:44px;min-width:44px;border:1px solid #333;color:#111",
-            ),
+            link("Open", CHIPPED),
+            link("Edit", CHIPPED),
+            button("Save"),
         ),
         "duplicate-buttons",
         0,
     ),
+    "pill-links-with-no-button-compete": (PILLS, "competing-buttons", 0),
+    "pill-links-with-no-button-repeat-a-label": (PILLS, "duplicate-buttons", 0),
     "two-plain-links-with-one-label": (
         bar(
             link("Open", f"{LINK};height:44px;color:#1d4ed8"),
@@ -201,10 +199,10 @@ SAME = (
 )
 PAINTED = "color:#fff;background:#2d6a4f"
 BORDERED = "border:1px solid #333;color:#111;background:transparent"
-SIBLINGS: dict[str, tuple[str, list[list[str]]]] = {
+SIBLINGS = {
     "link-shorter-and-smaller-with-another-radius": (
         ACTION_BAR,
-        [["height", "font size", "radius"]],
+        1,
     ),
     "same-size-font-and-radius": (
         bar(
@@ -212,49 +210,49 @@ SIBLINGS: dict[str, tuple[str, list[list[str]]]] = {
             button("Secondary action"),
             button("Other action"),
         ),
-        [[]],
+        0,
     ),
     "radius-only": (
         bar(
             link(style=f"{LINK};{SAME};border-radius:8px;{PAINTED}"),
             button("Secondary action"),
         ),
-        [["radius"]],
+        1,
     ),
     "font-only": (
         bar(
             link(style=f"{LINK};{SAME};font-size:12px;{PAINTED}"),
             button("Secondary action"),
         ),
-        [["font size"]],
+        1,
     ),
     "height-only": (
         bar(
             link(style=f"{LINK};{SAME};height:52px;{PAINTED}"),
             button("Secondary action"),
         ),
-        [["height"]],
+        1,
     ),
     "height-within-four-pixels": (
         bar(
             link(style=f"{LINK};{SAME};height:46px;{PAINTED}"),
             button("Secondary action"),
         ),
-        [[]],
+        0,
     ),
     "same-radius-on-two-heights-within-the-limit": (
         bar(
             link(style=f"{LINK};{SAME};height:46px;border-radius:22px;{BORDERED}"),
             button("Secondary action", f"{OUTLINED};border-radius:22px"),
         ),
-        [[]],
+        0,
     ),
     "two-square-corners-beside-a-rounded-button": (
         bar(
             link(style=f"{LINK};{SAME};border-radius:12px 12px 0 0;{BORDERED}"),
             button("Secondary action"),
         ),
-        [["radius"]],
+        1,
     ),
     "icon-only-link-is-left-out": (
         bar(
@@ -264,7 +262,7 @@ SIBLINGS: dict[str, tuple[str, list[list[str]]]] = {
             ),
             button("Secondary action"),
         ),
-        [],
+        0,
     ),
     "icon-font-link-is-left-out": (
         bar(
@@ -272,33 +270,46 @@ SIBLINGS: dict[str, tuple[str, list[list[str]]]] = {
             f"{LINK};height:44px;width:44px;font-size:14px;border-radius:50%;{BORDERED}'></a>",
             button("Secondary action"),
         ),
-        [],
+        0,
     ),
     "plain-text-link-is-left-out": (
         bar(
             link("Read more", f"{LINK};height:28px;font-size:12px;color:#1d4ed8"),
             button("Secondary action"),
         ),
-        [],
+        0,
     ),
+    "pill-links-with-no-button": (PILLS, 0),
     "native-buttons-only": (
         bar(
             button("First", f"{OUTLINED};height:44px"),
             button("Second", f"{OUTLINED};height:60px"),
         ),
-        [],
+        0,
     ),
 }
 
 
-@pytest.mark.parametrize(("body", "rows"), SIBLINGS.values(), ids=SIBLINGS)
-def test_a_button_styled_link_is_compared_with_its_sibling_buttons_in_the_record(
-    tmp_path: Path, site: str, browser: ModuleType, body: str, rows: list[list[str]]
+@pytest.mark.parametrize(("body", "count"), SIBLINGS.values(), ids=SIBLINGS)
+def test_the_buttons_of_one_group_share_a_height_radius_and_text_size(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, count: int
 ) -> None:
-    visit(tmp_path, site, browser, body, ".icon::before{content:'+'}")
+    found = visit(tmp_path, site, browser, body, ".icon::before{content:'+'}")
+    assert [found[width]["unequal-buttons"] for width in WIDTHS] == [count] * len(
+        WIDTHS
+    )
+
+
+def test_the_finding_names_what_differs_in_the_issue_action_bar(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    visit(tmp_path, site, browser, ACTION_BAR)
     for width in WIDTHS:
-        measured = json.loads(record_text(tmp_path, width))["measured"]
-        assert [row["differs"] for row in measured["siblings"]] == rows, width
+        findings = json.loads(record_text(tmp_path, width))["findings"]
+        unequal = [item for item in findings if item["rule"] == "unequal-buttons"]
+        assert [item["differs"] for item in unequal] == [
+            ["height", "font size", "radius"]
+        ]
 
 
 def test_a_styled_link_does_not_join_the_accent_and_edge_rules(

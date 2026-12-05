@@ -14,7 +14,7 @@ CHIP = f"{LINK};height:44px;min-width:44px;{BORDERED}"
 @pytest.mark.parametrize(
     "body",
     [
-        bar(link(EMAIL, CHIP), link(EMAIL, CHIP)),
+        bar(link(EMAIL, CHIP), link(EMAIL, CHIP), button("Save")),
         bar(button(EMAIL), button(EMAIL)),
     ],
     ids=["links", "buttons"],
