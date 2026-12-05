@@ -852,3 +852,13 @@ def test_a_carried_clean_record_ends_the_list_of_an_older_findings_record(
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "codex", [image])
     assert EARLIER not in prompt_of(log)
+
+
+def test_the_empty_share_of_the_first_screen_is_a_measured_value() -> None:
+    import look_facts
+
+    shown = look_facts.measured_text(values(texts=[text_fact("Row")], empty_share=0.8))
+    assert "empty area: 80% of the first screen of main holds no text" in shown
+    assert "empty area" not in look_facts.measured_text(
+        values(texts=[text_fact("Row")])
+    )
