@@ -1,4 +1,4 @@
-"""PreToolUse hook (Claude Code and Antigravity): refuse a merge that skips ship, and deny foreground polling (HE-NO-FOREGROUND-POLL)."""
+"""PreToolUse hook (Claude Code and Antigravity): refuse a merge that skips ship, a PR body that breaks the PR text rules, and foreground polling (HE-NO-FOREGROUND-POLL)."""
 
 import json
 import sys
@@ -95,12 +95,21 @@ def decision(payload: object) -> dict[str, object] | None:
     if not isinstance(payload, dict) or (parsed := _parse_command(payload)) is None:
         return None
     command, agy, skip_poll, cwd = parsed
+    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    if " pr " in f" {bare_lower} " and ("create" in bare_lower or "edit" in bare_lower):
+        from pathlib import Path
+
+        from pr_create_check import pr_body_problem
+
+        if problem := pr_body_problem(
+            command, cwd, Path(__file__).resolve().parents[1]
+        ):
+            return deny(f"PR text refused before the PR opens: {problem}", agy)
     if watched_gh(command):
         from merge_guard import merge_problem
 
         if problem := merge_problem(command, cwd):
             return deny(f"Merge refused: {problem}", agy)
-    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
     if "glab" in bare_lower or ("push" in bare_lower and "merge_request" in bare_lower):
         from pathlib import Path
 
