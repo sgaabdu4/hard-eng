@@ -216,9 +216,14 @@ def test_the_errors_of_a_full_retry_for_other_files_stay_in_the_report(
 def test_a_warning_that_both_scans_report_is_kept_once(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    gap: JsonObject = {"type": ["PartialParsing", [{"path": "a.py"}]]}
+    place: JsonObject = {"path": "a.py", "start": {"line": 2}, "end": {"line": 2}}
+    gap: JsonObject = {"type": ["PartialParsing", [place]]}
     first = Scan(report(BOTH, [timeout("a.py")], errors=[gap]))
-    gate_run(runner, monkeypatch, [first, Scan(report(["a.py"], errors=[gap]))])
+    failed, seen = gate_run(
+        runner, monkeypatch, [first, Scan(report(["a.py"], errors=[gap]))]
+    )
+    assert not failed
+    assert len(seen) == 2
     kept = json.loads((runner.ROOT / "coverage/semgrep.json").read_text())
     assert kept["errors"] == [gap]
 
