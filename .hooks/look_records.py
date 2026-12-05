@@ -512,9 +512,9 @@ def earlier_findings(
                     _marked(_reframed(live, _namer(then, current))), measured
                 )
                 owned.update({(label, fail): None for fail in fails})
-                if shown:
+                if tied := _tied(shown, names) if shown else []:
                     items.setdefault(shown, (label, []))[1].extend(
-                        name for name in names if name not in items[shown][1]
+                        name for name in tied if name not in items[shown][1]
                     )
     return (
         [
@@ -541,6 +541,15 @@ def _reframed(line: str, rename: Callable[[str], str]) -> str:
     return line[: line.rindex(text)] + "".join(pieces) + text[cursor:]
 
 
+def _tied(line: str, names: list[str]) -> list[str]:
+    """The pictures of `names` that the parts of a Fail line name; a part that names no frame is for all of them. Empty when no part names a picture of this run, so no recheck is asked for a finding that the reviewer cannot tie to a screenshot."""
+    named: set[str] = set()
+    for part in fail_parts(line)[0]:
+        frames = _frames_of(part)
+        named.update(names if not frames else [f for f in frames if f in names])
+    return [name for name in names if name in named]
+
+
 def _marked(line: str) -> str:
     """The line with a note that the frame names in its Fix text are from the earlier run, since that text stays as written while the item's frame is renamed."""
     if not FRAME.search(fail_parts(line)[1]):
@@ -548,7 +557,7 @@ def _marked(line: str) -> str:
     return f"{line} (frame names in this Fix are from the earlier run)"
 
 
-def _namer(then:dict[str, str], current: dict[str, str]) -> Callable[[str], str]:
+def _namer(then: dict[str, str], current: dict[str, str]) -> Callable[[str], str]:
     return lambda frame: current.get(then.get(frame, ""), UNKNOWN_FRAME)
 
 
