@@ -36,6 +36,7 @@ Authority: Autonomous, set by the coordinator thread; build only, no push.
 - [x] An earlier finding of one route is not carried to another route of the same file name → `tests/test_look_carry.py::test_an_earlier_finding_of_one_route_is_not_carried_to_another_route_of_the_same_name`.
 - [x] An item is dropped by its parsed frame field, not by a file name inside its element → `tests/test_look_carry.py::test_an_earlier_item_is_dropped_by_its_frame_field_not_by_a_file_name_in_its_element`.
 - [x] An old record with no stored route follows its file name when the pictures reorder → `tests/test_look_carry.py::test_an_old_record_with_no_route_follows_its_file_name_when_the_pictures_reorder`.
+- [x] Two routes whose captures have the same bytes, saved under two file names, each keep their own earlier finding: the route comes from the capture of that file name and digest together → `tests/test_look_carry.py::test_two_routes_with_the_same_picture_bytes_keep_their_own_earlier_finding`.
 
 ## Baseline + execution
 
