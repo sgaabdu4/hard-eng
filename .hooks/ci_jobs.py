@@ -262,8 +262,6 @@ def impact_outputs(
         print(
             "docs_only=true\nproven=true\nrunner=" + impact_runner([]) + "\napple=false"
         )
-        if bun := bootstrap_bun([]):
-            print(f"bun={bun}")
         return 0
     config = parse_config((root / "hard-eng.gates.json").read_text())
     groups: list[Group] = [

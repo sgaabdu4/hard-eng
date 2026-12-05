@@ -397,13 +397,38 @@ def _promoted_plan(
         return None
     if git(root, "rev-list", "--parents", "-n", "1", after).split() != [after, before]:
         return None
-    diff = git(root, "diff", "-U0", "--no-renames", "--no-ext-diff", before, after)
+    diff = git(
+        root,
+        "diff",
+        "-U0",
+        "--no-renames",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+        before,
+        after,
+    )
     name = _delivery_plan(diff)
     if not name:
         return None
     from plans import is_plan_path
 
-    return (before, after, name) if is_plan_path(Path(name)) else None
+    if not is_plan_path(Path(name)) or _package_input(root, before, name):
+        return None
+    return before, after, name
+
+
+def _package_input(root: Path, base: str, name: str) -> bool:
+    """Whether a package's checks read the plan, by the package selection that `check` uses."""
+    from gate_config import packages_for, parse_config
+
+    try:
+        config = parse_config(
+            (root / "hard-eng.gates.json").read_text(), require_impact_review=False
+        )
+        by_path = {group["path"]: group for group in config["packages"]}
+        return packages_for(root, base, {name}, by_path) != set()
+    except (TypeError, KeyError, OSError, ValueError):
+        return True
 
 
 def _promoted_head(
