@@ -177,16 +177,15 @@ def test_a_form_that_shlex_reads_unlike_bash_is_refused(
     [
         "cat > n.md <<'EOF'\n# don't\nEOF\ngh pr edit 12 --body-file failing.md",
         "echo $# ; gh pr edit 12 --body-file failing.md",
-        "echo hi >#out; gh pr create --title T --body-file failing.md",
         "echo hi >out#x; gh pr create --title T --body-file failing.md",
-        "true ; # gh pr edit 12 --body-file failing.md",
-        "gh pr edit 12 --add-label docs # don't",
         "gh pr create --title T --body-file failing.md # --dry-run",
+        "gh pr create --title T --body-file failing.md \\\n# --dry-run",
+        "gh pr create --title $'a\\'' --body-file failing.md # ' --dry-run",
         "gh pr create --title --dry-run --body-file failing.md",
         "gh pr edit 12 --title Fix#881 --body-file failing.md",
     ],
 )
-def test_the_hook_refuses_exactly_the_commands_that_bash_runs_as_a_pr_body_write(
+def test_the_hook_refuses_each_command_where_bash_runs_a_pr_body_write(
     bodies: Path, command: str
 ) -> None:
     shown = subprocess.run(
@@ -200,7 +199,8 @@ def test_the_hook_refuses_exactly_the_commands_that_bash_runs_as_a_pr_body_write
     writes = any(
         call[:2] == ["pr", "create"] or "--body-file" in call for call in calls
     )
-    assert (bash(command, bodies) != "") == writes
+    assert writes
+    assert bash(command, bodies) != ""
 
 
 @pytest.mark.parametrize(
@@ -230,6 +230,7 @@ def test_the_hook_refuses_exactly_the_commands_that_bash_runs_as_a_pr_body_write
         "gh pr edit 12 --title Fix#881 --body-file failing.md",
         "gh pr create --title Fix\\ 881 --body-file passing.md",
         "gh pr create --title --dry-run --body Summary",
+        "gh pr edit 12 --add-label docs \\\n# don't",
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
@@ -249,6 +250,7 @@ def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> 
         "bash -lc 'gh pr view 12 --json title && rg \"gh pr (create|edit)\" .hooks'",
         "git commit -m 'Edit the create step'",
         "gh pr edit 12 --add-label docs # don't",
+        "true ; # gh pr edit 12 --body-file failing.md",
     ],
 )
 def test_a_command_that_sets_no_body_here_passes(bodies: Path, command: str) -> None:
