@@ -91,10 +91,11 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
     writing = [segment for segment in segments if _writes(segment)]
     if all("--dry-run" in segment for segment in writing):
         return None
+    joined = command.replace("\\\n", " ")
     plain = len(segments) == 1 and segments[0][:2] == ["gh", "pr"]
-    if not plain or SHELL_MARKS.search(command):
+    if not plain or SHELL_MARKS.search(joined):
         return f"this command opens or edits a PR inside other shell text. {PASS_FORM}"
-    arguments = shlex.split(command)[3:]
+    arguments = shlex.split(joined)[3:]
     named = _repository(arguments)
     if named is not None and not _this_repository(root, named):
         return None

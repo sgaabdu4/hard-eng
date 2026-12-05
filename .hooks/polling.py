@@ -111,6 +111,22 @@ def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
     return deny(f"PR text refused: {problem}") if problem else None
 
 
+def pr_write_refusal(
+    command: str, bare: str, cwd: str, agy: bool
+) -> dict[str, object] | None:
+    """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules."""
+    if "gh" not in bare or not ("create" in bare or "edit" in bare):
+        return None
+    if not pr_write_words(bare):
+        return None
+    from pathlib import Path
+
+    from pr_create_check import pr_write_problem
+
+    problem = pr_write_problem(command, cwd, Path(__file__).resolve().parents[1])
+    return deny(f"PR text refused: {problem}", agy) if problem else None
+
+
 def decision(payload: object) -> dict[str, object] | None:
     if not isinstance(payload, dict):
         return None
@@ -121,19 +137,8 @@ def decision(payload: object) -> dict[str, object] | None:
         return None
     command, agy, skip_poll, cwd = parsed
     bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
-    if (
-        "gh" in bare_lower
-        and ("create" in bare_lower or "edit" in bare_lower)
-        and pr_write_words(bare_lower)
-    ):
-        from pathlib import Path
-
-        from pr_create_check import pr_write_problem
-
-        if problem := pr_write_problem(
-            command, cwd, Path(__file__).resolve().parents[1]
-        ):
-            return deny(f"PR text refused: {problem}", agy)
+    if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
+        return refusal
     if watched_gh(command):
         from merge_guard import merge_problem
 
