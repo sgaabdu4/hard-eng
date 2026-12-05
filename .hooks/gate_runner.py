@@ -37,10 +37,10 @@ from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
+from perf_split import leave_out_tests
 from project_files import keeping, stop_keeping
 from project_setup import package_script_arguments as test_arguments
 from python_setup import (
-    leave_out_children,
     pytest_options,
     require_import_contract,
     validate_pyrefly,
@@ -571,7 +571,7 @@ def run_limited_gate(
             )
         command = leave_out_copies(
             ROOT,
-            leave_out_children(ROOT, command, group, gate),
+            leave_out_tests(ROOT, command, group, gate, related_base is not None),
             group,
             every_group(groups),
             timeout,

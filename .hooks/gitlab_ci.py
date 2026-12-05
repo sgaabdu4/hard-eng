@@ -628,13 +628,13 @@ def _shell_tamper_hits(name: str, scope: str, text: str) -> list[str]:
 
 def _script_check_scopes(script_items: list[str]) -> tuple[set[str], list[str]]:
     from ci_jobs import (
+        HARD_ENG_CHECK_COMMAND,
         check_scope,
         ends_the_command,
         shell_runs_it,
         whole_check_arguments,
         without_comment,
     )
-    from ci_jobs import HARD_ENG_CHECK_COMMAND
 
     scopes: set[str] = set()
     problems: list[str] = []
