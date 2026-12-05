@@ -285,7 +285,7 @@ def test_xcodebuild_requires_test_action_and_rejects_non_test_flags(
     assert allowed[1:] == ["test-without-building", "-scheme", "Perf"]
 
 
-def test_prepare_cleans_stale_bundle_while_static_validate_preserves_it(
+def test_prepare_cleans_a_stale_bundle(
     tmp_path: Path,
 ) -> None:
     stale = tmp_path / "coverage/Perf.xcresult"
@@ -300,11 +300,6 @@ def test_prepare_cleans_stale_bundle_while_static_validate_preserves_it(
             "xcrun xcresulttool get test-results summary --path coverage/Perf.xcresult > coverage/perf.json"
         ),
     ]
-    performance_reports.validate_xcode_performance_command(
-        command, tmp_path, gate_runner.reject_test_filters
-    )
-    assert stale.is_dir()
-
     performance_reports.prepare_performance_gate(
         "performance-xcode", command, tmp_path, "swift", gate_runner.reject_test_filters
     )

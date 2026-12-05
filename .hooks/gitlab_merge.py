@@ -73,9 +73,6 @@ GLAB_LOOKUP = re.compile(
 GLAB_PLACEHOLDER = re.compile(
     r":(?:fullpath|id|namespace|repo|branch|group|user|username)"
 )
-VALUE_FLAGS_MR = frozenset(
-    ("--sha", "-m", "--message", "-r", "--repo", "--squash-message", "--auto-merge")
-)
 PLAIN_VALUE_FLAGS = frozenset(("-m", "--message", "--squash-message"))
 PLAIN_BOOL_FLAGS = frozenset(("--yes", "-y", "--remove-source-branch", "-d"))
 PLAIN_SHORT_OK = frozenset(("s", "y", "d"))

@@ -290,10 +290,11 @@ def test_a_report_of_an_unknown_shape_prints_no_line(
     assert failed(scanner, tmp_path / "missing.json", tmp_path, capsys) == ""
 
 
-def test_every_report_type_shows_its_findings_on_a_failure() -> None:
-    import scan_findings
+PRINTED_ELSEWHERE = {"deptry", "lighthouse-ci", "osv", "osv-image", "performance-junit"}
 
-    shown = set(reports.FINDING_READERS) | scan_findings.PRINTED_ELSEWHERE
+
+def test_every_report_type_shows_its_findings_on_a_failure() -> None:
+    shown = set(reports.FINDING_READERS) | PRINTED_ELSEWHERE
     assert set(reports.SCANNERS) - shown == set()
-    assert scan_findings.PRINTED_ELSEWHERE <= set(reports.SCANNERS)
-    assert not set(reports.FINDING_READERS) & scan_findings.PRINTED_ELSEWHERE
+    assert PRINTED_ELSEWHERE <= set(reports.SCANNERS)
+    assert not set(reports.FINDING_READERS) & PRINTED_ELSEWHERE
