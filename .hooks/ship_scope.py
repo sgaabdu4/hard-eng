@@ -291,8 +291,10 @@ def verify_stage_files_and_checks(
     revision: str,
     merged_sha: str | None,
 ) -> None:
-    """Verify delivered files and UI evidence before reading required CI checks."""
+    """Verify delivered files and UI evidence before reading required CI checks; a release shows no screens, because each came in through a PR into the base that showed them."""
+    from ship_record import route
+
     files = delivered_files(root, pull, identity, policy, plan, stage)
-    if policy["ui_paths"]:
+    if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":
         _ui_evidence(root, pull, files, policy, plan, merged_sha)
     _stage_checks(root, repository, revision, policy, stage, pull.base_ref)
