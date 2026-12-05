@@ -13,7 +13,7 @@ from look_answer import (
     reviewer_measured_names,
     with_opening,
 )
-from look_records import branch_records, on_branch, picture_ids
+from look_records import branch_records, on_branch
 from plans import SECTION_HEADING, split_rule_line
 
 DECISION = re.compile(r"Decision:\s*(\S.*?)\s+—\s+(\S.*)")
@@ -161,7 +161,13 @@ def ends_of(
     if not point:
         print(NO_POINT)
     captures = [record for _, record in browser_record_files(root)]
-    ids = picture_ids(root, pictures)
+    routes = {
+        str(record["sha256"]): str(record.get("route") or "") for record in captures
+    }
+    ids = {
+        name: f"{file} {routes[digest]}" if routes.get(digest) else file
+        for name, file, digest in pictures
+    }
     done = read_pictures(root, head, point)
     return Ends(
         closing=frozenset(name for name, picture in ids.items() if picture in done),
