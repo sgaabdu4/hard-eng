@@ -105,12 +105,14 @@ def test_an_align_or_gap_item_is_answered_the_same_way(
     assert stored(project, images)["outcome"] == "clean"
 
 
-def test_a_tap_item_with_a_matching_decision_still_fails(
-    tmp_path: Path, project: Path
+@pytest.mark.parametrize("kind", ["tap", "size", "colour", "radius", "weight"])
+def test_an_item_of_another_measured_kind_with_a_matching_decision_still_fails(
+    tmp_path: Path, project: Path, kind: str
 ) -> None:
-    images, line = decided(tmp_path, project, OWNER, TAP)
+    item = TAP.replace("[tap]", f"[{kind}]")
+    images, line = decided(tmp_path, project, OWNER, item)
     with pytest.raises(ValueError, match="only a judgement item"):
-        dispute(project, images, TAP, [f"{PLAN}:{line}-{line}"])
+        dispute(project, images, item, [f"{PLAN}:{line}-{line}"])
     assert stored(project, images)["outcome"] == "findings"
 
 
