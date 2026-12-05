@@ -10,8 +10,8 @@ from types import ModuleType
 import agent_hooks
 import pytest
 from conftest import commit, configure, git
+from dart_changed import changed_dart
 from gate_config import Gate, Group
-from gate_schedule import changed_dart
 from test_push_check import git_starts
 
 DART = ["dart", "analyze", "--fatal-infos"]

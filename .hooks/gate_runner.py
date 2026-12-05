@@ -303,7 +303,7 @@ def changed_dart_pass(
     groups: list[Group] | None,
 ) -> bool:
     """A quick check passes the Dart analysis on its changed files alone; a finding there leaves the verdict, and each record, to the package run."""
-    from gate_schedule import DART_ANALYSIS
+    from dart_changed import DART_ANALYSIS
 
     if gate["command"] not in DART_ANALYSIS:
         return False
@@ -784,8 +784,8 @@ def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
         if note := change_size.commit_note(ROOT):
             print(note)
     elif base:
+        from dart_changed import changed_dart
         from gate_config import changed_files
-        from gate_schedule import changed_dart
 
         CHANGED_DART.update(changed_dart(ROOT, groups, changed_files(ROOT, base)))
 
