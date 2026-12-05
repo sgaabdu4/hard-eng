@@ -1,6 +1,7 @@
 """Fail when a direct dependency trails its newest stable release that is two days old."""
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -68,9 +69,12 @@ def fetch_json(url: str) -> object:
             return cached
         raise cast(Exception, cached)
     try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "hard-eng-freshness"}
-        )
+        headers = {"User-Agent": "hard-eng-freshness"}
+        if url.startswith("https://api.github.com/") and (
+            token := os.environ.get("GH_TOKEN")
+        ):
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(url, headers=headers)
         with https_open.open_https(request, timeout=60) as response:
             payload = json.load(response)
         with _FETCH_LOCK:
@@ -127,22 +131,47 @@ def pub_eligible(name: str, fetch: Fetch, cutoff: datetime, ceiling: str) -> str
     )
 
 
-def npm_versions(name: str, fetch: Fetch) -> list[str]:
-    package = fetch(f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}")
-    if not isinstance(package, dict) or not isinstance(package.get("versions"), dict):
+def npm_url(name: str) -> str:
+    return f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}"
+
+
+def pypi_url(name: str) -> str:
+    return f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json"
+
+
+def github_url(repository: str) -> str:
+    return f"https://api.github.com/repos/{repository}/releases?per_page=30"
+
+
+def npm_record(name: str, fetch: Fetch) -> tuple[list[str], JsonObject]:
+    """The version names and the whole registry record of one npm package."""
+    package = fetch(npm_url(name))
+    versions = package.get("versions") if isinstance(package, dict) else None
+    if not isinstance(package, dict) or not isinstance(versions, dict):
         raise TypeError(f"npm returned an unreadable record for {name}")
-    return list(package["versions"])
+    return list(versions), package
+
+
+def npm_versions(name: str, fetch: Fetch) -> list[str]:
+    return npm_record(name, fetch)[0]
+
+
+def github_releases(repository: str, fetch: Fetch) -> list[JsonObject]:
+    releases = fetch(github_url(repository))
+    if not isinstance(releases, list):
+        raise TypeError(f"GitHub returned an unreadable record for {repository}")
+    return [item for item in releases if isinstance(item, dict)]
 
 
 def pypi_releases(name: str, fetch: Fetch) -> dict[str, list[JsonObject]]:
-    package = fetch(f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json")
+    package = fetch(pypi_url(name))
     if not isinstance(package, dict) or not isinstance(package.get("releases"), dict):
         raise TypeError(f"PyPI returned an unreadable record for {name}")
     return package["releases"]
 
 
 def pypi_eligible(
-    name: str, fetch: Fetch, cutoff: datetime, ceiling: str
+    name: str, fetch: Fetch, cutoff: datetime, ceiling: str | None
 ) -> str | None:
     """The ceiling is uv's latest: it obeys the project's Python range, a newer release may not."""
     return newest(
@@ -151,7 +180,7 @@ def pypi_eligible(
             for version, files in pypi_releases(name, fetch).items()
             if files
             and not all(item.get("yanked") for item in files)
-            and not newer(version, ceiling)
+            and (ceiling is None or not newer(version, ceiling))
             and released_before(
                 min(str(item["upload_time_iso_8601"]) for item in files), cutoff
             )
@@ -360,14 +389,22 @@ def freshness_waiting(gate: Gate, directory: Path) -> Callable[[str], bool] | No
     return None
 
 
-def held(stale: Stale, holds: list[JsonObject], today: date) -> bool:
+def hold_for(stale: Stale, holds: list[JsonObject], today: date) -> JsonObject | None:
     name, _, target = stale
-    return any(
-        hold["package"] == name
-        and hold["version"] == target
-        and today <= date.fromisoformat(str(hold["until"]))
-        for hold in holds
+    return next(
+        (
+            hold
+            for hold in holds
+            if hold["package"] == name
+            and hold["version"] == target
+            and today <= date.fromisoformat(str(hold["until"]))
+        ),
+        None,
     )
+
+
+def held(stale: Stale, holds: list[JsonObject], today: date) -> bool:
+    return hold_for(stale, holds, today) is not None
 
 
 def validate_holds(holds: object, today: date | None = None) -> None:

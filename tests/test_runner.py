@@ -408,6 +408,14 @@ def test_tool_setup_failure_prevents_gate_execution(
     executable.write_text(f"#!{sys.executable}\n{response}\n")
     executable.chmod(0o755)
     monkeypatch.setenv("PATH", str(executable.parent) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    for name in (
+        "MISE_DATA_DIR",
+        "MISE_CACHE_DIR",
+        "MISE_STATE_DIR",
+        "HARD_ENG_TOOLS_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
     configure(
         tmp_path,
         [
@@ -415,7 +423,7 @@ def test_tool_setup_failure_prevents_gate_execution(
             gate("application", "from pathlib import Path;Path('ran').touch()"),
         ],
     )
-    with pytest.raises((subprocess.CalledProcessError, TypeError)):
+    with pytest.raises((subprocess.CalledProcessError, OSError)):
         runner.check()
     assert not (tmp_path / "ran").exists()
 
@@ -711,15 +719,12 @@ def test_wrapped_actionlint_and_decimate_use_latest_packages(
         ],
     }
     tool_setup.provision_tools(tmp_path, [group], 30)
-    assert "aqua:rhysd/actionlint@latest" in commands[0]
-    assert (
-        'npm:dart-decimate[bun_args="--minimum-release-age=172800"]@latest'
-        in commands[0]
-    )
+    assert tool_setup.package_spec("actionlint") in commands[0]
+    assert tool_setup.package_spec("dart-decimate") in commands[0]
+    assert not any("bun_args" in command for command in commands)
     assert len(commands) == 2
     assert "install" in commands[0] and "--json" in commands[1]
     assert all("MISE_NPM_PACKAGE_MANAGER=bun" in command for command in commands)
-    assert all("MISE_MINIMUM_RELEASE_AGE=2d" in command for command in commands)
     for environment in environments:
         assert isinstance(environment, dict)
         assert "BUN_INSTALL_CACHE_DIR" in environment
@@ -912,7 +917,6 @@ def test_ci_security_passes_only_when_no_workflows_exist_to_collect(
     zizmor.chmod(0o755)
     command = [str(zizmor)]
     if quick is not None:
-        monkeypatch.setattr(tool_setup, "SCANNER_VERSIONS", {"zizmor": "1.2.3"})
         monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", *["--quick"][:quick]])
         uvx = zizmor.with_name("uvx")
         zizmor.rename(uvx)

@@ -262,7 +262,7 @@ def ensure_tool() -> str:
     import fcntl
     from contextlib import redirect_stdout
 
-    from tool_setup import PACKAGES, provision_batch, shared_tool_folder
+    from tool_setup import package_spec, provision_batch, shared_tool_folder
 
     stamp = shared_tool_folder() / "browser-refreshed"
     stamp.parent.mkdir(parents=True, exist_ok=True)
@@ -274,7 +274,7 @@ def ensure_tool() -> str:
                 not stamp.exists()
                 or time.time() - stamp.stat().st_mtime > REFRESH_SECONDS
             )
-            batch = [PACKAGES[TOOL] + "@latest"]
+            batch = [package_spec(TOOL)]
             try:
                 provision_batch(batch, TIMEOUT, offline=not due)
             except (subprocess.SubprocessError, OSError, ValueError):
