@@ -601,3 +601,20 @@ def test_a_stored_prose_part_follows_its_picture_when_the_frames_reorder(
     fail = "The Save button is clipped on image-1.png. Fix: change it."
     (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
     assert "The Save button is clipped on image-2.png. Fix: change it." in text
+
+
+def test_a_frame_in_the_fix_text_of_an_earlier_fail_is_marked_as_the_earlier_runs(
+    project: Path,
+) -> None:
+    fail = "image-1.png: a tablet flaw Fix: widen image-1.png."
+    (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
+    assert "image-2.png: a tablet flaw Fix: widen image-1.png." in text
+    assert "frame names in this Fix are from the earlier run" in text
+
+
+def test_a_fix_text_with_no_frame_is_not_marked(project: Path) -> None:
+    (text,) = earlier_texts(
+        project, [TABLET, DESKTOP], "image-1.png: a tablet flaw Fix: change it."
+    )
+    assert "earlier run" not in text
+
