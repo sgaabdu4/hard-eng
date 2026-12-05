@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from challenge import RESETS, git_text, store
+from decision_lines import DECISION_ROUTE
 from look_answer import (
     KIND_TAG,
     Item,
@@ -68,30 +69,71 @@ def image_keys(
     unmeasured: bool,
     decisions: list[str] | None = None,
 ) -> list[str]:
-    """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that the reviewer reads. A decision counts by its words, not by its place in the plan."""
+    """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that apply to its screen. A decision counts by its words, not by its place in the plan."""
     import look
 
     names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
     ringed, values, notes = look.image_inputs(root, names, digests)
-    shared = look.sha256(
-        json.dumps(
-            [
-                look.prompt_for(
-                    [], design, scope=scope, unmeasured=unmeasured, decisions=decisions
-                ),
-                design_digest,
-            ]
-        ).encode()
-    )
+    routes = _recorded_routes(root, digests) if decisions else {}
+    shared: dict[tuple[str, ...], str] = {}
+
+    def shared_key(digest: str) -> str:
+        applying = tuple(_decisions_for(decisions or [], routes.get(digest, "")))
+        if applying not in shared:
+            shared[applying] = look.sha256(
+                json.dumps(
+                    [
+                        look.prompt_for(
+                            [],
+                            design,
+                            scope=scope,
+                            unmeasured=unmeasured,
+                            decisions=list(applying),
+                        ),
+                        design_digest,
+                    ]
+                ).encode()
+            )
+        return shared[applying]
+
     return [
         look.sha256(
             json.dumps(
-                [shared, digest, ringed.get(name, []), values.get(name, "")]
+                [shared_key(digest), digest, ringed.get(name, []), values.get(name, "")]
                 + ([notes[name]] if name in notes else [])
             ).encode()
         )
         for name, digest in zip(names, digests, strict=True)
     ]
+
+
+def _recorded_routes(root: Path | None, digests: list[str]) -> dict[str, str]:
+    """The page path of each image that a `.hard-eng/browser` record holds."""
+    if root is None:
+        return {}
+    from ui_proof import browser_record_files
+
+    wanted = set(digests)
+    return {
+        str(item["sha256"]): route
+        for _, item in browser_record_files(root)
+        if item["sha256"] in wanted and isinstance(route := item.get("route"), str)
+    }
+
+
+def _decisions_for(decisions: list[str], route: str) -> list[str]:
+    """The Decision lines that apply to an image taken on `route`: those that name no route and those that name one the page is on or below. An image with no known route keeps every line."""
+    if not route:
+        return decisions
+    from look_ends import decision_text
+    from ui_proof import on_route
+
+    kept = []
+    for entry in decisions:
+        named = DECISION_ROUTE.findall(decision_text(entry))
+        if not named or any(on_route(route, found) for found in named):
+            kept.append(entry)
+    return kept
 
 
 def _same(recorded: object, wanted: object) -> bool:

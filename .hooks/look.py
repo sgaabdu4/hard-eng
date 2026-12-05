@@ -697,7 +697,7 @@ def held_from(
     kept: dict[str, object] | None,
     wanted: dict[str, str],
 ) -> tuple[dict[str, object], set[str]]:
-    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with two counted passes; any other record holds back what `covering_record` covers once it is cut to the images with two counted passes, so a record whose images have two reads is not passed over for one that covers more."""
+    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with a counted pass; any other record holds back what `covering_record` covers once it is cut to the images with a counted pass, so a record whose images have a read is not passed over for one that covers more."""
     from look_passes import held_back
     from look_records import covering_record
 
@@ -715,7 +715,7 @@ def held_from(
 def rerun_refusal(
     root: Path, head: str, digests: list[str], kept: dict[str, object]
 ) -> int:
-    """A findings verdict of a head stays, and so does a clean one whose images all have two counted passes unless `--all` asks to read every image again; a clean one with fewer is run again."""
+    """A findings verdict of a head stays, and so does a clean one whose images all have a counted pass unless `--all` asks to read every image again; a clean one with fewer is run again."""
     record_path(root, head, digests).touch()
     print(
         f"Hard Eng: look: this head already has a {kept['outcome']} verdict for "
