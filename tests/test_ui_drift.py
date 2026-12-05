@@ -1,0 +1,127 @@
+"""Drift between screens: one repeated part that two captured screens draw with different padding fails the proof, and a change to the shared library needs two captured routes."""
+
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+import ui_drift
+from measure_pages import measure_html
+from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
+from test_ui_quality import REAL_UX
+
+ROWS = (
+    ".row{display:flex;align-items:center;gap:8px;border-bottom:1px solid #ddd;padding:{pad}px}"
+    "ul{list-style:none;margin:0;padding:0}"
+)
+LIST = "<ul>{rows}</ul>"
+ROW = "<li class=row><span>Name {n}</span><span>Role</span></li>"
+
+
+def list_page(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, pad: int, region: str
+) -> dict[str, object]:
+    rows = "".join(ROW.format(n=n) for n in range(3))
+    body = LIST.format(rows=rows)
+    if region != "main":
+        body = f"<nav>{body}</nav>"
+    return measure_html(
+        tmp_path, site, browser, body, ROWS.replace("{pad}", str(pad)), name=name
+    )
+
+
+def test_two_screens_with_different_row_padding_fail(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = list_page(tmp_path, site, browser, "one", 12, "main")
+    second = list_page(tmp_path, site, browser, "two", 16, "main")
+    problem = ui_drift.drift_problem([first, second])
+    assert problem is not None
+    assert "one-1280.png" in problem
+    assert "two-1280.png" in problem
+    assert "padding" in problem
+
+
+def test_a_nav_list_and_a_main_list_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = list_page(tmp_path, site, browser, "one", 12, "main")
+    second = list_page(tmp_path, site, browser, "two", 16, "nav")
+    assert ui_drift.drift_problem([first, second]) is None
+
+
+def test_the_same_screen_twice_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = list_page(tmp_path, site, browser, "one", 12, "main")
+    second = list_page(tmp_path, site, browser, "two", 12, "main")
+    assert ui_drift.drift_problem([first, second]) is None
+
+
+def library_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ux: str) -> Path:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, ux=ux, design="# Design\n\n## Overview\nNavy.\n")
+    (root / "src/ui/Button.tsx").write_text(
+        "export const Button = () => <button>Stop</button>;\n"
+    )
+    return root
+
+
+def test_a_library_change_with_one_route_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit
+
+    root = library_repo(tmp_path, monkeypatch, REAL_UX)
+    commit(root, "library change")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert "src/ui/Button.tsx" in problem
+    assert "2 or more routes" in problem
+
+
+def test_a_screen_only_change_with_one_route_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is None or "2 or more routes" not in problem
+
+
+def part(pad: int, route: str) -> dict[str, object]:
+    return {
+        "key": ["main", "li", "", "ul", 0, 1, 0],
+        "at": "Name",
+        "padding": [pad, pad, pad, pad],
+        "gap": 8,
+        "radius": 0,
+        "offset": 0,
+        "route": route,
+    }
+
+
+def test_ship_refuses_drift_between_two_captured_screens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
+    folder = root / ".hard-eng/browser"
+    write_clean_browser(root, name="a", route="/account")
+    write_clean_browser(root, name="b", route="/account")
+    for name, pad in (("a", 12), ("b", 16)):
+        for path in folder.glob(f"{name}-*.json"):
+            data = json.loads(path.read_text())
+            data["measured"] = {"parts": [part(pad, "/account")]}
+            path.write_text(json.dumps(data))
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert "a-390.png" in problem
+    assert "b-390.png" in problem
