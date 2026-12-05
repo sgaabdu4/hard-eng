@@ -68,8 +68,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: Slice B at its own commit: 249 focused tests passed, all 16 static gates passed, hot-paths 0 findings. Slices A to E: the full suite ran once on the finished tree with 10354 passed and 2 failed; both were real and are fixed (a first review started 52 git commands against a limit of 45, now fewer; the background update read a commit date it does not need). Focused reruns after the fixes: 180 passed (challenge, reviewer, update and freshness tests), 48 passed (hooks folder and hook chain tests), 242 passed (ship, update, join and adoption tests). All 16 static gates and hot-paths passed after the last edit. The Ready-stage check passed. CI runs the full suite on push.
 E2E: N/A — the changes are check rules proved by the tests above.
 Real service: N/A — no outside service is called.
 Retro: Pending.
