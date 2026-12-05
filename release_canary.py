@@ -492,7 +492,10 @@ def prepare(
     if kind == "installed":
         base = update_installed(value, revision, work, log)
         # The update PR's check can skip gates for a proven update, so every gate runs after it.
-        return [("update PR check", [*check, "--base", base]), ("full check", check)]
+        return [
+            ("update PR check", [*check, "--base", base]),
+            ("full check", [*check, "--full"]),
+        ]
     if kind == "update":
         install_last_release(value, revision, source, work, log)
         update_to(revision, source, work, log)

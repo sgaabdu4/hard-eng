@@ -109,13 +109,18 @@ def quick_groups(
     ]
 
 
+def left_to_ci(gate: Gate) -> bool:
+    """A heavy gate, or a Fallow gate that reads the coverage the tests gate writes."""
+    return gate.get("role") in CI_OWNED_ROLES or (
+        gate.get("report", {}).get("type") == "fallow"
+        and reads_coverage(gate["command"])
+    )
+
+
 def leave_to_ci(groups: list[Group]) -> list[Group]:
     """The groups without the gates that CI runs; one printed line names those gates."""
     left = [
-        gate["name"]
-        for group in groups
-        for gate in group["checks"]
-        if gate.get("role") in CI_OWNED_ROLES
+        gate["name"] for group in groups for gate in group["checks"] if left_to_ci(gate)
     ]
     if left:
         print(
@@ -127,11 +132,7 @@ def leave_to_ci(groups: list[Group]) -> list[Group]:
     return [
         {
             **group,
-            "checks": [
-                gate
-                for gate in group["checks"]
-                if gate.get("role") not in CI_OWNED_ROLES
-            ],
+            "checks": [gate for gate in group["checks"] if not left_to_ci(gate)],
         }
         for group in groups
     ]

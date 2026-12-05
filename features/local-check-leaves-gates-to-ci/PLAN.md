@@ -49,7 +49,9 @@ Authority: the maintainer asked for this fix in the session ("Okay figire out th
 - [x] A base that says "local", or a branch that switches itself to "ci", still runs the full local check → `tests/test_gate_runner_ci_owned.py::test_a_branch_cannot_switch_its_own_check_to_ci` (new).
 - [x] CI and `--shard` runs are unchanged → existing `tests/test_shard_local.py::test_only_a_merge_inside_the_workflow_skips_the_workflow_check` and `tests/test_gate_runner_ci_owned.py::test_a_ci_run_under_a_ci_owned_base_runs_every_gate` (new) pass.
 - [x] The dropped gates hold most of the check time → the recorded gate times of the two CI-owned projects give the share of `tests`, `security` and `performance` in a full check, written in Verification; `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_local_check_starts_no_heavy_gate` counts the gates started.
-- [ ] The rule reaches both CI-owned projects → N/A — no test can hold private project copies; a read-only probe of `ci_check_gap` and `base_leaves_checks_to_ci` on a copy of each at its base branch is written in Verification.
+- [x] The rule reaches both CI-owned projects → N/A — no test can hold private project copies; a read-only probe of `ci_check_gap` and `base_leaves_checks_to_ci` on a copy of each at its base branch is written in Verification.
+- [x] A Fallow gate that reads coverage leaves with the tests gate, because it would read old or missing coverage → `tests/test_gate_runner_ci_owned.py::test_a_fallow_gate_that_reads_coverage_is_left_to_ci_with_the_tests` (new).
+- [x] The Mac canary's full check of an installed project still runs every gate → `tests/test_release_canary.py::test_an_installed_project_full_check_runs_every_gate_even_when_ci_owns_it` (new).
 - [x] An offline or unreadable remote base runs the whole local check → `tests/test_gate_runner_ci_owned.py::test_an_unreadable_remote_base_runs_the_whole_check` (new).
 - [x] The rule text says what the local Complete check leaves to CI → `tests/test_skill_links.py::test_documented_commands_and_flags_exist` passes with `--full` documented, and every other test found by searching `tests/` for each edited file's path passes.
 - [x] No hook gets slower: session start and Stop load no new module → existing `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before` pass.
@@ -77,11 +79,13 @@ Evidence: Builder run, 2026-12-05; the full check, the Reader, the review and th
 - Green: the same 6 tests pass on the change; 1,042 focused tests pass (the new file, push check, shard, gate speed, skill links, plan, scaffold and every test that names an edited file).
 - Each test runs the real `check` entry on a fixture repository with a real remote; the `tests` and `security` marker gates have no valid report, so the full-run tests count started gates from the `CHECK` lines, and the pass and record tests use the `performance` gate.
 - Share of the dropped gates: see Repository context (66% and 86% of gate seconds).
-- Limit: a kept Fallow health gate may read coverage that an earlier test run wrote, because the tests gate no longer runs; the `--static` run has the same input.
+- Fallow: a Fallow gate that reads coverage now leaves with the tests gate (`reports.left_to_ci`); a Fallow run limited to other analyses stays local. The new test fails on the builder's commit (the health gate was kept) and passes after.
 - Cost: the new test file takes about 40 s on parallel workers; each real `check` run spends 18 to 30 s, mostly where mise prepares gitleaks, actionlint and uv; the secrets-history role needs the real `gitleaks git .` command, so a tool-free gate is refused.
-- Open risk: a non-quick local `check` that reads exit 0 as a whole pass now gets a partial run under a CI-owned base: the full check in `release_canary.py` and the mutation precheck in `ship_actions.py`.
+- Callers that read exit 0 as a whole pass: the Mac canary's installed-project full check now passes `--full` (new test fails before, passes after). The push mutation precheck runs `check --quick`, which this change does not touch.
 - Local `check --static` still runs the `security` gate, because static counts as quick.
-- Not probed: the read-only probe of both CI-owned projects at their base branch (row 7 stays open).
+- Reach probe, 2026-12-05, read-only, on a copy of each CI-owned project at its base branch: `ci_check_gap` gives no gap for both; `base_leaves_checks_to_ci` is True for both. A copy 4,684 commits behind read "local", so the probe used a current copy.
+- After the two fixes: 89 passed in `tests/test_gate_runner_ci_owned.py`, `tests/test_release_canary.py`, `tests/test_fallow_resolved.py` and `tests/test_shard_local.py`.
+- Limit: the remote lookup runs inside the check lock; a hung network holds it up to the git timeouts (about 150 s) for other checks in the same checkout, then the whole check runs.
 E2E: N/A — no user journey; the tests run the real `check` entry with a fixture repository.
 Real service: N/A — no outside service.
 Retro: Pending

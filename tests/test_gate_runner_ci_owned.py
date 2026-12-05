@@ -149,3 +149,27 @@ def test_an_unreadable_remote_base_runs_the_whole_check(project: Project) -> Non
     git(pushed.root, "remote", "set-url", "origin", str(pushed.root / "missing.git"))
     assert pushed.check() == 0
     assert started(pushed) == ["speed"]
+
+
+def test_a_fallow_gate_that_reads_coverage_is_left_to_ci_with_the_tests() -> None:
+    from gate_config import Gate
+    from reports import leave_to_ci
+
+    fallow = {"type": "fallow", "path": "coverage/fallow.json"}
+    gates: list[Gate] = [
+        {
+            "name": "health",
+            "role": "dead-code",
+            "command": ["fallow"],
+            "report": fallow,
+        },
+        {
+            "name": "dupes",
+            "role": "duplicates",
+            "command": ["fallow", "--only", "dupes"],
+            "report": fallow,
+        },
+        {"name": "lint", "role": "lint", "command": ["ruff", "check"]},
+    ]
+    kept = leave_to_ci([{"path": ".", "checks": gates}])
+    assert [gate["name"] for gate in kept[0]["checks"]] == ["dupes", "lint"]
