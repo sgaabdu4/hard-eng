@@ -40,7 +40,8 @@ def resolved_arguments(command: list[str], directory: Path, group: Group) -> lis
 
 def test_files(directory: Path, paths: list[str]) -> tuple[list[str], list[str]]:
     """The Dart test files below `test`, split into those the performance paths hold and the rest."""
-    held, rest = [], []
+    held: list[str] = []
+    rest: list[str] = []
     for file in sorted((directory / "test").rglob("*_test.dart")):
         name = file.relative_to(directory).as_posix()
         if any(PurePosixPath(name).is_relative_to(path) for path in paths):
