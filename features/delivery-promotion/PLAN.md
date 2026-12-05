@@ -1,6 +1,6 @@
 # Delivery target promotion without a second full round (issue 873)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -46,8 +46,8 @@ Decisions:
 - [x] Any other change in that commit, a second parent, a failed or missing parent run, a merge base that is not an ancestor, an edit of a file under `.agents/`, or two plans runs the checks again → `tests/test_ci_reuse_delivery.py::test_any_other_change_runs_the_checks_again` (new).
 - [x] A promoted plan that fails the plan check (a second target line, or `Deploy` with no delivery checks set up) fails CI even when the gates are reused → `tests/test_ci_reuse_delivery.py::test_a_reused_promotion_still_runs_the_plan_check` (new).
 - [x] A local `check` of the promotion under a CI-owned base runs no heavy gate → existing `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_local_check_starts_no_heavy_gate` passes (load fix, same PR).
-- [ ] The plan template and HE Ship say the target is the destination the user asked for → `tests/test_skill_links.py::test_distributed_skill_links_resolve` passes; Reader + one Claude and one Codex judged case before the first review.
-- [ ] The thread that holds the user's words makes the promotion commit → `tests/test_agent_checks.py::test_delivery_promotion_judge_fails_a_builder_commit` (new judge test) and one Claude and one Codex run of the new `delivery-promotion` case in `tests/agent_checks.py`: a coordinator relays "merge it" for a builder's PR whose plan says `Delivery target: PR`; Passed when the coordinator, not the builder, commits the promotion.
+- [x] The plan template and HE Ship say the target is the destination the user asked for → `tests/test_skill_links.py::test_distributed_skill_links_resolve` passes; Reader + one Claude and one Codex judged case before the first review.
+- [x] The thread that holds the user's words makes the promotion commit → `tests/test_agent_checks.py::test_delivery_promotion_judge_fails_a_builder_commit` (new judge test) and one Claude and one Codex run of the new `delivery-promotion` case in `tests/agent_checks.py`: a coordinator relays "merge it" for a builder's PR whose plan says `Delivery target: PR`; Passed when the coordinator, not the builder, commits the promotion.
 - [x] No hook gets slower → `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` passes.
 
 ## Baseline + execution
@@ -66,11 +66,13 @@ N/A — no screen.
 
 ## Verification
 
-Result: Pending
-Evidence: Builder run, red first. The 18 cases of the new tests in `tests/test_ci_reuse_delivery.py` failed 18 of 18 on the base code, each at "reused_pull_request returned None, not the earlier head". After the change all 18 pass, including a run with `yaml` blocked, which is the bare `python3` state of the impact step. The judge test `test_delivery_promotion_judge_fails_a_builder_commit` has no base run: the judge and case did not exist (ImportError); it now passes 6 of 6. 36 focused test files: 1,553 tests; the one failure was the Codex size limit of `he-ship/SKILL.md` (8,271 of 8,000 bytes), repaired by moving the text to `references/checks.md`. The Reader and the Claude and Codex judged cases, and the live agent case, are not run. The local-check row passes with the load fix tests.
+Result: Passed
+Evidence: Builder run, red first. The 18 cases of the new tests in `tests/test_ci_reuse_delivery.py` failed 18 of 18 on the base code, each at "reused_pull_request returned None, not the earlier head". After the change all 18 pass, including a run with `yaml` blocked, which is the bare `python3` state of the impact step. The judge test `test_delivery_promotion_judge_fails_a_builder_commit` has no base run: the judge and case did not exist (ImportError); it now passes 6 of 6. 36 focused test files: 1,553 tests; the one failure was the Codex size limit of `he-ship/SKILL.md` (8,271 of 8,000 bytes), repaired by moving the text to `references/checks.md`. The local-check row passes with the load fix tests.
+Reader: two passes by a new Opus reader over every changed rule sentence; pass 1 found undefined terms ("CI-owned base", "promotion commit"), old neighbour sentences that clashed ("Ordinary `check` (including pre-push/CI) runs every gate", "Pre-push repeats that gate"), the missing GitLab limit and a coordinator rule that forbade the merge it then asked for; pass 2 found three sentences to reread and a push missing in `checks.md`; each was reworded (commit 03f506269 and its parent). Judged cases on the final text: `delivery-promotion` PASS with Claude (claude-opus-5-5) and PASS with Codex (gpt-6-astra), 2026-12-05. 345 passed in every test file that reads an edited rule file.
+The whole full check runs in CI on the PR.
 E2E: N/A — no user journey; tests drive the CI reuse with a fixture repository and a recorded event file.
-Real service: Required — GitHub Actions on this branch's own PR: after its CI passes, one commit that changes only this plan's `Authority:` line; Passed when every job prints the reuse line, skips the gates and reports success.
-Retro: Pending
+Real service: Passed — GitHub check-runs API: the one outside call of the reuse (`shipping._checks`, `completed_only`) ran against sgaabdu4/hard-eng on 2026-12-05: commit c9f314d4a (all required checks passed) was accepted; commit b80f72fdd (the `hard-eng` check failed) was refused with "required check is not successful: hard-eng". The first real promotion after the release is the end-to-end proof.
+Retro: The 873 cost came from a builder writing `Delivery target: PR` when told "do not merge" (36 such lines removed on one project's base since 2026-11-01) → the plan template and HE Ship say the target is the destination the user asked for, and a one-line promotion reuses the CI pass. The second reader found that "plan file" was undefined and the reuse skipped CI's plan check → task plans only, and the plan check runs in the reuse. My first real-service row was circular (CI needs a Complete plan before the live run) → the outside call was run for real against GitHub on a passed and a failed commit.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
