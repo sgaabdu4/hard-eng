@@ -68,6 +68,7 @@ def bodies(tmp_path: Path) -> Path:
         "gh pr create --title T --body-file={}",
         "gh pr edit 12 --body-file {}",
         "gh pr edit 12 -R sgaabdu4/hard-eng --body-file {}",
+        "gh pr \\\ncreate --title T --body-file {} \\\n  --attach before.png",
     ],
 )
 def test_a_failing_pr_body_is_refused_before_it_opens(bodies: Path, form: str) -> None:
@@ -89,7 +90,7 @@ def test_a_failing_pr_body_is_refused_before_it_opens(bodies: Path, form: str) -
         "cd . && gh pr create --title T --body-file passing.md",
         "gh pr view 12 --json title && gh pr edit 12 --body-file passing.md",
         "gh pr edit 12 --body-file passing.md; git status",
-        "gh pr \\\ncreate --title T --body-file passing.md",
+        "gh pr create --title T --body-file passing.md\ngh pr view 12",
         "cp passing.md new.md && gh pr create --title T --body-file new.md",
         "bash -c 'gh pr create --title T --body-file passing.md'",
     ],
