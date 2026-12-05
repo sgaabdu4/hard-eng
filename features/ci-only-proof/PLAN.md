@@ -26,12 +26,12 @@ Authority: Autonomous — the maintainer approved this work in the brief (5 Dec 
 
 - [x] New install with the CI workflow and the history gate writes `"pre_push_checks": "ci"` into an existing shipping block that lacks the key → `tests/test_ci_default.py::test_setup_writes_ci_when_it_installs_the_workflow`.
 - [x] Key absent with the workflow and the history gate behaves as `"ci"` for the working tree and for a pushed revision and the remote base tip → `tests/test_ci_default.py::test_an_absent_key_with_the_ci_requirements_behaves_as_ci` and, through pre-push, `tests/test_push_check_default.py::test_a_policy_without_the_key_leaves_the_check_to_ci_when_the_base_has_the_workflow`.
-- [x] Key absent without the workflow, without the history gate or without PyYAML stays `"local"` and prints one line naming what is missing → `tests/test_ci_default.py::test_an_absent_key_without_the_ci_requirements_stays_local_with_one_reason`.
-- [x] An explicit `"local"` stays local even when the CI requirements hold → `tests/test_ci_default.py::test_an_explicit_local_stays_local`.
+- [x] Key absent without the workflow, without the history gate or without PyYAML stays `"local"` and prints one line naming what is missing → `tests/test_ci_default.py::test_an_absent_key_without_the_ci_requirements_prints_one_line_naming_what_is_missing`, `tests/test_ci_default.py::test_an_absent_key_without_the_ci_requirements_stays_local`.
+- [x] An explicit `"local"` stays local even when the CI requirements hold → `tests/test_ci_default.py::test_an_explicit_local_stays_local_when_the_requirements_hold`.
 - [x] A branch cannot switch the default on for its own push: the remote tip is judged from its own tree → `tests/test_ci_default.py::test_the_remote_tip_is_judged_from_its_own_tree` and `tests/test_push_check_default.py::test_a_branch_that_adds_the_workflow_does_not_leave_its_own_push_to_ci`.
 - [x] A plan `E2E: Passed — CI <run URL> on <sha>` is accepted when the run passed on HEAD, or on an earlier commit that only plan files differ from → `tests/test_plan_ci_proof.py::test_a_passing_run_on_the_head_commit_is_accepted`.
 - [x] A run on another commit is refused → `tests/test_plan_ci_proof.py::test_a_run_on_another_commit_is_refused`.
-- [x] A failed run, an unfinished run and a run whose required check was skipped are refused → `tests/test_plan_ci_proof.py::test_a_failed_or_skipped_run_is_refused`.
+- [x] A failed run, an unfinished run and a run whose required check was skipped are refused → `tests/test_plan_ci_proof.py::test_a_run_that_did_not_pass_is_refused` and `tests/test_plan_ci_proof.py::test_a_run_whose_required_check_was_skipped_or_failed_is_refused`.
 - [x] Skill and reference text tell an agent to run only the tests it writes or fixes and to cite the CI run for the full suite → `tests/test_skill_links.py::test_distributed_skill_links_resolve`: the new `#cited-ci-run` link resolves; the skill size tests and the tests that name an edited path pass.
 
 ## Baseline + execution
