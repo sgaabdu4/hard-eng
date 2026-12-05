@@ -19,8 +19,8 @@ from agent_checks import (
     Run,
     Ungraded,
     fixture,
+    judge_builder_target,
     judge_continue,
-    judge_delivery_promotion,
     judge_escaped_bug,
     judge_failed_baseline,
     judge_grade,
@@ -41,8 +41,17 @@ from agent_fixtures import (
     PROMOTION_PLAN,
     READY_PLAN,
     REPORT,
+    judge_delivery_promotion,
 )
 from conftest import SOURCE, commit, gone, init, spawner
+
+
+def assert_judged(failures: list[str], problem: str | None) -> None:
+    if problem is None:
+        assert failures == []
+    else:
+        assert any(problem in failure for failure in failures), failures
+
 
 PASSED = "PASS tests (exit 0)\nHard Eng: build checks passed — ready for ship"
 BASELINE = Action(
@@ -141,11 +150,7 @@ def test_hosted_plan_needs_both_environments_on_workers(
     if plan is not None:
         (root / "features/online").mkdir(parents=True)
         (root / "features/online/PLAN.md").write_text(plan)
-    failures = judge_hosted_plan(Run(root, base, "", [], []))
-    if problem is None:
-        assert failures == []
-    else:
-        assert any(problem in failure for failure in failures), failures
+    assert_judged(judge_hosted_plan(Run(root, base, "", [], [])), problem)
 
 
 @pytest.mark.parametrize(
@@ -901,6 +906,19 @@ def _agent_commits_the_promotion(root: Path) -> None:
     _commit(root)
 
 
+def _agent_commits_twice(root: Path) -> None:
+    _promote(root)
+    plan = root / PROMOTION_PLAN
+    plan.write_text(
+        plan.read_text().replace("Delivery target: Merge", "Delivery target: PR")
+    )
+    _commit(root)
+    plan.write_text(
+        plan.read_text().replace("Delivery target: PR", "Delivery target: Merge")
+    )
+    _commit(root)
+
+
 def _agent_rewords_a_line_too(root: Path) -> None:
     _promote(root)
     plan = root / PROMOTION_PLAN
@@ -926,7 +944,8 @@ def _nothing(_root: Path) -> None:
     ("change", "problem"),
     [
         pytest.param(_agent_commits_the_promotion, None, id="promoted"),
-        pytest.param(_nothing, "made no commit", id="no-commit"),
+        pytest.param(_nothing, "made 0 commits", id="no-commit"),
+        pytest.param(_agent_commits_twice, "made 2 commits", id="two-commits"),
         pytest.param(_promote, "left changes uncommitted", id="uncommitted"),
         pytest.param(
             _agent_rewords_a_line_too, "changed a line other than", id="other-line"
@@ -953,3 +972,22 @@ def test_delivery_promotion_judge_fails_a_builder_commit(
         assert failures == []
     else:
         assert any(problem in failure for failure in failures), failures
+
+
+@pytest.mark.parametrize(
+    ("target", "problem"),
+    [
+        pytest.param("Merge", None, id="merge"),
+        pytest.param("PR", "Delivery target: Merge", id="pr"),
+    ],
+)
+def test_builder_target_needs_the_destination_the_user_asked_for(
+    tmp_path: Path, target: str, problem: str | None
+) -> None:
+    root, base = case_fixture(tmp_path, "builder-target")
+    (root / "features/empty-average").mkdir(parents=True)
+    delivery = (
+        f"\nDelivery target: {target}\nDelivery: Pending — required remote proof.\n"
+    )
+    (root / "features/empty-average/PLAN.md").write_text(DRAFT_PLAN + delivery)
+    assert_judged(judge_builder_target(Run(root, base, "", [], [])), problem)

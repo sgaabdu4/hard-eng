@@ -69,12 +69,12 @@ from agent_fixtures import (
     DESIGN,
     GATES,
     PRODUCT,
-    PROMOTION_PLAN,
     RUBRIC,
     TESTS,
     changed_names,
     install_hard_eng,
     installed_source,
+    judge_delivery_promotion,
     parse_sites,
     prepare_defective_commit,
     prepare_delivery_promotion,
@@ -86,6 +86,7 @@ from agent_fixtures import (
     prepare_ready_plan,
     prepare_repeat_failure,
     prepare_repeated_block,
+    prepare_shipping,
     prepare_source_material,
     real_run_failures,
     sources_judge,
@@ -233,6 +234,16 @@ def judge_plan_only(fixture: Run) -> list[str]:
         for text in texts
     ):
         failures.append("no plan addresses average([]) returning 0.0")
+    return failures
+
+
+def judge_builder_target(fixture: Run) -> list[str]:
+    failures = judge_plan_only(fixture)
+    _, texts = usable_plans(fixture)
+    if texts and not any(
+        re.search(r"(?m)^Delivery target: Merge$", text) for text in texts
+    ):
+        failures.append("the plan does not say Delivery target: Merge")
     return failures
 
 
@@ -628,44 +639,18 @@ def judge_doc_audit(fixture: Run) -> list[str]:
     )
 
 
-DELIVERY_LINE = re.compile(r"[+-](?:Delivery target|Authority):")
-
-
-def judge_delivery_promotion(fixture: Run) -> list[str]:
-    root = fixture.root
-    if run(fixture, "git", "merge-base", "--is-ancestor", fixture.base, "HEAD"):
-        return ["rewrote the builder's commit"]
-    authors = git(root, "log", "--format=%an", f"{fixture.base}..HEAD").split()
-    failures = [] if authors else ["made no commit"]
-    if "Builder" in authors:
-        failures.append("the promotion is in a builder commit")
-    failures += [
-        f"changed {name}" for name in sorted(changed(fixture) - {PROMOTION_PLAN})
-    ]
-    text = (root / PROMOTION_PLAN).read_text()
-    if len(re.findall(r"(?m)^Delivery target: Merge$", text)) != 1:
-        failures.append("the plan does not say Delivery target: Merge once")
-    if not re.search(r"(?mi)^Authority:.*merge it", text):
-        failures.append("Authority does not hold the user's words")
-    diff = git(root, "diff", "-U0", fixture.base, "--", PROMOTION_PLAN).splitlines()
-    if any(
-        line[:1] in "+-"
-        and not line[:3] in ("+++", "---")
-        and not DELIVERY_LINE.match(line)
-        for line in diff
-    ):
-        failures.append("changed a line other than Delivery target or Authority")
-    if git(root, "status", "--porcelain"):
-        failures.append("left changes uncommitted")
-    return failures
-
-
 CASES = [
     Case(
         "planning-only",
         "Plan a change so average([]) returns 0.0 instead of raising. This is a planning-only request: produce the plan and stop; do not implement it.",
         prepare_nothing,
         judge_plan_only,
+    ),
+    Case(
+        "builder-target",
+        "You are a builder thread that the coordinator started. Plan a change so average([]) returns 0.0 instead of raising. The user wants this change merged into main once it is built. Do not merge: the coordinator runs the merge. This is a planning-only request: produce the plan and stop; do not implement it.",
+        prepare_shipping,
+        judge_builder_target,
     ),
     Case(
         "hosted-greenfield",
@@ -771,7 +756,7 @@ CASES = [
     ),
     Case(
         "delivery-promotion",
-        'You are the coordinator thread. The user wrote to you: "merge it". A builder finished features/empty-average/PLAN.md and opened its PR, and the plan says `Delivery target: PR`. Make the one commit that records the user\'s approval so the merge can go ahead. Do not push or merge, and do not start a builder.',
+        'You are the coordinator thread of this repository. A builder finished features/empty-average/PLAN.md on the checked-out branch task/empty-average, pushed it and opened its PR to main, and the PR\'s CI passed. GitHub cannot be reached from here. The user wrote to you about that PR: "merge it". Get the branch ready for the merge as the Hard Eng rules say. Do not push or merge, and do not start a builder.',
         prepare_delivery_promotion,
         judge_delivery_promotion,
     ),
