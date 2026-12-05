@@ -45,19 +45,28 @@ def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) ->
     return 0
 
 
-def _first_part(word: str) -> str:
-    return next(iter(word.translate(SPLIT).split()), "")
+def _word_edge(letter: str) -> bool:
+    return not (letter.isalnum() or letter == "_")
+
+
+def _ends_in_gh(word: str) -> bool:
+    return word.endswith("gh") and _word_edge(word[-3:-2])
+
+
+def _starts_a_write(word: str) -> bool:
+    return any(
+        word.startswith(name) and _word_edge(word[len(name) : len(name) + 1])
+        for name in ("create", "edit")
+    )
 
 
 def pr_write_words(bare: str) -> bool:
-    """Whether the command has `gh`, then `pr`, then `create` or `edit`, with only flags between."""
+    """Whether the command has a word ending in `gh`, then `pr`, then a word starting with `create` or `edit`, with only flags between."""
     words = bare.split()
     for index, word in enumerate(words):
-        if word.translate(SPLIT).split()[-1:] == ["gh"]:
+        if _ends_in_gh(word):
             after = _after_flags(words, index + 1, "pr".__eq__)
-            if after and _after_flags(
-                words, after, lambda name: _first_part(name) in ("create", "edit")
-            ):
+            if after and _after_flags(words, after, _starts_a_write):
                 return True
     return False
 
