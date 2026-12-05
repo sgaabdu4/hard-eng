@@ -81,9 +81,14 @@ def test_load_policy_defaults_and_accepts_the_mutation_budget(
 
 
 @pytest.mark.parametrize(
-    ("configured", "expected"), [({}, "local"), ({"pre_push_checks": "ci"}, "ci")]
+    ("configured", "expected"),
+    [
+        ({}, "default"),
+        ({"pre_push_checks": "local"}, "local"),
+        ({"pre_push_checks": "ci"}, "ci"),
+    ],
 )
-def test_load_policy_defaults_the_push_checks_to_local_and_accepts_ci(
+def test_load_policy_leaves_an_absent_push_check_to_the_default_and_accepts_local_and_ci(
     tmp_path: Path, configured: dict[str, object], expected: str
 ) -> None:
     _write(tmp_path / "project", **configured)

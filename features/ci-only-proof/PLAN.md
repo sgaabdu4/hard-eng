@@ -1,0 +1,57 @@
+# Hard Eng runs its heavy checks in CI by default
+
+Status: Ready
+
+## Outcome + scope
+
+Slice F: a project that has the Hard Eng CI workflow and the history secret gate leaves the full pre-push and local check to CI without a hand-written key. Slice G: an agent runs only the tests it writes or fixes; a plan accepts a passing CI run of the same commit as the proof of the full browser suite. Non-goals: reading branch protection, look captures, any change to a project that set `"local"`.
+
+## Sources + coverage
+
+Sources: N/A — the request is the maintainer's chat message ("From now on it should just be CI please") and the brief; no other source.
+
+## Repository context
+
+Owners: `.hooks/shipping.py` (policy keys), `.hooks/ci_jobs.py` (`load_checked_policy`, `ci_check_gap`), `.hooks/ship_actions.py` (`base_leaves_checks_to_ci`), `.hooks/process_group.py` (`ci_owns_checks`, `policy_at`), `.hooks/ci_setup.py` (`adapt_ci`, writes the planned gates file), `.hooks/plan_runs.py` (`E2E:` line), `.hooks/shipping.py` `_checks` (the call `ship ready` makes for required check runs).
+Same cause: N/A — new behavior, no earlier fix of this cause.
+Single source: N/A — the default has one owner, `ci_jobs.py`, which `load_checked_policy` and the two other readers of the key call; the workflow judge `ci_check_gap` is split into a load step and one judge step that disk and revision reads share; the required-check judge is `shipping._checks`, which the plan check reuses.
+
+## Decisions + authorization
+
+Blockers: None.
+Handoff: Approval
+Authority: Autonomous — the maintainer approved this work in the brief (5 Dec 2026). Build only; no push, PR or merge.
+
+## Acceptance + steps
+
+- [ ] New install with the CI workflow and the history gate writes `"pre_push_checks": "ci"` into an existing shipping block that lacks the key → `tests/test_ci_default.py::test_setup_writes_ci_when_it_installs_the_workflow`.
+- [ ] Key absent with the workflow and the history gate behaves as `"ci"` for the working tree and for a pushed revision and the remote base tip → `tests/test_ci_default.py::test_an_absent_key_with_the_ci_requirements_behaves_as_ci`.
+- [ ] Key absent without the workflow, without the history gate or without PyYAML stays `"local"` and prints one line naming what is missing → `tests/test_ci_default.py::test_an_absent_key_without_the_ci_requirements_stays_local_with_one_reason`.
+- [ ] An explicit `"local"` stays local even when the CI requirements hold → `tests/test_ci_default.py::test_an_explicit_local_stays_local`.
+- [ ] A branch cannot switch the default on for its own push: the remote tip is judged from its own tree → `tests/test_ci_default.py::test_the_remote_tip_is_judged_from_its_own_tree`.
+- [ ] A plan `E2E: Passed — CI <run URL> on <sha>` is accepted when the run passed on HEAD, or on an earlier commit that only plan files differ from → `tests/test_plan_ci_proof.py::test_a_passing_run_on_the_head_commit_is_accepted`.
+- [ ] A run on another commit is refused → `tests/test_plan_ci_proof.py::test_a_run_on_another_commit_is_refused`.
+- [ ] A failed run, an unfinished run and a run whose required check was skipped are refused → `tests/test_plan_ci_proof.py::test_a_failed_or_skipped_run_is_refused`.
+- [ ] Skill and reference text tell an agent to run only the tests it writes or fixes and to cite the CI run for the full suite → `tests/test_skill_links.py` passes and the edited paths' other tests pass.
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Starting command `.venv/bin/python -m pytest tests/test_shipping_policy.py tests/test_push_check.py tests/test_gate_runner_ci_owned.py tests/test_pre_push_challenge_and_speed.py`; the result is recorded here when the run ends.
+Execution: One builder, this checkout. Slice F first, then slice G.
+
+## Risks + recovery
+
+A project that omits the key and had a workflow the judge reads as unsafe stays on `"local"` and sees one line with the reason. `"ci"` written by setup for a project whose update holds the workflow back would make `check` refuse; setup writes the key only with the planned workflow. Recovery: set `"local"` in the project; a revert restores today's default.
+
+## ux_reference
+
+N/A — no visible UI; hook output, policy and skill text only.
+
+## Verification
+
+Result: Pending
+Evidence: Pending until the build ends.
+E2E: Required — the pre-push path with a fixture project that omits the key: it runs the secret scan only; recorded in the tests above.
+Real service: N/A — no outside service is called; the plan check reads CI through the same `gh` call that `ship ready` makes, faked at the command boundary in tests.
+Retro: Required on Complete plans.
