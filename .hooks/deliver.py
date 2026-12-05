@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, tool-pins, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
@@ -15,6 +15,10 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     usage.add_argument("--days", type=int, default=14)
     usage.add_argument(
         "--runs", type=int, help="Use the newest N runs instead of --days"
+    )
+    add_parser(
+        "tool-pins",
+        help="Report each pinned tool that trails its newest stable release; exit 1 unless a dated hold names it",
     )
     add_parser(
         "hot-paths",
@@ -100,6 +104,10 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
         from ci_usage import ci_usage
 
         return ci_usage(root, args.repo, args.days, args.runs)
+    if args.command == "tool-pins":
+        from tool_pins import tool_pins_command
+
+        return tool_pins_command()
     if args.command == "hot-paths":
         from hot_paths import scan_all
 

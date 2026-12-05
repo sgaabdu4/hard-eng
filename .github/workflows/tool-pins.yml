@@ -1,0 +1,29 @@
+name: Tool pins
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tool-pins
+  cancel-in-progress: true
+
+jobs:
+  tool-pins:
+    name: tool-pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Read the pin table from .hooks.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .hooks
+      - name: Report each pinned tool that trails its newest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .hooks/hard-eng.py tool-pins
