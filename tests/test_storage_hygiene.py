@@ -411,7 +411,7 @@ def test_use_installed_tools_holds_launcher_and_install_locks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     storage = tmp_path / "shared"
-    launchers = storage / "mise-launcher"
+    launchers = storage / "pinned-mise-launcher"
     current = launchers / "2026.11.14"
     monkeypatch.setitem(tool_setup.TOOL_VERSIONS, "mise", current.name)
     binary = current / tool_setup.MISE_BINARY
@@ -656,7 +656,7 @@ def test_persistent_tool_folder_precedence_and_consumers(
 
     monkeypatch.setattr(tool_setup, "provision_pinned", fake_provision_pinned)
     tool_setup.provision_batch(["aqua:gitleaks/gitleaks@latest"], 30, offline=False)
-    assert seen_launchers == [custom / "mise-launcher"]
+    assert seen_launchers == [custom / "pinned-mise-launcher"]
 
 
 def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(

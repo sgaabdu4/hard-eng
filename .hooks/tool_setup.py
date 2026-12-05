@@ -23,6 +23,8 @@ from project_setup import package_script_invocation
 
 RELEASE_AGE_SECONDS = 2 * 24 * 60 * 60
 KEPT_OTHER_VERSIONS = 2
+# Released code before the pins keeps only npm's newest mise in "mise-launcher".
+LAUNCHER_FOLDER = "pinned-mise-launcher"
 UV_LOST_SCANNER = " was not found in the cache and you require "
 TOOL_VERSION_SUFFIX = re.compile(r"@[^@/]+$")
 MISSING_MODULE_NAME = re.compile(r"Cannot find module '([^']+)'")
@@ -382,7 +384,9 @@ def warm_scanner_cache(names: list[str], timeout: float) -> None:
     from project_files import parallel_map
 
     environment = scanner_uv_env()
-    stamps = Path(environment.get("UV_CACHE_DIR", scanner_uv_cache())) / "hard-eng-warmed"
+    stamps = (
+        Path(environment.get("UV_CACHE_DIR", scanner_uv_cache())) / "hard-eng-warmed"
+    )
 
     def warm(name: str) -> None:
         tool = f"{name}@{TOOL_VERSIONS[name]}"
@@ -447,7 +451,7 @@ def provision_batch(
     persistent = persistent_tool_folder()
     # Checkouts on other Hard Eng revisions rewrite these files while this one runs.
     storage = shared if "RUNNER_TEMP" in os.environ else checkout_storage(shared)
-    launchers = (persistent if persistent != shared else storage) / "mise-launcher"
+    launchers = (persistent if persistent != shared else storage) / LAUNCHER_FOLDER
     environment = os.environ.copy()
     for name, directory in {
         "MISE_DATA_DIR": storage / "mise/data",
@@ -589,7 +593,7 @@ def use_installed_tools(
     launchers: Path | None = None,
 ) -> bool:
     """Resolve already-installed tool versions without any network request."""
-    with held_launcher(launchers or storage / "mise-launcher") as launcher:
+    with held_launcher(launchers or storage / LAUNCHER_FOLDER) as launcher:
         if launcher is None:
             return False
         storage.mkdir(parents=True, exist_ok=True)
@@ -699,7 +703,7 @@ def provision_pinned(
     launchers: Path | None = None,
 ) -> None:
     with mise_launcher(
-        launchers or storage / "mise-launcher", environment, timeout
+        launchers or storage / LAUNCHER_FOLDER, environment, timeout
     ) as mise:
         storage.mkdir(parents=True, exist_ok=True)
         with (storage / "install.lock").open("a") as install:
