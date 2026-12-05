@@ -204,9 +204,12 @@ def cited_run_errors(path: Path, verification: str) -> list[str]:
         return []
     if kind != "Passed" or "/actions/runs/" not in text:
         return []
+    from forge import is_ci_env
     from plan_ci_run import ci_run_errors
     from shipping import ShippingError, git
 
+    if is_ci_env():
+        return []
     try:
         root = Path(git(path.parent, "rev-parse", "--show-toplevel").strip())
     except ShippingError as error:
