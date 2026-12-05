@@ -7,6 +7,7 @@ import sys
 from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from collections.abc import Callable
 from contextlib import redirect_stdout, suppress
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -428,24 +429,36 @@ def load_checked_policy(
     root: Path, config: GateConfig, workflow_checked: bool = False
 ) -> None:
     """Load the shipping policy; leaving the push check to CI needs that CI and a commit secret scan. A run inside the workflow needs no check of the workflow."""
+    from ci_default import (
+        default_gap,
+        disk_workflows,
+        is_sharded,
+        lacks_history_scan,
+        needs_workflow,
+    )
     from shipping import ShippingError, load_policy
 
     policy = load_policy(root)
+    if policy is not None and policy["pre_push_checks"] == "default":
+        if why := default_gap(
+            config, None if workflow_checked else partial(disk_workflows, root)
+        ):
+            print(
+                f'Hard Eng: shipping pre_push_checks stays "local" because {why}.',
+                file=sys.stderr,
+            )
+        return
     if policy is None or policy["pre_push_checks"] != "ci":
         return
-    if config.get("scan_git_history", True) is False or not any(
-        gate.get("role") == "secrets-history" for gate in config["shared"]
-    ):
+    if lacks_history_scan(config):
         raise ShippingError(
             'shipping pre_push_checks "ci" needs the secrets-history gate and '
             "scan_git_history on: pre-push still scans the pushed commits for secrets"
         )
-    sharded = any("shards" in g for p in config["packages"] for g in p["checks"])
-    if not workflow_checked and (gap := ci_check_gap(root, sharded)):
+    if not workflow_checked and (gap := ci_check_gap(root, is_sharded(config))):
         raise ShippingError(
-            f'shipping pre_push_checks "ci" needs a workflow that runs `hard-eng.py check` '
-            f"on every pull request: {gap}. Branch protection cannot be read offline, "
-            "so it is not checked"
+            f'shipping pre_push_checks "ci" needs {needs_workflow(gap)}. '
+            "Branch protection cannot be read offline, so it is not checked"
         )
 
 
@@ -694,16 +707,44 @@ def ci_check_gap(root: Path, sharded: bool = False) -> str | None:
         from gitlab_ci import gitlab_ci_check_gap
 
         return gitlab_ci_check_gap(root, sharded)
+    return workflow_gap(
+        parse_workflows(
+            {path.name: path.read_text() for path in project_workflows(root)}
+        ),
+        sharded,
+    )
+
+
+PR_TEXT = ".github/workflows/pr-text.yml"
+
+
+def is_project_workflow(relative: str) -> bool:
+    return PurePosixPath(relative).suffix in {".yml", ".yaml"} and relative != PR_TEXT
+
+
+def project_workflows(root: Path) -> list[Path]:
+    return [
+        path
+        for path in (root / ".github/workflows").glob("*")
+        if path.is_file() and is_project_workflow(path.relative_to(root).as_posix())
+    ]
+
+
+def parse_workflows(texts: dict[str, str]) -> dict[str, object]:
+    """Each workflow text that is valid YAML, by file name."""
     import yaml
 
-    from ci_setup import project_workflows
-
     loaded: dict[str, object] = {}
-    for path in project_workflows(root):
+    for name, text in texts.items():
         try:
-            loaded[path.name] = yaml.safe_load(path.read_text())
+            loaded[name] = yaml.safe_load(text)
         except yaml.YAMLError:
             continue
+    return loaded
+
+
+def workflow_gap(loaded: dict[str, object], sharded: bool) -> str | None:
+    """Why no workflow runs the check on every pull request, or None when one does; one judge for a checkout and for a revision."""
     gap = "no workflow in .github/workflows runs it on every pull_request, directly or by calling the one that has only workflow_call"
     for name, workflow in loaded.items():
         if not runs_whole_check(workflow, sharded):

@@ -441,10 +441,24 @@ def policy_at(root: Path, revision: str) -> "ShippingPolicy | None":
         return None
 
 
+def resolved_push_checks(
+    root: Path, policy: "ShippingPolicy", revision: str | None = None
+) -> str:
+    """ "ci" or "local": an explicit key wins; an absent key means "ci" when the tree of the working checkout (`revision` None) or of that revision holds the CI requirements."""
+    value = policy["pre_push_checks"]
+    if value != "default":
+        return value
+    from ci_default import default_push_checks
+
+    return default_push_checks(root, revision)
+
+
 def ci_owns_checks(root: Path, base: str | None) -> bool:
     """True in CI when the base commit's own policy leaves the push check to CI."""
-    held = policy_at(root, base) if base and os.environ.get("CI") else None
-    return held is not None and held["pre_push_checks"] == "ci"
+    if not base or not os.environ.get("CI"):
+        return False
+    held = policy_at(root, base)
+    return held is not None and resolved_push_checks(root, held, base) == "ci"
 
 
 def leaves_full_check_to_ci(
