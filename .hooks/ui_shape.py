@@ -3,6 +3,7 @@
 import json
 
 from ui_alignment import ALIGNMENT_RULES, alignment_script
+from ui_motion import MOTION_RULES, motion_script
 from ui_spacing import SPACING_RULES, spacing_script
 
 GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1}
@@ -14,6 +15,7 @@ GEOMETRY_RULES = (
     }
     | SPACING_RULES
     | ALIGNMENT_RULES
+    | MOTION_RULES
 )
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
@@ -51,7 +53,8 @@ const cornerPx = (s, b) => {
     return { px: px1(Math.min(declared, half)), clamped: declared > 0 && declared >= half };
   });
 };
-const box = new Map(), anc = new Map(), shapes = [], seenShapes = new Set();
+const box = new Map(), anc = new Map(), shapes = [], seenShapes = new Set(), screenParts = [];
+let emptyShare = null;
 for (const el of els) {
   const { s, b } = info.get(el);
   const parent = el.parentElement;
@@ -155,4 +158,5 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
         + SHAPE_JS
         + spacing_script()
         + alignment_script()
+        + motion_script()
     )

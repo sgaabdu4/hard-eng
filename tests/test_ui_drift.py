@@ -1,6 +1,7 @@
 """Drift between screens: one repeated part that two captured screens draw with different padding fails the proof, and a change to the shared library needs two captured routes."""
 
 import json
+import re
 from pathlib import Path
 from types import ModuleType
 
@@ -123,5 +124,27 @@ def test_ship_refuses_drift_between_two_captured_screens(
             path.write_text(json.dumps(data))
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
-    assert "a-390.png" in problem
-    assert "b-390.png" in problem
+    assert re.search(r"a-\d+\.png and b-\d+\.png", problem)
+
+
+def test_the_measured_verdict_fails_on_drift_and_names_both_images(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_proof
+    from conftest import git
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
+    folder = root / ".hard-eng/browser"
+    digests = []
+    for name, pad in (("a", 12), ("b", 16)):
+        write_clean_browser(root, name=name, route="/account")
+        for path in folder.glob(f"{name}-*.json"):
+            data = json.loads(path.read_text())
+            data["measured"] = {"parts": [part(pad, "/account")]}
+            path.write_text(json.dumps(data))
+            digests.append(data["sha256"])
+    head = git(root, "rev-parse", "HEAD").strip()
+    verdict, text = ui_proof.measure_verdict(root, head, digests)
+    assert verdict == "Fail"
+    assert re.search(r"a-\d+\.png and b-\d+\.png", text)

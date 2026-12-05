@@ -862,7 +862,7 @@ for (const el of rounded) {
   if (fact && !seenRadii.has(key)) { seenRadii.add(key); radii.push(fact); }
 }
 GEOMETRY_JS
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, empty_share: emptyShare, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 

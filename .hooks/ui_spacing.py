@@ -109,6 +109,31 @@ const PART_VALUES = [
   { what: "divider", side: "left", of: (el) => { const d = dividerOf(el); return d && d.left; } },
   { what: "divider", side: "right", of: (el) => { const d = dividerOf(el); return d && d.right; } },
 ];
+const regionOf = (el) => { const r = el.closest(LANDMARKS); return r ? r.tagName.toLowerCase() : "body"; };
+const linesOf = (el) => {
+  const t = firstTextOf(el), { s, b } = info.get(el);
+  if (!t) return 0;
+  const vertical = ["borderTopWidth", "borderBottomWidth", "paddingTop", "paddingBottom"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
+  return Math.max(1, Math.round((b.height - vertical) / (parseFloat(t.s.lineHeight) || parseFloat(t.s.fontSize) * 1.2)));
+};
+const seenParts = new Set();
+const rounded = (v) => (v === null ? null : Math.round(v));
+for (const group of repeated) {
+  for (const el of group) {
+    if (screenParts.length >= 60 || inline(info.get(el).s)) continue;
+    const lead = kids.get(el)[0];
+    const part = {
+      key: [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : 0, linesOf(el), el.querySelectorAll("a,button,input,select,textarea,[role=button]").length],
+      at: gist(el),
+      padding: PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))),
+      gap: rounded(PART_VALUES[4].of(el)),
+      radius: rounded(PART_VALUES[5].of(el)),
+      offset: rounded(PART_VALUES[6].of(el)),
+    };
+    const sign = JSON.stringify([part.key, part.padding, part.gap, part.radius, part.offset]);
+    if (!seenParts.has(sign)) { seenParts.add(sign); screenParts.push(part); }
+  }
+}
 for (const group of repeated) {
   const bySign = new Map();
   for (const part of group) if (!inline(info.get(part).s)) bySign.set(partSign(part), [...(bySign.get(partSign(part)) || []), part]);

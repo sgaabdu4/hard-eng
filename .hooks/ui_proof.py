@@ -286,6 +286,10 @@ def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str
             f"{record['image']} has findings ({_finding_rules(record)})"
             for record in failed
         ) + "; fix the screen and capture it again"
+    from ui_drift import current_records, drift_problem
+
+    if drift := drift_problem(current_records(root, head, root)):
+        return "Fail", f"{drift}; fix the screens and capture them again"
     widths = sorted({int(str(record["width"])) for _, record in found})
     seen = ", ".join(map(str, widths[:-1]))
     where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
@@ -677,8 +681,13 @@ def evidence_problem(
     verify_native = not visible
     if not is_native(
         native_paths, root, native_heads(head), verify_native=verify_native
-    ) and (problem := measured_problem(root, head, after, routes)):
-        return problem
+    ):
+        from ui_drift import screens_problem
+
+        if problem := measured_problem(root, head, after, routes) or screens_problem(
+            root, head, root, changed_ui, routes
+        ):
+            return problem
     if problem := look_problem(
         root, head, body, after, plan_rel, plan_digest, read_point
     ):

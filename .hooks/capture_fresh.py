@@ -17,6 +17,7 @@ TAKING_FILES = frozenset(
         ".hooks/ui_shape.py",
         ".hooks/ui_spacing.py",
         ".hooks/ui_alignment.py",
+        ".hooks/ui_motion.py",
         ".hooks/ui_tokens.py",
         ".hooks/ui_exempt.py",
         ".hooks/tool_setup.py",
@@ -37,10 +38,10 @@ CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
 PLAN_FOLDERS: dict[tuple[str, str], set[Path]] = {}
 
 
-def ui_patterns(root: Path) -> list[str]:
+def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
     try:
         shipping = json.loads((root / "hard-eng.gates.json").read_text())["shipping"]
-        patterns = shipping["ui_paths"]
+        patterns = shipping[key]
     except (OSError, ValueError, KeyError, TypeError):
         return []
     return [item for item in patterns if isinstance(item, str)]
