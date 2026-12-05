@@ -5,7 +5,16 @@ import re
 from plans import SECTION_HEADING
 
 DECISION = re.compile(r"Decision:\s*(\S.*?)\s+—\s+(\S.*)")
+NOT_GIVEN = re.compile(
+    r"\b(?:pending|awaiting|tbd|tbc|unconfirmed|not yet|to be (?:confirmed|decided|approved))\b",
+    re.IGNORECASE,
+)
 DECISION_ROUTE = re.compile(r"(?<![\w/.:\])-])(/[\w\-\[\]]+(?:/[\w\-\[\]]+)*)")
+
+
+def given(match: re.Match[str] | None) -> re.Match[str] | None:
+    """The match when its approval part does not say that the approval is still to come."""
+    return None if match and NOT_GIVEN.search(match[2]) else match
 
 
 def scan_decisions(text: str) -> list[tuple[int, str, re.Match[str] | None]]:
@@ -19,5 +28,5 @@ def scan_decisions(text: str) -> list[tuple[int, str, re.Match[str] | None]]:
             continue
         line = raw.strip()
         if inside and line.startswith("Decision:"):
-            found.append((number, line, DECISION.fullmatch(line)))
+            found.append((number, line, given(DECISION.fullmatch(line))))
     return found
