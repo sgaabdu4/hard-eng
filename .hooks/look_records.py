@@ -559,6 +559,12 @@ def _renamed(line: str, then: dict[str, str], current: dict[str, str]) -> str:
     return line[: line.rindex(text)] + "".join(pieces) + text[cursor:]
 
 
+def _frames_of(part: str) -> list[str]:
+    """The frames that a part names: those in its opening words and the frame field of its item, never a file name inside the element."""
+    prose, item = part_item(part)
+    return [*FRAME.findall(prose), *([item.frame] if item else [])]
+
+
 def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> str:
     """The Fail line without the items of an image that this run does not hold, since that image has its own record with no Fail on it; a line with no part left is a Pass line, so no Fail parts reach the list."""
     parts, fix = fail_parts(line)
@@ -567,7 +573,7 @@ def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> s
     live = [
         part
         for part in parts
-        if not (frames := FRAME.findall(part))
+        if not (frames := _frames_of(part))
         or any(frame not in then or then[frame] in current for frame in frames)
     ]
     if len(live) == len(parts):

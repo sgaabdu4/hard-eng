@@ -519,8 +519,13 @@ DESKTOP = {"name": "image-2.png", "file": "desktop.png"}
 CARRIED = {"name": "image-3.png", "file": "phone.png", "carried_from": "0" * 40}
 
 
-def earlier_text(project: Path, images: list[dict[str, str]], fail: str) -> str:
-    """The listed text of a findings record's Fail line `fail`, read at the next head, with this run's frame names image-1.png (desktop) and image-2.png (tablet)."""
+def earlier_texts(
+    project: Path,
+    images: list[dict[str, str]],
+    fail: str,
+    pairs: list[tuple[str, str, str]] = PAIRS,
+) -> list[str]:
+    """The listed texts of a findings record's Fail line `fail`, read at the next head; `pairs` gives this run's pictures, by default image-1.png (desktop) and image-2.png (tablet)."""
     import look
     import look_records
     from test_look import judged_rule_names, next_head
@@ -537,14 +542,14 @@ def earlier_text(project: Path, images: list[dict[str, str]], fail: str) -> str:
     )
     next_head(project)
     new_head = git(project, "rev-parse", "HEAD").strip()
-    found, _ = look_records.earlier_findings(project, new_head, PAIRS, [rule], {})
-    return found[0][1]
+    found, _ = look_records.earlier_findings(project, new_head, pairs, [rule], {})
+    return [text for _, text in found]
 
 
 def test_an_earlier_fail_item_follows_its_picture_when_the_frames_reorder(
     project: Path,
 ) -> None:
-    text = earlier_text(
+    (text,) = earlier_texts(
         project, [TABLET, DESKTOP], "image-1.png : a tablet flaw Fix: change it."
     )
     assert "image-2.png : a tablet flaw Fix: change it." in text
@@ -558,7 +563,7 @@ def test_an_earlier_fail_line_keeps_the_fix_part_and_the_element_words(
         'image-1.png: the label image-3.png [judgement] is cut Fix: show "image-3.png: '
         'upload failed" instead.'
     )
-    text = earlier_text(project, [TABLET, DESKTOP], fail)
+    (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
     assert "image-2.png: the label image-3.png [judgement] is cut" in text
     assert 'Fix: show "image-3.png: upload failed" instead.' in text
 
@@ -567,7 +572,7 @@ def test_an_earlier_fail_item_with_a_frame_the_record_does_not_know_names_no_pic
     project: Path,
 ) -> None:
     fail = "image-1.png: a tablet flaw; image-3.png: a lost flaw Fix: change it."
-    text = earlier_text(project, [TABLET, DESKTOP, CARRIED], fail)
+    (text,) = earlier_texts(project, [TABLET, DESKTOP, CARRIED], fail)
     assert "image-2.png: a tablet flaw; an earlier picture: a lost flaw" in text
     assert "image-3.png" not in text
 
@@ -587,3 +592,11 @@ def test_an_earlier_finding_of_one_route_is_not_carried_to_another_route_of_the_
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "claude", capture(project, "/deals", PNG + b"deals"))
     assert "Earlier look findings" not in prompt_text(log)
+
+
+def test_an_earlier_item_is_dropped_by_its_frame_field_not_by_a_file_name_in_its_element(
+    project: Path,
+) -> None:
+    fail = "image-1.png: image-3.png [size] Fix: change it."
+    desktop = [("image-1.png", "desktop.png", "aa")]
+    assert earlier_texts(project, [TABLET, DESKTOP], fail, desktop) == []
