@@ -14,12 +14,11 @@ Non-goals: the picture identity owner of #888, the mutation report move of #889.
 ## Sources + coverage
 
 Sources: issue #895 body, read in full; issue #887 body, read in full; the stray-dot decline fault from the owner-decision release review, read in full; the renamed-copy dispute fault that an installed project reported, read in full.
-- #895 pre-push crash with no PyYAML: In scope — `tests/test_push_reuse.py`
-- #887 dart-decimate reads coverage: In scope — `tests/test_gate_runner_ci_owned.py`
-- Leading dot on a finding path: In scope — `tests/test_ship_review_findings.py`
-- Renamed copy route: In scope — `tests/test_look_decision_reach.py`
-- #895 re-exec before reading stdin: In scope — met with no re-exec: the hook process reads YAML only in `runs_every_gate`, which now treats a missing module as doubt, and the commit secret scan runs in a child `check` that gets the PyYAML runtime; stdin is never re-read — `tests/test_push_reuse.py`
-- #887 order after the tests: In scope — `tests/test_ci_speed.py`
+- #895 pre-push crash with no PyYAML, including its stdin suggestion (met with no re-exec: the hook reads YAML only in `runs_every_gate`, and the secret scan runs in a child `check` that gets the PyYAML runtime): In scope — A push with no PyYAML runs the check instead of reusing an earlier base pass
+- #887 left to CI with the tests: In scope — The Dart template's dart-decimate gate is left to CI with the tests
+- #887 order after the tests: In scope — A parallel dart-decimate or Fallow gate starts after the tests of its package
+- Leading dot on a finding path: In scope — A `.features/...` or `./features/...` finding meets its `features/...` decline
+- Renamed copy route: In scope — A renamed copy takes its route from its bytes only when they name one route
 Reviewer: a fresh reader (sources and plan only, 2026-12-05) found: no test for the order part of #887 (added), no row for the refused Decision line itself (the renamed-copy row asserts the dispute clears the item), and the #895 stdin suggestion (recorded above as not needed).
 Deliverables: None
 
