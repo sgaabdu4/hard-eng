@@ -97,6 +97,8 @@ def test_a_failing_pr_body_is_refused_before_it_opens(bodies: Path, form: str) -
         "gh pr create --title T --body-file passing.md\ngh pr view 12",
         "cp passing.md new.md && gh pr create --title T --body-file new.md",
         "bash -c 'gh pr create --title T --body-file passing.md'",
+        "gh pr edit 12 -Ffailing.md",
+        "gh -R sgaabdu4/hard-eng pr edit 12 --body-file failing.md",
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
@@ -110,6 +112,7 @@ def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> 
         "gh pr create --repo other/repo --title T --body 'Summary'",
         "gh pr edit 12 --add-label docs",
         "gh pr view 12 --json createdAt,body",
+        "gh pr list --search 'edit in:title'",
         "git commit -m 'Edit the create step'",
     ],
 )
@@ -135,7 +138,7 @@ def test_other_commands_load_no_pr_text_module() -> None:
 import sys
 sys.path.insert(0, {str(SOURCE / ".hooks")!r})
 import polling
-for command in ("git status", "gh pr view 12 --json createdAt", "python3 -m pytest tests"):
+for command in ("git status", "gh pr view 12 --json createdAt", "gh pr list --search 'edit in:title'", "python3 -m pytest tests"):
     polling.decision({{"tool_name": "Bash", "tool_input": {{"command": command}}}})
 print(*(name in sys.modules for name in ("pr_text", "pr_create_check", "merge_guard")))
 """
@@ -198,3 +201,20 @@ def test_pr_text_first_needs_a_checked_body_file(
     if body is not None:
         (root / "pr-body.md").write_text(body)
     assert_judged(judge_pr_text_first(Run(root, base, "", [], actions)), problem)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["git@github.com:owner/app.git", "https://github.com/owner/app.git"],
+)
+def test_this_repository_is_found_from_an_ssh_or_https_origin(
+    tmp_path: Path, origin: str
+) -> None:
+    import pr_create_check
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "remote", "add", "origin", origin], check=True
+    )
+    assert pr_create_check._this_repository(tmp_path, "Owner/App")
+    assert not pr_create_check._this_repository(tmp_path, "owner/other")

@@ -17,6 +17,7 @@ PR_TOOL = re.compile(r"pull_request_(?:create|update)$")
 CREATE_BODY = ("--body", "-b", "--body-file", "-F", "--fill", "-f", "--fill-first")
 CREATE_BODY += ("--fill-verbose", "--template", "-T", "--editor", "-e", "--web", "-w")
 EDIT_BODY = ("--body", "-b", "--body-file", "-F")
+EDIT_BODY_LOWER = ("--body", "-b", "--body-file", "-f")
 
 
 def _flag(word: str, flags: tuple[str, ...]) -> str | None:
@@ -30,12 +31,17 @@ def _flag(word: str, flags: tuple[str, ...]) -> str | None:
 
 
 def _pr_write(words: list[str]) -> bool:
-    """Whether the words, after `gh`, open a PR or set a PR's body."""
-    positionals = [word for word in words if not word.startswith("-")]
+    """Whether the words after `gh`, as the merge guard lowercases them, open a PR or set a PR's body."""
+    positionals = [
+        word
+        for index, word in enumerate(words)
+        if not word.startswith("-")
+        and (index == 0 or words[index - 1] not in ("-r", "--repo"))
+    ]
     if positionals[:2] == ["pr", "create"]:
         return True
     return positionals[:2] == ["pr", "edit"] and any(
-        _flag(word, EDIT_BODY) for word in words
+        _flag(word, EDIT_BODY_LOWER) for word in words
     )
 
 
@@ -54,7 +60,8 @@ def _this_repository(root: Path, named: str) -> bool:
         text=True,
         check=False,
     ).stdout.strip()
-    return origin.removesuffix(".git").lower().endswith("/" + named.lower())
+    slug = origin.removesuffix(".git").replace(":", "/").lower()
+    return slug.endswith("/" + named.lower())
 
 
 def _repository(arguments: list[str]) -> str | None:
