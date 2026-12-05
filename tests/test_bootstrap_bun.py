@@ -98,21 +98,29 @@ def unproven(_base: str) -> bool:
     return False
 
 
-def test_impact_prints_the_version(
+def test_impact_prints_the_version_only_when_the_gates_run(
     installer: ModuleType,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     actions: None,
 ) -> None:
-    monkeypatch.setattr(ci_jobs, "bun_releases", lambda: [release("bun-v1.4.4", 5)])
+    lookups: list[str] = []
+
+    def releases() -> list[JsonObject]:
+        lookups.append("bun")
+        return [release("bun-v1.4.4", 5)]
+
+    monkeypatch.setattr(ci_jobs, "bun_releases", releases)
     module = impact_module(installer, tmp_path, "ios/Runner/Box.swift")
     monkeypatch.setattr(module, "proven_elsewhere", unproven)
     assert module.impact("HEAD") == 0
     assert "bun=1.4.4" in capsys.readouterr().out.splitlines()
+    assert lookups == ["bun"]
     monkeypatch.setattr(module, "proven_elsewhere", proven)
     assert module.impact("HEAD") == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "bun=1.4.4"
+    assert "proven=true" in capsys.readouterr().out.splitlines()
+    assert lookups == ["bun"]
 
 
 def bun_versions(workflow: str) -> list[str]:
