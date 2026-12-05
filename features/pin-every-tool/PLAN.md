@@ -1,0 +1,74 @@
+# Pin every tool Hard Eng starts (issue 870)
+
+Status: Ready
+
+## Outcome + scope
+
+Every scan tool Hard Eng starts runs one exact version from one table, so a tool release changes no result until a tested PR moves its pin. A daily scheduled job in Hard Eng's own repository reports each pinned tool that trails its newest stable release, and fails until a PR moves the pin or a dated hold names the reason, so each bump arrives as a PR whose tests prove it; PRs are not blocked by a new release. Runs make fewer network calls: no release lookup for a pinned tool. Non-goals: project toolchains that a project declares itself (Flutter, Dart, Deno, Node, Python, the project's own Poetry and package manager), which follow the project's own files; a bot that opens bump PRs; the Semgrep 1.188.0 parser bug, which waits for upstream (semgrep/semgrep#12131).
+
+## Sources + coverage
+
+Sources: issue 870, written by an agent, its suggestions taken as data, read in full; the maintainer's message of 2026-12-05 "can we fix all issues and prioritise 873 and remember Performance, speed, O(1), efficiency without regression  and hard eng is hard ofr a reason, also we need to do least number of calls for most effect and yes, file the semgrep bug report" read in full; the maintainer's earlier session words "It should call the pinned version" read in full. Issue 873, the first priority in that message, shipped first (PR 875, released in PR 876).
+Reviewer: A second reader (Opus; the issue, both messages and this plan only) found: a failing pin gate would fail every PR on each tool release, the problem the issue reports, while the issue asks to "report"; a 14-day hold cannot cover an upstream bug of unknown length; `uv` and `agent-browser` had no row; no row kept a project's own tool version; "newest stable", "two days old", "trails" and the `PACKAGES` tools were undefined; the version test looped over the table, so a tool missing from it could not fail; no row named how calls are counted; the real-run pass rule passed on any result; the authority quote added words. Each is repaired below.
+Deliverables: None
+
+- Unpinned tools take a new release with no commit (issue 870 problem): In scope — Every tool in the table runs its exact version
+- A bump arrives as a tested PR (issue 870 suggestion 2): In scope — The daily pin check fails for a trailing pin unless a hold names it
+- Fix the Semgrep rule for 1.188.0 (issue 870 suggestion 3): Proposal — not built: the cause is a Semgrep parser bug that no rule change can repair; the pin stays until a release passes the hot-path test; yes — user, 2026-11-11 standing design authority
+- Fewest calls (maintainer): In scope — A pinned tool needs no release lookup
+- Speed without regression (maintainer): In scope — No hook gets slower
+- A project's own tool version (preserved behavior): In scope — A version a project sets itself is kept
+
+## Repository context
+
+Owners: `.hooks/tool_setup.py` builds every scanner command (`managed_command`, `PINNED_SCANNERS`, `SCANNER_VERSIONS`), looks up and stores scanner versions (`pin_python_scanners`, `stored_scanner_versions`) and installs mise tools at `@latest` with a Bun minimum release age (`PACKAGES`, `bun_age`, `provision_batch`, `MISE_LATEST`); `.hooks/ci_jobs.py` `bootstrap_bun` looks up Bun releases in every CI job; `.hooks/ci_setup.py` writes the installed workflow's mise launcher (`@jdxcode/mise@latest`) and `uv@latest`; `.hooks/browser.py:277` installs `agent-browser@latest`; `.hooks/freshness.py` holds the release lookups (`npm_versions`, `pypi_releases`, `newer`) and the dated holds (`validate_holds`, 14 days at most) that the project `freshness` gate uses.
+Same cause: the Semgrep 1.188.0 release reached every project on 2026-12-05 with no commit (PR 872 pinned Semgrep only). Every other tool in `MANAGED_PYTHON_SCANNERS`, `PACKAGES`, Skylos, mise and Bun has the same exposure.
+Single source: one table, `TOOL_VERSIONS` in `.hooks/tool_setup.py`, replaces `PINNED_SCANNERS` and `SCANNER_VERSIONS`; every command builder and the pin check read it, and the holds sit beside it (`TOOL_HOLDS`). A Python table, not a data file, so no hook reads a file to start a tool. The release rules come from `.hooks/freshness.py`, the owner of "newest stable release" for the project `freshness` gate.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Decisions:
+- Table: tool name → exact version, for every tool Hard Eng starts (issue title): the Python scanners in `MANAGED_PYTHON_SCANNERS` (Ruff, Pyrefly, Vulture, Semgrep, Zizmor, and Poetry when a gate runs it as a scanner) and Skylos; every `PACKAGES` entry (uv, gitleaks, osv-scanner, actionlint, shellcheck, trivy, k6 from GitHub releases through mise's `aqua:` backend; biome, typescript, @typescript/native-preview, fallow, dart-decimate, react-doctor, jscpd, @lhci/cli, agent-browser from npm; deno from mise's own backend); the mise launcher npm package; and Bun. First values: the newest stable release at least two days old on the build day, found by one real `tool-pins` run, except Semgrep at 1.187.0.
+- Terms, from `freshness.py`: "stable" is a release with a plain version (`version_key(strict=True)`), not a pre-release and not yanked; "two days old" is published at least `RELEASE_AGE_SECONDS` before the run; "trails" is `newer(target, pinned)`.
+- Commands: `uvx <tool>@<version>` with no `--exclude-newer` and no lookup; mise installs `<tool>@<version>` with no Bun minimum-age option; the installed workflow's launcher and `uv` use their pinned versions; `bootstrap_bun` prints the pinned Bun version with no release call. The version lookup and its stored file (`pin_python_scanners`, `stored_scanner_versions`, `scanner_store`, `SCANNER_VERSIONS`) are removed when nothing reads them.
+- Pin check: `python3 .hooks/hard-eng.py tool-pins` looks up every table tool in parallel through the `freshness.py` lookups (PyPI, npm, GitHub releases for `aqua:` tools, and the mise and Bun releases), prints each trailing tool with its pinned and newest versions, and exits 1 when any trails without a hold. It runs in a new daily scheduled workflow, `.github/workflows/tool-pins.yml`, in Hard Eng's own repository only, on a GitHub-hosted runner (public repository), so a tool release never fails a PR; the red scheduled run reports it. Installed projects do not get the workflow: they cannot move Hard Eng's pins.
+- Holds: `TOOL_HOLDS` beside the table, in the `freshness` hold form (`package`, `version`, `reason`, `until`) checked by `validate_holds`, 14 days at most. A hold excuses only the named newer version; a later release fails again. Semgrep starts with a hold for 1.188.0 that names semgrep/semgrep#12131; the pin moves when a release passes the hot-path test, and the hold is renewed by a PR until then.
+- Calls: a check makes no release lookup for a tool (today: one PyPI lookup per Python scanner per day, and one Bun release lookup in each of 13 CI jobs). The pin check makes one lookup per pinned tool, in one CI job of Hard Eng's own repository.
+- Projects that set a tool version themselves (a `uvx ruff@0.x` gate, a `bun@x` package manager) keep it; only `@latest` and bare tool names take the table.
+Authority: The maintainer's words: "can we fix all issues" and "It should call the pinned version". Commits, push and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green; the release follows the release rule.
+
+## Acceptance + steps
+
+- [ ] Every tool in the table runs its exact version → new `tests/test_tool_pins.py::test_no_started_tool_takes_a_floating_version` lists every command Hard Eng builds to start a tool (each `MANAGED_PYTHON_SCANNERS` scanner and Skylos through `managed_command`, each `PACKAGES` install line through `provision_batch`, the installed workflow's launcher and `uv`, `browser.py`'s install and `bootstrap_bun`) and fails on `@latest`, a bare tool name, `--exclude-newer` or a version that differs from `TOOL_VERSIONS`; and `test_the_table_names_every_started_tool` fails when a `PACKAGES` or `MANAGED_PYTHON_SCANNERS` name has no table entry.
+- [ ] A pinned tool needs no release lookup → new `tests/test_tool_pins.py::test_a_check_makes_no_release_lookup` replaces `freshness.fetch_json`, `ci_jobs.bun_releases` and the uvx version call with functions that raise, then builds every command and runs `bootstrap_bun`; the existing lookup tests in `tests/test_tool_setup.py`, `tests/test_storage_hygiene.py` and `tests/test_bootstrap_bun.py` change to expect no lookup.
+- [ ] The daily pin check fails for a trailing pin unless a hold names it → new `tests/test_tool_pins.py::test_a_trailing_pin_fails_unless_held` with recorded lookups: a newer stable release exits 1 and names the tool; a pre-release, a yanked release or one younger than two days does not; a hold for that version exits 0; a later release exits 1 again; and `test_the_pin_check_runs_daily_in_this_repository_only` reads `.github/workflows/tool-pins.yml` (schedule, `tool-pins` command) and a fresh scaffold (no such workflow).
+- [ ] A version a project sets itself is kept → new `tests/test_tool_pins.py::test_a_project_tool_version_is_kept`: a `uvx ruff@0.6.0` gate and a `bun@1.1.0` package manager keep their versions.
+- [ ] The hot-path scan keeps every expected finding → existing `tests/test_hot_paths.py::test_exact_reported_inputs_keep_all_expected_findings` passes.
+- [ ] No hook gets slower → existing `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before` pass; the table is a module constant, so importing `tool_setup` reads no new file.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `python3 .hooks/hard-eng.py check --quick --base origin/develop --plan-stage Draft` on `fix/pin-every-tool` at develop acdf88a40 plus this plan (`--plan-stage Ready`): exit 0, "planning checks passed".
+Execution: One builder (Claude implementation role, `sonnet`, from `.agents/models.json`) in a separate worktree on `fix/pin-every-tool`; then `challenge`; then CI as the full check. One PR, one release.
+
+## Risks + recovery
+
+A pin can lag a security fix in a tool → the pin check fails CI two days after each release, so the lag is at most one PR. A bad first table value can fail a gate → the first values are what runs today. Recovery: revert the PR.
+
+## ux_reference
+
+N/A — no screen; the change is tool versions and one gate.
+
+## Verification
+
+Result: Pending
+Evidence: Pending implementation.
+E2E: N/A — no user journey; the tests build the real commands.
+Real service: Required — PyPI, npm, GitHub releases and the Bun releases: one real `tool-pins` run on this branch at the final table; Passed when every lookup returns a version, the run exits 0 with only the Semgrep hold, and a second run with one table value set one release back exits 1 and names that tool.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
