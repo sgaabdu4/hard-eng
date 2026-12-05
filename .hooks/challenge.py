@@ -897,6 +897,22 @@ def say_fix(root: Path, revision: str, outcome: str) -> None:
         print(ROUNDS.format(count=count))
 
 
+def undotted(root: Path, place: str) -> str:
+    """The place without a stray leading `.` or `./` that a reviewer put on a path that exists without it."""
+    path, _, line = place.rpartition(":")
+    if path.startswith("./"):
+        return f"{path[2:]}:{line}"
+    bare = path[1:]
+    if (
+        path.startswith(".")
+        and not path.startswith("..")
+        and not (root / path).exists()
+        and (root / bare).exists()
+    ):
+        return f"{bare}:{line}"
+    return place
+
+
 def unanswered_findings(
     root: Path,
     record: dict[str, str],
@@ -908,7 +924,9 @@ def unanswered_findings(
     output = Path(record.get("output", ""))
     text = output.read_text(errors="replace") if output.is_file() else ""
     found = dict.fromkeys(
-        match[1] for line in text.splitlines() if (match := FINDING_START.match(line))
+        undotted(root, match[1])
+        for line in text.splitlines()
+        if (match := FINDING_START.match(line))
     )
     branch_start = default_branch_point(root) if point is None else point
     texts = changed_plan_texts(root, branch_start, revision) if branch_start else []

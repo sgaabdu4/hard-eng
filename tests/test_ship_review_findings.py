@@ -251,6 +251,30 @@ def test_a_finding_in_a_dot_folder_is_answered_by_its_decline(
     assert challenge.shipping_note(branch, head) is not None
 
 
+@pytest.mark.parametrize("written", [".features/x/PLAN.md:3", "./features/x/PLAN.md:3"])
+def test_a_stray_leading_dot_on_a_finding_path_still_meets_its_decline(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str
+) -> None:
+    big(branch)
+    declined_plan(branch, "features/x/PLAN.md:3 judge case :: no case reads it")
+    head = review_with(
+        branch, tmp_path, monkeypatch, f"{written} judge case\nVERDICT: findings"
+    )
+    assert challenge.shipping_note(branch, head) is not None
+
+
+def test_a_dot_path_that_names_no_file_keeps_its_own_name(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    declined_plan(branch, "features/x/PLAN.md:3 judge case :: no case reads it")
+    head = review_with(
+        branch, tmp_path, monkeypatch, ".nowhere/a.py:3 broken\nVERDICT: findings"
+    )
+    with pytest.raises(ValueError, match=r"answers: \.nowhere/a\.py:3\. Reviewer output"):
+        challenge.shipping_note(branch, head)
+
+
 def test_a_decline_may_describe_the_finding_before_citing_its_file_and_line(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
