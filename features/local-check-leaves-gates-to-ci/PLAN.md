@@ -43,16 +43,16 @@ Authority: the maintainer asked for this fix in the session ("Okay figire out th
 
 ## Acceptance + steps
 
-- [ ] A local `check --plan-stage Complete` under a CI-owned remote base runs every gate except roles `tests`, `security` and `performance`, records no full pass, and prints the CI line → `tests/test_gate_runner_ci_owned.py::test_a_local_complete_check_leaves_the_heavy_gates_to_ci` (new).
-- [ ] A push under a CI-owned base runs only the commit secret scan, plus the quick check and the mutation report when `pre_push_mutation_seconds` is above 0 (default 120, `.hooks/shipping.py:353`) → existing `tests/test_push_check.py::test_a_base_that_leaves_checks_to_ci_still_runs_the_secret_scan_and_the_mutation_report` passes; the push mutation default is step 2.
-- [ ] The same check with `--full` runs every gate → `tests/test_gate_runner_ci_owned.py::test_full_runs_every_gate_under_a_ci_owned_base` (new).
-- [ ] A base that says "local", or a branch that switches itself to "ci", still runs the full local check → `tests/test_gate_runner_ci_owned.py::test_a_branch_cannot_switch_its_own_check_to_ci` (new).
-- [ ] CI and `--shard` runs are unchanged → existing `tests/test_shard_local.py::test_only_a_merge_inside_the_workflow_skips_the_workflow_check` and `tests/test_gate_runner_ci_owned.py::test_a_ci_run_under_a_ci_owned_base_runs_every_gate` (new) pass.
-- [ ] The dropped gates hold most of the check time → the recorded gate times of the two CI-owned projects give the share of `tests`, `security` and `performance` in a full check, written in Verification; `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_local_check_starts_no_heavy_gate` counts the gates started.
+- [x] A local `check --plan-stage Complete` under a CI-owned remote base runs every gate except roles `tests`, `security` and `performance`, records no full pass, and prints the CI line → `tests/test_gate_runner_ci_owned.py::test_a_local_complete_check_leaves_the_heavy_gates_to_ci` (new).
+- [x] A push under a CI-owned base runs only the commit secret scan, plus the quick check and the mutation report when `pre_push_mutation_seconds` is above 0 (default 120, `.hooks/shipping.py:353`) → existing `tests/test_push_check.py::test_a_base_that_leaves_checks_to_ci_still_runs_the_secret_scan_and_the_mutation_report` passes; the push mutation default is step 2.
+- [x] The same check with `--full` runs every gate → `tests/test_gate_runner_ci_owned.py::test_full_runs_every_gate_under_a_ci_owned_base` (new).
+- [x] A base that says "local", or a branch that switches itself to "ci", still runs the full local check → `tests/test_gate_runner_ci_owned.py::test_a_branch_cannot_switch_its_own_check_to_ci` (new).
+- [x] CI and `--shard` runs are unchanged → existing `tests/test_shard_local.py::test_only_a_merge_inside_the_workflow_skips_the_workflow_check` and `tests/test_gate_runner_ci_owned.py::test_a_ci_run_under_a_ci_owned_base_runs_every_gate` (new) pass.
+- [x] The dropped gates hold most of the check time → the recorded gate times of the two CI-owned projects give the share of `tests`, `security` and `performance` in a full check, written in Verification; `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_local_check_starts_no_heavy_gate` counts the gates started.
 - [ ] The rule reaches both CI-owned projects → N/A — no test can hold private project copies; a read-only probe of `ci_check_gap` and `base_leaves_checks_to_ci` on a copy of each at its base branch is written in Verification.
-- [ ] An offline or unreadable remote base runs the whole local check → `tests/test_gate_runner_ci_owned.py::test_an_unreadable_remote_base_runs_the_whole_check` (new).
-- [ ] The rule text says what the local Complete check leaves to CI → `tests/test_skill_links.py::test_documented_commands_and_flags_exist` passes with `--full` documented, and every other test found by searching `tests/` for each edited file's path passes.
-- [ ] No hook gets slower: session start and Stop load no new module → existing `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before` pass.
+- [x] An offline or unreadable remote base runs the whole local check → `tests/test_gate_runner_ci_owned.py::test_an_unreadable_remote_base_runs_the_whole_check` (new).
+- [x] The rule text says what the local Complete check leaves to CI → `tests/test_skill_links.py::test_documented_commands_and_flags_exist` passes with `--full` documented, and every other test found by searching `tests/` for each edited file's path passes.
+- [x] No hook gets slower: session start and Stop load no new module → existing `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before` pass.
 
 ## Baseline + execution
 
@@ -71,7 +71,14 @@ N/A — no screen; the change is a check's scope and one printed line.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Builder run, 2026-12-05; the full check, the Reader, the review and the CI run are still to come.
+- Build step 1: the hot-path Semgrep rules join a scan only inside a `security` gate (`semgrep_options`), and the `hot-paths` command is its own entry; no other place in a full local check runs them, so the dropped set stays `tests`, `security` and `performance`.
+- Red first: `tests/test_gate_runner_ci_owned.py` on the hooks of the base commit fails all 6 tests (the tests gate set was empty, the gates still started, `--full` was an unknown option).
+- Green: the same 6 tests pass on the change; 1,042 focused tests pass (the new file, push check, shard, gate speed, skill links, plan, scaffold and every test that names an edited file).
+- Each test runs the real `check` entry on a fixture repository with a real remote; the `tests` and `security` marker gates have no valid report, so the full-run tests count started gates from the `CHECK` lines, and the pass and record tests use the `performance` gate.
+- Share of the dropped gates: see Repository context (66% and 86% of gate seconds).
+- Limit: a kept Fallow health gate may read coverage that an earlier test run wrote, because the tests gate no longer runs; the `--static` run has the same input.
+- Not probed: the read-only probe of both CI-owned projects at their base branch (row 7 stays open).
 E2E: N/A — no user journey; the tests run the real `check` entry with a fixture repository.
 Real service: N/A — no outside service.
 Retro: Pending
