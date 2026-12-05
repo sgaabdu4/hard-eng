@@ -356,12 +356,12 @@ def test_the_retry_command_only_adds_an_include_for_each_left_file(
 ) -> None:
     from hot_paths import semgrep_retry_command
 
-    assert semgrep_retry_command(command, {"a.py"}, tmp_path) == expected
+    assert semgrep_retry_command(command, {"a.py"}, git_folder(tmp_path, ".")) == expected
 
 
 def git_folder(tmp_path: Path, folder: str) -> Path:
     init(tmp_path / "repo")
-    (tmp_path / "repo" / folder).mkdir(parents=True)
+    (tmp_path / "repo" / folder).mkdir(parents=True, exist_ok=True)
     return tmp_path / "repo" / folder
 
 
@@ -381,6 +381,7 @@ def test_a_report_path_outside_the_package_folder_gets_the_include_from_the_proj
     from hot_paths import semgrep_retry_command
 
     directory = git_folder(tmp_path, "tests")
+    (directory.parent / ".hooks").mkdir()
     left = {"../.hooks/x.py", str(directory.parent / ".hooks/y.py"), "./z.py"}
     command = semgrep_retry_command(["semgrep", "scan", "../.hooks"], left, directory)
     assert sorted(command[2:5]) == [
@@ -393,10 +394,50 @@ def test_a_report_path_outside_the_package_folder_gets_the_include_from_the_proj
 def test_a_left_file_name_with_glob_characters_is_escaped(tmp_path: Path) -> None:
     from hot_paths import semgrep_retry_command
 
+    directory = git_folder(tmp_path, "we[i]rd")
     command = semgrep_retry_command(
-        ["semgrep", "scan", "."], {"we[i]rd/b*.py"}, tmp_path
+        ["semgrep", "scan", "."], {"we[i]rd/b*.py"}, directory.parent
     )
     assert command[2] == "--include=/we\\[i\\]rd/b\\*.py"
+
+
+def test_a_file_in_a_nested_repository_gets_the_include_from_its_own_root(
+    tmp_path: Path,
+) -> None:
+    from hot_paths import semgrep_retry_command
+
+    directory = git_folder(tmp_path, "pkg")
+    init(directory.parent / "tool")
+    command = semgrep_retry_command(
+        ["semgrep", "scan", "../tool"], {"../tool/x.py"}, directory
+    )
+    assert command[2] == "--include=/x.py"
+
+
+def test_an_absolute_report_path_through_a_link_gets_the_include_from_git(
+    tmp_path: Path,
+) -> None:
+    from hot_paths import semgrep_retry_command
+
+    directory = git_folder(tmp_path, "pkg")
+    (directory.parent / ".hooks").mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(directory.parent)
+    command = semgrep_retry_command(
+        ["semgrep", "scan", str(link / ".hooks")],
+        {str(link / ".hooks/y.py")},
+        directory,
+    )
+    assert command[2] == "--include=/.hooks/y.py"
+
+
+def test_a_scan_folder_that_git_cannot_read_retries_unchanged(
+    tmp_path: Path,
+) -> None:
+    from hot_paths import semgrep_retry_command
+
+    command = ["semgrep", "scan", "."]
+    assert semgrep_retry_command(command, {"a.py"}, tmp_path) == command
 
 
 def test_an_unreadable_retry_report_leaves_the_first_report_unchanged(

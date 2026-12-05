@@ -157,8 +157,8 @@ def unowned_paths(names: list[str], generated: set[str]) -> list[str]:
     return sorted(paths)
 
 
-def git_prefix(directory: Path) -> str:
-    """The folder's path from the Git root, which Semgrep anchors excludes to."""
+def show_prefix(directory: Path) -> str | None:
+    """The folder's path from its own Git root, or None when Git cannot read it."""
     result = subprocess.run(
         ["git", "rev-parse", "--show-prefix"],
         cwd=directory,
@@ -166,7 +166,12 @@ def git_prefix(directory: Path) -> str:
         text=True,
         check=False,
     )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def git_prefix(directory: Path) -> str:
+    """The folder's path from the Git root, which Semgrep anchors excludes to."""
+    return show_prefix(directory) or ""
 
 
 LANGUAGE_FILES: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
@@ -865,7 +870,7 @@ def _semgrep_child_excludes(
 def semgrep_retry_command(
     command: list[str], left: set[str], directory: Path
 ) -> list[str]:
-    """The scan command, unchanged, with one `--include` for each left file, anchored at Semgrep's project root (the Git root, as for excludes): a report path is relative to the scan folder, so `../x.py` and an absolute path become a path from that root. Semgrep joins `--include` options, so a command that has one already runs unchanged: an added one would widen it. A `--project-root` moves the anchor of includes, so that command runs unchanged too."""
+    """The scan command, unchanged, with one `--include` for each left file, anchored at Semgrep's project root: each file's folder is asked once for its path from its own Git root (a submodule has its own), so the spelling comes from Git, not from the report path. A folder that Git cannot read retries unchanged. Semgrep joins `--include` options, so a command that has one already runs unchanged: an added one would widen it. A `--project-root` moves the anchor of includes, so that command runs unchanged too."""
     start = gate_schedule.semgrep_args_start(command)
     stop = command.index("--", start) if "--" in command[start:] else len(command)
     if not start or any(
@@ -874,17 +879,18 @@ def semgrep_retry_command(
         for part in command[start:stop]
     ):
         return command
-    here = Path(os.path.realpath(directory))
-    prefix = git_prefix(directory)
-    root = here.parents[prefix.count("/") - 1] if prefix else here
-    includes = [
-        "--include=/"
-        + GLOB_SPECIAL.sub(
-            lambda found: "\\" + found[0],
-            Path(os.path.relpath(here / name, root)).as_posix(),
+    prefixes: dict[Path, str | None] = {}
+    includes = []
+    for name in sorted(left):
+        target = directory / name
+        if target.parent not in prefixes:
+            prefixes[target.parent] = show_prefix(target.parent)
+        if (prefix := prefixes[target.parent]) is None:
+            return command
+        includes.append(
+            "--include=/"
+            + GLOB_SPECIAL.sub(lambda found: "\\" + found[0], prefix + target.name)
         )
-        for name in sorted(left)
-    ]
     return [*command[:start], *includes, *command[start:]]
 
 
