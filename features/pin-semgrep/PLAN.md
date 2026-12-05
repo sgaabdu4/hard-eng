@@ -32,8 +32,8 @@ Authority: The maintainer chose the pin in the session ("go with your recomendat
 ## Acceptance + steps
 
 - [x] The hot-path scan reports every expected finding again → `tests/test_hot_paths.py::test_exact_reported_inputs_keep_all_expected_findings` (existing; failed on `develop` with 1.188.0) passes.
-- [x] A Semgrep command runs 1.187.0 even when a newer version was looked up → `tests/test_hot_paths.py::test_semgrep_runs_its_pinned_version_even_when_a_newer_one_was_resolved`.
-- [x] A pinned scanner is not looked up, and other scanners are looked up as before → `tests/test_tool_setup.py::test_parallel_scanners_run_the_version_found_once_before_them` (now expects only the Ruff lookup and the pinned Semgrep command), `test_a_full_check_looks_up_the_scanner_versions_and_stores_them`, `test_a_quick_check_reuses_the_scanner_versions_of_its_cutoff_hour` and `tests/test_storage_hygiene.py::test_pin_python_scanners_runs_concurrently_and_records_deterministic_order` (their second scanner is now Vulture, which keeps its lookup).
+- [x] A Semgrep command runs 1.187.0 even when a newer version exists → `tests/test_tool_pins.py::test_a_python_scanner_runs_its_exact_version` and `tests/test_tool_pins.py::test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug`.
+- [x] A pinned scanner is not looked up → `tests/test_tool_pins.py::test_a_check_makes_no_release_lookup` (issue 870 pinned every other tool the same way, so no scanner has a lookup now).
 
 ## Baseline + execution
 
