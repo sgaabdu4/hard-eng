@@ -576,6 +576,14 @@ def size_verdict(
     names -= update_written(root, base_point, names, revision=revision)
     if not names:
         return True, "only files the verified Hard Eng update wrote"
+    if revision is None and (drifted := drifted_submodules(root, base_point, names)):
+        names -= drifted
+        if not names:
+            paths = " ".join(sorted(drifted))
+            return True, (
+                "only a submodule checkout differs from the commit that HEAD records, "
+                f"and nothing inside it changed; run `git submodule update --init -- {paths}`"
+            )
     return _verdict(
         root,
         base_point,
@@ -586,6 +594,32 @@ def size_verdict(
         resolved_packages,
         revision=revision,
     )
+
+
+def drifted_submodules(root: Path, point: str, names: set[str]) -> set[str]:
+    """The submodule paths among `names` whose checkout is at another commit than HEAD records, with no change inside the checkout and none made by this branch."""
+    try:
+        declared = (root / ".gitmodules").read_text()
+    except OSError:
+        return set()
+    candidates = {name for name in names if f"path = {name}\n" in declared + "\n"}
+    if not candidates:
+        return set()
+    try:
+        listing = _git_output(root, "submodule", "status", "--", *sorted(candidates))
+        moved = {
+            line[1:].split(" ", 2)[1]
+            for line in listing.splitlines()
+            if line.startswith("+")
+        }
+        return {
+            name
+            for name in candidates & moved
+            if not _git_output(root, "-C", name, "status", "--porcelain")
+            and not _git_output(root, "diff", "--name-only", point, "HEAD", "--", name)
+        }
+    except (subprocess.CalledProcessError, OSError):
+        return set()
 
 
 def judged_point(root: Path) -> str | None:
