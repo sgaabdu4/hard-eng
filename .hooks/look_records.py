@@ -11,7 +11,6 @@ from typing import cast
 
 from challenge import RESETS, git_text, store
 from look_answer import (
-    ITEM_START,
     KIND_TAG,
     Item,
     fail_parts,
@@ -463,6 +462,7 @@ def combined(
 
 
 UNKNOWN_PICTURE = "an earlier picture"
+UNKNOWN_FRAME = "image-0.png"
 
 
 def _picture_of(entry: dict[str, object]) -> str:
@@ -526,7 +526,9 @@ def earlier_findings(
                 and label in judged
                 and not text.startswith(prefixes)
             ):
-                shown, fails = earlier_split(_renamed(live, then, current), measured)
+                shown, fails = earlier_split(
+                    _reframed(live, _namer(then, current)), measured
+                )
                 owned.update({(label, fail): None for fail in fails})
                 if shown:
                     items.setdefault(shown, (label, []))[1].extend(
@@ -541,22 +543,31 @@ def earlier_findings(
     )
 
 
-def _renamed(line: str, then: dict[str, str], current: dict[str, str]) -> str:
-    """The Fail line with the frame field of each item set to the file name of this run, or `an earlier picture` when the record has no file for it; the opening words, the element and the Fix part stay as they are."""
+def _reframed(line: str, rename: Callable[[str], str]) -> str:
+    """The Fail line with `rename` applied to the frame field of each item and to the frames in the opening words or a part that has no item; the element and the Fix part stay as they are."""
     text = split_rule_line(line)[2]
     pieces: list[str] = []
     cursor = 0
     for part in fail_parts(line)[0]:
         start = text.index(part, cursor)
-        found = ITEM_START.search(part)
-        frame = FRAME.match(part, found.start()) if found else None
-        name = current.get(then.get(frame[0], ""), UNKNOWN_PICTURE) if frame else ""
+        prose, item = part_item(part)
         pieces.append(text[cursor:start])
-        pieces.append(
-            part[: frame.start()] + name + part[frame.end() :] if frame else part
-        )
+        pieces.append(FRAME.sub(lambda found: rename(found[0]), prose))
+        if item:
+            pieces.append(rename(item.frame) + part[len(prose) + len(item.frame) :])
         cursor = start + len(part)
     return line[: line.rindex(text)] + "".join(pieces) + text[cursor:]
+
+
+def _namer(then: dict[str, str], current: dict[str, str]) -> Callable[[str], str]:
+    return lambda frame: current.get(then.get(frame, ""), UNKNOWN_FRAME)
+
+
+def shown_line(text: str) -> str:
+    """The earlier Fail text as the reviewer reads it: a frame that no picture of this run has is `an earlier picture`."""
+    return _reframed(
+        text, lambda frame: UNKNOWN_PICTURE if frame == UNKNOWN_FRAME else frame
+    )
 
 
 def _frames_of(part: str) -> list[str]:
