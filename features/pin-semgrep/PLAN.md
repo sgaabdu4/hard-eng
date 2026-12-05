@@ -13,7 +13,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/tool_setup.py` `managed_command` (the one place that builds the `uvx <scanner>@<version>` command; it read `SCANNER_VERSIONS`, the newest version that `release_cutoff` allows) and `pin_python_scanners` (the lookup, unchanged). `tests/test_hot_paths_reviewer_inputs.py::test_exact_reported_inputs_keep_all_expected_findings` holds the expected findings in `tests/fixtures/reviewer-inputs/expected.json`.
+Owners: `.hooks/tool_setup.py` `managed_command` (the one place that builds the `uvx <scanner>@<version>` command; it read `SCANNER_VERSIONS`, the newest version that `release_cutoff` allows) and `pin_python_scanners` (the lookup, unchanged). `tests/test_hot_paths.py::test_exact_reported_inputs_keep_all_expected_findings` holds the expected findings in `tests/fixtures/reviewer-inputs/expected.json`.
 Same cause: the cause is a tool version chosen by date, so a release changes results with no commit. No earlier fix of this cause. Every other tool in `MANAGED_PYTHON_SCANNERS`, the npm tools that take `@latest` and the mise tools have the same exposure; issue 870 holds them, because only Semgrep fails today.
 Single source: the pinned version lives only in `PINNED_SCANNERS` in `.hooks/tool_setup.py`. Searched `.hooks`, `tests` and `.agents/skills/he` for `semgrep@`: `tests/test_own_hooks_semgrep.py:34` and `tests/test_swift.py:823` start their own `semgrep@latest` for rule tests and pass with 1.188.0; they are not Hard Eng's gate command.
 

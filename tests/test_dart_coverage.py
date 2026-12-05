@@ -73,6 +73,7 @@ def test_native_dart_declarations_and_runtime_controls(tmp_path: Path) -> None:
         "static final created = DateTime.now(); }\n",
         "malformed.dart": "const int value = ;\n",
         "comment_trick.dart": "/* before */ int call() => 1; /* after */\n",
+        "export_with_code.dart": "export 'runtime.dart';\nint unused() => 1;\n",
         "concrete_constants.dart": "class Constants { static const a = 'x'; }\n",
         "empty.dart": "class Marker {}\n",
         "instance_field.dart": "class Value { final int a = 1; }\n",

@@ -3,6 +3,7 @@
 import zlib
 from pathlib import Path
 
+import png_reader
 import pytest
 from png_reader import decode
 
@@ -34,26 +35,52 @@ def filtered(kind: int, row: bytes, above: bytes, step: int) -> bytes:
     return bytes(out)
 
 
-@pytest.mark.parametrize(("colour_type", "step"), [(2, 3), (6, 4)])
-def test_decode_restores_the_rows_of_every_png_filter(
-    tmp_path: Path, colour_type: int, step: int
-) -> None:
+def png_with_filters(
+    folder: Path, kinds: list[int], colour_type: int, step: int
+) -> tuple[Path, list[bytes]]:
     width = 7
     rows = [
         bytes((x * 37 + y * 91 + x * y) % 256 for x in range(width * step))
-        for y in range(10)
+        for y in range(len(kinds))
     ]
     raw, above = b"", bytes(width * step)
-    for y, row in enumerate(rows):
-        kind = y % 5
+    for kind, row in zip(kinds, rows, strict=True):
         raw += bytes([kind]) + filtered(kind, row, above, step)
         above = row
     header = width.to_bytes(4, "big") + len(rows).to_bytes(4, "big")
-    image = tmp_path / "filters.png"
+    image = folder / "filters.png"
     image.write_bytes(
         b"\x89PNG\r\n\x1a\n"
         + png_chunk(b"IHDR", header + bytes([8, colour_type, 0, 0, 0]))
         + png_chunk(b"IDAT", zlib.compress(raw))
         + png_chunk(b"IEND", b"")
     )
-    assert decode(image) == (width, len(rows), rows, step)
+    return image, rows
+
+
+@pytest.mark.parametrize(("colour_type", "step"), [(2, 3), (6, 4)])
+def test_decode_restores_the_rows_of_every_png_filter(
+    tmp_path: Path, colour_type: int, step: int
+) -> None:
+    kinds = [y % 5 for y in range(10)]
+    image, rows = png_with_filters(tmp_path, kinds, colour_type, step)
+    assert decode(image) == (7, len(rows), rows, step)
+
+
+def test_decode_computes_the_paeth_predictor_only_for_paeth_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def counted(left: int, above: int, corner: int) -> int:
+        calls.append(1)
+        return real(left, above, corner)
+
+    real = png_reader.paeth
+    monkeypatch.setattr(png_reader, "paeth", counted)
+    image, _ = png_with_filters(tmp_path, [0, 1, 2, 3] * 5, 2, 3)
+    decode(image)
+    assert not calls
+    image, _ = png_with_filters(tmp_path, [4, 0, 2, 4], 2, 3)
+    decode(image)
+    assert len(calls) == 2 * 7 * 3
