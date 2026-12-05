@@ -18,11 +18,18 @@ def given(match: re.Match[str] | None) -> re.Match[str] | None:
 
 
 def scan_decisions(text: str) -> list[tuple[int, str, re.Match[str] | None]]:
-    """Each `Decision:` line of the ux_reference section as its line number, the stripped line and its match; the match is None when the line lacks the choice, the dash or the maintainer's words."""
+    """Each `Decision:` line of the ux_reference section, outside fenced code blocks, as its line number, the stripped line and its match; the match is None when the line lacks the choice, the dash or the maintainer's words."""
     lines = text.replace("\r\n", "\n").split("\n")
     found: list[tuple[int, str, re.Match[str] | None]] = []
     inside = False
+    fence = ""
     for number, raw in enumerate(lines, 1):
+        if raw.lstrip().startswith(("```", "~~~")):
+            mark = raw.lstrip()[:3]
+            fence = "" if fence == mark else fence or mark
+            continue
+        if fence:
+            continue
         if heading := SECTION_HEADING.match(raw + "\n"):
             inside = heading[1].strip() == "ux_reference"
             continue

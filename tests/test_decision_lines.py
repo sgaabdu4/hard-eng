@@ -34,3 +34,20 @@ def test_a_decision_line_that_says_the_approval_is_not_given_yet_is_not_valid(
     words: str,
 ) -> None:
     assert valid(plan(f"Decision: keep it at the end — {words}, 2026-12-01")) == []
+
+
+def test_a_decision_line_inside_a_fenced_example_is_not_read() -> None:
+    text = plan(
+        "```",
+        f"Decision: sample — {GIVEN}",
+        "```",
+        "~~~md",
+        f"Decision: other sample — {GIVEN}",
+        "~~~",
+        f"Decision: real — {GIVEN}",
+    )
+    assert valid(text) == [11]
+
+
+def test_a_fence_that_never_closes_hides_the_lines_after_it() -> None:
+    assert valid(plan("```", f"Decision: sample — {GIVEN}")) == []
