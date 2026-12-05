@@ -38,6 +38,7 @@ Authority: Autonomous, set by the coordinator thread; build only, no push.
 - [x] An old record with no stored route follows its file name when the pictures reorder → `tests/test_look_carry.py::test_an_old_record_with_no_route_follows_its_file_name_when_the_pictures_reorder`.
 - [x] Two routes whose captures have the same bytes, saved under two file names, each keep their own earlier finding: the route comes from the capture of that file name and digest together → `tests/test_look_carry.py::test_two_routes_with_the_same_picture_bytes_keep_their_own_earlier_finding`.
 - [x] A stored entry whose picture is a bare file name (saved for a screenshot with no measure record) is route-less: a browser capture of the same name keeps its earlier finding → `tests/test_look_carry.py::test_a_bare_stored_picture_follows_its_file_name_when_the_capture_has_a_route`.
+- [x] One review step reads the capture records once, and `earlier_findings`, `picture_ids` and `ends_of` take the parsed records instead of opening the files again → `tests/test_look_carry.py::test_one_review_step_reads_the_capture_records_once_for_the_earlier_findings_and_the_ends`.
 
 ## Baseline + execution
 
