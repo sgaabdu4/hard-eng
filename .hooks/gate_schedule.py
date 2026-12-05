@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from dependency_graph import reachable
 from gate_config import Gate, Group
@@ -685,16 +686,28 @@ def _semgrep_command_jobs(command: list[str], default_jobs: int) -> int:
     return jobs
 
 
-def gate_memory_bytes(gate: Gate, default_semgrep_jobs: int | None = None) -> int:
+def booked(peak: int | None, flat: int) -> int:
+    """Memory to reserve: the flat share with no measured `peak`; with one, the peak plus
+    a margin, never above the flat share while the peak fits in it."""
+    if peak is None:
+        return flat
+    from gate_memory import booking
+
+    return min(booking(peak), max(flat, peak))
+
+
+def gate_memory_bytes(
+    gate: Gate, default_semgrep_jobs: int | None = None, peak: int | None = None
+) -> int:
     """Memory reserved by a running gate; lightweight parallel gates reserve 0."""
     if not parallel_gate(gate):
-        return BYTES_PER_SERIAL_GATE
+        return booked(peak, BYTES_PER_SERIAL_GATE)
     if gate.get("role") == "security":
         base_jobs = (
             MAX_SEMGREP_JOBS if default_semgrep_jobs is None else default_semgrep_jobs
         )
         jobs = _semgrep_command_jobs(gate.get("command", []), base_jobs)
-        return jobs * BYTES_PER_SEMGREP_JOB
+        return booked(peak, jobs * BYTES_PER_SEMGREP_JOB)
     return 0
 
 
@@ -707,71 +720,151 @@ def serial_budget(workers: int, memory_bytes: int | None) -> int:
     return max(1, min(cpu_count, cpu_budget, memory_bytes // BYTES_PER_SERIAL_GATE))
 
 
+def cpu_serial_budget(workers: int) -> int:
+    """Serial gates the CPU allows; the booking sum limits them by memory."""
+    cpu_count = max(1, workers)
+    return min(cpu_count, max(2, min(8, cpu_count // 2)))
+
+
 def _can_admit(
     gate: Gate,
     serial: int,
     budget: int,
     reserved: int,
     memory_limit: int,
-    default_semgrep_jobs: int,
+    cost: int,
 ) -> bool:
     if not parallel_gate(gate) and serial >= budget:
         return False
-    cost = gate_memory_bytes(gate, default_semgrep_jobs)
     return cost == 0 or reserved == 0 or reserved + cost <= memory_limit
 
 
-def run_checks(
-    checks: list[Check], run: Callable[[Group, Gate], bool], packages: list[Group]
-) -> bool | None:
-    """Start each gate once the gates it waits for finish; heavy serial gates and
-    security scans share a memory budget bounded by CPU cores and available memory.
-    None when dependency setup failed."""
+def grows_into(running: list[tuple[int | None, int | None]]) -> int:
+    """Bytes that the running measured gates may still take: their recorded peak less
+    the size they have now; a gate not yet sampled has taken none."""
+    return sum(max(0, peak - (now or 0)) for peak, now in running if peak is not None)
+
+
+def fits_now(cost: int, growth: int) -> bool:
+    """True when `cost` fits in the memory available now, less the growth to come."""
+    available = available_memory_bytes()
+    return available is None or cost <= available - growth
+
+
+class Plan(NamedTuple):
+    ordered: list[Check]
+    needs: list[set[int]]
+    peaks: list[int | None]
+    workers: int
+    budget: int
+    memory_limit: int
+    costs: list[int]
+
+
+def make_plan(
+    checks: list[Check],
+    packages: list[Group],
+    peaks: Callable[[Group, Gate], int | None] | None,
+) -> Plan:
     reach = reachable([group for group in packages if "depends_on" in group])
     ordered = gate_order(checks, reach)
     needs = [
         {i for i in range(index) if waits(ordered[i], item, reach)}
         for index, item in enumerate(ordered)
     ]
+    recorded = [None if peaks is None else peaks(g, x) for g, x in ordered]
     workers = os.cpu_count() or 2
     memory_bytes = available_memory_bytes()
-    budget = serial_budget(workers, memory_bytes)
-    default_semgrep_jobs = semgrep_job_budget(workers, memory_bytes)
-    memory_limit = UNKNOWN_MEMORY_BUDGET_BYTES if memory_bytes is None else memory_bytes
+    budget = (
+        serial_budget(workers, memory_bytes)
+        if memory_bytes is None
+        else cpu_serial_budget(workers)
+    )
+    jobs = semgrep_job_budget(workers, memory_bytes)
+    return Plan(
+        ordered,
+        needs,
+        recorded,
+        workers,
+        budget,
+        UNKNOWN_MEMORY_BUDGET_BYTES if memory_bytes is None else memory_bytes,
+        [
+            gate_memory_bytes(gate, jobs, peak)
+            for (_group, gate), peak in zip(ordered, recorded, strict=True)
+        ],
+    )
+
+
+def admissions(
+    plan: Plan,
+    waiting: list[int],
+    running: list[int],
+    finished: set[int],
+    observed: Callable[[Group, Gate], int | None] | None,
+) -> list[int]:
+    """The waiting gates to start now, in their configured order. A measured gate also
+    needs to fit in the memory available now, less what the running measured gates may
+    still take."""
+    serial = sum(not parallel_gate(plan.ordered[i][1]) for i in running)
+    reserved = sum(plan.costs[i] for i in running)
+    growth: int | None = None
+    started: list[int] = []
+    for index in waiting:
+        if len(running) + len(started) == plan.workers:
+            break
+        gate = plan.ordered[index][1]
+        cost = plan.costs[index]
+        if not plan.needs[index] <= finished or not _can_admit(
+            gate, serial, plan.budget, reserved, plan.memory_limit, cost
+        ):
+            continue
+        peak = plan.peaks[index]
+        if peak is not None and reserved and observed is not None:
+            if growth is None:
+                growth = grows_into(
+                    [
+                        (plan.peaks[i], observed(*plan.ordered[i]))
+                        for i in [*running, *started]
+                    ]
+                )
+            if not fits_now(cost, growth):
+                continue
+            growth += peak
+        serial += not parallel_gate(gate)
+        reserved += cost
+        started.append(index)
+    return started
+
+
+def run_checks(
+    checks: list[Check],
+    run: Callable[[Group, Gate], bool],
+    packages: list[Group],
+    peaks: Callable[[Group, Gate], int | None] | None = None,
+    observed: Callable[[Group, Gate], int | None] | None = None,
+) -> bool | None:
+    """Start each gate once the gates it waits for finish, in their configured order;
+    heavy serial gates and security scans share a memory budget bounded by CPU cores
+    and available memory, each booked by its recorded peak when `peaks` has one.
+    `observed` gives the size a running gate has now. None when dependency setup
+    failed."""
+    plan = make_plan(checks, packages, peaks)
+    ordered = plan.ordered
     waiting = list(range(len(ordered)))
     running: dict[Future[bool], int] = {}
     finished: set[int] = set()
     broken: set[int] = set()
     failed = False
     try:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        with ThreadPoolExecutor(max_workers=plan.workers) as pool:
             try:
                 while waiting or running:
-                    serial = sum(
-                        not parallel_gate(ordered[i][1]) for i in running.values()
-                    )
-                    reserved = sum(
-                        gate_memory_bytes(ordered[i][1], default_semgrep_jobs)
-                        for i in running.values()
-                    )
-                    for index in list(waiting):
+                    for index in admissions(
+                        plan, waiting, list(running.values()), finished, observed
+                    ):
                         group, gate = ordered[index]
-                        if len(running) == workers:
-                            break
-                        if not needs[index] <= finished or not _can_admit(
-                            gate,
-                            serial,
-                            budget,
-                            reserved,
-                            memory_limit,
-                            default_semgrep_jobs,
-                        ):
-                            continue
-                        if not parallel_gate(gate):
-                            serial += 1
-                        reserved += gate_memory_bytes(gate, default_semgrep_jobs)
                         waiting.remove(index)
-                        source = blocked_by(ordered, index, needs[index] & broken)
+                        source = blocked_by(ordered, index, plan.needs[index] & broken)
                         running[pool.submit(start(run, source), group, gate)] = index
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in done:

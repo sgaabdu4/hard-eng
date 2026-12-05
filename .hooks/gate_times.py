@@ -6,18 +6,21 @@ import os
 import subprocess
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
 from gate_config import Gate, Group, JsonValue
 from project_files import keep
 
+MIB = 1024**2
+PEAKS_FILE = "hard-eng.gate-peaks.json"
 GATE_FLOOR_SECONDS = 600
 RECENT_PASSES = 5
 LOCK_WAIT_SECONDS = 5.0
 COMMON_FOLDER_LOCK = threading.Lock()
 STOPPED_AT_LIMIT: set[str] = set()
+MEASURED: dict[str, int] = {}
 
 
 def times_file(root: Path) -> Path:
@@ -58,6 +61,53 @@ def passing_times(times: JsonValue, key: str) -> tuple[list[float], bool]:
     ], timed_out
 
 
+def peak_list(times: JsonValue, key: str) -> list[int]:
+    """The recent largest sizes in bytes that runs of this gate measured."""
+    entry = times.get(key) if isinstance(times, dict) else None
+    peaks = entry.get("peaks") if isinstance(entry, dict) else None
+    if not isinstance(peaks, list):
+        return []
+    return [
+        peak
+        for peak in peaks
+        if isinstance(peak, int) and not isinstance(peak, bool) and peak > 0
+    ]
+
+
+def project_peaks(root: Path) -> dict[str, int]:
+    """Peak sizes in bytes that the project keeps for each `path/gate` name; none when the file is missing or wrong."""
+    try:
+        loaded = json.loads((root / PEAKS_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(loaded, dict):
+        return {}
+    return {
+        name: mib * MIB
+        for name, mib in loaded.items()
+        if isinstance(mib, int) and not isinstance(mib, bool) and mib > 0
+    }
+
+
+def gate_peaks(
+    root: Path, related_base: str | None
+) -> Callable[[Group, Gate], int | None]:
+    """The largest size in bytes that earlier runs showed for a gate, from this checkout's record and the project's file."""
+    try:
+        times = json.loads(gate_times(root).read_text())
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        times = None
+    seeds = project_peaks(root)
+
+    def peak(group: Group, gate: Gate) -> int | None:
+        sizes = peak_list(times, gate_key(group, gate, related_base))
+        if seed := seeds.get(f"{group['path']}/{gate['name']}"):
+            sizes.append(seed)
+        return max(sizes, default=None)
+
+    return peak
+
+
 def gate_limit(root: Path, key: str, budget: float) -> float:
     """A hung gate stops at three times its slowest recent pass; one that timed out gets the budget."""
     try:
@@ -86,7 +136,9 @@ def lock_gate_times(root: Path) -> Generator[bool]:
         yield True
 
 
-def update_gate_record(root: Path, key: str, seconds: float | None) -> None:
+def update_gate_record(
+    root: Path, key: str, seconds: float | None, peak: int | None = None
+) -> None:
     path = gate_times(root)
     with lock_gate_times(root) as locked:
         if not locked:
@@ -100,14 +152,22 @@ def update_gate_record(root: Path, key: str, seconds: float | None) -> None:
         if seconds is not None:
             passes = [*passes, round(seconds, 3)][-RECENT_PASSES:]
         recent: list[JsonValue] = [*passes]
-        times[key] = {"passes": recent, "timed_out": seconds is None}
+        peaks = peak_list(times, key)
+        if peak:
+            peaks = [*peaks, peak][-RECENT_PASSES:]
+        entry: dict[str, JsonValue] = {"passes": recent, "timed_out": seconds is None}
+        if peaks:
+            entry["peaks"] = [*peaks]
+        times[key] = entry
         temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         temporary.write_text(json.dumps(times))
         temporary.replace(path)
 
 
-def record_gate_time(root: Path, key: str, seconds: float) -> None:
-    update_gate_record(root, key, seconds)
+def record_gate_time(
+    root: Path, key: str, seconds: float, peak: int | None = None
+) -> None:
+    update_gate_record(root, key, seconds, peak)
 
 
 def record_gate_timeout(root: Path, key: str) -> None:
@@ -123,11 +183,12 @@ def run_not_finished(
 
 
 def settle_gate_time(root: Path, key: str, failed: bool, seconds: float) -> bool:
+    peak = MEASURED.pop(key, None)
     if key in STOPPED_AT_LIMIT:
         record_gate_timeout(root, key)
         return True
     if not failed:
-        record_gate_time(root, key, seconds)
+        record_gate_time(root, key, seconds, peak)
     return failed
 
 
