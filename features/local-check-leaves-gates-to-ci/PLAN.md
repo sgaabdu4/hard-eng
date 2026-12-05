@@ -1,6 +1,6 @@
 # Local check leaves the full gates to CI
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -8,17 +8,17 @@ When a project's remote base leaves the push check to CI, a local full `check` o
 
 ## Sources + coverage
 
-Sources: the maintainer's session messages of 2026-12-05, read in full: "Can we skip running on this mac and use CI"; "Whats causing so much load?"; "Yes please, let's prioritise it because I can't push anything for my Mac because this stupid thing keeps on happening, which is really frustrating."; "Okay figire out the issue and fix pls.. we can't have this happening all the time and loading my macbook and also I thought [client project] has ci enabled?" (the client name is removed for publication privacy)
-Reviewer: A second reader (Opus, the four messages and this plan only) found: the narrowing to "ci" projects was not stated; message 2, "prioritise" and "loading my macbook" had no row; no row measured the load; the client project row named a probe that Verification lacked; `proven_elsewhere` does not reuse the recorded pass; a push still runs mutation under "ci". Each is repaired in this plan.
+Sources: the maintainer's session messages of 2026-12-05, "Can we skip running on this mac and use CI" read in full; "Whats causing so much load?" read in full; "Yes please, let's prioritise it because I can't push anything for my Mac because this stupid thing keeps on happening, which is really frustrating." read in full; "Okay figire out the issue and fix pls.. we can't have this happening all the time and loading my macbook and also I thought [client project] has ci enabled?" read in full (the client name is removed for publication privacy)
+Reviewer: A second reader (Opus, the four messages and this plan only) found: the narrowing to "ci" projects was not stated; message 2, "prioritise" and "loading my macbook" had no row; no row measured the load; the client project row named a probe that Verification lacked; `proven_elsewhere` does not reuse the recorded pass; a push still runs mutation under "ci". Each is repaired in this plan; the priority is an order, not a behavior, so it sits in Execution (next Hard Eng branch after the release of PRs 872 and 869).
 Deliverables: None
 
-- Full checks off the Mac ("skip running on this mac and use CI"): In scope, narrowed to projects whose remote base says "ci" — a local check under a CI-owned base leaves the tests, security and performance gates to CI. Projects on "local" (12 of 15 local project copies on 2026-12-05) keep the whole local run; they are step 2 below, not this change.
-- Cause of the load ("Whats causing so much load?"): In scope — answered in Repository context: builder `check --plan-stage Complete` runs in projects whose base already says "ci", repeated up to 7 times; pushes were a minor share.
-- Mac load ("loading my macbook"): In scope — the gate-time share row in Acceptance shows the share of check time that leaves the Mac.
-- Priority ("let's prioritise it"): In scope — this is the next Hard Eng branch after the release of PRs 872 and 869.
-- Pushes not blocked by load ("I can't push anything for my Mac"): In scope — under a CI-owned base a push already runs only the commit secret scan, plus a quick check and the mutation report when `pre_push_mutation_seconds` is above 0 (default 120, `.hooks/shipping.py:353`; one CI-owned project keeps the default, the other sets 0) → existing `tests/test_pre_push_challenge_and_speed.py` push tests pass; the push mutation default is step 2.
-- Not every time ("we can't have this happening all the time"): In scope — the rule applies to every installed project whose remote base says "ci", with no per-run choice, and the gate-time share row shows how much check time leaves the Mac.
-- The named client project's CI ("I thought [client project] has ci enabled?"): In scope — its base has said "ci" since 2026-11-18 and passes `ci_check_gap` (probe 2026-12-05 on a copy at its base branch), so its pushes were not the cause; its load came from builder Complete checks → the reach row in Acceptance.
+- Full checks off the Mac ("skip running on this mac and use CI"): In scope — runs every gate except roles `tests`, `security` and `performance`
+- Projects whose base says "local": Proposal — they keep the whole local run in this change, because step 2 first needs each project's CI runner and the cost of hosted minutes; yes — user, 2026-11-11 standing design authority ("This codebase is yours: what it's for and how it's built are your call")
+- Cause of the load ("Whats causing so much load?"): In scope — The dropped gates hold most of the check time
+- Mac load ("loading my macbook"): In scope — The dropped gates hold most of the check time
+- Pushes ("I can't push anything for my Mac"): In scope — A push under a CI-owned base runs only the commit secret scan
+- Not every time ("we can't have this happening all the time"): In scope — runs every gate except roles `tests`, `security` and `performance`
+- The named client project's CI ("I thought [client project] has ci enabled?"): In scope — The rule reaches both CI-owned projects
 
 ## Repository context
 
@@ -44,20 +44,21 @@ Authority: the maintainer asked for this fix in the session ("Okay figire out th
 ## Acceptance + steps
 
 - [ ] A local `check --plan-stage Complete` under a CI-owned remote base runs every gate except roles `tests`, `security` and `performance`, records no full pass, and prints the CI line → `tests/test_gate_runner_ci_owned.py::test_a_local_complete_check_leaves_the_heavy_gates_to_ci` (new).
+- [ ] A push under a CI-owned base runs only the commit secret scan, plus the quick check and the mutation report when `pre_push_mutation_seconds` is above 0 (default 120, `.hooks/shipping.py:353`) → existing `tests/test_push_check.py::test_a_base_that_leaves_checks_to_ci_still_runs_the_secret_scan_and_the_mutation_report` passes; the push mutation default is step 2.
 - [ ] The same check with `--full` runs every gate → `tests/test_gate_runner_ci_owned.py::test_full_runs_every_gate_under_a_ci_owned_base` (new).
 - [ ] A base that says "local", or a branch that switches itself to "ci", still runs the full local check → `tests/test_gate_runner_ci_owned.py::test_a_branch_cannot_switch_its_own_check_to_ci` (new).
-- [ ] CI and `--shard` runs are unchanged → existing `tests/test_shard_local.py` and `tests/test_ci_speed.py` pass.
+- [ ] CI and `--shard` runs are unchanged → existing `tests/test_shard_local.py::test_only_a_merge_inside_the_workflow_skips_the_workflow_check` and `tests/test_gate_runner_ci_owned.py::test_a_ci_run_under_a_ci_owned_base_runs_every_gate` (new) pass.
 - [ ] The dropped gates hold most of the check time → the recorded gate times of the two CI-owned projects give the share of `tests`, `security` and `performance` in a full check, written in Verification; `tests/test_gate_runner_ci_owned.py::test_a_ci_owned_local_check_starts_no_heavy_gate` counts the gates started.
-- [ ] The rule reaches both CI-owned projects → `ci_check_gap` and `base_leaves_checks_to_ci` read on a copy of each at its base branch, written in Verification.
+- [ ] The rule reaches both CI-owned projects → N/A — no test can hold private project copies; a read-only probe of `ci_check_gap` and `base_leaves_checks_to_ci` on a copy of each at its base branch is written in Verification.
 - [ ] An offline or unreadable remote base runs the whole local check → `tests/test_gate_runner_ci_owned.py::test_an_unreadable_remote_base_runs_the_whole_check` (new).
-- [ ] The rule text says what the local Complete check leaves to CI → the reader tests found by searching `tests/` for each edited file's path pass.
-- [ ] No hook gets slower: session start and Stop load no new module → existing `tests/test_gate_speed.py` hook tests pass.
+- [ ] The rule text says what the local Complete check leaves to CI → `tests/test_skill_links.py::test_documented_commands_and_flags_exist` passes with `--full` documented, and every other test found by searching `tests/` for each edited file's path passes.
+- [ ] No hook gets slower: session start and Stop load no new module → existing `tests/test_gate_speed.py::test_stop_with_nothing_changed_loads_no_network_module` and `tests/test_gate_speed.py::test_a_session_start_config_load_makes_no_more_calls_than_before` pass.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: `python3 .hooks/hard-eng.py check --quick --base origin/develop --plan-stage Draft` on this branch at develop c9f314d4a plus this plan: exit 0, quick gates and secret scans pass.
-Execution: One builder after the plan is Ready, on `fix/local-check-leaves-gates-to-ci`; then `challenge`; CI as the full check.
+Execution: Next Hard Eng branch after the release of PRs 872 and 869, as the maintainer asked ("let's prioritise it"). One builder after the plan is Ready, on `fix/local-check-leaves-gates-to-ci`; then `challenge`; CI as the full check.
 
 ## Risks + recovery
 
