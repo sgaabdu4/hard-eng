@@ -5,6 +5,7 @@ import json
 from ui_alignment import ALIGNMENT_RULES, alignment_script
 from ui_motion import MOTION_RULES, motion_script
 from ui_spacing import SPACING_RULES, spacing_script
+from ui_sprawl import SPRAWL_RULES, sprawl_script
 
 GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1}
 GEOMETRY_RULES = (
@@ -16,11 +17,23 @@ GEOMETRY_RULES = (
     | SPACING_RULES
     | ALIGNMENT_RULES
     | MOTION_RULES
+    | SPRAWL_RULES
 )
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const shownOf = memo(shown);
-const visible = (el) => !decorated(el) && shownOf(el);"""
+const visible = (el) => !decorated(el) && shownOf(el);
+const tapBox = (el) => {
+  const b = el.getBoundingClientRect();
+  let width = b.width, height = b.height;
+  for (const p of ["::after", "::before"]) {
+    const s = getComputedStyle(el, p);
+    if (s.content === "none" || s.position !== "absolute" || s.pointerEvents === "none") continue;
+    width = Math.max(width, parseFloat(s.width) || 0);
+    height = Math.max(height, parseFloat(s.height) || 0);
+  }
+  return { width, height };
+};"""
 BASE_JS = r"""const SCALE = SCALE_JSON;
 const els = [...document.body.querySelectorAll("*")].filter(shownOf);
 const info = new Map();
@@ -159,4 +172,5 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
         + spacing_script()
         + alignment_script()
         + motion_script()
+        + sprawl_script()
     )

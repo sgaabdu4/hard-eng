@@ -366,6 +366,12 @@ JUDGED_BY_CODE = [
     ("same-style-facts", "Craft"),
     ("type-scale", "Craft"),
     ("corner-stripe", "Craft"),
+    ("motion-limits", "Design system"),
+    ("motion-guard", "Design system"),
+    ("runtime-class", "Design system"),
+    ("heading-sprawl", "Design system"),
+    ("page-scroll", "Craft"),
+    ("micro-label", "Craft"),
 ]
 
 

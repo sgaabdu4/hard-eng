@@ -33,7 +33,9 @@ def test_a_framed_sibling_is_read_by_its_frame_not_its_text(
 def test_an_unframed_sibling_is_still_read_by_its_text(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    items = bar_edges(tmp_path, site, browser, "border:0;padding:0 20px")
+    items = bar_edges(
+        tmp_path, site, browser, "border:0;padding:0 20px;background:transparent"
+    )
     assert [item["edges"] for item in items] == [[0, 20]]
 
 
