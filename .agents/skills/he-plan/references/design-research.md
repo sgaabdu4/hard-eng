@@ -22,7 +22,8 @@ Load when `DESIGN.md`, the existing screens and the Standard patterns in [ux.md]
 | Behance   | Answers 403; do not retry                                                                                                                    |
 | Mobbin    | Redirects to a sign-in page; do not retry                                                                                                    |
 
-- For a source that fails, use live apps, store listings or reviews.
+- GOV.UK pages give clean text through the Content API: `www.gov.uk/api/content/<path>` (not probed here).
+- For a source that fails, use live apps first. Store listings and long app reviews can be fetched, so they come next.
 
 ## Output
 
