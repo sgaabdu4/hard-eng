@@ -355,11 +355,7 @@ def _policy(raw: dict[str, JsonValue]) -> ShippingPolicy:
         "pre_push_mutation_seconds": _number(
             raw.get("pre_push_mutation_seconds", 120), "pre_push_mutation_seconds", True
         ),
-        "pre_push_checks": (
-            _pre_push_checks(raw["pre_push_checks"])
-            if "pre_push_checks" in raw
-            else "default"
-        ),
+        "pre_push_checks": _pre_push_checks(raw.get("pre_push_checks", "local")),
         "delivery": _delivery_entries(raw["delivery"]),
     }
 
