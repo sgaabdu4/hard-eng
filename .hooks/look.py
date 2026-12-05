@@ -554,7 +554,7 @@ def review(
     decisions: list[str] | None = None,
     point: str = "",
 ) -> dict[str, object]:
-    from look_records import earlier_findings, image_keys
+    from look_records import earlier_findings, image_keys, shown_line
 
     names = [f"image-{number}.png" for number in range(1, len(images) + 1)]
     record: dict[str, object] = {}
@@ -599,7 +599,10 @@ def review(
         )
         ends = ends_of(root, head, point, pictures, items) if root and head else Ends()
         ends.mark(listed)
-        earlier = [f"R{number}: {text}" for number, (_, text) in enumerate(items, 1)]
+        earlier = [
+            f"R{number}: {shown_line(text)}"
+            for number, (_, text) in enumerate(items, 1)
+        ]
         prompt = prompt_for(
             names,
             design,

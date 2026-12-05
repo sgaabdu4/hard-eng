@@ -2,6 +2,8 @@
 
 Status: Complete
 
+Superseded in part: the retry runs only the left files and folds into the first report, and `settle` is gone; see [the retry plan](../semgrep-rescan-left-files/PLAN.md). The text below is the first design.
+
 ## Outcome + scope
 
 The security gate no longer fails on a machine that is busy. When a Semgrep scan is complete in every other way, and its report says that the analysis of some files ran out of time, the gate runs the same scan again with the same command, up to three scans in all. A file fails the gate only when no scan analysed it in full. A later scan that has a finding or an error fails the gate the way a first scan does. Before, any such timeout failed the gate with "run the same check again", and which file tripped it changed from run to run. Non-goals: any Semgrep limit, which rules run, and the report rules for findings, errors and skipped analysis. No rule is looser: a file that no complete scan analysed in full still fails the gate.
@@ -39,13 +41,13 @@ Authority: Autonomous: the maintainer asked in session for the Hard Eng faults t
 
 ## Acceptance + steps
 
-- [x] A file that one scan ran out of time on passes when the next scan analyses it → `tests/test_semgrep_rescan.py::test_a_file_that_one_scan_ran_out_of_time_on_passes_when_the_next_scan_analyses_it`
-- [x] Scans that run out of time on different files settle each other → `tests/test_semgrep_rescan.py::test_scans_that_run_out_of_time_on_different_files_settle_each_other`
+- [x] A file that one scan ran out of time on passes when the next scan analyses it → `tests/test_semgrep_rescan.py::test_the_retry_is_the_first_command_plus_one_include_for_each_left_file`
+- [x] A clean retry of the left file settles its timeout, and the merged report keeps the first scan's scope; the case of two scans that time out on different files is superseded by `features/semgrep-rescan-left-files/PLAN.md` → `tests/test_semgrep_rescan.py::test_the_merged_report_keeps_the_scope_and_every_field_of_the_first_scan`
 - [x] A file that every scan ran out of time on fails and the message counts the scans → `tests/test_semgrep_rescan.py::test_a_file_that_every_scan_ran_out_of_time_on_fails_and_the_message_counts_the_scans`
-- [x] A finding in a later scan fails the gate with that finding → `tests/test_semgrep_rescan.py::test_a_finding_in_a_later_scan_fails_the_gate_with_that_finding`
+- [x] A finding in a later scan fails the gate with that finding → `tests/test_semgrep_rescan.py::test_a_finding_in_the_rescan_fails_the_gate_with_that_finding`
 - [x] A scan that one more scan cannot settle fails with no second scan → `tests/test_semgrep_rescan.py::test_a_scan_that_one_more_scan_cannot_settle_fails_with_no_second_scan`
-- [x] A later scan that stops early leaves no report or log of the scan before → `tests/test_semgrep_rescan.py::test_a_later_scan_that_stops_early_leaves_no_report_or_log_of_the_scan_before`
-- [x] A file that an earlier scan did not scan is not settled by that scan → `tests/test_semgrep_rescan.py::test_a_file_that_an_earlier_scan_did_not_scan_is_not_settled_by_that_scan`
+- [x] A retry that stops early leaves the first report, which still names the timeout, and no log of the scan before → `tests/test_semgrep_rescan.py::test_a_rescan_that_stops_early_leaves_a_report_that_still_names_the_timeout_and_no_log_of_the_scan_before`
+- [x] A file that the retry did not scan keeps its timeout → `tests/test_semgrep_rescan.py::test_a_file_that_no_rescan_scanned_is_not_settled`
 - [x] A scan with no timeout runs once → `tests/test_semgrep_rescan.py::test_a_scan_with_no_timeout_runs_once`
 
 ## Baseline + execution

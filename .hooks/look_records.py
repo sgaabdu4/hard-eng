@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import cast
 
 from challenge import RESETS, git_text, store
-from look_answer import KIND_TAG, Item, fail_parts, part_item, with_opening
+from look_answer import (
+    KIND_TAG,
+    Item,
+    fail_parts,
+    part_item,
+    with_opening,
+)
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from plans import split_rule_line, usability_rules
@@ -455,6 +461,10 @@ def combined(
     return record
 
 
+UNKNOWN_PICTURE = "an earlier picture"
+UNKNOWN_FRAME = "image-0.png"
+
+
 def earlier_findings(
     root: Path,
     head: str,
@@ -485,10 +495,6 @@ def earlier_findings(
             continue
         names = [current[file] for file in files]
 
-        def now(found: re.Match[str], table: dict[str, str] = then) -> str:
-            file = table.get(found[0], found[0])
-            return current.get(file, file)
-
         lines = [
             *cast(list[str], record.get("rules", [])),
             *cast(list[str], record.get("reviewer_fails", [])),
@@ -502,11 +508,13 @@ def earlier_findings(
                 and label in judged
                 and not text.startswith(prefixes)
             ):
-                shown, fails = earlier_split(FRAME.sub(now, live), measured)
+                shown, fails = earlier_split(
+                    _marked(_reframed(live, _namer(then, current))), measured
+                )
                 owned.update({(label, fail): None for fail in fails})
-                if shown:
+                if tied := _tied(shown, names) if shown else []:
                     items.setdefault(shown, (label, []))[1].extend(
-                        name for name in names if name not in items[shown][1]
+                        name for name in tied if name not in items[shown][1]
                     )
     return (
         [
@@ -517,6 +525,55 @@ def earlier_findings(
     )
 
 
+def _reframed(line: str, rename: Callable[[str], str]) -> str:
+    """The Fail line with `rename` applied to the frame field of each item and to the frames in the opening words or a part that has no item; the element and the Fix part stay as they are."""
+    text = split_rule_line(line)[2]
+    pieces: list[str] = []
+    cursor = 0
+    for part in fail_parts(line)[0]:
+        start = text.index(part, cursor)
+        prose, item = part_item(part)
+        pieces.append(text[cursor:start])
+        pieces.append(FRAME.sub(lambda found: rename(found[0]), prose))
+        if item:
+            pieces.append(rename(item.frame) + part[len(prose) + len(item.frame) :])
+        cursor = start + len(part)
+    return line[: line.rindex(text)] + "".join(pieces) + text[cursor:]
+
+
+def _tied(line: str, names: list[str]) -> list[str]:
+    """The pictures of `names` that the parts of a Fail line name; a part that names no frame is for all of them. Empty when no part names a picture of this run, so no recheck is asked for a finding that the reviewer cannot tie to a screenshot."""
+    named: set[str] = set()
+    for part in fail_parts(line)[0]:
+        frames = _frames_of(part)
+        named.update(names if not frames else [f for f in frames if f in names])
+    return [name for name in names if name in named]
+
+
+def _marked(line: str) -> str:
+    """The line with a note that the frame names in its Fix text are from the earlier run, since that text stays as written while the item's frame is renamed."""
+    if not FRAME.search(fail_parts(line)[1]):
+        return line
+    return f"{line} (frame names in this Fix are from the earlier run)"
+
+
+def _namer(then: dict[str, str], current: dict[str, str]) -> Callable[[str], str]:
+    return lambda frame: current.get(then.get(frame, ""), UNKNOWN_FRAME)
+
+
+def shown_line(text: str) -> str:
+    """The earlier Fail text as the reviewer reads it: a frame that no picture of this run has is `an earlier picture`."""
+    return _reframed(
+        text, lambda frame: UNKNOWN_PICTURE if frame == UNKNOWN_FRAME else frame
+    )
+
+
+def _frames_of(part: str) -> list[str]:
+    """The frames that a part names: those in its opening words and the frame field of its item, never a file name inside the element."""
+    prose, item = part_item(part)
+    return [*FRAME.findall(prose), *([item.frame] if item else [])]
+
+
 def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> str:
     """The Fail line without the items of an image that this run does not hold, since that image has its own record with no Fail on it; a line with no part left is a Pass line, so no Fail parts reach the list."""
     parts, fix = fail_parts(line)
@@ -525,7 +582,7 @@ def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> s
     live = [
         part
         for part in parts
-        if not (frames := FRAME.findall(part))
+        if not (frames := _frames_of(part))
         or any(frame not in then or then[frame] in current for frame in frames)
     ]
     if len(live) == len(parts):

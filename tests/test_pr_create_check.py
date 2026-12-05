@@ -1,6 +1,8 @@
 """A PR body that breaks the PR text rules is refused before the PR opens or its text changes."""
 
 import json
+import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +11,7 @@ import pytest
 from agent_actions import Action
 from agent_checks import Run
 from agent_fixtures import judge_pr_text_first
-from conftest import SOURCE
+from conftest import SEAL, SOURCE
 from test_agent_checks import assert_judged, case_fixture
 
 HOOK = SOURCE / ".hooks/polling.py"
@@ -62,6 +64,7 @@ def bash(command: str, cwd: Path) -> str:
 def bodies(tmp_path: Path) -> Path:
     (tmp_path / "failing.md").write_text(FAILING)
     (tmp_path / "passing.md").write_text(PASSING)
+    (tmp_path / "passing\\$.md").write_text(PASSING)
     return tmp_path
 
 
@@ -78,6 +81,126 @@ def bodies(tmp_path: Path) -> Path:
 def test_a_failing_pr_body_is_refused_before_it_opens(bodies: Path, form: str) -> None:
     assert LABEL in bash(form.format("failing.md"), bodies)
     assert bash(form.format("passing.md"), bodies) == ""
+
+
+def bash_arguments(command: str) -> list[str]:
+    passed = subprocess.run(
+        ["bash", "-c", 'gh() { printf "%s\\0" "$@"; }\n' + command],
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    return passed.split("\0")[:-1]
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        'gh pr create --title "Fix the list (#881)" --body-file {}',
+        "gh pr create --title 'Keep a; b & c' --body-file {}",
+        'gh pr edit 12 --title "-R other/repo (#881)" --body-file {}',
+        'gh pr create --title "-b loses input" \\\n  --body-file {}',
+    ],
+)
+@pytest.mark.parametrize("body", ["failing.md", "passing.md"])
+def test_a_quoted_title_is_checked_on_the_body_file_that_bash_passes(
+    bodies: Path, form: str, body: str
+) -> None:
+    command = form.format(body)
+    passed = bash_arguments(command)
+    assert passed[passed.index("--body-file") + 1] == body
+    refusal = bash(command, bodies)
+    assert LABEL in refusal if body == "failing.md" else refusal == ""
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        'gh pr create --title "-R other/repo (#881)" --body-file {}',
+        'gh pr edit 12 --title "-R other/repo" --body-file {}',
+        'gh pr create --title "-b loses input" --body-file {}',
+        "gh pr create --draft --body-file {} --base develop",
+        "gh pr create -t T -B develop --body-file={}",
+    ],
+)
+def test_the_hook_reads_the_body_file_that_gh_opens(tmp_path: Path, form: str) -> None:
+    import pr_create_check
+
+    missing = str(tmp_path / "missing" / "body.md")
+    command = form.format(missing)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    remote = ["git", "remote", "add", "origin", "https://github.com/o/r.git"]
+    subprocess.run(remote, cwd=tmp_path, check=True)
+    sealed = SEAL.name[: SEAL.name.rindex("-") + 1]
+    real = os.pathsep.join(
+        part
+        for part in os.environ["PATH"].split(os.pathsep)
+        if not Path(part).name.startswith(sealed)
+    )
+    environment = {"PATH": real, "HOME": str(tmp_path)}
+    environment |= {"GH_TOKEN": "unused", "GH_PROMPT_DISABLED": "1"}
+    shown = subprocess.run(
+        ["bash", "-c", command],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stderr
+    arguments = shlex.split(command)[3:]
+    flags = pr_create_check._flag_positions(arguments)
+    read = pr_create_check._body_file(arguments, flags, "create" in command)
+    assert f"open {missing}: no such file" in shown
+    assert read == missing
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --title T # --body-file passing.md",
+        'gh pr create --title T --body-file "passing\\$.md"',
+        "gh pr create --title 'a\\\nb' --body-file passing.md",
+        "gh pr edit 12 --title Fix#881 --body-file failing.md",
+        "gh pr create --title T --body-file failing.md # --dry-run",
+    ],
+)
+def test_a_form_that_shlex_reads_unlike_bash_is_refused(
+    bodies: Path, command: str
+) -> None:
+    joined = command.replace("\\\n", "")
+    readings = (shlex.split(joined)[1:], shlex.split(joined, comments=True)[1:])
+    assert any(reading != bash_arguments(command) for reading in readings)
+    assert "one `--body-file <file>` that exists now" in bash(command, bodies)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > n.md <<'EOF'\n# don't\nEOF\ngh pr edit 12 --body-file failing.md",
+        "echo $# ; gh pr edit 12 --body-file failing.md",
+        "echo hi >out#x; gh pr create --title T --body-file failing.md",
+        "gh pr create --title T --body-file failing.md # --dry-run",
+        "gh pr create --title T --body-file failing.md \\\n# --dry-run",
+        "gh pr create --title $'a\\'' --body-file failing.md # ' --dry-run",
+        "gh pr create --title --dry-run --body-file failing.md",
+        "gh pr edit 12 --title Fix#881 --body-file failing.md",
+    ],
+)
+def test_the_hook_refuses_each_command_where_bash_runs_a_pr_body_write(
+    bodies: Path, command: str
+) -> None:
+    shown = subprocess.run(
+        ["bash", "-c", 'gh() { printf "%s\\0" "$@"; echo; }\n' + command],
+        cwd=bodies,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = [line.split("\0") for line in shown.stdout.splitlines() if "\0" in line]
+    writes = any(
+        call[:2] == ["pr", "create"] or "--body-file" in call for call in calls
+    )
+    assert writes
+    assert bash(command, bodies) != ""
 
 
 @pytest.mark.parametrize(
@@ -99,6 +222,17 @@ def test_a_failing_pr_body_is_refused_before_it_opens(bodies: Path, form: str) -
         "bash -c 'gh pr create --title T --body-file passing.md'",
         "gh pr edit 12 -Ffailing.md",
         "gh -R sgaabdu4/hard-eng pr edit 12 --body-file failing.md",
+        'gh pr create --title "$(whoami)" --body-file passing.md',
+        'gh pr create --title "`whoami`" --body-file passing.md',
+        "gh pr create --title T # --body-file passing.md",
+        'gh pr create --title T --body-file "passing\\$.md"',
+        "gh pr create --title 'a\\\nb' --body-file passing.md",
+        "gh pr edit 12 --title Fix#881 --body-file failing.md",
+        "gh pr create --title Fix\\ 881 --body-file passing.md",
+        "gh pr create --title --dry-run --body Summary",
+        "gh pr edit 12 --add-label docs \\\n# don't",
+        "cd . && gh pr create --dry-run --title T --body Summary",
+        'gh pr create --dry-run --title T --body "$(gh pr edit 12 -F failing.md)"',
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
@@ -117,6 +251,8 @@ def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> 
         "rg '(/opt/homebrew/bin/gh|gh) pr edit' .hooks",
         "bash -lc 'gh pr view 12 --json title && rg \"gh pr (create|edit)\" .hooks'",
         "git commit -m 'Edit the create step'",
+        "gh pr edit 12 --add-label docs # don't",
+        "true ; # gh pr edit 12 --body-file failing.md",
     ],
 )
 def test_a_command_that_sets_no_body_here_passes(bodies: Path, command: str) -> None:

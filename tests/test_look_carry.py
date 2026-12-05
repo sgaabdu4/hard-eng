@@ -511,3 +511,126 @@ def test_a_look_record_of_another_branch_does_not_carry(
     commit(project, "work change")
     head = git(project, "rev-parse", "HEAD").strip()
     assert look_records.records_for(project, head) == []
+
+
+PAIRS = [("image-1.png", "desktop.png", "aa"), ("image-2.png", "tablet.png", "bb")]
+TABLET = {"name": "image-1.png", "file": "tablet.png"}
+DESKTOP = {"name": "image-2.png", "file": "desktop.png"}
+CARRIED = {"name": "image-3.png", "file": "phone.png", "carried_from": "0" * 40}
+
+
+def earlier_texts(
+    project: Path,
+    images: list[dict[str, str]],
+    fail: str,
+    pairs: list[tuple[str, str, str]] = PAIRS,
+) -> list[str]:
+    """The listed texts of a findings record's Fail line `fail`, read at the next head; `pairs` gives this run's pictures, by default image-1.png (desktop) and image-2.png (tablet)."""
+    import look
+    import look_records
+    from test_look import judged_rule_names, next_head
+
+    rule = judged_rule_names()[0]
+    head = git(project, "rev-parse", "HEAD").strip()
+    path = look.record_path(project, head, ["aa"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = f"{rule}: Fail — {fail}"
+    path.write_text(
+        json.dumps(
+            {"head": head, "outcome": "findings", "images": images, "rules": [line]}
+        )
+    )
+    next_head(project)
+    new_head = git(project, "rev-parse", "HEAD").strip()
+    found, _ = look_records.earlier_findings(project, new_head, pairs, [rule], {})
+    return [text for _, text in found]
+
+
+def frame_fields(text: str) -> list[str]:
+    from look_answer import fail_parts, part_item
+
+    return [item.frame for part in fail_parts(text)[0] if (item := part_item(part)[1])]
+
+
+def test_an_earlier_fail_item_follows_its_picture_when_the_frames_reorder(
+    project: Path,
+) -> None:
+    (text,) = earlier_texts(
+        project, [TABLET, DESKTOP], "image-1.png : a tablet flaw Fix: change it."
+    )
+    assert "image-2.png : a tablet flaw Fix: change it." in text
+    assert "image-1.png :" not in text
+
+
+def test_an_earlier_fail_line_keeps_the_fix_part_and_the_element_words(
+    project: Path,
+) -> None:
+    fail = (
+        'image-1.png: image-3.png [size] Fix: show "image-3.png: '
+        'upload failed" instead.'
+    )
+    (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
+    assert "image-2.png: image-3.png [size] Fix:" in text
+    assert 'Fix: show "image-3.png: upload failed" instead.' in text
+
+
+def test_an_earlier_fail_item_with_a_frame_the_record_does_not_know_names_no_picture(
+    project: Path,
+) -> None:
+    fail = "image-1.png: a tablet flaw; image-3.png: a lost flaw Fix: change it."
+    (text,) = earlier_texts(project, [TABLET, DESKTOP, CARRIED], fail)
+    import look_records
+
+    assert frame_fields(text) == ["image-2.png", look_records.UNKNOWN_FRAME]
+    shown = look_records.shown_line(text)
+    assert "image-2.png: a tablet flaw; an earlier picture: a lost flaw" in shown
+    assert "image-3.png" not in shown
+
+
+def test_an_earlier_item_is_dropped_by_its_frame_field_not_by_a_file_name_in_its_element(
+    project: Path,
+) -> None:
+    fail = "image-1.png: image-3.png [size] Fix: change it."
+    desktop = [("image-1.png", "desktop.png", "aa")]
+    assert earlier_texts(project, [TABLET, DESKTOP], fail, desktop) == []
+
+
+def test_a_stored_prose_part_follows_its_picture_when_the_frames_reorder(
+    project: Path,
+) -> None:
+    fail = "The Save button is clipped on image-1.png. Fix: change it."
+    (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
+    assert "The Save button is clipped on image-2.png. Fix: change it." in text
+
+
+def test_a_frame_in_the_fix_text_of_an_earlier_fail_is_marked_as_the_earlier_runs(
+    project: Path,
+) -> None:
+    fail = "image-1.png: a tablet flaw Fix: widen image-1.png."
+    (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
+    assert "image-2.png: a tablet flaw Fix: widen image-1.png." in text
+    assert "frame names in this Fix are from the earlier run" in text
+
+
+def test_a_fix_text_with_no_frame_is_not_marked(project: Path) -> None:
+    (text,) = earlier_texts(
+        project, [TABLET, DESKTOP], "image-1.png: a tablet flaw Fix: change it."
+    )
+    assert "earlier run" not in text
+
+
+def test_an_unknown_frame_item_alone_is_not_listed_for_a_recheck(
+    project: Path,
+) -> None:
+    fail = "image-1.png: a tablet flaw; image-3.png: a lost flaw Fix: change it."
+    desktop = [("image-1.png", "desktop.png", "aa")]
+    assert earlier_texts(project, [TABLET, DESKTOP, CARRIED], fail, desktop) == []
+
+
+def test_the_frame_list_of_an_earlier_fail_names_only_the_frames_of_its_items(
+    project: Path,
+) -> None:
+    (text,) = earlier_texts(
+        project, [TABLET, DESKTOP], "image-1.png: a tablet flaw Fix: change it."
+    )
+    assert text.endswith("(frames: image-2.png)")

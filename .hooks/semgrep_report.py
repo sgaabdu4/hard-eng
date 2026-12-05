@@ -1,4 +1,4 @@
-"""The checks of a Semgrep report. A scan that ran out of time on named files runs again, unchanged; a file fails the gate only when no scan analysed it in full."""
+"""The checks of a Semgrep report. A scan that ran out of time on named files runs again on those files; a file fails the gate only when no scan analysed it in full."""
 
 import json
 import re
@@ -279,25 +279,44 @@ def validate_semgrep(path: Path, directory: Path | None = None) -> None:
         )
 
 
-def timed_out(path: Path, directory: Path) -> tuple[set[str], set[str]] | None:
-    """The files that the scan behind this report ran out of time on, and the files that it analysed in full. None when the report has no timeout, or one more scan cannot settle it: it has any other fault, or a timeout names no file."""
+def timed_out(path: Path, directory: Path) -> set[str] | None:
+    """The files that the scan behind this report ran out of time on. None when the report has no timeout, or one more scan cannot settle it: it has any other fault, or a timeout names no file."""
     try:
-        scanned, entries = semgrep_complete(path, directory)
+        entries = semgrep_complete(path, directory)[1]
     except (OSError, ValueError):
         return None
     names = set(named(entries))
     if not names or "" in names:
         return None
-    return names, scanned - names
+    return names
 
 
-def settle(path: Path, left: set[str]) -> None:
-    """Keep in this report only the timeouts of the files that no scan analysed in full."""
-    report = json.loads(path.read_text())
-    entries = report["time"]["fixpoint_timeouts"]
-    report["time"]["fixpoint_timeouts"] = [
-        entry
-        for entry, name in zip(entries, named(entries), strict=True)
-        if name in left
-    ]
+def merge_retry(path: Path, first: str, left: set[str], clear: bool) -> None:
+    """Write the first report to this path, changed only by the retry report that is here now: its timeouts and errors come in, and its results for left files; when `clear` is set, a left file that the retry report itself lists as scanned and as a timing target loses its timeout. A retry report that cannot be read puts the first report back as it was."""
+    report = json.loads(first)
+    try:
+        retry = json.loads(path.read_text())
+        covered = set(retry["paths"]["scanned"]) & {
+            target["path"] for target in retry["time"]["targets"]
+        }
+        for key, items in (
+            ("results", [i for i in retry["results"] if i.get("path") in left]),
+            ("errors", retry["errors"]),
+            ("skipped_rules", retry["skipped_rules"]),
+        ):
+            report[key] += [item for item in items if item not in report[key]]
+        entries = report["time"]["fixpoint_timeouts"]
+        more = retry["time"].get("fixpoint_timeouts", [])
+        report["time"]["fixpoint_timeouts"] = [
+            entry
+            for entry, name in zip(entries, named(entries), strict=True)
+            if not clear or name not in covered
+        ] + [
+            entry
+            for entry, name in zip(more, named(more), strict=True)
+            if name in left or not name
+        ]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        path.write_text(first)
+        return
     path.write_text(json.dumps(report))

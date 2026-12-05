@@ -734,7 +734,7 @@ def _semgrep_executable_index(command: list[str]) -> int | None:
     return None
 
 
-def _semgrep_args_start(command: list[str]) -> int:
+def semgrep_args_start(command: list[str]) -> int:
     exe = _semgrep_executable_index(command)
     if exe is None:
         return 0
@@ -745,7 +745,7 @@ def _semgrep_args_start(command: list[str]) -> int:
 
 def _semgrep_command_jobs(command: list[str], default_jobs: int) -> int:
     jobs = default_jobs
-    index = _semgrep_args_start(command)
+    index = semgrep_args_start(command)
     while index < len(command) and command[index] != "--":
         parsed, index = _semgrep_job_token(command, index, default_jobs)
         if parsed is not None:
