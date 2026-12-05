@@ -92,7 +92,7 @@ def test_a_mixed_stylesheet_gets_a_token_gap_line_that_says_why(tmp_path: Path) 
         ".card {\n  margin: var(--spacing-3);\n}\n"
     )
     (root / "DESIGN.md").write_text(
-        "---\ncolors:\n  brand: '#123456'\nspacing:\n  s3: 12px\n---\n# Fixture\n"
+        "---\ncolors:\n  brand: '#123456'\nspacing:\n  s3: 12px\nrounded:\n  none: 0px\n---\n# Fixture\n"
     )
     message = refusal(root)
     assert "the DESIGN.md colour #123456 is missing from the token files" in message
