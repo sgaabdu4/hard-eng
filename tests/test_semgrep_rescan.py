@@ -62,6 +62,7 @@ class Scan(NamedTuple):
     document: JsonObject | None
     code: int = 0
     log: str = "Scan Status\nScan Summary\n"
+    stops: bool = False
 
 
 def gate_run(
@@ -84,6 +85,8 @@ def gate_run(
     ) -> object:
         seen.append(command)
         step = script[len(seen) - 1]
+        if step.stops:
+            raise TimeoutError
         if step.document is not None:
             path = directory / command[command.index("--output") + 1]
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,13 +160,67 @@ def test_the_merged_report_keeps_the_scope_and_every_field_of_the_first_scan(
 def test_a_retry_changes_only_the_files_that_it_was_asked_for(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    wide = Scan(report(BOTH, [timeout("a.py"), timeout("b.py")], [FINDING]), 0)
+    other = {**FINDING, "path": "b.py"}
+    wide = report(BOTH, [timeout("a.py"), timeout("b.py")], [FINDING, other])
     first = Scan(report(BOTH, [timeout("a.py")]))
-    failed, _ = gate_run(runner, monkeypatch, [first, Scan(wide.document)])
+    failed, _ = gate_run(runner, monkeypatch, [first, Scan(wide)])
     assert failed
     assert kept_timeouts(runner) == [timeout("a.py")]
     kept = json.loads((runner.ROOT / "coverage/semgrep.json").read_text())
     assert [item["path"] for item in kept["results"]] == ["a.py"]
+
+
+def retry_without_timing() -> JsonObject:
+    document = json.loads(json.dumps(report(["a.py"])))
+    document["time"]["targets"] = []
+    return document
+
+
+@pytest.mark.parametrize(
+    "retry",
+    [
+        pytest.param(Scan(retry_without_timing()), id="no-timing-for-the-file"),
+        pytest.param(Scan(report(["a.py"]), 1), id="a-failed-retry"),
+        pytest.param(Scan(report(["a.py"]), log=""), id="a-log-with-no-summary"),
+        pytest.param(Scan(report(["b.py"])), id="a-retry-that-skipped-the-file"),
+    ],
+)
+def test_a_retry_that_does_not_cover_the_file_clears_no_timeout(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, retry: Scan
+) -> None:
+    failed, _ = gate_run(runner, monkeypatch, [ON_A, retry, retry])
+    assert failed
+    assert kept_timeouts(runner) == [timeout("a.py")]
+
+
+def test_a_retry_that_hits_the_time_limit_puts_the_first_report_back(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed, _ = gate_run(runner, monkeypatch, [ON_A, Scan(None, stops=True)])
+    assert failed
+    kept = (runner.ROOT / "coverage/semgrep.json").read_text()
+    assert kept == json.dumps(ON_A.document)
+
+
+def test_the_errors_of_a_full_retry_for_other_files_stay_in_the_report(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error: JsonObject = {"type": "Timeout", "path": "b.py"}
+    full = Scan(report(BOTH, errors=[error]))
+    failed, _ = gate_run(runner, monkeypatch, [ON_A, full])
+    assert failed
+    kept = json.loads((runner.ROOT / "coverage/semgrep.json").read_text())
+    assert kept["errors"] == [error]
+
+
+def test_a_warning_that_both_scans_report_is_kept_once(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gap: JsonObject = {"type": ["PartialParsing", [{"path": "a.py"}]]}
+    first = Scan(report(BOTH, [timeout("a.py")], errors=[gap]))
+    gate_run(runner, monkeypatch, [first, Scan(report(["a.py"], errors=[gap]))])
+    kept = json.loads((runner.ROOT / "coverage/semgrep.json").read_text())
+    assert kept["errors"] == [gap]
 
 
 def test_a_file_that_every_scan_ran_out_of_time_on_fails_and_the_message_counts_the_scans(
@@ -245,6 +302,16 @@ def test_a_finding_in_the_rescan_fails_the_gate_with_that_finding(
             ["semgrep", "scan", "--include=/a.py", "--", "--include"],
             id="a-target-named-include",
         ),
+        pytest.param(
+            ["env", "--", "semgrep", "scan", "--include=*.py", "."],
+            ["env", "--", "semgrep", "scan", "--include=*.py", "."],
+            id="own-include-behind-a-wrapper",
+        ),
+        pytest.param(
+            ["env", "--", "semgrep", "scan", "."],
+            ["env", "--", "semgrep", "scan", "--include=/a.py", "."],
+            id="a-wrapper",
+        ),
         pytest.param(["ruff", "check"], ["ruff", "check"], id="no-semgrep"),
     ],
 )
@@ -253,13 +320,22 @@ def test_the_retry_command_only_adds_an_include_for_each_left_file(
 ) -> None:
     from hot_paths import semgrep_retry_command
 
-    assert semgrep_retry_command(command, {"a.py"}) == expected
+    assert semgrep_retry_command(command, {"a.py"}, "") == expected
+
+
+def test_each_include_is_anchored_at_the_project_root_below_the_package_folder() -> (
+    None
+):
+    from hot_paths import semgrep_retry_command
+
+    command = semgrep_retry_command(["semgrep", "scan", "."], {"a.py"}, "pkg/sub/")
+    assert command == ["semgrep", "scan", "--include=/pkg/sub/a.py", "."]
 
 
 def test_a_left_file_name_with_glob_characters_is_escaped() -> None:
     from hot_paths import semgrep_retry_command
 
-    command = semgrep_retry_command(["semgrep", "scan", "."], {"we[i]rd/b*.py"})
+    command = semgrep_retry_command(["semgrep", "scan", "."], {"we[i]rd/b*.py"}, "")
     assert command[2] == "--include=/we\\[i\\]rd/b\\*.py"
 
 
@@ -270,7 +346,7 @@ def test_an_unreadable_retry_report_leaves_the_first_report_unchanged(
 
     main = tmp_path / "semgrep.json"
     first = json.dumps(report(BOTH, [timeout("a.py")]))
-    merge_retry(main, first, {"a.py"})
+    merge_retry(main, first, {"a.py"}, True)
     assert main.read_text() == first
 
 

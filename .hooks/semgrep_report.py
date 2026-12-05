@@ -291,32 +291,32 @@ def timed_out(path: Path, directory: Path) -> set[str] | None:
     return names
 
 
-def merge_retry(path: Path, first: str, left: set[str]) -> None:
-    """Write the first report to this path, changed only for the left files: a timeout of a left file that the retry report here lists as scanned goes; the retry's timeouts, results and errors for left files come in. An unreadable retry report leaves the first report as it was."""
+def merge_retry(path: Path, first: str, left: set[str], clear: bool) -> None:
+    """Write the first report to this path, changed only by the retry report that is here now: its timeouts and errors come in, and its results for left files; when `clear` is set, a left file that the retry report itself lists as scanned and as a timing target loses its timeout. A retry report that cannot be read puts the first report back as it was."""
     report = json.loads(first)
     try:
         retry = json.loads(path.read_text())
-        scanned = set(retry["paths"]["scanned"])
-        report["results"] += [
-            item for item in retry["results"] if item.get("path") in left
-        ]
-        report["errors"] += [
-            item
-            for item in retry["errors"]
-            if "path" not in item or item["path"] in left
-        ]
-        report["skipped_rules"] += retry["skipped_rules"]
+        covered = set(retry["paths"]["scanned"]) & {
+            target["path"] for target in retry["time"]["targets"]
+        }
+        for key, items in (
+            ("results", [i for i in retry["results"] if i.get("path") in left]),
+            ("errors", retry["errors"]),
+            ("skipped_rules", retry["skipped_rules"]),
+        ):
+            report[key] += [item for item in items if item not in report[key]]
         entries = report["time"]["fixpoint_timeouts"]
         more = retry["time"].get("fixpoint_timeouts", [])
         report["time"]["fixpoint_timeouts"] = [
             entry
             for entry, name in zip(entries, named(entries), strict=True)
-            if name not in scanned
+            if not clear or name not in covered
         ] + [
             entry
             for entry, name in zip(more, named(more), strict=True)
             if name in left or not name
         ]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        report = json.loads(first)
+        path.write_text(first)
+        return
     path.write_text(json.dumps(report))
