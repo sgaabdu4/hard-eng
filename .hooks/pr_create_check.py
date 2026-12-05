@@ -154,7 +154,7 @@ def _bash_view(command: str) -> str:
             quote = letter
         elif letter == "#":
             comment, letter = start, "_"
-        start = not (quote or escaped or literal) and letter in " \t\n;&|()<>"
+        start = not (quote or escaped or literal) and letter in " \t\n;&|()"
         if not comment:
             kept.append(letter)
     return "".join(kept)
@@ -172,12 +172,13 @@ def pr_write_problem(command: str, cwd: str, root: Path) -> str | None:
         segments = command_segments(_bash_view(command))
     except ValueError:
         return f"a command that opens or edits a PR must be readable. {PASS_FORM}"
-    writing = [segment for segment in segments if _writes(segment)]
-    if all(_dry_run(segment) for segment in writing):
+    if not any(_writes(segment) for segment in segments):
         return None
     plain = len(segments) == 1 and segments[0][:2] == ["gh", "pr"]
     if not plain or _runs_shell_text(command):
         return f"this command opens or edits a PR inside other shell text. {PASS_FORM}"
+    if _dry_run(segments[0]):
+        return None
     arguments = shlex.split(command.replace("\\\n", ""))[3:]
     flags = _flag_positions(arguments)
     named = _repository(arguments, flags)
