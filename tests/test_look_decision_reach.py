@@ -10,7 +10,14 @@ import look_answer
 import pytest
 import ui_proof
 from test_look import install_agent, look_project, make_images, run_look
-from test_look_decision_placement import ALIGN, OWNER, capture_record, decided
+from test_look_decision_placement import (
+    ALIGN,
+    GAP,
+    OWNER,
+    capture_record,
+    decided,
+    real_gap,
+)
 from test_look_dispute import dispute, stored
 from test_look_ends import NEW, PLAN, decision_plan, ui_measure_sha
 from test_look_findings_cover import answer
@@ -45,6 +52,13 @@ def failing_items(
         capture_record(image, route)
 
 
+def not_counted_items(project: Path, images: list[Path]) -> list[str]:
+    record = stored(project, images)
+    return [
+        entry["item"] for entry in cast(list[dict[str, str]], record["not_counted"])
+    ]
+
+
 def pages(
     tmp_path: Path, project: Path, decision: str, items: list[str], routes: list[str]
 ) -> tuple[list[Path], str]:
@@ -63,10 +77,8 @@ def test_a_decision_clears_only_the_items_of_the_pages_it_names(
         tmp_path, project, OWNER, [LEADS, ORDERS], ["/leads", "/orders"]
     )
     assert dispute(project, images, LEADS, [cite]) == 1
+    assert not_counted_items(project, images) == [LEADS]
     record = stored(project, images)
-    assert [
-        entry["item"] for entry in cast(list[dict[str, str]], record["not_counted"])
-    ] == [LEADS]
     assert ORDERS in "\n".join(cast(list[str], record["rules"]))
     assert LEADS not in "\n".join(cast(list[str], record["rules"]))
     assert cast(list[dict[str, object]], record["disputes"])[-1]["items"] == [LEADS]
@@ -135,24 +147,8 @@ def test_a_decision_covers_the_page_it_names_and_no_page_below_it(
         (BULK, "image-1.png: Edit [align] is not centred", False),
         (BULK, "image-1.png: Bulk Edit [align] is not centred", True),
         (OWNER.replace("`Close button`", "Close button"), ALIGN, False),
-        (
-            "Decision: `Save` and `Cancel` may touch on `/leads` — maintainer, in session, 2026-12-01",
-            "image-1.png: Save to Cancel [gap] chips touch",
-            True,
-        ),
-        (
-            "Decision: `Save` and `Close` may touch on `/leads` — maintainer, in session, 2026-12-01",
-            "image-1.png: Save to Cancel [gap] chips touch",
-            False,
-        ),
     ],
-    ids=[
-        "part of a longer name",
-        "whole name",
-        "no quotes",
-        "measured pair",
-        "other pair",
-    ],
+    ids=["part of a longer name", "whole name", "no quotes"],
 )
 def test_a_decision_names_the_element_or_the_measured_pair_exactly(
     tmp_path: Path, project: Path, decision: str, item: str, answered: bool
@@ -164,6 +160,30 @@ def test_a_decision_names_the_element_or_the_measured_pair_exactly(
     else:
         with pytest.raises(ValueError, match="names the route and the element"):
             dispute(project, images, item, [cite])
+
+
+def test_a_decision_that_names_another_pair_does_not_answer_a_measured_pair(
+    tmp_path: Path, project: Path
+) -> None:
+    decision = "Decision: `Save` and `Close` may touch on `/leads` — maintainer, in session, 2026-12-01"
+    images, cite = real_gap(tmp_path, project, decision)
+    with pytest.raises(ValueError, match="names the route and the element"):
+        dispute(project, images, GAP, [cite])
+
+
+def test_two_captures_of_the_same_pixels_keep_their_own_routes(
+    tmp_path: Path, project: Path
+) -> None:
+    decision = OWNER
+    line = decision_plan(project, decision)
+    images = make_images(project, 2)
+    images[1].write_bytes(images[0].read_bytes())
+    install_agent(tmp_path, "claude", 2, answer(2, NEW))
+    run_look(project, "claude", images, extra=["--plan", PLAN])
+    failing_items(project, images, [LEADS, ORDERS], ["/leads", "/orders"])
+    cite = f"{PLAN}:{line}-{line}"
+    assert dispute(project, images, LEADS, [cite]) == 1
+    assert not_counted_items(project, images) == [LEADS]
 
 
 def test_a_date_that_is_no_day_of_the_calendar_answers_nothing(

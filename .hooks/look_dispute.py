@@ -229,15 +229,17 @@ def frame_of(item: str) -> str:
 
 
 def image_of(
-    record: dict[str, object], frame: str, digests: dict[str, Path]
+    record: dict[str, object], frame: str, passed: list[tuple[Path, str]]
 ) -> tuple[Path, str]:
-    """The image file and digest that the item's frame names in this record."""
+    """The image file and digest that the item's frame names in this record: among the passed images of that digest, the file that the entry names, so two files of the same pixels stay apart."""
     entries = cast(list[dict[str, object]], record.get("images", []))
     for entry in entries:
         digest = str(entry.get("sha256"))
         if entry.get("name") == frame and "carried_from" not in entry:
-            if digest in digests:
-                return digests[digest], digest
+            same = [image for image, hashed in passed if hashed == digest]
+            named = [image for image in same if image.name == entry.get("file")]
+            if named or len(same) == 1:
+                return (named or same)[0], digest
             raise problem(f"pass the image of the item ({entry.get('file')}) too")
     raise problem(f"the item names no image of this run ({frame})")
 
@@ -458,14 +460,17 @@ def owners(decisions: list[tuple[str, str]]) -> list[Owner]:
 
 
 def frame_routes(
-    root: Path, record: dict[str, object], frames: list[str], digests: dict[str, Path]
+    root: Path,
+    record: dict[str, object],
+    frames: list[str],
+    passed: list[tuple[Path, str]],
 ) -> dict[str, str]:
     """The page path of each frame, from the capture record of the reviewed image file itself (its name and its digest), never from another capture of the same bytes."""
     from ui_proof import browser_record_files
 
     wanted: dict[tuple[str, str], str] = {}
     for frame in frames:
-        image, digest = image_of(record, frame, digests)
+        image, digest = image_of(record, frame, passed)
         wanted[(image.name, digest)] = frame
     routes: dict[str, str] = {}
     for _, item in browser_record_files(root):
@@ -510,7 +515,7 @@ def by_decision(
     scope: tuple[list[Found], list[str]],
     decisions: list[tuple[str, str]],
     item: str,
-    digests: dict[str, Path],
+    passed: list[tuple[Path, str]],
 ) -> tuple[str, list[str]]:
     """Move each item that a cited decision covers out of its Fail line, as not counted, and return the reasons and the covered items; an item that no decision covers stays. A judgement item goes against any cited decision when the named item is a judgement item. An item of a placement kind (far, align, gap) goes only against a decision with a real date that names its element and the exact route of its image. The named item must be covered."""
     from look_answer import reviewer_measured_names
@@ -540,7 +545,7 @@ def by_decision(
             if part and part.kind in PLACEMENT_KINDS
         )
     )
-    routes = frame_routes(root, record, frames, digests) if frames else {}
+    routes = frame_routes(root, record, frames, passed) if frames else {}
     reasons: dict[str, str] = {}
     for each, part in shown.items():
         if part is None:
@@ -592,7 +597,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     cites = [read_cite(root, spec) for spec in args.cite]
     head = git_text(root, "rev-parse", "HEAD")
     hashes = [look.sha256(image.read_bytes()) for image in images]
-    digests = dict(zip(hashes, images, strict=True))
+    passed = list(zip(images, hashes, strict=True))
     path = look.record_path(root, head, hashes)
     try:
         record = json.loads(path.read_text())
@@ -613,7 +618,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         if args.measured:
             raise problem("a cite of a Decision line takes no --measured")
         said, covered = by_decision(
-            root, record, (found, items), decisions, item, digests
+            root, record, (found, items), decisions, item, passed
         )
         with_cleared(record, head, {frame_of(each) for each in covered})
         entry.update(
@@ -633,7 +638,7 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
     frames = list(dict.fromkeys(frame_of(each) for each in items))
     shown: list[tuple[Path, str, str]] = []
     for frame in frames:
-        image, digest = image_of(record, frame, digests)
+        image, digest = image_of(record, frame, passed)
         shown.append((image, frame, digest))
     measured = measured_text(root, shown, args.measured) if args.measured else ""
     prompt = PROMPT.format(
