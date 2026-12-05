@@ -30,10 +30,16 @@ API_WRITES = ("--method", "--input", "--field", "--raw-field")
 PR_TOOLS = ("pull_request_create", "pull_request_update")
 
 
+PR_WRITE = r"\bpr(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:create|edit)\b"
+
+
 def pr_write_words(bare: str) -> bool:
-    """Whether the command has the whole words `gh`, `pr` and `create` or `edit`."""
-    words = set(bare.translate(SPLIT).split())
-    return {"gh", "pr"} <= words and not words.isdisjoint(("create", "edit"))
+    """Whether the command has the word `gh` and `pr create` or `pr edit`, with only flags between."""
+    import re
+
+    return (
+        "gh" in bare.translate(SPLIT).split() and re.search(PR_WRITE, bare) is not None
+    )
 
 
 def writes_api(words: list[str]) -> bool:
