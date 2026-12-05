@@ -24,6 +24,7 @@ BROKER = re.compile(
 )
 COMPANION = "codex-companion.mjs"
 RUNNING: set[int] = set()
+TRACKING = threading.local()
 STOPPED = threading.Event()
 STOP_SIGNAL: list[int] = []
 STARTING = threading.Lock()
@@ -76,6 +77,10 @@ def run_in_group(
                     start_new_session=True,
                 )
                 RUNNING.add(process.pid)
+                if (key := getattr(TRACKING, "key", None)) is not None:
+                    from gate_memory import SAMPLER
+
+                    SAMPLER.watch(process.pid, key)
             finally:
                 MAIN_STARTING.clear()
                 if DEFERRED_STOP.is_set():
@@ -90,6 +95,10 @@ def run_in_group(
     finally:
         if process is not None:
             RUNNING.discard(process.pid)
+            if getattr(TRACKING, "key", None) is not None:
+                from gate_memory import SAMPLER
+
+                SAMPLER.unwatch(process.pid)
     return subprocess.CompletedProcess(command, process.returncode, out, err)
 
 

@@ -269,6 +269,8 @@ def run_gate(
     related_base: str | None = None,
 ) -> bool:
     """Run a gate under its own limit and record how long a pass took."""
+    import gate_memory
+    from gate_schedule import gate_memory_bytes
     from process_group import install_key, note_install
 
     key = gate_times.gate_key(group, gate, related_base)
@@ -280,7 +282,8 @@ def run_gate(
     if files is not None and changed_dart_pass(group, gate, files, limit, groups):
         return False
     started = time.monotonic()
-    failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
+    with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
+        failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
     if not RECORDING.is_set():
         from debt import judge
 
@@ -641,6 +644,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 @keeping("freshness")
 def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool | None:
     """Gate chains of separate packages overlap; None when dependency setup failed."""
+    import gate_memory
     from gate_config import parse_config
     from gate_schedule import run_checks
 
@@ -648,13 +652,18 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     FAILED_GATES.clear()
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
     CONFIGURED[:] = config["packages"]
-    return run_checks(
+    peaks, observed = gate_memory.scheduling(ROOT, related)
+    result = run_checks(
         [(group, gate) for group in groups for gate in group["checks"]],
         lambda group, gate: run_gate(
             group, gate, timeout, output_lock, groups, related
         ),
         config["packages"],
+        peaks,
+        observed,
     )
+    gate_memory.report_peaks(ROOT, related)
+    return result
 
 
 def merging_in_workflow(shard: str | None) -> bool:
