@@ -303,7 +303,7 @@ const textOnLine = (el) => {
 const controlFacts = new Map();
 const buttonLinks = new Set();
 for (const el of controls) {
-  const b = el.getBoundingClientRect();
+  const b = tapBox(el);
   const link = isLink(el);
   const sentence = link && inSentence(el);
   const asButton = link && el.matches("a[href]") && boxed(el) && !(sentence && textOnLine(el)) && !inNavBar(el);
@@ -435,11 +435,11 @@ for (const [parent, members] of groups) {
   const pad = parseFloat(getComputedStyle(block).paddingLeft);
   const row = parent.getBoundingClientRect();
   const ps = getComputedStyle(parent);
-  const framed = (opaque(ps.backgroundColor) && ps.backgroundColor !== getComputedStyle(block).backgroundColor) || (ps.borderTopWidth !== "0px" && ps.borderTopStyle !== "none");
+  const isFramed = (s, up) => (opaque(s.backgroundColor) && s.backgroundColor !== up.backgroundColor) || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none"); const framed = isFramed(ps, getComputedStyle(block));
   const left = framed ? row.left : Math.min(...members.map((m) => m.getBoundingClientRect().left));
   const stacked = (c) => { const r = c.getBoundingClientRect(); return r.bottom <= row.top + 1 || r.top >= row.bottom - 1; };
   const siblings = [...block.children].filter((c) => c !== parent && visible(c) && ownText(c) && stacked(c));
-  const textLefts = siblings.map((c) => { const r = document.createRange(); r.selectNodeContents(c); return r.getBoundingClientRect().left; });
+  const textLefts = siblings.map((c) => { if (isFramed(getComputedStyle(c), getComputedStyle(block))) return c.getBoundingClientRect().left; const r = document.createRange(); r.selectNodeContents(c); return r.getBoundingClientRect().left; });
   const edges = new Set([left, ...textLefts].map((x) => Math.round(x - box.left - pad)));
   if (edges.size > 1) found.push({ rule: "shared-edge", at: name(block), edges: [...edges] });
 }
