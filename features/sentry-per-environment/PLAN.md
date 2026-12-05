@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-A project that declares environments (HE-ENV-CONFIG active) and has a hosted environment fails the full check until each hosted `environments/<name>.json` holds a Sentry DSN with a sibling `environment` equal to `<name>`, and `local.json` holds that key as null. Non-goals: any check at session start, any new hook module, a check of the app code that reads the DSN, other error trackers, projects with no `environments/` folder.
+A project that declares environments (HE-ENV-CONFIG active) and has a hosted environment fails the full check until each hosted `environments/<name>.json` holds a Sentry DSN with a sibling `environment` equal to `<name>`, and `local.json` holds that key as null. Also: Hard Eng keeps its own copy of the theme path cases and moves both skill submodules to their plain public releases. Non-goals: any check at session start, any new hook module, a check of the app code that reads the DSN, other error trackers, projects with no `environments/` folder.
 
 ## Sources + coverage
 
@@ -17,6 +17,8 @@ Deliverables: None
 - Sentry in local: Proposal — this declines the local part of the ask, as the maintainer invited ("feel free to rehect me"): `local.json` holds the DSN key as null and sends no events, because local errors are noise in the shared project; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Opus subagent: Proposal — met by the gap research, which ran on Opus; the build follows the model-roles rule (a Sonnet builder, the implementation role); yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Flutter skill provider table: Proposal — not changed: the skill repositories stay plain public skills with no Hard Eng conventions (they were cleaned in their own PRs), and a project with a Sentry DSN already falls under the skill's "Sentry only" row; yes — user, message of 2026-12-04 "ensure we never add hard-eng specific stuf finto that skill anymore"
+- Hard Eng's use of the skills (message 3: "but our hard-eng uses it"): In scope — The theme path cases load from Hard Eng's own fixtures
+- Plain skill releases in Hard Eng: In scope — Both skill submodules point at their plain public releases
 - Events tagged by environment: Proposal — the DSN's sibling `environment` must equal the file name, so staging and production events stay apart in one Sentry project; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 
 ## Repository context
@@ -49,6 +51,8 @@ Authority: Autonomous within the maintainer's request; commits, push and the reb
 - [ ] A project with only a local environment needs no DSN (Decisions: hosted environment) → `tests/test_env_config_files.py::test_a_local_only_project_needs_no_sentry_dsn`.
 - [ ] A self-hosted Sentry DSN under a `sentry` key passes (Decisions: the DSN form) → `tests/test_env_config_files.py::test_a_self_hosted_sentry_dsn_passes`.
 - [ ] The secret scans pass a DSN under `sentry.dsn` → N/A — a real `gitleaks` run of the `secrets-files` gate on a fixture with a hosted DSN, recorded in Verification.
+- [ ] The theme path cases load from Hard Eng's own fixtures → `tests/test_ui_rules.py::test_theme_path_cases_from_the_flutter_skill` (existing) passes, reading `tests/fixtures/theme_paths.json`.
+- [ ] Both skill submodules point at their plain public releases → N/A — `git submodule status` shows building-flutter-apps at b8e9f7f and appwrite-backend at 204dab1, and the tests that read skill files (`tests/test_submodules.py`, `tests/test_dart_config.py`, `tests/test_dart_nested_plugins.py`, `tests/test_ui_single_source.py`, `tests/test_ui_rules.py`, `tests/test_release_canary.py`, `tests/test_skill_links.py`, `tests/test_new_project.py`) pass; recorded in Verification.
 - [ ] A quiet Stop starts no more git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
 - [ ] Session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
 
