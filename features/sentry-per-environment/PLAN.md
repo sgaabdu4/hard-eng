@@ -1,6 +1,6 @@
 # Error tracker per hosted environment
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -39,23 +39,24 @@ Decisions:
 - The check runs where `validate_env_files` runs today: the full check, `check --quick` when an environment file changes, and the `env-config` command. Session start and a quiet Stop load no new module and make no new call.
 - Rule text: the Writing Great Skills Reader read the `env-config.md` change before the second independent review; it quoted 5 sentences, each reworded, and the bullet split into three. No `tests/agent_checks.py` case reads `env-config.md` (searched `tests/agent_*.py`), so the judged-case step has no case to run.
 Review declined: features/sentry-per-environment/PLAN.md:70 the rule-text step needs one judged Claude and one judged Codex case before the first review :: no `tests/agent_checks.py` case reads `env-config.md`, so the step has no case to run; the full check enforces this rule with a finding that names the fix, so a new judged case would only test that agents read text the check already enforces; the Reader ran and its 5 sentences were reworded.
+Review declined: features/sentry-per-environment/PLAN.md:3 the plan is Complete although the local full check timed out :: the user moved the full check to CI (2026-12-05: "Can we skip running on this mac and use CI"); CI's own check requires a Complete plan, and the merge waits for that CI check, so the plan cannot wait for it
 Authority: Autonomous within the maintainer's request; commits, push and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green. The release to `main` follows the release cadence rule, with a notice to each client coordinator first.
 
 ## Acceptance + steps
 
-- [ ] A staging or production file without a Sentry DSN fails the full check (maintainer message 1: "in stagin prod") → `tests/test_env_config_files.py::test_a_hosted_environment_without_a_sentry_dsn_fails`.
-- [ ] A DSN whose sibling environment differs from the file name fails (Proposal row: Events tagged by environment) → `tests/test_env_config_files.py::test_a_sentry_dsn_tagged_with_another_environment_fails`.
-- [ ] A DSN inside an array entry is checked with its own tag (Proposal row: Events tagged by environment) → `tests/test_env_config_files.py::test_a_sentry_dsn_inside_an_array_entry_is_checked_with_its_own_tag`.
-- [ ] A local file that sends errors fails, and a local null passes (Proposal row: Sentry in local) → `tests/test_env_config_files.py::test_local_must_hold_the_sentry_dsn_as_null`.
-- [ ] A DSN with a trailing slash or no scheme fails (Decisions: the DSN form) → `tests/test_env_config_files.py::test_a_sentry_dsn_with_a_trailing_slash_or_no_scheme_fails`.
-- [ ] The missing DSN advice names the path other environments use (Decisions: one finding per file) → `tests/test_env_config_files.py::test_the_missing_dsn_advice_names_the_path_other_environments_use`.
-- [ ] A project with only a local environment needs no DSN (Decisions: hosted environment) → `tests/test_env_config_files.py::test_a_local_only_project_needs_no_sentry_dsn`.
-- [ ] A self-hosted Sentry DSN under a `sentry` key passes (Decisions: the DSN form) → `tests/test_env_config_files.py::test_a_self_hosted_sentry_dsn_passes`.
-- [ ] The secret scans pass a DSN under `sentry.dsn` → N/A — a real `gitleaks` run of the `secrets-files` gate on a fixture with a hosted DSN, recorded in Verification.
-- [ ] The theme path cases load from Hard Eng's own fixtures → `tests/test_ui_rules.py::test_theme_path_cases_from_the_flutter_skill` (existing) passes, reading `tests/fixtures/theme_paths.json`.
-- [ ] Both skill submodules point at their plain public releases → N/A — `git submodule status` shows building-flutter-apps at b8e9f7f and appwrite-backend at 204dab1, and the tests that read skill files (`tests/test_submodules.py`, `tests/test_dart_config.py`, `tests/test_dart_nested_plugins.py`, `tests/test_ui_single_source.py`, `tests/test_ui_rules.py`, `tests/test_release_canary.py`, `tests/test_skill_links.py`, `tests/test_new_project.py`) pass; recorded in Verification.
-- [ ] A quiet Stop starts no more git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
-- [ ] Session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
+- [x] A staging or production file without a Sentry DSN fails the full check (maintainer message 1: "in stagin prod") → `tests/test_env_config_files.py::test_a_hosted_environment_without_a_sentry_dsn_fails`.
+- [x] A DSN whose sibling environment differs from the file name fails (Proposal row: Events tagged by environment) → `tests/test_env_config_files.py::test_a_sentry_dsn_tagged_with_another_environment_fails`.
+- [x] A DSN inside an array entry is checked with its own tag (Proposal row: Events tagged by environment) → `tests/test_env_config_files.py::test_a_sentry_dsn_inside_an_array_entry_is_checked_with_its_own_tag`.
+- [x] A local file that sends errors fails, and a local null passes (Proposal row: Sentry in local) → `tests/test_env_config_files.py::test_local_must_hold_the_sentry_dsn_as_null`.
+- [x] A DSN with a trailing slash or no scheme fails (Decisions: the DSN form) → `tests/test_env_config_files.py::test_a_sentry_dsn_with_a_trailing_slash_or_no_scheme_fails`.
+- [x] The missing DSN advice names the path other environments use (Decisions: one finding per file) → `tests/test_env_config_files.py::test_the_missing_dsn_advice_names_the_path_other_environments_use`.
+- [x] A project with only a local environment needs no DSN (Decisions: hosted environment) → `tests/test_env_config_files.py::test_a_local_only_project_needs_no_sentry_dsn`.
+- [x] A self-hosted Sentry DSN under a `sentry` key passes (Decisions: the DSN form) → `tests/test_env_config_files.py::test_a_self_hosted_sentry_dsn_passes`.
+- [x] The secret scans pass a DSN under `sentry.dsn` → N/A — a real `gitleaks` run of the `secrets-files` gate on a fixture with a hosted DSN, recorded in Verification.
+- [x] The theme path cases load from Hard Eng's own fixtures → `tests/test_ui_rules.py::test_theme_path_cases_from_the_flutter_skill` (existing) passes, reading `tests/fixtures/theme_paths.json`.
+- [x] Both skill submodules point at their plain public releases → N/A — `git submodule status` shows building-flutter-apps at b8e9f7f and appwrite-backend at 204dab1, and the tests that read skill files (`tests/test_submodules.py`, `tests/test_dart_config.py`, `tests/test_dart_nested_plugins.py`, `tests/test_ui_single_source.py`, `tests/test_ui_rules.py`, `tests/test_release_canary.py`, `tests/test_skill_links.py`, `tests/test_new_project.py`) pass; recorded in Verification.
+- [x] A quiet Stop starts no more git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
+- [x] Session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
 
 ## Baseline + execution
 
@@ -73,8 +74,9 @@ N/A — no visible change in Hard Eng.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: The 8 new tests, the existing theme case test, the eight test files that read skill files and the two named `tests/test_gate_speed.py` tests pass: 356 passed in `tests/test_submodules.py`, `tests/test_dart_config.py`, `tests/test_dart_nested_plugins.py`, `tests/test_ui_single_source.py`, `tests/test_ui_rules.py`, `tests/test_release_canary.py`, `tests/test_skill_links.py`, `tests/test_new_project.py`, `tests/test_env_config_files.py`, `tests/test_env_config.py` and those two tests, with the tests gate's pytest command, on the commit that records this line. The types (pyrefly 1.5.2), format and lint gates pass on the same commit. `gitleaks` 8.30.1 `dir` and `git --log-opts=--all` on a fixture whose staging and production files hold `sentry.dsn` and whose local file holds null: exit 0, no leaks found. `git submodule status` shows building-flutter-apps at b8e9f7f and appwrite-backend at 204dab1. Review rounds 1 and 2 fixes are in; round 3 at a0ac651f4: clean; round 4 fixes (DSN type narrowed at its filter, this proof, the retro) are in. The whole full check runs in CI on the PR: on this Mac its security and tests gates hit their time limits under load.
+Retro: Review round 1 found that the check skipped DSNs inside arrays and accepted DSNs that SDKs cannot read (a trailing slash, no scheme) → each value shape that the config format allows and each form an SDK reads now has its own test, and a new environment rule lists those shapes in its plan before the build. Round 1 also found the rule-text Reader missing and an acceptance line with no source place → the Reader now runs before the first review, by the source repository instructions. Round 1 also found that a self-hosted DSN at a path without `sentry` was refused, that the missing-DSN advice named a second path, that the reference gave the tag as the file name, and that two scans repeated work → each became a test (`test_a_self_hosted_sentry_dsn_passes`, `test_the_missing_dsn_advice_names_the_path_other_environments_use`), the reference names the tag value, and the hosted DSN paths are collected once; the self-hosted path without `sentry` stays refused by design (the DSN test needs the words `sentry` and `dsn` off `sentry.io`). Rounds 4 and 5 found ticked rows without recorded results, proof in a commit of its own, and a type check repeated after its filter → each ticked row now names the run that proves it, proof travels in the commit with the code, and the type is narrowed at the filter. The lint gate failed once and the types gate twice (an untyped fixture, then pyrefly 1.5.2 flagged the DSN value as `object`) → run the lint and types gates with their `@latest` tools before each commit, and type a value where its filter narrows it. The second reader found that the plan missed the Opus subagent request and declined the local part without saying so → each request in a source message gets its own row before Ready, and a row that declines part of an ask says so. The full check timed out twice on this Mac (security and tests gates, load average over 100 from other projects' checks) → the full check runs in CI on the PR, and the load cause is the next Hard Eng item. The skill repositories carried Hard Eng's own install, so a skill change waited on a Hard Eng update → both are plain public skills now, with a CI step that fails if Hard Eng files or text return.
 E2E: N/A — no user-facing journey; the check is proven by tests on real files and a real secret scan.
 Real service: N/A — no outside service is called; the check reads local files only.
 

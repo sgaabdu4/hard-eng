@@ -185,6 +185,7 @@ def _is_sentry_dsn(
 
 
 type ScalarEntry = tuple[KeyPath, object, object]
+type DsnEntry = tuple[KeyPath, str, object]
 
 
 def _scalar_entries(leaves: FlatEnv, prefix: KeyPath = ()) -> list[ScalarEntry]:
@@ -202,8 +203,8 @@ def _scalar_entries(leaves: FlatEnv, prefix: KeyPath = ()) -> list[ScalarEntry]:
     return entries
 
 
-def _dsn_entries(leaves: FlatEnv) -> list[ScalarEntry]:
-    found: list[ScalarEntry] = []
+def _dsn_entries(leaves: FlatEnv) -> list[DsnEntry]:
+    found: list[DsnEntry] = []
     for path, value, tag in _scalar_entries(leaves):
         if not isinstance(value, str):
             continue
@@ -225,7 +226,7 @@ def _missing_dsn_advice(env: str, known_paths: set[KeyPath]) -> str:
 
 
 def _hosted_sentry_finding(
-    env: str, dsns: list[ScalarEntry], known_paths: set[KeyPath]
+    env: str, dsns: list[DsnEntry], known_paths: set[KeyPath]
 ) -> str | None:
     where = f"{ENV_DIR}/{env}.json:1"
     if not dsns:
