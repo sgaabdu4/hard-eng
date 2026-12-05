@@ -60,7 +60,7 @@ from shipping import (
 )
 from submodules import update_submodules
 from tool_setup import DART_CACHE, TOOL_OWNER
-from update import require_current
+from update import freshness_notice
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GITHUB_SSH_PREFIX = re.compile(r"(?:ssh://)?git@github\.com[:/]")
@@ -964,11 +964,11 @@ def run(
     plan_path = (target / plan).resolve() if plan else None
     if plan_path is not None and not plan_path.is_relative_to(target):
         raise ValueError("Use the selected task's plan inside its worktree")
-    if stage in {"ready", "merge"}:
-        require_current(target)
     with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
         shipment, landed = stage_proof(target, plan_path, pr_url, stage, verify)
     if stage in {"ready", "merge"} and not landed:
+        if notice := freshness_notice(target, shipment.opened_at):
+            print(notice)
         pass_review(shipment)
     if shipment.rule_note:
         print(shipment.rule_note)

@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from datetime import datetime
 from operator import itemgetter
 from pathlib import Path
 
@@ -25,6 +27,7 @@ from update_runner import (
     commit_update,
     current_head,
     known_failure,
+    newer_notice,
     rebase_sessions,
     remember_failure,
     stale_error,
@@ -122,9 +125,8 @@ def verified_revision(revision: str) -> bool:
     )
 
 
-def latest_verified(previous: str) -> str | None:
-    if not upstream_moved(previous):
-        return None
+def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
+    """Each commit of upstream main after `previous`, newest first, as its id and the time it was committed."""
     page = 1
     while True:
         commits = github_json(
@@ -133,37 +135,74 @@ def latest_verified(previous: str) -> str | None:
         if not isinstance(commits, list):
             raise TypeError("GitHub commits response must be a list")
         if not commits:
-            return None
+            return
         for commit in commits:
             if not isinstance(commit, dict):
                 raise TypeError("GitHub commit must be an object")
             revision = commit["sha"]
             if revision == previous:
-                return None
+                return
             if not isinstance(revision, str) or not COMMIT_ID.fullmatch(revision):
                 raise ValueError("GitHub returned an invalid commit")
-            if verified_revision(revision):
-                return revision
+            yield revision, str(commit["commit"]["committer"]["date"])
         page += 1
 
 
-def require_current(root: Path) -> None:
-    """Check installed-scaffold freshness without changing verified work."""
+def latest_verified(previous: str) -> str | None:
+    if not upstream_moved(previous):
+        return None
+    return next(
+        (
+            revision
+            for revision, _ in newer_commits(previous)
+            if verified_revision(revision)
+        ),
+        None,
+    )
+
+
+def moment(text: str | None) -> datetime:
+    if not text:
+        raise ValueError("the time the pull request was opened is unknown")
+    return datetime.fromisoformat(text)
+
+
+def newer_revisions(previous: str, opened: str | None) -> tuple[str | None, str | None]:
+    """The newest verified revision after `previous`, and the newest verified one published before the pull request opened at `opened`."""
+    if not upstream_moved(previous):
+        return None, None
+    cutoff = moment(opened)
+    newest = None
+    for revision, published in newer_commits(previous):
+        before = moment(published) < cutoff
+        if (newest is not None and not before) or not verified_revision(revision):
+            continue
+        newest = newest or revision
+        if before:
+            return newest, revision
+    return newest, None
+
+
+def freshness_notice(root: Path, opened: str | None) -> str | None:
+    """The notice for a newer verified revision that came after the pull request opened at `opened`, or None. Raises when a newer verified revision came before it, or when the installed revision is not a published, verified commit."""
     marker = root / SOURCE_FILE
     if not marker.exists():
-        return
+        return None
     try:
         metadata = json.loads(marker.read_text())
         previous = metadata.get("revision") if isinstance(metadata, dict) else None
         if not isinstance(previous, str) or not COMMIT_ID.fullmatch(previous):
             raise ValueError("installed revision is not a published commit")
-        revision = latest_verified(previous)
+        if not verified_revision(previous):
+            raise ValueError("installed revision has no passing Hard Eng check")
+        newest, before = newer_revisions(previous, opened)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         raise ValueError(
             f"Hard Eng freshness could not be verified: {error}"
         ) from error
-    if revision is not None:
-        raise stale_error(root, revision)
+    if before is not None:
+        raise stale_error(root, before)
+    return None if newest is None else newer_notice(root, newest)
 
 
 def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, Path]:

@@ -86,9 +86,22 @@ def stale_error(root: Path, revision: str) -> ValueError:
     from update_pr import next_step
 
     return UpdateNeeded(
-        f"Hard Eng freshness check found newer verified revision {revision}. "
-        f"Last update result: {last_result(root).rstrip('.')}. {next_step(root)} "
+        f"Hard Eng freshness check found newer verified revision {revision}, published "
+        f"before this PR was opened. Last update result: {last_result(root).rstrip('.')}. "
+        f"{next_step(root)} "
         "Shipping stays blocked until this branch contains the current Hard Eng; then reverify."
+    )
+
+
+def newer_notice(root: Path, revision: str) -> str:
+    if update_running(root):
+        return (
+            f"Hard Eng notice: an update to newer verified revision {revision} is running "
+            f"in the background ({LOG_FILE}); this ship goes on with the installed revision."
+        )
+    return (
+        f"Hard Eng notice: newer verified revision {revision} exists; this ship goes on with "
+        f"the installed revision. To update, run `{UPDATE_COMMAND}`, then reverify."
     )
 
 
