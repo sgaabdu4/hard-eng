@@ -1,6 +1,7 @@
 """A PR body that breaks the PR text rules is refused before the PR opens or its text changes."""
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -62,22 +63,37 @@ def bash(command: str, cwd: Path) -> str:
 def bodies(tmp_path: Path) -> Path:
     (tmp_path / "failing.md").write_text(FAILING)
     (tmp_path / "passing.md").write_text(PASSING)
+    (tmp_path / "passing\\$.md").write_text(PASSING)
     return tmp_path
 
 
-@pytest.mark.parametrize(
-    "form",
-    [
-        "gh pr create --title T --base develop --body-file {}",
-        "gh pr create --title T --body-file={}",
-        "gh pr edit 12 --body-file {}",
-        "gh pr edit 12 -R sgaabdu4/hard-eng --body-file {}",
-        "gh pr \\\ncreate --title T --body-file {} \\\n  --attach before.png",
-    ],
-)
+PLAIN_FORMS = [
+    "gh pr create --title T --base develop --body-file {}",
+    "gh pr create --title T --body-file={}",
+    "gh pr edit 12 --body-file {}",
+    "gh pr edit 12 -R sgaabdu4/hard-eng --body-file {}",
+    "gh pr \\\ncreate --title T --body-file {} \\\n  --attach before.png",
+    'gh pr create --title "Fix the list (#881)" --body-file {}',
+    "gh pr create --title 'Keep a; b & c' --body-file {}",
+    'gh pr create --title Fix#881 --body-file {} --label "a\\"b"',
+]
+
+
+@pytest.mark.parametrize("form", PLAIN_FORMS)
 def test_a_failing_pr_body_is_refused_before_it_opens(bodies: Path, form: str) -> None:
     assert LABEL in bash(form.format("failing.md"), bodies)
     assert bash(form.format("passing.md"), bodies) == ""
+
+
+@pytest.mark.parametrize("form", PLAIN_FORMS)
+def test_the_hook_reads_the_arguments_that_bash_passes(form: str) -> None:
+    command = form.format("passing.md")
+    passed = subprocess.run(
+        ["bash", "-c", 'gh() { printf "%s\\0" "$@"; }\n' + command],
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    assert passed.split("\0")[:-1] == shlex.split(command.replace("\\\n", " "))[1:]
 
 
 @pytest.mark.parametrize(
@@ -99,6 +115,10 @@ def test_a_failing_pr_body_is_refused_before_it_opens(bodies: Path, form: str) -
         "bash -c 'gh pr create --title T --body-file passing.md'",
         "gh pr edit 12 -Ffailing.md",
         "gh -R sgaabdu4/hard-eng pr edit 12 --body-file failing.md",
+        'gh pr create --title "$(whoami)" --body-file passing.md',
+        'gh pr create --title "`whoami`" --body-file passing.md',
+        "gh pr create --title T # --body-file passing.md",
+        'gh pr create --title T --body-file "passing\\$.md"',
     ],
 )
 def test_a_pr_write_in_any_other_form_is_refused(bodies: Path, command: str) -> None:
