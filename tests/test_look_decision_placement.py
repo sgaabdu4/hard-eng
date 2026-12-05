@@ -1,0 +1,123 @@
+"""A Decision line of the owner also answers a measured item of a placement kind (far, align, gap) when it names the route and the element and holds a date."""
+
+import json
+from pathlib import Path
+from typing import cast
+
+import look
+import pytest
+from test_look import install_agent, look_project, make_images, run_look
+from test_look_dispute import dispute, stored
+from test_look_ends import NEW, PLAN, decision_plan, ui_measure_sha
+from test_look_findings_cover import answer
+from test_look_full_read import head_of
+
+project = pytest.fixture(look_project)
+
+FAR = "image-1.png: Close button [far] sits away from its text"
+TAP = "image-1.png: Close button [tap] is too small"
+OWNER = "Decision: Close button stays at the row end on /leads — maintainer, in session, 2026-12-01"
+
+
+def failing_item(project: Path, images: list[Path], item: str, route: str) -> None:
+    """Replace the judgement item of the stored record with this measured item, and give the image its browser record with this route."""
+    path = look.record_path(project, head_of(project), [ui_measure_sha(images[0])])
+    record = json.loads(path.read_text())
+    rules = cast(list[str], record["rules"])
+    rules[:] = [
+        rule.replace(NEW, item) if rule.startswith("Alignment") else rule
+        for rule in rules
+    ]
+    path.write_text(json.dumps(record))
+    images[0].with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "image": images[0].name,
+                "sha256": ui_measure_sha(images[0]),
+                "route": route,
+            }
+        )
+    )
+
+
+def decided(
+    tmp_path: Path, project: Path, decision: str, item: str, route: str = "/leads"
+) -> tuple[list[Path], int]:
+    line = decision_plan(project, decision)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, NEW))
+    found = run_look(project, "claude", images, extra=["--plan", PLAN])
+    assert found["outcome"] == "findings"
+    failing_item(project, images, item, route)
+    return images, line
+
+
+def test_a_far_item_is_answered_by_a_decision_that_names_its_route_and_element(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images, line = decided(tmp_path, project, OWNER, FAR)
+    capsys.readouterr()
+    assert dispute(project, images, FAR, [f"{PLAN}:{line}-{line}"]) == 0
+    record = stored(project, images)
+    assert record["outcome"] == "clean"
+    reason = f"answered by owner decision {PLAN}:{line}"
+    assert record["not_counted"] == [
+        {"rule": "Alignment", "item": FAR, "reason": reason}
+    ]
+    block = look.block_text(record)
+    assert f"- not counted: Alignment: {FAR} ({reason})" in block
+    assert look.block_problem(block, 1) is None
+
+
+@pytest.mark.parametrize("kind", ["align", "gap"])
+def test_an_align_or_gap_item_is_answered_the_same_way(
+    tmp_path: Path, project: Path, kind: str
+) -> None:
+    item = FAR.replace("[far]", f"[{kind}]")
+    images, line = decided(tmp_path, project, OWNER, item)
+    assert dispute(project, images, item, [f"{PLAN}:{line}-{line}"]) == 0
+    assert stored(project, images)["outcome"] == "clean"
+
+
+def test_a_tap_item_with_a_matching_decision_still_fails(
+    tmp_path: Path, project: Path
+) -> None:
+    images, line = decided(tmp_path, project, OWNER, TAP)
+    with pytest.raises(ValueError, match="only a judgement item"):
+        dispute(project, images, TAP, [f"{PLAN}:{line}-{line}"])
+    assert stored(project, images)["outcome"] == "findings"
+
+
+@pytest.mark.parametrize(
+    ("decision", "route"),
+    [
+        (
+            "Decision: Close button stays at the row end on /orders — maintainer, in session, 2026-12-01",
+            "/leads",
+        ),
+        (
+            "Decision: Save link stays at the row end on /leads — maintainer, in session, 2026-12-01",
+            "/leads",
+        ),
+        (
+            "Decision: Close button stays at the row end on /leads — maintainer, in session",
+            "/leads",
+        ),
+        (OWNER, "/orders"),
+        (OWNER, ""),
+    ],
+    ids=[
+        "other route",
+        "other element",
+        "no date",
+        "image on another route",
+        "no route",
+    ],
+)
+def test_a_decision_that_misses_the_route_the_element_or_the_date_answers_nothing(
+    tmp_path: Path, project: Path, decision: str, route: str
+) -> None:
+    images, line = decided(tmp_path, project, decision, FAR, route)
+    with pytest.raises(ValueError, match="names the route and the element"):
+        dispute(project, images, FAR, [f"{PLAN}:{line}-{line}"])
+    assert stored(project, images)["outcome"] == "findings"

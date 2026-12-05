@@ -502,25 +502,53 @@ def _is_unedited_plan(
     return plan_text_unchanged(_blob_text(root, point, name), after)
 
 
-def declined_findings(root: Path, point: str, revision: str) -> list[str]:
-    """The `finding :: reason` part of each `Review declined:` line in the plans this branch changes."""
+def changed_plan_texts(root: Path, point: str, revision: str) -> list[tuple[str, str]]:
+    """The name and text at `revision` of each plan that this branch edits."""
     raw = git_text(
         root, "diff", "--name-status", "--no-renames", "-z", point, revision
     ).split("\0")
     changed, deleted = _plan_diff_entries(raw)
     deleted_blobs = _deleted_plan_blobs(root, point, changed, deleted)
-    prefix = "Review declined:"
-    lines = [
-        line.strip().lstrip("-* ").strip()
+    return [
+        (name, text)
         for kind, name in changed
         if (text := _blob_text(root, revision, name)) is not None
         and not _is_unedited_plan(root, point, kind, name, text, deleted_blobs)
+    ]
+
+
+def declined_in(texts: list[tuple[str, str]]) -> list[str]:
+    """The `finding :: reason` part of each `Review declined:` line in these plan texts."""
+    prefix = "Review declined:"
+    lines = [
+        line.strip().lstrip("-* ").strip()
+        for _, text in texts
         for line in text.splitlines()
     ]
     return [
         line.removeprefix(prefix).strip()
         for line in lines
         if line.startswith(prefix) and " :: " in line
+    ]
+
+
+def declined_findings(root: Path, point: str, revision: str) -> list[str]:
+    """The `finding :: reason` part of each `Review declined:` line in the plans this branch changes."""
+    return declined_in(changed_plan_texts(root, point, revision))
+
+
+def decided_places(texts: list[tuple[str, str]]) -> list[str]:
+    """The `file:line` that each valid `Decision:` line in these plan texts answers: its own place and each place its choice names."""
+    if not texts:
+        return []
+    from decision_lines import scan_decisions
+
+    return [
+        place
+        for name, text in texts
+        for number, _, match in scan_decisions(text)
+        if match
+        for place in (f"{name}:{number}", *CITED_LINE.findall(match[1]))
     ]
 
 
@@ -854,14 +882,15 @@ def unanswered_findings(
         match[1] for line in text.splitlines() if (match := FINDING_START.match(line))
     )
     branch_start = default_branch_point(root) if point is None else point
-    declined = declined_findings(root, branch_start, revision) if branch_start else []
+    texts = changed_plan_texts(root, branch_start, revision) if branch_start else []
+    declined = declined_in(texts)
     if not found:
         return [] if declined else ["findings that name no file and line"]
     answered = {
         cited
         for line in declined
         for cited in CITED_LINE.findall(line.split(" :: ")[0])
-    }
+    } | set(decided_places(texts))
     return [item for item in found if item not in answered]
 
 

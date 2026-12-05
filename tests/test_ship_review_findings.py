@@ -262,3 +262,83 @@ def test_a_decline_may_describe_the_finding_before_citing_its_file_and_line(
     )
     head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
     assert challenge.shipping_note(branch, head) is not None
+
+
+def decision_plan(root: Path, *lines: str, section: str = "ux_reference") -> None:
+    (root / "features/x").mkdir(parents=True, exist_ok=True)
+    (root / "features/x/PLAN.md").write_text(
+        f"# Plan\n\n## {section}\n\n" + "".join(f"Decision: {line}\n" for line in lines)
+    )
+    commit(root, "decide")
+
+
+def test_a_decision_line_that_names_the_element_answers_the_finding(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(
+        branch,
+        "keep the empty read at src/a.py:3 and the leak at src/b.py:9 — maintainer: keep both (chat)",
+    )
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    assert challenge.shipping_note(branch, head) is not None
+
+
+def test_a_finding_on_the_decision_line_itself_is_answered_by_it(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    head = review_with(
+        branch,
+        tmp_path,
+        monkeypatch,
+        "features/x/PLAN.md:5 the choice hides the second action\nVERDICT: findings",
+    )
+    assert challenge.shipping_note(branch, head) is not None
+
+
+def test_a_decision_line_answers_only_the_places_it_names(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "keep the leak at src/b.py:90 — maintainer: keep it (chat)")
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\."):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_decision_line_without_the_owners_words_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "keep the empty read at src/a.py:3 and src/b.py:9 —")
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\."):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_decision_line_outside_the_ux_reference_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(
+        branch,
+        "keep the empty read at src/a.py:3 and src/b.py:9 — maintainer: keep both (chat)",
+        section="Risks + recovery",
+    )
+    head = review_with(branch, tmp_path, monkeypatch, TWO_FINDINGS)
+    with pytest.raises(ValueError, match=r"answers: src/a\.py:3, src/b\.py:9\."):
+        challenge.shipping_note(branch, head)
+
+
+def test_a_decision_line_does_not_answer_findings_that_name_no_file_and_line(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "keep it — maintainer: keep it (chat)")
+    head = review_with(
+        branch, tmp_path, monkeypatch, "the change breaks a caller\nVERDICT: findings"
+    )
+    with pytest.raises(ValueError, match="name no file and line"):
+        challenge.shipping_note(branch, head)

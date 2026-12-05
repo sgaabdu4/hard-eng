@@ -12,6 +12,7 @@ from typing import NamedTuple, cast
 
 import look
 from challenge import git_text
+from decision_lines import DECISION_ROUTE
 from look_answer import fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
@@ -21,6 +22,8 @@ from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line
 
 MAX_CITES = 6
+PLACEMENT_KINDS = frozenset({"far", "align", "gap"})
+DECISION_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 MAX_RANGE_LINES = 120
 CITE = re.compile(r"(.+):(\d+)-(\d+)")
 ANSWER = re.compile(r"(?i)^dispute\s*:\s*(stands|disproved)\s*$")
@@ -389,10 +392,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def decision_cites(
     root: Path, record: dict[str, object], cites: list[Cite]
-) -> list[str]:
-    """The places (`<plan>:<line>`) of the Decision lines of a plan's ux_reference that the cites hold. A cited Decision line that the reviewer of this record did not get is refused."""
+) -> list[tuple[str, str]]:
+    """The place (`<plan>:<line>`) and the line of each Decision line of a plan's ux_reference that the cites hold. A cited Decision line that the reviewer of this record did not get is refused."""
     given = set(cast(list[str], record.get("decisions", [])))
-    found: list[str] = []
+    found: list[tuple[str, str]] = []
     for cite in cites:
         if not is_plan_path(Path(cite.path)):
             continue
@@ -409,36 +412,86 @@ def decision_cites(
                     f"the Decision line {place} was not passed to the reviewer of this "
                     f"record; run `look --plan {cite.path}` first"
                 )
-            found.append(place)
+            found.append((place, entry.partition(" ")[2]))
     return found
 
 
+def image_route(root: Path, digest: str) -> str:
+    """The page path that a `.hard-eng/browser` record holds for the image with this digest, or an empty text."""
+    from ui_proof import browser_record_files
+
+    return next(
+        (
+            route
+            for _, item in browser_record_files(root)
+            if item.get("sha256") == digest
+            and isinstance(route := item.get("route"), str)
+        ),
+        "",
+    )
+
+
+def placed_by(decisions: list[tuple[str, str]], route: str, element: str) -> str | None:
+    """The place of the first Decision line that holds a date, names the element, and names a route that the image is on; None when no line does."""
+    from ui_proof import on_route
+
+    for place, line in decisions:
+        named = DECISION_ROUTE.findall(line)
+        if (
+            DECISION_DATE.search(line)
+            and element.lower() in line.lower()
+            and route
+            and any(on_route(route, each) for each in named)
+        ):
+            return place
+    return None
+
+
 def by_decision(
-    record: dict[str, object], items: list[str], found: list[Found], places: list[str]
+    root: Path,
+    record: dict[str, object],
+    scope: tuple[list[Found], list[str], list[Path]],
+    decisions: list[tuple[str, str]],
 ) -> str:
-    """Move each item of the group out of its Fail line, as not counted against the cited decisions, and return the reason. Only a judgement item can go against a decision."""
+    """Move each item of the group out of its Fail line, as not counted against the cited decisions, and return the reasons. A judgement item goes against any cited decision. An item of a placement kind (far, align, gap) goes only against a decision that holds a date and names the element and the route of its image. Any other measured item stays."""
     from look_answer import reviewer_measured_names
     from ui_measure import MEASURED_KINDS
 
+    found, items, images = scope
     labels = {each.label for each in found}
-    if labels & reviewer_measured_names() or any(
-        (shown := part_item(each)[1]) is None or shown.kind in MEASURED_KINDS
-        for each in items
-    ):
-        raise problem(
-            "a Decision line clears only a judgement item; dispute a measured item "
-            "with its measured fact or the markup"
-        )
-    reason = f"against decision {', '.join(places)}"
+    places = ", ".join(place for place, _ in decisions)
+    reasons: dict[str, str] = {}
+    for each in items:
+        shown = part_item(each)[1]
+        if labels & reviewer_measured_names() or (
+            shown is None or shown.kind in MEASURED_KINDS - PLACEMENT_KINDS
+        ):
+            raise problem(
+                "a Decision line clears only a judgement item or an item of a "
+                "placement kind (far, align, gap); dispute another measured item "
+                "with its measured fact or the markup"
+            )
+        if shown.kind not in PLACEMENT_KINDS:
+            reasons[each] = f"against decision {places}"
+            continue
+        digest = image_of(record, shown.frame, images)[1]
+        owner = placed_by(decisions, image_route(root, digest), shown.element)
+        if owner is None:
+            raise problem(
+                f"no cited Decision line names the route and the element of {shown.text} "
+                "and holds a date: a placement item needs a Decision line that "
+                "names the route and the element, with the owner's words and a date"
+            )
+        reasons[each] = f"answered by owner decision {owner}"
     lines, moved = drop_parts(
         cast(list[str], record["rules"]),
-        lambda label, part: reason if label in labels and held(part) in items else None,
+        lambda label, part: reasons.get(held(part)) if label in labels else None,
     )
     record["rules"] = lines
     record["not_counted"] = [*cast(list[object], record.get("not_counted", [])), *moved]
     failed = any(split_rule_line(line)[1] == "Fail" for line in lines)
     record["outcome"] = "findings" if failed else "clean"
-    return reason
+    return "; ".join(dict.fromkeys(reasons.values()))
 
 
 def cite_entries(cites: list[Cite]) -> list[dict[str, object]]:
@@ -481,12 +534,12 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         "rules": sorted({each.label for each in found}),
         "cites": cite_entries(cites),
     }
-    if places := decision_cites(root, record, cites):
+    if decisions := decision_cites(root, record, cites):
         if args.measured:
             raise problem("a cite of a Decision line takes no --measured")
-        said = by_decision(record, items, found, places)
+        said = by_decision(root, record, (found, items, images), decisions)
         with_cleared(record, head, {frame_of(each) for each in items})
-        entry.update(verdict="decision", relied=", ".join(places))
+        entry.update(verdict="decision", relied=", ".join(p for p, _ in decisions))
         record["disputes"] = [*record.get("disputes", []), entry]
         return settled(root, head, path, record, f"Look dispute at {head}: {said}")
     frames = list(dict.fromkeys(frame_of(each) for each in items))
