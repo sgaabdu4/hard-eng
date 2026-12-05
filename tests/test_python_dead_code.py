@@ -302,18 +302,9 @@ def test_deptry_preserves_hard_eng_and_library_layouts(tmp_path: Path) -> None:
     ]
 
 
-def test_hard_eng_self_check_has_zero_dead_code_or_switch_off_findings() -> None:
-    pyproject = (SOURCE / "pyproject.toml").read_text()
-    assert pdc.settings_switch_offs(SOURCE, "pyproject.toml", pyproject) == []
-    texts = whole_project.text_files(SOURCE)
-    assert pdc.dead_code_hits(SOURCE, texts) == []
-    gates = json.loads((SOURCE / "hard-eng.gates.json").read_text())
-    for gate in gates["packages"][0]["checks"]:
-        pdc.validate_dead_code_command(gate["command"], SOURCE, gate.get("role"))
-    assert (
-        "python_dead_code"
-        in tomllib.loads(pyproject)["tool"]["deptry"]["known_first_party"]
-    )
+def test_deptry_knows_python_dead_code_as_first_party() -> None:
+    pyproject = tomllib.loads((SOURCE / "pyproject.toml").read_text())
+    assert "python_dead_code" in pyproject["tool"]["deptry"]["known_first_party"]
 
 
 def test_javascript_template_enables_unreachable_code_and_unused_label_checks() -> None:

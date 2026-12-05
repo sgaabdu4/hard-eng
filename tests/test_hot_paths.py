@@ -10,6 +10,7 @@ from types import ModuleType
 from typing import cast
 from unittest.mock import patch
 
+import hot_paths
 import pytest
 import yaml
 from conftest import pytest_collection_modifyitems
@@ -763,7 +764,7 @@ def test_a_generated_file_with_a_partly_read_timer_call_passes(
 
 
 def test_a_timer_call_in_a_region_semgrep_cannot_read_fails_the_scan(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """HE-HOT-PATH: Semgrep gives up on the whole file for a JSX tag in a type cast; the rule still judges the text."""
     forms = [
@@ -779,14 +780,22 @@ def test_a_timer_call_in_a_region_semgrep_cannot_read_fails_the_scan(
             "export async function view(work: () => void) {\n"
             f"  return (<a />)<b>{{{form}}}</b>;\n}}\n"
         )
-    with patch("hot_paths.require_parsed"):
-        read = {
-            Path(str(found["path"])).name for found in findings(tmp_path, ["."], 900)
-        }
-    unread = {f"view{index}.tsx" for index in range(len(forms))} - read
-    assert unread
+    parsed = hot_paths.require_parsed
+    gaps: list[list[dict[str, object]]] = []
+
+    def keep_gaps(errors: list[dict[str, object]], root: Path | None = None) -> None:
+        gaps.append(errors)
+        parsed(errors, root)
+
+    monkeypatch.setattr(hot_paths, "require_parsed", keep_gaps)
     with pytest.raises(ValueError, match="zero-delay or next-frame call") as caught:
         findings(tmp_path, ["."], 900)
+    unread = {
+        Path(str(span["path"])).name
+        for error in gaps[0]
+        for span in cast(list[dict[str, object]], cast(list[object], error["type"])[1])
+    }
+    assert unread
     for name in unread:
         assert f"{name}:" in str(caught.value)
 
