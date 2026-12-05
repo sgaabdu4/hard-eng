@@ -43,6 +43,8 @@ TREE = {
     ".hooks/look.py": "x = 1\n",
     ".hooks/browser.py": "x = 1\n",
     ".hooks/ui_measure.py": "x = 1\n",
+    ".hooks/ui_shape.py": "x = 1\n",
+    ".hooks/ui_scale.py": "x = 1\n",
     ".hooks/tool_setup.py": "x = 1\n",
     "features/a/PLAN.md": "# A\n",
     "tests/test_app.py": "def test_a() -> None: ...\n",
@@ -312,6 +314,16 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
     )
     problem = after_problem(root)
     assert problem is not None and ".hooks/tool_setup.py" in problem
+
+
+@pytest.mark.parametrize("name", [".hooks/ui_shape.py", ".hooks/ui_scale.py"])
+def test_a_change_to_the_shape_script_voids_a_capture(
+    tmp_path: Path, name: str
+) -> None:
+    assert name in capture_fresh.TAKING_FILES
+    root, _ = captured_then(tmp_path, {name: "x = 2\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
 
 
 def test_a_bun_reach_change_keeps_the_carried_capture(tmp_path: Path) -> None:
