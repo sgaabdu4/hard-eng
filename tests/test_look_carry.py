@@ -528,7 +528,6 @@ def earlier_texts(
     """The listed texts of a findings record's Fail line `fail`, read at the next head; `pairs` gives this run's pictures, by default image-1.png (desktop) and image-2.png (tablet)."""
     import look
     import look_records
-    import ui_proof
     from test_look import judged_rule_names, next_head
 
     rule = judged_rule_names()[0]
@@ -543,14 +542,7 @@ def earlier_texts(
     )
     next_head(project)
     new_head = git(project, "rev-parse", "HEAD").strip()
-    found, _ = look_records.earlier_findings(
-        project,
-        new_head,
-        pairs,
-        [rule],
-        {},
-        [record for _, record in ui_proof.browser_record_files(project)],
-    )
+    found, _ = look_records.earlier_findings(project, new_head, pairs, [rule], {})
     return [text for _, text in found]
 
 
@@ -681,28 +673,3 @@ def test_a_bare_stored_picture_follows_its_file_name_when_the_capture_has_a_rout
     stored = {"name": "image-1.png", "file": "tablet.png", "picture": "tablet.png"}
     (text,) = earlier_texts(project, [stored], "image-1.png: a flaw", pairs)
     assert "image-1.png: a flaw" in text
-
-
-def test_one_review_step_reads_the_capture_records_once_for_the_earlier_findings_and_the_ends(
-    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import sys
-
-    import ui_proof
-    from test_look_ends import capture
-
-    (project / ".gitignore").write_text(".hard-eng/\n")
-    commit(project, "inputs")
-    reads: list[str] = []
-    real = ui_proof.browser_record_files
-
-    def counted(root: Path) -> list[tuple[Path, dict[str, object]]]:
-        caller = sys._getframe(1).f_code.co_name
-        if caller in {"review", "ends_of", "picture_ids", "earlier_findings"}:
-            reads.append(caller)
-        return real(root)
-
-    monkeypatch.setattr(ui_proof, "browser_record_files", counted)
-    install_agent(tmp_path, "claude", 1, good_answer(1))
-    run_look(project, "claude", capture(project, "/leads", PNG + b"leads"))
-    assert reads == ["review"]

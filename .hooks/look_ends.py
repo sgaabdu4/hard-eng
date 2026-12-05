@@ -154,12 +154,14 @@ def ends_of(
     point: str,
     pictures: list[tuple[str, str, str]],
     earlier: list[tuple[str, str]],
-    captures: list[dict[str, object]],
 ) -> Ends:
-    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A picture is its file name, which a capture again after a fix keeps, and the route of its capture when it has one, since every route can take the default name. `captures` holds the capture records."""
+    """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A picture is its file name, which a capture again after a fix keeps, and the route of its capture when it has one, since every route can take the default name."""
+    from ui_proof import browser_record_files
+
     if not point:
         print(NO_POINT)
-    ids = picture_ids(captures, pictures)
+    captures = [record for _, record in browser_record_files(root)]
+    ids = picture_ids(root, pictures)
     done = read_pictures(root, head, point)
     return Ends(
         closing=frozenset(name for name, picture in ids.items() if picture in done),
