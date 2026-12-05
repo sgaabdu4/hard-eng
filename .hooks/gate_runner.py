@@ -497,7 +497,7 @@ def run_settled(
     report_path: Path | None,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
-    from hot_paths import git_prefix, semgrep_retry_command
+    from hot_paths import semgrep_retry_command
     from semgrep_report import SCANS, merge_retry, timed_out
 
     result = run_projects(*owner, command, directory, timeout, *streams)
@@ -518,7 +518,7 @@ def run_settled(
         streams[1].truncate()
         first = report_path.read_text()
         report_path.unlink()
-        retry = semgrep_retry_command(command, left, git_prefix(directory))
+        retry = semgrep_retry_command(command, left, directory)
         try:
             result = run_projects(*owner, retry, directory, timeout, *streams)
         except BaseException:

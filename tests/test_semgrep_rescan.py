@@ -1,6 +1,7 @@
 """A Semgrep scan that ran out of time on named files runs again with Semgrep's own include option for each left file, and a file fails the gate only when every scan ran out of time on it."""
 
 import json
+import subprocess
 from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -331,26 +332,50 @@ def test_a_finding_in_the_rescan_fails_the_gate_with_that_finding(
     ],
 )
 def test_the_retry_command_only_adds_an_include_for_each_left_file(
-    command: list[str], expected: list[str]
+    command: list[str], expected: list[str], tmp_path: Path
 ) -> None:
     from hot_paths import semgrep_retry_command
 
-    assert semgrep_retry_command(command, {"a.py"}, "") == expected
+    assert semgrep_retry_command(command, {"a.py"}, tmp_path) == expected
 
 
-def test_each_include_is_anchored_at_the_project_root_below_the_package_folder() -> (
-    None
-):
+def git_folder(tmp_path: Path, folder: str) -> Path:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / folder).mkdir(parents=True)
+    return tmp_path / folder
+
+
+def test_each_include_is_anchored_at_the_project_root_below_the_package_folder(
+    tmp_path: Path,
+) -> None:
     from hot_paths import semgrep_retry_command
 
-    command = semgrep_retry_command(["semgrep", "scan", "."], {"a.py"}, "pkg/sub/")
+    directory = git_folder(tmp_path, "pkg/sub")
+    command = semgrep_retry_command(["semgrep", "scan", "."], {"a.py"}, directory)
     assert command == ["semgrep", "scan", "--include=/pkg/sub/a.py", "."]
 
 
-def test_a_left_file_name_with_glob_characters_is_escaped() -> None:
+def test_a_report_path_outside_the_package_folder_gets_the_include_from_the_project_root(
+    tmp_path: Path,
+) -> None:
     from hot_paths import semgrep_retry_command
 
-    command = semgrep_retry_command(["semgrep", "scan", "."], {"we[i]rd/b*.py"}, "")
+    directory = git_folder(tmp_path, "tests")
+    left = {"../.hooks/x.py", str(tmp_path / ".hooks/y.py"), "./z.py"}
+    command = semgrep_retry_command(["semgrep", "scan", "../.hooks"], left, directory)
+    assert sorted(command[2:5]) == [
+        "--include=/.hooks/x.py",
+        "--include=/.hooks/y.py",
+        "--include=/tests/z.py",
+    ]
+
+
+def test_a_left_file_name_with_glob_characters_is_escaped(tmp_path: Path) -> None:
+    from hot_paths import semgrep_retry_command
+
+    command = semgrep_retry_command(
+        ["semgrep", "scan", "."], {"we[i]rd/b*.py"}, tmp_path
+    )
     assert command[2] == "--include=/we\\[i\\]rd/b\\*.py"
 
 
