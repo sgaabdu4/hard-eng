@@ -681,7 +681,7 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 
         if head := reused_pull_request(ROOT, base):
             print(
-                f"Commit {head} passed the required checks on this exact tree; "
+                f"Commit {head} passed the required checks and covers this change; "
                 "not repeating them.",
                 flush=True,
             )
