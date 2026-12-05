@@ -1,0 +1,30 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Items</title>
+<style>
+body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#f5f5f7}
+button:active,a:active{transform:scale(.98)}
+.shell{display:flex}
+aside{width:200px;padding:8px 16px;background:#fff}
+aside a{display:block;min-height:44px;line-height:44px;color:#1d1d1f;text-decoration:none}
+main{flex:1;padding:24px;max-width:880px}
+h1{font-size:28px;margin:0 0 16px}
+ul{list-style:none;margin:0;padding:0}
+.row{display:flex;gap:12px;align-items:center;background:#fff;border:1px solid #ddd;border-radius:12px;padding:12px;margin-bottom:8px}
+.tile{width:40px;height:40px;flex-shrink:0;border-radius:4px;background:#c9d6ea}
+.text{flex:1}
+.title{font-weight:600;margin:0}
+.meta{font-size:14px;color:#555;margin:0;display:flex;align-items:center;gap:8px}
+.chip{background:#e8eef7;border-radius:4px;padding:0 4px}
+.act{background:none;border:1px solid #c4c7cc;color:#0b57d0;border-radius:8px;min-height:44px;padding:0 16px;font-size:15px}
+table{border-collapse:collapse;margin-top:24px;background:#fff;width:100%}
+th{text-align:left;padding:8px 12px;font-size:14px}
+td{padding:8px 12px}
+.num{text-align:right}
+</style></head><body><div class=shell>
+<aside><nav><a href="#a">Overview of everything</a><a href="#b">Item list and groups</a><a href="#c">Settings</a></nav></aside>
+<main><h1>Items</h1>
+<ul>
+<li class=row><span class=tile aria-hidden=true></span><div class=text><p class=title>Item one</p><p class=meta><span class=chip>Open</span><span>12 items</span></p></div><button class=act>Assign</button></li>
+<li class=row><span class=tile aria-hidden=true></span><div class=text><p class=title>Item two</p><p class=meta><span class=chip>Closed</span><span>3 items</span></p></div><button class=act>Assign</button></li>
+</ul>
+<table><thead><tr><th>Name</th><th class=num>Items</th></tr></thead><tbody><tr><td>Item one</td><td class=num>12</td></tr><tr><td>Item two</td><td class=num>3</td></tr></tbody></table>
+</main></div></body></html>
