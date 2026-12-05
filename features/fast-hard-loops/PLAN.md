@@ -6,7 +6,7 @@ Status: Ready
 
 Five loops that cost installed projects hours end, with no check loosened:
 - ship refuses for a newer Hard Eng only when that revision was published before the PR opened, and prints one notice when every newer revision came after it;
-- one `Decision:` line answers both challenge and look;
+- one `Decision:` line answers both challenge and look (shipped first in the owner-decision-placement plan, which holds its tests);
 - one Decision edit rereads only the images of the screen it names;
 - a plain `challenge` after a clean round reviews only the new commits, and the clean base survives a rebase that leaves the branch change as it was;
 - a branch switch, merge or rebase that moves a submodule pointer syncs a clean submodule checkout, and the size text names the fix command instead of asking for a plan.
@@ -40,8 +40,6 @@ Authority: The maintainer's brief approves slices A to D; the owner changed slic
 - [ ] `ship` refuses, and names the update step, for a newer verified revision published before the PR opened → `tests/test_ship_freshness.py::test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step`
 - [ ] `ship` refuses an installed revision with no passing Hard Eng check → `tests/test_ship_freshness.py::test_shipping_refuses_an_installed_revision_that_is_not_verified`
 - [ ] The walk of upstream commits calls the check only for the commits it needs → `tests/test_update_freshness.py::test_the_walk_checks_only_the_commits_it_needs`
-- [ ] One valid `Decision:` line answers a challenge finding that cites its place or names a place in its choice → `tests/test_ship_review_findings.py::test_a_decision_line_that_names_the_element_answers_the_finding`
-- [ ] A Decision line with no owner words, or outside the ux_reference section, or with a near-miss line number, answers nothing → `tests/test_ship_review_findings.py::test_a_decision_line_without_the_owners_words_answers_nothing`
 - [ ] A Decision edit for one screen reads the images of that screen again and keeps the clean read of the others → `tests/test_look_decision_keys.py::test_a_decision_edit_for_one_screen_rereads_only_that_screen`
 - [ ] A plain `challenge` after a clean review reviews only the new commits → `tests/test_challenge_delta.py::test_a_plain_run_after_a_clean_review_reviews_only_the_new_commits`
 - [ ] The clean base survives a rebase that leaves the branch change as it was → `tests/test_challenge_delta.py::test_the_clean_base_survives_a_rebase_that_leaves_the_branch_change_as_it_was`

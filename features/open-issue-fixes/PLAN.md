@@ -1,0 +1,66 @@
+# Four small fixes from open issues and the last review loop
+
+Status: Ready
+
+## Outcome + scope
+
+- A push on a host Python without PyYAML no longer crashes when it weighs an earlier base pass (#895).
+- A dart-decimate gate counts as a coverage reader: a local check leaves it to CI with the tests, and a full run starts it after them (#887).
+- A review finding whose path has a stray leading `.` or `./` meets the decline that names the real path.
+- In a dispute, a renamed copy of a capture takes the route of its bytes when every capture of those bytes names one route.
+
+Non-goals: the picture identity owner of #888, the mutation report move of #889.
+
+## Sources + coverage
+
+Sources: issues #895 and #887 (bodies read in full; no comments), and two faults seen while shipping the owner-decision release: a decline that missed a `.features/...` path, and an installed project whose dispute found no route for renamed `ux/after-*.png` copies.
+- #895 pre-push crash with no PyYAML: In scope — `tests/test_push_reuse.py`
+- #887 dart-decimate reads coverage: In scope — `tests/test_gate_runner_ci_owned.py`
+- Leading dot on a finding path: In scope — `tests/test_ship_review_findings.py`
+- Renamed copy route: In scope — `tests/test_look_decision_reach.py`
+
+## Repository context
+
+Owners: `.hooks/push_text.py` (`runs_every_gate`), `.hooks/gate_schedule.py` (`reads_coverage`), `.hooks/challenge.py` (`unanswered_findings`), `.hooks/look_dispute.py` (`frame_routes`).
+Same cause: each check refused or crashed on a fact it already had: a missing module is doubt, a coverage reader is named by its report type, a path exists without the dot, and the bytes name one route.
+Single source: `reads_coverage` stays the one test for coverage readers; `frame_routes` stays the one route reader of a dispute.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: The maintainer asked to fix all open issues, fast and hard, with no check loosened (2026-12-05).
+
+## Acceptance + steps
+
+- [x] A push with no PyYAML runs the check instead of reusing an earlier base pass → `tests/test_push_reuse.py::test_a_push_on_a_python_without_pyyaml_runs_the_check_instead_of_reusing_an_earlier_base_pass`
+- [x] The Dart template's dart-decimate gate is left to CI with the tests → `tests/test_gate_runner_ci_owned.py::test_a_gate_that_reads_coverage_is_left_to_ci_with_the_tests`
+- [x] A `.features/...` or `./features/...` finding meets its `features/...` decline → `tests/test_ship_review_findings.py::test_a_stray_leading_dot_on_a_finding_path_still_meets_its_decline`
+- [x] A dot path that names no file keeps its own name and stays open → `tests/test_ship_review_findings.py::test_a_dot_path_that_names_no_file_keeps_its_own_name`
+- [x] A renamed copy takes its route from its bytes only when they name one route → `tests/test_look_decision_reach.py::test_a_renamed_copy_takes_its_route_from_its_bytes_only_when_they_name_one_route`
+- [x] Two captures of the same pixels still keep their own routes → `tests/test_look_decision_reach.py::test_two_captures_of_the_same_pixels_keep_their_own_routes`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: develop `5a77d3293` passed its CI (Hard Eng and Canary). Each new test failed on the branch before its fix.
+Execution: The coordinator, in the joined branch.
+
+## Risks + recovery
+
+A copy whose bytes match two routes stays unanswered, as before. A dot path is changed only when the dotted path does not exist and the plain one does. Recovery: revert the commits.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Passed
+Evidence: Focused tests passed: push reuse (10), CI-owned gates (9), ship review findings (29), dispute, placement and reach (67). The 16 static gates passed after a format fix. Reader tests of `he-ship/references/checks.md`: see the joined branch run.
+E2E: N/A — check rules proved by the tests above.
+Real service: N/A — no outside service is called.
+Retro: Pending.
+
+Delivery target: PR
+Delivery: Pending — required remote proof.
