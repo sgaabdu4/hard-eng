@@ -476,6 +476,11 @@ def test_configured_uvx_scanners_are_pinned_like_bare_ones(
         batches.append(selected)
 
     monkeypatch.setattr(tool_setup, "provision_batch", batch)
+
+    def uv_not_from_mise() -> bool:
+        return False
+
+    monkeypatch.setattr(tool_setup, "_uv_from_mise", uv_not_from_mise)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
     command = ["uvx", "ruff@latest", "check", "src"]
     group: Group = {"path": ".", "checks": [{"name": "lint", "command": command}]}
