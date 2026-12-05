@@ -183,24 +183,51 @@ def test_a_form_that_shlex_reads_unlike_bash_is_refused(
         "gh pr create --title $'a\\'' --body-file failing.md # ' --dry-run",
         "gh pr create --title --dry-run --body-file failing.md",
         "gh pr edit 12 --title Fix#881 --body-file failing.md",
+        "echo $'\\'' ; gh pr edit 12 --body-file failing.md\necho '",
+        'echo "$(gh pr edit 12 --body-file failing.md)"',
+        'echo "`gh pr edit 12 --body-file failing.md`"',
+        "bash <<'EOF'\ngh pr edit 12 --body-file failing.md\nEOF",
+        "cat <<EOF\n$(gh pr edit 12 --body-file failing.md)\nEOF",
+        "cat <<EOF\n`gh pr edit 12 --body-file failing.md`\nEOF",
+        "bash <<-EOF\n\tgh pr edit 12 --body-file failing.md\n\tEOF",
+        "bash <<< 'gh pr edit 12 --body-file failing.md'",
     ],
 )
 def test_the_hook_refuses_each_command_where_bash_runs_a_pr_body_write(
     bodies: Path, command: str
 ) -> None:
+    assert bash_writes(command, bodies)
+    assert bash(command, bodies) != ""
+
+
+def bash_writes(command: str, cwd: Path) -> bool:
+    """Whether bash, with a `gh` function that each shell it starts records, runs a PR open or a body write."""
+    recorder = 'gh() { printf "%s\\0" "$@" >&2; echo >&2; }; export -f gh\n'
     shown = subprocess.run(
-        ["bash", "-c", 'gh() { printf "%s\\0" "$@"; echo; }\n' + command],
-        cwd=bodies,
+        ["bash", "-c", recorder + command],
+        cwd=cwd,
         capture_output=True,
         text=True,
         check=False,
     )
-    calls = [line.split("\0") for line in shown.stdout.splitlines() if "\0" in line]
-    writes = any(
-        call[:2] == ["pr", "create"] or "--body-file" in call for call in calls
-    )
-    assert writes
-    assert bash(command, bodies) != ""
+    calls = [line.split("\0") for line in shown.stderr.splitlines() if "\0" in line]
+    return any(call[:2] == ["pr", "create"] or "--body-file" in call for call in calls)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > note.md <<'EOF'\nRun gh pr edit 12 --body-file b.md; don't wait.\nEOF",
+        "cat > note.md <<EOF\ngh pr edit 12 --body-file b.md, don't\nEOF",
+        "cat > note.md <<-'EOF'\n\tgh pr create, don't\n\tEOF\necho done",
+        "gh pr edit 12 --add-label docs \\\n# don't",
+    ],
+)
+def test_the_hook_passes_each_command_where_bash_runs_no_pr_body_write(
+    bodies: Path, command: str
+) -> None:
+    assert not bash_writes(command, bodies)
+    assert bash(command, bodies) == ""
 
 
 @pytest.mark.parametrize(
@@ -230,7 +257,6 @@ def test_the_hook_refuses_each_command_where_bash_runs_a_pr_body_write(
         "gh pr edit 12 --title Fix#881 --body-file failing.md",
         "gh pr create --title Fix\\ 881 --body-file passing.md",
         "gh pr create --title --dry-run --body Summary",
-        "gh pr edit 12 --add-label docs \\\n# don't",
         "cd . && gh pr create --dry-run --title T --body Summary",
         'gh pr create --dry-run --title T --body "$(gh pr edit 12 -F failing.md)"',
     ],
