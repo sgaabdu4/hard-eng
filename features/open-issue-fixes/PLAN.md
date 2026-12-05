@@ -18,7 +18,7 @@ Sources: issue #895 body, read in full; issue #887 body, read in full; the stray
 - #887 dart-decimate reads coverage: In scope — `tests/test_gate_runner_ci_owned.py`
 - Leading dot on a finding path: In scope — `tests/test_ship_review_findings.py`
 - Renamed copy route: In scope — `tests/test_look_decision_reach.py`
-- #895 suggested re-exec before reading stdin: Proposal — not needed; the hook process reads YAML only in `runs_every_gate`, and the commit secret scan runs in a child `check` that already gets the PyYAML runtime; no re-exec, so a push costs no extra start
+- #895 re-exec before reading stdin: In scope — met with no re-exec: the hook process reads YAML only in `runs_every_gate`, which now treats a missing module as doubt, and the commit secret scan runs in a child `check` that gets the PyYAML runtime; stdin is never re-read — `tests/test_push_reuse.py`
 - #887 order after the tests: In scope — `tests/test_ci_speed.py`
 Reviewer: a fresh reader (sources and plan only, 2026-12-05) found: no test for the order part of #887 (added), no row for the refused Decision line itself (the renamed-copy row asserts the dispute clears the item), and the #895 stdin suggestion (recorded above as not needed).
 Deliverables: None
