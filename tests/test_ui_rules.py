@@ -166,10 +166,7 @@ def test_an_added_swift_colour_literal_is_refused(tmp_path: Path, line: str) -> 
     assert "Sources/App/Card.swift:2:" in message
 
 
-THEME_CASES = (
-    Path(__file__).parents[1]
-    / ".agents/skill-sources/building-flutter-apps/tool/test_fixtures/theme_paths.json"
-)
+THEME_CASES = Path(__file__).parent / "fixtures/theme_paths.json"
 COLOUR_LINES = {
     ".dart": "const c = Color(0xFF112233);",
     ".swift": "let c = Color(red: 1, green: 0, blue: 0)",
@@ -178,10 +175,6 @@ CLASS_COLOUR = '<i className="bg-[#fff]" />'
 
 
 def theme_cases() -> list[dict[str, object]]:
-    assert THEME_CASES.is_file(), (
-        f"the Flutter skill submodule holds no case file at {THEME_CASES}; "
-        "run `git submodule update --init`"
-    )
     return json.loads(THEME_CASES.read_text())["cases"]
 
 
@@ -194,7 +187,7 @@ def judged_paths(theme: bool) -> list[str]:
 
 
 def test_theme_path_cases_from_the_flutter_skill() -> None:
-    """HE-UI-SOURCE: is_theme_path answers each row of the Flutter skill's case file, which the lint plugin's theme-file rule also reads."""
+    """HE-UI-SOURCE: is_theme_path answers each row of the theme path case file, which the lint plugin's theme-file rule also reads at a pinned revision."""
     cases = theme_cases()
     assert cases
     wrong = [
