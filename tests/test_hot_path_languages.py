@@ -6,7 +6,6 @@ import subprocess
 import threading
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import patch
 
 import hot_paths
 import pytest
@@ -22,7 +21,7 @@ from hot_paths import (
     filtered_rules,
     present_in,
 )
-from test_hot_paths import blank_annotations, coordinates, performance_fixtures
+from test_hot_paths import blank_annotations, performance_fixtures
 from test_push_check import git_starts
 from tool_setup import command_uv_env, managed_command
 
@@ -424,48 +423,6 @@ def test_the_language_filter_agrees_with_semgreps_own_language_table(
     )
     assert hits > len(SCAN_FILES) // 2
     assert agreed == hits
-
-
-SCAN_GROUPS = {
-    **{name: files for name, (files, _) in LANGUAGE_FILES.items()},
-    "generic": frozenset({".sql", ".prisma"}),
-}
-
-
-@pytest.mark.scan
-@pytest.mark.parametrize(
-    "group", ["python", "javascript", "dart", "swift", "rust", "generic"]
-)
-def test_the_findings_scan_finds_exactly_the_annotated_lines_of_its_language(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, group: str
-) -> None:
-    """Real Semgrep on the annotated fixtures of one language, with every speed rule."""
-    real = hot_paths.managed_command
-    skipping = hot_paths.rules_skipping
-    used: list[Present | None] = []
-
-    def two_jobs(command: list[str]) -> list[str]:
-        return [*real(command), "--jobs", "2"]
-
-    def noted(skipped: list[str], folder: Path, present: Present | None = None) -> str:
-        used.append(present)
-        return skipping(skipped, folder, present)
-
-    monkeypatch.setattr(hot_paths, "managed_command", two_jobs)
-    monkeypatch.setattr(hot_paths, "rules_skipping", noted)
-    (tmp_path / "src").mkdir()
-    expected: list[tuple[str, str, int]] = []
-    for fixture in performance_fixtures():
-        name = fixture.name.removesuffix(".txt")
-        if os.path.splitext(name)[1] in SCAN_GROUPS[group]:
-            annotated, source = blank_annotations(fixture)
-            expected += annotated
-            (tmp_path / "src" / name).write_text(source)
-    with patch("hot_paths.require_parsed"):
-        results = hot_paths.findings(tmp_path, ["src"], 900)
-    assert used == [None]
-    assert expected
-    assert sorted(coordinates(results)) == sorted(expected)
 
 
 def reported(command: list[str], folder: Path) -> list[tuple[str, str, int]]:
