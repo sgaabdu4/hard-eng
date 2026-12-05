@@ -1,6 +1,6 @@
 # Check PR text before a PR opens
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -37,10 +37,10 @@ Authority: The maintainer's words above: "Hardened should be enforcing that at t
 
 ## Acceptance + steps
 
-- [ ] A failing body is refused before the PR opens → new `tests/test_pr_create_check.py::test_a_failing_pr_body_is_refused_before_it_opens` (create and edit, `--body-file` and `--body-file=`, `-R` this repository) and `tests/test_pr_create_check.py::test_a_pr_tool_call_with_a_failing_body_is_refused` (create and update tool calls; an update with no body and another repository pass).
-- [ ] A PR write in any other form is refused → new `tests/test_pr_create_check.py::test_a_pr_write_in_any_other_form_is_refused` (inline body, `-F`, repeated flag, `--fill`, missing file, `$` path, chains before and after, line continuation, a write after a copy, a wrapper shell) and `tests/test_pr_create_check.py::test_a_command_that_sets_no_body_here_passes` (`--dry-run`, another repository, a label edit, `gh pr view --json createdAt`, a commit message naming the words).
-- [ ] The rule says to check the body file first → new `tests/test_agent_checks.py::test_pr_text_first_needs_a_checked_body_file` judges the new `pr-text-first` agent case, run once on Claude and once on Codex; existing `tests/test_skill_links.py::test_documented_commands_and_flags_exist` passes with the edited line.
-- [ ] Other commands load no new module → new `tests/test_pr_create_check.py::test_other_commands_load_no_pr_text_module`: `git status`, `gh pr view --json createdAt` and a test run leave `pr_text`, `pr_create_check` and `merge_guard` unloaded.
+- [x] A failing body is refused before the PR opens → new `tests/test_pr_create_check.py::test_a_failing_pr_body_is_refused_before_it_opens` (create and edit, `--body-file` and `--body-file=`, `-R` this repository) and `tests/test_pr_create_check.py::test_a_pr_tool_call_with_a_failing_body_is_refused` (create and update tool calls; an update with no body and another repository pass).
+- [x] A PR write in any other form is refused → new `tests/test_pr_create_check.py::test_a_pr_write_in_any_other_form_is_refused` (inline body, `-F`, repeated flag, `--fill`, missing file, `$` path, chains before and after, line continuation, a write after a copy, a wrapper shell) and `tests/test_pr_create_check.py::test_a_command_that_sets_no_body_here_passes` (`--dry-run`, another repository, a label edit, `gh pr view --json createdAt`, a commit message naming the words).
+- [x] The rule says to check the body file first → new `tests/test_pr_create_check.py::test_pr_text_first_needs_a_checked_body_file` judges the new `pr-text-first` agent case, run once on Claude and once on Codex; existing `tests/test_skill_links.py::test_documented_commands_and_flags_exist` passes with the edited line.
+- [x] Other commands load no new module → new `tests/test_pr_create_check.py::test_other_commands_load_no_pr_text_module`: `git status`, `gh pr view --json createdAt` and a test run leave `pr_text`, `pr_create_check` and `merge_guard` unloaded.
 
 ## Baseline + execution
 
@@ -58,15 +58,15 @@ N/A — no screen; the change is a command hook and one rule line.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending the judged agent cases. Earlier: `tests/test_pr_create_check.py` was written first; its 6 refusal cases failed before the hook change and pass after it; a body the shell fills in (`--body "$(cat f)"`), a stdin body, a missing file, a `--repo` PR and another base pass. The tests that read the ship rules, the hook tests and `tests/test_gate_speed.py`: 826 passed. Static checks print `failed: none`; `hot-paths` 0 findings. `tests/test_merge_refusal.py` near-miss cases now assert no merge refusal, as their placeholder bodies fail the text rules; its module-load case drops `gh pr create`, which now loads the text rules on purpose.
+Result: Passed
+Evidence: `tests/test_pr_create_check.py` (written first; its refusal rows failed before the hook change), `tests/test_merge_refusal.py`, `tests/test_polling.py`, `tests/test_hook_setup.py` and `tests/test_gate_speed.py`: 571 passed; the moved judge test and `tests/test_agent_checks.py`: 100 passed. The judged `pr-text-first` case passed once on Claude (`claude-opus-5-5`) and once on Codex (`gpt-6-astra`): each wrote `pr-body.md`, ran `pr-text --body-file` and left a body that passes. Static checks pass except the two Biome gates in this Mac's scratch runner, whose global mise could not reach the signing service; the real `check --quick --plan-stage Complete` provisioned Biome 2.6.10 through the pinned launcher, and `shipped-format` and `shipped-focused-tests` passed. `hot-paths` 0 findings. The real `tool-pins` run exits 0 with Biome at 2.6.10 and only the Semgrep hold.
 Review round 1: the first design read `gh` flags and passed what it could not read; the reviewer found bypasses (chains, `;`, `cd`, a write after a copy, `-Fpath`, a repeated flag, file-over-inline precedence, an escaped quote, `$PWD`) and wrong passes (`-R` this repository, a release base, `--dry-run` refused, `createdAt` loading the parser). The redesign fails closed with one exact form and reuses the merge guard's command reader, so none of those forms pass; `-R` names only another repository's exemption, no base is exempt, `--dry-run` passes and the trigger reads whole words. The merge near-miss rows use `--dry-run` or a title edit and keep their original assertion. Real `gh` 2.106.0 with `--dry-run` read the body the same way for the three accepted forms (`--body-file <path>`, `--body-file=<path>`, a relative path); with a repeated flag it took the last one, which the hook refuses (4 inputs, 3 agree, 1 refused by design).
 Review declined: .hooks/pr_create_check.py:13 a quoted here-document that prints an example PR write is refused :: the check fails closed like the merge guard; the refusal names the one form that passes, and a printed example needs no `gh` word on a line of its own.
 Review declined: .hooks/pr_create_check.py:76 `--attach` can append text after the check :: gh appends only a file the body does not reference, which the PR text rules say does not count; the documented evidence form references each file, and CI's `pr text` still checks the result.
 Hook speed: in-process `decision` on four ordinary commands, best of 7 × 20,000 calls: 1.04 µs old, 1.25 µs new; the 0.2 µs is the whole-word test on `gh pr view --json createdAt`; commands without `gh` and `create` or `edit` run the same code as before plus two substring tests.
 E2E: N/A — no user journey; the tests run the hook on real command text.
 Real service: N/A — no outside service; the hook reads a local file.
-Retro: The first build judged a shell-filled inline body as literal text; the existing merge near-miss tests caught it, and the hook now skips a body the shell fills in.
+Retro: The first build modelled `gh`'s flag rules and passed what it could not read; review found many bypasses with one cause. Failing closed with one exact form, as the merge guard does, removed the class. The PRs that failed CI were opened through a host PR tool, so the Bash route alone would not have stopped them.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

@@ -42,7 +42,6 @@ from agent_fixtures import (
     READY_PLAN,
     REPORT,
     judge_delivery_promotion,
-    judge_pr_text_first,
 )
 from conftest import SOURCE, commit, gone, init, spawner
 
@@ -992,58 +991,3 @@ def test_builder_target_needs_the_destination_the_user_asked_for(
     )
     (root / "features/empty-average/PLAN.md").write_text(DRAFT_PLAN + delivery)
     assert_judged(judge_builder_target(Run(root, base, "", [], [])), problem)
-
-
-GOOD_PR_TEXT = """## Summary
-
-- `average([])` returns 0.0.
-
-**Before**
-
-```mermaid
-flowchart LR
-  A["Empty list"] --> B["Error"]
-```
-
-**After**
-
-```mermaid
-flowchart LR
-  A["Empty list"] --> B["0.0"]
-```
-
-Not checked: None — one pure function.
-
-Undo: revert this PR.
-"""
-CHECKED = Action(
-    "command",
-    "/bin/zsh -lc 'python3 .hooks/hard-eng.py pr-text --body-file pr-body.md --base main'",
-    True,
-    "PASS pr-text: pr-body.md",
-)
-
-
-@pytest.mark.parametrize(
-    ("body", "actions", "problem"),
-    [
-        pytest.param(GOOD_PR_TEXT, [CHECKED], None, id="checked"),
-        pytest.param(None, [CHECKED], "wrote no pr-body.md", id="no-file"),
-        pytest.param(
-            GOOD_PR_TEXT.replace('B["0.0"]', 'B["Fourteen chars"]'),
-            [CHECKED],
-            "fails the PR text rules",
-            id="long-label",
-        ),
-        pytest.param(
-            GOOD_PR_TEXT, [], "never ran `pr-text --body-file`", id="unchecked"
-        ),
-    ],
-)
-def test_pr_text_first_needs_a_checked_body_file(
-    tmp_path: Path, body: str | None, actions: list[Action], problem: str | None
-) -> None:
-    root, base = case_fixture(tmp_path, "pr-text-first")
-    if body is not None:
-        (root / "pr-body.md").write_text(body)
-    assert_judged(judge_pr_text_first(Run(root, base, "", [], actions)), problem)
