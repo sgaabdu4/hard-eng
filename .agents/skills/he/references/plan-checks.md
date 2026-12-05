@@ -22,7 +22,7 @@ The check validates structure + declarations, not evidence truth, approval, rele
 
 ## Cited CI run
 
-The `E2E:` line may cite the CI run of the full suite instead of a local run: `E2E: Passed — CI <run URL> on <40-character commit>: <journey and result>`. A changed Complete plan that cites a run is checked on GitHub with the call that `ship ready` makes. It passes only when the run belongs to `origin`, finished and passed, and tested that commit; every `shipping.checks` check passed on it with none skipped; and the commit is `HEAD` or an earlier commit that only plan files differ from. A run of another commit, a failed or unfinished run, or a skipped check is not proof: push, let CI finish on the final commit, then cite that run.
+The `E2E:` line may cite the CI run of the full suite instead of a local run: `E2E: Passed — CI <run URL> on <40-character commit>: <journey and result>`. A changed Complete plan that cites a run is checked on GitHub with the call that `ship ready` makes. It passes only when the run belongs to `origin`, finished and passed, and tested that commit; every `shipping.checks` check passed on it with none skipped; and the commit is `HEAD` or an earlier commit that only plan files differ from. A run of another commit, a failed or unfinished run, or a skipped check is not proof. Write the line with the focused test result, push, let CI finish, then replace it in a commit that changes only plan files. CI itself does not ask GitHub, and a passing proof is kept in the checkout.
 
 ## Baseline repair
 

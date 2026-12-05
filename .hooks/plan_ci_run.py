@@ -27,39 +27,29 @@ def ci_run_errors(root: Path, text: str) -> list[str]:
 
 
 def _prove(root: Path, repository: str, run_id: int, sha: str) -> None:
-    from plans import is_plan_path
-    from shipping import (
-        ShippingError,
-        _checks,
-        _json,
-        _object,
-        _sha,
-        gh,
-        git,
-        load_policy,
-        origin_repository,
-    )
+    from shipping import ShippingError, git, origin_repository
 
     if repository != origin_repository(
         git(root, "remote", "get-url", "origin").strip()
     ):
         raise ShippingError("the run belongs to a repository other than origin")
-    run = _object(
-        _json(
-            gh(root, "api", f"repos/{repository}/actions/runs/{run_id}"), "run query"
-        ),
-        "run",
-    )
-    if _sha(run.get("head_sha"), "run") != sha:
-        raise ShippingError("the run tested another commit than the one cited")
-    if run.get("status") != "completed":
-        raise ShippingError("the run has not finished")
-    if run.get("conclusion") != "success":
-        raise ShippingError("the run did not pass")
-    policy = load_policy(root)
-    assert policy is not None
-    _checks(root, repository, sha, policy, False)
     head = git(root, "rev-parse", "HEAD").strip()
+    _same_code(root, sha, head)
+    cache = Path(git(root, "rev-parse", "--git-path", "hard-eng-cited-runs").strip())
+    if not cache.is_absolute():
+        cache = root / cache
+    key = f"{repository} {run_id} {sha} {head}"
+    if cache.is_file() and key in cache.read_text().splitlines():
+        return
+    _ask_github(root, repository, run_id, sha)
+    with cache.open("a") as record:
+        record.write(key + "\n")
+
+
+def _same_code(root: Path, sha: str, head: str) -> None:
+    from plans import is_plan_path
+    from shipping import ShippingError, git
+
     if sha == head:
         return
     try:
@@ -75,3 +65,32 @@ def _prove(root: Path, repository: str, run_id: int, sha: str) -> None:
         raise ShippingError(
             f"{later[0]} changed after the cited run, so the run is another commit"
         )
+
+
+def _ask_github(root: Path, repository: str, run_id: int, sha: str) -> None:
+    """A passing run of a commit never changes, so only a pass is kept."""
+    from shipping import (
+        ShippingError,
+        _checks,
+        _json,
+        _object,
+        _sha,
+        gh,
+        load_policy,
+    )
+
+    run = _object(
+        _json(
+            gh(root, "api", f"repos/{repository}/actions/runs/{run_id}"), "run query"
+        ),
+        "run",
+    )
+    if _sha(run.get("head_sha"), "run") != sha:
+        raise ShippingError("the run tested another commit than the one cited")
+    if run.get("status") != "completed":
+        raise ShippingError("the run has not finished")
+    if run.get("conclusion") != "success":
+        raise ShippingError("the run did not pass")
+    policy = load_policy(root)
+    assert policy is not None
+    _checks(root, repository, sha, policy, False)

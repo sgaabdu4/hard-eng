@@ -190,8 +190,56 @@ def test_a_complete_plan_is_judged_on_the_run_it_cites(
     sha = head(project)
     ci = served(monkeypatch, sha)
     path = write_plan(project, line(sha))
-    assert plans.validate_plan(path) == "Complete"
     ci.run["conclusion"] = "failure"
     with pytest.raises(ValueError, match="did not pass"):
         plans.validate_plan(path)
     assert plans.validate_plan(path, changed=False) == "Complete"
+    ci.run["conclusion"] = "success"
+    assert plans.validate_plan(path) == "Complete"
+
+
+def test_a_passing_proof_is_kept_so_the_next_check_asks_nothing(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = head(project)
+    ci = served(monkeypatch, sha)
+    assert plan_ci_run.ci_run_errors(project, line(sha)) == []
+    asked = len(ci.calls)
+    assert asked > 0
+    assert plan_ci_run.ci_run_errors(project, line(sha)) == []
+    assert len(ci.calls) == asked
+
+
+def test_a_failed_proof_is_asked_again_each_time(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = head(project)
+    ci = served(monkeypatch, sha)
+    ci.run["conclusion"] = "failure"
+    assert plan_ci_run.ci_run_errors(project, line(sha)) != []
+    ci.run["conclusion"] = "success"
+    assert plan_ci_run.ci_run_errors(project, line(sha)) == []
+
+
+def test_a_run_that_github_cannot_answer_is_refused_not_trusted(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_token(_root: Path, *_args: str) -> str:
+        raise shipping.ShippingError("gh query failed: no token")
+
+    monkeypatch.setattr(shipping, "gh", no_token)
+    errors = plan_ci_run.ci_run_errors(project, line(head(project)))
+    assert len(errors) == 1
+    assert "no token" in errors[0]
+
+
+def test_inside_ci_a_cited_run_is_not_asked_about(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = head(project)
+    ci = served(monkeypatch, sha)
+    ci.run["conclusion"] = "failure"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    path = write_plan(project, line(sha))
+    assert plans.validate_plan(path) == "Complete"
+    assert ci.calls == []
