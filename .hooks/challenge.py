@@ -637,11 +637,15 @@ def history_block(
 
 
 def prompt_for(
-    root: Path, point: str, revision: str, common: Path | None = None
+    root: Path,
+    point: str,
+    revision: str,
+    common: Path | None = None,
+    branch: str | None = None,
 ) -> str:
-    """The review prompt with the earlier reviews and plan decisions fenced in; prints what it passed."""
+    """The review prompt with the earlier reviews and the plan decisions since `branch`, the branch point, fenced in; prints what it passed."""
     reviews = earlier_reviews(root, revision, common)
-    texts = changed_plan_texts(root, default_branch_point(root) or point, revision)
+    texts = changed_plan_texts(root, branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
     if closing_points(reviews):
         return closing_prompt((point, revision), reviews[0], declined)
@@ -690,9 +694,10 @@ def review(
     base: str | None,
     revision: str,
     common: Path | None = None,
+    branch: str | None = None,
 ) -> tuple[str, str]:
     """Run the reviewer; return its outcome and output."""
-    point = base or default_branch_point(root)
+    point = base or branch or default_branch_point(root)
     if point is None:
         return (
             "not done: the branch point with the default branch cannot be found; pass --base",
@@ -703,7 +708,7 @@ def review(
             "not done: the working tree has uncommitted changes; commit them first",
             "",
         )
-    prompt = prompt_for(root, point, revision, common)
+    prompt = prompt_for(root, point, revision, common, branch)
     workspace_context = (
         tempfile.TemporaryDirectory(prefix="hard-eng-challenge-")
         if reviewer == "agy"
@@ -737,7 +742,12 @@ def review(
     return VERDICTS[lines[-1].strip()], result.stdout
 
 
-def covered_point(root: Path, base: str | None) -> tuple[str | None, str | None]:
+def covered_point(
+    root: Path,
+    base: str | None,
+    revision: str | None = None,
+    common: Path | None = None,
+) -> tuple[str | None, str | None]:
     """The commit `base` names and the branch point that reviews up to it cover; None covers when no completed review reaches it."""
     point = default_branch_point(root)
     if base is None:
@@ -745,7 +755,7 @@ def covered_point(root: Path, base: str | None) -> tuple[str | None, str | None]
             return None, None
         from challenge_host import clean_start
 
-        return clean_start(root, point)
+        return clean_start(root, point, revision, common)
     try:
         start = git_text(root, "rev-parse", "--verify", f"{base}^{{commit}}")
     except subprocess.CalledProcessError:
@@ -782,7 +792,7 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
     reviewer = candidates[0]
     fresh = ""
     revision = git_text(root, "rev-parse", "HEAD")
-    start, covers = covered_point(root, base)
+    start, covers = covered_point(root, base, revision, common)
     if base is not None and covers is None:
         outcome, output = (
             f"not done: --base {base} has no completed independent review; review from the branch point without --base",
@@ -793,7 +803,7 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
         outcome, output = "", ""
         for candidate in candidates:
             reviewer = candidate
-            outcome, output = review(root, candidate, start, revision, common)
+            outcome, output = review(root, candidate, start, revision, common, covers)
             if not unavailable(outcome, candidate):
                 if candidate == current:
                     fresh = "; ".join(reasons)

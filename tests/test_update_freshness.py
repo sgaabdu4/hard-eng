@@ -108,6 +108,14 @@ def test_an_unknown_open_time_refuses_when_a_newer_release_exists(
         update.freshness_notice(installed, None)
 
 
+def test_a_newer_commit_without_a_commit_time_refuses_the_freshness_check_only(
+    installed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream(monkeypatch, newer_commits(""))
+    with pytest.raises(ValueError, match="a newer commit was made"):
+        update.freshness_notice(installed, OPENED)
+
+
 def test_an_installed_revision_that_is_not_verified_still_refuses(
     installed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

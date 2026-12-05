@@ -360,9 +360,16 @@ def carry_to(
     return found
 
 
-def clean_start(root: Path, point: str) -> tuple[str | None, str]:
+def clean_start(
+    root: Path,
+    point: str,
+    revision: str | None = None,
+    common: Path | None = None,
+) -> tuple[str | None, str]:
     """Where a plain `challenge` starts: the newest clean review of this branch when it covers the branch from `point`, or, after a rebase, its commit that holds the same change; else the branch point."""
-    revision = git_text(root, "rev-parse", "HEAD")
+    if not any(store(root, "", common=common).glob("*.json")):
+        return None, point
+    revision = revision or git_text(root, "rev-parse", "HEAD")
     head, record = carry_source(root, revision)
     covers = record.get("covers")
     if not (head and isinstance(covers, str)):
@@ -526,7 +533,8 @@ def task(root: Path, token: str) -> int:
     if problem := task_problem(root, asked, mine):
         raise refusal(problem)
     revision, start = str(asked["revision"]), asked["start"]
-    point = (start if isinstance(start, str) else None) or default_branch_point(root)
+    branch = default_branch_point(root)
+    point = (start if isinstance(start, str) else None) or branch
     if point is None:
         raise refusal("the branch point cannot be found")
     taken = json.dumps({**asked, "reviewer": mine, "snapshot": snapshot(root)})
@@ -539,7 +547,7 @@ def task(root: Path, token: str) -> int:
             "in the checkout"
         ) from error
     with contextlib.redirect_stdout(io.StringIO()):
-        prompt = prompt_for(root, point, revision)
+        prompt = prompt_for(root, point, revision, branch=branch)
     here = shlex.quote(str(root))
     print(prompt + HAND_IN.format(root=here, command=COMMAND, token=token))
     return 0
