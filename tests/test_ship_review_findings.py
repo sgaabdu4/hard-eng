@@ -307,6 +307,16 @@ def test_a_decision_line_without_the_owners_words_answers_nothing(
         challenge.shipping_note(branch, head)
 
 
+def test_a_decision_line_that_puts_the_approval_off_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — pending owner approval, 2026-12-01")
+    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
+        challenge.shipping_note(branch, head)
+
+
 def test_a_decision_line_outside_the_ux_reference_answers_nothing(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
