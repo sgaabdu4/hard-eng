@@ -22,7 +22,13 @@ The check validates structure + declarations, not evidence truth, approval, rele
 
 ## Cited CI run
 
-The `E2E:` line may cite the CI run of the full suite instead of a local run: `E2E: Passed — CI <run URL> on <40-character commit>: <journey and result>`. A changed Complete plan that cites a run is checked on GitHub with the call that `ship ready` makes. It passes only when the run belongs to `origin`, finished and passed, and tested that commit; every `shipping.checks` check passed on it with none skipped; and the commit is `HEAD` or an earlier commit that only plan files differ from. A run of another commit, a failed or unfinished run, or a skipped check is not proof. Write the line with the focused test result, push, let CI finish, then replace it in a commit that changes only plan files. CI itself does not ask GitHub, and a passing proof is kept in the checkout.
+The `E2E:` line may cite the CI run of the full suite instead of a local run: `E2E: Passed — CI <run URL> on <40-character commit>: <journey and result>`. A changed Complete plan that cites a run is checked from this machine: Hard Eng asks GitHub about the run with the call that `ship ready` makes, so `gh` must be signed in. Write the run URL as `https://github.com/<owner>/<repo>/actions/runs/<id>`, with no `/attempts` or `/job` ending. The cite passes only when all of these hold:
+- The owner and repository in the URL match the `origin` remote.
+- The run finished, passed and tested the cited commit.
+- Every `shipping.checks` check passed on that commit within `ci_seconds`, with none skipped.
+- The cited commit is `HEAD`, or an earlier commit of this branch from which `HEAD` differs only in `PLAN.md` files (at the root or under `features/`). A rebase after the run changes the commits, so the cite then needs a new CI run of the rebased commit.
+
+A run of another commit, a failed or unfinished run, or a skipped check is not proof. A run exists only after a push. So write the line with the focused test result, push, let CI finish, then replace the line in a commit that changes only plan files. A big change needs a `challenge` record for that commit before the next push. The cite works only for a GitHub run; the check does not read any other link. Inside CI this check is skipped. A passing proof is saved in the git folder, so the next check does not ask GitHub again.
 
 ## Baseline repair
 
