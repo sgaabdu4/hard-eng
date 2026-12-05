@@ -130,6 +130,11 @@ def add_scope_options(checks: ArgumentParser) -> None:
         help="Run only the read-only analyzer checks (complexity, dead code, duplicates, dependencies, React, security) of the changed packages, with no tests",
     )
     checks.add_argument(
+        "--full",
+        action="store_true",
+        help="Run every gate here, also the tests, security and performance gates that CI runs when the remote base leaves the full check to CI",
+    )
+    checks.add_argument(
         "--commit-secrets",
         action="store_true",
         help="Run only the secret scan of the commits since --base, the plan checks and the changed-line text rules; pre-push uses it when CI runs the full check",

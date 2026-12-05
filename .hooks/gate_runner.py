@@ -35,7 +35,7 @@ from dart_boundaries import (
 from debt import OUTPUTS, remember, without_fixes
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from forge import is_ci_env
-from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
+from gate_config import Gate, Group, Report, nonproduction_source
 from generated_marks import generated_sources
 from project_files import keeping, stop_keeping
 from project_setup import package_script_arguments as test_arguments
@@ -725,6 +725,7 @@ def check(
     languages: LanguageFilter = NO_LANGUAGES,
     shard: str | None = None,
     static: bool = False,
+    full: bool = False,
 ) -> int:
     import plans
     from ci_setup import push_base, require_ci_base
@@ -733,6 +734,8 @@ def check(
     from process_group import (
         ci_edits,
         clean_start,
+        leave_to_ci,
+        leaves_full_check_to_ci,
         read_installed,
         record_pass,
         save_installed,
@@ -754,6 +757,7 @@ def check(
             mark_shard(ROOT, shard, True)
         return 0
 
+    ci_owned = leaves_full_check_to_ci(ROOT, quick, full, shard)
     with check_lock(ROOT) as lock:
         installed = read_installed(lock, ROOT)
         partial = (
@@ -762,6 +766,7 @@ def check(
             or not dependents
             or related_tests
             or shard is not None
+            or ci_owned
         )
         start = clean_start(lock, ROOT, base, plan_stage, partial)
         every = load_groups(
@@ -777,6 +782,8 @@ def check(
             from shards import shard_groups
 
             groups = shard_groups(groups, shard)
+        if ci_owned:
+            groups = leave_to_ci(groups)
         from debt import require_shrink
 
         require_shrink(ROOT, base)
@@ -793,7 +800,9 @@ def check(
         if shard != "merge":
             provision_tools(ROOT, groups, timeout)
             if not quick:
-                judge_settings(groups, timeout, config)
+                from resolved_settings import judge_settings
+
+                judge_settings(ROOT, groups, timeout, config)
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
         save_installed(lock, installed, ROOT)
@@ -808,19 +817,6 @@ def check(
 
             mark_shard(ROOT, shard, False)
         return int(failed)
-
-
-def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> None:
-    """The full check judges what the tools print and what the ignore file hides, once they are installed; each group is judged against every group of the project, not only the changed ones."""
-    from gitleaks_entries import validate_entries
-    from resolved_settings import validate_resolved
-
-    all_groups: list[Group] = [
-        *config["packages"],
-        {"path": ".", "checks": config["shared"]},
-    ]
-    validate_entries(ROOT, timeout)
-    validate_resolved(ROOT, groups, timeout, all_groups, defer_gate_judges=True)
 
 
 def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
@@ -899,6 +895,7 @@ def check_command(args: "Namespace") -> int:
         languages=language_filter(args),
         shard=args.shard,
         static=args.static,
+        full=args.full,
     )
 
 

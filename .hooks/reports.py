@@ -24,7 +24,7 @@ from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
 from gate_config import Gate, Group, JsonObject
-from gate_schedule import QUICK_ROLES, STATIC_ROLES
+from gate_schedule import CI_OWNED_ROLES, QUICK_ROLES, STATIC_ROLES
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
 from react_report import incomplete_reason
@@ -106,6 +106,28 @@ def quick_groups(
         }
         for group in groups
     ]
+
+
+def without_ci_gates(groups: list[Group]) -> tuple[list[Group], list[str]]:
+    """The groups without the gates that CI runs, and the names of those gates."""
+    left = [
+        gate["name"]
+        for group in groups
+        for gate in group["checks"]
+        if gate.get("role") in CI_OWNED_ROLES
+    ]
+    kept = [
+        {
+            **group,
+            "checks": [
+                gate
+                for gate in group["checks"]
+                if gate.get("role") not in CI_OWNED_ROLES
+            ],
+        }
+        for group in groups
+    ]
+    return kept, list(dict.fromkeys(left))
 
 
 def related_test_flags(
