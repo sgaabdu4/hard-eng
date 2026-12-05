@@ -12,11 +12,16 @@ from pathlib import Path
 import forge
 import gitlab_ci
 from ci_cache import TOOL_DIRECTORIES, report_cache_problems
-from ci_jobs import migrate_bun_version, migrate_runner_variable, migrate_swift_runner
+from ci_jobs import (
+    migrate_bun_version,
+    migrate_runner_variable,
+    migrate_swift_runner,
+    migrate_tool_pins,
+)
 from gate_config import GateConfig, Group, json_file
 from project_files import read_project_file
 from project_setup import dependency_command
-from tool_setup import RELEASE_AGE_SECONDS
+from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
 
 MISE_INSTALL_EXEC_LINE = re.compile(
     r"(?m)^(?P<indent> +)(?P<launcher>bun x (?:\S+ )+?mise --no-config) "
@@ -78,7 +83,8 @@ OLD_BASE = "${{ github.event.pull_request.base.sha || github.event.before }}"
 NEW_BASE = "${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}"
 TEMPLATE = ".github/hard-eng.yml"
 TEMPLATE_BEFORE_MOVE = ".github/workflows/hard-eng.yml"
-BOOTSTRAP_TOOLS = ["uv@latest", "python@3.12"]
+BOOTSTRAP_TOOLS = [f"uv@{TOOL_VERSIONS['uv']}", "python@3.12"]
+FLOATING_BOOTSTRAP = {"uv@latest", "bun@latest"}
 
 
 def bun_specification(root: Path, package: Group, groups: list[Group]) -> str:
@@ -106,9 +112,10 @@ def bun_specification(root: Path, package: Group, groups: list[Group]) -> str:
         )
         if owners and (owners[0] / "package.json").is_file():
             manifest = read_project_file(owners[0] / "package.json", root)
-    declared = manifest.get("packageManager", "bun@latest")
+    pinned_bun = f"bun@{TOOL_VERSIONS['bun']}"
+    declared = manifest.get("packageManager", pinned_bun)
     if isinstance(declared, str) and not declared.startswith("bun@"):
-        declared = "bun@latest"
+        declared = pinned_bun
     if (
         not isinstance(declared, str)
         or BUN_TOOL_SPECIFICATION.fullmatch(declared) is None
@@ -500,13 +507,10 @@ def migrate_affected_tools(
     template = template_text(source)
     required = workflow_tools(root, config)
     known = {tool.split("@", 1)[0] for tool in required}
-    redundant_latest = "bun@latest" not in required and any(
-        tool.startswith("bun@") and tool in required for tool in match["tools"].split()
-    )
     if any(
         tool.split("@", 1)[0] in known
         and tool not in required
-        and not (tool == "bun@latest" and redundant_latest)
+        and tool not in FLOATING_BOOTSTRAP
         for tool in match["tools"].split()
     ):
         print(
@@ -809,8 +813,10 @@ def adapt_ci(
         migrated = migrate_swift_runner(
             config, migrate_runner_variable(migrate_launcher(source, migrated))
         )
-        migrated = migrate_tool_environment(
-            migrate_bun_version(migrate_proven_fast_path(migrated))
+        migrated = migrate_tool_pins(
+            migrate_tool_environment(
+                migrate_bun_version(migrate_proven_fast_path(migrated))
+            )
         )
         migrated = split_test_shards(config, migrated)
         if "\n  pull-requests:" not in migrated:

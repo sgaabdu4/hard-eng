@@ -19,6 +19,10 @@ import pytest
 import workflow_blocking
 import yaml
 from conftest import SOURCE
+from tool_setup import TOOL_VERSIONS
+
+UV = TOOL_VERSIONS["uv"]
+BUN = TOOL_VERSIONS["bun"]
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -703,12 +707,12 @@ def test_gitlab_job_installs_bun_for_docs_only_python_and_pinned_changes(
         name: _chosen_tools(tmp_path, job, output)
         for name, output in IMPACT_OUTPUTS.items()
     }
-    assert chosen["docs only"] == ["uv@latest", "bun@latest"]
-    assert chosen["python only"] == ["uv@latest", "python@3.12", "bun@latest"]
+    assert chosen["docs only"] == [f"uv@{UV}", f"bun@{BUN}"]
+    assert chosen["python only"] == ["uv@latest", "python@3.12", f"bun@{BUN}"]
     assert chosen["pinned bun"] == ["uv@latest", "python@3.12", "bun@1.2.3"]
     assert chosen["bun in the tools"] == ["uv@latest", "bun@1.1.0"]
     assert [tool for tool in chosen["no impact output"] if tool.startswith("bun@")] == [
-        "bun@latest"
+        f"bun@{BUN}"
     ]
     extra = _chosen_tools(tmp_path, job, IMPACT_OUTPUTS["python only"], "bun@1.0.0")
     assert extra == ["uv@latest", "python@3.12", "bun@1.0.0"]

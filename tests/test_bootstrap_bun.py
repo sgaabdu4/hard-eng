@@ -1,32 +1,19 @@
 """The generated workflow asks setup-bun for an exact version a runner can reuse."""
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
-import ci_jobs
 import pytest
 import yaml
 from ci_jobs import bootstrap_bun
 from conftest import WORKFLOW_TEMPLATE
-from freshness import cutoff_moment
-from gate_config import JsonObject
 from test_apple_jobs import generated, migrate
 from test_swift import app_config, impact_module
+from tool_setup import TOOL_VERSIONS
 
-EXPRESSION = "${{ steps.impact.outputs.bun || 'latest' }}"
+BUN = TOOL_VERSIONS["bun"]
+EXPRESSION = "${{ steps.impact.outputs.bun || '" + BUN + "' }}"
 WORKFLOW = ".github/workflows/hard-eng.yml"
-
-
-def release(tag: str, age: float, **flags: bool) -> JsonObject:
-    stamp = (datetime.now(UTC) - timedelta(days=age)).isoformat()
-    return {
-        "tag_name": tag,
-        "published_at": stamp,
-        "draft": False,
-        "prerelease": False,
-        **flags,
-    }
 
 
 @pytest.fixture
@@ -35,59 +22,20 @@ def actions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
 
 
-def test_a_pinned_bun_needs_no_lookup() -> None:
-    def unexpected() -> list[JsonObject]:
-        raise AssertionError("A pinned version must not query releases")
-
-    assert bootstrap_bun(["uv@latest", "bun@1.3.1"], unexpected) == "1.3.1"
+def test_a_project_pinned_bun_is_kept() -> None:
+    assert bootstrap_bun(["uv@x", "bun@1.3.1"]) == "1.3.1"
 
 
-def test_the_newest_release_two_days_old_is_chosen(actions: None) -> None:
-    releases: list[JsonObject] = [
-        release("bun-v1.5.0", 0.5),
-        release("bun-v1.4.9-canary.1", 3),
-        release("bun-v1.4.8", 3, prerelease=True),
-        release("bun-v1.4.7", 3, draft=True),
-        release("bun-v1.4.4", 2.5),
-        release("bun-v1.4.10", 9),
-        release("bun-v1.3.14", 60),
-        {"tag_name": "other", "published_at": "2026-01-01T00:00:00Z"},
-    ]
-    assert bootstrap_bun(["uv@latest", "bun@latest"], lambda: releases) == "1.4.10"
+def test_a_floating_bun_takes_the_table_pin_in_actions(actions: None) -> None:
+    assert bootstrap_bun(["uv@x", "bun@latest"]) == BUN
+    assert bootstrap_bun([]) == BUN
 
 
 def test_outside_actions_the_version_is_left_to_setup_bun(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    assert bootstrap_bun([], lambda: [release("bun-v1.4.4", 5)]) is None
-
-
-@pytest.mark.parametrize("failure", [OSError("offline"), ValueError("bad date")])
-def test_a_failed_lookup_leaves_latest(actions: None, failure: Exception) -> None:
-    def broken() -> list[JsonObject]:
-        raise failure
-
-    assert bootstrap_bun([], broken) is None
-
-
-def test_only_releases_under_two_days_old_leave_latest(actions: None) -> None:
-    assert bootstrap_bun([], lambda: [release("bun-v1.4.4", 0.1)]) is None
-
-
-def test_the_ci_bun_choice_keeps_one_answer_for_the_whole_utc_day(
-    actions: None,
-) -> None:
-    cutoff = cutoff_moment()
-
-    def at(tag: str, moment: datetime) -> JsonObject:
-        return {**release(tag, 0), "published_at": moment.isoformat()}
-
-    releases = [
-        at("bun-v1.4.4", cutoff - timedelta(seconds=1)),
-        at("bun-v1.4.5", cutoff + timedelta(seconds=1)),
-    ]
-    assert bootstrap_bun([], lambda: releases) == "1.4.4"
+    assert bootstrap_bun([]) is None
 
 
 def proven(_base: str) -> bool:
@@ -105,22 +53,13 @@ def test_impact_prints_the_version_only_when_the_gates_run(
     monkeypatch: pytest.MonkeyPatch,
     actions: None,
 ) -> None:
-    lookups: list[str] = []
-
-    def releases() -> list[JsonObject]:
-        lookups.append("bun")
-        return [release("bun-v1.4.4", 5)]
-
-    monkeypatch.setattr(ci_jobs, "bun_releases", releases)
     module = impact_module(installer, tmp_path, "ios/Runner/Box.swift")
     monkeypatch.setattr(module, "proven_elsewhere", unproven)
     assert module.impact("HEAD") == 0
-    assert "bun=1.4.4" in capsys.readouterr().out.splitlines()
-    assert lookups == ["bun"]
+    assert f"bun={BUN}" in capsys.readouterr().out.splitlines()
     monkeypatch.setattr(module, "proven_elsewhere", proven)
     assert module.impact("HEAD") == 0
     assert "proven=true" in capsys.readouterr().out.splitlines()
-    assert lookups == ["bun"]
 
 
 def bun_versions(workflow: str) -> list[str]:
