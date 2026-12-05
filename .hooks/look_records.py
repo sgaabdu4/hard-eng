@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import cast
 
 from challenge import RESETS, git_text, store
-from look_answer import KIND_TAG, Item, fail_parts, part_item, with_opening
+from look_answer import (
+    ITEM_START,
+    KIND_TAG,
+    Item,
+    fail_parts,
+    part_item,
+    with_opening,
+)
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from plans import split_rule_line, usability_rules
@@ -19,7 +26,6 @@ STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
 CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
-FRAME_REF = re.compile(r"image-\d+\.png(?=:)")
 
 
 def _read_record(path: Path) -> dict[str, object] | None:
@@ -459,15 +465,6 @@ def combined(
 UNKNOWN_PICTURE = "an earlier picture"
 
 
-def _carried_names(entries: list[dict[str, object]]) -> dict[str, str]:
-    """The file of each frame name that only carried entries use; a name that two carried files share names no picture."""
-    files: dict[str, set[str]] = {}
-    for item in entries:
-        if "carried_from" in item:
-            files.setdefault(str(item.get("name")), set()).add(str(item.get("file")))
-    return {name: next(iter(named)) for name, named in files.items() if len(named) == 1}
-
-
 def earlier_findings(
     root: Path,
     head: str,
@@ -488,7 +485,6 @@ def earlier_findings(
             for item in entries
             if "carried_from" not in item
         }
-        carried = _carried_names(entries)
         recorded = {str(item.get("file")) for item in entries}
         unclaimed = [
             file for file in current if file not in claimed and file in recorded
@@ -498,14 +494,6 @@ def earlier_findings(
         if not files or record.get("outcome") != "findings":
             continue
         names = [current[file] for file in files]
-
-        def now(
-            found: re.Match[str],
-            table: dict[str, str] = then,
-            other: dict[str, str] = carried,
-        ) -> str:
-            file = table.get(found[0]) or other.get(found[0])
-            return current.get(file, file) if file else UNKNOWN_PICTURE
 
         lines = [
             *cast(list[str], record.get("rules", [])),
@@ -520,7 +508,7 @@ def earlier_findings(
                 and label in judged
                 and not text.startswith(prefixes)
             ):
-                shown, fails = earlier_split(FRAME_REF.sub(now, live), measured)
+                shown, fails = earlier_split(_renamed(live, then, current), measured)
                 owned.update({(label, fail): None for fail in fails})
                 if shown:
                     items.setdefault(shown, (label, []))[1].extend(
@@ -533,6 +521,24 @@ def earlier_findings(
         ],
         list(owned),
     )
+
+
+def _renamed(line: str, then: dict[str, str], current: dict[str, str]) -> str:
+    """The Fail line with the frame field of each item set to the file name of this run, or `an earlier picture` when the record has no file for it; the opening words, the element and the Fix part stay as they are."""
+    text = split_rule_line(line)[2]
+    pieces: list[str] = []
+    cursor = 0
+    for part in fail_parts(line)[0]:
+        start = text.index(part, cursor)
+        found = ITEM_START.search(part)
+        frame = FRAME.match(part, found.start()) if found else None
+        name = current.get(then.get(frame[0], ""), UNKNOWN_PICTURE) if frame else ""
+        pieces.append(text[cursor:start])
+        pieces.append(
+            part[: frame.start()] + name + part[frame.end() :] if frame else part
+        )
+        cursor = start + len(part)
+    return line[: line.rindex(text)] + "".join(pieces) + text[cursor:]
 
 
 def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> str:
