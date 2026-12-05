@@ -162,12 +162,15 @@ def test_an_unreadable_remote_base_runs_the_whole_check(
 
 def test_a_fallow_gate_that_reads_coverage_is_left_to_ci_with_the_tests() -> None:
     from conftest import SOURCE
-    from gate_config import parse_config
+    from gate_config import Group, parse_config
     from reports import leave_to_ci
 
     template = SOURCE / ".agents/skills/he/templates/hard-eng.javascript.json"
     config = parse_config(template.read_text())
-    groups = [*config["packages"], {"path": ".", "checks": config["shared"]}]
+    groups: list[Group] = [
+        *config["packages"],
+        {"path": ".", "checks": config["shared"]},
+    ]
     every = [gate for group in groups for gate in group["checks"]]
     assert any(gate.get("report", {}).get("type") == "fallow" for gate in every)
     kept = [gate for group in leave_to_ci(groups) for gate in group["checks"]]
