@@ -62,7 +62,7 @@ TOOL_VERSIONS: dict[str, str] = {
     "bun": "1.4.5",
     "dart-decimate": "0.0.82",
     "deno": "2.9.8",
-    "fallow": "3.52.0",
+    "fallow": "3.53.0",
     "gitleaks": "8.30.1",
     "jscpd": "5.4.3",
     "k6": "2.4.0",
