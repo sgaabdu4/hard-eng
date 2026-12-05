@@ -2,12 +2,14 @@
 
 import json
 
+from ui_spacing import SPACING_RULES, spacing_script
+
 GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1}
 GEOMETRY_RULES = {
     "off-scale-radius": "Design system",
     "nested-radius": "Design system",
     "radius-mix": "Design system",
-}
+} | SPACING_RULES
 MEMO_JS = r"""const memo = (f) => { const m = new Map(); return (el) => { if (!m.has(el)) m.set(el, f(el)); return m.get(el); }; };
 const decorated = memo(DECORATED_JSFN);
 const shownOf = memo(shown);
@@ -123,4 +125,6 @@ for (const group of repeated) {
 def geometry_script(scale: dict[str, list[float]]) -> str:
     """The geometry rules of a page: the shared element pass, then each rule family."""
     wanted = {group: scale.get(group, []) for group in ("spacing", "rounded")}
-    return BASE_JS.replace("SCALE_JSON", json.dumps(wanted)) + SHAPE_JS
+    return (
+        BASE_JS.replace("SCALE_JSON", json.dumps(wanted)) + SHAPE_JS + spacing_script()
+    )

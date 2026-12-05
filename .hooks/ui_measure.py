@@ -48,7 +48,7 @@ PROOF_KINDS = {
     "No clutter": ("measured", "judgement"),
     "Hierarchy": ("measured", "judgement"),
     "Alignment": ("measured", "judgement"),
-    "Spacing": ("judgement",),
+    "Spacing": ("measured", "judgement"),
     "Design system": ("judgement",),
     "Craft": ("judgement",),
     "Messages": ("judgement",),
