@@ -540,6 +540,24 @@ def prompt_for(
     return text + ends
 
 
+def earlier_ends(
+    root: Path | None,
+    head: str,
+    point: str,
+    pictures: list[tuple[str, str, str]],
+    judged: list[str],
+    frames: dict[str, dict[str, object] | None],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
+    """The earlier findings that a run rechecks and the ends of the run, from one read of the capture records."""
+    from look_records import Pictures, earlier_findings
+
+    if not root or not head:
+        return [], [], Ends()
+    known = Pictures.read(root)
+    items, fails = earlier_findings(root, head, pictures, judged, frames, known)
+    return items, fails, ends_of(root, head, point, pictures, items, known)
+
+
 def review(
     images: list[Path],
     host: str | None,
@@ -554,7 +572,7 @@ def review(
     decisions: list[str] | None = None,
     point: str = "",
 ) -> dict[str, object]:
-    from look_records import earlier_findings, image_keys, shown_line
+    from look_records import image_keys, shown_line
 
     names = [f"image-{number}.png" for number in range(1, len(images) + 1)]
     record: dict[str, object] = {}
@@ -592,12 +610,9 @@ def review(
         pictures = [
             (n, i.name, d) for n, i, d in zip(names, images, digests, strict=True)
         ]
-        items, earlier_fails = (
-            earlier_findings(root, head, pictures, judged_names(unmeasured), frames)
-            if root and head
-            else ([], [])
+        items, earlier_fails, ends = earlier_ends(
+            root, head, point, pictures, judged_names(unmeasured), frames
         )
-        ends = ends_of(root, head, point, pictures, items) if root and head else Ends()
         ends.mark(listed)
         earlier = [
             f"R{number}: {shown_line(text)}"

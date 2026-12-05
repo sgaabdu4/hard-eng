@@ -60,7 +60,11 @@ def test_a_fail_record_of_another_branch_is_no_recheck_item(tmp_path: Path) -> N
     pairs = [("image-1.png", "after-0.png", "bb")]
     git(first, "commit", "--allow-empty", "-qm", "next")
     next_head = git(first, "rev-parse", "HEAD").strip()
-    items, _ = look_records.earlier_findings(first, next_head, pairs, [rule], {})
+    items, _ = look_records.earlier_findings(
+        first, next_head, pairs, [rule], {}, look_records.Pictures([])
+    )
     assert len(items) == 1
-    unrelated, _ = look_records.earlier_findings(other, other_head, pairs, [rule], {})
+    unrelated, _ = look_records.earlier_findings(
+        other, other_head, pairs, [rule], {}, look_records.Pictures([])
+    )
     assert unrelated == []
