@@ -498,20 +498,52 @@ def _verify_local_base(root: Path, base: str) -> str | None:
     return None
 
 
+def _git_out(root: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
+    ).stdout.strip()
+
+
+def _release_base(root: Path, base: str | None, shipping_base: str) -> bool:
+    """Whether `--base` names a branch other than the shipping base from a branch that is not a hotfix: CI's `pr text` and `ship` judge only the text of such a release PR."""
+    name = base or shipping_base
+    for prefix in ("refs/", "heads/", "remotes/", "origin/"):
+        name = name.removeprefix(prefix)
+    return (
+        name not in (shipping_base, "HEAD")
+        and bool(
+            _git_out(
+                root,
+                "for-each-ref",
+                "--count=1",
+                "--format=%(refname)",
+                f"refs/heads/{name}",
+                f"refs/remotes/origin/{name}",
+            )
+        )
+        and not _git_out(root, "symbolic-ref", "--short", "-q", "HEAD").startswith(
+            "hotfix/"
+        )
+    )
+
+
 def _local_pr_text(root: Path, body_file: str, base: str | None) -> int:
     from plans import default_branch_point
     from shipping import ShippingError, load_policy
 
     body = sys.stdin.read() if body_file == "-" else Path(body_file).read_text()
     problems = body_problems(body)
-    base_error = _verify_local_base(root, base) if base is not None else None
-    if base_error is not None:
-        problems.append(base_error)
     try:
         policy = load_policy(root, required=False)
     except ShippingError:
         policy = None
-    if policy is not None and policy["ui_paths"] and base_error is None:
+    release = policy is not None and _release_base(root, base, policy["base"])
+    base_error = (
+        _verify_local_base(root, base) if base is not None and not release else None
+    )
+    if base_error is not None:
+        problems.append(base_error)
+    if policy is not None and policy["ui_paths"] and base_error is None and not release:
         ref = base or default_branch_point(root) or "HEAD"
         try:
             files = _local_changed_files(root, ref)
