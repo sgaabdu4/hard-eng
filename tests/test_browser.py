@@ -11,7 +11,6 @@ import tempfile
 import threading
 import time
 import uuid
-import zlib
 from collections.abc import Callable, Generator, Mapping
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +18,7 @@ from types import ModuleType
 from typing import override
 
 import pytest
+from png_reader import decode
 from tool_setup import package_spec
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -159,114 +159,6 @@ def open_sessions(browser: ModuleType, root: Path) -> str:
         check=False,
         env=browser.checkout_space(browser.output_folder(root)),
     ).stdout
-
-
-def paeth(left: int, above: int, corner: int) -> int:
-    guess = left + above - corner
-    from_left, from_above, from_corner = (
-        abs(guess - left),
-        abs(guess - above),
-        abs(guess - corner),
-    )
-    if from_left <= from_above and from_left <= from_corner:
-        return left
-    return above if from_above <= from_corner else corner
-
-
-def unfilter(kind: int, line: bytearray, above: bytes, step: int) -> bytes:
-    if kind == 0:
-        return bytes(line)
-    if kind == 2:
-        return bytes((a + b) % 256 for a, b in zip(line, above, strict=True))
-    if kind not in (1, 3, 4):
-        raise IndexError(kind)
-    for x in range(len(line)):
-        left = line[x - step] if x >= step else 0
-        corner = above[x - step] if x >= step else 0
-        if kind == 1:
-            line[x] = (line[x] + left) % 256
-        elif kind == 3:
-            line[x] = (line[x] + (left + above[x]) // 2) % 256
-        elif kind == 4:
-            line[x] = (line[x] + paeth(left, above[x], corner)) % 256
-    return bytes(line)
-
-
-def decode(path: Path) -> tuple[int, int, list[bytes], int]:
-    data = path.read_bytes()
-    chunks: dict[bytes, bytes] = {}
-    position = 8
-    while position < len(data):
-        size = int.from_bytes(data[position : position + 4], "big")
-        kind = data[position + 4 : position + 8]
-        chunks.setdefault(kind, b"")
-        chunks[kind] += data[position + 8 : position + 8 + size]
-        position += size + 12
-    width, height = (
-        int.from_bytes(chunks[b"IHDR"][:4], "big"),
-        int.from_bytes(chunks[b"IHDR"][4:8], "big"),
-    )
-    step = {2: 3, 6: 4}[chunks[b"IHDR"][9]]
-    raw = zlib.decompress(chunks[b"IDAT"])
-    rows: list[bytes] = []
-    for y in range(height):
-        start = y * (width * step + 1)
-        kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + width * step])
-        above = rows[-1] if rows else bytes(width * step)
-        rows.append(unfilter(kind, line, above, step))
-    return width, height, rows, step
-
-
-def png_chunk(kind: bytes, body: bytes) -> bytes:
-    return (
-        len(body).to_bytes(4, "big")
-        + kind
-        + body
-        + zlib.crc32(kind + body).to_bytes(4, "big")
-    )
-
-
-def filtered(kind: int, row: bytes, above: bytes, step: int) -> bytes:
-    out = bytearray(row)
-    for x, value in enumerate(row):
-        left = row[x - step] if x >= step else 0
-        corner = above[x - step] if x >= step else 0
-        guess = left + above[x] - corner
-        near = min(abs(guess - left), abs(guess - above[x]), abs(guess - corner))
-        predicted = [
-            0,
-            left,
-            above[x],
-            (left + above[x]) // 2,
-            next(v for v in (left, above[x], corner) if abs(guess - v) == near),
-        ][kind]
-        out[x] = (value - predicted) % 256
-    return bytes(out)
-
-
-@pytest.mark.parametrize(("colour_type", "step"), [(2, 3), (6, 4)])
-def test_decode_restores_the_rows_of_every_png_filter(
-    tmp_path: Path, colour_type: int, step: int
-) -> None:
-    width = 7
-    rows = [
-        bytes((x * 37 + y * 91 + x * y) % 256 for x in range(width * step))
-        for y in range(10)
-    ]
-    raw, above = b"", bytes(width * step)
-    for y, row in enumerate(rows):
-        kind = y % 5
-        raw += bytes([kind]) + filtered(kind, row, above, step)
-        above = row
-    header = width.to_bytes(4, "big") + len(rows).to_bytes(4, "big")
-    image = tmp_path / "filters.png"
-    image.write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + png_chunk(b"IHDR", header + bytes([8, colour_type, 0, 0, 0]))
-        + png_chunk(b"IDAT", zlib.compress(raw))
-        + png_chunk(b"IEND", b"")
-    )
-    assert decode(image) == (width, len(rows), rows, step)
 
 
 def plain_step(root: Path, name: str, *arguments: str) -> str:
