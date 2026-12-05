@@ -465,6 +465,24 @@ def combined(
 UNKNOWN_PICTURE = "an earlier picture"
 
 
+def _picture_of(entry: dict[str, object]) -> str:
+    return str(entry.get("picture") or entry.get("file"))
+
+
+def picture_ids(root: Path, pictures: list[tuple[str, str, str]]) -> dict[str, str]:
+    """The identity of the picture of each frame name: its file name, and the route of its capture when it has one, since every route can take the default name. `pictures` holds (frame name, file name, digest)."""
+    from ui_proof import browser_record_files
+
+    routes = {
+        str(record["sha256"]): str(record.get("route") or "")
+        for _, record in browser_record_files(root)
+    }
+    return {
+        name: f"{file} {routes[digest]}" if routes.get(digest) else file
+        for name, file, digest in pictures
+    }
+
+
 def earlier_findings(
     root: Path,
     head: str,
@@ -472,20 +490,20 @@ def earlier_findings(
     judged: list[str],
     measured: dict[str, dict[str, object] | None],
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """The Fail lines of the newest clean or findings record on this branch for each file name: the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a file ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
+    """The Fail lines of the newest clean or findings record on this branch for each picture: the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a file ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
     prefixes = owner_prefixes()
     owned: dict[tuple[str, str], None] = {}
-    current = {file: name for name, file, _ in pairs}
+    current = {picture: name for name, picture in picture_ids(root, pairs).items()}
     items: dict[str, tuple[str, list[str]]] = {}
     claimed: set[str] = set()
     for _, record in branch_records(root, head):
         entries = cast(list[dict[str, object]], record.get("images", []))
         then = {
-            str(item.get("name")): str(item.get("file"))
+            str(item.get("name")): _picture_of(item)
             for item in entries
             if "carried_from" not in item
         }
-        recorded = {str(item.get("file")) for item in entries}
+        recorded = {_picture_of(item) for item in entries}
         unclaimed = [
             file for file in current if file not in claimed and file in recorded
         ]
