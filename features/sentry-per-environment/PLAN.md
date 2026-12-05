@@ -8,15 +8,15 @@ A project that declares environments (HE-ENV-CONFIG active) and has a hosted env
 
 ## Sources + coverage
 
-Sources: maintainer message of 2026-12-04 "just realised in stagin prod and local env, sentry should also be set as well right, use a opus 5.5 subagent and maybe we need to update hard-eng, if not feel free to rehect me" read in full; maintainer message of 2026-12-04 "building -flutter-apps skill is our own skill so feel free to update that if you want" read in full.
-Reviewer: A second reader read only the two messages and this plan. It found 1 missing item (the Opus subagent request), 1 unmarked addition (two review-only rule lines) and 1 contradiction (local partly declines the ask without saying so): a row was added, the two lines were removed, and the local row now says it declines that part.
+Sources: maintainer message of 2026-12-04 "just realised in stagin prod and local env, sentry should also be set as well right, use a opus 5.5 subagent and maybe we need to update hard-eng, if not feel free to rehect me" read in full; maintainer message of 2026-12-04 "building -flutter-apps skill is our own skill so feel free to update that if you want" read in full; maintainer message of 2026-12-04 "Can we remove hard-eng completely wtf? Its just skills for people pls... but our hard-eng uses it..." read in full; maintainer message of 2026-12-04 "Also can we ensure we never add hard-eng specific stuf finto that skill anymore? Also remove all the unnecessary files etc thats not needed for that skill pls" read in full.
+Reviewer: A second reader read only the messages and this plan, twice. Round 1 (two messages) found 1 missing item (the Opus subagent request), 1 unmarked addition (two review-only rule lines) and 1 contradiction (local partly declines the ask without saying so): a row was added, the two lines were removed, and the local row now says it declines that part. Round 2 (four messages) found 0 missing, 0 unmarked additions and 0 contradictions; it noted that the scheme, advice, local-only and self-hosted rows cite no message, so they now cite the decision that sets them.
 Deliverables: None
 
-- Sentry in staging: In scope — A hosted environment file without a Sentry DSN fails the full check
-- Sentry in production: In scope — A hosted environment file without a Sentry DSN fails the full check
+- Sentry in staging: In scope — A staging or production file without a Sentry DSN fails the full check
+- Sentry in production: In scope — A staging or production file without a Sentry DSN fails the full check
 - Sentry in local: Proposal — this declines the local part of the ask, as the maintainer invited ("feel free to rehect me"): `local.json` holds the DSN key as null and sends no events, because local errors are noise in the shared project; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 - Opus subagent: Proposal — met by the gap research, which ran on Opus; the build follows the model-roles rule (a Sonnet builder, the implementation role); yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
-- Flutter skill provider table: In scope — A hosted Hard Eng Flutter app is told to report to Sentry
+- Flutter skill provider table: Proposal — not changed: the skill repositories stay plain public skills with no Hard Eng conventions (they were cleaned in their own PRs), and a project with a Sentry DSN already falls under the skill's "Sentry only" row; yes — user, message of 2026-12-04 "ensure we never add hard-eng specific stuf finto that skill anymore"
 - Events tagged by environment: Proposal — the DSN's sibling `environment` must equal the file name, so staging and production events stay apart in one Sentry project; yes — user, standing rule of 2026-11-11 that Hard Eng design is Claude's call
 
 ## Repository context
@@ -31,22 +31,24 @@ Blockers: None
 Handoff: Approval
 Decisions:
 - Hosted environment = every required or present environment except `local`.
-- The DSN may sit at any key path; the check reads the flat leaves and asks `_is_sentry_dsn`. Its sibling `environment` is the leaf at the same parent path with the last part `environment`.
+- The DSN is any value `_is_sentry_dsn` accepts: on a `sentry.io` host at any key path, or on any host under a key path that names `sentry` and `dsn`. It also counts inside objects in arrays. Its sibling `environment` is the key in the same object. A hosted DSN starts with `https://` or `http://` and has no trailing slash, because the SDKs need the scheme and read the last path part as the project id.
 - `local.json`: every key path that holds a DSN in a hosted file must hold null in `local.json` (parity already requires the same key paths, and null is allowed only in `local.json`).
-- One finding per file, at `<file>:1`, naming the fix: add `sentry.dsn` and `sentry.environment` with the file name; or set the local value to null.
+- One finding per file, at `<file>:1`, naming the fix: add the DSN and its `environment` at the path the other hosted files use, or `sentry.dsn` and `sentry.environment` when none has one; or set the local value to null.
 - The check runs where `validate_env_files` runs today: the full check, `check --quick` when an environment file changes, and the `env-config` command. Session start and a quiet Stop load no new module and make no new call.
-- Flutter skill: its provider table lets a Crashlytics-only app skip Sentry. In its own repository and its own PR (owned skill repositories change through their own PRs), a project with hosted `environments/` files reports to Sentry: Sentry only, or accepted dual reporting when Crashlytics stays. The repository's own checks prove it.
+- Rule text: the Writing Great Skills Reader read the `env-config.md` change before the second independent review; it quoted 5 sentences, each reworded, and the bullet split into three. No `tests/agent_checks.py` case reads `env-config.md` (searched `tests/agent_*.py`), so the judged-case step has no case to run.
 Authority: Autonomous within the maintainer's request; commits, push and the rebase merge into `develop` are covered by the standing approval to merge task PRs when green. The release to `main` follows the release cadence rule, with a notice to each client coordinator first.
 
 ## Acceptance + steps
 
-- [ ] A hosted environment file without a Sentry DSN fails the full check → `tests/test_env_config_files.py::test_a_hosted_environment_without_a_sentry_dsn_fails`.
-- [ ] A DSN whose sibling environment differs from the file name fails → `tests/test_env_config_files.py::test_a_sentry_dsn_tagged_with_another_environment_fails`.
-- [ ] A local file that sends errors fails, and a local null passes → `tests/test_env_config_files.py::test_local_must_hold_the_sentry_dsn_as_null`.
-- [ ] A project with only a local environment needs no DSN → `tests/test_env_config_files.py::test_a_local_only_project_needs_no_sentry_dsn`.
-- [ ] A self-hosted Sentry DSN under a `sentry` key passes → `tests/test_env_config_files.py::test_a_self_hosted_sentry_dsn_passes`.
+- [ ] A staging or production file without a Sentry DSN fails the full check (maintainer message 1: "in stagin prod") → `tests/test_env_config_files.py::test_a_hosted_environment_without_a_sentry_dsn_fails`.
+- [ ] A DSN whose sibling environment differs from the file name fails (Proposal row: Events tagged by environment) → `tests/test_env_config_files.py::test_a_sentry_dsn_tagged_with_another_environment_fails`.
+- [ ] A DSN inside an array entry is checked with its own tag (Proposal row: Events tagged by environment) → `tests/test_env_config_files.py::test_a_sentry_dsn_inside_an_array_entry_is_checked_with_its_own_tag`.
+- [ ] A local file that sends errors fails, and a local null passes (Proposal row: Sentry in local) → `tests/test_env_config_files.py::test_local_must_hold_the_sentry_dsn_as_null`.
+- [ ] A DSN with a trailing slash or no scheme fails (Decisions: the DSN form) → `tests/test_env_config_files.py::test_a_sentry_dsn_with_a_trailing_slash_or_no_scheme_fails`.
+- [ ] The missing DSN advice names the path other environments use (Decisions: one finding per file) → `tests/test_env_config_files.py::test_the_missing_dsn_advice_names_the_path_other_environments_use`.
+- [ ] A project with only a local environment needs no DSN (Decisions: hosted environment) → `tests/test_env_config_files.py::test_a_local_only_project_needs_no_sentry_dsn`.
+- [ ] A self-hosted Sentry DSN under a `sentry` key passes (Decisions: the DSN form) → `tests/test_env_config_files.py::test_a_self_hosted_sentry_dsn_passes`.
 - [ ] The secret scans pass a DSN under `sentry.dsn` → N/A — a real `gitleaks` run of the `secrets-files` gate on a fixture with a hosted DSN, recorded in Verification.
-- [ ] A hosted Hard Eng Flutter app is told to report to Sentry → N/A — a rule text change in the building-flutter-apps repository, merged through its own PR with its checks passing; recorded in Verification.
 - [ ] A quiet Stop starts no more git commands → `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` (existing) passes unchanged.
 - [ ] Session start compiles no more patterns → `tests/test_gate_speed.py::test_the_session_start_modules_compile_no_more_patterns_at_import` (existing) passes unchanged.
 
@@ -54,7 +56,7 @@ Authority: Autonomous within the maintainer's request; commits, push and the reb
 
 Result: Passed
 Evidence: `python3 .hooks/hard-eng.py check --base origin/develop --plan-stage Draft --static` on `origin/develop` b8310e304 with this plan: exit 0 (secret scan only; no package reads the change). `develop` CI passed on b8310e304 (PR 866 merge).
-Execution: One builder (Sonnet high, the implementation role) for the Hard Eng check, failing tests first, focused test files only; then the independent review through `challenge`, then the Complete check once. I make the small Flutter skill text change myself in a fresh clone of its repository.
+Execution: One builder (Sonnet high, the implementation role) for the Hard Eng check, failing tests first, focused test files only; then the independent review through `challenge`, then the Complete check once.
 
 ## Risks + recovery
 
