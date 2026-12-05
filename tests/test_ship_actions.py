@@ -949,3 +949,18 @@ def test_push_base_of_a_branch_pushed_again_before_it_lands_is_its_remote_tip(
         ship_actions.push_base(root, "main", "refs/heads/feature", first, second)
         == first
     )
+
+
+def test_the_mutation_baseline_runs_every_gate_even_when_ci_owns_the_full_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def snapshot(*_: object) -> nullcontext[Path]:
+        return nullcontext(tmp_path)
+
+    monkeypatch.setattr(ship_actions, "snapshot_environment", Mock(return_value={}))
+    monkeypatch.setattr(ship_actions, "snapshot", snapshot)
+    monkeypatch.setattr(ship_actions, "git", Mock(return_value="1" * 40))
+    hard_eng = Mock(return_value=0)
+    monkeypatch.setattr(ship_actions, "run_hard_eng", hard_eng)
+    assert ship_actions.mutate(tmp_path, "2" * 40, None, False, Mock()) == 0
+    assert hard_eng.call_args_list[0].args[1] == ["check", "--base", "2" * 40, "--full"]

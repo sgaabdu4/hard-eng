@@ -494,7 +494,7 @@ def prepare(
         # The update PR's check can skip gates for a proven update, so every gate runs after it.
         return [
             ("update PR check", [*check, "--base", base]),
-            ("full check", [*check, "--full"]),
+            ("full check", check),
         ]
     if kind == "update":
         install_last_release(value, revision, source, work, log)

@@ -24,7 +24,7 @@ from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
 from gate_config import Gate, Group, JsonObject
-from gate_schedule import CI_OWNED_ROLES, QUICK_ROLES, STATIC_ROLES
+from gate_schedule import QUICK_ROLES, STATIC_ROLES, left_to_ci
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
 from react_report import incomplete_reason
@@ -107,14 +107,6 @@ def quick_groups(
         }
         for group in groups
     ]
-
-
-def left_to_ci(gate: Gate) -> bool:
-    """A heavy gate, or a Fallow gate that reads the coverage the tests gate writes."""
-    return gate.get("role") in CI_OWNED_ROLES or (
-        gate.get("report", {}).get("type") == "fallow"
-        and reads_coverage(gate["command"])
-    )
 
 
 def leave_to_ci(groups: list[Group]) -> list[Group]:
