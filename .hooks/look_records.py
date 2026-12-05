@@ -115,7 +115,7 @@ def _recorded_routes(root: Path | None, digests: list[str]) -> dict[str, str]:
 
     wanted = set(digests)
     return {
-        str(item["sha256"]): route
+        item["sha256"]: route
         for _, item in browser_record_files(root)
         if item["sha256"] in wanted and isinstance(route := item.get("route"), str)
     }
