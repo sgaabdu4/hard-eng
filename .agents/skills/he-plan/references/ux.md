@@ -33,7 +33,7 @@ Apply to visible changes; preview only the flow and states needed for the decisi
 | Other action       | One tap, then one-tap Undo.                                                                                                                                                    |
 | Empty screen       | One line that says the next step, plus the action.                                                                                                                             |
 | Error              | What happened and what to do, in plain words, next to the thing that failed.                                                                                                   |
-| Button group       | One filled button in each group of buttons that sit together. The other buttons are visibly quieter.                                                                           |
+| Button group       | One filled button in each group of buttons that sit together. The other buttons are visibly quieter. Its buttons share one height, radius and text size; icon-only excepted.   |
 | Button label       | One line at every width. Shorten the words, never wrap the label.                                                                                                              |
 | Secondary text     | At most 1 line under a heading or card, at most 20 words.                                                                                                                      |
 | Any control        | Reuse the project's shared component. If none exists, add one new shared component with a mockup. Name it in `Controls:` before any code (see Record).                         |
