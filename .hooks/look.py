@@ -549,7 +549,8 @@ def earlier_ends(
     frames: dict[str, dict[str, object] | None],
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
     """The earlier findings that a run rechecks and the ends of the run, from one read of the capture records."""
-    from look_records import Pictures, earlier_findings
+    from look_pictures import Pictures
+    from look_records import earlier_findings
 
     if not root or not head:
         return [], [], Ends()
