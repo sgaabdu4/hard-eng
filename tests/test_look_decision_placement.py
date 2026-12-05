@@ -18,7 +18,7 @@ project = pytest.fixture(look_project)
 
 ALIGN = "image-1.png: Close button [align] is not centred in its row"
 TAP = "image-1.png: Close button [tap] is too small"
-OWNER = "Decision: Close button stays at the row end on /leads — maintainer, in session, 2026-12-01"
+OWNER = "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session, 2026-12-01"
 
 
 def failing_item(project: Path, images: list[Path], item: str, route: str) -> None:
@@ -125,15 +125,15 @@ def test_a_tap_item_with_a_matching_decision_still_fails(
     ("decision", "route"),
     [
         (
-            "Decision: Close button stays at the row end on /orders — maintainer, in session, 2026-12-01",
+            "Decision: `Close button` stays at the row end on `/orders` — maintainer, in session, 2026-12-01",
             "/leads",
         ),
         (
-            "Decision: Save link stays at the row end on /leads — maintainer, in session, 2026-12-01",
+            "Decision: `Save link` stays at the row end on `/leads` — maintainer, in session, 2026-12-01",
             "/leads",
         ),
         (
-            "Decision: Close button stays at the row end on /leads — maintainer, in session",
+            "Decision: `Close button` stays at the row end on `/leads` — maintainer, in session",
             "/leads",
         ),
         (OWNER, "/orders"),

@@ -1,6 +1,7 @@
 """The `Decision:` lines of a plan's ux_reference section: one parser for look and challenge."""
 
 import re
+from datetime import date
 
 from plans import SECTION_HEADING
 
@@ -11,6 +12,32 @@ NOT_GIVEN = re.compile(
 )
 SEGMENT = r"[\w\-\[\]]+(?:\.[\w\-\[\]]+)*"
 DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])(/(?:{SEGMENT}(?:/{SEGMENT})*)?)")
+
+
+QUOTED = re.compile(r"`([^`]+)`|\"([^\"]+)\"|“([^”]+)”")
+DAY = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+
+
+def folded(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def quoted_names(choice: str) -> frozenset[str]:
+    """The names that the choice of a Decision line holds in backticks or quotes, as the exact names of controls and measured pairs."""
+    return frozenset(
+        folded(next(part for part in found if part)) for found in QUOTED.findall(choice)
+    )
+
+
+def has_real_day(words: str) -> bool:
+    """True when the approval part holds a date that exists in the calendar."""
+    for found in DAY.findall(words):
+        try:
+            date.fromisoformat(found)
+        except ValueError:
+            continue
+        return True
+    return False
 
 
 def given(match: re.Match[str] | None) -> re.Match[str] | None:
