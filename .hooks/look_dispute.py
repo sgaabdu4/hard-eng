@@ -465,18 +465,31 @@ def frame_routes(
     frames: list[str],
     passed: list[tuple[Path, str]],
 ) -> dict[str, str]:
-    """The page path of each frame, from the capture record of the reviewed image file itself (its name and its digest), never from another capture of the same bytes."""
+    """The page path of each frame, from the capture record of the reviewed image file itself (its name and its digest); a renamed copy with no record of its own takes the route of its bytes only when every capture of those bytes names one route."""
     from ui_proof import browser_record_files
 
     wanted: dict[tuple[str, str], str] = {}
     for frame in frames:
         image, digest = image_of(record, frame, passed)
         wanted[(image.name, digest)] = frame
+    digests: dict[str, list[str]] = {}
+    for (_, digest), frame in wanted.items():
+        digests.setdefault(digest, []).append(frame)
     routes: dict[str, str] = {}
+    by_bytes: dict[str, set[str]] = {}
     for _, item in browser_record_files(root):
-        frame = wanted.get((str(item.get("image")), str(item.get("sha256"))))
-        if frame and isinstance(route := item.get("route"), str):
+        route = item.get("route")
+        if not isinstance(route, str):
+            continue
+        digest = str(item.get("sha256"))
+        if frame := wanted.get((str(item.get("image")), digest)):
             routes.setdefault(frame, route)
+        else:
+            for each in digests.get(digest, ()):
+                by_bytes.setdefault(each, set()).add(route)
+    for frame, found in by_bytes.items():
+        if frame not in routes and len(found) == 1:
+            routes[frame] = next(iter(found))
     return routes
 
 
