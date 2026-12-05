@@ -18,15 +18,16 @@ Load for a new visual app with no established visual `DESIGN.md`, or an explicit
 
 ## 3. AI-Look Ban
 
-Unless the user or brand explicitly asks otherwise, keep the AI-Look Ban starter defaults from [DESIGN.md template](../../he/templates/DESIGN.md) in `## Do's and Don'ts`: no `Inter` font, no purple gradients, no glowing buttons, no serif headline with one italic word, and no four equal stat cards in a row.
+Unless the user or brand explicitly asks otherwise, keep the AI-Look Ban starter defaults from [DESIGN.md template](../../he/templates/DESIGN.md) in `## Do's and Don'ts`: no `Inter` font, no purple gradients, no glowing buttons, no serif headline with one italic word, and no four equal stat cards in a row. The full list of tells is [craft.md](craft.md).
 
 If a mockup or page still looks like a generic AI template, discard it and restart from a stronger Step 1 reference.
 
 ## 4. Stranger Judge
 
-- Run a fresh-context critique comparing your rendered screenshots against the 1–3 admired Step 1 references:
-  `python3 .hooks/hard-eng.py look <page screenshots> --critique --refs <ref1> [<ref2> <ref3>]`
-- The fresh reviewer scores the design 1–10 against the references, lists every AI-made tell worst first, and names the top 3 changes needed to reach a 9/10.
+- Run a fresh-context critique of your rendered screenshots against the 1–3 admired Step 1 references:
+  `python3 .hooks/hard-eng.py look <page screenshots> --critique [--refs <ref1> <ref2> <ref3>]`
+  With no `--refs`, it takes the images that `## References` in `DESIGN.md` names, or judges with none.
+- The fresh reviewer scores the design 1–10 against the [Craft checklist](craft.md) and the references, lists every tell worst first, and names the top 3 changes needed to reach a 9/10.
 - Apply those changes and rerun `--critique` until the score reaches at least 9/10 or the user explicitly accepts the result. Keep the normal PR gate (`python3 .hooks/hard-eng.py look <after images>`) separate for shipping.
 
 ## 5. Polish Pass
