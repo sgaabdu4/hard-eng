@@ -360,6 +360,7 @@ def test_an_unreadable_retry_report_leaves_the_first_report_unchanged(
     from semgrep_report import merge_retry
 
     main = tmp_path / "semgrep.json"
+    main.write_text("{not json")
     first = json.dumps(report(BOTH, [timeout("a.py")]))
     merge_retry(main, first, {"a.py"}, True)
     assert main.read_text() == first
