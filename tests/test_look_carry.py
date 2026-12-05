@@ -546,6 +546,12 @@ def earlier_texts(
     return [text for _, text in found]
 
 
+def frame_fields(text: str) -> list[str]:
+    from look_answer import fail_parts, part_item
+
+    return [item.frame for part in fail_parts(text)[0] if (item := part_item(part)[1])]
+
+
 def test_an_earlier_fail_item_follows_its_picture_when_the_frames_reorder(
     project: Path,
 ) -> None:
@@ -560,11 +566,11 @@ def test_an_earlier_fail_line_keeps_the_fix_part_and_the_element_words(
     project: Path,
 ) -> None:
     fail = (
-        'image-1.png: the label image-3.png [judgement] is cut Fix: show "image-3.png: '
+        'image-1.png: image-3.png [size] Fix: show "image-3.png: '
         'upload failed" instead.'
     )
     (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
-    assert "image-2.png: the label image-3.png [judgement] is cut" in text
+    assert "image-2.png: image-3.png [size] Fix:" in text
     assert 'Fix: show "image-3.png: upload failed" instead.' in text
 
 
@@ -573,8 +579,12 @@ def test_an_earlier_fail_item_with_a_frame_the_record_does_not_know_names_no_pic
 ) -> None:
     fail = "image-1.png: a tablet flaw; image-3.png: a lost flaw Fix: change it."
     (text,) = earlier_texts(project, [TABLET, DESKTOP, CARRIED], fail)
-    assert "image-2.png: a tablet flaw; an earlier picture: a lost flaw" in text
-    assert "image-3.png" not in text
+    import look_records
+
+    assert frame_fields(text) == ["image-2.png", look_records.UNKNOWN_FRAME]
+    shown = look_records.shown_line(text)
+    assert "image-2.png: a tablet flaw; an earlier picture: a lost flaw" in shown
+    assert "image-3.png" not in shown
 
 
 def test_an_earlier_finding_of_one_route_is_not_carried_to_another_route_of_the_same_name(
@@ -600,3 +610,11 @@ def test_an_earlier_item_is_dropped_by_its_frame_field_not_by_a_file_name_in_its
     fail = "image-1.png: image-3.png [size] Fix: change it."
     desktop = [("image-1.png", "desktop.png", "aa")]
     assert earlier_texts(project, [TABLET, DESKTOP], fail, desktop) == []
+
+
+def test_a_stored_prose_part_follows_its_picture_when_the_frames_reorder(
+    project: Path,
+) -> None:
+    fail = "The Save button is clipped on image-1.png. Fix: change it."
+    (text,) = earlier_texts(project, [TABLET, DESKTOP], fail)
+    assert "The Save button is clipped on image-2.png. Fix: change it." in text
