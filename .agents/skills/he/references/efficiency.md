@@ -98,3 +98,13 @@ These advisory patterns reduce wasted time in CI and test runs. No gate enforces
 | Check scripts    | When standalone check scripts (such as API-contract or config checks) share a runtime, run them in one process. Avoid starting a new runtime process for each script file.                                                                                                                                      |
 | DOM test setup   | Limit DOM test setup (`happy-dom`, UI library preloads) to DOM and component suites. Plain logic tests then skip DOM startup on every worker.                                                                                                                                                                   |
 | Test concurrency | Use serial settings (`concurrency: 1`, `-n 0`) only on folders or tags whose tests share state or resources. Run all other tests in the package in parallel.                                                                                                                                                    |
+
+## Gate memory booking
+
+The scheduler reserves memory for each heavy gate (a serial gate or a `security` scan) before it starts. A gate starts only when its reservation fits in the memory budget.
+
+- Flat share: 6 GiB for a serial gate; 512 MiB for each Semgrep worker of a scan, so a scan's share is that times its workers.
+- Recorded peak: on Linux, a gate with a recorded peak reserves the peak times 1.25 plus 256 MiB (at least 512 MiB), but never more than its flat share while the peak fits in it; a peak above the flat share reserves the peak itself. A scan's peak covers the whole scan. Other systems keep the flat share.
+- Each Linux run records the measured peak of each heavy gate in `hard-eng-gate-times.json`, in the git common folder. The reservation uses the larger of the recent recorded peaks and the project file value.
+- `hard-eng.gate-peaks.json` in the project root maps `package-path/gate-name` (the group `path`, a slash, the gate `name`) to whole MiB, so a checkout with no record, such as a fresh CI runner, still books by peaks. When a measured peak is above 125% of the file value or the gate has no entry, a run prints the whole table as JSON to save as that file. A shard gate reads the entry of the same `package-path/gate-name`.
+- A gate sets `"writes": false` (reader) or `"writes": true` (writer) in its entry in `hard-eng.gates.json`. Without it, a gate whose role is not read-only counts as a writer.
