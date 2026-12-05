@@ -1,6 +1,6 @@
 <!-- Use only when DESIGN.md is missing. Study the running interface and its code.
 Fill the relevant prompts; omit visual sections for a CLI/backend-only repository.
-Add YAML tokens only when actual token values are established in the project. Front matter groups: colors:, spacing:, rounded: and typography: (each role with fontFamily and fontSize). The token files must hold the same values. -->
+Add YAML tokens only when actual token values are established in the project. Front matter groups: colors:, spacing:, rounded: and typography: (each role with fontFamily and fontSize). `spacing:` and `rounded:` are required for visual projects (a square design: `rounded:` with `none: 0px`). The token files must hold the same values. -->
 
 # [TODO: Product name] Design
 
@@ -24,6 +24,10 @@ Add YAML tokens only when actual token values are established in the project. Fr
 ## Layout
 
 [TODO: Existing layout, spacing scale, supported widths (narrowest first), how the layout changes between them, and minimum touch target (44 pt on iOS, 48 dp on Android, 44 px on the web).]
+
+## Shapes
+
+[TODO: The corner levels (control, card, pill), where square corners stay, and the nested corner rule: an inner radius is the outer radius minus the inset.]
 
 ## Hierarchy
 
