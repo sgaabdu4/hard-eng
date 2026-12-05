@@ -465,10 +465,8 @@ UNKNOWN_PICTURE = "an earlier picture"
 UNKNOWN_FRAME = "image-0.png"
 
 
-def _picture_of(entry: dict[str, object], by_file: dict[str, str]) -> str:
-    """The picture of a stored entry: its stored identity, or, for an entry from before routes were stored, the picture of this run with its file name."""
-    file = str(entry.get("file"))
-    return str(entry.get("picture") or by_file.get(file, file))
+def _picture_of(entry: dict[str, object]) -> str:
+    return str(entry.get("picture") or entry.get("file"))
 
 
 def picture_ids(root: Path, pictures: list[tuple[str, str, str]]) -> dict[str, str]:
@@ -495,19 +493,17 @@ def earlier_findings(
     """The Fail lines of the newest clean or findings record on this branch for each picture: the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a file ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
     prefixes = owner_prefixes()
     owned: dict[tuple[str, str], None] = {}
-    ids = picture_ids(root, pairs)
-    current = {picture: name for name, picture in ids.items()}
-    by_file = {file: ids[name] for name, file, _ in pairs}
+    current = {picture: name for name, picture in picture_ids(root, pairs).items()}
     items: dict[str, tuple[str, list[str]]] = {}
     claimed: set[str] = set()
     for _, record in branch_records(root, head):
         entries = cast(list[dict[str, object]], record.get("images", []))
         then = {
-            str(item.get("name")): _picture_of(item, by_file)
+            str(item.get("name")): _picture_of(item)
             for item in entries
             if "carried_from" not in item
         }
-        recorded = {_picture_of(item, by_file) for item in entries}
+        recorded = {_picture_of(item) for item in entries}
         unclaimed = [
             file for file in current if file not in claimed and file in recorded
         ]
