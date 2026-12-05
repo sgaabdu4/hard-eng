@@ -262,10 +262,9 @@ def install_worktree_hook(root: Path) -> str:
             )
         ):
             continue
-        if install_planned_hook(root, (str(target), launcher)):
-            installed = True
-            if place == "loose":
-                hide(main, relative)
+        installed = install_planned_hook(root, (str(target), launcher)) or installed
+        if place == "loose":
+            hide(main, relative)
     return "; installed the worktree hook" if installed else ""
 
 
