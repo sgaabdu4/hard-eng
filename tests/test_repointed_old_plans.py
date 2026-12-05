@@ -4,7 +4,6 @@ import dataclasses
 import json
 from pathlib import Path
 
-import challenge
 import gitlab_ship
 import pr_text
 import push_text
@@ -14,6 +13,7 @@ from change_size import judged_stage, unedited_plans
 from conftest import commit, git, init
 from gate_config import JsonValue
 from local_ui_proof import _active_plan_texts
+from plan_texts import changed_plan_texts, declined_in
 from ship_scope import plan_in
 from test_pr_text import _UNCHANGED, _VALID, _event, _look_block, _project
 from test_shipping import _UI_BODY, FakeGitHub, _fixture, _patch_gh, _pull
@@ -550,7 +550,7 @@ def test_push_challenge_and_declined_findings_ignore_repointed_historical_comple
     push_text.enforce_push_challenge(
         root, repointed_rev, "refs/heads/feature", policy, base
     )
-    assert challenge.declined_findings(root, base, repointed_rev) == []
+    assert declined_in(changed_plan_texts(root, base, repointed_rev)) == []
 
     (root / NAME).write_text(
         old_base.replace(OLD_REF, NEW_REF).replace("Verify fixture", "Changed fixture")
@@ -569,7 +569,7 @@ def test_push_challenge_and_declined_findings_ignore_repointed_historical_comple
     push_text.enforce_push_challenge(
         root, renamed_rev, "refs/heads/feature", policy, base
     )
-    assert challenge.declined_findings(root, base, renamed_rev) == []
+    assert declined_in(changed_plan_texts(root, base, renamed_rev)) == []
 
     moved.write_text(
         old_base.replace(OLD_REF, NEW_REF).replace("Verify fixture", "Changed fixture")
