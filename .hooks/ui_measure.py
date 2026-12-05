@@ -10,6 +10,7 @@ LIMITS = {
     "text_px": 11,
     "control_px": 44,
     "link_px": 24,
+    "button_height_px": 4,
     "desktop_px": 1280,
     "wide_row_px": 768,
     "far_gap_share": 0.5,
@@ -76,6 +77,7 @@ FINDING_RULES = {
     "field-control": "No clutter",
     "shared-edge": "Alignment",
     "press-style": "Design system",
+    "unequal-buttons": "Design system",
     "blank-main": "States",
     "frame-remount": "States",
     "page-loading": "States",
@@ -259,12 +261,19 @@ const inSentence = (el) => {
   return false;
 };
 const factName = (el) => hide((shownText(el) || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim()).slice(0, 30);
+const chip = (el) => {
+  const s = getComputedStyle(el);
+  const filled = opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor;
+  return filled || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none");
+};
 const controlFacts = new Map();
+const buttonLinks = new Set();
 for (const el of controls) {
   const b = el.getBoundingClientRect();
   const link = isLink(el);
   const exempt = link && inSentence(el);
-  const floor = link && innerWidth >= LIMITS.desktop_px ? LIMITS.link_px : LIMITS.control_px;
+  if (link && !exempt && el.matches("a[href]") && chip(el)) buttonLinks.add(el);
+  const floor = link && !buttonLinks.has(el) && innerWidth >= LIMITS.desktop_px ? LIMITS.link_px : LIMITS.control_px;
   const under = !exempt && (b.width < floor || b.height < floor);
   const fact = { at: factName(el), w: Math.round(b.width), h: Math.round(b.height), floor, under, exempt };
   controlFacts.set(JSON.stringify(fact), fact);
@@ -281,8 +290,26 @@ const textOf = (el) => {
   for (const e of [el, ...el.querySelectorAll("*")]) if (visible(e)) out += pseudoText(e);
   return (el.value && el.tagName === "INPUT" ? el.value : out).trim();
 };
+const cornersOf = (el) => {
+  const s = getComputedStyle(el);
+  const b = el.getBoundingClientRect();
+  const half = Math.round(Math.min(b.width, b.height) / 2);
+  return ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => {
+    const value = s["border" + corner + "Radius"];
+    const declared = value.endsWith("%") ? Math.round(Math.min(b.width, b.height) * parseFloat(value) / 100) : Math.round(parseFloat(value) || 0);
+    return { px: Math.min(declared, half), clamped: declared > 0 && declared >= half };
+  });
+};
+const spread = (values) => Math.max(...values) - Math.min(...values);
+const unequal = (members) => {
+  const facts = members.map((m) => {
+    const corners = cornersOf(m);
+    return { h: m.getBoundingClientRect().height, px: parseFloat(getComputedStyle(m).fontSize), r: corners.some((c) => c.clamped) ? Infinity : Math.max(...corners.map((c) => c.px)) };
+  });
+  return [["height", spread(facts.map((f) => f.h)) > LIMITS.button_height_px], ["font size", spread(facts.map((f) => f.px)) > 0.5], ["radius", spread(facts.map((f) => f.r)) > 1]].filter(([, differs]) => differs).map(([what]) => what);
+};
 const groups = new Map();
-const fields = [...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible).map((f) => f.getBoundingClientRect());
+const fields =[...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible).map((f) => f.getBoundingClientRect());
 const inField = (el) => { const b = el.getBoundingClientRect(); return fields.some((f) => b.left < f.right && f.left < b.right && b.top < f.bottom && f.top < b.bottom); };
 const seatOf = (button) => {
   let seat = button.parentElement;
@@ -290,7 +317,7 @@ const seatOf = (button) => {
   return seat;
 };
 const seats = new Map();
-for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribute("role") === "button") && !inField(c))) {
+for (const el of controls.filter((c) => (c.tagName === "BUTTON" || c.getAttribute("role") === "button" || buttonLinks.has(c)) && !inField(c))) {
   groups.set(el.parentElement, [...(groups.get(el.parentElement) || []), el]);
   const seat = seatOf(el);
   seats.set(seat, [...(seats.get(seat) || []), el]);
@@ -329,6 +356,9 @@ for (const [parent, members] of groups) {
       if (count > 1) found.push({ rule: "duplicate-buttons", at: label.slice(0, 30), count });
     }
   }
+  const styled = members.filter((m) => textOf(m) && chip(m));
+  const differs = styled.length > 1 ? unequal(styled) : [];
+  if (differs.length) found.push({ rule: "unequal-buttons", at: styled.map(name).join(" + "), differs });
   if (members.length > 1) {
   const block = pageLevel(parent.parentElement) ? parent : parent.parentElement;
   const colours = new Set();
@@ -409,12 +439,7 @@ const labelLines = (el) => {
   boxes.sort((a, b) => a.mid - b.mid);
   return boxes.filter((b, i) => i === 0 || b.mid - boxes[i - 1].mid > Math.min(b.h, boxes[i - 1].h) / 2).length;
 };
-const chip = (el) => {
-  const s = getComputedStyle(el);
-  const filled = opaque(s.backgroundColor) && s.backgroundColor !== getComputedStyle(el.parentElement).backgroundColor;
-  return filled || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none");
-};
-const pill = (el) => chip(el) && labelLines(el) <= 1 && textOf(el).split(/\\s+/).filter(Boolean).length <= LIMITS.pill_words;
+const pill =(el) => chip(el) && labelLines(el) <= 1 && textOf(el).split(/\\s+/).filter(Boolean).length <= LIMITS.pill_words;
 const inPill = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) if (pill(n)) return true; return false; };
 const lineOf = (el) => {
   const text = textOf(el);
@@ -769,16 +794,6 @@ for (const el of controls) {
   if (!seenReach.has(key)) { seenReach.add(key); reach.push(fact); }
 }
 const sizes = { controls: [...controlFacts.values()] };
-const cornersOf = (el) => {
-  const s = getComputedStyle(el);
-  const b = el.getBoundingClientRect();
-  const half = Math.round(Math.min(b.width, b.height) / 2);
-  return ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((corner) => {
-    const value = s["border" + corner + "Radius"];
-    const declared = value.endsWith("%") ? Math.round(Math.min(b.width, b.height) * parseFloat(value) / 100) : Math.round(parseFloat(value) || 0);
-    return { px: Math.min(declared, half), clamped: declared > 0 && declared >= half };
-  });
-};
 const isChip = (el) => { const s = getComputedStyle(el); return ownText(el) && (opaque(s.backgroundColor) || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")); };
 const squareHolders = new Set([...controls, ...texts.filter(isChip)]);
 const rounded = [...controls, ...[...document.body.querySelectorAll("*")].filter(visible)];
