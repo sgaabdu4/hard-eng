@@ -422,6 +422,13 @@ def tool_setup_reached_names() -> set[str]:
     return used
 
 
+def capture_threads() -> int:
+    """Threads other than the page server's handlers, which the shared browser's open connections keep alive."""
+    return sum(
+        "process_request_thread" not in thread.name for thread in threading.enumerate()
+    )
+
+
 def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -432,11 +439,11 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     root = tmp_path / "work"
     (root / ".gitignore").write_text(".hard-eng/\n")
     commit(root, "base")
-    threads = threading.active_count()
+    threads = capture_threads()
     for name in ("ui_tokens", "ui_exempt"):
         sys.modules.pop(name, None)
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
-    assert threading.active_count() == threads
+    assert capture_threads() == threads
     assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES | {
         ".hooks/capture_fresh.py"
     }
