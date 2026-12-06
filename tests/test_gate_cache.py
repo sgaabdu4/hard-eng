@@ -7,6 +7,7 @@ from types import ModuleType, SimpleNamespace
 from typing import IO
 
 import gate_config
+import gate_times
 import pytest
 from conftest import CACHED_ROLES
 from gate_config import Gate, Group, JsonObject, JsonValue
@@ -52,6 +53,7 @@ class Semgrep:
         self.tool = "tool one"
         self.fetched = 0
         self.sources = SOURCES
+        self.peak: int | None = None
         for name, text in SOURCES.items():
             (self.root / name).write_text(text)
         (self.root / "rules.yml").write_text("rules: []\n")
@@ -83,9 +85,11 @@ class Semgrep:
             if part.startswith("--exclude=/")
         }
         scanned = [name for name in self.sources if name not in left_out]
-        document = report(scanned, results=self.findings, errors=self.errors)
-        for target in document["time"]["targets"]:
-            target["num_bytes"] = (directory / target["path"]).stat().st_size
+        document = report(
+            scanned, results=self.findings, errors=self.errors, directory=directory
+        )
+        if self.peak:
+            gate_times.MEASURED["./security"] = self.peak
         path = directory / command[command.index("--output") + 1]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(document))
@@ -136,17 +140,9 @@ def test_a_changed_file_is_scanned_and_each_unchanged_file_but_the_smallest_is_l
 
 
 def test_a_scan_that_leaves_files_out_keeps_the_time_and_memory_record_of_full_scans(
-    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+    runner: ModuleType, semgrep: Semgrep
 ) -> None:
-    import gate_times
-
-    scan = semgrep.scan
-
-    def measured(*arguments: object) -> object:
-        gate_times.MEASURED["./security"] = 10_000 * len(semgrep.scans)
-        return scan(*arguments)
-
-    monkeypatch.setattr(runner, "run_projects", measured)
+    semgrep.peak = 10_000
     assert not semgrep.run(runner)
     record = gate_times.gate_times(runner.ROOT)
     before = json.loads(record.read_text())
@@ -449,6 +445,39 @@ def test_a_change_behind_a_listed_link_runs_the_gate(
     (hidden / "real.py").write_text("R = 2\n")
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
+
+
+def test_an_unchanged_scanned_link_skips_the_gate(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    (runner.ROOT / "d.py").symlink_to("a.py")
+    semgrep.sources = {**SOURCES, "d.py": SOURCES["a.py"]}
+    assert not semgrep.run(runner)
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 1
+
+
+def test_a_root_ignore_change_scans_a_sub_package_again(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    package = runner.ROOT / "pkg"
+    package.mkdir()
+    for name, text in SOURCES.items():
+        (package / name).write_text(text)
+    (package / "rules.yml").write_text("rules: []\n")
+    (runner.ROOT / ".semgrepignore").write_text("pkg/c.py\n")
+    group: Group = {"path": "pkg", "checks": [SECURITY]}
+
+    def run() -> bool:
+        return runner.run_gate(group, SECURITY, 60, threading.Lock(), [group], None)
+
+    assert not run()
+    assert not run()
+    assert len(semgrep.scans) == 1
+    (runner.ROOT / ".semgrepignore").write_text("")
+    assert not run()
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
 
 
 def test_a_docs_change_keeps_a_file_with_content_in_the_scan(

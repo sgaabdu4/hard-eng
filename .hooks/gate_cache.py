@@ -62,6 +62,9 @@ def digest(*parts: object) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
+SEMGREP_IGNORES = (".semgrepignore", ".gitignore")
+
+
 def file_digest(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
@@ -116,22 +119,25 @@ def verdict_code() -> str:
     return VERDICTS[HOOKS]
 
 
+def file_entry(path: Path) -> tuple[str, int] | None:
+    try:
+        if path.is_symlink():
+            reached = file_digest(path) if path.is_file() else None
+            return digest("link", os.readlink(path), reached), 0
+        if path.is_file():
+            return file_digest(path), path.stat().st_size
+    except OSError:
+        pass
+    return None
+
+
 def listed_files(directory: Path) -> dict[str, tuple[str, int]]:
     """The content hash and size of every file that Git lists in the folder; a link counts by its target text and the bytes of the file it reaches."""
     from gate_config import listed_names
     from project_files import parallel_map
 
     def one(name: str) -> tuple[str, tuple[str, int] | None]:
-        path = directory / name
-        try:
-            if path.is_symlink():
-                reached = file_digest(path) if path.is_file() else None
-                return name, (digest("link", os.readlink(path), reached), 0)
-            if path.is_file():
-                return name, (file_digest(path), path.stat().st_size)
-        except OSError:
-            pass
-        return name, None
+        return name, file_entry(directory / name)
 
     found = parallel_map(one, listed_names(directory))
     return {name: entry for name, entry in found if entry is not None}
@@ -370,10 +376,8 @@ class SemgrepRun:
             write_entry(self.store / f"{self.whole}.json", {"key": self.whole})
 
     def current(self, name: str) -> str | None:
-        try:
-            return file_digest(self.directory / name)
-        except OSError:
-            return None
+        entry = file_entry(self.directory / name)
+        return entry[0] if entry else None
 
 
 def semgrep_plan(
@@ -401,10 +405,19 @@ def semgrep_plan(
         for name, value in os.environ.items()
         if name.startswith("SEMGREP_")
     )
+    top = root.resolve()
+    ignores = {
+        str(path.relative_to(top)): file_digest(path)
+        for folder in directory.resolve().parents
+        if folder.is_relative_to(top)
+        for path in (folder / name for name in SEMGREP_IGNORES)
+        if path.is_file()
+    }
     rules = digest(
         FORMAT,
         "semgrep",
         group["path"],
+        ignores,
         before[0],
         command[stop:],
         tool,
