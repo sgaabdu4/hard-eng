@@ -267,3 +267,75 @@ def run(text: str) -> object:
     assert "src/ns.ts:4" in message
     assert "src/rethrow.ts" not in message
     assert "src/var_retries.py" not in message
+
+
+def test_python_retries_are_judged_per_client_and_a_handler_that_continues_retries(
+    tmp_path: Path,
+) -> None:
+    two_clients = """from openai import OpenAI
+from tenacity import retry
+
+quick_client = OpenAI()
+batch_client = OpenAI()
+
+
+def quick(text: str) -> object:
+    return quick_client.responses.create(model="gpt-5-mini", input=text)
+
+
+def batch_call(text: str) -> object:
+    return batch_client.responses.create(model="gpt-5-mini", input=text)
+
+
+@retry()
+def batch(text: str) -> object:
+    return batch_call(text)
+"""
+    continue_then_raise = """import time
+
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def ask(text: str) -> object:
+    for attempt in range(3):
+        try:
+            return client.responses.create(model="gpt-5-mini", input=text)
+        except TimeoutError:
+            if attempt < 2:
+                time.sleep(1)
+                continue
+            raise
+"""
+    nested_continue = """from openai import OpenAI
+
+client = OpenAI()
+
+
+def ask(text: str, notes: list[str]) -> object:
+    for _ in range(3):
+        try:
+            return client.responses.create(model="gpt-5-mini", input=text)
+        except TimeoutError:
+            for note in notes:
+                if not note:
+                    continue
+                print(note)
+            raise
+"""
+    root = project(
+        tmp_path,
+        {
+            "src/two.py": two_clients,
+            "src/attempts.py": continue_then_raise,
+            "src/nested.py": nested_continue,
+        },
+    )
+    with pytest.raises(ValueError) as error:
+        validate_whole_project(root)
+    message = str(error.value)
+    assert "src/two.py:5" in message
+    assert "src/two.py:4" not in message
+    assert "src/attempts.py:5" in message
+    assert "src/nested.py" not in message

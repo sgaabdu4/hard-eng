@@ -134,7 +134,22 @@ def _node_uses_name(node: ast.AST, names: set[str]) -> bool:
 
 
 def _always_raises(body: list[ast.stmt]) -> bool:
-    return bool(body) and isinstance(body[-1], ast.Raise)
+    return (
+        bool(body)
+        and isinstance(body[-1], ast.Raise)
+        and not any(_continues(stmt) for stmt in body)
+    )
+
+
+def _continues(node: ast.AST) -> bool:
+    """Whether this statement holds a `continue` of the loop around it, not of a loop or function inside it."""
+    if isinstance(node, ast.Continue):
+        return True
+    if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+        return any(_continues(stmt) for stmt in node.orelse)
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return False
+    return any(_continues(child) for child in ast.iter_child_nodes(node))
 
 
 def _is_counting_loop(loop: ast.AST) -> bool:
@@ -172,13 +187,15 @@ def _py_retrying_names(
     retry_names: set[str],
     client_vars: set[str],
 ) -> set[str]:
-    helpers = {
-        node.name
+    functions = [
+        node
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and _node_uses_name(node, client_vars)
+    ]
+    uses = {
+        var: {var} | {node.name for node in functions if _node_uses_name(node, {var})}
+        for var in client_vars
     }
-    targets = client_vars | helpers
     retried: set[str] = set()
     for node in ast.walk(tree):
         is_decorated = isinstance(
@@ -192,13 +209,17 @@ def _py_retrying_names(
             and isinstance(node.iter, ast.Call)
             and _is_retry_decorator(node.iter, retry_mods, retry_names)
         )
-        is_retry_loop = isinstance(node, (ast.For, ast.While)) and _loop_retries_client(
-            node, targets
-        )
-        if is_decorated or is_retry_iter or is_retry_loop:
-            retried.update(
-                var for var in client_vars if _node_uses_name(node, {var} | helpers)
+        is_loop = isinstance(node, (ast.For, ast.While))
+        retried.update(
+            var
+            for var, names in uses.items()
+            if (
+                (is_decorated or is_retry_iter)
+                and _node_uses_name(node, names)
+                or is_loop
+                and _loop_retries_client(node, names)
             )
+        )
     return retried
 
 
