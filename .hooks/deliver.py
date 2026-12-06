@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
@@ -78,6 +78,21 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         metavar="TOKEN",
         help="In the reviewing session: hand in the review on standard input",
     )
+    changing = add_parser(
+        "live-change",
+        help="Change listed live rows: a dry run, then with --yes apply and compare snapshots; fail and print the undo when a row outside the list changed",
+    )
+    changing.add_argument(
+        "--ids", required=True, help="File with one row ID on each line"
+    )
+    changing.add_argument(
+        "--snapshot", required=True, help="Command that prints the rows as JSON"
+    )
+    changing.add_argument(
+        "--apply", required=True, help="Command that makes the change"
+    )
+    changing.add_argument("--key", help="Row ID field; defaults to $id, else id")
+    changing.add_argument("--yes", action="store_true", help="Apply after the dry run")
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
@@ -148,6 +163,10 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
         from pr_text import pr_text_command
 
         return pr_text_command(root, args.pr, args.body_file, args.base)
+    if args.command == "live-change":
+        from live_change import live_change_command
+
+        return live_change_command(args)
     if args.command == "gap-issue":
         from gap_issue import file_gap
 

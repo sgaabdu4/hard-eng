@@ -962,6 +962,7 @@ DELIVER_COMMANDS = frozenset(
         "gap-issue",
         "ci-usage",
         "hot-paths",
+        "live-change",
         "tool-pins",
         "shard-times",
         "pr-text",
