@@ -953,3 +953,17 @@ SCANNER_LOGS = {
     "trivy": validate_trivy_log,
     "semgrep": validate_semgrep_log,
 }
+
+
+def judge_test_reports(
+    paths: tuple[Path | None, Path],
+    kind: str,
+    tests: bool,
+    directory: Path,
+    expected_sources: set[Path],
+) -> None:
+    """A passing tests gate must have run tests and met the coverage minimum."""
+    report_path, coverage_path = paths
+    if tests and report_path is not None and not completed_tests(report_path, kind):
+        raise ValueError("No tests actually ran (empty or entirely skipped report)")
+    check_coverage(coverage_path, kind, directory, expected_sources)

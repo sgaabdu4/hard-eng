@@ -2,9 +2,12 @@
 
 import posixpath
 import re
+import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from gate_config import Group
+from gate_config import Gate, Group
 
 DART_ANALYSIS = (
     ["dart", "analyze", "--fatal-infos"],
@@ -77,3 +80,31 @@ def with_libraries(
             return None
         found.add(library)
     return sorted(found)
+
+
+def changed_pass(
+    gate: Gate, files: list[str], path: str, passes_alone: Callable[[Gate], bool]
+) -> bool:
+    """A quick check passes the Dart analysis on its changed files alone; a finding there leaves the verdict, and each record, to the package run."""
+    if gate["command"] not in DART_ANALYSIS:
+        return False
+    started = time.monotonic()
+    first: Gate = {**gate, "command": [*DART_ANALYSIS[0], *files]}
+    try:
+        passed = not files or passes_alone(first)
+    except (ImportError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+        passed = False
+    if not passed:
+        print(
+            f"Dart analysis of the changed files @ {path} did not pass; "
+            "the package analysis decides.",
+            flush=True,
+        )
+        return False
+    print(
+        f"PASS {gate['name']} (changed Dart files only: {len(files)}; elapsed "
+        f"{time.monotonic() - started:.3f}s) @ {path}; "
+        "the full check analyses the package.",
+        flush=True,
+    )
+    return True
