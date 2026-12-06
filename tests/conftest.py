@@ -82,12 +82,20 @@ def keep_machine_brokers(
 process_group.stop_idle_codex_brokers = keep_machine_brokers
 
 
-def session_reader_folder() -> Path:
-    """The text readers install once for a test session, not once for each test."""
+def session_tool_folder() -> Path:
+    """Tools install once for a test session, not once for each test."""
     return SEAL / "runner" / "hard-eng-tools"
 
 
-text_readers.tool_folder = session_reader_folder
+text_readers.tool_folder = session_tool_folder
+
+
+def share_session_tools(temporary: Path) -> None:
+    """Tools sit in the temporary folder, which child processes read too, so it links to the session's."""
+    session_tool_folder().mkdir(parents=True, exist_ok=True)
+    (temporary / "hard-eng-tools").symlink_to(
+        session_tool_folder(), target_is_directory=True
+    )
 
 
 def isolate_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,6 +105,7 @@ def isolate_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     directory = tmp_path / "tmp-real"
     directory.mkdir()
+    share_session_tools(directory)
     (tmp_path / "tmp").symlink_to(directory, target_is_directory=True)
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
     monkeypatch.setattr(tempfile, "tempdir", None)
