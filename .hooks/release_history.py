@@ -1,14 +1,59 @@
 """Place an installed Hard Eng release in upstream history, rewrites included."""
 
+import re
 import subprocess
 import sys
+from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 
 from gate_config import SOURCE_FILE
 
+COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+
 
 class StaleRelease(ValueError):
     """The recorded release cannot be placed in upstream history."""
+
+
+def earlier(first: str, second: str) -> str:
+    """The earlier of two commit times; an unknown time wins, so its check refuses."""
+    if not (first and second):
+        return ""
+    return min(first, second, key=datetime.fromisoformat)
+
+
+def reached_main(
+    previous: str, listed: Callable[[int], object]
+) -> Iterator[tuple[str, str]]:
+    """Each commit of main after `previous` in GitHub's pages from `listed`, newest first, as its id and the time it reached main: the commit time of main's first-parent commit that first holds it."""
+    page, line = 1, None
+    landed: dict[str, str] = {}
+    while True:
+        commits = listed(page)
+        if not isinstance(commits, list):
+            raise TypeError("GitHub commits response must be a list")
+        if not commits:
+            return
+        for commit in commits:
+            if not isinstance(commit, dict):
+                raise TypeError("GitHub commit must be an object")
+            revision = commit["sha"]
+            if revision == previous:
+                return
+            if not isinstance(revision, str) or not COMMIT_ID.fullmatch(revision):
+                raise ValueError("GitHub returned an invalid commit")
+            committed = commit.get("commit")
+            own = str(committed["committer"]["date"]) if committed else ""
+            parents = [str(parent["sha"]) for parent in commit.get("parents", [])]
+            if line in (None, revision):
+                reached, line, merged = own, next(iter(parents), ""), parents[1:]
+            else:
+                reached, merged = landed.get(revision, own), parents
+            for parent in merged:
+                landed[parent] = earlier(landed.get(parent, reached), reached)
+            yield revision, reached
+        page += 1
 
 
 def _git(source: Path, *args: str) -> subprocess.CompletedProcess[str]:

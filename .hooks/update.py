@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +19,7 @@ from local_edits import refusal_reason
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
-from release_history import StaleRelease, ordered
+from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
 from submodules import update_submodules
 from update_gates import validate_gates
 from update_notices import newer_notice, stale_error
@@ -37,8 +36,6 @@ from update_runner import (
     update_blocker,
     uv_run,
 )
-
-COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 
 UPSTREAM = "sgaabdu4/hard-eng"
 REPOSITORY = f"https://github.com/{UPSTREAM}.git"
@@ -125,45 +122,14 @@ def verified_revision(revision: str) -> bool:
     )
 
 
-def earlier(first: str, second: str) -> str:
-    """The earlier of two commit times; an unknown time wins, so its check refuses."""
-    if not (first and second):
-        return ""
-    return min(first, second, key=datetime.fromisoformat)
-
-
 def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
-    """Each commit of upstream main after `previous`, newest first, as its id and the time it reached main: the commit time of main's first-parent commit that first holds it."""
-    page = 1
-    line: str | None = None
-    landed: dict[str, str] = {}
-    while True:
-        commits = github_json(
+    """Each commit of upstream main after `previous`, newest first, as its id and the time it reached main."""
+    return reached_main(
+        previous,
+        lambda page: github_json(
             f"repos/{UPSTREAM}/commits?sha=main&per_page=100&page={page}"
-        )
-        if not isinstance(commits, list):
-            raise TypeError("GitHub commits response must be a list")
-        if not commits:
-            return
-        for commit in commits:
-            if not isinstance(commit, dict):
-                raise TypeError("GitHub commit must be an object")
-            revision = commit["sha"]
-            if revision == previous:
-                return
-            if not isinstance(revision, str) or not COMMIT_ID.fullmatch(revision):
-                raise ValueError("GitHub returned an invalid commit")
-            committed = commit.get("commit")
-            own = str(committed["committer"]["date"]) if committed else ""
-            parents = [str(parent["sha"]) for parent in commit.get("parents", [])]
-            if line in (None, revision):
-                reached, line, merged = own, next(iter(parents), ""), parents[1:]
-            else:
-                reached, merged = landed.get(revision, own), parents
-            for parent in merged:
-                landed[parent] = earlier(landed.get(parent, reached), reached)
-            yield revision, reached
-        page += 1
+        ),
+    )
 
 
 def latest_verified(previous: str) -> str | None:
