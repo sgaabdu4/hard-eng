@@ -319,8 +319,8 @@ class Freshness:
         output.write("x v0.1.0\n")
         return SimpleNamespace(returncode=0)
 
-    def run(self, runner: ModuleType) -> bool:
-        group: Group = {"path": ".", "checks": [FRESHNESS]}
+    def run(self, runner: ModuleType, path: str = ".") -> bool:
+        group: Group = {"path": path, "checks": [FRESHNESS]}
         return runner.run_gate(group, FRESHNESS, 60, threading.Lock(), [group], None)
 
 
@@ -422,3 +422,16 @@ def test_a_docs_change_keeps_a_file_with_content_in_the_scan(
         "--exclude=/b.py",
         "--exclude=/c.py",
     ]
+
+
+def test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_changes(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = Freshness(runner, monkeypatch)
+    member = runner.ROOT / "member"
+    member.mkdir()
+    (member / "pyproject.toml").write_text("[project]\nname = 'member'\n")
+    assert not tree.run(runner, "member")
+    (runner.ROOT / "uv.lock").write_text("version = 2\n")
+    assert not tree.run(runner, "member")
+    assert tree.runs == 2

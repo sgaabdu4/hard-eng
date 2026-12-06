@@ -460,6 +460,14 @@ def freshness_plan(
         for name in listed_names(directory)
         if Path(name).name in UV_INPUTS and (directory / name).is_file()
     }
+    top = root.resolve()
+    above = {
+        str(path.relative_to(top)): file_digest(path)
+        for folder in directory.resolve().parents
+        if folder.is_relative_to(top)
+        for path in (folder / name for name in sorted(UV_INPUTS))
+        if path.is_file()
+    }
     settings = {
         str(path): file_digest(path) for path in uv_user_settings() if path.is_file()
     }
@@ -474,6 +482,7 @@ def freshness_plan(
         command,
         gate.get("holds", []),
         inputs,
+        above,
         settings,
         environment,
         release_cutoff(),
