@@ -1,7 +1,7 @@
 import json
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .api import TrelloError
@@ -18,7 +18,9 @@ FIELDS = (
     "privacy",
     "clientPattern",
     "checkedLabel",
+    "errorTracker",
 )
+TRACKER_FIELDS = ("url", "organization", "project")
 REQUIRED_LISTS = ("todo", "doing", "testing", "done")
 OPTIONAL_LISTS = ("urgent", "discuss")
 LIST_NAMES = {
@@ -67,6 +69,7 @@ class Config:
     privacy: tuple[re.Pattern[str], ...]
     client: re.Pattern[str] | None = None
     checked_label: str = ""
+    error_tracker: dict[str, str] = field(default_factory=dict[str, str])
 
     def refuse_private(self, body: str) -> None:
         if EMAIL.search(body):
@@ -137,6 +140,19 @@ def string_map(value: Json, name: str, keys: tuple[str, ...] = ()) -> dict[str, 
     if unknown:
         raise TrelloError(f"trello.json: unknown {name} entry: {', '.join(unknown)}")
     return {k: v for k, v in value.items() if isinstance(v, str)}
+
+
+def check_tracker(value: Json) -> dict[str, str]:
+    if value is None:
+        return {}
+    tracker = string_map(value, "errorTracker", TRACKER_FIELDS)
+    if sorted(tracker) != sorted(TRACKER_FIELDS) or not tracker["url"].startswith(
+        "https://"
+    ):
+        raise TrelloError(
+            "trello.json: errorTracker needs url (https), organization and project"
+        )
+    return tracker
 
 
 def check_lists(lists: dict[str, str]) -> None:
@@ -289,4 +305,5 @@ def load_config(root: Path) -> Config:
         checked_label=name_field(data, "checkedLabel")
         if "checkedLabel" in data
         else "",
+        error_tracker=check_tracker(data.get("errorTracker")),
     )

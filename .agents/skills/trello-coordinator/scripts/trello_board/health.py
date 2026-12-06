@@ -1,0 +1,232 @@
+import json
+import re
+import subprocess
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .api import OPENER, TrelloError
+from .board import Snapshot
+from .config import Config
+from .secrets import TRACKER_TOKEN, Place, git
+from .shapes import Json, Obj, obj, objs, parse_time, text
+
+GATES = "hard-eng.gates.json"
+MERGED_FOR = timedelta(hours=1)
+CARD_NUMBER = re.compile(r"^\s*#(\d+)")
+CARD_BRANCH = re.compile(r"(?:^|/)card(\d+)(?:[-/_.]|$)")
+NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next";\s*results="true"')
+PULL_FIELDS = "number,url,title,body,headRefName,mergedAt"
+PAGE_LIMIT = 100
+SECONDS = 120
+
+
+def base_branch(root: Path) -> str:
+    try:
+        policy = obj(json.loads((root / GATES).read_text()).get("shipping"))
+    except (OSError, ValueError, AttributeError):
+        policy = {}
+    if base := text(policy.get("base")):
+        return base
+    head = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    return head.stdout.strip().removeprefix("origin/") if head.returncode == 0 else ""
+
+
+def refuse_stale_checkout(place: Place) -> None:
+    """`check` runs only in the main checkout, with `.hooks` at least as new as the base branch's."""
+    if place.root.resolve() != place.main.resolve():
+        raise TrelloError(
+            f"check runs only in the main checkout, not in a worktree; "
+            f"start the coordinator in {place.main}"
+        )
+    base = base_branch(place.root)
+    if not base:
+        return
+    fetched = git(place.root, "fetch", "--quiet", "origin", base, timeout=SECONDS)
+    if fetched.returncode:
+        raise TrelloError(
+            f"Cannot fetch origin/{base} to compare .hooks: {fetched.stderr.strip()}"
+        )
+    newest = git(
+        place.root, "log", "-1", "--format=%H", "FETCH_HEAD", "--", ".hooks"
+    ).stdout.strip()
+    if (
+        not newest
+        or git(place.root, "merge-base", "--is-ancestor", newest, "HEAD").returncode
+        == 0
+    ):
+        return
+    trees = [
+        git(place.root, "rev-parse", f"{ref}:.hooks").stdout.strip()
+        for ref in ("HEAD", "FETCH_HEAD")
+    ]
+    if trees[0] and trees[0] == trees[1]:
+        return
+    raise TrelloError(
+        f".hooks in this checkout is older than on origin/{base}; "
+        f"in the main checkout, switch to {base} and pull it, then run check again"
+    )
+
+
+def merged_pulls(root: Path) -> list[Obj]:
+    done = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--state",
+            "merged",
+            "--limit",
+            "200",
+            "--json",
+            PULL_FIELDS,
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=SECONDS,
+    )
+    if done.returncode:
+        raise TrelloError(f"gh could not list merged PRs: {done.stderr.strip()}")
+    return objs(json.loads(done.stdout))
+
+
+def card_ref(card: Obj) -> str:
+    number = CARD_NUMBER.match(text(card.get("name")))
+    return number.group(1) if number else text(card.get("shortLink"))
+
+
+def pull_of(card: Obj, pulls: list[Obj]) -> Obj | None:
+    """The newest merged PR whose branch is `card<N>-…` or whose text links the card."""
+    number = CARD_NUMBER.match(text(card.get("name")))
+    link = f"trello.com/c/{text(card.get('shortLink'))}"
+    found = [
+        pull
+        for pull in pulls
+        if link in text(pull.get("title")) + text(pull.get("body"))
+        or (
+            number is not None
+            and (branch := CARD_BRANCH.search(text(pull.get("headRefName"))))
+            and branch.group(1) == number.group(1)
+        )
+    ]
+    return max(found, key=lambda pull: text(pull.get("mergedAt")), default=None)
+
+
+def merged_in_doing(
+    config: Config,
+    snapshot: Snapshot,
+    now: datetime,
+    pulls: Callable[[], list[Obj]],
+    open_items: Callable[[str], list[str]],
+) -> list[Obj]:
+    """Each card still in Doing whose PR merged more than an hour ago and that has not moved since, with its open checklist items."""
+    doing = config.lists.get("doing")
+    cards = [
+        c for c in snapshot.cards if snapshot.lists.get(text(c.get("idList"))) == doing
+    ]
+    if not cards:
+        return []
+    merged = pulls()
+    rows: list[Obj] = []
+    for card in cards:
+        pull = pull_of(card, merged)
+        if pull is None:
+            continue
+        merged_at = parse_time(text(pull.get("mergedAt")))
+        moved = snapshot.moves.get(text(card.get("id")))
+        if now - merged_at <= MERGED_FOR or (moved and parse_time(moved) > merged_at):
+            continue
+        items: list[Json] = list(open_items(text(card.get("id"))))
+        rows.append(
+            {
+                "card": card_ref(card),
+                "name": text(card.get("name")),
+                "url": f"https://trello.com/c/{text(card.get('shortLink'))}",
+                "pull": text(pull.get("url")),
+                "mergedAt": text(pull.get("mergedAt")),
+                "openItems": items,
+            }
+        )
+    return rows
+
+
+def fetch_page(url: str, token: str) -> tuple[list[Json], str]:
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    with OPENER.open(request, timeout=SECONDS) as response:
+        rows = json.load(response)
+        following = NEXT_PAGE.search(response.headers.get("Link", ""))
+    return (rows if isinstance(rows, list) else []), (
+        following.group(1) if following else ""
+    )
+
+
+def unresolved_issues(
+    tracker: dict[str, str],
+    token: str,
+    fetch: Callable[[str, str], tuple[list[Json], str]],
+) -> int:
+    """The number of unresolved issues in the tracker's project, counted over every page."""
+    organization = urllib.parse.quote(tracker["organization"], safe="")
+    project = urllib.parse.quote(tracker["project"], safe="")
+    url = (
+        f"{tracker['url'].rstrip('/')}/api/0/projects/{organization}/{project}/issues/"
+        "?query=is%3Aunresolved&limit=100"
+    )
+    total = 0
+    for _ in range(PAGE_LIMIT):
+        rows, url = fetch(url, token)
+        total += len(rows)
+        if not url:
+            return total
+    raise TrelloError(
+        f"The error tracker has more than {PAGE_LIMIT * 100} unresolved issues"
+    )
+
+
+def health_report(
+    config: Config,
+    snapshot: Snapshot,
+    now: datetime,
+    root: Path,
+    open_items: Callable[[str], list[str]],
+    token: str,
+) -> Obj:
+    """Merged cards left in Doing, the tracker's unresolved total and what was not read; healthy only when none is left, each read worked and nothing is unresolved."""
+    not_checked: list[Json] = []
+    unread = False
+    try:
+        merged = merged_in_doing(
+            config, snapshot, now, lambda: merged_pulls(root), open_items
+        )
+    except (TrelloError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        merged, unread = [], True
+        not_checked.append(f"Merged cards in Doing: {error}")
+    errors: list[Json] = []
+    tracker = config.error_tracker
+    if not tracker:
+        not_checked.append("Error tracker: trello.json names none")
+    elif not token:
+        raise TrelloError(
+            f".env.trello.local does not set {TRACKER_TOKEN}, which errorTracker in trello.json needs"
+        )
+    else:
+        try:
+            count = unresolved_issues(tracker, token, fetch_page)
+        except (OSError, ValueError) as error:
+            unread = True
+            not_checked.append(f"Error tracker: {error}")
+        else:
+            name = f"{tracker['organization']}/{tracker['project']}"
+            errors.append({"project": name, "unresolved": count})
+    unresolved = sum(int(obj(row).get("unresolved") or 0) for row in errors)
+    quiet = not merged and not unread and unresolved == 0
+    return {
+        "mergedInDoing": list[Json](merged),
+        "unresolvedErrors": errors,
+        "notChecked": not_checked,
+        "healthy": quiet,
+    }
