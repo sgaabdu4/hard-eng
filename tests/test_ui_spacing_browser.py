@@ -482,3 +482,174 @@ def test_a_tall_cell_spanning_rows_beside_a_column_of_equal_cells_starts_no_unev
         tmp_path, site, browser, repro_page(body), width=390, design=REPRO_SCALE
     )
     assert found(record, "uneven-gap") == []
+
+
+FIGURES = '<main style="padding:16px"><dl style="display:grid;grid-template-columns:repeat(3,1fr);margin:0">{cells}</dl></main>'
+FIGURE = '<div style="padding:0 24px;{style}"><dt>{label}</dt><dd style="margin:2px 0 0;font-size:26px">{value}</dd></div>'
+
+
+def figures(
+    tmp_path: Path, site: str, browser: ModuleType, cells: str
+) -> list[tuple[object, ...]]:
+    page = repro_page(FIGURES.format(cells=cells))
+    record = measure_page_text(tmp_path, site, browser, page, design=REPRO_SCALE)
+    return [
+        (item["what"], item.get("side"), item["values"])
+        for item in found(record, "part-drift")
+    ]
+
+
+def test_a_first_column_without_its_left_inset_is_not_drift(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rule = "border-right:1px solid #ddd;"
+    cells = "".join(
+        FIGURE.format(style=style, label=label, value=value)
+        for style, label, value in (
+            (rule + "padding-left:0", "Goal", "40"),
+            (rule, "Done", "14"),
+            ("", "Left", "26"),
+        )
+    )
+    assert figures(tmp_path, site, browser, cells) == []
+
+
+def test_one_padded_cell_off_the_other_padded_cells_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    styles = ("padding-left:0", "", "", "padding-left:0", "padding-left:32px", "")
+    cells = "".join(
+        FIGURE.format(style=style, label=f"Item {n}", value=n)
+        for n, style in enumerate(styles, 1)
+    )
+    assert figures(tmp_path, site, browser, cells) == [
+        ("padding", "left", [24, 24, 32, 24])
+    ]
+
+
+CARD_ROW = '<main style="padding:16px"><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px">{cards}</div></main>'
+ROW_CARD = '<article style="border:1px solid #ccc;border-radius:12px;padding:{pad}"><h2>{title}</h2><p>Text</p></article>'
+
+
+def card_row(*pads: str) -> str:
+    cards = "".join(
+        ROW_CARD.format(pad=pad, title=title)
+        for pad, title in zip(pads, ("One", "Two", "Three"), strict=True)
+    )
+    return CARD_ROW.format(cards=cards)
+
+
+def drifts(
+    tmp_path: Path, site: str, browser: ModuleType, body: str
+) -> list[tuple[object, ...]]:
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+    )
+    return [
+        (item["what"], item.get("side"), item["values"])
+        for item in found(record, "part-drift")
+    ]
+
+
+def test_one_card_in_a_row_with_less_top_padding_is_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = card_row("24px 16px 16px", "24px 16px 16px", "16px")
+    assert drifts(tmp_path, site, browser, body) == [("padding", "top", [24, 24, 16])]
+
+
+TALLY = (
+    '<main style="padding:16px"><div style="width:280px;padding:16px 20px;border:1px solid #ccc">'
+    '<div><h3 style="margin:0;font-size:15px">Visits this week</h3></div>'
+    '<div style="margin-top:4px"><p style="font-size:26px">1 of 10</p></div>'
+    '<div role=progressbar aria-valuenow=10 aria-label=Visits style="margin-top:12px;height:10px;background:#eee"><div style="width:10%;height:10px;background:#333"></div></div>'
+    '<p style="margin-top:8px;font-size:13px">One done</p></div></main>'
+)
+TOOLBAR = (
+    '<main style="padding:16px"><div style="display:flex;justify-content:space-between;height:44px"><p>Count line</p><button>Add</button></div>'
+    '<div style="margin-top:16px;padding:12px 16px;border:1px solid #ccc;border-radius:16px;background:#f4f4f4">Notice text</div>'
+    '<div role=tablist style="display:flex;gap:24px;margin-top:20px;height:44px"><button role=tab>Today</button><button role=tab>Later</button></div>'
+    '<div style="display:grid;margin-top:20px;height:200px"><p>Content</p></div></main>'
+)
+
+
+def gaps_of(tmp_path: Path, site: str, browser: ModuleType, body: str) -> list[object]:
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), width=1280, design=REPRO_SCALE
+    )
+    return [item["gaps"] for item in found(record, "uneven-gap")]
+
+
+def test_a_bar_or_a_card_among_plain_blocks_starts_no_uneven_gap(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert gaps_of(tmp_path, site, browser, TALLY + TOOLBAR) == []
+
+
+def test_three_plain_blocks_with_uneven_gaps_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    blocks = "".join(
+        f'<div style="margin-top:{top}px">Block {n}</div>'
+        for n, top in ((1, 0), (2, 16), (3, 24))
+    )
+    assert gaps_of(
+        tmp_path, site, browser, f'<main style="padding:16px">{blocks}</main>'
+    ) == [[16, 24]]
+
+
+def test_three_cards_in_one_row_with_unequal_side_padding_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = card_row("16px", "16px 24px", "16px")
+    assert drifts(tmp_path, site, browser, body) == [("padding", "right", [16, 24, 16])]
+
+
+TWO_CARDS = '<main style="padding:16px"><div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px">{cards}</div></main>'
+
+
+@pytest.mark.parametrize(
+    ("body", "drift"),
+    [
+        (
+            TWO_CARDS.format(
+                cards=ROW_CARD.format(pad="16px", title="One")
+                + ROW_CARD.format(pad="16px 24px", title="Two")
+            ),
+            ("padding", "right", [16, 24]),
+        ),
+        (
+            card_row("16px 16px 16px 32px", "16px", "16px"),
+            ("padding", "left", [32, 16, 16]),
+        ),
+        (card_row("16px", "16px 0", "16px"), ("padding", "right", [16, 0, 16])),
+    ],
+)
+def test_padded_row_edge_cards_and_a_bare_middle_card_are_still_compared(
+    body: str,
+    drift: tuple[object, ...],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    assert drifts(tmp_path, site, browser, body) == [drift]
+
+
+BLOCKS = '<main style="padding:16px">{a}{b}</main>'
+TOOLBAR_ROW = '<div style="display:flex;justify-content:space-between;gap:{gap}px"><div>Count line</div><div>Action</div></div>'
+PANELS = '<div style="display:grid;grid-template-columns:2fr 1fr;gap:20px;margin-top:20px"><div style="background:#eee;height:120px">Panel one</div><div style="background:#eee;height:120px">Panel two</div></div>'
+
+
+@pytest.mark.parametrize(
+    ("second", "drift"),
+    [(PANELS, []), (TOOLBAR_ROW.format(gap=20), [("gap", None, [24, 20])])],
+)
+def test_a_toolbar_and_a_panel_grid_are_not_one_part_while_two_toolbars_are(
+    second: str,
+    drift: list[tuple[object, ...]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    body = BLOCKS.format(a=TOOLBAR_ROW.format(gap=24), b=second)
+    assert drifts(tmp_path, site, browser, body) == drift
