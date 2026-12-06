@@ -1,10 +1,11 @@
 """A calibration control that the judge graded as expected is not asked again for the same full prompt and judge; a changed rubric, a misgrade and the report are always asked."""
 
+from argparse import Namespace
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from agent_checks import Run, Ungraded, judge_rubric
+from agent_checks import Run, Ungraded, calibration, judge_rubric
 from judge_cache import Calibrated
 
 CONTROLS = {"approve": ("\nREPORT: right", True), "deny": ("\nREPORT: wrong", False)}
@@ -75,3 +76,9 @@ def test_without_a_cache_every_control_is_asked(tmp_path: Path) -> None:
     for _ in range(2):
         judge_rubric(fixture, "Rubric.", CONTROLS, KEYS, "\nREPORT: right", "it")
     assert asked == ["approve", "deny", "report"] * 2
+
+
+def test_the_cache_keys_on_the_model_the_run_reports() -> None:
+    options = Namespace(client="codex", model="gpt-6-astra", effort="high")
+    old = calibration(options, "gpt-6-astra-2026-11").key("p", True)
+    assert old != calibration(options, "gpt-6-astra-2027-01").key("p", True)

@@ -800,9 +800,9 @@ def judge_grade(
     return verdict if isinstance(verdict, dict) else None
 
 
-def calibration(options: argparse.Namespace) -> Calibrated:
+def calibration(options: argparse.Namespace, used: str) -> Calibrated:
     common = SOURCE / git(SOURCE, "rev-parse", "--git-common-dir")
-    who = (options.client, options.model, options.effort)
+    who = (options.client, used, options.effort)
     return Calibrated(common / "hard-eng/judge-calibration", who)
 
 
@@ -855,7 +855,9 @@ def execute(
             grade,
             evidence / "events.jsonl",
             options.installed,
-            calibration(options) if options.judge else None,
+            calibration(options, used if isinstance(used, str) else options.model)
+            if options.judge
+            else None,
         )
         try:
             failures = case.judge(result)
