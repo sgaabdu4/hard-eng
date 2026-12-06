@@ -12,6 +12,7 @@ A test, screen change or new route, screen or message file never fails when its 
 - Filled row = an acceptance row with no `[TODO:` in it.
 - Rows commit = the first commit where the plan has a filled row. When the plan at the branch point has a filled row, the rows commit is the branch point.
 - Screen change = a commit that changes a `ui_paths` file in a way that the visible-change test of the [`ship` UI evidence check](../../he-ship/references/checks.md#ui-evidence-in-the-pr) counts. A test file never counts. If you cannot tell, commit the mock lines first.
+- Named file = a path in backticks in the plan's Acceptance + steps section. A `path::test` name names its path. A path that ends in `/` names each file below it.
 
 ## Order
 
@@ -55,3 +56,26 @@ A test, screen change or new route, screen or message file never fails when its 
   - Fails: the branch adds `web/views/star-map.tsx`, `web/main.tsx` imports it, and no plan says `star map`.
   - Passes: an Acceptance row says `Star map shows each planet → …`.
   - Not read: `web/views/field-bits.tsx`, which only files in `web/views/` import.
+
+## Hotfix
+
+- Use a `Hotfix:` plan when the person asks you to make a hotfix, or to ship this fix alone and ahead of other work. Under `Status:`, write `Hotfix: "<their words>" — <place>`. On the next line, write `Follow-up: <plan path>`, or `Follow-up: None — <reason>`.
+- Write `Follow-up: None` only when the same-cause search ([he-learn](../../he-learn/SKILL.md)) found no other place and no prevention is needed. Say so on the `Same cause:` line.
+- Else the `Same cause:` line lists the places found and names the follow-up plan as the owner of their fixes and the prevention. Unlike the usual he-learn rule, the hotfix branch does not fix them. The hotfix branch adds the follow-up plan, and that plan may stay Draft.
+- The hotfix fixes only the reported bug. For an escaped bug, commit the plan's rows first, then the failing case, then the fix ([he-learn](../../he-learn/SKILL.md)).
+- The hotfix branch is the branch that adds the `Hotfix:` line. On it, `check` fails:
+  - a hotfix plan whose `Hotfix:` line has no quote, or that has no `Follow-up:` line;
+  - a changed file that is not a named file of the hotfix plan;
+  - more than 6 changed files;
+  - more than 200 changed lines, added plus removed.
+- The last three use the net change from the branch point to the tip. These files are exempt from all three; they need no name in the steps and do not count: each plan file (the root `PLAN.md`, or a `PLAN.md` below `features/`), and each capture file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.pdf`, `.mp4`, `.mov` or `.webm`) at any depth below the folder of a `PLAN.md` under `features/`.
+- After the hotfix merges, a later branch that changes a named file of the hotfix fails while the follow-up plan in its tree is not Complete. Only the follow-up's own branch edits the follow-up plan, and `check` passes a branch that does. Do not edit it in other work to get past the check; that work waits. With `Follow-up: None`, later branches may change the hotfix's files.
+  - Fails: the hotfix branch changes `src/cart.ts` and `src/tax.ts`, and the steps name only `src/cart.ts`.
+  - Fails: a later branch changes `src/cart.ts` while the follow-up plan is Draft.
+  - Passes: the follow-up's branch changes `src/cart.ts` and edits the follow-up plan.
+
+## Review briefs
+
+- Each review for defects in code runs through `challenge`, whatever model or tool runs it. `challenge` applies the Code Review skill. When a plan uses a fresh verifier subagent, the verifier itself starts the `challenge` command as its review, and runs the change's tests and E2E journeys.
+- A review of another kind, such as a security review, uses its own skill, not `challenge`.
+- A brief may ask the builder or verifier to start `challenge` again after each fix until a run is clean. For a code-defect review, a brief never asks for a loop, rounds or an audit outside `challenge`. `check` does not test briefs.

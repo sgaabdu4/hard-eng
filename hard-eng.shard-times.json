@@ -193,6 +193,7 @@
   "tests/test_plan_coverage.py": 250,
   "tests/test_plan_e2e.py": 1300,
   "tests/test_plan_features.py": 800,
+  "tests/test_plan_hotfix.py": 500,
   "tests/test_plan_order.py": 1500,
   "tests/test_plan_parent.py": 3748,
   "tests/test_plan_runs.py": 241,

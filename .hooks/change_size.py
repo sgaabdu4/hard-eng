@@ -877,7 +877,7 @@ def judged_plans(
 def judged_stage(
     root: Path, base: str | None, stage: str | None, *, quick: bool = True
 ) -> str:
-    """The stage that validate_plans reaches; a full check also runs the branch history and parent progress checks beside it, which the hooks that run often skip; a pass is kept per state, so a repeat at that state reads no history. A failing run is judged again without its reformatted old plans."""
+    """The stage that validate_plans reaches; a full check also runs the branch history, hotfix and parent progress checks beside it, which the hooks that run often skip; a pass is kept per state, so a repeat at that state reads no history. A failing run is judged again without its reformatted old plans."""
     if quick:
         with keeping("references"):
             return _validated(root, base, stage)
@@ -899,11 +899,13 @@ def judged_stage(
 
 
 def _history(root: Path, point: str | None) -> list[Callable[[], object]]:
+    from plan_hotfix import hotfix_problem
     from plan_order import order_problem
     from plan_progress import progress_check
 
     return [
         lambda: order_problem(root, point),
+        lambda: hotfix_problem(root, point),
         lambda: progress_check(root, point),
     ]
 
