@@ -153,3 +153,30 @@ def test_each_embedded_folder_records_its_source_and_license() -> None:
         assert re.fullmatch(r"[0-9a-f]{40}", source["commit"])
         assert (folder / "LICENSE").is_file()
         assert not list(folder.rglob("SKILL.md"))
+
+
+def routed(text: str) -> set[str]:
+    return {
+        "/".join(target.split("/")[:3])
+        for target in re.findall(r"\]\((references/official/[^)#\s]+)[^)]*\)", text)
+    }
+
+
+def test_each_official_row_names_its_folder_and_the_differences_ours_keeps() -> None:
+    skill = SOURCE / ".agents/skills/supabase-backend"
+    text = (skill / "SKILL.md").read_text()
+    route = text.split("## Route", 1)[1].split("\n## ", 1)[0]
+    embedded = {
+        folder.relative_to(skill).as_posix()
+        for folder in official_skills.folders(SOURCE)
+        if skill in folder.parents
+    }
+    assert routed(route) == embedded
+    official_rows = [row for row in route.splitlines() if routed(row)]
+    assert all("; ours: " in row for row in official_rows), official_rows
+    assert "wins on conflict" not in route
+    assert "](references/official-differences.md)" in route
+    assert routed("[x](references/official/demo/guide.md#part)") == {
+        "references/official/demo"
+    }
+    assert routed("[x](references/demo.md)") == set()

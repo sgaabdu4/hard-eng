@@ -19,7 +19,7 @@ Track every schema change in Git so staging, production, and fresh clones reprod
 
 - Pin the Supabase CLI version in CI (`supabase/setup-cli` with SHA-pinned action + explicit `version`).
 - CLI v3 flags and config:
-  - Pass `--remote="$SUPABASE_PROJECT_REF" --yes` directly (for example `supabase db push --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase functions deploy --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase secrets set --remote="$SUPABASE_PROJECT_REF" --env-file ... --yes`) — CLI v3 defaults `db push` to local without `--remote`, deprecates `--project-ref`, and requires `--yes` in non-interactive / agent runs. Prefer project-scoped access tokens over legacy account-wide tokens.
+  - Pass `--remote="$SUPABASE_PROJECT_REF" --yes` directly (for example `supabase db push --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase functions deploy --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase secrets set --remote="$SUPABASE_PROJECT_REF" --env-file ... --yes`) — CLI v3 defaults `db push` to local without `--remote`, deprecates `--project-ref`, and requires `--yes` in non-interactive CI runs. Prefer project-scoped access tokens over legacy account-wide tokens.
   - `supabase/config.jsonc` (alongside `supabase/config.toml`) is detected by Hard Eng for conditional Supabase support.
   - Seed buckets and `[db.vault]` entries belong in declarative project config rather than manual dashboard clicks; never commit plaintext secrets in `config.toml` / `config.jsonc` (reference `env(VAR_NAME)` instead).
 
