@@ -647,9 +647,13 @@ def _verify_gitlab_files(
     files: list[dict[str, JsonValue]] | None,
     merged_sha: str | None,
 ) -> None:
-    from ship_scope import plan_in
+    from ship_scope import deferred_problem, plan_in
     from ui_proof import ui_evidence
 
+    if stage == "delivered" and (
+        problem := deferred_problem(resolved_root, resolved_plan, pull.base_ref)
+    ):
+        raise ShippingError(problem)
     if not (policy["ui_paths"] or (stage == "delivered" and resolved_plan is None)):
         return
     if files is None:

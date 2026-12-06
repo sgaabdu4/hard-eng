@@ -756,7 +756,13 @@ def check(
 
         if verify_plan:
             plan_stage = change_size.judged_stage(ROOT, base, plan_stage)
-        validate_rules(ROOT, base, shard != "merge", full=not quick, stage=plan_stage)
+        changed_file_rules(
+            validate_rules(
+                ROOT, base, shard != "merge", full=not quick, stage=plan_stage
+            ),
+            quick,
+            verify_plan,
+        )
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
         stop_keeping("listings")
@@ -778,6 +784,14 @@ def check(
 
             mark_shard(ROOT, shard, False)
         return int(failed)
+
+
+def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
+    """Only the full check reads the test projects of the changed plans."""
+    if verify_plan and not quick:
+        from plan_runs import staging_skip_check
+
+        staging_skip_check(ROOT, changed)
 
 
 def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> None:
