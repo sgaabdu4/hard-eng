@@ -243,7 +243,7 @@
   "tests/test_shellcheck_directives.py": 576,
   "tests/test_shellcheckrc.py": 458,
   "tests/test_ship_actions.py": 24512,
-  "tests/test_ship_cleanup.py": 7092,
+  "tests/test_ship_cleanup.py": 9100,
   "tests/test_ship_cleanup_submodules.py": 2950,
   "tests/test_ship_commits.py": 1956,
   "tests/test_ship_freshness.py": 6947,
@@ -348,5 +348,6 @@
   "tests/test_updates.py": 133422,
   "tests/test_uv_binary.py": 4649,
   "tests/test_verified_release.py": 13,
-  "tests/test_workflow_shell.py": 84
+  "tests/test_workflow_shell.py": 84,
+  "tests/test_worktree_cleanup.py": 3800
 }

@@ -1,0 +1,405 @@
+"""What `ship cleanup` removes beside the task worktree: each removed worktree's local stack, merged worktrees that no session uses, and old backend image tags of this project that nothing uses."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import NamedTuple
+
+NAME_FILE = ".local-stack/name"
+NAME_SHAPE = re.compile(r"ls(?:[0-9a-f]{8}|-[1-9][0-9]*-[1-9][0-9]*)")
+FOLDER_LABELS = {
+    "com.supabase.cli.project": "com.supabase.cli.workdir",
+    "com.docker.compose.project": "com.docker.compose.project.working_dir",
+}
+STACK_STATE = frozenset(
+    {
+        "!! .local-stack/",
+        "!! .local-stack.appwrite.json",
+        "!! supabase/.branches/",
+        "!! supabase/.temp/",
+    }
+)
+IDLE_SECONDS = 24 * 3600
+TIMEOUT = 120
+DIFF_MARK = re.compile(r"(?m)^[+ -]")
+SUPABASE_LIMIT = "Supabase images: not checked, because no command lists the images that a Supabase CLI version uses"
+
+
+class Ran(NamedTuple):
+    code: int
+    out: str
+
+
+class Action(NamedTuple):
+    what: str
+    commands: list[list[str]]
+
+
+class Plan(NamedTuple):
+    actions: list[Action]
+    kept: list[str]
+
+
+Runner = Callable[[list[str], Path], Ran]
+
+
+def run_command(command: list[str], cwd: Path) -> Ran:
+    try:
+        done = subprocess.run(
+            command,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return Ran(127, str(error))
+    return Ran(done.returncode, done.stdout if done.returncode == 0 else done.stderr)
+
+
+def _name(worktree: Path) -> str | None:
+    try:
+        return (worktree / NAME_FILE).read_text().strip()
+    except OSError:
+        return None
+
+
+def stack_commands(worktree: Path, others: list[Path], run: Runner) -> list[list[str]]:
+    """The commands that remove the worktree's own stack, found by exact label; a ValueError names why the worktree must stay."""
+    from local_stack import SCRIPT
+
+    name = _name(worktree)
+    if name is None or not (worktree / SCRIPT).is_file():
+        return []
+    if not NAME_SHAPE.fullmatch(name):
+        raise ValueError(
+            f"its stack name `{name[:40]}` is not one the start script makes"
+        )
+    if any(_name(other) == name for other in others):
+        raise ValueError(f"another checkout uses the stack name `{name}`")
+    found: dict[str, list[str]] = {"container": [], "volume": [], "network": []}
+    home = worktree.resolve()
+    for label, folder_label in FOLDER_LABELS.items():
+        listed = _docker(
+            run,
+            worktree,
+            "ps",
+            "-a",
+            "--filter",
+            f"label={label}={name}",
+            "--format",
+            f'{{{{.ID}}}}\t{{{{.Label "{folder_label}"}}}}',
+        )
+        for line in listed.splitlines():
+            ident, _, folder = line.partition("\t")
+            if folder and not Path(folder).resolve().is_relative_to(home):
+                raise ValueError(f"its stack `{name}` runs from {folder}")
+            found["container"].append(ident)
+        for kind in ("volume", "network"):
+            found[kind] += _docker(
+                run, worktree, kind, "ls", "-q", "--filter", f"label={label}={name}"
+            ).split()
+    removal = {
+        "container": ["docker", "rm", "-f", "-v"],
+        "volume": ["docker", "volume", "rm"],
+        "network": ["docker", "network", "rm"],
+    }
+    return [
+        [*removal[kind], *dict.fromkeys(items)]
+        for kind, items in found.items()
+        if items
+    ]
+
+
+def _docker(run: Runner, cwd: Path, *args: str) -> str:
+    done = run(["docker", *args], cwd)
+    if done.code:
+        raise ValueError(
+            f"Docker did not answer `docker {args[0]}` ({done.out.strip()[:120]}); start Docker and run cleanup again"
+        )
+    return done.out
+
+
+def stop_stack(
+    worktree: Path, coordinator: Path, run: Runner | None = None
+) -> set[str]:
+    """Stop and remove the task worktree's own local stack before its worktree goes; any doubt keeps the worktree. Returns the images its compose files pin."""
+    from ship_actions import worktrees
+
+    run = run or run_command
+    others = [
+        Path(record["worktree"])
+        for record in worktrees(coordinator)
+        if Path(record["worktree"]).resolve() != worktree.resolve()
+    ]
+    try:
+        commands = stack_commands(worktree, others, run)
+    except ValueError as error:
+        raise ValueError(f"Cleanup keeps {worktree}: {error}") from error
+    for command in commands:
+        done = run(command, worktree)
+        if done.code:
+            raise ValueError(
+                f"Cleanup keeps {worktree}: `{' '.join(command[:3])}` failed: {done.out.strip()[:200]}"
+            )
+    if commands:
+        print(f"Removed the local stack `{_name(worktree)}` of {worktree}", flush=True)
+    return pins(worktree)
+
+
+def busy_folders(run: Runner) -> list[Path] | None:
+    """The working folder of each running process this user can see, or None when `lsof` gives no answer."""
+    done = run(["lsof", "-a", "-d", "cwd", "-F", "n"], Path.cwd())
+    folders = [Path(line[1:]) for line in done.out.splitlines() if line[:2] == "n/"]
+    return folders or None
+
+
+def merged(root: Path, base: str, branch: str, run: Runner) -> bool:
+    """Hard Eng merges by rebase, so a merged branch has commits of its own whose patches all reached the base."""
+    cherry = run(["git", "cherry", base, branch], root)
+    lines = cherry.out.splitlines()
+    return cherry.code == 0 and bool(lines) and all(line[:2] == "- " for line in lines)
+
+
+def _recent(worktree: Path, git_dir: Path, now: float) -> bool:
+    marks = [
+        git_dir / "index",
+        git_dir / "logs/HEAD",
+        *(worktree / ".hard-eng/sessions").glob("*.json"),
+    ]
+    return any(
+        mark.is_file() and now - mark.stat().st_mtime < IDLE_SECONDS for mark in marks
+    )
+
+
+def _keep_reason(
+    root: Path,
+    record: dict[str, str],
+    base: str,
+    busy: list[Path],
+    run: Runner,
+    now: float,
+) -> str:
+    from ship_actions import checkout_work, submodule_work
+
+    path = Path(record["worktree"])
+    branch = record.get("branch", "").removeprefix("refs/heads/")
+    git_dir = Path(run(["git", "rev-parse", "--absolute-git-dir"], path).out.strip())
+    checks: list[tuple[Callable[[], bool], str]] = [
+        (lambda: "locked" in record or "prunable" in record, "it is locked or gone"),
+        (lambda: not branch, "it has no branch"),
+        (lambda: not merged(root, base, branch, run), "its branch is not merged"),
+        (
+            lambda: any(folder.is_relative_to(path.resolve()) for folder in busy),
+            "a running process works in it",
+        ),
+        (
+            lambda: (git_dir / "index.lock").exists() or _recent(path, git_dir, now),
+            "a session used it in the last 24 hours",
+        ),
+        (lambda: bool(checkout_work(path)), "it holds uncommitted or ignored work"),
+        (lambda: bool(submodule_work(path)), "a submodule holds work"),
+        (
+            lambda: _holds_submodules(path, git_dir, run),
+            "git refuses to remove it: working trees containing submodules cannot be moved or removed",
+        ),
+    ]
+    return next((why for failed, why in checks if failed()), "")
+
+
+def _holds_submodules(path: Path, git_dir: Path, run: Runner) -> bool:
+    if (git_dir / "modules").is_dir():
+        return True
+    listed = run(["git", "ls-files", "--stage", "-z"], path).out.split("\0")
+    return any(
+        (path / entry.split("\t", 1)[1] / ".git").exists()
+        for entry in listed
+        if entry.startswith("160000 ")
+    )
+
+
+def plan_tidy(
+    coordinator: Path,
+    base: str,
+    run: Runner = run_command,
+    now: float | None = None,
+    used: frozenset[str] = frozenset(),
+) -> Plan:
+    """Read-only: which merged worktrees and old backend images go, and what stays with its reason; `used` holds the images the removed task worktree pinned."""
+    from ship_actions import worktrees
+
+    records = worktrees(coordinator)
+    main = Path(records[0]["worktree"])
+    here = Path.cwd().resolve()
+    others = records[1:]
+    actions: list[Action] = []
+    kept: list[str] = []
+    stays = [Path(record["worktree"]) for record in records]
+    pinned = set(used)
+    busy = busy_folders(run) if others else []
+    for record in others:
+        path = Path(record["worktree"])
+        if busy is None:
+            kept.append(f"{path}: `lsof` gave no answer, so its use is unknown")
+            continue
+        why = (
+            "cleanup runs inside it"
+            if here.is_relative_to(path.resolve())
+            else _keep_reason(coordinator, record, base, busy, run, now or time.time())
+        )
+        stack: list[list[str]] = []
+        if not why:
+            rest = [Path(other["worktree"]) for other in records if other is not record]
+            try:
+                stack = stack_commands(path, rest, run)
+            except ValueError as error:
+                why = str(error)
+        if why:
+            kept.append(f"{path}: {why}")
+            continue
+        stays.remove(path)
+        pinned |= pins(path)
+        actions.append(
+            Action(
+                f"merged worktree {path}",
+                [*stack, ["git", "worktree", "remove", str(path)]],
+            )
+        )
+    try:
+        image_actions, limits = image_plan(main, stays, pinned, base, run)
+    except ValueError as error:
+        image_actions: list[Action] = []
+        limits = [f"images: not checked, because {error}"]
+    return Plan(actions + image_actions, kept + limits)
+
+
+def pins(root: Path) -> set[str]:
+    """The images that the compose files of the root's start script pin."""
+    found: set[str] = set()
+    for compose in _compose_files(root):
+        found |= _images(compose.read_text())
+    return found
+
+
+def _compose_files(root: Path) -> list[Path]:
+    from local_stack import COMPOSE_FILE, SCRIPT
+
+    script = root / SCRIPT
+    text = script.read_text() if script.is_file() else ""
+    return [
+        root / name for name in COMPOSE_FILE.findall(text) if (root / name).is_file()
+    ]
+
+
+def _images(text: str) -> set[str]:
+    from local_stack import IMAGE, code_lines
+
+    return {_plain(image) for image in IMAGE.findall(code_lines(text))}
+
+
+def _forms(reference: str) -> set[str]:
+    """`repo:tag` and `repo@digest` of a pin, so a pin by either form matches a listed image."""
+    name, _, digest = reference.partition("@")
+    repository = _repository(name)
+    return {
+        name if name != repository else "",
+        f"{repository}@{digest}" if digest else "",
+    } - {""}
+
+
+def _repository(name: str) -> str:
+    head, _, last = name.rpartition("/")
+    return f"{head}/{last.split(':')[0]}" if head else last.split(":")[0]
+
+
+def image_plan(
+    main: Path, roots: list[Path], used: set[str], base: str, run: Runner
+) -> tuple[list[Action], list[str]]:
+    """Image tags in a repository that the removed worktrees used, which this project once pinned, which no staying checkout pins and no container uses; another project's tag stays."""
+    from local_stack import SCRIPT
+
+    script = (main / SCRIPT).read_text() if (main / SCRIPT).is_file() else ""
+    limits = [SUPABASE_LIMIT] if "supabase" in script else []
+    repositories = {_repository(ref.partition("@")[0]) for ref in used}
+    if not repositories:
+        return [], limits
+    files = [str(path.relative_to(main)) for path in _compose_files(main)]
+    if not files:
+        return [], limits
+    history = run(["git", "log", "-p", "--format=", base, "--", *files], main)
+    if history.code:
+        raise ValueError(f"`git log` of the compose files failed: {history.out[:120]}")
+    once = set().union(*map(_forms, _images(DIFF_MARK.sub("", history.out))))
+    staying = set().union(*(_forms(ref) for root in roots for ref in pins(root)))
+    containers = set(
+        map(_plain, _docker(run, main, "ps", "-a", "--format", "{{.Image}}").split())
+    )
+    listed = _docker(
+        run,
+        main,
+        "image",
+        "ls",
+        "--digests",
+        "--format",
+        "{{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}\t{{.Size}}",
+    )
+    actions = []
+    for line in listed.splitlines():
+        repository, tag, digest, ident, size = (line.split("\t") + [""] * 5)[:5]
+        repository = _plain(repository)
+        forms = {f"{repository}:{tag}", f"{repository}@{digest}", ident}
+        if repository not in repositories or not forms & once:
+            continue
+        if forms & (staying | containers):
+            continue
+        reference = ident if tag == "<none>" else f"{repository}:{tag}"
+        actions.append(
+            Action(
+                f"image {reference} ({size})", [["docker", "image", "rm", reference]]
+            )
+        )
+    return actions, limits
+
+
+def _plain(reference: str) -> str:
+    for prefix in ("docker.io/library/", "docker.io/", "library/"):
+        if reference.startswith(prefix):
+            return reference[len(prefix) :]
+    return reference
+
+
+def apply_plan(plan: Plan, cwd: Path, run: Runner = run_command) -> list[str]:
+    """Run each action's commands in order; a failed command stops that action, which is then reported as kept."""
+    removed: list[str] = []
+    kept = list(plan.kept)
+    for action in plan.actions:
+        failed = next(
+            (done for command in action.commands if (done := run(command, cwd)).code),
+            None,
+        )
+        if failed is None:
+            removed.append(action.what)
+        else:
+            kept.append(f"{action.what}: {failed.out.strip()[:200]}")
+    return [
+        *(f"Cleanup removed {what}" for what in removed),
+        *(f"Cleanup kept {why}" for why in kept),
+    ]
+
+
+def tidy(
+    coordinator: Path,
+    base: str,
+    used: set[str] | None = None,
+    run: Runner | None = None,
+) -> None:
+    run = run or run_command
+    plan = plan_tidy(coordinator, base, run, used=frozenset(used or ()))
+    for line in apply_plan(plan, coordinator, run):
+        print(line, flush=True)
+    # Old Chrome copies: call the ci-speed `browser_engine.remove_old_browsers` here once that change lands.
