@@ -95,6 +95,108 @@ def test_a_screen_only_change_with_one_route_passes(
     assert problem is None or "2 or more routes" not in problem
 
 
+def test_a_library_change_under_a_plan_with_no_surface_route_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit
+
+    ux = REAL_UX.replace("/account, rendered", "the account page, rendered")
+    root = library_repo(tmp_path, monkeypatch, ux)
+    commit(root, "library change")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "2 or more routes" in problem
+
+
+def test_a_small_library_change_with_no_plan_needs_no_surface_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit, git
+
+    root = library_repo(tmp_path, monkeypatch, REAL_UX)
+    git(root, "checkout", "HEAD~1", "--", "PLAN.md")
+    commit(root, "library change with no plan")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and problem.startswith("Look review: no record")
+
+
+def test_a_one_route_screen_change_beside_a_library_test_and_helper_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(
+        tmp_path, design="# Design\n\n## Overview\nNavy.\n", commit_work=False
+    )
+    (root / "src/ui/Button.test.tsx").write_text("export const seen = 1;\n")
+    (root / "src/ui/format.ts").write_text(
+        "export const twice = (n: number) => n * 2;\n"
+    )
+    commit(root, "screen change with a library test and helper")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and problem.startswith("Look review: no record")
+
+
+LIBRARY_FILE: dict[str, object] = {
+    "filename": "src/ui/Button.tsx",
+    "patch": "+export const Button = () => <button>Stop</button>;",
+}
+
+
+def ship_library(root: Path, plan_text: str, after: bytes) -> str | None:
+    import ui_proof
+    from conftest import git
+
+    head = git(root, "rev-parse", "HEAD").strip()
+    url = "https://example.test/after.png"
+    return ui_proof.ship_problem(
+        root,
+        head,
+        "",
+        [LIBRARY_FILE],
+        ["src/**", "app/**"],
+        plan_text,
+        [url],
+        "main",
+        downloaded={url: after},
+    )
+
+
+def test_ship_judges_the_surface_routes_only_under_a_visual_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conftest import commit
+
+    root = library_repo(tmp_path, monkeypatch, REAL_UX)
+    commit(root, "library change")
+    after = write_clean_browser(root, route="/account")
+    planned = ship_library(root, (root / "PLAN.md").read_text(), after)
+    assert planned is not None and "2 or more routes" in planned
+    unplanned = ship_library(root, "", after)
+    assert unplanned is not None and unplanned.startswith("Look review: no record")
+
+
+def test_ship_needs_no_surface_routes_beside_an_unchanged_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conftest import commit, git
+    from test_ui_quality import UNCHANGED_UX, write_pair
+
+    root = library_repo(tmp_path, monkeypatch, UNCHANGED_UX)
+    commit(root, "library change shown unchanged")
+    base = git(root, "rev-parse", "origin/main").strip()
+    write_pair(root, base, git(root, "rev-parse", "HEAD").strip())
+    after = (root / ".hard-eng/browser/after-390.png").read_bytes()
+    unchanged = ship_library(root, (root / "PLAN.md").read_text(), after)
+    assert unchanged is not None and unchanged.startswith("Look review: no record")
+
+
 def part(pad: int, route: str) -> dict[str, object]:
     return {
         "key": ["main", "li", "", "ul", 0, 1, 0],

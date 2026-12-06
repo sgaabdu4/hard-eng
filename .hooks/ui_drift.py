@@ -51,11 +51,13 @@ def drift_problem(records: Sequence[Mapping[str, object]]) -> str | None:
 
 def library_problem(
     root: Path,
-    changed: Iterable[str],
-    routes: Sequence[str],
+    visible: Iterable[str],
+    routes: Sequence[str] | None,
     records: Sequence[Mapping[str, object]],
 ) -> str | None:
-    """A change to a shared library file shows on many screens: the plan's Surface names 2 or more routes, and each has a capture."""
+    """A visible change to a shared library file shows on many screens: the Surface of the visual plan names 2 or more routes, and each has a capture. `routes` is None when no visual plan judges the change."""
+    if routes is None:
+        return None
     from capture_fresh import ui_patterns
     from ui_proof import on_route
 
@@ -63,7 +65,7 @@ def library_problem(
     hit = next(
         (
             name
-            for name in sorted(changed)
+            for name in sorted(visible)
             if any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
         ),
         None,
@@ -99,11 +101,11 @@ def screens_problem(
     root: Path,
     head: str,
     evidence: Path,
-    changed: Iterable[str],
-    routes: Sequence[str],
+    visible: Iterable[str],
+    routes: Sequence[str] | None,
     *,
     allow_dirty: bool = False,
 ) -> str | None:
     """The drift between the current captures, then the library route rule."""
     records = current_records(root, head, evidence, allow_dirty=allow_dirty)
-    return drift_problem(records) or library_problem(root, changed, routes, records)
+    return drift_problem(records) or library_problem(root, visible, routes, records)

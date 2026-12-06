@@ -657,7 +657,7 @@ def evidence_problem(
     body: str,
     after: list[bytes],
     visible: list[str],
-    routes: Sequence[str] = (),
+    routes: Sequence[str] | None = None,
     plan_rel: str = "",
     plan_digest: str = "",
     read_point: str | None = None,
@@ -670,9 +670,9 @@ def evidence_problem(
     ):
         from ui_drift import screens_problem
 
-        if problem := measured_problem(root, head, after, routes) or screens_problem(
-            root, head, root, changed_ui, routes
-        ):
+        if problem := measured_problem(
+            root, head, after, routes or ()
+        ) or screens_problem(root, head, root, visible, routes):
             return problem
     if problem := look_problem(
         root, head, body, after, plan_rel, plan_digest, read_point
@@ -689,7 +689,7 @@ def evidence_problem(
         ),
         verify_native=verify_native,
     ):
-        return measured_problem(root, head, after, routes)
+        return measured_problem(root, head, after, routes or ())
     return None
 
 
@@ -769,6 +769,8 @@ def ship_problem(
     if not after:
         return None
     pr_files = {str(item["filename"]) for item in files}
+    reference = reference_section(plan_text)
+    visual = reference and not NOT_APPLICABLE.match(reference)
     verified_digest = plan_digest if plan_rel and plan_rel in pr_files else ""
     return evidence_problem(
         root,
@@ -776,7 +778,7 @@ def ship_problem(
         body,
         after,
         visible,
-        surface_routes(plan_text),
+        surface_routes(plan_text) if visual else None,
         plan_rel,
         verified_digest,
         merge_base(root, base_ref, head=head, base_sha=base_sha)

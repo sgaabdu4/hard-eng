@@ -475,11 +475,11 @@ def _browser_proofs(
     head: str,
     groups: list[list[str]],
     plan_routes: list[tuple[str, ...]],
-    changed: set[str],
+    visible: list[str],
     dirty_ui: bool,
     min_mtime_ns: int,
 ) -> tuple[list[set[str]], str | None]:
-    """The clean image hashes of each route group, or the first problem; then the drift between the current captures and the library route rule."""
+    """The clean image hashes of each route group, or the first problem; then the drift between the current captures and, under a visual plan, the library route rule."""
     from ui_drift import screens_problem
 
     route_hashes: list[set[str]] = []
@@ -492,7 +492,12 @@ def _browser_proofs(
         route_hashes.append(hashes)
     routes = sorted({route for group in plan_routes for route in group})
     return route_hashes, screens_problem(
-        root, head, evidence, changed, routes, allow_dirty=dirty_ui
+        root,
+        head,
+        evidence,
+        visible,
+        routes if plan_routes else None,
+        allow_dirty=dirty_ui,
     )
 
 
@@ -539,7 +544,7 @@ def local_ui_proof_problem(
     route_hashes: list[set[str]] = []
     if not native:
         route_hashes, problem = _browser_proofs(
-            root, evidence, head, groups, plan_routes, changed, dirty_ui, min_mtime_ns
+            root, evidence, head, groups, plan_routes, visible, dirty_ui, min_mtime_ns
         )
         if problem:
             return problem
