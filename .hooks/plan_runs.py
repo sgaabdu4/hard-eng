@@ -1,6 +1,7 @@
 """The E2E and Real service lines of a plan's Verification section; the form proves no truth."""
 
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -70,6 +71,8 @@ NOT_REAL = re.compile(
 )
 TEST_ENVIRONMENTS = "environments"
 NOT_TEST_PROJECTS = frozenset({"local", "production", "prod", "live", "schema"})
+HOOK_COMMANDS = frozenset({"stop", "session", "pre-push"})
+HOOK_FLAGS = frozenset({"--quick", "--commit-secrets"})
 E2E = "E2E"
 REAL = "Real service"
 REAL_HELP = (
@@ -362,6 +365,7 @@ def active_plan_errors(
         plans.newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
     errors.extend(_answer_errors(content, changed, soft))
+    errors.extend(_journey_errors(path, content, changed, soft))
     if status == "Complete":
         if any(
             marker.lower() != "x" for marker in plans.CHECKBOX_LABEL.findall(content)
@@ -397,3 +401,23 @@ def cited_run_errors(path: Path, verification: str) -> list[str]:
             f"Verification: plan E2E cites a CI run, and the plan is in no checkout: {error}"
         ]
     return [f"Verification: {error}" for error in ci_run_errors(root, text)]
+
+
+def _journey_errors(
+    path: Path, content: str, changed: bool, soft: Callable[[], bool] | None
+) -> list[str]:
+    if not (changed and "\nJourneys:" in content and plan_rules_run()):
+        return []
+    from plan_e2e import plan_stack_root
+
+    if plan_stack_root(path) is None:
+        return []
+    from plan_e2e import journey_row_errors
+
+    return journey_row_errors(path, content, soft)
+
+
+def plan_rules_run() -> bool:
+    """The stack plan rules read files, so only a full check runs them, never a hook process (Stop, session, pre-push) or a `--quick` or `--commit-secrets` check; the hooks already load this module."""
+    command = {Path(sys.argv[0]).name, *sys.argv[1:2]}
+    return not (HOOK_COMMANDS & command or HOOK_FLAGS & set(sys.argv))

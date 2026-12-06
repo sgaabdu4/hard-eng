@@ -56,6 +56,20 @@ def parent_problem(root: Path, path: Path, changed: set[str], base: str) -> None
         )
 
 
+def scope_problem(root: Path, path: Path, changed: set[str], base: str) -> None:
+    """The checks that read the files the change touches: the Parent line, and with a local stack the `Journeys:` line."""
+    from plan_runs import plan_rules_run
+
+    parent_problem(root, path, changed, base)
+    if plan_rules_run():
+        from plan_e2e import plan_stack_root
+
+        if plan_stack_root(path):
+            from plan_e2e import journey_line_problem
+
+            journey_line_problem(root, path, changed)
+
+
 def waits_on_design_only(root: Path, parent: Path) -> bool:
     """A Draft plan that would be Ready but for its design proof: judged as a Ready plan, its every fault is a `ux_reference` fault."""
     from plan_runs import active_plan_errors

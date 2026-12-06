@@ -12,7 +12,7 @@ from gate_config import (
     changed_files,
     repository_files,
 )
-from plan_parent import carried_by_steps, design_notice, may_ride_along, parent_problem
+from plan_parent import carried_by_steps, design_notice, may_ride_along, scope_problem
 from project_files import GIT_LISTING, keep
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
@@ -710,7 +710,7 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
     try:
         edited = str(path.relative_to(root)) in changed
         status = validate_plan(path, changed=edited)
-        parent_problem(root, path, changed, base)
+        scope_problem(root, path, changed, base)
         if status == "Complete" and edited:
             sections = plan_sections(path.read_text())
             references, requirements = acceptance_tests(sections)

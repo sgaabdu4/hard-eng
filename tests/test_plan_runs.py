@@ -473,6 +473,10 @@ print(*(name in sys.modules for name in ("plan_texts", "decision_lines", "plan_t
             "Prose names `Decision:` lines.\n- Review declined: app.py:1 a :: b\n",
             "True False False",
         ),
+        (
+            "Journeys: A visitor opens the notes page; the journey is new.\n",
+            "False False False",
+        ),
     ],
 )
 def test_only_a_real_answer_line_loads_the_answer_line_rules(
