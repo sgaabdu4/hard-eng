@@ -637,7 +637,7 @@ def covered_point(
     if base is None:
         if point is None:
             return None, None
-        from challenge_host import clean_start
+        from challenge_carry import clean_start
 
         return clean_start(root, point, revision, common)
     try:
@@ -867,14 +867,26 @@ def shipping_note(
     return f"{reviewed_by(record)}: {record['outcome']}{kind}"
 
 
+CARRIED_LABELS = {
+    "hard-eng-update": "across a Hard Eng update",
+    "plan-only": "across plan/docs-only commits",
+    "disjoint-rebase": "across a disjoint rebase",
+}
+
+
 def reviewed_by(record: dict[str, str]) -> str:
     """Who reviewed, for the line that shipping prints: a fresh session of the same agent and a session of the host harness are named as such."""
     reviewer, via = record["reviewer"], record.get("via")
-    carried = (
-        f", carried from {source[:12]} across a Hard Eng update"
-        if (source := record.get("carried_from"))
-        else ""
-    )
+    if source := record.get("carried_from"):
+        label = CARRIED_LABELS.get(
+            record.get("carried_reason", "hard-eng-update"),
+            CARRIED_LABELS["hard-eng-update"],
+        )
+        carried = f", carried from {source[:12]} {label}"
+    elif settled := record.get("settled_from"):
+        carried = f", settled in code from {settled[:12]}"
+    else:
+        carried = ""
     if not (fresh := record.get("fresh")):
         return (
             f"Independent review by {reviewer}"
