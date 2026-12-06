@@ -4,7 +4,6 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from plan_tests import plan_text_unchanged
 from plans import is_plan_path
 
 
@@ -57,6 +56,8 @@ def _is_unedited_plan(
     after: str,
     deleted_blobs: Sequence[str],
 ) -> bool:
+    from plan_tests import plan_text_unchanged
+
     if kind[:1] == "A":
         return any(plan_text_unchanged(old, after) for old in deleted_blobs)
     return plan_text_unchanged(_blob_text(root, point, name), after)

@@ -401,18 +401,18 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import plans
 plans.validate_plan(Path(sys.argv[2]), changed=True)
-print("plan_texts" in sys.modules, "decision_lines" in sys.modules)
+print(*(name in sys.modules for name in ("plan_texts", "decision_lines", "plan_tests")))
 """
 
 
 @pytest.mark.parametrize(
     ("line", "loaded"),
     [
-        ("Prose names `Review declined:` and `Decision:` lines.\n", "False False"),
-        ("- Review declined: app.py:1 edge :: guarded by caller\n", "True False"),
+        ("Prose names `Review declined:` and `Decision:` lines.\n", "False False False"),
+        ("- Review declined: app.py:1 edge :: guarded by caller\n", "True False False"),
         (
             "Prose names `Decision:` lines.\n- Review declined: app.py:1 a :: b\n",
-            "True False",
+            "True False False",
         ),
     ],
 )
