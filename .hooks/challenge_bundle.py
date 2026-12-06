@@ -1,0 +1,254 @@
+"""Prepare bounded open-round and closing-round review bundles for `challenge` prompts."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from challenge_carry import SUBMODULES, _batch_git_blobs
+from comments import _diff_header_paths
+from plans import SECTION_HEADING, is_plan_path
+
+COMMITS_BYTES = 2_000
+PLANS_BYTES = 6_000
+OPEN_DIFF_BYTES = 32_000
+CLOSING_DIFF_BYTES = 20_000
+CLOSING_EXCERPT_BYTES = 12_000
+EXCERPT_RADIUS = 12
+PROMPT_LIMIT_BYTES = 118_000
+
+
+def _clip_lines(text: str, limit: int, note: str = "") -> str:
+    data = text.encode()
+    if len(data) <= limit:
+        return text
+    room = max(0, limit - len(note.encode()))
+    cut = data[:room].decode(errors="ignore")
+    if "\n" in cut:
+        cut = cut.rsplit("\n", 1)[0]
+    return cut + note
+
+
+def _git_output(root: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        ["git", *arguments],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else ""
+
+
+def _plan_summary(name: str, text: str) -> str:
+    """Title, Status, Outcome + scope, and Acceptance + steps of a changed plan."""
+    lines = text.splitlines()
+    head = [line.strip() for line in lines[:10] if line.startswith(("# ", "Status:"))]
+    parts = SECTION_HEADING.split(text + "\n")
+    sections = dict(
+        zip(
+            (heading.strip() for heading in parts[1::2]),
+            parts[2::2],
+            strict=False,
+        )
+    )
+    kept = [
+        f"## {wanted}\n{sections[wanted].strip()}"
+        for wanted in ("Outcome + scope", "Acceptance + steps")
+        if wanted in sections and sections[wanted].strip()
+    ]
+    if not kept:
+        return ""
+    body = "\n".join([*head, *kept])
+    return f"### {name}\n{body}"
+
+
+def _split_diff_sections(raw: str) -> tuple[str, list[tuple[str, str]]]:
+    """Split `git diff --stat -p` output into its leading stat text and `(path, chunk)` pairs."""
+    lines = raw.splitlines(keepends=True)
+    stat_lines: list[str] = []
+    chunks: list[tuple[str, list[str]]] = []
+    for line in lines:
+        if line.startswith("diff --git "):
+            paths = _diff_header_paths(line.rstrip("\r\n"))
+            name = paths[-1] if paths else ""
+            chunks.append((name, [line]))
+        elif chunks:
+            chunks[-1][1].append(line)
+        else:
+            stat_lines.append(line)
+    return "".join(stat_lines).strip(), [(name, "".join(body)) for name, body in chunks]
+
+
+def open_bundle(
+    root: Path,
+    start: str,
+    revision: str,
+    plan_texts: list[tuple[str, str]],
+    budget: int = OPEN_DIFF_BYTES + PLANS_BYTES + COMMITS_BYTES,
+) -> str:
+    """Compact commits, changed plan Outcome/Acceptance, and bounded unified diff for an open review round."""
+    if budget <= 0:
+        return ""
+    sections: list[str] = []
+    used = 0
+
+    commits = _git_output(
+        root, "log", "--format=%h %s%n%b", f"{start}..{revision}"
+    ).strip()
+    if commits:
+        compact = "\n".join(line for line in commits.splitlines() if line.strip())
+        part = "Commits:\n" + _clip_lines(
+            compact, min(COMMITS_BYTES, max(0, budget - used))
+        )
+        sections.append(part)
+        used += len(part.encode()) + 2
+
+    summarized: set[str] = set()
+    plan_parts: list[str] = []
+    for name, text in plan_texts:
+        if summary := _plan_summary(name, text):
+            summarized.add(name)
+            plan_parts.append(summary)
+    if plan_parts and budget - used > 200:
+        plan_room = min(PLANS_BYTES, budget - used)
+        part = "Changed plans (Outcome + Acceptance):\n" + _clip_lines(
+            "\n\n".join(plan_parts), plan_room
+        )
+        sections.append(part)
+        used += len(part.encode()) + 2
+
+    diff_room = min(OPEN_DIFF_BYTES, max(0, budget - used))
+    if diff_room > 200:
+        raw = _git_output(
+            root,
+            "diff",
+            "--stat",
+            "-p",
+            "--no-ext-diff",
+            "--no-renames",
+            SUBMODULES,
+            "-U3",
+            start,
+            revision,
+        )
+        if raw.strip():
+            stat, chunks = _split_diff_sections(raw)
+            non_plan = [body for name, body in chunks if name not in summarized]
+            kept = non_plan or [body for _, body in chunks]
+            combined = "\n\n".join(filter(None, (stat, "".join(kept).strip())))
+            note = f"\n[diff truncated at {diff_room} bytes; inspect remaining files directly if needed]"
+            sections.append(
+                f"Prepared diff ({start[:12]}..{revision[:12]}):\n"
+                + _clip_lines(combined, diff_room, note)
+            )
+    return "\n\n".join(sections)
+
+
+def _merged_windows(lines: list[int], total: int) -> list[tuple[int, int]]:
+    windows: list[tuple[int, int]] = []
+    for number in sorted(set(lines)):
+        low = max(1, number - EXCERPT_RADIUS)
+        high = min(total, number + EXCERPT_RADIUS)
+        if windows and low <= windows[-1][1] + 1:
+            windows[-1] = (windows[-1][0], max(windows[-1][1], high))
+        else:
+            windows.append((low, high))
+    return windows
+
+
+def _cited_excerpts(
+    root: Path,
+    revision: str,
+    places: list[tuple[str, int]],
+    limit: int,
+) -> str:
+    if not places or limit <= 200:
+        return ""
+    by_file: dict[str, list[int]] = {}
+    for path, number in places:
+        by_file.setdefault(path, []).append(number)
+    try:
+        blobs = _batch_git_blobs(root, revision, set(by_file))
+    except subprocess.CalledProcessError:
+        return ""
+    blocks: list[str] = []
+    for path, numbers in by_file.items():
+        if path not in blobs:
+            continue
+        file_lines = blobs[path].splitlines()
+        if not file_lines:
+            continue
+        for low, high in _merged_windows(numbers, len(file_lines)):
+            excerpt = "\n".join(
+                f"{idx}: {file_lines[idx - 1]}" for idx in range(low, high + 1)
+            )
+            blocks.append(
+                f"--- {path} (lines {low}-{high} at {revision[:12]}) ---\n{excerpt}"
+            )
+    if not blocks:
+        return ""
+    note = "\n[excerpts truncated; read full files directly if needed]"
+    return "Current source around cited findings:\n" + _clip_lines(
+        "\n\n".join(blocks), limit, note
+    )
+
+
+def closing_bundle(
+    root: Path,
+    point: str,
+    last_commit: str,
+    revision: str,
+    places: list[tuple[str, int]],
+    budget: int = CLOSING_DIFF_BYTES + CLOSING_EXCERPT_BYTES,
+) -> str:
+    """Fix diff since `last_commit` (excluding un-cited plans) plus numbered lines at `revision` around cited findings."""
+    if budget <= 200:
+        return ""
+    is_anc = (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", last_commit, revision],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+    diff_base = last_commit if is_anc else point
+    cited_files = {path for path, _ in places}
+    sections: list[str] = []
+    used = 0
+
+    raw = _git_output(
+        root,
+        "diff",
+        "--no-ext-diff",
+        "--no-renames",
+        SUBMODULES,
+        "-U3",
+        diff_base,
+        revision,
+    )
+    if raw.strip():
+        _, chunks = _split_diff_sections(raw)
+        kept = [
+            body
+            for name, body in chunks
+            if not is_plan_path(Path(name)) or name in cited_files
+        ]
+        if kept:
+            diff_room = min(CLOSING_DIFF_BYTES, max(0, budget - used))
+            note = f"\n[diff truncated at {diff_room} bytes; inspect remaining files directly if needed]"
+            part = (
+                f"Diff since last review ({diff_base[:12]}..{revision[:12]}):\n"
+                + _clip_lines("".join(kept).strip(), diff_room, note)
+            )
+            sections.append(part)
+            used += len(part.encode()) + 2
+
+    if excerpt_part := _cited_excerpts(
+        root, revision, places, min(CLOSING_EXCERPT_BYTES, max(0, budget - used))
+    ):
+        sections.append(excerpt_part)
+    return "\n\n".join(sections)
