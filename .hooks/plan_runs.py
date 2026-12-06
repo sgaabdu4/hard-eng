@@ -119,7 +119,7 @@ def run_line(verification: str, name: str, status: str) -> tuple[str, str]:
 
 
 def staging_names(root: Path) -> dict[str, str]:
-    """Each test or staging environment file's name and service keys, mapped to that file: a service key holds an object with a set value."""
+    """Each service key of a test or staging environment file, mapped to that file: a service key holds an object with a set value."""
     import json
 
     named: dict[str, str] = {}
@@ -134,7 +134,6 @@ def staging_names(root: Path) -> dict[str, str]:
         if not isinstance(data, dict):
             continue
         file = f"{TEST_ENVIRONMENTS}/{path.name}"
-        named.setdefault(path.stem.lower(), file)
         for key, value in data.items():
             if isinstance(value, dict) and any(
                 v not in (None, "") for v in value.values()

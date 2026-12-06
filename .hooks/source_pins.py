@@ -8,7 +8,8 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-SUBMODULES = ".agents/skill-sources/"
+from project_files import SKILL_SUBMODULES
+
 OFFICIAL = re.compile(
     r"\.agents/skills/([A-Za-z0-9_.-]+)/references/official/(?:[A-Za-z0-9_.-]+/)+SOURCE\.json"
 )
@@ -21,7 +22,7 @@ GITHUB_URL = re.compile(
 SYNC_SCRIPT = re.compile(
     r"\.agents/skills/[A-Za-z0-9_.-]+/scripts/sync-official\.[A-Za-z0-9]+"
 )
-SUBMODULE_PATH = re.compile(r"\.agents/skill-sources/[A-Za-z0-9_.-]+")
+SUBMODULE_PATH = re.compile(re.escape(SKILL_SUBMODULES) + r"[A-Za-z0-9_.-]+")
 GITLINK = "160000"
 OFF_BRANCH = "a commit not on its default branch"
 
@@ -45,7 +46,7 @@ def submodule_repositories(directory: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for entry in fields.values():
         url = GITHUB_URL.fullmatch(entry.get("url", ""))
-        if url and entry.get("path", "").startswith(SUBMODULES):
+        if url and entry.get("path", "").startswith(SKILL_SUBMODULES):
             found[entry["path"]] = url[1]
     return found
 
@@ -72,7 +73,7 @@ def pins(text: str, directory: Path) -> list[tuple[str, str, str]]:
         if listed is None:
             raise ValueError(f"unreadable line: {line!r}")
         mode, sha, path = listed.groups()
-        if mode == GITLINK and path.startswith(SUBMODULES):
+        if mode == GITLINK and path.startswith(SKILL_SUBMODULES):
             if path not in repositories:
                 raise ValueError(f"{path} has no GitHub URL in .gitmodules")
             found.append((path, repositories[path], sha))

@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from gate_config import JsonObject, JsonValue, json_file, repository_files
 from local_stack_layout import local_appwrite_server
-from project_files import parse_project_text, read_project_file
+from project_files import MCP_FILES, parse_project_text, read_project_file
 
 PATH_SEPARATOR = r"""(?:[/\\]+|['"]\s*/\s*['"])"""
 RETIRED_APPWRITE_REFERENCE = re.compile(
@@ -32,12 +32,6 @@ RETIRED_APPWRITE_REFERENCE = re.compile(
 MCP_SECTION_HEADER = re.compile(r"(?m)^\[[^\n]+\][ \t]*(?:#.*)?$")
 
 APPWRITE_CLOUD_MCP_URL = "https://mcp.appwrite.io/"
-MCP_FILES = (
-    ".mcp.json",
-    ".github/mcp.json",
-    ".codex/config.toml",
-    ".agents/mcp_config.json",
-)
 RETIRED_INTEGRATIONS = re.compile(
     r"(?<![a-z0-9-])(?:context-mode|codebase-memory(?:-mcp)?)(?![a-z0-9-])",
     re.IGNORECASE,

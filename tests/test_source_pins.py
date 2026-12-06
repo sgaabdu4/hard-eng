@@ -177,9 +177,8 @@ def test_the_bump_job_moves_a_submodule_pin_and_the_locked_marionette_entry_only
     script.write_text(f"#!/bin/sh\ncat {SYNCED} > synced.txt\n")
     script.chmod(0o755)
     (project / ".hooks").mkdir()
-    (project / ".hooks/source_pins.py").write_text(
-        (SOURCE / ".hooks/source_pins.py").read_text()
-    )
+    for name in ("source_pins.py", "project_files.py"):
+        (project / ".hooks" / name).write_text((SOURCE / ".hooks" / name).read_text())
     commit(project, "pin the first commit")
     step = f"git submodule update --init -- {SUBMODULE} && git -C {SUBMODULE} checkout --quiet {second}"
     official = [f"python3 .hooks/source_pins.py pin {SYNCED} {TARGET}", SCRIPT]

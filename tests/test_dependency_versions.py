@@ -1,0 +1,271 @@
+"""A change whose every file is a lock file, a manifest with only version values moved, a moved skill submodule pin or a Marionette-only MCP pin move needs no plan from anyone; anything more keeps the plan rule."""
+
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import change_size
+import dependency_versions
+import plans
+import pytest
+import ship_actions
+from conftest import commit, git, init
+from test_push_check import project, push_input, stub_snapshot, update_line
+from test_submodule_sync import allow_file_protocol
+
+PACKAGE = {
+    "name": "app",
+    "version": "1.0.0",
+    "scripts": {"test": "vitest"},
+    "dependencies": {"left-pad": "^1.0.0"},
+    "devDependencies": {"vitest": "1.0.0"},
+}
+PUBSPEC = """name: app
+version: 1.0.0
+environment:
+  sdk: ^3.5.0
+dependencies:
+  http: ^1.1.0
+  path:
+    version: ^1.8.0
+dev_dependencies:
+  test: ^1.24.0
+"""
+PYPROJECT = """[project]
+name = "app"
+version = "1.0.0"
+dependencies = ["httpx>=0.27", "rich[jupyter]==13.0; python_version >= '3.12'"]
+
+[dependency-groups]
+dev = ["pytest==8.0"]
+"""
+CARGO = """[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+anyhow = "1.0"
+"""
+BASE = {
+    "package.json": json.dumps(PACKAGE, indent=2) + "\n",
+    "pubspec.yaml": PUBSPEC,
+    "pyproject.toml": PYPROJECT,
+    "Cargo.toml": CARGO,
+    "src/app.py": "VALUE = 1\n",
+    ".mcp.json": json.dumps(
+        {
+            "mcpServers": {
+                "marionette": {
+                    "command": "dart",
+                    "args": ["run", "marionette_mcp@1.9.0"],
+                }
+            }
+        },
+        indent=2,
+    )
+    + "\n",
+}
+LOCKS = ("bun.lock", "bun.lockb", "pubspec.lock", "uv.lock", "Cargo.lock")
+Edit = tuple[str, str, str]
+
+BUMPS: dict[str, list[Edit]] = {
+    "npm": [
+        ("package.json", '"^1.0.0"', '"^1.0.1"'),
+        ("package.json", '"vitest": "1.0.0"', '"vitest": "1.1.0"'),
+        ("bun.lock", "", ""),
+    ],
+    "pub": [
+        ("pubspec.yaml", "http: ^1.1.0", "http: ^1.2.0"),
+        ("pubspec.yaml", "version: ^1.8.0", "version: ^1.9.0"),
+        ("pubspec.lock", "", ""),
+    ],
+    "uv": [
+        ("pyproject.toml", "httpx>=0.27", "httpx>=0.28"),
+        ("pyproject.toml", "rich[jupyter]==13.0", "rich[jupyter]==13.1"),
+        ("pyproject.toml", "pytest==8.0", "pytest==8.1"),
+        ("uv.lock", "", ""),
+    ],
+    "cargo": [
+        ("Cargo.toml", 'version = "1.0"', 'version = "1.1"'),
+        ("Cargo.toml", 'anyhow = "1.0"', 'anyhow = "1.2"'),
+        ("Cargo.lock", "", ""),
+    ],
+    "lock only": [("uv.lock", "", "")],
+    "pinned MCP package": [
+        (".mcp.json", "marionette_mcp@1.9.0", "marionette_mcp@2.0.1"),
+        ("uv.lock", "", ""),
+    ],
+    "binary lock": [
+        ("package.json", '"^1.0.0"', '"^1.0.1"'),
+        ("bun.lockb", "", ""),
+    ],
+}
+NEAR_MISSES: dict[str, list[Edit]] = {
+    "added package": [
+        (
+            "package.json",
+            '"left-pad": "^1.0.0"',
+            '"left-pad": "^1.0.0",\n    "is-odd": "^3.0.0"',
+        ),
+        ("bun.lock", "", ""),
+    ],
+    "added script": [
+        (
+            "package.json",
+            '"test": "vitest"',
+            '"test": "vitest",\n    "lint": "biome check"',
+        ),
+        ("bun.lock", "", ""),
+    ],
+    "source file beside the bump": [
+        ("pyproject.toml", "httpx>=0.27", "httpx>=0.28"),
+        ("uv.lock", "", ""),
+        ("src/app.py", "VALUE = 1", "VALUE = 2"),
+    ],
+    "added feature": [
+        ("Cargo.toml", 'features = ["derive"]', 'features = ["derive", "rc"]'),
+        ("Cargo.lock", "", ""),
+    ],
+    "own version": [
+        ("pubspec.yaml", "version: 1.0.0", "version: 1.1.0"),
+        ("pubspec.lock", "", ""),
+    ],
+    "package swapped by an alias": [
+        ("package.json", '"left-pad": "^1.0.0"', '"left-pad": "npm:pad-left@^1.0.0"'),
+        ("bun.lock", "", ""),
+    ],
+    "git source": [
+        (
+            "Cargo.toml",
+            'anyhow = "1.0"',
+            'anyhow = { git = "https://example.invalid/anyhow" }',
+        ),
+        ("Cargo.lock", "", ""),
+    ],
+    "MCP change that is not a version": [
+        (".mcp.json", '"command": "dart"', '"command": "/usr/local/bin/dart"'),
+        ("uv.lock", "", ""),
+    ],
+    "removed package": [
+        ("pyproject.toml", '"httpx>=0.27", ', ""),
+        ("uv.lock", "", ""),
+    ],
+}
+
+
+def lock_bytes(name: str, version: int) -> bytes:
+    """A binary lock gets bytes that are not UTF-8, as a real `bun.lockb` has."""
+    text = lock_text(version).encode()
+    return b"\xff\xfe" + text if name.endswith(".lockb") else text
+
+
+def lock_text(version: int) -> str:
+    """Enough lock lines that the change is not small, so only the bump rule can waive the plan."""
+    return "".join(f"package-{line} = {version}.{line}\n" for line in range(30))
+
+
+def changed_project(tmp_path: Path, edits: list[Edit]) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    init(root)
+    for name, text in BASE.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    for name in LOCKS:
+        (root / name).write_bytes(lock_bytes(name, 1))
+    base = commit(root, "base")
+    for name, old, new in edits:
+        path = root / name
+        if name in LOCKS:
+            path.write_bytes(lock_bytes(name, 2))
+            continue
+        text = path.read_text()
+        assert text.count(old) == 1, (name, old)
+        path.write_text(text.replace(old, new))
+    return root, base
+
+
+@pytest.mark.parametrize("ecosystem", BUMPS)
+def test_a_version_only_bump_needs_no_plan_from_anyone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ecosystem: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = changed_project(tmp_path, BUMPS[ecosystem])
+    assert plans.validate_plans(root, base=base) == "Complete"
+
+
+@pytest.mark.parametrize("miss", NEAR_MISSES)
+def test_a_bump_that_adds_removes_or_touches_more_still_needs_a_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, miss: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = changed_project(tmp_path, NEAR_MISSES[miss])
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root, base=base)
+
+
+def test_a_bump_pushes_with_no_challenge_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path, pre_push_mutation_seconds=0.0)
+    (root / "package.json").write_text(BASE["package.json"])
+    (root / "bun.lock").write_text(lock_text(1))
+    base = commit(root, "base").strip()
+    git(root, "switch", "-qc", "feature")
+    (root / "package.json").write_text(BASE["package.json"].replace("^1.0.0", "^1.0.1"))
+    (root / "bun.lock").write_text(lock_text(2))
+    revision = commit(root, "bump").strip()
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+    assert not (root / ".git/hard-eng/challenge").exists()
+
+
+@pytest.mark.parametrize("source_too", [False, True])
+def test_a_skill_submodule_move_beside_a_bump_needs_no_plan_unless_a_source_file_moves_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_too: bool
+) -> None:
+    allow_file_protocol(monkeypatch)
+    upstream = tmp_path / "upstream"
+    init(upstream)
+    (upstream / "SKILL.md").write_text("one\n")
+    first = commit(upstream, "one").strip()
+    (upstream / "SKILL.md").write_text("two\n")
+    second = commit(upstream, "two").strip()
+    root, _ = changed_project(tmp_path, [])
+    pin = ".agents/skill-sources/skill-a"
+    git(root, "submodule", "add", "-q", str(upstream), pin)
+    git(root, "-C", pin, "checkout", "-q", first)
+    base = commit(root, "pin the skill").strip()
+    git(root, "-C", pin, "checkout", "-q", second)
+    git(root, "add", pin)
+    (root / "uv.lock").write_bytes(lock_bytes("uv.lock", 2))
+    if source_too:
+        (root / "src/app.py").write_text("VALUE = 2\n")
+    if source_too:
+        with pytest.raises(ValueError, match="applicable PLAN.md"):
+            plans.validate_plans(root, base=base)
+    else:
+        assert plans.validate_plans(root, base=base) == "Complete"
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {".vscode/settings.json"},
+        {".gitignore"},
+        {"package.json", ".vscode/settings.json"},
+        {"package.json", "src/app.py"},
+    ],
+)
+def test_a_change_with_a_file_that_holds_no_pin_reads_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: set[str]
+) -> None:
+    """Only a change whose every file may hold a pin pays for the read of its old text."""
+    read = Mock(return_value=True)
+    monkeypatch.setattr(dependency_versions, "versions_only", read)
+    assert not change_size.dependency_bump_needs_no_plan(
+        tmp_path, "HEAD", changed, False
+    )
+    read.assert_not_called()
