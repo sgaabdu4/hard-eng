@@ -11,6 +11,59 @@ NO_EVIDENCE = re.compile(r"(?i)^(pending|none|blocked|n/a)\b")
 DEPLOY_TARGET = re.compile(r"(?im)^\s*(?:[-*+]\s+)?Delivery target:\s*Deploy\s*$")
 SERVICE_FIRST = re.compile(r"[^:]*\S: \S")
 USER_SKIP = re.compile(r"(?i)user, (?:[^:]|:(?=\S))*?\S: \S")
+PERSON_QUOTE = re.compile(r"\"([^\"\n]{3,})\"|“([^”\n]{3,})”")
+E2E_LINE = re.compile(r"(?:[\W_]|\[[ x]\])*e2e\b", re.IGNORECASE)
+SKIPS = {
+    "Real service": (
+        "the line",
+        "Real service: N/A — user, this session: <reason>, ",
+        (
+            "Set the line to `Real service: Required — <service>: <the calls that "
+            "will run>`, and do the run with a test account that the person "
+            "approved. With no such account, ask the person for one."
+        ),
+    ),
+    "E2E": (
+        "the line",
+        "E2E: N/A — user, this session: <reason>, ",
+        "Set the line to `E2E: Required — <the journey>`, and run the journey.",
+    ),
+    "source": (
+        "the entry",
+        "<the source>, <the part> not read, excluded by the user, ",
+        (
+            "Read the excluded part in full, and change the entry to "
+            "`<the source>, read in full`."
+        ),
+    ),
+}
+
+
+def skip_kind(line: str) -> str:
+    """Which skip a plan line holds: `source` for an excluded source, else the E2E or Real service line."""
+    if "excluded by the user" in line.lower():
+        return "source"
+    return "E2E" if E2E_LINE.match(line) else "Real service"
+
+
+def skip_cases(kind: str) -> str:
+    """What to do with a skip that quotes none of the person's words; `kind` is `Real service`, `E2E` or `source`."""
+    thing, start, work = SKIPS[kind]
+    return (
+        "\n  - The person decided the skip in this session: write "
+        f'{thing} as `{start}"<the person\'s words>"`. For a short answer such as '
+        f'`yes`, write `{start}asked "<your question>", the user said "yes"`. Copy '
+        "the person's words and your question exactly as they were written."
+        "\n  - The person decided it in another place, such as an earlier chat, "
+        f"or you cannot tell: do not change {thing} before the person answers. Ask "
+        "the person to confirm the skip. Use one question for all the skips and "
+        f"exclusions of the plan that need this. After a yes, write {thing} as "
+        "above. After a no, do the work."
+        f"\n  - The person did not decide it: do the work. {work}"
+        "\n  Never give words as the person's that the person did not write."
+    )
+
+
 ONLY_PLACEHOLDER = re.compile(r"(?i)(?:pending|none|blocked|n/a)\W*")
 NOT_REAL = re.compile(
     r"(?i)\b(?:fakes?|faked|mocks?|mocked|stubs?|stubbed|test doubles?|in-memory)\b"
@@ -24,8 +77,9 @@ REAL_HELP = (
     "calls that will run>`, `Real service: Passed — <service>: <what ran and what "
     "the service returned>` or `Real service: N/A — <reason that the change calls "
     "no outside service>`. With no approved test account, keep Required, set the "
-    "plan to Draft and ask the user. If the user decides to skip the run, write "
-    "`Real service: N/A — user, <place of the decision>: <reason>`"
+    "plan to Draft and ask the user for one. If the user decides to skip the run, write "
+    "`Real service: N/A — user, this session: <reason>, \"<the person's "
+    'own sentence from this session that decides the skip>"`'
 )
 FORMS = {
     E2E: (
@@ -36,7 +90,7 @@ FORMS = {
     ),
     REAL: (
         ("Required", "Passed", "N/A"),
-        "the real run, or the reason that the change calls no outside service",
+        "see the forms below",
         "run the changed calls one time against the real service and record Passed evidence",
         "what ran against the real service and what it returned",
     ),
@@ -48,7 +102,7 @@ def run_line(verification: str, name: str, status: str) -> tuple[str, str]:
     match = RUN_LINE.fullmatch(plans.field(verification, name))
     if match is None or match[1] not in kinds:
         raise ValueError(
-            f"plan {name} needs {', '.join(kinds[:-1])} or {kinds[-1]} — {needs}"
+            f"plan {name} needs {', '.join(kinds[:-1])} or {kinds[-1]}: {needs}"
         )
     if status == "Complete" and match[1] == "Required":
         raise ValueError(f"complete plan {name} is still Required; {run}")
@@ -149,6 +203,20 @@ def real_service(verification: str, status: str) -> None:
         raise ValueError(f"plan {REAL} Passed needs {FORMS[REAL][3]}")
 
 
+def unquoted_skip(verification: str, name: str) -> bool:
+    """True when the line is a skip that the user decided and quotes none of the person's words."""
+    try:
+        match = RUN_LINE.fullmatch(plans.field(verification, name))
+    except ValueError:
+        return False
+    return bool(
+        match
+        and match[1] == "N/A"
+        and USER_SKIP.match(match[2])
+        and not PERSON_QUOTE.search(match[2])
+    )
+
+
 def run_errors(
     verification: str, status: str, legacy: bool, age: Callable[[], bool] | None
 ) -> list[str]:
@@ -164,6 +232,16 @@ def run_errors(
     except ValueError as error:
         if age is None or age():
             errors.append(f"Verification: {error}; {REAL_HELP} (HE-REAL-SERVICE-RUN)")
+    skipped: list[str] = (
+        [] if legacy else [n for n in (E2E, REAL) if unquoted_skip(verification, n)]
+    )
+    if skipped and (age is None or age()):
+        errors.append(
+            f"Verification: plan {skipped[0]} says that the user decided the skip, "
+            "but it quotes none of the person's words:"
+            f"{skip_cases(skipped[0])}"
+            + (" (HE-REAL-SERVICE-RUN)" if skipped[0] == REAL else "")
+        )
     return errors
 
 

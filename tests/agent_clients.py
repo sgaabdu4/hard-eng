@@ -12,6 +12,7 @@ from typing import Literal, NamedTuple
 from agent_actions import Action, claude_actions, codex_actions
 from challenge import without_host_markers
 from process_group import run_in_group
+from turn_text import REVIEWER
 
 Access = Literal["grader", "sandboxed", "approved"]
 
@@ -65,7 +66,14 @@ def stream(
             run_in_group(
                 command,
                 cwd=root,
-                env={**without_host_markers(), **(overrides or {})},
+                env={
+                    **{
+                        name: value
+                        for name, value in without_host_markers().items()
+                        if name != REVIEWER
+                    },
+                    **(overrides or {}),
+                },
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
