@@ -20,7 +20,6 @@ from conftest import (
     copy_product_docs,
     git,
     init,
-    isolate_temporary,
     load_module,
 )
 from gate_config import JsonObject
@@ -581,7 +580,6 @@ UNUSED_AT_STOP = [*UNUSED_MODULES, "tempfile", "shutil"]
 def test_a_clean_hook_event_loads_no_module_that_it_does_not_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event: str
 ) -> None:
-    isolate_temporary(tmp_path, monkeypatch)
     root = tmp_path / "project"
     init(root)
     copy_product_docs(root)

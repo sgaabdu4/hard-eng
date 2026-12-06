@@ -137,7 +137,10 @@ def loose_objects(root: Path) -> int:
 
 
 def test_tidy_writes_no_objects_into_the_repository_and_leaves_no_scratch_folder(
-    primary: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    primary: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    own_temporary: Path,
 ) -> None:
     fake_gh(tmp_path, monkeypatch, {"open": {}})
     git(primary, "switch", "-qc", "diverged")
@@ -156,7 +159,7 @@ def test_tidy_writes_no_objects_into_the_repository_and_leaves_no_scratch_folder
     tidy(session)
     assert "diverged" in branches(primary)
     assert loose_objects(primary) == before
-    assert not list((tmp_path / "tmp").glob("hard-eng-tidy-*"))
+    assert not list(own_temporary.glob("hard-eng-tidy-*"))
 
 
 def gh_calls(calls: Path) -> list[str]:
