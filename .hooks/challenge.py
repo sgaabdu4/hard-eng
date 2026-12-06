@@ -749,6 +749,7 @@ def unavailable(outcome: str, reviewer: str) -> bool:
 
 
 def challenge(root: Path, base: str | None, host: str | None) -> int:
+    started = time.monotonic()
     common = common_dir(root)
     current = host_for(host)
     candidates = (*reviewers_for(current, root, common), current)
@@ -777,9 +778,14 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
         else:
             reviewer = candidates[0]
             outcome = "not done: " + "; ".join(reasons)
-    return save(
+    code = save(
         root, (revision, covers), reviewer, (outcome, output), fresh, common=common
     )
+    if not outcome.startswith("not done"):
+        from ship_status import record_step
+
+        record_step(root, "challenge", time.monotonic() - started, common)
+    return code
 
 
 def save(

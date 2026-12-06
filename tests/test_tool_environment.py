@@ -197,6 +197,7 @@ def test_ship_loads_the_yaml_runtime_before_it_runs(
 ) -> None:
     import deliver
     import ship_actions
+    import ship_status
 
     calls: list[str] = []
     monkeypatch.setattr(tool_setup, "ensure_python_runtime", lambda: calls.append("."))
@@ -205,8 +206,14 @@ def test_ship_loads_the_yaml_runtime_before_it_runs(
         return 0
 
     monkeypatch.setattr(ship_actions, "run", run)
+
+    def timed(*_: object) -> None:
+        calls.append("timed")
+
+    monkeypatch.setattr(ship_status, "record_step", timed)
     args = Namespace(
         command="ship",
+        status=False,
         plan="PLAN.md",
         pr="",
         stage="ready",
@@ -214,7 +221,7 @@ def test_ship_loads_the_yaml_runtime_before_it_runs(
         merge_method="",
     )
     assert deliver.deliver(SOURCE, args, lambda: 0) == 0
-    assert calls == ["."]
+    assert calls == [".", "timed"]
 
 
 class Restarted(Exception):

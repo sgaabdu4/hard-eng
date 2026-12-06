@@ -1,5 +1,6 @@
 """The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
+import time
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
@@ -102,7 +103,13 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     shipping.add_argument(
         "--plan", help="Task plan; optional only when `check` reports Size: small"
     )
-    shipping.add_argument("--pr", required=True)
+    asked = shipping.add_mutually_exclusive_group(required=True)
+    asked.add_argument("--pr")
+    asked.add_argument(
+        "--status",
+        action="store_true",
+        help="Print the steps not yet done for this commit, up to and including the merge, and how long the last timed run of each step took",
+    )
     shipping.add_argument(
         "--stage", choices=("ready", "merge", "delivered", "cleanup"), default="ready"
     )
@@ -176,8 +183,18 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
 
         step = (args.local, args.task or "", args.answer or "")
         return host_review(root, args.base, args.host, step)
+    import ship_status
+
+    if args.status:
+        return ship_status.status(root)
     from ship_actions import run
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
-    return run(root, args.plan, args.pr, args.stage, args.worktree, args.merge_method)
+    started = time.monotonic()
+    code = run(root, args.plan, args.pr, args.stage, args.worktree, args.merge_method)
+    if code == 0 and args.stage in ("ready", "merge"):
+        ship_status.record_step(
+            root, f"ship --stage {args.stage}", time.monotonic() - started
+        )
+    return code
