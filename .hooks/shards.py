@@ -935,16 +935,20 @@ def one_job(content: str) -> str:
     return restored if split_job(restored, numbers) == normalized else content
 
 
+def shard_count(config: GateConfig) -> int:
+    """The most shards that any package gate asks for; 0 when none shards."""
+    counts = [
+        gate["shards"]
+        for group in config.get("packages", [])
+        for gate in group.get("checks", [])
+        if isinstance(gate.get("shards"), int)
+    ]
+    return max(counts, default=0)
+
+
 def split_test_shards(config: GateConfig, content: str) -> str:
     """The one-job workflow as checks, one tests job per shard and the required hard-eng job."""
-    count = max(
-        (
-            gate.get("shards", 0)
-            for group in config["packages"]
-            for gate in group["checks"]
-        ),
-        default=0,
-    )
+    count = shard_count(config)
     if not count:
         restored = one_job(content)
         if restored == content and CHECKS_HEADER in content:

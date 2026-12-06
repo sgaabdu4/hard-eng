@@ -118,16 +118,6 @@ def _budget_minutes(ci_seconds: float) -> int:
     return max(5, math.ceil(ci_seconds * 2 / 60))
 
 
-def _shard_count(config: GateConfig) -> int:
-    counts = [
-        gate["shards"]
-        for group in config.get("packages", [])
-        for gate in group.get("checks", [])
-        if isinstance(gate.get("shards"), int)
-    ]
-    return max(counts, default=0)
-
-
 def _runner_block(config: GateConfig) -> str:
     from ci_jobs import has_swift
 
@@ -165,11 +155,12 @@ def render_gitlab_ci(
 ) -> str:
     """Render a blocking .gitlab-ci.yml matching Hard Eng's policy and shards."""
     from ci_setup import workflow_extra_tools, workflow_tools
+    from shards import shard_count
 
     timeout = _budget_minutes(ci_seconds)
     default_tools = " ".join(workflow_tools(root, config))
     extra_tools = " ".join(workflow_extra_tools(root, config))
-    shards = _shard_count(config)
+    shards = shard_count(config)
     runner = _runner_block(config)
     stages = "  - verify\n  - merge\n" if shards else "  - verify\n"
     header = (
