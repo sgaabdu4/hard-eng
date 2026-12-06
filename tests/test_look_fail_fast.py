@@ -1,0 +1,105 @@
+"""An image whose measure record at the head holds findings is not sent to the reviewer: code writes its Fails, and it gets no read."""
+
+from pathlib import Path
+
+import pytest
+import ui_measure
+from test_look import good_answer, install_agent, look_project, next_head, run_look
+from test_look_proof_kinds import captures, prompt_of, stored
+
+project = pytest.fixture(look_project)
+TOO_SMALL: list[dict[str, object]] = [{"rule": "text-size", "at": "DD-48230"}]
+
+
+def entries(record: dict[str, object]) -> dict[str, dict[str, object]]:
+    images = record["images"]
+    assert isinstance(images, list)
+    return {str(item["file"]): item for item in images}
+
+
+def capture_all(
+    project: Path, images: list[Path], found: list[dict[str, object]]
+) -> None:
+    for image, width in zip(images, (390, 768, 1280), strict=True):
+        ui_measure.write_record(project, image, width, found, "/home")
+
+
+def test_only_the_images_without_findings_reach_the_reviewer(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = captures(project)
+    ui_measure.write_record(project, images[0], 390, TOO_SMALL, "/home")
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
+    record = run_look(project, "codex", images)
+    prompt = prompt_of(log)
+    assert "reader: image-1.png, image-2.png. Judge" in prompt
+    assert "image-3.png" not in prompt
+    assert record["outcome"] == "findings"
+    assert "text-size" in stored(record)["Accessibility"]
+    found = entries(record)
+    assert found["home-390.png"]["read"] is False
+    assert found["home-390.png"]["passes"] == []
+    assert found["home-768.png"]["read"] is True
+    assert "home-390.png has measure findings, so the reviewer did not get it" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_set_where_every_image_has_findings_never_starts_the_reviewer(
+    tmp_path: Path, project: Path
+) -> None:
+    images = captures(project)
+    capture_all(project, images, TOO_SMALL)
+    log = install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert not log.exists()
+    assert record["outcome"] == "findings"
+    assert record["reviewer"] == "code"
+    assert all(item["read"] is False for item in entries(record).values())
+    assert stored(record)["Widths"].startswith("Widths: Fail — measured:")
+    assert stored(record)["Spacing"].startswith("Spacing: N/A — not read:")
+
+
+def test_a_skipped_image_is_sent_once_its_findings_are_fixed(
+    tmp_path: Path, project: Path
+) -> None:
+    images = captures(project)
+    capture_all(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    run_look(project, "codex", images)
+    next_head(project)
+    capture_all(project, images, [])
+    log = install_agent(tmp_path, "claude", 3, good_answer(3))
+    record = run_look(project, "codex", images)
+    assert "reader: image-1.png, image-2.png, image-3.png. Judge" in prompt_of(log)
+    assert record["outcome"] == "clean"
+    assert all(item["read"] is True for item in entries(record).values())
+
+
+def recapture(
+    project: Path, images: list[Path], first: list[dict[str, object]]
+) -> None:
+    for image, width in zip(images, (390, 768, 1280), strict=True):
+        found = first if width == 390 else []
+        ui_measure.write_record(project, image, width, found, "/home")
+
+
+def test_an_earlier_reviewer_fail_is_rechecked_after_a_skipped_run(
+    tmp_path: Path, project: Path
+) -> None:
+    images = captures(project)
+    answer = good_answer(3).replace(
+        "- Spacing: Pass — looked at it",
+        "- Spacing: Fail — image-1.png: the badge touches the row edge [judgement] Fix: pad it.",
+    )
+    install_agent(tmp_path, "claude", 3, answer)
+    assert run_look(project, "codex", images)["outcome"] == "findings"
+    next_head(project)
+    recapture(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    run_look(project, "codex", images)
+    next_head(project)
+    recapture(project, images, [])
+    log = install_agent(tmp_path, "claude", 3, good_answer(3))
+    run_look(project, "codex", images)
+    assert "the badge touches the row edge" in prompt_of(log)

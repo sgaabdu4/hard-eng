@@ -526,6 +526,7 @@ def earlier_findings(
         [
             (item, known.entry(item))
             for item in cast(list[dict[str, object]], record.get("images", []))
+            if "skipped" not in item
         ]
         for record in records
     ]

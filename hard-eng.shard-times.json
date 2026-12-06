@@ -149,6 +149,7 @@
   "tests/test_look_dispute.py": 15551,
   "tests/test_look_ends.py": 6396,
   "tests/test_look_facts.py": 9475,
+  "tests/test_look_fail_fast.py": 10960,
   "tests/test_look_findings_cover.py": 5126,
   "tests/test_look_free_space.py": 13542,
   "tests/test_look_full_read.py": 11803,

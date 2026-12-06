@@ -816,6 +816,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         stale_problem,
         with_owner_lines,
     )
+    from look_skipped import measured_fails, with_skipped
 
     started = time.monotonic()
     args = _parse_look_args(argv)
@@ -851,9 +852,13 @@ def look_command(root: Path, argv: list[str]) -> int:
         )
         if notice:
             print(notice.format(count=len(pending)))
+    skipped = measured_fails(root, head, [d for d in digests if d not in covered])
+    sent = [
+        i for i, d in zip(images, digests, strict=True) if d not in covered | skipped
+    ]
     fresh = (
         review(
-            pending,
+            sent,
             args.host,
             root,
             scope=scope,
@@ -865,9 +870,10 @@ def look_command(root: Path, argv: list[str]) -> int:
             decisions=decisions,
             point=point,
         )
-        if pending
+        if sent
         else None
     )
+    fresh = with_skipped(fresh, images, digests, keys, skipped, judged_names(lacking))
     record = combined(images, digests, base, covered, fresh, root)
     record["head"] = head
     with_plan(record, rel_plan, plan_digest, decisions)
