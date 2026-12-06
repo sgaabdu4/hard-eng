@@ -110,9 +110,10 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     )
     stack = add_parser(
         "local-stack",
-        help="Smoke-test the running local backend with environments/local.json (HE-ENV-CONFIG)",
+        help="Smoke-test the running local backend with environments/local.json, or tell CI whether a change needs it (HE-ENV-CONFIG)",
     )
-    stack.add_argument("action", choices=["smoke"])
+    stack.add_argument("action", choices=["smoke", "changed"])
+    stack.add_argument("--base", help="Git base for `changed`")
     stack.add_argument(
         "--supabase-status", help="Output of `supabase status -o json`; - reads stdin"
     )

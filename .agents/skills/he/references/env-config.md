@@ -56,6 +56,8 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 - The E2E suite is the root `package.json` script `test:e2e` (else `e2e`), run with `bun run`, or Flutter tests in `integration_test/`, run with `flutter test integration_test`. The script runs that command. A project with neither has a finding.
 - The root README names `scripts/local-stack.sh`.
 - A CI job runs `scripts/local-stack.sh` with the argument `e2e` (a line in `.github/workflows/*.yml`, `.gitlab-ci.yml` or `.gitlab/*.yml`; comment lines do not count).
+  - Setup adds the `local-stack` job to `.github/workflows/hard-eng.yml` and to `shipping.checks`. It reuses the `hard-eng` job's tool steps, runs `python3 .hooks/hard-eng.py local-stack changed --base "$BASE_SHA"`, and starts the stack only when the change touches a file outside `docs/`, `features/`, Markdown, Hard Eng's own folders and gate files. Its time limit is the `ci_seconds` budget plus 10 minutes for the stack start.
+  - Setup adds no second job: when a CI file already runs the script with `e2e`, or already runs the E2E suite, it adds nothing, and that job must run the script with `e2e`. Setup does not write a GitLab job.
 - The check reads files only. It starts no container.
 
 ## Commands

@@ -128,6 +128,7 @@
   "tests/test_line_coverage.py": 1494,
   "tests/test_live_change.py": 450,
   "tests/test_local_stack.py": 2750,
+  "tests/test_local_stack_setup.py": 2200,
   "tests/test_local_ui_proof.py": 6564,
   "tests/test_look.py": 9888,
   "tests/test_look_agy.py": 2163,

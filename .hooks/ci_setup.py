@@ -786,6 +786,7 @@ def configure_ci(
 def adapt_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
+    from local_stack_setup import add_local_stack_job
     from shards import add_fallow_report, split_test_shards
 
     name = ".github/workflows/hard-eng.yml"
@@ -816,6 +817,7 @@ def adapt_ci(
             )
         )
         migrated = split_test_shards(config, migrated)
+        migrated = add_local_stack_job(root, template_text(source), migrated, config)
         if "\n  pull-requests:" not in migrated:
             migrated = migrated.replace(
                 OLD_PERMISSIONS, OLD_PERMISSIONS + PERMISSIONS, 1
@@ -865,8 +867,13 @@ def adapt_ci(
         " || '" + " ".join(tools) + "'",
         1,
     ).replace(block, triggers, 1)
-    changes[name] = split_test_shards(
-        config, workflow_budget(root, migrate_swift_runner(config, changes[name]))
+    changes[name] = add_local_stack_job(
+        root,
+        template_text(source),
+        split_test_shards(
+            config, workflow_budget(root, migrate_swift_runner(config, changes[name]))
+        ),
+        config,
     )
 
 
