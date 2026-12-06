@@ -241,9 +241,13 @@ def test_boxes_pulled_12px_left_are_found_when_text_agrees(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     record = box_page(tmp_path, site, browser, pull=True, edge="1px")
-    assert [(item["group"], item["edges"]) for item in found(record, "near-edge")] == [
-        ("box", [310, 322]),
-        ("text", [322, 335]),
+    assert [
+        (item["group"], item["edges"], item["at"])
+        for item in found(record, "near-edge")
+    ] == [
+        ("box", [310, 322], "Open"),
+        ("text", [322, 335], "input"),
+        ("text", [322, 335], "Other row"),
     ]
 
 
@@ -254,13 +258,11 @@ def test_the_fixed_box_page_passes(
     assert found(record, "near-edge") == []
 
 
-def test_inner_text_2px_apart_without_the_matching_border_is_found(
+def test_inner_text_2px_apart_in_boxes_with_equal_outer_edges_passes(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     record = box_page(tmp_path, site, browser, pull=False, edge="1px", field="3px")
-    assert [(item["group"], item["edges"]) for item in found(record, "near-edge")] == [
-        ("text", [335, 337])
-    ]
+    assert found(record, "near-edge") == []
 
 
 def test_inner_text_1px_apart_without_the_matching_border_passes(
@@ -353,6 +355,17 @@ def test_a_cell_baseline_off_by_3px_is_found(
     items = found(measure_html(tmp_path, site, browser, body, css), "cell-baseline")
     assert len(items) == 1
     assert 2.5 < cast(float, items[0]["off"]) < 3.5
+
+
+def test_a_row_label_on_its_own_line_above_its_cells_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<table style='width:100%'><tr style='display:grid;grid-template-columns:repeat(3,1fr)'>"
+        "<th style='grid-column:1/-1;text-align:left'>Row label</th><td>One</td><td>Two</td><td>Three</td></tr></table>"
+    )
+    record = measure_html(tmp_path, site, browser, body, width=390)
+    assert found(record, "cell-baseline") == []
 
 
 def test_a_16px_title_and_13px_meta_on_one_baseline_pass(
@@ -862,10 +875,18 @@ def test_a_band_between_two_cards_keeps_them_from_being_stacked(
 LIST_AFTER = '<section style="margin-top:48px"><div><h2>Next</h2><p>Intro</p></div><div><a href="#a">One</a> <a href="#b">Two</a></div></section>'
 
 
+COLUMNS_AFTER = (
+    '<section style="margin-top:48px">'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:32px"><p>Name one</p><p style="padding-left:8px">Detail one</p></div>'
+    * 2
+    + "</section>"
+)
+
+
 def header_edges(
-    tmp_path: Path, site: str, browser: ModuleType, before: str
+    tmp_path: Path, site: str, browser: ModuleType, before: str, after: str = LIST_AFTER
 ) -> list[object]:
-    page = repro_page(f'<main style="padding:16px">{before}{LIST_AFTER}</main>')
+    page = repro_page(f'<main style="padding:16px">{before}{after}</main>')
     record = measure_page_text(
         tmp_path, site, browser, page, width=390, design=REPRO_SCALE
     )
@@ -883,7 +904,7 @@ def test_a_one_line_header_row_off_the_next_list_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     before = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:32px"><span>Name</span><span>Detail</span></div>'
-    assert header_edges(tmp_path, site, browser, before) == ["Detail"]
+    assert header_edges(tmp_path, site, browser, before, COLUMNS_AFTER) == ["Detail"]
 
 
 def facts(tmp_path: Path, site: str, browser: ModuleType, body: str) -> list[object]:

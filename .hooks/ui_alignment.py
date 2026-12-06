@@ -100,16 +100,94 @@ for (const el of els) {
   const left = blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
   addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, bleed: !blockButton && fullBleed(el) });
 }
-const edgePairs = (entries, group) => {
-  entries.sort((a, z) => a.v - z.v);
-  let rep = null;
-  for (const entry of entries) {
-    if (rep !== null) {
-      const gap = entry.v - rep.v;
-      if (gap < AL.edge_seen) continue;
-      if (gap < AL.edge_max && !rep.el.contains(entry.el) && !entry.el.contains(rep.el)) report({ rule: "near-edge", group, edges: [round(rep.v), round(entry.v)], at: gist(entry.el) });
+const ICONS = "svg,img,picture,canvas,[role=img]";
+const labelStart = (box, t) => {
+  let left = t.left;
+  for (let h = t.el, depth = 0; h && depth < 2; h = h === box ? null : h.parentElement, depth++) {
+    for (const k of kids.get(h) || NONE) {
+      const kb = info.get(k).b;
+      if (kb.right <= t.left + 1 && kb.bottom > t.top && kb.top < t.bottom && k.matches(ICONS)) left = Math.min(left, kb.left);
     }
-    rep = entry;
+  }
+  return left;
+};
+const lookOf = memo((el) => { const s = info.get(el).s; return el.tagName + "|" + s.borderLeft + "|" + s.borderTopLeftRadius + "|" + s.boxShadow; });
+const SCREEN_PX = innerHeight;
+const sectionOf = memo((el) => el.parentElement && el.parentElement.closest("section,article,[role=region]"));
+const seenTogether = (a, z) => Math.max(a.top, z.top) - Math.min(a.bottom, z.bottom) <= SCREEN_PX || (sectionOf(a.el) !== null && sectionOf(a.el) === sectionOf(z.el));
+const pairsWith = (rep, entry, group) => seenTogether(rep, entry)
+  && !(group === "text" && Math.abs(rep.box - entry.box) < AL.edge_seen && lookOf(rep.el) !== lookOf(entry.el))
+  && !rep.el.contains(entry.el) && !entry.el.contains(rep.el);
+const firstOf = (list, ok) => { let lo = 0, hi = list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (ok(list[mid])) hi = mid; else lo = mid + 1; } return lo; };
+const SCAN_MISSES = 16;
+const pairStep = (entry, rep, group) => {
+  if (!pairsWith(rep, entry, group)) return 1;
+  const off = entry.v - rep.base;
+  if (off < AL.edge_seen) {
+    if (entry.told === null) { entry.base = rep.base; entry.told = rep.told || (rep.told = new Map()); }
+    return 0;
+  }
+  if (off >= AL.edge_max) return 0;
+  const told = entry.told || (entry.told = new Map()), last = told.get(rep.base);
+  if (!last || !seenTogether(last, entry)) { told.set(rep.base, entry); report({ rule: "near-edge", group, edges: [round(rep.base), round(entry.v)], at: gist(entry.el) }); }
+  return 2;
+};
+const LISTS = [], SPOTS = [];
+const seekTo = (cut) => { for (let k = 0; k < LISTS.length; k++) SPOTS[k] = Math.min(SPOTS[k], firstOf(LISTS[k], (c) => c.at >= cut) - 1); };
+const addList = (list) => { if (list && list.length) { LISTS.push(list); SPOTS.push(list.length - 1); } };
+const indexUpTo = (ix, entries, at) => {
+  for (; ix.done < at; ix.done++) {
+    const c = entries[ix.done], h = c.bottom - c.top, s = sectionOf(c.el);
+    if (h > SCREEN_PX) ix.tall.push(c);
+    else {
+      if (h > ix.reach) ix.reach = h;
+      const b = Math.floor(c.top / SCREEN_PX);
+      if (!ix.buckets.has(b)) ix.buckets.set(b, []);
+      ix.buckets.get(b).push(c);
+    }
+    if (s) { if (!ix.sections.has(s)) ix.sections.set(s, []); ix.sections.get(s).push(c); }
+  }
+};
+const viaIndex = (ix, entries, entry, group, lo, hi, below) => {
+  indexUpTo(ix, entries, entry.at);
+  LISTS.length = 0; SPOTS.length = 0;
+  for (let b = Math.floor((entry.top - SCREEN_PX - ix.reach) / SCREEN_PX), end = Math.floor((entry.bottom + SCREEN_PX) / SCREEN_PX); b <= end; b++) addList(ix.buckets.get(b));
+  addList(ix.tall);
+  const s = sectionOf(entry.el);
+  if (s) addList(ix.sections.get(s));
+  let anchored = entry.told !== null, seen = null;
+  const cut = anchored ? Math.min(hi, below) : hi;
+  if (cut < entry.at) seekTo(cut);
+  for (;;) {
+    let best = -1, bestAt = lo - 1;
+    for (let k = 0; k < LISTS.length; k++) { const j = SPOTS[k]; if (j >= 0 && LISTS[k][j].at > bestAt) { best = k; bestAt = LISTS[k][j].at; } }
+    if (best < 0) return;
+    const c = LISTS[best][SPOTS[best]--];
+    if (c === seen || (anchored && c.at >= below)) continue;
+    seen = c;
+    if (pairStep(entry, c, group) === 2) return;
+    if (!anchored && entry.told !== null) { anchored = true; seekTo(below); }
+  }
+};
+const edgePairs = (entries, group) => {
+  if (entries.length < 2) return;
+  entries.sort((a, z) => a.v - z.v);
+  for (let at = 0; at < entries.length; at++) { const entry = entries[at]; entry.at = at; entry.base = entry.v; entry.told = null; }
+  let ix = null, below = 0, lowest = 0;
+  for (const entry of entries) {
+    while (entries[below].v <= entry.v - AL.edge_seen) below++;
+    while (entry.v - entries[lowest].v >= AL.edge_max) lowest++;
+    if (ix !== null) { viaIndex(ix, entries, entry, group, lowest, entry.at, below); continue; }
+    let i = entry.at - 1, misses = 0, step = 0;
+    for (; i >= lowest; i--) {
+      if (entry.told !== null && i >= below) { i = below; continue; }
+      step = pairStep(entry, entries[i], group);
+      if (step === 2 || (step === 1 && ++misses > SCAN_MISSES)) break;
+    }
+    if (step === 1 && misses > SCAN_MISSES) {
+      ix = { buckets: new Map(), tall: [], sections: new Map(), reach: 0, done: 0 };
+      viaIndex(ix, entries, entry, group, lowest, i, below);
+    }
   }
 };
 for (const items of itemsIn.values()) {
@@ -122,12 +200,12 @@ for (const items of itemsIn.values()) {
   const lefts = [], inners = [];
   for (const it of starts) {
     if (it.kind === "text") {
-      if (!centredText(it.el)) lefts.push({ v: it.left, el: it.el });
+      if (!centredText(it.el)) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
       continue;
     }
-    if (!it.bleed) lefts.push({ v: it.left, el: it.el });
-    const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? it.first.left : null;
-    if (v !== null) inners.push({ v, el: it.el });
+    if (!it.bleed) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
+    const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? labelStart(it.el, it.first) : null;
+    if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
   }
   edgePairs(lefts, "box");
   edgePairs(inners, "text");
@@ -139,7 +217,7 @@ for (const table of tables) {
   const columns = new Map();
   for (const row of rows) {
     const cells = [...row.children].filter((c) => info.has(c) && c.matches(CELLS));
-    const baselines = [];
+    const lines = [];
     cells.forEach((cell, i) => {
       const t = firstTextOf(cell);
       if (!t) return;
@@ -148,10 +226,14 @@ for (const table of tables) {
         if (!columns.has(i + 1)) columns.set(i + 1, []);
         columns.get(i + 1).push({ cell, t, align, v: align === "end" ? t.right : t.left });
       }
-      if (!t.el.closest(CONTROLISH)) baselines.push(t.top + fontOf(t.s).ascent);
+      if (t.el.closest(CONTROLISH)) return;
+      const cb = info.get(cell).b;
+      let line = lines.find((l) => overlapY(l, cb) > 0);
+      if (!line) lines.push((line = { top: cb.top, bottom: cb.bottom, baselines: [] }));
+      line.baselines.push(t.top + fontOf(t.s).ascent);
     });
-    if (baselines.length > 1) {
-      const off = Math.max(...baselines) - Math.min(...baselines);
+    for (const { baselines } of lines) {
+      const off = baselines.length > 1 ? Math.max(...baselines) - Math.min(...baselines) : 0;
       if (off > AL.baseline_px) report({ rule: "cell-baseline", at: gist(row), off: Math.round(off * 10) / 10 });
     }
   }
@@ -168,7 +250,7 @@ for (const table of tables) {
 const sameLine = (list) => list.every((it) => overlapY(it.t, list[0].t) > 0);
 const headerOf = (h) => {
   const all = (kids.get(h) || []).map((c) => ({ c, t: firstTextOf(c) })).filter((it) => it.t && !it.t.el.closest(CONTROLISH));
-  if (all.some((it) => it.t.el.closest("h1,h2,h3,h4,h5,h6,[role=heading]"))) return null;
+  if (all.some((it) => it.t.el.closest("h1,h2,h3,h4,h5,h6,[role=heading]") || (box.has(it.c) && box.get(it.c).c !== SQUARE))) return null;
   const plain = all.filter((it) => !it.t.el.closest("a[href],[role=link]"));
   const items = plain.length && plain.length < all.length ? plain : all;
   const oneLine = items.every(({ c, t }) => info.get(c).b.height <= lineHeightOf(t.s) * 1.5 + (parseFloat(info.get(c).s.paddingTop) || 0) + (parseFloat(info.get(c).s.paddingBottom) || 0));
@@ -176,6 +258,17 @@ const headerOf = (h) => {
 };
 const END = /right|end/;
 const sign = (el) => el.tagName + ":" + kids.get(el).map((c) => c.tagName).join(",");
+const headerOver = (h, row) => {
+  const items = headerOf(h);
+  if (!items) return null;
+  const matches = items.map(({ c, t }) => {
+    const match = kids.get(row).find((rc) => info.get(rc).b.left <= t.left + LIMITS.edge_min && info.get(rc).b.right > t.left + LIMITS.edge_min);
+    if (!match) return null;
+    const hb = info.get(c).b, rb = info.get(match).b, shared = overlapX(hb, rb) * 2;
+    return shared > hb.width && shared > rb.width ? match : null;
+  });
+  return matches.includes(null) || new Set(matches).size < matches.length ? null : { items, matches };
+};
 for (const group of repeated) {
   const list = group[0].parentElement;
   if (!list || group[0].closest("table,[role=grid]")) continue;
@@ -183,13 +276,14 @@ for (const group of repeated) {
   const index = around.indexOf(list);
   const before = index > 0 ? around[index - 1] : null;
   const first = (kids.get(list) || [])[0];
-  let items = before && headerOf(before), rows = group;
-  if (!items && first && first !== group[0]) items = headerOf(first);
-  if (!items && group.length > 2 && sign(group[0]) !== sign(group[1])) { items = headerOf(group[0]); rows = group.slice(1); }
-  if (!items) continue;
-  for (const { c, t } of items) {
-    const match = kids.get(rows[0]).find((rc) => info.get(rc).b.left <= t.left + LIMITS.edge_min && info.get(rc).b.right > t.left + LIMITS.edge_min);
-    const text = match && firstTextOf(match);
+  let found = before && headerOver(before, group[0]);
+  if (!found && first && first !== group[0]) found = headerOver(first, group[0]);
+  if (!found && group.length > 2 && sign(group[0]) !== sign(group[1])) found = headerOver(group[0], group[1]);
+  if (!found) continue;
+  const { items, matches } = found;
+  for (const [i, { c, t }] of items.entries()) {
+    const match = matches[i];
+    const text = firstTextOf(match);
     if (!text || text.el.closest(CONTROLISH)) continue;
     const end = END.test(t.s.textAlign) && END.test(text.s.textAlign);
     const head = end ? t.right : t.left;
@@ -249,26 +343,45 @@ for (const [el, e] of box) {
 
 const PAGE_MARKS = "nav,aside,main,[role=banner],[role=contentinfo],[role=navigation],[role=complementary],[role=main]";
 const pageMark = (el) => el.matches(PAGE_MARKS) || ((el.tagName === "HEADER" || el.tagName === "FOOTER") && !el.parentElement.closest("article,aside,main,nav,section"));
+let contentBoxes = null;
+const contentBetween = (a, z) => {
+  contentBoxes = contentBoxes || els.filter((el) => (hasText(el) || el.matches(ICONS)) && visible(el)).map((el) => info.get(el).b);
+  const left = Math.min(a.left, z.left), right = Math.max(a.right, z.right);
+  return contentBoxes.some((b) => b.top >= a.bottom - 1 && b.bottom <= z.top + 1 && b.right > left && b.left < right);
+};
+const stackedTogether = (a, z) => a.el.parentElement === z.el.parentElement || (z.top - a.bottom <= SCREEN_PX && !contentBetween(a, z));
 const cardsIn = new Map();
 for (const [el, e] of box) {
   if (e.b.height < AL.card_px) continue;
   const s = info.get(el).s;
   if (s.display.startsWith("inline") || FIELDS.has(el.tagName) || el.tagName === "BUTTON") continue;
   const up = el.parentElement && info.get(el.parentElement);
-  if (!edged(s) && !(opaque(s.backgroundColor) && (!up || s.backgroundColor !== up.s.backgroundColor))) continue;
-  if (pageMark(el)) continue;
+  const filled = opaque(s.backgroundColor) && (!up || s.backgroundColor !== up.s.backgroundColor);
+  if (!filled && s.boxShadow === "none" && !SIDE_KEYS.every((side) => s["border" + side + "Style"] !== "none" && parseFloat(s["border" + side + "Width"]) >= 1 && opaque(s["border" + side + "Color"]))) continue;
+  if ((e.c !== SQUARE && e.c.every((k) => k.clamped)) || (!kids.get(el).length && !hasText(el)) || pageMark(el)) continue;
   const c = cont.get(el);
   if (!cardsIn.has(c)) cardsIn.set(c, []);
-  cardsIn.get(c).push({ el, ...e.b.toJSON(), bar: s.position === "sticky" || s.position === "fixed" || el.getAttribute("role") === "tablist" || fullBleed(el) });
+  cardsIn.get(c).push({ el, ...e.b.toJSON(), placed: [el, el.parentElement].some((x) => info.has(x) && /absolute|fixed/.test(info.get(x).s.position)), bar: s.position === "sticky" || s.position === "fixed" || el.getAttribute("role") === "tablist" || fullBleed(el) });
 }
+const besideIn = new Map();
 for (const cards of cardsIn.values()) {
   if (cards.length < 2 || cards.length > 200) continue;
-  const alone = cards.filter((a) => !cards.some((z) => z !== a && overlapY(a, z) > LIMITS.scale_px)).sort((a, z) => a.top - z.top);
+  const besideSibling = (a) => {
+    const p = a.el.parentElement;
+    if (!besideIn.has(p)) {
+      const row = [...p.children].filter((k) => info.has(k)).map((k) => ({ k, b: info.get(k).b })).sort((x, y) => x.b.top - y.b.top), beside = new Set();
+      for (let i = 0; i < row.length; i++) for (let j = i + 1; j < row.length && row[j].b.top < row[i].b.bottom - LIMITS.scale_px; j++) if (overlapX(row[i].b, row[j].b) <= 0) beside.add(row[i].k).add(row[j].k);
+      besideIn.set(p, beside);
+    }
+    return besideIn.get(p).has(a.el);
+  };
+  const alone = cards.filter((a) => !besideSibling(a) && !cards.some((z) => z !== a && overlapY(a, z) > LIMITS.scale_px)).sort((a, z) => a.top - z.top);
   for (let i = 1; i < alone.length; i++) {
     const a = alone[i - 1], z = alone[i];
     if (a.bar || z.bar || overlapX(a, z) <= LIMITS.scale_px) continue;
     const left = Math.abs(a.left - z.left), right = Math.abs(a.right - z.right);
-    if (left > LIMITS.scale_px || right > LIMITS.scale_px) report({ rule: "stacked-card-edges", at: gist(z.el), above: gist(a.el), left: round(left), right: round(right) });
+    const centred = a.placed && z.placed && Math.abs(left - right) <= AL.edge_seen && (a.left - z.left) * (a.right - z.right) < 0;
+    if ((left > LIMITS.scale_px || right > LIMITS.scale_px) && !centred && stackedTogether(a, z)) report({ rule: "stacked-card-edges", at: gist(z.el), above: gist(a.el), left: round(left), right: round(right) });
   }
 }
 

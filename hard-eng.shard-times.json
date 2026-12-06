@@ -283,6 +283,7 @@
   "tests/test_typing_gate_migration.py": 24580,
   "tests/test_ui_accent_block.py": 195200,
   "tests/test_ui_alignment_browser.py": 22240,
+  "tests/test_ui_alignment_pairs_browser.py": 5700,
   "tests/test_ui_audit_guards.py": 237053,
   "tests/test_ui_button_links.py": 367638,
   "tests/test_ui_capture_match.py": 1743,
