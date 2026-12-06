@@ -7,7 +7,6 @@ import json
 import posixpath
 import re
 import subprocess
-from collections import deque
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
@@ -22,6 +21,9 @@ if TYPE_CHECKING:
     from dart_pubspec import DartIndex
     from gate_config import Group
     from python_package_layout import PyLayout
+
+    _JsContext = tuple[set[str], tuple[tuple[str, bool], ...]]
+    _ImportIndexes = tuple[PyLayout | None, DartIndex | None, _JsContext, set[str]]
 
 REVIEW_INPUTS = frozenset(
     {
@@ -61,11 +63,27 @@ BARREL_NAMES = frozenset(
         "index.tsx",
         "index.mjs",
         "index.cjs",
+        "index.mts",
+        "index.cts",
         "mod.rs",
         "lib.rs",
     }
 )
 JS_DYNAMIC_IMPORT = re.compile(r"\b(?:import|require)\s*\(\s*(?!['\"])")
+JS_LOCAL_PREFIXES = ("/", "@/", "~/", "#", "$")
+JS_BUILTIN_PREFIXES = ("node:", "bun:")
+JS_DEP_SECTIONS = (
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+)
+JS_LOCAL_VERSIONS = ("workspace:", "file:", "link:", "portal:", ".", "/")
+RUST_UNRESOLVED_RE = re.compile(
+    r"\b(?:crate|super)::\{|(?:\bsuper::){2}|#\s*\[\s*path\s*="
+)
+RUST_INLINE_USE_RE = re.compile(r"\b(crate|super)::([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)")
+RUST_PATH_ROOT_RE = re.compile(r"\b([A-Za-z_]\w*)::")
 CARRIED_MESSAGES = {
     "hard-eng-update": "the base gained only Hard Eng files.",
     "plan-only": "only plan or docs files changed.",
@@ -73,11 +91,27 @@ CARRIED_MESSAGES = {
 }
 
 
-def linked_files(root: Path, point: str) -> set[str]:
-    """The files that the rule files and the code-review references link to, read at the branch point."""
+def _doc_links(name: str, text: str) -> set[str]:
     import rule_files
+
+    linked: set[str] = set()
+    for _, line in rule_files.prose_lines(text):
+        for target in rule_files.link_targets(line):
+            if not rule_files.ELSEWHERE.match(target):
+                path = unquote(target).partition("#")[0]
+                linked.add(
+                    posixpath.normpath(posixpath.join(posixpath.dirname(name), path))
+                )
+    return linked
+
+
+def linked_files(root: Path, *points: str) -> set[str]:
+    """The files that the rule files and the code-review references link to, read at the given revisions."""
     import update
 
+    revisions = tuple(dict.fromkeys(points))
+    if not revisions:
+        return set()
     try:
         listing = git_text(
             root,
@@ -87,28 +121,25 @@ def linked_files(root: Path, point: str) -> set[str]:
             "-n",
             "-e",
             "",
-            point,
+            *revisions,
             "--",
             *sorted(update.RULE_FILES),
             REVIEW_REFERENCES,
         )
     except subprocess.CalledProcessError:
         return set()
-    texts: dict[str, list[str]] = {}
+    texts: dict[tuple[str, str], list[str]] = {}
     for row in listing.splitlines():
-        name, _, text = row[len(point) + 1 :].split(":", 2)
-        texts.setdefault(name, []).append(text)
+        parts = row.split(":", 3)
+        if len(parts) == 4:
+            texts.setdefault((parts[0], parts[1]), []).append(parts[3])
     linked: set[str] = set()
-    for name, lines in texts.items():
-        for _, line in rule_files.prose_lines("\n".join(lines)):
-            for target in rule_files.link_targets(line):
-                if not rule_files.ELSEWHERE.match(target):
-                    path = unquote(target).partition("#")[0]
-                    linked.add(
-                        posixpath.normpath(
-                            posixpath.join(posixpath.dirname(name), path)
-                        )
-                    )
+    seen_docs: set[tuple[str, str]] = set()
+    for (_, name), lines in texts.items():
+        joined = "\n".join(lines)
+        if (name, joined) not in seen_docs:
+            seen_docs.add((name, joined))
+            linked.update(_doc_links(name, joined))
     return linked
 
 
@@ -218,11 +249,14 @@ def clean_start(
             return head, point
         git_text(root, "merge-base", "--is-ancestor", covers, point)
         start = rebased_head(root, (covers, head), point, revision)
+        if start is None:
+            return None, point
+        reason = _base_carry_reason(root, covers, point, start)
     except subprocess.CalledProcessError:
         return None, point
-    if start is None:
+    if not reason:
         return None, point
-    carry_to(root, record, start, point, head)
+    carry_to(root, record, start, point, head, reason=reason)
     return start, point
 
 
@@ -274,7 +308,7 @@ def _plan_or_doc_only(root: Path, start: str, revision: str, point: str) -> bool
     names = [name for _, _, name in entries]
     if all(is_plan_path(Path(name)) for name in names):
         return True
-    linked = linked_files(root, point)
+    linked = linked_files(root, point, revision)
     packages = configured_packages(root, revision=revision)
     return all(is_safe_plan_or_doc(name, linked, packages) for name in names)
 
@@ -338,12 +372,13 @@ def _has_py_dynamic_import(tree: ast.Module) -> bool:
     return False
 
 
-def _batch_git_blobs(root: Path, rev: str, names: set[str]) -> dict[str, str]:
-    """Read multiple blobs at `rev` in a single `git cat-file --batch` call."""
-    if not names:
+def _batch_git_specs(
+    root: Path, specs: list[tuple[str, str]]
+) -> dict[tuple[str, str], str]:
+    """Read multiple `(rev, path)` blobs in a single `git cat-file --batch` call."""
+    if not specs:
         return {}
-    ordered = sorted(names)
-    payload = "".join(f"{rev}:{name}\n" for name in ordered).encode()
+    payload = "".join(f"{rev}:{name}\n" for rev, name in specs).encode()
     proc = subprocess.run(
         ["git", "cat-file", "--batch"],
         cwd=root,
@@ -353,8 +388,8 @@ def _batch_git_blobs(root: Path, rev: str, names: set[str]) -> dict[str, str]:
     )
     out = proc.stdout
     pos = 0
-    blobs: dict[str, str] = {}
-    for name in ordered:
+    blobs: dict[tuple[str, str], str] = {}
+    for spec in specs:
         nl = out.find(b"\n", pos)
         if nl < 0:
             break
@@ -363,20 +398,107 @@ def _batch_git_blobs(root: Path, rev: str, names: set[str]) -> dict[str, str]:
         parts = header.split()
         if len(parts) >= 3 and parts[1] == "blob":
             size = int(parts[2])
-            blobs[name] = out[pos : pos + size].decode(errors="replace")
+            blobs[spec] = out[pos : pos + size].decode(errors="replace")
             pos += size + 1
     return blobs
 
 
+def _batch_git_blobs(root: Path, rev: str, names: set[str]) -> dict[str, str]:
+    """Read multiple blobs at `rev` in a single `git cat-file --batch` call."""
+    raw = _batch_git_specs(root, [(rev, name) for name in sorted(names)])
+    return {name: text for (_, name), text in raw.items()}
+
+
+def _js_package_name(spec: str) -> str:
+    parts = spec.split("/")
+    if spec.startswith("@"):
+        return "/".join(parts[:2]) if len(parts) >= 2 and parts[1] else ""
+    return parts[0]
+
+
+def _collect_package_json(text: str, declared: set[str], local: set[str]) -> None:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return
+    if not isinstance(data, dict):
+        return
+    if isinstance(name := data.get("name"), str) and name:
+        local.add(name)
+    for section in JS_DEP_SECTIONS:
+        deps = data.get(section)
+        if not isinstance(deps, dict):
+            continue
+        for dep, ver in deps.items():
+            if not isinstance(dep, str):
+                continue
+            if isinstance(ver, str) and not ver.startswith(JS_LOCAL_VERSIONS):
+                declared.add(dep)
+            else:
+                local.add(dep)
+
+
+def _tsconfig_aliases(
+    configs: dict[str, str],
+) -> tuple[tuple[str, bool], ...] | None:
+    if not configs:
+        return ()
+    from untrusted_input import jsonc_config
+
+    aliases: list[tuple[str, bool]] = []
+    for name, text in configs.items():
+        try:
+            data = jsonc_config(name, text)
+        except (ValueError, TypeError):
+            return None
+        options = data.get("compilerOptions")
+        paths = options.get("paths") if isinstance(options, dict) else None
+        if not isinstance(paths, dict):
+            continue
+        for key in paths:
+            if isinstance(key, str) and key:
+                aliases.append((key.split("*", 1)[0], "*" in key))
+    return tuple(aliases)
+
+
+def _js_context(pkg_blobs: dict[str, str], config_blobs: dict[str, str]) -> _JsContext:
+    if not pkg_blobs:
+        return set(), ()
+    declared: set[str] = set()
+    local: set[str] = set()
+    for text in pkg_blobs.values():
+        _collect_package_json(text, declared, local)
+    aliases = _tsconfig_aliases(config_blobs)
+    if aliases is None:
+        return set(), ()
+    return declared - local, aliases
+
+
+def _rust_workspace_crates(manifests: dict[str, str]) -> set[str]:
+    if not manifests:
+        return set()
+    import tomllib
+
+    crates: set[str] = set()
+    for text in manifests.values():
+        try:
+            data = tomllib.loads(text)
+        except ValueError:
+            continue
+        pkg = data.get("package")
+        name = pkg.get("name") if isinstance(pkg, dict) else None
+        if isinstance(name, str) and name:
+            crates.add(name.replace("-", "_"))
+    return crates
+
+
 def _python_file_imports(
-    rel: str, text: str, strict: bool, py_layout: PyLayout | None
+    rel: str, text: str, py_layout: PyLayout | None
 ) -> set[str] | None:
     import bloat_audit
 
     if py_layout is None:
         return None
-    if not strict:
-        return bloat_audit._python_test_imports(rel, text, py_layout)
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -386,23 +508,111 @@ def _python_file_imports(
     return bloat_audit._python_imports(rel, tree, py_layout)
 
 
-def _extract_file_imports(
-    rel: str,
-    text: str,
-    strict: bool,
-    all_set: set[str],
-    indexes: tuple[PyLayout | None, DartIndex | None],
+def _matches_ts_alias(spec: str, aliases: tuple[tuple[str, bool], ...]) -> bool:
+    return any(
+        spec.startswith(prefix) if wildcard else spec == prefix
+        for prefix, wildcard in aliases
+    )
+
+
+def _js_file_imports(
+    rel: str, text: str, all_set: set[str], js_ctx: _JsContext
 ) -> set[str] | None:
     import bloat_audit
 
-    py_layout, dart_index = indexes
+    if JS_DYNAMIC_IMPORT.search(text):
+        return None
+    external_deps, aliases = js_ctx
+    targets: set[str] = set()
+    for match in bloat_audit.JS_IMPORT_RE.finditer(text):
+        spec = match[1] or match[2]
+        if not spec or spec.startswith(JS_BUILTIN_PREFIXES):
+            continue
+        if spec.startswith("."):
+            hit = bloat_audit._resolve_js_spec(rel, spec, all_set)
+            if hit is None:
+                return None
+            targets.add(hit)
+            continue
+        if (
+            spec.startswith(JS_LOCAL_PREFIXES)
+            or _matches_ts_alias(spec, aliases)
+            or _js_package_name(spec) not in external_deps
+        ):
+            return None
+    targets.discard(rel)
+    return targets
+
+
+def _rust_mod_target(rel: str, mod: str, all_set: set[str]) -> str | None:
+    posix = PurePosixPath(rel)
+    parent = posix.parent
+    base = (
+        parent if posix.name in {"lib.rs", "main.rs", "mod.rs"} else parent / posix.stem
+    )
+    for candidate in (f"{base}/{mod}.rs", f"{base}/{mod}/mod.rs"):
+        clean = candidate.removeprefix("./")
+        if clean in all_set:
+            return clean
+    return None
+
+
+def _rust_chain_target(
+    base: PurePosixPath, chain: list[str], all_set: set[str]
+) -> str | None:
+    for size in range(len(chain), 0, -1):
+        sub = "/".join(chain[:size])
+        for candidate in (f"{base}/{sub}.rs", f"{base}/{sub}/mod.rs"):
+            clean = candidate.removeprefix("./")
+            if clean in all_set:
+                return clean
+    return None
+
+
+def _rust_file_imports(
+    rel: str, text: str, all_set: set[str], workspace_crates: set[str]
+) -> set[str] | None:
+    import bloat_audit
+
+    posix = PurePosixPath(rel)
+    if RUST_UNRESOLVED_RE.search(text):
+        return None
+    non_root = posix.parts[:1] != ("src",)
+    if (non_root or workspace_crates) and any(
+        (non_root and match[1] == "crate") or match[1] in workspace_crates
+        for match in RUST_PATH_ROOT_RE.finditer(text)
+    ):
+        return None
+    targets: set[str] = set()
+    for match in bloat_audit.RUST_MOD_RE.finditer(text):
+        hit = _rust_mod_target(rel, match[1], all_set)
+        if hit is None:
+            return None
+        targets.add(hit)
+    for match in RUST_INLINE_USE_RE.finditer(text):
+        base = PurePosixPath("src") if match[1] == "crate" else posix.parent.parent
+        hit = _rust_chain_target(base, match[2].split("::"), all_set)
+        if hit is None:
+            return None
+        targets.add(hit)
+    targets.discard(rel)
+    return targets
+
+
+def _extract_file_imports(
+    rel: str,
+    text: str,
+    all_set: set[str],
+    indexes: _ImportIndexes,
+) -> set[str] | None:
+    import bloat_audit
+
+    py_layout, dart_index, js_ctx, rust_crates = indexes
     suffix = PurePosixPath(rel).suffix.lower()
     if suffix == ".py":
-        return _python_file_imports(rel, text, strict, py_layout)
+        return _python_file_imports(rel, text, py_layout)
     if suffix in JS_SUFFIXES:
-        if strict and JS_DYNAMIC_IMPORT.search(text):
-            return None
-        return bloat_audit._js_imports(rel, text, all_set)
+        return _js_file_imports(rel, text, all_set, js_ctx)
     if suffix == ".dart":
         return (
             None
@@ -410,25 +620,90 @@ def _extract_file_imports(
             else bloat_audit._dart_imports(rel, text, all_set, dart_index)
         )
     if suffix == ".rs":
-        return bloat_audit._rust_imports(rel, text, all_set)
+        return _rust_file_imports(rel, text, all_set, rust_crates)
     return None
 
 
-def _bfs(seeds: set[str], edges: dict[str, set[str]]) -> set[str]:
+def _file_targets(
+    rel: str,
+    texts: list[str],
+    all_set: set[str],
+    indexes: _ImportIndexes,
+) -> set[str] | None:
+    targets: set[str] = set()
+    for text in texts:
+        found = _extract_file_imports(rel, text, all_set, indexes)
+        if found is None:
+            return None
+        targets.update(found)
+    return targets
+
+
+def _forward_reach(
+    root: Path,
+    rev: str,
+    seeds: set[str],
+    forbidden: set[str],
+    all_set: set[str],
+    indexes: _ImportIndexes,
+    prefetched: dict[str, str],
+    fetched: set[str],
+    extra_blobs: dict[str, str] | None = None,
+) -> bool:
+    """Whether every reachable static import from `seeds` resolves cleanly and stays disjoint from `forbidden`."""
     seen = set(seeds)
-    pending = deque(seeds)
-    while pending:
-        node = pending.popleft()
-        for nxt in edges.get(node, ()):
-            if nxt not in seen:
-                seen.add(nxt)
-                pending.append(nxt)
-    return seen
+    frontier = set(seeds)
+    extra = extra_blobs or {}
+    while frontier:
+        missing = frontier - fetched
+        if missing:
+            prefetched.update(_batch_git_blobs(root, rev, missing))
+            fetched.update(missing)
+        next_frontier: set[str] = set()
+        for rel in sorted(frontier):
+            texts = [source[rel] for source in (prefetched, extra) if rel in source]
+            targets = _file_targets(rel, texts, all_set, indexes)
+            if targets is None or not targets.isdisjoint(forbidden):
+                return False
+            fresh = {
+                target
+                for target in targets - seen
+                if PurePosixPath(target).suffix.lower() in ANALYZABLE_SUFFIXES
+            }
+            seen.update(fresh)
+            next_frontier.update(fresh)
+        frontier = next_frontier
+    return True
+
+
+def _manifest_sets(
+    tracked: list[str], wanted_suffixes: set[str]
+) -> tuple[set[str], set[str], set[str]]:
+    pkg_files: set[str] = set()
+    ts_configs: set[str] = set()
+    cargo_files: set[str] = set()
+    need_js = bool(wanted_suffixes & JS_SUFFIXES)
+    need_rs = ".rs" in wanted_suffixes
+    if not (need_js or need_rs):
+        return pkg_files, ts_configs, cargo_files
+    for name in tracked:
+        posix = PurePosixPath(name)
+        if need_rs and posix.name == "Cargo.toml":
+            cargo_files.add(name)
+        elif need_js and "node_modules" not in posix.parts:
+            if posix.name == "package.json":
+                pkg_files.add(name)
+            elif posix.suffix.lower() in {".json", ".jsonc"} and posix.name.startswith(
+                ("tsconfig", "jsconfig")
+            ):
+                ts_configs.add(name)
+    return pkg_files, ts_configs, cargo_files
 
 
 def _imports_disjoint(
     root: Path,
     old: str,
+    point: str,
     rebased: str,
     branch_code: set[str],
     remaining_code: set[str],
@@ -445,56 +720,81 @@ def _imports_disjoint(
         ).split("\0")
         if name
     ]
-    all_set = set(tracked) | remaining_code
+    tracked_set = set(tracked)
+    all_set = tracked_set | remaining_code | branch_code
     wanted_suffixes = {
         PurePosixPath(name).suffix.lower() for name in branch_code | remaining_code
     }
-    if wanted_suffixes & JS_SUFFIXES:
-        wanted_suffixes |= JS_SUFFIXES
-    relevant = [
-        name
-        for name in tracked
-        if PurePosixPath(name).suffix.lower() in wanted_suffixes
-    ]
-    py_files = [name for name in all_set if name.endswith(".py")]
+    py_files = (
+        [name for name in all_set if name.endswith(".py")]
+        if ".py" in wanted_suffixes
+        else []
+    )
     py_layout = (
         build_py_layout(root, py_files, repo_paths=tracked) if py_files else None
     )
-    from dart_pubspec import load_dart_index
+    dart_index: DartIndex | None = None
+    if ".dart" in wanted_suffixes:
+        from dart_pubspec import load_dart_index
 
-    dart_index: DartIndex | None = (
-        load_dart_index(
+        dart_index = load_dart_index(
             root,
             [name for name in tracked if PurePosixPath(name).name == "pubspec.yaml"],
         )
-        if ".dart" in wanted_suffixes
-        else None
+    pkg_files, ts_configs, cargo_files = _manifest_sets(tracked, wanted_suffixes)
+    initial_rebased = (
+        branch_code | remaining_code | pkg_files | ts_configs | cargo_files
     )
-    indexes: tuple[PyLayout | None, DartIndex | None] = (py_layout, dart_index)
-    strict_set = branch_code | remaining_code
-    forward: dict[str, set[str]] = {}
-    reverse: dict[str, set[str]] = {}
-    for rel in relevant:
-        path = root / rel
-        if not path.is_file():
-            continue
-        targets = _extract_file_imports(
-            rel, path.read_text(errors="replace"), rel in strict_set, all_set, indexes
-        )
-        if targets is None:
-            return False
-        forward[rel] = targets
-        for target in targets:
-            reverse.setdefault(target, set()).add(rel)
-    for rel, old_text in _batch_git_blobs(root, old, remaining_code).items():
-        targets = _extract_file_imports(rel, old_text, True, all_set, indexes)
-        if targets is None:
-            return False
-        forward.setdefault(rel, set()).update(targets)
-        for target in targets:
-            reverse.setdefault(target, set()).add(rel)
-    connected = _bfs(branch_code, forward) | _bfs(branch_code, reverse)
-    return remaining_code.isdisjoint(connected)
+    deleted_branch = branch_code - tracked_set
+    specs = [
+        *((rebased, name) for name in sorted(initial_rebased)),
+        *((old, name) for name in sorted(remaining_code)),
+        *((point, name) for name in sorted(deleted_branch)),
+    ]
+    batched = _batch_git_specs(root, specs)
+    prefetched = {
+        name: batched[(rebased, name)]
+        for name in initial_rebased
+        if (rebased, name) in batched
+    }
+    fetched = set(initial_rebased)
+    js_ctx = _js_context(
+        {name: prefetched[name] for name in pkg_files if name in prefetched},
+        {name: prefetched[name] for name in ts_configs if name in prefetched},
+    )
+    rust_crates = _rust_workspace_crates(
+        {name: prefetched[name] for name in cargo_files if name in prefetched}
+    )
+    indexes: _ImportIndexes = (py_layout, dart_index, js_ctx, rust_crates)
+    branch_extra = {
+        name: batched[(point, name)]
+        for name in deleted_branch
+        if (point, name) in batched
+    }
+    old_blobs = {
+        name: batched[(old, name)] for name in remaining_code if (old, name) in batched
+    }
+    return _forward_reach(
+        root,
+        rebased,
+        branch_code,
+        remaining_code,
+        all_set,
+        indexes,
+        prefetched,
+        fetched,
+        branch_extra,
+    ) and _forward_reach(
+        root,
+        rebased,
+        remaining_code,
+        branch_code,
+        all_set,
+        indexes,
+        prefetched,
+        fetched,
+        old_blobs,
+    )
 
 
 def _base_carry_reason(root: Path, old: str, point: str, rebased: str) -> str | None:
@@ -508,7 +808,7 @@ def _base_carry_reason(root: Path, old: str, point: str, rebased: str) -> str | 
     ):
         return None
     names = {name for _, _, name in entries}
-    linked = linked_files(root, point)
+    linked = linked_files(root, point, rebased)
     if any(reads_review(name, linked) for name in names):
         return None
     found = update.recorded_revisions(root, old)
@@ -546,7 +846,7 @@ def _base_carry_reason(root: Path, old: str, point: str, rebased: str) -> str | 
         return None
     return (
         "disjoint-rebase"
-        if _imports_disjoint(root, old, rebased, branch_code, remaining_code)
+        if _imports_disjoint(root, old, point, rebased, branch_code, remaining_code)
         else None
     )
 
