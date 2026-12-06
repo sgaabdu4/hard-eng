@@ -51,6 +51,7 @@ class Semgrep:
         self.packs = {"p/python": b"rules one"}
         self.tool = "tool one"
         self.fetched = 0
+        self.sources = SOURCES
         for name, text in SOURCES.items():
             (self.root / name).write_text(text)
         (self.root / "rules.yml").write_text("rules: []\n")
@@ -81,8 +82,10 @@ class Semgrep:
             for part in command
             if part.startswith("--exclude=/")
         }
-        scanned = [name for name in SOURCES if name not in left_out]
+        scanned = [name for name in self.sources if name not in left_out]
         document = report(scanned, results=self.findings, errors=self.errors)
+        for target in document["time"]["targets"]:
+            target["num_bytes"] = (directory / target["path"]).stat().st_size
         path = directory / command[command.index("--output") + 1]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(document))
@@ -403,3 +406,19 @@ def test_a_change_behind_a_listed_link_runs_the_gate(
     (hidden / "real.py").write_text("R = 2\n")
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
+
+
+def test_a_docs_change_keeps_a_file_with_content_in_the_scan(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    (runner.ROOT / "__init__.py").write_text("")
+    semgrep.sources = {**SOURCES, "__init__.py": ""}
+    assert not semgrep.run(runner)
+    (runner.ROOT / "README.md").write_text("Notes\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert sorted(semgrep.excluded()) == [
+        "--exclude=/__init__.py",
+        "--exclude=/b.py",
+        "--exclude=/c.py",
+    ]
