@@ -58,10 +58,10 @@ def shown_picture(picture: Picture) -> str:
 
 
 def same_picture(stored: Picture, new: Picture) -> int:
-    """2 when both have the same file name and route, 1 for the same file name where one route is not known (a fallback), else 0."""
+    """2 when both have the same file name and the same known route, 1 for the same file name where a route is not known (a fallback), else 0."""
     if stored[0] != new[0]:
         return 0
-    if stored[1] == new[1]:
+    if stored[1] and stored[1] == new[1]:
         return 2
     return int(not stored[1] or not new[1])
 
