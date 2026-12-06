@@ -1,5 +1,6 @@
 """A calibration control that the judge graded as expected is not asked again for the same full prompt and judge; a changed rubric, a misgrade and the report are always asked."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,9 @@ CONTROLS = {"approve": ("\nREPORT: right", True), "deny": ("\nREPORT: wrong", Fa
 KEYS = ("ok",)
 
 
-def judge(asked: list[str], misgrade: str = ""):
+def judge(
+    asked: list[str], misgrade: str = ""
+) -> Callable[[str, str], dict[str, object]]:
     def grade(prompt: str, name: str) -> dict[str, object]:
         asked.append(name)
         return {"ok": ("right" in prompt) != (name == misgrade)}
