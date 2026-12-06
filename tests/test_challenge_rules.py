@@ -259,3 +259,13 @@ def test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship(
         challenge.shipping_note(branch, head)
         == "Independent review by codex: findings, closing round"
     )
+
+
+def test_prompt_leaves_plan_format_to_code_and_skips_session_startup(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert "`plans.py` and `comments.py` check plan format" in prompt
+    assert "report a plan issue only when code contradicts" in prompt
+    assert "Read .agents/skills/code-review/references/challenge.md" not in prompt
+    assert "skip session startup" in prompt

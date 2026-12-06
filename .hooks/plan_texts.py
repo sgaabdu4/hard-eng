@@ -85,19 +85,57 @@ def changed_plan_texts(root: Path, point: str, revision: str) -> list[tuple[str,
     ]
 
 
-def declined_in(texts: list[tuple[str, str]]) -> list[str]:
-    """The `finding :: reason` part of each `Review declined:` line in these plan texts."""
+def _decline_lines(text: str) -> list[tuple[int, str]]:
+    """Each `Review declined:` line outside fenced code blocks, as `(line_number, body)`."""
     prefix = "Review declined:"
-    lines = [
-        line.strip().lstrip("-* ").strip()
-        for _, text in texts
-        for line in text.splitlines()
-    ]
+    found: list[tuple[int, str]] = []
+    fence = ""
+    for number, raw in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+        stripped = raw.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            mark = stripped[:3]
+            fence = "" if fence == mark else fence or mark
+            continue
+        if fence:
+            continue
+        line = stripped.lstrip("-*+ ").strip()
+        if line.startswith(prefix):
+            found.append((number, line.removeprefix(prefix).strip()))
+    return found
+
+
+def _valid_decline(body: str) -> bool:
+    before, sep, after = body.partition(" :: ")
+    return bool(sep and before.strip() and after.strip())
+
+
+def declined_in(texts: list[tuple[str, str]]) -> list[str]:
+    """The `finding :: reason` part of each valid `Review declined:` line in these plan texts."""
     return [
-        line.removeprefix(prefix).strip()
-        for line in lines
-        if line.startswith(prefix) and " :: " in line
+        body
+        for _, text in texts
+        for _, body in _decline_lines(text)
+        if _valid_decline(body)
     ]
+
+
+def answer_line_errors(content: str) -> list[str]:
+    """Format errors on `Review declined:` lines (outside code fences) and `Decision:` lines in ux_reference."""
+    errors = [
+        f"line {number}: Review declined needs `<finding> :: <reason>` with both finding and reason"
+        for number, body in _decline_lines(content)
+        if not _valid_decline(body)
+    ]
+    if "Decision:" in content:
+        from decision_lines import scan_decisions
+
+        errors.extend(
+            f"ux_reference line {number}: Decision needs `<choice> — <owner's words>` "
+            "with a given approval, not a pending one"
+            for number, _, match in scan_decisions(content)
+            if match is None
+        )
+    return errors
 
 
 def decided_in(texts: list[tuple[str, str]]) -> list[str]:
