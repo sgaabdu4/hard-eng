@@ -86,6 +86,13 @@ TOOL_VERSIONS: dict[str, str] = {
     "vulture": "2.16",
     "zizmor": "1.33.1",
 }
+SHELL_VERSION = "158.0.8127.107"
+SHELL_SHA256 = {
+    "linux64": "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af",
+    "linux-arm64": "efa5fb5763113b9ef27ca815ec53550e20626c033681a59a7f00bbbde7a59bcd",
+    "mac-arm64": "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
+    "mac-x64": "342b6f94805bc36cfd19118e34991d8416956d79189cf027c6c1fd74d75b91b7",
+}
 TOOL_HOLDS: list[JsonObject] = [
     {
         "package": "semgrep",

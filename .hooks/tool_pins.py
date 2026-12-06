@@ -17,11 +17,21 @@ from freshness import (
 )
 from gate_config import JsonObject
 from project_files import parallel_map
-from tool_setup import PACKAGES, RELEASE_AGE_SECONDS, TOOL_HOLDS, TOOL_VERSIONS
+from tool_setup import (
+    PACKAGES,
+    RELEASE_AGE_SECONDS,
+    SHELL_VERSION,
+    TOOL_HOLDS,
+    TOOL_VERSIONS,
+)
 
 GITHUB_TOOLS = {"uv": "astral-sh/uv", "deno": "denoland/deno", "bun": "oven-sh/bun"}
 NPM_TOOLS = {"mise": "@jdxcode/mise"}
 RELEASE_TAG = re.compile(r"(?:bun-)?v?(\d+(?:\.\d+)+)")
+SHELL = "chrome-headless-shell"
+SHELL_CHANNEL = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"
+SHELL_DATES = "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Linux&num=40"
+PINS = {**TOOL_VERSIONS, SHELL: SHELL_VERSION}
 
 
 def source(tool: str) -> tuple[str, str]:
@@ -64,9 +74,30 @@ def github_newest(repository: str, fetch: Fetch, cutoff: datetime) -> str | None
     )
 
 
+def shell_newest(fetch: Fetch, cutoff: datetime) -> str | None:
+    """Chrome for Testing's Stable version, once Chrome's own Stable release of that version is old enough."""
+    found = fetch(SHELL_CHANNEL)
+    for key in ("channels", "Stable", "version"):
+        found = found.get(key) if isinstance(found, dict) else None
+    releases = fetch(SHELL_DATES)
+    if not isinstance(found, str) or not isinstance(releases, list):
+        raise TypeError("Chrome for Testing returned an unreadable record")
+    shipped = [
+        item.get("time")
+        for item in releases
+        if isinstance(item, dict) and item.get("version") == found
+    ]
+    old = cutoff.timestamp() * 1000
+    return (
+        found if any(isinstance(t, int | float) and t <= old for t in shipped) else None
+    )
+
+
 def newest_release(tool: str, fetch: Fetch, now: datetime) -> str | None:
     kind, name = source(tool)
     cutoff = now - timedelta(seconds=RELEASE_AGE_SECONDS)
+    if tool == SHELL:
+        return shell_newest(fetch, cutoff)
     if kind == "pypi":
         return pypi_eligible(name, fetch, cutoff, None)
     if kind == "npm":
@@ -76,7 +107,7 @@ def newest_release(tool: str, fetch: Fetch, now: datetime) -> str | None:
 
 def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
     validate_holds(holds, now.date())
-    tools = sorted(TOOL_VERSIONS)
+    tools = sorted(PINS)
 
     def look(tool: str) -> str | None | Exception:
         try:
@@ -91,8 +122,8 @@ def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
         if isinstance(target, Exception):
             print(f"{tool}: lookup failed: {target!r}")
             failed += 1
-        elif target and newer(target, TOOL_VERSIONS[tool]):
-            row = (tool, TOOL_VERSIONS[tool], target)
+        elif target and newer(target, PINS[tool]):
+            row = (tool, PINS[tool], target)
             if hold := hold_for(row, holds, now.date()):
                 print(
                     f"{tool}: held at {row[1]} until {hold['until']}: {hold['reason']}"
@@ -105,7 +136,8 @@ def pin_check(fetch: Fetch, now: datetime, holds: list[JsonObject]) -> int:
         )
     if stale or failed:
         print(
-            "Move each pin in TOOL_VERSIONS in .hooks/tool_setup.py in a PR whose tests pass, "
+            "Move each pin in TOOL_VERSIONS in .hooks/tool_setup.py in a PR whose tests pass "
+            "(the headless shell: SHELL_VERSION with each platform's SHELL_SHA256), "
             "or add a dated hold to TOOL_HOLDS that names the reason."
         )
         return 1

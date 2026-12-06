@@ -22,6 +22,8 @@ INIT_SCRIPTS = "AGENT_BROWSER_INIT_SCRIPTS"
 ROUTE_FLAG = "--init-script"
 RELAUNCH = re.compile(r"init-scripts: (?!default )\S.*relaunched browser")
 IDLE_LIMIT = "AGENT_BROWSER_IDLE_TIMEOUT_MS"
+EXECUTABLE = "AGENT_BROWSER_EXECUTABLE_PATH"
+ABORTED = ". The headless shell opens no PDF or other download, so that page has nothing to show; no image was kept."
 IDLE_MS = "300000"
 MAX_SESSIONS = 4
 ROLE_NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -48,7 +50,7 @@ USERNS_LIMIT = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
 PROFILE = (
     "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
-    "@{HOME}/.agent-browser/browsers/chrome-*/chrome flags=(unconfined) {\\n  userns,\\n}\\n"
+    "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
 )
 NO_SANDBOX = re.compile(r"(?:^|[\s,])--no-sandbox(?=$|[\s,=])")
 SESSION_NAME = re.compile(r"[\w-]+")
@@ -258,10 +260,11 @@ def output_folder(root: Path) -> Path:
 
 
 def ensure_tool() -> str:
-    """Install agent-browser when missing, else reuse it offline; look for a newer release once a day."""
+    """Install agent-browser and the pinned headless shell when missing, else reuse them offline; look for a newer agent-browser once a day."""
     import fcntl
     from contextlib import redirect_stdout
 
+    from browser_engine import install_shell
     from tool_setup import package_spec, provision_batch, shared_tool_folder
 
     stamp = shared_tool_folder() / "browser-refreshed"
@@ -285,22 +288,9 @@ def ensure_tool() -> str:
             tool = shutil.which(TOOL)
             if tool is None:
                 raise ValueError(f"{TOOL} is not on PATH after its install")
-            digest = hashlib.sha256(tool.encode()).hexdigest()[:12]
-            chrome = stamp.parent / f"browser-chrome-{digest}"
-            if due or not chrome.is_file():
-                done = subprocess.run(
-                    [tool, "install"],
-                    stdout=subprocess.PIPE,
-                    text=True,
-                    check=False,
-                    timeout=TIMEOUT,
-                )
-                print(done.stdout, end="")
-                if done.returncode:
-                    raise ValueError(f"`{TOOL} install` failed; its messages are above")
-                chrome.touch()
-                if due:
-                    stamp.touch()
+            install_shell(TIMEOUT)
+            if due:
+                stamp.touch()
     return tool
 
 
@@ -316,7 +306,7 @@ def sandbox_refusal(steps: list[str]) -> str | None:
     if (
         USERNS_LIMIT.is_file()
         and USERNS_LIMIT.read_text().strip() == "1"
-        and not CHROME_PROFILE.is_file()
+        and not profile_current()
     ):
         return (
             "browser: this Linux limits user namespaces through AppArmor, so Chrome "
@@ -326,10 +316,22 @@ def sandbox_refusal(steps: list[str]) -> str | None:
     return None
 
 
+def profile_current() -> bool:
+    """The AppArmor profile is there and lets the pinned headless shell keep its sandbox."""
+    from browser_engine import LINUX_SHELLS
+
+    try:
+        return LINUX_SHELLS in CHROME_PROFILE.read_text()
+    except OSError:
+        return False
+
+
 def root_step() -> str:
-    """The one-time step that lets the downloaded Chrome keep its sandbox under AppArmor."""
+    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor."""
+    from browser_engine import LINUX_SHELLS
+
     return (
-        f"printf '{PROFILE}' | sudo tee {CHROME_PROFILE} >/dev/null"
+        f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
         f" && sudo apparmor_parser -r {CHROME_PROFILE}"
     )
 
@@ -524,12 +526,15 @@ def keep_route_scripts(folder: Path, session: str, files: list[str]) -> None:
 
 
 def checkout_space(folder: Path, session: str = "") -> dict[str, str]:
-    """Sessions live in the home folder; a namespace per checkout keeps worktrees apart, an idle session shuts itself down after a fixed time, and each page starts with the same request delay, beside the init scripts that the user's environment and the session's route name."""
+    """Sessions live in the home folder; a namespace per checkout keeps worktrees apart, an idle session shuts itself down after a fixed time, every session runs the pinned headless shell, and each page starts with the same request delay, beside the init scripts that the user's environment and the session's route name."""
+    from browser_engine import shell_path
+
     digest = hashlib.sha256(str(folder.resolve()).encode()).hexdigest()[:10]
     env = {
         **os.environ,
         "AGENT_BROWSER_NAMESPACE": "he-" + digest,
         IDLE_LIMIT: IDLE_MS,
+        EXECUTABLE: str(shell_path()),
     }
     scripts = [
         env.get(INIT_SCRIPTS),
@@ -610,8 +615,9 @@ def run_tool(
 def require(result: subprocess.CompletedProcess[str], secret: str = "") -> str:
     if result.returncode:
         message = (result.stderr or result.stdout).strip()
+        download = ABORTED if "net::ERR_ABORTED" in message else ""
         raise ValueError(
-            f"{TOOL} failed: {message.replace(secret, '***') if secret else message}"
+            f"{TOOL} failed: {message.replace(secret, '***') if secret else message}{download}"
         )
     if RELAUNCH.search(result.stderr):
         raise ValueError(

@@ -59,29 +59,23 @@ def test_capture_keeps_no_image_of_a_pdf_it_cannot_mask(
     code = browser.browser_command(
         tmp_path, ["capture", f"{pdf_site}/invoice", "--session", session()]
     )
-    refused(tmp_path, code, capsys, "application/pdf")
+    refused(tmp_path, code, capsys, "opens no PDF or other download")
 
 
-def test_measure_keeps_no_image_of_a_pdf_in_an_open_session(
-    tmp_path: Path,
-    pdf_site: str,
-    browser: ModuleType,
-    capsys: pytest.CaptureFixture[str],
+def test_a_session_cannot_open_a_pdf_to_measure(
+    tmp_path: Path, pdf_site: str, browser: ModuleType
 ) -> None:
     name = session()
-    plain_step(tmp_path, name, "open", f"{pdf_site}/invoice")
+    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
     try:
-        code = browser.browser_command(
-            tmp_path, ["measure", "--session", name, "--name", "invoice"]
-        )
+        opened = browser.run_tool(tool, folder, name, "open", f"{pdf_site}/invoice")
+        with pytest.raises(ValueError, match="opens no PDF or other download"):
+            browser.require(opened)
+        shown = browser.run_tool(tool, folder, name, "eval", "document.contentType")
     finally:
-        plain_step(tmp_path, name, "close")
-    assert code == 1
-    error = capsys.readouterr().err
-    assert "application/pdf" in error
-    assert "no image was kept" in error
-    folder = tmp_path / ".hard-eng/browser"
-    assert not list(folder.glob("invoice-*"))
+        browser.run_tool(tool, folder, name, "close")
+    assert json.loads(shown.stdout) != "application/pdf"
+    assert not list(folder.glob("*.png"))
 
 
 def test_capture_replaces_a_pdf_in_a_same_origin_frame(
@@ -173,7 +167,7 @@ def framing(arguments: tuple[str, ...], text: str | None) -> bool:
 def test_capture_keeps_no_image_of_a_page_that_turns_into_a_pdf(
     leave_while_capturing: Callable[[str, Trigger, str], list[str]], trigger: Trigger
 ) -> None:
-    verbs = leave_while_capturing("/invoice", trigger, "application/pdf")
+    verbs = leave_while_capturing("/invoice", trigger, "opens no PDF or other download")
     assert ("screenshot" in verbs) == (trigger is shooting)
 
 

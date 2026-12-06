@@ -21,6 +21,7 @@
   "tests/test_brownfield_refactor.py": 11,
   "tests/test_browser.py": 110164,
   "tests/test_browser_documents.py": 47276,
+  "tests/test_browser_engine.py": 700,
   "tests/test_browser_hover.py": 49752,
   "tests/test_browser_init_scripts.py": 58,
   "tests/test_bug_audit.py": 2206,
