@@ -3,6 +3,7 @@
 from pathlib import Path
 from types import ModuleType
 
+import pytest
 from measure_pages import (
     REPRO_SCALE,
     found,
@@ -403,3 +404,81 @@ def test_one_divided_row_with_more_padding_is_found(
     assert [(item["what"], item.get("side"), item["values"]) for item in items] == [
         ("padding", "bottom", [12, 16])
     ]
+
+
+GRID_META = (
+    '<main style="padding:16px"><div style="display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:12px">'
+    '<a href="#a" style="display:block;font-size:15px;line-height:22px">Item title<br>Code 1<br>Code 2</a>'
+    '<span style="font-size:13px;line-height:20px">Late</span>{details}</div></main>'
+)
+DETAIL = '<span style="grid-column:1/-1;font-size:13px;line-height:20px;margin-top:{top}px">{text}</span>'
+
+
+def test_a_short_cell_beside_a_tall_title_starts_no_uneven_gap(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    details = "".join(
+        DETAIL.format(top=0, text=text)
+        for text in ("Detail one", "Detail two", "Detail three")
+    )
+    page = repro_page(GRID_META.format(details=details))
+    record = measure_page_text(
+        tmp_path, site, browser, page, width=390, design=REPRO_SCALE
+    )
+    assert found(record, "uneven-gap") == []
+
+
+def test_uneven_rows_under_a_short_cell_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    details = "".join(
+        DETAIL.format(top=top, text=text)
+        for top, text in ((0, "Detail four"), (4, "Detail five"), (12, "Detail six"))
+    )
+    page = repro_page(GRID_META.format(details=details))
+    items = found(
+        measure_page_text(tmp_path, site, browser, page, width=390, design=REPRO_SCALE),
+        "uneven-gap",
+    )
+    assert [item["gaps"] for item in items] == [[0, 4, 12]]
+
+
+PADDED_GRID_META = GRID_META.replace("column-gap:12px", "gap:4px 12px").replace(
+    "display:block;", "display:block;padding:11px 0;margin:-11px 0;"
+)
+
+
+@pytest.mark.parametrize(
+    ("tops", "gaps"), [((0, 0, 0), []), ((0, 4, 12), [[4, 8, 16]])]
+)
+def test_a_title_with_a_tap_area_pulled_in_by_negative_margins_ends_its_row_at_its_margin_box(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    tops: tuple[int, int, int],
+    gaps: list[list[int]],
+) -> None:
+    details = "".join(
+        DETAIL.format(top=top, text=text)
+        for top, text in zip(tops, ("Detail one", "Detail two", "Detail three"))
+    )
+    page = repro_page(PADDED_GRID_META.format(details=details))
+    items = found(
+        measure_page_text(tmp_path, site, browser, page, width=390, design=REPRO_SCALE),
+        "uneven-gap",
+    )
+    assert [item["gaps"] for item in items] == gaps
+
+
+def test_a_tall_cell_spanning_rows_beside_a_column_of_equal_cells_starts_no_uneven_gap(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    cells = "".join(
+        f"<p style='grid-column:2'>{word} cell</p>"
+        for word in ("First", "Second", "Third")
+    )
+    body = f'<main style="padding:16px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px"><div style="grid-row:1/span 3;height:300px;background:#eee">Tall</div>{cells}</div></main>'
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), width=390, design=REPRO_SCALE
+    )
+    assert found(record, "uneven-gap") == []

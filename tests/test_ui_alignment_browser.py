@@ -857,3 +857,72 @@ def test_a_band_between_two_cards_keeps_them_from_being_stacked(
     band = '<section style="background:#123;color:#fff;padding:40px 16px"><h2>Band between</h2></section>'
     body = f"<main>{narrow}{band}{GUTTER_CARD.format(text='Wide card')}</main>"
     assert repro_cards(tmp_path, site, browser, body) == []
+
+
+LIST_AFTER = '<section style="margin-top:48px"><div><h2>Next</h2><p>Intro</p></div><div><a href="#a">One</a> <a href="#b">Two</a></div></section>'
+
+
+def header_edges(
+    tmp_path: Path, site: str, browser: ModuleType, before: str
+) -> list[object]:
+    page = repro_page(f'<main style="padding:16px">{before}{LIST_AFTER}</main>')
+    record = measure_page_text(
+        tmp_path, site, browser, page, width=390, design=REPRO_SCALE
+    )
+    return [item["at"] for item in found(record, "list-header-edge")]
+
+
+def test_the_previous_section_is_not_the_next_lists_header(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    before = '<section style="display:grid;grid-template-columns:1fr 1fr;gap:32px"><div><p>Left</p><p>Copy</p></div><div><p>01 Point</p><p>Point line</p></div></section>'
+    assert header_edges(tmp_path, site, browser, before) == []
+
+
+def test_a_one_line_header_row_off_the_next_list_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    before = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:32px"><span>Name</span><span>Detail</span></div>'
+    assert header_edges(tmp_path, site, browser, before) == ["Detail"]
+
+
+def facts(tmp_path: Path, site: str, browser: ModuleType, body: str) -> list[object]:
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), width=390, design=REPRO_SCALE
+    )
+    return [item["at"] for item in found(record, "same-style-facts")]
+
+
+def test_footer_link_lists_and_footer_lines_are_not_stacked_facts(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = '<footer style="padding:32px 16px;background:#eee"><div><div><a href="#a" style="display:block">Link one</a><a href="#b" style="display:block">Link two</a></div><div style="margin-top:24px"><p>Line one</p><p>Line two</p></div></div></footer>'
+    assert facts(tmp_path, site, browser, body) == []
+
+
+ITEM = '<article style="border:1px solid #ccc;border-radius:12px;padding:16px;margin-bottom:12px"><h2>{title}</h2><div>{lines}</div></article>'
+ACTIONS = '<a href="#{a}" style="display:block;font-weight:600;color:#636">Action one</a><a href="#{b}" style="display:block;font-weight:600;color:#636">Action two</a>'
+
+
+def test_stacked_action_links_in_each_card_are_not_stacked_facts(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    cards = ITEM.format(title="Item", lines=ACTIONS.format(a="a", b="b")) + ITEM.format(
+        title="Item", lines=ACTIONS.format(a="c", b="d")
+    )
+    assert (
+        facts(tmp_path, site, browser, f'<main style="padding:16px">{cards}</main>')
+        == []
+    )
+
+
+def test_two_plain_stacked_facts_in_each_card_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    lines = "<p>Fact one</p><p>Fact two</p>"
+    cards = ITEM.format(title="Case one", lines=lines) + ITEM.format(
+        title="Case two", lines=lines
+    )
+    assert facts(
+        tmp_path, site, browser, f'<main style="padding:16px">{cards}</main>'
+    ) == ["Case one", "Case two"]

@@ -127,11 +127,22 @@ const lineOf = (a, b) => (b.top >= a.bottom - 0.5 && Math.min(a.right, b.right) 
 for (const [parent, own] of kids) {
   if (own.length < 3) continue;
   let run = [], axis = "";
+  const gridded = /grid/.test((parent === document.body ? getComputedStyle(parent) : info.get(parent).s).display);
+  const rowBottom = (el, nextTop) => {
+    const b = info.get(el).b;
+    let bottom = b.bottom;
+    if (gridded) for (const o of own) {
+      const oi = info.get(o), ob = oi.b;
+      const end = ob.bottom > nextTop + 1 ? ob.bottom + Math.min(0, parseFloat(oi.s.marginBottom) || 0) : ob.bottom;
+      if (o !== el && end <= nextTop + 1 && Math.min(b.bottom, end) - Math.max(b.top, ob.top) > 1 && (ob.left >= b.right - 0.5 || ob.right <= b.left + 0.5)) bottom = Math.max(bottom, end);
+    }
+    return bottom;
+  };
   const close = () => {
     if (run.length > 2) {
       const gaps = run.slice(1).map((el, i) => {
         const a = info.get(run[i]).b, b = info.get(el).b;
-        return axis === "column" ? b.top - a.bottom : b.left - a.right;
+        return axis === "column" ? b.top - rowBottom(run[i], b.top) : b.left - a.right;
       });
       if (Math.max(...gaps) - Math.min(...gaps) > LIMITS.scale_px && !run.some((el) => SIDE_NAMES.some((side) => autoSide(el, side)))) {
         report({ rule: "uneven-gap", at: gist(run[0]), axis, gaps: gaps.map((g) => Math.round(g)) });
