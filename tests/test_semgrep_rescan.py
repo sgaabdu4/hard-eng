@@ -39,6 +39,7 @@ def report(
     results: list[JsonValue] | None = None,
     errors: list[JsonValue] | None = None,
     skipped_rules: list[JsonValue] | None = None,
+    directory: Path | None = None,
 ) -> JsonObject:
     return {
         "results": results or [],
@@ -47,7 +48,13 @@ def report(
         "paths": {"scanned": [name for name in scanned]},
         "time": {
             "rules": ["rule"],
-            "targets": [{"path": name, "num_bytes": 10} for name in scanned],
+            "targets": [
+                {
+                    "path": name,
+                    "num_bytes": (directory / name).stat().st_size if directory else 10,
+                }
+                for name in scanned
+            ],
             "fixpoint_timeouts": timed_out or [],
         },
     }
