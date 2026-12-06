@@ -486,6 +486,22 @@ def run_settled(
     return result
 
 
+def judge_test_reports(
+    paths: tuple[Path | None, Path],
+    kind: str,
+    tests: bool,
+    directory: Path,
+    expected_sources: set[Path],
+) -> None:
+    """A passing tests gate must have run tests and met the coverage minimum."""
+    from reports import check_coverage, completed_tests
+
+    report_path, coverage_path = paths
+    if tests and report_path is not None and not completed_tests(report_path, kind):
+        raise ValueError("No tests actually ran (empty or entirely skipped report)")
+    check_coverage(coverage_path, kind, directory, expected_sources)
+
+
 def run_limited_gate(
     group: Group,
     gate: Gate,
@@ -574,18 +590,11 @@ def run_limited_gate(
             report_args = (gate, report_path, command, directory, timeout)
             unfixed = scanner_result(result.returncode, scanner, *report_args)
         from process_group import parallel_hint, stopped_note
-        from reports import check_coverage, completed_tests
 
-        if (
-            result.returncode == 0
-            and tests
-            and coverage_path is not None
-            and report_path is not None
-            and not completed_tests(report_path, kind)
-        ):
-            raise ValueError("No tests actually ran (empty or entirely skipped report)")
         if result.returncode == 0 and coverage_path is not None:
-            check_coverage(coverage_path, kind, directory, expected_sources)
+            judge_test_reports(
+                (report_path, coverage_path), kind, tests, directory, expected_sources
+            )
         stop = stopped_note(result.returncode)
         print(
             f"{'PASS' if result.returncode == 0 or unfixed else 'FAIL'} {gate['name']} "
