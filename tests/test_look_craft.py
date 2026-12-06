@@ -103,16 +103,18 @@ def test_always_loaded_text_keeps_its_size() -> None:
 
 
 def render_fixture(
-    page: str, tmp_path: Path, site: str, browser: ModuleType
+    page: str, tmp_path: Path, site: str, browser: ModuleType, width: int = 768
 ) -> tuple[set[str], set[int]]:
     shutil.copy(PAGES / f"{page}.html", tmp_path / "pages" / f"{page}.html")
     name = session()
-    open_board(tmp_path, site, name, page)
+    open_board(tmp_path, site, name, page, width)
     try:
-        rules = {str(rule) for rule, _ in measured(tmp_path, browser, name)}
+        rules = {str(rule) for rule, _ in measured(tmp_path, browser, name, width)}
     finally:
         plain_step(tmp_path, name, "close")
-    record = json.loads((tmp_path / ".hard-eng/browser/state-768.json").read_text())
+    record = json.loads(
+        (tmp_path / f".hard-eng/browser/state-{width}.json").read_text()
+    )
     return rules, {item["px"] for item in record["measured"]["radii"] if item["px"]}
 
 
@@ -123,3 +125,5 @@ def test_the_craft_fixture_pages_render_with_their_known_faults(
     assert radii == {6, 10, 16, 22}
     assert {"nested-radius", "radius-mix"} <= rules
     assert render_fixture("clean", tmp_path, site, browser) == (set(), {4, 8, 12})
+    for width in (390, 1280):
+        assert render_fixture("clean", tmp_path, site, browser, width)[0] == set()

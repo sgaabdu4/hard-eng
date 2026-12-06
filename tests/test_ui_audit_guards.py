@@ -261,8 +261,10 @@ def press_button(name: str, script: str = PRESS) -> str:
     )
 
 
-def open_board(tmp_path: Path, site: str, name: str, page_name: str) -> None:
-    plain_step(tmp_path, name, "set", "viewport", "768", "900")
+def open_board(
+    tmp_path: Path, site: str, name: str, page_name: str, width: int = 768
+) -> None:
+    plain_step(tmp_path, name, "set", "viewport", str(width), "900")
     plain_step(tmp_path, name, "open", f"{site}/{page_name}.html")
 
 
@@ -321,13 +323,15 @@ def past_the_reaction_window(tmp_path: Path, browser: ModuleType, name: str) -> 
 
 
 def measured(
-    tmp_path: Path, browser: ModuleType, name: str
+    tmp_path: Path, browser: ModuleType, name: str, width: int = 768
 ) -> list[tuple[object, object]]:
     code = browser.browser_command(
         tmp_path, ["measure", "--session", name, "--name", "state"]
     )
     assert code == 0
-    record = json.loads((tmp_path / ".hard-eng/browser/state-768.json").read_text())
+    record = json.loads(
+        (tmp_path / f".hard-eng/browser/state-{width}.json").read_text()
+    )
     return [(item["rule"], item.get("at")) for item in record["findings"]]
 
 
