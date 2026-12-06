@@ -32,7 +32,7 @@ Single source: `reads_coverage` stays the one test for coverage readers; `frame_
 
 Blockers: None
 Handoff: Approval
-Authority: The maintainer asked to fix all open issues, fast and hard, with no check loosened (2026-12-05).
+Authority: The maintainer asked to fix all open issues, fast and hard, with no check loosened (2026-12-05), and asked for the merge in the same thread: "Can you work fully autonomously to ensure all the issues are solved and merged and hard-eng is fully updated" (2026-12-05).
 
 ## Acceptance + steps
 
@@ -67,5 +67,5 @@ E2E: N/A — check rules proved by the tests above.
 Real service: N/A — no outside service is called.
 Retro: (1) Escaped bugs: #895 and #887 were on the base branch; each now has a test that failed on the old code. (2) None — the leading-dot and renamed-copy faults are each guarded by their own tests.
 
-Delivery target: PR
+Delivery target: Merge
 Delivery: Pending — required remote proof.
