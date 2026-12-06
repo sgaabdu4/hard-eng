@@ -247,12 +247,25 @@ def outside(
     yield start, close
 
 
-def python_literal_spans(text: str) -> list[tuple[int, int]]:
+PYTHON_LITERALS = frozenset(
+    {
+        tokenize.STRING,
+        tokenize.FSTRING_MIDDLE,
+        getattr(tokenize, "TSTRING_MIDDLE", tokenize.STRING),
+    }
+)
+
+
+def line_starts(text: str) -> list[int]:
+    """The offset where each line starts, for turning a token's (row, column) into an offset."""
     starts = [0]
     for line in text.split("\n"):
         starts.append(starts[-1] + len(line) + 1)
-    template = getattr(tokenize, "TSTRING_MIDDLE", tokenize.STRING)
-    kinds = {tokenize.STRING, tokenize.FSTRING_MIDDLE, template}
+    return starts
+
+
+def python_literal_spans(text: str) -> list[tuple[int, int]]:
+    starts = line_starts(text)
     try:
         return [
             (
@@ -260,7 +273,7 @@ def python_literal_spans(text: str) -> list[tuple[int, int]]:
                 starts[token.end[0] - 1] + token.end[1],
             )
             for token in tokenize.generate_tokens(io.StringIO(text).readline)
-            if token.type in kinds
+            if token.type in PYTHON_LITERALS
         ]
     except (tokenize.TokenError, SyntaxError):
         return []

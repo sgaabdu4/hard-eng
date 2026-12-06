@@ -584,6 +584,9 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         from changed_scans import scan_kinds
 
         kinds += scan_kinds(root, own, texts)
+    from real_clock import real_clock_kinds
+
+    kinds.extend(real_clock_kinds(texts, sources))
     if any(name.startswith(".agents/plugins/") for name in texts):
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
 
