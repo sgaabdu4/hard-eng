@@ -113,7 +113,7 @@ def verdict_code(names: tuple[str, ...]) -> str:
 
 
 def listed_files(directory: Path) -> dict[str, tuple[str, int]]:
-    """The content hash and size of every file that Git lists in the folder; a link counts by its target text."""
+    """The content hash and size of every file that Git lists in the folder; a link counts by its target text and the bytes of the file it reaches."""
     from gate_config import listed_names
     from project_files import parallel_map
 
@@ -121,7 +121,8 @@ def listed_files(directory: Path) -> dict[str, tuple[str, int]]:
         path = directory / name
         try:
             if path.is_symlink():
-                return name, (digest("link", os.readlink(path)), 0)
+                reached = file_digest(path) if path.is_file() else None
+                return name, (digest("link", os.readlink(path), reached), 0)
             if path.is_file():
                 return name, (file_digest(path), path.stat().st_size)
         except OSError:

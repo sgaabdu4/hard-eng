@@ -335,3 +335,54 @@ def test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index(
         monkeypatch.setenv("UV_INDEX_URL", "https://mirror.example.invalid/simple")
     assert not tree.run(runner)
     assert tree.runs == (1 if change == "none" else 2)
+
+
+@pytest.mark.parametrize("role", ["secrets-files", "secrets-history", "lint"])
+def test_a_role_outside_the_cached_set_always_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    import gate_cache
+
+    monkeypatch.setattr(gate_cache, "CACHED_ROLES", CACHED_ROLES)
+
+    def planned(*_arguments: object) -> None:
+        pytest.fail("a role outside the cached set was planned")
+
+    monkeypatch.setattr(gate_cache, "plan", planned)
+    gate: Gate = {"name": role, "role": role, "command": ["tool", "."]}
+    group: Group = {"path": ".", "checks": [gate]}
+    for _ in range(2):
+        command = gate_cache.cached_command(
+            tmp_path, (group, gate), ["tool", "."], (tmp_path, None), False, 0.0
+        )
+        assert command == ["tool", "."]
+    assert f"./{role}" not in gate_cache.RECORDS
+
+
+def test_loading_the_gate_runner_does_not_load_the_cache() -> None:
+    import subprocess
+    import sys
+
+    probe = "import sys; sys.path.insert(0, '.hooks'); import gate_runner; print('gate_cache' in sys.modules)"
+    loaded = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert loaded == "False"
+
+
+def test_a_change_behind_a_listed_link_runs_the_gate(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    hidden = runner.ROOT / "hidden"
+    hidden.mkdir()
+    (runner.ROOT / ".gitignore").write_text("hidden/\n")
+    (hidden / "real.py").write_text("R = 1\n")
+    (runner.ROOT / "d.py").symlink_to("hidden/real.py")
+    assert not semgrep.run(runner)
+    (hidden / "real.py").write_text("R = 2\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
