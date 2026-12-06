@@ -469,6 +469,33 @@ def _unchanged_plans_problem(
     return None
 
 
+def _browser_proofs(
+    root: Path,
+    evidence: Path,
+    head: str,
+    groups: list[list[str]],
+    plan_routes: list[tuple[str, ...]],
+    changed: set[str],
+    dirty_ui: bool,
+    min_mtime_ns: int,
+) -> tuple[list[set[str]], str | None]:
+    """The clean image hashes of each route group, or the first problem; then the drift between the current captures and the library route rule."""
+    from ui_drift import screens_problem
+
+    route_hashes: list[set[str]] = []
+    for group in groups or [[]]:
+        hashes, problem = _local_browser_proof(
+            root, evidence, head, group, dirty_ui, min_mtime_ns
+        )
+        if problem:
+            return [], problem
+        route_hashes.append(hashes)
+    routes = sorted({route for group in plan_routes for route in group})
+    return route_hashes, screens_problem(
+        root, head, evidence, changed, routes, allow_dirty=dirty_ui
+    )
+
+
 def local_ui_proof_problem(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> str | None:
@@ -511,23 +538,10 @@ def local_ui_proof_problem(
     native = is_native(list(dict.fromkeys((*visible, *candidates))), root)
     route_hashes: list[set[str]] = []
     if not native:
-        for group in groups or [[]]:
-            hashes, problem = _local_browser_proof(
-                root, evidence, head, group, dirty_ui, min_mtime_ns
-            )
-            if problem:
-                return problem
-            route_hashes.append(hashes)
-        from ui_drift import screens_problem
-
-        if problem := screens_problem(
-            root,
-            head,
-            evidence,
-            changed,
-            sorted({route for group in plan_routes for route in group}),
-            allow_dirty=bool(dirty_ui),
-        ):
+        route_hashes, problem = _browser_proofs(
+            root, evidence, head, groups, plan_routes, changed, dirty_ui, min_mtime_ns
+        )
+        if problem:
             return problem
     scopes = [*plan_routes, *(routes for _, routes in unchanged)]
     listed = [route for scope in scopes for route in scope] if all(scopes) else []
