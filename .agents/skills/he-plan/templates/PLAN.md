@@ -48,6 +48,7 @@ Evidence: [TODO: Preview shown + inspected; nonvisual work replaces this section
 Surface: [TODO: Existing, New or Mock — actual route/design-system owners]
 Before: [TODO: Markdown image; only Mock or no-prior-UI New may explain N/A — reason]
 Proposed: [TODO: Markdown image of rendered proposal]
+Mock approval: [TODO: one of `Human-loop — "<the person's answer, word for word>" (<place>)` or `Autonomous — "<the user's words that grant autonomous work>" (<place>)`; commit this line and the Proposed line, not the image, before the first screen change, as the Mock first rule of he-plan references/branch-checks.md defines it]
 Controls: [TODO: one entry per control that the plan adds or changes, or `None — <reason>`; see the Record rule in ux.md]
 Capture: [TODO: Rendering/capture method + observed result]
 Review: [TODO: Inspected flow/states/devices + direction]

@@ -371,6 +371,8 @@ def prepare_delivery_promotion(root: Path) -> None:
     git(root, "switch", "-qc", "task/empty-average")
     (root / PROMOTION_PLAN).parent.mkdir(parents=True)
     (root / PROMOTION_PLAN).write_text(BUILT_PLAN)
+    git(root, "add", ".")
+    git(root, *BUILDER, "commit", "-qm", "Plan an empty average")
     (root / "calc.py").write_text(
         CALC.replace(
             "    return sum(", "    if not values:\n        return 0.0\n    return sum("

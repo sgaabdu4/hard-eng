@@ -752,7 +752,7 @@ def check(
         from comments import validate_rules
 
         if verify_plan:
-            plan_stage = change_size.judged_stage(ROOT, base, plan_stage)
+            plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
         changed_file_rules(
             validate_rules(
                 ROOT, base, shard != "merge", full=not quick, stage=plan_stage
