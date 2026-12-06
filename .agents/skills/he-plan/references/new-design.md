@@ -27,7 +27,7 @@ If a mockup or page still looks like a generic AI template, discard it and resta
 - Run a fresh-context critique of your rendered screenshots, with the 1–3 admired Step 1 reference screenshots:
   `python3 .hooks/hard-eng.py look <page screenshots> --critique --refs <ref1> [<ref2> <ref3>]`
   `--refs` takes 1 to 3 images. Without `--refs`, the command reads the `## References` section of `DESIGN.md` and uses up to 3 image files it names that exist inside the checkout, such as `.hard-eng/refs/<name>.png`. When it finds none, it judges with no references. Pass the Step 1 screenshots with `--refs` unless `DESIGN.md` names them.
-- The fresh reviewer scores the design 1–10 against the [Craft checklist](craft.md), and against the references when it has them. It lists each tell (a sign of a template) that code does not decide, worst first, and names the top 3 changes needed to reach a 9/10.
+- The fresh reviewer scores the design 1–10 against the [Craft checklist](craft.md), and against the references when it has them. It lists each tell (a sign of a template) that code does not decide, worst first, and names the top 3 changes needed to reach a 9/10. When a target's capture record shows a tell that `DESIGN.md` bans, the critique names it and stops before the reviewer.
 - Apply those changes and rerun `--critique` until the score reaches at least 9/10 or the user explicitly accepts the result. Keep the normal PR gate (`python3 .hooks/hard-eng.py look <after images>`) separate for shipping.
 
 ## 5. Polish Pass
