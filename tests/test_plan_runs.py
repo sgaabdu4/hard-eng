@@ -3,10 +3,12 @@
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import plans
 import pytest
+from conftest import SOURCE
 from conftest import draft_plan as draft
 from conftest import init
 from conftest import plan_stage as stage
@@ -391,3 +393,34 @@ def test_edited_plan_rejects_malformed_decline_and_decision_lines(
     )
     path.write_text(valid_dec)
     assert plans.validate_plan(path, changed=True) == "Complete"
+
+
+LOAD_AFTER_PLAN = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import plans
+plans.validate_plan(Path(sys.argv[2]), changed=True)
+print("plan_texts" in sys.modules, "decision_lines" in sys.modules)
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "loaded"),
+    [
+        ("Prose names `Review declined:` and `Decision:` lines.\n", "False False"),
+        ("- Review declined: app.py:1 edge :: guarded by caller\n", "True False"),
+    ],
+)
+def test_only_a_real_answer_line_loads_the_answer_line_rules(
+    tmp_path: Path, completed_plan: str, line: str, loaded: str
+) -> None:
+    path = tmp_path / "PLAN.md"
+    path.write_text(completed_plan + "\n" + line)
+    result = subprocess.run(
+        [sys.executable, "-c", LOAD_AFTER_PLAN, str(SOURCE / ".hooks"), str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == loaded

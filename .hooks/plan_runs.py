@@ -153,11 +153,23 @@ def ux_proof_errors(
     return errors
 
 
+ANSWER_STARTS = ("Review declined:", "Decision:")
+
+
+def _has_answer_line(content: str) -> bool:
+    return any(
+        line.strip().lstrip("-*+ ").lstrip().startswith(ANSWER_STARTS)
+        for line in content.split("\n")
+    )
+
+
 def _answer_errors(
     content: str, changed: bool, age: Callable[[], bool] | None
 ) -> list[str]:
-    if not changed or (
-        "Review declined:" not in content and "Decision:" not in content
+    if (
+        not changed
+        or ("Review declined:" not in content and "Decision:" not in content)
+        or not _has_answer_line(content)
     ):
         return []
     from plan_texts import answer_line_errors
