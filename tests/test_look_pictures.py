@@ -158,3 +158,11 @@ def test_a_picture_with_no_capture_record_is_a_fallback_match_for_a_routed_entry
 ) -> None:
     stored(ignored, [entry("shot.png", "first", "shot.png /leads")], True, 1)
     assert next_read(ignored, "shot.png", "manual") == (True, True)
+
+
+def test_a_newer_routed_finding_wins_over_an_older_route_less_clean_record_for_a_picture_with_no_route(
+    ignored: Path,
+) -> None:
+    stored(ignored, [entry("after.png", "first", "after.png /leads")], True, 1)
+    stored(ignored, [entry("after.png", "manual", None)], False, 2)
+    assert next_read(ignored, "after.png", "again") == (True, True)
