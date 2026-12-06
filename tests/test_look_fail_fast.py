@@ -60,17 +60,32 @@ def test_a_set_where_every_image_has_findings_never_starts_the_reviewer(
     assert stored(record)["Spacing"].startswith("Spacing: N/A — not read:")
 
 
-def test_a_skipped_image_is_sent_once_its_findings_are_fixed(
-    tmp_path: Path, project: Path
-) -> None:
+def spaced(images: int, frame: str) -> str:
+    """An answer with one judgement Fail of the Spacing rule on this frame."""
+    return good_answer(images).replace(
+        "- Spacing: Pass — looked at it",
+        f"- Spacing: Fail — {frame}: the badge touches the row edge [judgement] Fix: pad it.",
+    )
+
+
+def skipped_then_read(
+    tmp_path: Path, project: Path, answer: str
+) -> tuple[Path, dict[str, object]]:
+    """A run where every image has findings, then a run at the next head after the fix, with this answer."""
     images = captures(project)
     capture_all(project, images, TOO_SMALL)
     install_agent(tmp_path, "claude", 3, good_answer(3))
     run_look(project, "codex", images)
     next_head(project)
     capture_all(project, images, [])
-    log = install_agent(tmp_path, "claude", 3, good_answer(3))
-    record = run_look(project, "codex", images)
+    log = install_agent(tmp_path, "claude", 3, answer)
+    return log, run_look(project, "codex", images)
+
+
+def test_a_skipped_image_is_sent_once_its_findings_are_fixed(
+    tmp_path: Path, project: Path
+) -> None:
+    log, record = skipped_then_read(tmp_path, project, good_answer(3))
     assert "reader: image-1.png, image-2.png, image-3.png. Judge" in prompt_of(log)
     assert record["outcome"] == "clean"
     assert all(item["read"] is True for item in entries(record).values())
@@ -88,11 +103,7 @@ def test_an_earlier_reviewer_fail_is_rechecked_after_a_skipped_run(
     tmp_path: Path, project: Path
 ) -> None:
     images = captures(project)
-    answer = good_answer(3).replace(
-        "- Spacing: Pass — looked at it",
-        "- Spacing: Fail — image-1.png: the badge touches the row edge [judgement] Fix: pad it.",
-    )
-    install_agent(tmp_path, "claude", 3, answer)
+    install_agent(tmp_path, "claude", 3, spaced(3, "image-1.png"))
     assert run_look(project, "codex", images)["outcome"] == "findings"
     next_head(project)
     recapture(project, images, TOO_SMALL)
@@ -113,11 +124,7 @@ def test_a_skipped_image_first_leaves_the_frames_of_the_sent_images_in_place(
 
     images = captures(project)
     recapture(project, images, TOO_SMALL)
-    answer = good_answer(2).replace(
-        "- Spacing: Pass — looked at it",
-        "- Spacing: Fail — image-1.png: the badge touches the row edge [judgement] Fix: pad it.",
-    )
-    install_agent(tmp_path, "claude", 2, answer)
+    install_agent(tmp_path, "claude", 2, spaced(2, "image-1.png"))
     record = run_look(project, "codex", images)
     found = entries(record)
     assert found["home-768.png"]["name"] == "image-1.png"
@@ -130,18 +137,7 @@ def test_a_skipped_image_first_leaves_the_frames_of_the_sent_images_in_place(
 def test_the_first_read_after_a_skipped_run_is_the_open_read(
     tmp_path: Path, project: Path
 ) -> None:
-    images = captures(project)
-    capture_all(project, images, TOO_SMALL)
-    install_agent(tmp_path, "claude", 3, good_answer(3))
-    run_look(project, "codex", images)
-    next_head(project)
-    capture_all(project, images, [])
-    answer = good_answer(3).replace(
-        "- Spacing: Pass — looked at it",
-        "- Spacing: Fail — image-2.png: the badge touches the row edge [judgement] Fix: pad it.",
-    )
-    install_agent(tmp_path, "claude", 3, answer)
-    record = run_look(project, "codex", images)
+    record = skipped_then_read(tmp_path, project, spaced(3, "image-2.png"))[1]
     assert record["outcome"] == "findings"
     assert "not_counted" not in record
     assert "the badge touches the row edge" in stored(record)["Spacing"]
