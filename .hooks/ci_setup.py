@@ -817,7 +817,9 @@ def adapt_ci(
             )
         )
         migrated = split_test_shards(config, migrated)
-        migrated = add_local_stack_job(root, template_text(source), migrated, config)
+        migrated = add_local_stack_job(
+            root, template_text(source), migrated, config, changes
+        )
         if "\n  pull-requests:" not in migrated:
             migrated = migrated.replace(
                 OLD_PERMISSIONS, OLD_PERMISSIONS + PERMISSIONS, 1
@@ -874,6 +876,7 @@ def adapt_ci(
             config, workflow_budget(root, migrate_swift_runner(config, changes[name]))
         ),
         config,
+        changes,
     )
 
 
@@ -971,6 +974,9 @@ GATES_FILE = "hard-eng.gates.json"
 def configure_github_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
+    from local_stack_setup import plan_local_stack
+
+    plan_local_stack(root, changes)
     if forge.detect_forge(root) == "gitlab":
         gitlab_ci.configure_gitlab_ci(root, config, changes)
         return
