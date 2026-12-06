@@ -52,6 +52,7 @@ CODEBASE_MEMORY = {
     ],
 }
 
+import gate_cache
 import process_group
 import source_trees
 import stale_updates
@@ -61,6 +62,9 @@ import update_runner
 
 stop_listed_brokers = process_group.stop_idle_codex_brokers
 stale_updates.prune_shared_caches = lambda *_args, **_kwargs: None
+CACHED_ROLES = gate_cache.CACHED_ROLES
+# Each gate run in a test runs; only the cache's own tests turn the cache on.
+gate_cache.CACHED_ROLES = frozenset()
 
 
 def below(

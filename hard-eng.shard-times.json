@@ -101,6 +101,7 @@
   "tests/test_freshness_steps.py": 158,
   "tests/test_full_check_keeps_added_cases.py": 58023,
   "tests/test_gap_issue.py": 1101,
+  "tests/test_gate_cache.py": 3200,
   "tests/test_gate_hygiene.py": 1757,
   "tests/test_gate_limits.py": 4999,
   "tests/test_gate_memory.py": 20018,
