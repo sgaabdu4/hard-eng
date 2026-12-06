@@ -189,6 +189,28 @@ def test_a_file_put_back_as_it_was_skips_the_gate(
     assert len(semgrep.scans) == 2
 
 
+def test_a_changed_hook_module_scans_every_file(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import gate_cache
+
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for name in ("gate_cache.py", "semgrep_report.py", "reports.py"):
+        (hooks / name).write_text(f"NAME = {name!r}\n")
+    monkeypatch.setattr(gate_cache, "HOOKS", hooks)
+    monkeypatch.setattr(gate_cache, "VERDICTS", {})
+    assert not semgrep.run(runner)
+    (hooks / "reports.py").write_text("NAME = 'stricter'\n")
+    gate_cache.VERDICTS.clear()
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
 def test_changed_tool_bytes_scan_every_file(
     runner: ModuleType, semgrep: Semgrep
 ) -> None:
