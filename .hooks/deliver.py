@@ -157,6 +157,18 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
     return None
 
 
+def _deliver_service(root: Path, args: Namespace) -> int | None:
+    if args.command == "live-change":
+        from live_change import live_change_command
+
+        return live_change_command(args)
+    if args.command == "local-stack":
+        from local_stack_setup import local_stack_command
+
+        return local_stack_command(root, args.action, args.base, args.supabase_status)
+    return None
+
+
 def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
     if args.command == "adopt":
         return adopt()
@@ -170,14 +182,8 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
         from pr_text import pr_text_command
 
         return pr_text_command(root, args.pr, args.body_file, args.base)
-    if args.command == "live-change":
-        from live_change import live_change_command
-
-        return live_change_command(args)
-    if args.command == "local-stack":
-        from local_stack_setup import local_stack_command
-
-        return local_stack_command(root, args.action, args.base, args.supabase_status)
+    if (code := _deliver_service(root, args)) is not None:
+        return code
     if args.command == "gap-issue":
         from gap_issue import file_gap
 

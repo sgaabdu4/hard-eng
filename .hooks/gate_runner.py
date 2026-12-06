@@ -503,6 +503,7 @@ def run_limited_gate(
         from reports import (
             SCANNERS,
             emit_dart_test_failure,
+            judge_test_reports,
             related_command,
             scanner_result,
         )
@@ -579,8 +580,6 @@ def run_limited_gate(
         from process_group import parallel_hint, stopped_note
 
         if result.returncode == 0 and coverage_path is not None:
-            from reports import judge_test_reports
-
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
