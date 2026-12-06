@@ -53,7 +53,10 @@ def _seed_ui_source(root: Path, design: str) -> None:
     (root / "UI-LIBRARY.md").write_text(
         "# UI library\n\n## `src/ui/**`\n\n- `Button` — shared button\n"
     )
-    front = '---\ncolors:\n  ink: "#111111"\nspacing:\n  none: 0px\nrounded:\n  none: 0px\n---\n'
+    front = (
+        '---\ncolors:\n  ink: "#111111"\nspacing:\n  none: 0px\nrounded:\n  none: 0px\n'
+        "layout:\n  content_max: 1200px\n  list: card\n  detail: page\n  form: above\n---\n"
+    )
     body = design if design.startswith("---\n") else f"{front}{design}"
     (root / "DESIGN.md").write_text(f"{body.rstrip()}\n\nParts: UI-LIBRARY.md\n")
 
