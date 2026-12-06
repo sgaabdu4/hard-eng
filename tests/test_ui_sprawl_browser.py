@@ -87,10 +87,45 @@ def scroll(tmp_path: Path, site: str, browser: ModuleType, css: str) -> list[str
     return [str(item["why"]) for item in found(record, "page-scroll")]
 
 
-def test_overflow_x_hidden_on_body_is_found(
+STICKY = "<header style='position:sticky;top:0;background:#eee;padding:16px'>Bar</header><div style='height:3000px'>Long page</div>"
+
+
+def sticky_scroll(
+    tmp_path: Path, site: str, browser: ModuleType, css: str, body: str = STICKY
+) -> list[tuple[str, str]]:
+    record = measure_html(tmp_path, site, browser, body, css)
+    return [
+        (str(item["at"]), str(item["why"])) for item in found(record, "page-scroll")
+    ]
+
+
+def test_overflow_x_hidden_on_html_and_body_that_unsticks_a_header_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    assert scroll(tmp_path, site, browser, "body{overflow-x:hidden}") == ["overflow-x"]
+    assert sticky_scroll(tmp_path, site, browser, "html,body{overflow-x:hidden}") == [
+        ("html", "overflow-x"),
+        ("body", "overflow-x"),
+    ]
+
+
+def test_overflow_x_hidden_on_body_alone_keeps_a_header_sticky_and_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert sticky_scroll(tmp_path, site, browser, "body{overflow-x:hidden}") == []
+
+
+def test_overflow_x_hidden_on_html_and_body_with_no_sticky_element_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert scroll(tmp_path, site, browser, "html,body{overflow-x:hidden}") == []
+
+
+def test_a_sticky_header_in_its_own_scroll_box_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = f"<div style='height:400px;overflow:auto'>{STICKY}</div>"
+    css = "html,body{overflow-x:hidden}"
+    assert sticky_scroll(tmp_path, site, browser, css, body) == []
 
 
 def test_overflow_x_clip_on_body_passes(

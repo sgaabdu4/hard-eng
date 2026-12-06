@@ -192,7 +192,7 @@ for (const [el, e] of box) {
     const r = e.c[i], R = outer.c[i].px;
     if (r.clamped || r.px <= 0 || R <= 0) return;
     const ix = inset(x, e.b, outer.b), iy = inset(y, e.b, outer.b);
-    if (ix < 0 || iy < 0 || ix >= R || iy >= R) return;
+    if (ix < 0 || iy < 0 || ix >= R / 2 || iy >= R / 2) return;
     const over = r.px - (R - Math.min(ix, iy)) - LIMITS.scale_px;
     if (over > 0 && (!worst || over > worst.over)) worst = { over, px: r.px, outer: R, inset: Math.round(Math.min(ix, iy)) };
   });

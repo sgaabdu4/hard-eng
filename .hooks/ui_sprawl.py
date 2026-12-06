@@ -17,9 +17,15 @@ SPRAWL_RULES = {
 SPRAWL_JS = r"""{
 const SP = SPRAWL_JSON;
 const root = getComputedStyle(document.documentElement), body = getComputedStyle(document.body);
+const scrolls = (s) => !/^(visible|clip)$/.test(s.overflowX) || !/^(visible|clip)$/.test(s.overflowY);
+const unstuck = () => scrolls(root) && scrolls(body) && els.some((el) => {
+  if (info.get(el).s.position !== "sticky") return false;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (scrolls((info.get(p) || { s: getComputedStyle(p) }).s)) return false;
+  return true;
+});
 if (root.overflowY === "hidden") report({ rule: "page-scroll", at: "html", why: "scroll-lock" });
-else if (root.overflowX === "hidden") report({ rule: "page-scroll", at: "html", why: "overflow-x" });
-if (body.overflowX === "hidden") report({ rule: "page-scroll", at: "body", why: "overflow-x" });
+else if (root.overflowX === "hidden" && unstuck()) report({ rule: "page-scroll", at: "html", why: "overflow-x" });
+if (body.overflowX === "hidden" && unstuck()) report({ rule: "page-scroll", at: "body", why: "overflow-x" });
 const labels = [], sets = new Set();
 for (const el of els) {
   const own = el.getAttribute("class");

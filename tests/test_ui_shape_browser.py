@@ -4,7 +4,13 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
-from measure_pages import found, measure_html
+from measure_pages import (
+    REPRO_SCALE,
+    found,
+    measure_html,
+    measure_page_text,
+    repro_page,
+)
 
 CARD = ".card{border:1px solid #ccc;border-radius:16px;padding:6px;background:#fff;margin-bottom:12px}"
 TILE = ".tile{display:block;width:48px;height:48px;background:#c9d6ea}"
@@ -97,3 +103,26 @@ def test_three_radii_with_a_pill_and_an_avatar_pass(
 ) -> None:
     body, css = rows(("12px", "50%", "4px", "8px"))
     assert found(measure_html(tmp_path, site, browser, body, css), "radius-mix") == []
+
+
+def test_a_tile_inset_by_half_the_outer_radius_does_not_nest(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert (
+        found(tile_page(tmp_path, site, browser, "10px", "7px"), "nested-radius") == []
+    )
+
+
+def test_a_field_deep_inside_a_large_card_corner_does_not_nest(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        '<main style="padding:16px"><div style="background:#f4f4f4;border-radius:22px;padding:20px">'
+        '<label style="display:block">Field</label><select style="display:block;width:100%;height:48px;border-radius:14px;border:1px solid #888;background:#fff;font:inherit"><option>All</option></select>'
+        "</div></main>"
+    )
+    page = repro_page(body)
+    record = measure_page_text(
+        tmp_path, site, browser, page, width=390, design=REPRO_SCALE
+    )
+    assert found(record, "nested-radius") == []
