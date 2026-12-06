@@ -984,6 +984,10 @@ def configure_github_ci(
     configure_ci(root, source, config, changes)
     if workflow in changes:
         add_workflow_checks(config)
+    if workflow in changes or (root / workflow).is_file():
+        from dependency_bump import write_bump_workflow
+
+        write_bump_workflow(root, source, config, changes)
     if (
         workflow not in changes
         and not (root / workflow).is_file()

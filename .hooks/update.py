@@ -800,6 +800,7 @@ INSTALLED_FILES = {
     ".husky/pre-push",
     ".github/workflows/hard-eng.yml",
     ".github/workflows/pr-text.yml",
+    ".github/workflows/hard-eng-bump.yml",
     ".gitlab-ci.yml",
     *agent_hooks.HOOK_FILES.values(),
     agent_hooks.CODEX_RULES_FILE,
