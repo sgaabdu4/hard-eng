@@ -211,6 +211,7 @@
   "tests/test_quick_dart_analysis.py": 4057,
   "tests/test_quick_plan_scope.py": 259,
   "tests/test_react_report.py": 18,
+  "tests/test_real_clock.py": 600,
   "tests/test_record_store_shared.py": 132,
   "tests/test_release_canary.py": 15222,
   "tests/test_repointed_old_plans.py": 2190,
