@@ -7,7 +7,8 @@ import re
 import signal
 import subprocess
 import threading
-from collections.abc import Generator, Mapping
+import time
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, NamedTuple
@@ -33,6 +34,7 @@ INSTALLED_FILE = "hard-eng-installed"
 PASSED_FILE = "hard-eng-passed"
 PASSED_SECONDS = 1800
 INSTALL_FOLDERS = (".venv", "node_modules", ".dart_tool")
+LOADED = time.monotonic()
 
 
 class Process(NamedTuple):
@@ -256,8 +258,6 @@ def clean_start(
     lock: IO[str], root: Path, base: str | None, plan_stage: str | None, partial: bool
 ) -> tuple[str, str, float] | None:
     """Remove the old pass record; give the start of a full check that may write a new one; a partial check or one in CI does no record work."""
-    import time
-
     if partial or os.environ.get("CI") or plan_stage not in (None, "Complete"):
         return None
     if base is None:
@@ -314,8 +314,6 @@ def record_pass(
 
 def fresh_pass(record: Path) -> tuple[str, str, int] | None:
     """Commit, base and age in minutes of the full pass that this record holds while it is fresh; any doubt is None."""
-    import time
-
     try:
         saved = json.loads(record.read_text())
         age = time.time() - saved["time"]
@@ -465,6 +463,20 @@ def leaves_full_check_to_ci(
     return policy is not None and base_leaves_checks_to_ci(root, policy)
 
 
-def ci_edits(root: Path, base: str | None) -> bool:
-    """CI has no other guard against a gate that edits files, so a project that leaves the push check to CI gets this one."""
-    return ci_owns_checks(root, base) and report_gate_edits(root)
+def ci_duties(
+    root: Path,
+    base: str | None,
+    groups: "list[Group]",
+    failed: bool,
+    production: "Callable[[Path, Group], set[Path]]",
+) -> bool:
+    """The CI duties of a project that leaves the push check to CI; True when one fails the job. CI has no other guard against a gate that edits files, so the job gets this one; once the gates pass, it prints the mutation report that the push no longer runs."""
+    if not ci_owns_checks(root, base):
+        return False
+    if report_gate_edits(root):
+        return True
+    if not failed:
+        from mutation import ci_report
+
+        ci_report(root, base, groups, LOADED, production)
+    return False
