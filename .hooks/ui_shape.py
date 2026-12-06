@@ -7,7 +7,7 @@ from ui_motion import MOTION_RULES, motion_script
 from ui_spacing import SPACING_RULES, spacing_script
 from ui_sprawl import SPRAWL_RULES, sprawl_script
 
-GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1}
+GEOMETRY_LIMITS = {"radius_mix": 3, "scale_px": 1, "edge_min": 0.5}
 GEOMETRY_RULES = (
     {
         "off-scale-radius": "Design system",
@@ -106,6 +106,58 @@ const firstTextOf = memo((el) => {
 });
 const autoSide = (el, side) => String(el.computedStyleMap().get("margin-" + side)) === "auto";
 const hasText = memo((el) => { for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) return true; return false; });
+const inlineOf = (el) => !!info.get(el) && info.get(el).s.display === "inline";
+const CENTRE = /center/;
+const centresKids = (s) => {
+  const d = s.display;
+  if (/grid/.test(d)) return CENTRE.test(s.justifyItems) || CENTRE.test(s.justifyContent);
+  return /flex/.test(d) && CENTRE.test(s.flexDirection.startsWith("row") ? s.justifyContent : s.alignItems);
+};
+const middleOf = (el, r) => {
+  const { s, b } = info.get(el);
+  const left = b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0);
+  const right = b.right - (parseFloat(s.borderRightWidth) || 0) - (parseFloat(s.paddingRight) || 0);
+  return Math.abs(r.left + r.right - left - right) <= 2;
+};
+const flowSpan = (el, r) => {
+  let left = r.left, right = r.right;
+  for (const k of kids.get(el) || NONE) {
+    const { s, b } = info.get(k);
+    if (s.position === "absolute" || s.position === "fixed") continue;
+    left = Math.min(left, b.left - (parseFloat(s.marginLeft) || 0));
+    right = Math.max(right, b.right + (parseFloat(s.marginRight) || 0));
+  }
+  return { left, right };
+};
+const centredItem = (h, t) => {
+  let p = h.parentElement;
+  while (p && !info.has(p)) p = p.parentElement;
+  if (!p) return false;
+  const ps = info.get(p).s, d = ps.display, grid = /grid/.test(d);
+  if (!grid && !/flex/.test(d)) return false;
+  const hs = info.get(h).s;
+  if (!(grid ? CENTRE.test(ps.justifyContent) || CENTRE.test(hs.justifySelf === "auto" ? ps.justifyItems : hs.justifySelf) : ps.flexDirection.startsWith("row") ? CENTRE.test(ps.justifyContent) : CENTRE.test(hs.alignSelf === "auto" ? ps.alignItems : hs.alignSelf))) {
+    const ml = parseFloat(hs.marginLeft) || 0;
+    if (ml <= LIMITS.edge_min || Math.abs(ml - (parseFloat(hs.marginRight) || 0)) > LIMITS.edge_min || !autoSide(h, "left") || !autoSide(h, "right")) return false;
+  }
+  const r = t || firstTextOf(h);
+  return !!r && middleOf(p, r);
+};
+const textCentredIn = (owner, t) => {
+  if (centresKids(t.s) && middleOf(t.el, flowSpan(t.el, t))) return true;
+  for (let h = t.el; h && h !== owner; h = h.parentElement) if (info.has(h) && centredItem(h, t)) return true;
+  return false;
+};
+const centredText = (el) => {
+  const r = centresKids(info.get(el).s) && firstTextOf(el);
+  if (r && middleOf(el, flowSpan(el, r))) return true;
+  for (let h = el; h; h = h.parentElement) {
+    if (!info.has(h)) continue;
+    if (centredItem(h, null)) return true;
+    if (!inlineOf(h)) return false;
+  }
+  return false;
+};
 const LANDMARKS = "main,nav,aside,header,footer,[role=main],[role=navigation],[role=region]";
 const cont = new Map();
 for (const el of els) {

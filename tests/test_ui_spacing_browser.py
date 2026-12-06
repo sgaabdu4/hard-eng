@@ -229,3 +229,177 @@ def test_an_em_step_at_another_font_size_is_found(
         "off-scale-space",
     )
     assert [item["px"] for item in items] == [16]
+
+
+PILL = '<a href="#{ref}" style="display:flex;justify-content:{justify};padding:12px 24px;background:#135;color:#fff;border-radius:999px">{label}</a>'
+
+
+def test_labels_centred_by_flex_in_equal_buttons_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    pills = PILL.format(ref="a", justify="center", label="Go") + PILL.format(
+        ref="b", justify="center", label="A longer label"
+    )
+    body = f'<main style="padding:16px"><div style="display:grid;gap:12px">{pills}</div></main>'
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+    )
+    assert found(record, "part-drift") == []
+
+
+def test_a_label_and_icon_centred_together_in_equal_buttons_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    arrow = '<svg width="16" height="16" aria-hidden="true" style="margin-left:8px"><path d="M2 8h12" stroke="#fff"/></svg>'
+    pills = PILL.format(ref="a", justify="center", label=f"Go{arrow}") + PILL.format(
+        ref="b", justify="center", label=f"A longer label{arrow}"
+    )
+    body = f'<main style="padding:16px"><div style="display:grid;gap:12px">{pills}</div></main>'
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+    )
+    assert found(record, "part-drift") == []
+
+
+def test_digits_centred_in_equal_badges_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    badge = '<li style="display:flex;gap:24px"><span style="display:grid;place-items:center;width:48px;height:48px;border:1px solid #888;border-radius:50%">{n}</span><p>{text}</p></li>'
+    steps = "".join(
+        badge.format(n=n, text=text)
+        for n, text in (
+            (1, "Step one text"),
+            (2, "Step two text"),
+            (3, "Step three text"),
+        )
+    )
+    body = f'<main style="padding:16px"><ol style="list-style:none;margin:0;padding:0;display:grid;gap:16px">{steps}</ol></main>'
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+    )
+    assert found(record, "part-drift") == []
+
+
+def test_a_left_aligned_label_pushed_in_one_button_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    pills = PILL.format(
+        ref="a", justify="flex-start", label="<span>Open</span>"
+    ) + PILL.format(
+        ref="b",
+        justify="flex-start",
+        label="<span style='margin-left:12px'>Pushed</span>",
+    )
+    body = f'<main style="padding:16px"><div style="display:grid;gap:12px">{pills}</div></main>'
+    items = found(
+        measure_page_text(
+            tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+        ),
+        "part-drift",
+    )
+    assert [(item["what"], item["values"]) for item in items] == [
+        ("text offset", [0, 12])
+    ]
+
+
+SECTION = '<section style="padding:{top}px 32px;background:{fill}"><div><h2>{title}</h2><p>Text</p></div></section>'
+HERO = '<section style="background:#111;color:#fff;border-radius:8px;padding:0"><div style="padding:48px 32px"><h2>Title</h2><p>Line</p></div></section>'
+
+
+def test_a_rounded_hero_is_not_compared_with_the_square_sections_after_it(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    sections = "".join(
+        SECTION.format(top=64, fill=fill, title=title)
+        for fill, title in (
+            ("#f4f4f4", "Part A"),
+            ("#eee", "Part B"),
+            ("#f4f4f4", "Part C"),
+        )
+    )
+    record = measure_page_text(
+        tmp_path,
+        site,
+        browser,
+        repro_page(f"<main>{HERO}{sections}</main>"),
+        design=REPRO_SCALE,
+    )
+    assert found(record, "part-drift") == []
+
+
+def test_one_square_section_with_less_padding_after_a_hero_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    sections = "".join(
+        SECTION.format(top=top, fill=fill, title=title)
+        for top, fill, title in (
+            (64, "#f4f4f4", "Story"),
+            (64, "#eee", "Craft"),
+            (48, "#f4f4f4", "Reach"),
+        )
+    )
+    items = found(
+        measure_page_text(
+            tmp_path,
+            site,
+            browser,
+            repro_page(f"<main>{HERO}{sections}</main>"),
+            design=REPRO_SCALE,
+        ),
+        "part-drift",
+    )
+    assert [(item["what"], item.get("side"), item["values"]) for item in items] == [
+        ("padding", "top", [64, 64, 48])
+    ]
+
+
+def test_a_round_photo_and_a_framed_screen_are_not_one_part(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        '<main style="padding:16px"><div style="position:relative;height:320px">'
+        '<div style="width:300px;height:300px;border-radius:50%;background:#cde"></div>'
+        '<div style="position:absolute;right:0;bottom:0;width:180px;height:110px;border-radius:16px;border:6px solid #fff;background:#fff;box-shadow:0 2px 8px #0003"></div>'
+        "</div></main>"
+    )
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+    )
+    assert found(record, "part-drift") == []
+
+
+DIVIDED = '<div style="display:flex;gap:8px{rule}"><dt>{term}</dt><dd style="margin:0">Value</dd></div>'
+RULE = ";padding-bottom:{pad}px;border-bottom:1px solid #ddd"
+
+
+def test_the_last_row_of_a_divided_list_without_its_divider_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rows_html = DIVIDED.format(
+        rule=RULE.format(pad=12), term="Term A"
+    ) + DIVIDED.format(rule="", term="Term B")
+    body = f'<main style="padding:16px"><dl style="display:grid;gap:12px;margin:0">{rows_html}</dl></main>'
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+    )
+    assert found(record, "part-drift") == []
+
+
+def test_one_divided_row_with_more_padding_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rows_html = (
+        DIVIDED.format(rule=RULE.format(pad=12), term="Office")
+        + DIVIDED.format(rule=RULE.format(pad=16), term="Mobile")
+        + DIVIDED.format(rule="", term="Post")
+    )
+    body = f'<main style="padding:16px"><dl style="display:grid;gap:12px;margin:0">{rows_html}</dl></main>'
+    items = found(
+        measure_page_text(
+            tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+        ),
+        "part-drift",
+    )
+    assert [(item["what"], item.get("side"), item["values"]) for item in items] == [
+        ("padding", "bottom", [12, 16])
+    ]
