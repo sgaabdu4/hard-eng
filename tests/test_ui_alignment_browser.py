@@ -5,6 +5,7 @@ from types import ModuleType
 from typing import cast
 
 from measure_pages import found, measure_html, measure_page_text
+from ui_alignment import ALIGNMENT_RULES
 
 FIXTURES = Path(__file__).parent / "fixtures/alignment"
 EDGE_RULES = ("near-edge", "column-edge")
@@ -92,6 +93,109 @@ def test_a_second_line_9px_in_inside_a_cell_passes(
     body = "<table><tr><td>First line<br><span style='margin-left:9px'>second</span></td></tr></table>"
     css = "table{border-collapse:collapse}td{padding:0}"
     assert near(measure_html(tmp_path, site, browser, body, css)) == []
+
+
+TILES = (
+    "ul{list-style:none;margin:0 0 16px;padding:0}"
+    ".row{display:flex;gap:12px;align-items:center;border:1px solid #ddd;border-radius:12px;padding:12px;margin-bottom:8px}"
+    ".tile{width:40px;height:40px;flex-shrink:0;border-radius:4px;background:#c9d6ea;font-size:14px;font-weight:600}"
+    ".grid{display:grid;place-items:center}.flex{display:flex;justify-content:center;align-items:center}"
+    ".auto{display:flex}.auto span{margin:auto}.deep{padding-left:24px}"
+    ".wrap{display:flex;justify-content:center;align-items:center}.wrap span{display:contents}"
+    ".vert{display:flex;flex-direction:column;justify-content:center}"
+    ".band{background:#f4f4f6;margin-bottom:8px}.b1,.b4{display:flex;justify-content:center}"
+    ".b2{display:flex;flex-direction:column;align-items:center}.b3{display:grid;justify-items:center}"
+    ".b5,.b6{display:grid;justify-content:center;margin-bottom:8px}"
+)
+BARE = (
+    ".bare .tile{background:none}.bare .row{border:0}"
+    "table{border-collapse:collapse}th,td{text-align:left;padding:8px 12px 8px 0}"
+    ".hd,.it{display:flex;gap:12px}.hd span:first-child{width:40px}"
+)
+
+
+def band(kind: str, width: int) -> str:
+    if kind in ("b5", "b6"):
+        paint = " band" if kind == "b5" else ""
+        return f"<div class='{kind}{paint}' style='grid-template-columns:{width}px'>Heading</div>"
+    inner = (
+        "<p style='width:{w}px'>Plain paragraph</p>"
+        if kind == "b4"
+        else "<div style='width:{w}px'><h2>Heading</h2></div>"
+    )
+    return f"<div class='band {kind}'>{inner.format(w=width)}</div>"
+
+
+BANDS = "".join(
+    band(kind, width)
+    for kind, wide in (
+        ("b1", 744),
+        ("b2", 624),
+        ("b3", 524),
+        ("b4", 424),
+        ("b5", 324),
+        ("b6", 224),
+    )
+    for width in (wide, wide - 24)
+)
+
+
+def tile_row(kind: str, initials: str) -> str:
+    text = f"<span><b>{initials}</b></span>" if kind in ("auto", "wrap") else initials
+    return f"<li class=row><span class='tile {kind}' aria-hidden=true>{text}</span><span>Item {initials}</span></li>"
+
+
+def test_initials_centred_in_tiles_pass_and_labels_12px_apart_are_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    tiles = "".join(
+        tile_row(kind, initials)
+        for kind in ("grid", "flex", "auto", "wrap")
+        for initials in ("IO", "IT")
+    )
+    labels = "<li class=row><span class=vert>Due</span></li><li class='row deep'><span class=vert>Owner</span></li>"
+    record = measure_html(
+        tmp_path, site, browser, f"<ul>{tiles}</ul><ul>{labels}</ul>{BANDS}", TILES
+    )
+    assert sorted(near(record)) == [
+        [37, 49],
+        [268, 280],
+        [328, 340],
+        [378, 390],
+        [428, 440],
+        [478, 490],
+        [528, 540],
+    ]
+    assert alignment_rules(record) == ["near-edge"] * 7
+
+
+def alignment_rules(record: dict[str, object]) -> list[object]:
+    items = cast(list[dict[str, object]], record["findings"])
+    return [item["rule"] for item in items if item["rule"] in ALIGNMENT_RULES]
+
+
+def test_centred_initials_in_bare_tiles_a_table_column_and_under_a_list_header_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    initials = ("I", "WM")
+    bare = "".join(
+        tile_row(kind, text) for kind in ("grid", "flex", "auto") for text in initials
+    )
+    cells = "".join(
+        f"<tr><td><span class='tile grid'>{text}</span></td><td>Ann</td></tr>"
+        for text in initials
+    )
+    rows = "".join(
+        f"<li class=it><span class='tile flex'>{text}</span><span>Ann</span></li>"
+        for text in initials
+    )
+    body = (
+        f"<ul class=bare>{bare}</ul>"
+        f"<table><tr><th>Who</th><th>Name</th></tr>{cells}</table>"
+        f"<div class=hd><span>Who</span><span>Name</span></div><ul>{rows}</ul>"
+    )
+    record = measure_html(tmp_path, site, browser, body, TILES + BARE)
+    assert alignment_rules(record) == []
 
 
 PAGE_BOXES = (
