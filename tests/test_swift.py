@@ -11,6 +11,7 @@ import agent_hooks
 import coverage_sources
 import pytest
 import reports
+import suite_filters
 import yaml
 from basic_mode import announce
 from ci_jobs import LanguageFilter, impact_runner
@@ -549,15 +550,13 @@ def test_coverage_accepts_a_missing_file_with_no_executable_code(
 @pytest.mark.parametrize(
     "flag", ["-only-testing:RunnerTests/A", "-skip-testing:RunnerTests/A", "-testPlan"]
 )
-def test_swift_test_filters_rejected(
-    runner: ModuleType, tmp_path: Path, flag: str
-) -> None:
+def test_swift_test_filters_rejected(tmp_path: Path, flag: str) -> None:
     script = f"set -e; xcodebuild test -scheme Runner {flag} -destination x"
-    runner.reject_test_filters(
+    suite_filters.reject_test_filters(
         ["sh", "-c", script.replace(flag, "")], tmp_path, "swift"
     )
     with pytest.raises(ValueError, match="Focused test selection"):
-        runner.reject_test_filters(["sh", "-c", script], tmp_path, "swift")
+        suite_filters.reject_test_filters(["sh", "-c", script], tmp_path, "swift")
 
 
 def test_swift_production_files_exclude_tests(

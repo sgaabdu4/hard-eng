@@ -12,6 +12,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import suite_filters
 import tool_setup
 from conftest import (
     SOURCE,
@@ -562,15 +563,13 @@ def test_report_collision_rejected(runner: ModuleType, tmp_path: Path) -> None:
     ],
 )
 def test_suite_filters_are_rejected(
-    runner: ModuleType, tmp_path: Path, language: str, command: list[str]
+    tmp_path: Path, language: str, command: list[str]
 ) -> None:
     with pytest.raises(ValueError, match="Focused"):
-        runner.reject_test_filters(command, tmp_path, language)
+        suite_filters.reject_test_filters(command, tmp_path, language)
 
 
-def test_nested_package_script_filter_rejected(
-    runner: ModuleType, tmp_path: Path
-) -> None:
+def test_nested_package_script_filter_rejected(tmp_path: Path) -> None:
     (tmp_path / "package.json").write_text(
         json.dumps(
             {
@@ -582,7 +581,7 @@ def test_nested_package_script_filter_rejected(
         )
     )
     with pytest.raises(ValueError, match="Focused"):
-        runner.reject_test_filters(
+        suite_filters.reject_test_filters(
             ["bun", "run", "test:coverage"], tmp_path, "javascript"
         )
 
@@ -740,21 +739,21 @@ def test_wrapped_actionlint_and_decimate_use_latest_packages(
     ],
 )
 def test_pytest_configuration_cannot_filter_the_required_suite(
-    runner: ModuleType, tmp_path: Path, name: str, content: str
+    tmp_path: Path, name: str, content: str
 ) -> None:
     (tmp_path / name).write_text(content)
     with pytest.raises(ValueError, match="Focused test selection"):
-        runner.reject_test_filters(["pytest"], tmp_path, "python")
+        suite_filters.reject_test_filters(["pytest"], tmp_path, "python")
 
 
 def test_pytest_empty_priority_config_does_not_inherit_unused_filters(
-    runner: ModuleType, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     (tmp_path / "pytest.ini").write_text("")
     (tmp_path / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\naddopts="-k selected"\n'
     )
-    runner.reject_test_filters(["pytest"], tmp_path, "python")
+    suite_filters.reject_test_filters(["pytest"], tmp_path, "python")
 
 
 @pytest.mark.parametrize("covered,expected", [(7, False), (6, True)])

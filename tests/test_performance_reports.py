@@ -740,8 +740,8 @@ def test_performance_xcode_rejects_focused_test_filters_and_wrapper_scripts(
 def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import gate_runner
     import performance_reports
+    import suite_filters
 
     stub_dir = tmp_path / "sysbin"
     stub_dir.mkdir()
@@ -811,7 +811,7 @@ def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
 
     def capture_filters(cmd: list[str], directory: Path, language: str | None) -> None:
         seen_segments.append(cmd)
-        gate_runner.reject_test_filters(cmd, directory, language)
+        suite_filters.reject_test_filters(cmd, directory, language)
 
     for command, expected in cases:
         result = performance_reports.prepare_performance_gate(
@@ -837,8 +837,8 @@ def test_performance_xcode_rejects_repo_local_path_shadowing(
 ) -> None:
     import os
 
-    import gate_runner
     import performance_reports
+    import suite_filters
 
     (tmp_path / "hard-eng.gates.json").write_text("{}")
     package = tmp_path / "ios"
@@ -881,7 +881,7 @@ def test_performance_xcode_rejects_repo_local_path_shadowing(
                 command,
                 package,
                 "swift",
-                gate_runner.reject_test_filters,
+                suite_filters.reject_test_filters,
             )
 
 
