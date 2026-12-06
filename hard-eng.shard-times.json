@@ -79,6 +79,7 @@
   "tests/test_direct_commands.py": 333,
   "tests/test_doc_checks.py": 2686,
   "tests/test_doc_links.py": 621,
+  "tests/test_e2e_cleanup.py": 800,
   "tests/test_env_config.py": 1690,
   "tests/test_env_config_dotenv.py": 78,
   "tests/test_env_config_files.py": 136,

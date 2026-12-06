@@ -96,6 +96,7 @@ GateConfig = TypedDict(
         "scan_git_history": NotRequired[bool],
         "shipping": NotRequired[JsonObject],
         "browser": NotRequired[JsonObject],
+        "e2e": NotRequired[JsonObject],
         "file_size_exceptions": NotRequired[dict[str, dict[str, str]]],
     },
 )

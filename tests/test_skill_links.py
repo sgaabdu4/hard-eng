@@ -197,7 +197,7 @@ def script_call_failures(root: Path) -> list[str]:
     ]
 
 
-COMMAND = re.compile(r"hard-eng\.py ([a-z][a-z-]*)([^`\n|]*)")
+COMMAND = re.compile(r"hard-eng\.py ([a-z][a-z0-9-]*)([^`\n|]*)")
 
 
 def command_failures(root: Path, documents: list[Path]) -> list[str]:

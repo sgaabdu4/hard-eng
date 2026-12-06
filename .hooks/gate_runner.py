@@ -945,6 +945,8 @@ DELIVER_COMMANDS = frozenset(
         "pr-text",
         "text-walls",
         "ui-library",
+        "e2e-cleanup",
+        "e2e-tag",
     }
 )
 
