@@ -902,7 +902,7 @@ def test_look_includes_design_docs_in_prompt_record_and_block(
     assert record["outcome"] == "clean"
     prompt = prompt_text(log)
     assert "Brand navy #1b2a4a." in prompt
-    assert "Use Button atom." in prompt
+    assert "Use Button atom." not in prompt
     expected = look.design_hash(project)
     assert expected and record["design_doc"] == expected
     block = look.block_text(record)
