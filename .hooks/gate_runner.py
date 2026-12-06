@@ -667,6 +667,9 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
         peaks,
         observed,
         twin,
+        lambda group, gate: FAILED_GATES.append(
+            gate_times.gate_key(group, gate, related)
+        ),
     )
     gate_memory.report_peaks(ROOT, related)
     return result
