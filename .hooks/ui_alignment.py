@@ -171,7 +171,8 @@ const headerOf = (h) => {
   if (all.some((it) => it.t.el.closest("h1,h2,h3,h4,h5,h6,[role=heading]"))) return null;
   const plain = all.filter((it) => !it.t.el.closest("a[href],[role=link]"));
   const items = plain.length && plain.length < all.length ? plain : all;
-  return items.length > 1 && sameLine(items) ? items : null;
+  const oneLine = items.every(({ c, t }) => info.get(c).b.height <= lineHeightOf(t.s) * 1.5 + (parseFloat(info.get(c).s.paddingTop) || 0) + (parseFloat(info.get(c).s.paddingBottom) || 0));
+  return items.length > 1 && oneLine && sameLine(items) ? items : null;
 };
 const END = /right|end/;
 const sign = (el) => el.tagName + ":" + kids.get(el).map((c) => c.tagName).join(",");
@@ -272,6 +273,8 @@ for (const cards of cardsIn.values()) {
 }
 
 const owned = new Set(repeated.flat());
+const likeBuilt = (part) => cellOf.get(part) === part || (kids.get(part.parentElement) || NONE).some((o) => o !== part && o.tagName === part.tagName && sign(o) === sign(part));
+const ACTIONS = "a[href],button,[role=link],[role=button]";
 const ownerOf = new Map();
 for (const el of els) {
   const p = el.parentElement;
@@ -293,7 +296,8 @@ for (const [owner, list] of leaves) {
     const a = list[i - 1], z = list[i];
     const stacked = z.t.top >= a.t.bottom - LIMITS.scale_px && overlapX(a.t, z.t) > 0;
     if (stacked && ["fontSize", "fontWeight", "color"].every((k) => a.s[k] === z.s[k])) {
-      report({ rule: "same-style-facts", at: gist(owner), size: round(parseFloat(z.s.fontSize)), weight: Number(z.s.fontWeight), color: z.s.color });
+      if (a.el.closest(ACTIONS) || z.el.closest(ACTIONS)) continue;
+      if (likeBuilt(owner)) report({ rule: "same-style-facts", at: gist(owner), size: round(parseFloat(z.s.fontSize)), weight: Number(z.s.fontWeight), color: z.s.color });
       break;
     }
   }
