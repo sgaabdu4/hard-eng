@@ -439,6 +439,11 @@ for (const [parent, members] of groups) {
   if (edges.size > 1) found.push({ rule: "shared-edge", at: name(block), edges: [...edges] });
 }
 const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+const beside = (r, br) => {
+  const gap = Math.max(br.left - r.right, r.left - br.right);
+  const centre = (br.top + br.bottom) / 2;
+  return gap <= 24 && centre >= r.top - 4 && centre <= r.bottom + 4;
+};
 const labelled = (el) => ["aria-label", "aria-labelledby", "title"].some((a) => (el.getAttribute(a) || "").trim()) || (el.textContent || "").trim() !== "";
 const selectorOf = (el) => el.tagName.toLowerCase() + (el.getAttribute("name") ? `[name="${el.getAttribute("name")}"]` : "");
 const BUTTONS = "button,[role=button],input[type=button],input[type=submit]";
@@ -448,12 +453,7 @@ for (const input of document.querySelectorAll("input[type=password]")) {
   if (!visible(input)) continue;
   const r = input.getBoundingClientRect();
   const scope = input.form || input.parentElement.parentElement || input.parentElement;
-  const near = (br) => {
-    const gap = Math.max(br.left - r.right, r.left - br.right);
-    const centre = (br.top + br.bottom) / 2;
-    return gap <= 24 && centre >= r.top - 4 && centre <= r.bottom + 4;
-  };
-  const candidates = [...scope.querySelectorAll("*")].filter((e) => e !== input && visible(e) && !e.contains(input) && !(input.labels && [...input.labels].some((l) => l.contains(e) && l.querySelector("input") === input)) && !submitting(e) && near(e.getBoundingClientRect()) && isControl(e));
+  const candidates = [...scope.querySelectorAll("*")].filter((e) => e !== input && visible(e) && !e.contains(input) && !(input.labels && [...input.labels].some((l) => l.contains(e) && l.querySelector("input") === input)) && !submitting(e) && beside(r, e.getBoundingClientRect()) && isControl(e));
   for (const b of candidates.filter((c) => !candidates.some((o) => o !== c && c.contains(o)))) {
     const text = textOf(b);
     const why = !overlaps(b.getBoundingClientRect(), r) ? "reveal control outside the field" : text ? "reveal control with text" : !labelled(b) ? "reveal control without a label" : "";
@@ -472,7 +472,7 @@ for (const input of searches) {
     const b = i.getBoundingClientRect();
     return shown(i) && (b.left + b.right) / 2 > r.left && (b.left + b.right) / 2 < r.right && (b.top + b.bottom) / 2 > r.top && (b.top + b.bottom) / 2 < r.bottom;
   });
-  const submits = [...scope.querySelectorAll("button:not([type=button],[type=reset]),input[type=submit]")].filter(visible);
+  const submits = [...scope.querySelectorAll("button:not([type=button],[type=reset]),input[type=submit]")].filter((b) => visible(b) && beside(r, b.getBoundingClientRect()));
   const labelledButtons = submits.filter((b) => textOf(b));
   if (icon && labelledButtons.length) found.push({ rule: "field-control", at: name(input), selector: selectorOf(input), why: "search text button beside a field with an icon" });
   if (!icon) found.push({ rule: "field-control", at: name(input), selector: selectorOf(input), why: "search field without an icon inside" });
