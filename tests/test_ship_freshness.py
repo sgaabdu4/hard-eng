@@ -92,7 +92,7 @@ def release_merge(tmp_path: Path, merged: str) -> tuple[str, list[dict[str, obje
         stamped(upstream, time, "commit", "-q", "--allow-empty", "-m", time)
     git(upstream, "checkout", "-q", "main")
     stamped(upstream, merged, "merge", "-q", "--no-ff", "-m", "release", "develop")
-    listing = []
+    listing: list[dict[str, object]] = []
     for line in git(upstream, "log", "--format=%H %cI %P", "main").splitlines():
         sha, date, *parents = line.split()
         listing.append(
@@ -108,9 +108,11 @@ def release_merge(tmp_path: Path, merged: str) -> tuple[str, list[dict[str, obje
 def walk_github(
     monkeypatch: pytest.MonkeyPatch, listing: list[dict[str, object]]
 ) -> None:
+    pages = {"1": listing}
+
     def answer(endpoint: str) -> object:
         assert "commits?sha=main" in endpoint
-        return listing if endpoint.endswith("&page=1") else []
+        return pages.get(endpoint.rpartition("&page=")[2], [])
 
     monkeypatch.setattr(update, "upstream_moved", Mock(return_value=True))
     monkeypatch.setattr(update, "github_json", answer)
