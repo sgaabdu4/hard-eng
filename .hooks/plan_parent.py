@@ -62,7 +62,7 @@ def scope_problem(root: Path, path: Path, changed: set[str], base: str) -> None:
 
     parent_problem(root, path, changed, base)
     if plan_rules_run():
-        from plan_e2e import plan_stack_root
+        from local_stack_layout import plan_stack_root
 
         if plan_stack_root(path):
             from plan_e2e import journey_line_problem

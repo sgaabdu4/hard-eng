@@ -13,13 +13,13 @@ from local_stack import (
     CI_STOP,
     E2E_STEP,
     JOB,
-    SCRIPT,
     Suite,
     code_lines,
     e2e_suite,
     project_backends,
     runs_local_e2e,
 )
+from local_stack_layout import SCRIPT
 
 JOB_NAME = f"  {JOB}:\n"
 TOOL_STEPS = re.compile(

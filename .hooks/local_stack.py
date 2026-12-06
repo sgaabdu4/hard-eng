@@ -5,20 +5,16 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
-if TYPE_CHECKING:
-    from gate_config import JsonObject
+from local_stack_layout import LOCAL_FILE, SCRIPT
 
-SCRIPT = "scripts/local-stack.sh"
-MCP_MODE = '[ "${1:-}" = mcp ]'
 START = f"sh {SCRIPT}"
 CI_RUN = f"{START} e2e"
 CI_STOP = f"{START} stop"
 JOB = "local-stack"
 E2E_STEP = "Start the local stack and run the E2E suite on environments/local.json"
 SMOKE_RUN = ".hooks/hard-eng.py local-stack smoke"
-LOCAL_FILE = "environments/local.json"
 APPWRITE_CONFIGS = frozenset({"appwrite.json", "appwrite.config.json"})
 SUPABASE_CONFIGS = frozenset({"config.toml", "config.jsonc"})
 TOOL_FOLDERS = frozenset({".agents", ".claude", ".hooks"})
@@ -55,7 +51,6 @@ FIXED_NAME = re.compile(
 STOP_MODE = "= stop"
 CI_FILE = re.compile(r"^(?:\.github/workflows/[^/]+|\.gitlab/.+)\.ya?ml$")
 E2E_SCRIPTS = ("test:e2e", "e2e")
-E2E_FOLDERS = frozenset({"e2e", "integration_test"})
 
 
 def project_backends(names: list[str]) -> list[str]:
@@ -304,11 +299,6 @@ def e2e_suite(names: list[str], texts: dict[str, str]) -> tuple[Suite | None, st
     )
 
 
-def is_e2e_test(path: str) -> bool:
-    """A test in the E2E suite that the local stack runs: under an `e2e` or `integration_test` folder."""
-    return bool(E2E_FOLDERS & set(PurePosixPath(path).parts[:-1]))
-
-
 def runs_local_e2e(names: list[str], texts: dict[str, str], line: str = CI_RUN) -> bool:
     """A CI file of either forge holds an uncommented line that runs the local stack's E2E mode (or `line`)."""
     return any(
@@ -351,11 +341,3 @@ def local_stack_findings(names: list[str], texts: dict[str, str]) -> list[str]:
             f"no CI step runs `{CI_STOP}` after the E2E run; run it in an `if: always()` step so the job removes its stack"
         )
     return findings
-
-
-def local_appwrite_server(root: Path) -> JsonObject | None:
-    """The start script's `mcp` mode, which reads the key from the owner-only `.local-stack/appwrite-key`, so no key reaches the MCP config."""
-    script = root / SCRIPT
-    if not script.is_file() or MCP_MODE not in script.read_text():
-        return None
-    return {"command": "sh", "args": [SCRIPT, "mcp"]}

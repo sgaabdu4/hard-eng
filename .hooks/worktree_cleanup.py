@@ -71,7 +71,7 @@ def _name(worktree: Path) -> str | None:
 
 def stack_commands(worktree: Path, others: list[Path], run: Runner) -> list[list[str]]:
     """The commands that remove the worktree's own stack, found by exact label; a ValueError names why the worktree must stay."""
-    from local_stack import SCRIPT
+    from local_stack_layout import SCRIPT
 
     name = _name(worktree)
     if name is None or not (worktree / SCRIPT).is_file():
@@ -287,7 +287,8 @@ def pins(root: Path) -> set[str]:
 
 
 def _compose_files(root: Path) -> list[Path]:
-    from local_stack import COMPOSE_FILE, SCRIPT
+    from local_stack import COMPOSE_FILE
+    from local_stack_layout import SCRIPT
 
     script = root / SCRIPT
     text = script.read_text() if script.is_file() else ""
@@ -321,7 +322,7 @@ def image_plan(
     main: Path, roots: list[Path], used: set[str], base: str, run: Runner
 ) -> tuple[list[Action], list[str]]:
     """Image tags in a repository that the removed worktrees used, which this project once pinned, which no staying checkout pins and no container uses; another project's tag stays."""
-    from local_stack import SCRIPT
+    from local_stack_layout import SCRIPT
 
     script = (main / SCRIPT).read_text() if (main / SCRIPT).is_file() else ""
     limits = [SUPABASE_LIMIT] if "supabase" in script else []
