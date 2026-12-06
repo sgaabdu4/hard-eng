@@ -42,6 +42,41 @@ def test_a_progress_bar_width_transition_passes(
     assert motion(tmp_path, site, browser, body, css) == []
 
 
+SPIN = (
+    "@keyframes spin{to{transform:rotate(1turn)}}"
+    ".spin{display:inline-block;width:16px;height:16px;animation:spin 1s linear infinite}"
+    ".track{width:200px;height:8px;background:#ccc}.fill{height:8px;width:40%;background:#36c;transition:width .3s linear}"
+)
+
+
+def test_a_spinner_inside_a_status_or_busy_wrapper_and_a_fill_inside_a_progressbar_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div role=status><i class=spin aria-hidden=true>A</i><span>Loading</span></div>"
+        "<div aria-busy=true><i class=spin aria-hidden=true>B</i><span>Saving</span></div>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track><div class=fill></div></div>"
+    )
+    assert motion(tmp_path, site, browser, body, SPIN) == []
+
+
+def test_a_spinner_outside_a_wrapper_and_a_fill_beside_a_progressbar_are_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div><i class=spin aria-hidden=true>A</i><span>Alone</span></div>"
+        "<div aria-busy=false><i class=spin aria-hidden=true>B</i><span>Done</span></div>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track></div>"
+        "<div class=track><div class=fill>Beside</div></div>"
+    )
+    items = motion(tmp_path, site, browser, body, SPIN)
+    assert sorted((item["at"], item["why"]) for item in items) == [
+        ("A", "endless"),
+        ("B", "endless"),
+        ("Beside", "width"),
+    ]
+
+
 def test_a_transition_over_500ms_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
