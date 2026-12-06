@@ -15,8 +15,9 @@ import tempfile
 import time
 from collections.abc import Buffer, Callable, Generator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from types import FrameType, ModuleType
+from types import FrameType, ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, override
 from unittest import mock
 
@@ -704,8 +705,18 @@ def browser(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return load_browser(monkeypatch)
 
 
-OLD = int(time.time()) - 3 * 86400
+OLD = int(datetime(2020, 1, 1, tzinfo=UTC).timestamp())
+FUTURE = int(datetime(2100, 1, 1, tzinfo=UTC).timestamp())
+PASSED_AT = datetime(2030, 1, 15, 12, tzinfo=UTC).timestamp()
 GITIGNORE = "__pycache__/\nnode_modules/\n.hard-eng/\n.venv/\n.env\ntarget/\nbuild/\n"
+
+
+def passed_at() -> float:
+    return PASSED_AT
+
+
+def freeze_pass_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_group, "time", SimpleNamespace(time=passed_at))
 
 
 def old_log(log: Path) -> None:

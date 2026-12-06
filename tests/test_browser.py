@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import uuid
 from collections.abc import Callable, Generator, Mapping
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +18,7 @@ from typing import override
 
 import pytest
 from browser_engine import LINUX_SHELLS, shell_path
+from conftest import OLD
 from png_reader import decode
 from test_browser_engine import shell_release
 from tool_setup import package_spec
@@ -250,7 +250,7 @@ def test_installs_like_other_tools(
     for _ in range(2):
         assert browser.ensure_tool() == str(tool)
     stamp = tmp_path / "shared/browser-refreshed"
-    os.utime(stamp, (time.time() - 3 * 86400,) * 2)
+    os.utime(stamp, (OLD, OLD))
     broken.append(True)
     browser.ensure_tool()
 

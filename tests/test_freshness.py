@@ -7,7 +7,7 @@ import shutil
 import sys
 import threading
 import urllib.error
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -630,8 +630,7 @@ def test_hold_expires_and_needs_reason(tmp_path: Path) -> None:
             validate_holds([bad], today)
     with pytest.raises(ValueError, match="hold"):
         validate_holds([{"package": "is-odd"}], today)
-    expiry = (datetime.now(UTC) + timedelta(days=15)).date().isoformat()
-    gate = freshness_gate("bun", holds=[hold(until=expiry)])
+    gate = freshness_gate("bun", holds=[hold(until="2100-01-01")])
     with pytest.raises(ValueError, match="within 14 days"):
         validate_gate(gate, tmp_path, set())
 

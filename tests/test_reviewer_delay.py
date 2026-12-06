@@ -5,10 +5,11 @@ import json
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import challenge
 import pytest
-from conftest import commit, fake_cli, git, init
+from conftest import PASSED_AT, commit, fake_cli, git, init
 from test_challenge import big, record_of, small
 from test_look import (
     assert_fell_back,
@@ -93,12 +94,15 @@ def test_a_quota_failure_moves_the_next_review_to_another_independent_reviewer_f
 def test_an_expired_or_changed_reviewer_record_restores_the_configured_order(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    import time
+    clock = SimpleNamespace(seconds=PASSED_AT)
 
+    def read() -> float:
+        return clock.seconds
+
+    monkeypatch.setattr(challenge, "time", SimpleNamespace(time=read, monotonic=read))
     order = quota_round(branch, tmp_path, monkeypatch)
     if change == "expired":
-        now = time.time()
-        monkeypatch.setattr(time, "time", lambda: now + 601)
+        clock.seconds += 601
     if change == "program":
         scripted_cli(tmp_path / "bin", "codex", order, CLEAN, (0, "", "padding"))
     if change == "profile":

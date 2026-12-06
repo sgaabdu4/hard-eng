@@ -21,7 +21,7 @@ To see what Hard Eng adds, compare a normal run with a --bare run: the agent the
 gets no Hard Eng instructions, skills or hooks, while the judges still use its
 checks.
 
-Results and evidence go to coverage/agent-checks/<UTC time>-<client>-<model>/,
+Results and evidence go to coverage/agent-checks/<client>-<model>-<random>/,
 which Git ignores and setup never installs. pytest and CI do not run agents.
 """
 
@@ -35,7 +35,6 @@ import tempfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import UTC, datetime
 from functools import partial
 from itertools import repeat
 from pathlib import Path
@@ -887,11 +886,10 @@ def main() -> int:
     options.model = options.model or client.model
     cases = [case for case in CASES if not options.case or case.name in options.case]
     runs = [(case, n) for n in range(1, options.repeat + 1) for case in cases]
-    started = datetime.now(UTC)
-    output = (
-        SOURCE
-        / "coverage/agent-checks"
-        / f"{started:%Y%m%dT%H%M%SZ}-{options.client}-{options.model}"
+    results_root = SOURCE / "coverage/agent-checks"
+    results_root.mkdir(parents=True, exist_ok=True)
+    output = Path(
+        tempfile.mkdtemp(prefix=f"{options.client}-{options.model}-", dir=results_root)
     )
     folders = [
         output / case.name / (f"run-{n}" if options.repeat > 1 else "")
@@ -921,7 +919,6 @@ def main() -> int:
         "source": options.source or "checkout",
         "bare": options.bare,
         "feature_map": options.feature_map,
-        "started": started.isoformat(),
         "client": {
             "name": options.client,
             "version": ready.version,

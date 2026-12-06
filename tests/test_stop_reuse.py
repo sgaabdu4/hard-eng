@@ -2,14 +2,13 @@
 
 import fcntl
 import json
-import time
 from pathlib import Path
 from types import ModuleType
 
 import agent_hooks
 import plans
 import pytest
-from conftest import add_origin, commit, git
+from conftest import PASSED_AT, add_origin, commit, freeze_pass_clock, git
 from gate_config import JsonObject
 from shipping import ShippingPolicy
 from test_push_check import git_starts, prepared
@@ -32,9 +31,15 @@ def committed_task(repository: Path) -> tuple[Path, JsonObject, str, str]:
     return runs, payload, base, commit(repository, "This task")
 
 
+@pytest.fixture
+def repository(repository: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    freeze_pass_clock(monkeypatch)
+    return repository
+
+
 def record_pass(repository: Path, head: str, base: str, age: float = 200.0) -> None:
     (repository / ".git/hard-eng-passed").write_text(
-        json.dumps({"head": head, "base": base, "time": time.time() - age})
+        json.dumps({"head": head, "base": base, "time": PASSED_AT - age})
     )
 
 
@@ -133,7 +138,7 @@ def test_a_pass_record_whose_base_is_no_commit_is_not_reused(
 ) -> None:
     runs, payload, _base, head = committed_task(repository)
     (repository / ".git/hard-eng-passed").write_text(
-        json.dumps({"head": head, "base": bad, "time": time.time() - 200.0})
+        json.dumps({"head": head, "base": bad, "time": PASSED_AT - 200.0})
     )
     shown = agent_hooks.completion(repository, payload, "claude")
     assert runs.read_text().count("run") == 1

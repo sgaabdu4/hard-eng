@@ -7,7 +7,6 @@ import re
 import string
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from io import StringIO
@@ -18,6 +17,8 @@ from unittest.mock import Mock
 import pytest
 import ship_actions
 from conftest import (
+    FUTURE,
+    OLD,
     commit,
     configure,
     default_policy,
@@ -399,9 +400,9 @@ MISSES = [
 def rewrite_record(pushed: Pushed, row: str) -> None:
     saved = json.loads(pushed.record().read_text())
     if row == "old-record":
-        saved["time"] = time.time() - 1860
+        saved["time"] = OLD
     elif row == "future-record":
-        saved["time"] = time.time() + 3600
+        saved["time"] = FUTURE
     else:
         pushed.record().write_text("{")
         return

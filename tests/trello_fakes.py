@@ -26,10 +26,11 @@ CONFIG: dict[str, object] = {
     "roles": {role: {"model": "model-x", "why": "fits the job"} for role in ROLES},
 }
 type Data = dict[str, object]
+NOW = datetime(2030, 1, 15, 12, tzinfo=UTC)
 
 
 def ago(hours: float) -> str:
-    moment = datetime.now(UTC) - timedelta(hours=hours)
+    moment = NOW - timedelta(hours=hours)
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -363,9 +364,7 @@ def refs(items: list[dict[str, str]]) -> set[str]:
 
 
 def write_lease(project: Project, run_id: str, minutes_ago: float) -> None:
-    started = project.mods.state.stamp(
-        datetime.now(UTC) - timedelta(minutes=minutes_ago)
-    )
+    started = project.mods.state.stamp(NOW - timedelta(minutes=minutes_ago))
     lease = {"runId": run_id, "startedAt": started}
     (project.state / "lease").write_text(json.dumps(lease))
 

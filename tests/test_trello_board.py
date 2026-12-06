@@ -3,7 +3,7 @@ import io
 import json
 import threading
 import urllib.request
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from http.client import HTTPMessage
 from pathlib import Path
 
@@ -13,6 +13,7 @@ from trello_fakes import (
     BOARD,
     CONFIG,
     KEY,
+    NOW,
     TOKEN,
     Mods,
     Project,
@@ -113,19 +114,17 @@ def test_a_push_lost_before_any_holder_shows_tries_again(
     drop_claim(project)
     place = importlib.import_module("trello_board.secrets").locate(project.main)
     real = claim.push
-    lost: list[str] = []
+    tries: list[str] = []
 
     def push(place: object, sha: str, expected: str) -> bool:
-        if not lost:
-            lost.append(sha)
-            return False
-        return real(place, sha, expected)
+        tries.append(sha)
+        return len(tries) > 1 and real(place, sha, expected)
 
     monkeypatch.setattr(claim, "push", push)
     assert claim.hold(place, mods.api.Secrets(KEY, TOKEN)) is None
-    assert lost
+    assert len(tries) == 2
     record = claim.load_record(project.state)
-    assert record is not None and record.sha == claim.remote_sha(place) != lost[0]
+    assert record is not None and record.sha == claim.remote_sha(place) == tries[1]
 
 
 @pytest.mark.parametrize(
@@ -445,7 +444,7 @@ def test_owner_reply_before_a_missing_first_check_is_kept(project: Project) -> N
     project.fake.cards = [make_card(3, "#3 Owner", "l-doing")]
     project.fake.actions = [comment("o1", 3, "m-owner", "Yes, go ahead", 0.5)]
     project.state.mkdir(parents=True, exist_ok=True)
-    read_at = datetime.now(UTC) - timedelta(hours=1)
+    read_at = NOW - timedelta(hours=1)
     project.mods.state.save_state(project.state, {"checkedAt": read_at.isoformat()})
     assert refs(project.report()["owner"]) == {"3"}
 

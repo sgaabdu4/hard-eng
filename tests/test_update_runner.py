@@ -19,7 +19,7 @@ import pytest
 import stale_updates
 import update
 import update_runner
-from conftest import SOURCE, add_origin, commit, default_policy, git, init
+from conftest import OLD, SOURCE, add_origin, commit, default_policy, git, init
 from gate_config import (
     JsonObject,
     json_file,
@@ -167,8 +167,7 @@ def test_update_removes_only_candidates_whose_update_ended(
             str(tmp_path / name / "candidate"),
         )
     shutil.rmtree(tmp_path / "hard-eng-update-vanished")
-    hours_ago = time.time() - 7 * 3600
-    os.utime(tmp_path / "hard-eng-update-abandoned", (hours_ago, hours_ago))
+    os.utime(tmp_path / "hard-eng-update-abandoned", (OLD, OLD))
     monkeypatch.setattr(update, "update", Mock(return_value="No newer revision."))
     assert update_runner.locked_update(installed) == "No newer revision."
     listing = git(installed, "worktree", "list", "--porcelain")
@@ -187,7 +186,6 @@ def test_update_sweeps_day_old_hard_eng_temporary_directories(
     installed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     temporary = Path(tempfile.gettempdir())
-    day_ago = time.time() - 25 * 3600
     for name in ("hard-eng-push-left0001", "hard-eng-push-fresh001"):
         git(
             installed,
@@ -201,7 +199,7 @@ def test_update_sweeps_day_old_hard_eng_temporary_directories(
     for name in (*left, "hard-eng-gate-fresh002", "hard-eng-notes"):
         (temporary / name).mkdir()
     for name in ("hard-eng-push-left0001", *left, "hard-eng-notes"):
-        os.utime(temporary / name, (day_ago, day_ago))
+        os.utime(temporary / name, (OLD, OLD))
     monkeypatch.setattr(update, "update", Mock(return_value="No newer revision."))
     update_runner.locked_update(installed)
     listing = git(installed, "worktree", "list", "--porcelain")
@@ -222,12 +220,11 @@ def test_update_cleanup_stops_file_watchers_of_worktrees_idle_for_a_day(
     idle, active = tmp_path / "idle", tmp_path / "active"
     for worktree in (idle, active):
         git(installed, "worktree", "add", "-q", "--detach", str(worktree))
-    day_ago = time.time() - 25 * 3600
     for worktree in (installed, idle):
         index = git(
             worktree, "rev-parse", "--path-format=absolute", "--git-path", "index"
         )
-        os.utime(index, (day_ago, day_ago))
+        os.utime(index, (OLD, OLD))
     stops, stand_in = tmp_path / "stops", tmp_path / "bin/git"
     stand_in.parent.mkdir()
     stand_in.write_text(
@@ -409,7 +406,7 @@ def test_background_update_does_not_repeat_a_refusal_until_inputs_change(
     assert fetch.call_count == 3
     failure = target / update_runner.FAILURE_FILE
     saved = json.loads(failure.read_text())
-    failure.write_text(json.dumps({**saved, "at": time.time() - 25 * 3600}))
+    failure.write_text(json.dumps({**saved, "at": OLD}))
     assert update_runner.apply_update(target) == 0
     assert fetch.call_count == 4
 
