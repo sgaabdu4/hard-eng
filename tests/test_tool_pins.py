@@ -55,8 +55,8 @@ def release_source(tool: str) -> tuple[str, str]:
     if tool in RELEASE_PAGES or spec.startswith("aqua:"):
         page = RELEASE_PAGES.get(tool) or spec.removeprefix("aqua:")
         return "github", f"https://api.github.com/repos/{page}/releases?per_page=30"
-    if tool == "mise" or spec.startswith("npm:"):
-        name = "@jdxcode/mise" if tool == "mise" else spec.removeprefix("npm:")
+    if tool in tool_pins.NPM_TOOLS or spec.startswith("npm:"):
+        name = tool_pins.NPM_TOOLS.get(tool) or spec.removeprefix("npm:")
         return "npm", f"https://registry.npmjs.org/{quote(name, safe='@')}"
     return "pypi", f"https://pypi.org/pypi/{tool}/json"
 
@@ -128,7 +128,11 @@ def replies(
 
 
 def test_the_table_names_every_started_tool() -> None:
-    started = set(PACKAGES) | MANAGED_PYTHON_SCANNERS | {"skylos", "mise", "bun"}
+    started = (
+        set(PACKAGES)
+        | MANAGED_PYTHON_SCANNERS
+        | {"skylos", "mise", "bun", "supabase", "appwrite-cli"}
+    )
     assert started <= set(TOOL_VERSIONS)
     assert set(TOOL_VERSIONS) <= started
     assert all(

@@ -53,10 +53,11 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
   - Appwrite: the value check reads `<endpoint>/health/version`, then `<endpoint>/locale/codes` with the project ID from `local.json`, and expects 200 from both.
   - Appwrite: the script runs `docker compose -f <file> up` on a tracked self-hosted compose file whose every image has a pinned version, then pushes the schema with the Appwrite CLI.
   - The CLI version is exact: in the script (`aqua:supabase/cli@3.5.0`, `appwrite-cli@28.19.0`), in `mise.toml`, or in `package.json`.
-- The E2E suite is the root `package.json` script `test:e2e` (else `e2e`), run with `bun run`, or Flutter tests in `integration_test/`, run with `flutter test integration_test`. The script runs that command. A project with neither has a finding.
+- The E2E suite is the root `package.json` script `test:e2e` (else `e2e`), run with `bun run`, or Flutter tests in `integration_test/`, run with `flutter test integration_test -d flutter-tester` (no device needed; network and file reads are real). The script runs that command. A project with neither has a finding.
 - The root README names `scripts/local-stack.sh`.
 - A CI job runs `scripts/local-stack.sh` with the argument `e2e` (a line in `.github/workflows/*.yml`, `.gitlab-ci.yml` or `.gitlab/*.yml`; comment lines do not count).
   - Setup adds the `local-stack` job to `.github/workflows/hard-eng.yml` and to `shipping.checks`. It reuses the `hard-eng` job's tool steps, runs `python3 .hooks/hard-eng.py local-stack changed --base "$BASE_SHA"`, and starts the stack only when the change touches a file outside `docs/`, `features/`, Markdown, Hard Eng's own folders and gate files. Its time limit is the `ci_seconds` budget plus 10 minutes for the stack start.
+  - Setup writes `scripts/local-stack.sh` for the detected backend when the project has none; it never replaces one. It writes no script for a project with both backends, no E2E suite or no serve command, and for Appwrite it needs a tracked `appwrite/docker-compose.yml` and `appwrite/.env.example`. It adds the job only when the script exists or is written in the same run. `python3 .hooks/hard-eng.py local-stack write` does the same in this checkout. The job installs Flutter when the suite is Flutter.
   - Setup adds no second job: when a CI file already runs the script with `e2e`, or already runs the E2E suite, it adds nothing, and that job must run the script with `e2e`. Setup does not write a GitLab job.
 - The check reads files only. It starts no container.
 

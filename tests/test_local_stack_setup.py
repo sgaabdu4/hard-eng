@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import yaml
@@ -60,12 +61,13 @@ def _checks(config: GateConfig) -> object:
 def _adapt(root: Path, config: GateConfig) -> dict[str, str]:
     import ci_setup
 
-    changes: dict[str, str] = {}
+    changes: dict[str, str] = {"scripts/local-stack.sh": "#!/bin/sh\n"}
     ci_setup.adapt_ci(root, SOURCE, config, changes)
     return changes
 
 
 def test_setup_adds_the_local_stack_job_once_and_requires_it(tmp_path: Path) -> None:
+    import ci_cache
     import ci_jobs
     import local_stack
     import workflow_blocking
@@ -74,12 +76,28 @@ def test_setup_adds_the_local_stack_job_once_and_requires_it(tmp_path: Path) -> 
     workflow = _adapt(tmp_path, config)[".github/workflows/hard-eng.yml"]
     jobs = yaml.safe_load(workflow)["jobs"]
     steps = jobs["local-stack"]["steps"]
-    assert [step.get("id") for step in steps] == [None, "impact", None, "changed", None]
-    assert steps[-1]["run"].endswith(" -- sh scripts/local-stack.sh e2e\n")
-    assert steps[-1]["if"] == (
+    assert [step.get("id") for step in steps] == [
+        None,
+        "impact",
+        None,
+        "changed",
+        None,
+        None,
+    ]
+    run, stop = steps[-2], steps[-1]
+    assert run["run"].endswith(" -- sh scripts/local-stack.sh e2e\n")
+    assert run["if"] == (
         "steps.impact.outputs.proven != 'true' && steps.changed.outputs.run == 'true'"
     )
+    assert stop["run"] == "sh scripts/local-stack.sh stop"
+    proven = "steps.impact.outputs.proven != 'true'"
+    assert stop["if"] == f"always() && {proven} && steps.changed.outputs.run == 'true'"
+    assert run["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert ci_cache.mise_token_hits(".github/workflows/hard-eng.yml", workflow) == []
+    name = "ls-${{ github.run_id }}-${{ github.run_attempt }}"
+    assert run["env"]["LOCAL_STACK_NAME"] == stop["env"]["LOCAL_STACK_NAME"] == name
     assert jobs["local-stack"]["timeout-minutes"] == 20
+    assert "flutter" not in run["env"]["SDK_TOOLS"]
     assert jobs["local-stack"]["env"] == jobs["hard-eng"]["env"]
     assert ci_jobs.runs_whole_check(yaml.safe_load(workflow))
     assert (
@@ -121,10 +139,31 @@ def test_no_second_job_beside_one_that_runs_the_stack_or_the_suite(
 
 def test_a_new_workflow_gets_the_job_too(tmp_path: Path) -> None:
     config = _project(tmp_path, "appwrite.config.json")
+    _write(tmp_path, "pubspec.yaml", "name: app\n")
+    _write(tmp_path, "integration_test/app_test.dart", "void main() {}\n")
+    _git(tmp_path, "add", "-A")
     (tmp_path / ".github/workflows/hard-eng.yml").unlink()
     workflow = _adapt(tmp_path, config)[".github/workflows/hard-eng.yml"]
     assert "sh scripts/local-stack.sh e2e" in workflow
-    assert yaml.safe_load(workflow)["jobs"]["local-stack"]["timeout-minutes"] == 20
+    job = yaml.safe_load(workflow)["jobs"]["local-stack"]
+    assert job["timeout-minutes"] == 20
+    assert job["steps"][-2]["env"]["SDK_TOOLS"].split()[-1] == "flutter@latest"
+
+
+def test_no_job_runs_a_start_script_that_is_not_there(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import ci_setup
+
+    config = _project(tmp_path, "supabase/config.toml")
+    changes: dict[str, str] = {}
+    ci_setup.adapt_ci(tmp_path, SOURCE, config, changes)
+    assert "local-stack" not in changes.get(".github/workflows/hard-eng.yml", "")
+    assert "scripts/local-stack.sh is missing" in capsys.readouterr().err
+    assert _checks(config) == ["hard-eng"]
+    _write(tmp_path, "scripts/local-stack.sh", "#!/bin/sh\n")
+    ci_setup.adapt_ci(tmp_path, SOURCE, config, changes)
+    assert "local-stack.sh e2e" in changes[".github/workflows/hard-eng.yml"]
 
 
 def test_setup_leaves_the_workflow_alone_without_a_backend(tmp_path: Path) -> None:
@@ -155,3 +194,202 @@ def test_the_job_runs_only_when_backend_environment_or_app_files_change(
         assert local_stack_setup.needs_stack(tmp_path, base) is True
         base = _git(tmp_path, "rev-parse", "HEAD")
     assert local_stack_setup.needs_stack(tmp_path, "0" * 40) is True
+
+
+PACKAGE = '{"scripts": {"dev": "vite", "test:e2e": "bun test e2e"}}\n'
+
+
+def _named_by_the_check(root: Path) -> list[str]:
+    import env_config
+
+    return [
+        hit
+        for hit in env_config.env_config_findings(root)
+        if hit.startswith("scripts/local-stack.sh")
+    ]
+
+
+def test_setup_writes_a_supabase_start_script_that_the_check_accepts(
+    tmp_path: Path,
+) -> None:
+    import local_stack_setup
+    from tool_setup import TOOL_VERSIONS
+
+    _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", '{"scripts": {"dev": "vite"}}\n')
+    changes: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {}
+    _write(tmp_path, "package.json", PACKAGE)
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    script = changes["scripts/local-stack.sh"]
+    assert (
+        "  APP_ENVIRONMENT_FILE=environments/local.json exec bun run test:e2e\n"
+        in script
+    )
+    assert f"bun x supabase@{TOOL_VERSIONS['supabase']}" in script
+    assert "APP_ENVIRONMENT_FILE=environments/local.json exec bun run dev" in script
+    assert 'export SUPABASE_PROJECT_ID="$LOCAL_STACK_NAME"' in script
+    assert changes[".gitignore"].splitlines()[-1] == ".local-stack/"
+    _write(tmp_path, "scripts/local-stack.sh", script)
+    assert _named_by_the_check(tmp_path) == []
+    _write(tmp_path, "scripts/local-stack.sh", "#!/bin/sh\nexit 0\n")
+    kept: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, kept)
+    assert kept == {}
+
+
+def test_setup_writes_an_appwrite_script_only_beside_a_pinned_compose_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import local_stack_setup
+
+    _project(tmp_path, "appwrite.config.json")
+    _write(tmp_path, "pubspec.yaml", "name: app\n")
+    _write(tmp_path, "integration_test/app_test.dart", "void main() {}\n")
+    changes: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    assert changes == {}
+    assert "appwrite/docker-compose.yml" in capsys.readouterr().err
+    _write(
+        tmp_path,
+        "appwrite/docker-compose.yml",
+        "services:\n  appwrite:\n    image: appwrite/appwrite:2.7.5\n",
+    )
+    _write(
+        tmp_path,
+        "appwrite/.env.example",
+        '_APP_HTTP_PORT="58080"\n_APP_OPENSSL_KEY_V1=local-stack-secret\n',
+    )
+    local_stack_setup.plan_local_stack(tmp_path, changes)
+    script = changes["scripts/local-stack.sh"]
+    assert "endpoint=http://localhost:58080/v1" in script
+    assert "--config-file .local-stack.appwrite.json" in script
+    assert (
+        "exec flutter run --dart-define=APP_ENVIRONMENT_FILE=environments/local.json"
+        in script
+    )
+    assert (
+        "exec flutter test integration_test -d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json"
+        in script
+    )
+    assert changes[".gitignore"].splitlines()[-2:] == [
+        ".local-stack/",
+        ".local-stack.appwrite.json",
+    ]
+    _write(tmp_path, "scripts/local-stack.sh", script)
+    assert _named_by_the_check(tmp_path) == []
+
+
+def test_the_write_command_adds_the_script_and_job_in_this_checkout(
+    tmp_path: Path,
+) -> None:
+    import env_config
+    import local_stack_setup
+
+    _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PACKAGE)
+    _write(tmp_path, "README.md", "# App\n\nRun `sh scripts/local-stack.sh`.\n")
+    _write(tmp_path, ".gitignore", ".env.local\n.env.*.local\n")
+    assert local_stack_setup.write_command(tmp_path) == 0
+    assert env_config.env_config_findings(tmp_path) == []
+    gates = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    assert gates["shipping"]["checks"] == ["hard-eng", "local-stack"]
+
+
+def test_installing_hard_eng_plans_the_start_script_and_the_job(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PACKAGE)
+    _write(tmp_path, "bun.lock", '{"lockfileVersion": 1}\n')
+    changes = installer.plan_install(tmp_path.resolve())[0]
+    assert "supabase start" in changes["scripts/local-stack.sh"]
+    assert "sh scripts/local-stack.sh e2e" in changes[".github/workflows/hard-eng.yml"]
+
+
+def test_a_playwright_suite_installs_its_browsers_first_and_caches_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import local_stack_setup
+
+    config = _project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PACKAGE)
+    _git(tmp_path, "add", "-A")
+    assert "playwright install" not in str(local_stack_setup.e2e_line(tmp_path)[0])
+    assert (
+        "playwright" not in _adapt(tmp_path, config)[".github/workflows/hard-eng.yml"]
+    )
+    _write(
+        tmp_path,
+        "package.json",
+        '{"scripts": {"test:e2e": "playwright test"}, "devDependencies": {"@playwright/test": "1.57.0"}}\n',
+    )
+    _write(
+        tmp_path,
+        "bun.lock",
+        '{"packages": {"@playwright/test": ["@playwright/test@1.57.0", "", {}]}}\n',
+    )
+    assert local_stack_setup.e2e_line(tmp_path) == (
+        (
+            "bun install --frozen-lockfile\n"
+            "  bun x playwright install ${CI:+--with-deps}\n"
+            "  APP_ENVIRONMENT_FILE=environments/local.json exec bun run test:e2e"
+        ),
+        "",
+    )
+    workflow = _adapt(tmp_path, config)[".github/workflows/hard-eng.yml"]
+    import ci_cache
+    import workflow_blocking
+
+    assert (
+        workflow_blocking.workflow_hits(".github/workflows/hard-eng.yml", workflow)
+        == []
+    )
+    assert (
+        ci_cache.browser_cache_messages(".github/workflows/hard-eng.yml", workflow)
+        == []
+    )
+    _git(tmp_path, "add", "-A")
+    local_stack_setup.changed_command(tmp_path, "0" * 40)
+    assert capsys.readouterr().out.splitlines()[-1] == "playwright=1.57.0"
+    cache = yaml.safe_load(workflow)["jobs"]["local-stack"]["steps"][-3]
+    assert cache["uses"].startswith(
+        "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+    )
+    assert cache["with"] == {
+        "path": "${{ env.PLAYWRIGHT_BROWSERS_PATH }}",
+        "key": "playwright-${{ runner.os }}-${{ steps.changed.outputs.playwright }}",
+    }
+
+
+def test_nested_and_flutter_drive_suites_get_their_own_lines(tmp_path: Path) -> None:
+    import local_stack_setup
+
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "web/package.json", '{"scripts": {"test:e2e": "x", "dev": "y"}}')
+    _git(tmp_path, "add", "-A")
+    assert local_stack_setup.e2e_line(tmp_path) == (
+        (
+            'file="$PWD/environments/local.json"\n  cd web\n  bun install --frozen-lockfile\n'
+            '  APP_ENVIRONMENT_FILE="$file" exec bun run test:e2e'
+        ),
+        "",
+    )
+    (tmp_path / "web/package.json").unlink()
+    _write(tmp_path, "pubspec.yaml", "name: app\n")
+    _write(tmp_path, "test_driver/smoke.dart", "")
+    _write(tmp_path, "test_driver/smoke_test.dart", "")
+    _git(tmp_path, "add", "-A")
+    assert local_stack_setup.e2e_line(tmp_path) == (
+        (
+            "flutter drive --driver=test_driver/smoke_test.dart --target=test_driver/smoke.dart "
+            "-d flutter-tester --dart-define=APP_ENVIRONMENT_FILE=environments/local.json\n  exit 0"
+        ),
+        "",
+    )
+    (tmp_path / "test_driver/smoke.dart").unlink()
+    _git(tmp_path, "add", "-A")
+    assert (
+        "move the tests to integration_test/" in local_stack_setup.e2e_line(tmp_path)[1]
+    )

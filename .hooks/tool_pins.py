@@ -26,7 +26,11 @@ from tool_setup import (
 )
 
 GITHUB_TOOLS = {"uv": "astral-sh/uv", "deno": "denoland/deno", "bun": "oven-sh/bun"}
-NPM_TOOLS = {"mise": "@jdxcode/mise"}
+NPM_TOOLS = {
+    "mise": "@jdxcode/mise",
+    "supabase": "supabase",
+    "appwrite-cli": "appwrite-cli",
+}
 RELEASE_TAG = re.compile(r"(?:bun-)?v?(\d+(?:\.\d+)+)")
 SHELL = "chrome-headless-shell"
 SHELL_CHANNEL = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json"

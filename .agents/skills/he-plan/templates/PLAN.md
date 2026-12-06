@@ -35,7 +35,7 @@ Authority: [TODO: Task mode + user's actual scope/approval; pending if absent]
 
 Result: Pending
 Evidence: [TODO: Starting command + actual result]
-Execution: [TODO: Builder/reviewer + first slice; dependencies if parallel; a step of a larger effort → a `Parent:` line under Status naming the parent plan]
+Execution: [TODO: Builder/reviewer + first slice (a hosted app with a Supabase or Appwrite backend: the first slice adds its [local stack](../../he/references/env-config.md#local-stack)); dependencies if parallel; a step of a larger effort → a `Parent:` line under Status naming the parent plan]
 
 ## Risks + recovery
 
