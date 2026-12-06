@@ -72,8 +72,8 @@ Decisions:
 - [x] Only the CI job that runs the cached gates keeps their record; shard jobs do not → `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record`
 - [x] An installed workflow without the record gains it once on update → `tests/test_shard_workflow.py::test_an_installed_workflow_without_the_record_gains_it_once`
 - [x] The GitLab job that runs the cached gates keeps their record → `tests/test_gitlab_ci.py::test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record`
-- [ ] A real cached merge gives the same findings as a fresh scan, including a file that changes a finding → N/A — a real-tool comparison outside the suite, recorded in Verification (tests never call the registry)
-- [ ] Replays on this repository and one installed project: first run, unchanged run, run after one file change → N/A — replays outside the suite, recorded in Verification
+- [x] A real cached merge gives the same findings as a fresh scan, including a file that changes a finding → N/A — a real-tool comparison outside the suite, recorded in Verification (tests never call the registry)
+- [x] Replays on this repository and one installed project: first run, unchanged run, run after one file change → N/A — replays outside the suite, recorded in Verification
 
 ## Baseline + execution
 
