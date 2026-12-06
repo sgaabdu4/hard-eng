@@ -4,6 +4,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
+import pytest
 from measure_pages import found, measure_html
 
 
@@ -132,3 +133,83 @@ def test_a_full_list_records_a_low_share(
     body = f"<ul style='list-style:none;margin:0;padding:0'>{rows}</ul>"
     record = measure_html(tmp_path, site, browser, body, "li{padding:6px 0}")
     assert empty_share(record) < 0.5
+
+
+RISE = "@keyframes rise{from{opacity:0}to{opacity:1}}.rise{animation:rise {ms} ease-out}.pair{animation:rise 200ms ease-out,rise 900ms ease-out}"
+
+
+def test_a_finite_animation_over_500ms_is_found_unless_a_status_wrapper_holds_it(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div class=rise>Slow rise</div><div class=pair>Second step slow</div>"
+        "<div role=status><div class=rise>Quiet rise</div></div>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload><div class=rise>Bar rise</div></div>"
+    )
+    items = motion(tmp_path, site, browser, body, RISE.replace("{ms}", "800ms"))
+    assert sorted((item["at"], item["why"], item["ms"]) for item in items) == [
+        ("Second step slow", "duration", 900),
+        ("Slow rise", "duration", 800),
+    ]
+
+
+def test_a_short_finite_animation_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div class=rise>Quick rise</div>"
+    assert motion(tmp_path, site, browser, body, RISE.replace("{ms}", "300ms")) == []
+
+
+NUDGE = (
+    "@keyframes nudge{from{transform:translateX({a}px)}to{transform:translateX({b}px)}}"
+    ".box{width:200px;height:60px;border:1px solid #888;margin:0 0 16px}"
+    ".moved{animation:nudge 2s steps(1,end) {more}}"
+)
+NUDGED = "<div class=box>First box</div><div class='box moved'>Second box</div>"
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "more", "edges", "why"),
+    [
+        (8, 0, "", [], "duration"),
+        (0, 8, "forwards", [[24, 32], [25, 33]], "duration"),
+        (8, 0, "infinite", [[24, 32], [25, 33]], "endless"),
+    ],
+    ids=["ends-in-place", "ends-off", "endless"],
+)
+def test_the_measure_waits_for_a_finite_animation_and_not_for_an_endless_one(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    a: int,
+    b: int,
+    more: str,
+    edges: list[list[int]],
+    why: str,
+) -> None:
+    css = NUDGE.replace("{a}", str(a)).replace("{b}", str(b)).replace("{more}", more)
+    record = measure_html(tmp_path, site, browser, NUDGED, css)
+    assert [item["edges"] for item in found(record, "near-edge")] == edges
+    assert [item["why"] for item in found(record, "motion-limits")] == [why]
+
+
+STAGGER = (
+    "".join(f"<div class=box>Entry {n}</div>" for n in range(1, 9))
+    + "<script>document.querySelectorAll('.box').forEach((el, i) => setTimeout(() => "
+    "el.animate([{transform: 'translateX(8px)'}, {transform: 'none'}], "
+    "{duration: 700, easing: 'steps(1, end)'}), i * 300));</script>"
+)
+
+
+def test_the_measure_waits_for_entries_that_start_after_the_first_one(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = ".box{width:200px;height:40px;border:1px solid #888;margin:0 0 8px}"
+    runs = [
+        found(
+            measure_html(tmp_path, site, browser, STAGGER, css, name=f"s{n}"),
+            "near-edge",
+        )
+        for n in range(5)
+    ]
+    assert runs == [[]] * 5

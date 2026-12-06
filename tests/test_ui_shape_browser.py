@@ -1,5 +1,6 @@
 """Shape rules of `browser measure`: radii against the DESIGN.md scale, against their parent corner and against each other."""
 
+import re
 from pathlib import Path
 from types import ModuleType
 from typing import cast
@@ -126,3 +127,18 @@ def test_a_field_deep_inside_a_large_card_corner_does_not_nest(
         tmp_path, site, browser, page, width=390, design=REPRO_SCALE
     )
     assert found(record, "nested-radius") == []
+
+
+def test_every_rule_the_measure_can_report_is_in_its_rule_table() -> None:
+    from ui_axe import AXE_NAMES, axe_findings
+    from ui_measure import FINDING_RULES, measure_script
+
+    page = set(re.findall(r'rule: "([a-z-]+)"', measure_script((), {})))
+    unnamed = (
+        '{"data": {"violations": [{"id": "new-check", "nodes": [{"target": ["p"]}]}]}}'
+    )
+    axe = {str(item["rule"]) for item in axe_findings(unnamed)} | set(
+        AXE_NAMES.values()
+    )
+    assert len(page) > 30
+    assert (page | axe) - set(FINDING_RULES) == set()

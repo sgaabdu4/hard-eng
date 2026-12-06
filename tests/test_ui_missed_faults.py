@@ -88,6 +88,18 @@ CONTRAST = {
         f"<button disabled style='{BUTTON};color:#ef4444;background:#fff'>Remove unit</button>",
         0,
     ),
+    "dark-section-with-an-empty-pseudo-mark": (
+        (
+            "<style>.mark::before{content:'';position:absolute;top:0;right:0;width:40px;height:40px;background:#9cc}</style>"
+            "<section class=mark style='position:relative;background:#123;color:#111;padding:16px'>"
+            "<h2 style='margin:0;color:#f4f4f4'>Shared tools</h2></section>"
+        ),
+        0,
+    ),
+    "pseudo-text-under-the-floor": (
+        "<style>.tag::before{content:'New'}</style><p class=tag style='margin:0;color:#bbb;background:#fff'></p>",
+        1,
+    ),
 }
 
 
