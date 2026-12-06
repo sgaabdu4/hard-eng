@@ -79,24 +79,53 @@ def move(project: Path, how: str) -> str:
         return run(project, "switch", "-q", "moved")
     if how == "merge":
         return run(project, "merge", "--ff-only", "-q", "moved")
+    if how == "rebase with nothing to replay":
+        return run(project, "rebase", "-q", "moved")
     git(project, "checkout", "-qb", "topic")
     (project / "topic.txt").write_text("topic")
     commit(project, "topic")
     return run(project, "rebase", "-q", "moved")
 
 
-@pytest.mark.parametrize("how", ["switch", "merge", "rebase"])
+MOVES = ["switch", "merge", "rebase", "rebase with nothing to replay"]
+
+
+@pytest.mark.parametrize("how", MOVES)
 def test_a_moved_pointer_syncs_a_clean_submodule(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
     project, first, second = two_pointers(tmp_path, monkeypatch)
     assert sub_head(project) == first
-    move(project, how)
+    shown = move(project, how)
     assert sub_head(project) == second
     assert not git(project, "status", "--porcelain")
+    assert "component" not in shown
 
 
-@pytest.mark.parametrize("how", ["switch", "merge", "rebase"])
+@pytest.mark.parametrize("place", ["checkout", "linked worktree"])
+def test_a_rebase_of_a_branch_that_moved_the_pointer_keeps_its_recorded_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    project, _, second = two_pointers(tmp_path, monkeypatch)
+    (project / "note.txt").write_text("main moves on")
+    commit(project, "main moves on")
+    if place == "checkout":
+        tree = project
+        run(tree, "switch", "-q", "moved")
+    else:
+        tree = tmp_path / "linked"
+        git(project, "worktree", "add", "-q", str(tree), "moved")
+        (tree / ".hooks").mkdir()
+        shutil.copy(project / ".hooks/submodules.py", tree / ".hooks/submodules.py")
+        git(tree, "submodule", "update", "-q", "--init")
+    assert sub_head(tree) == second
+    shown = run(tree, "rebase", "-q", "main")
+    assert sub_head(tree) == second
+    assert not git(tree, "status", "--porcelain")
+    assert "component" not in shown
+
+
+@pytest.mark.parametrize("how", MOVES)
 def test_a_submodule_with_a_local_edit_is_left_alone_with_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
@@ -106,8 +135,8 @@ def test_a_submodule_with_a_local_edit_is_left_alone_with_one_line(
     assert sub_head(project) == first
     assert (project / "component/a.txt").read_text() == "my edit"
     notices = [line for line in shown.splitlines() if "component" in line]
-    assert 1 <= len(notices) <= (2 if how == "rebase" else 1)
-    assert all("Hard Eng" in notice for notice in notices)
+    assert len(notices) == 1
+    assert "Hard Eng" in notices[0]
 
 
 def test_a_submodule_with_a_commit_the_old_pointer_lacked_is_left_alone(
