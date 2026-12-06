@@ -258,14 +258,14 @@ for (const [el, e] of box) {
   if (pageMark(el)) continue;
   const c = cont.get(el);
   if (!cardsIn.has(c)) cardsIn.set(c, []);
-  cardsIn.get(c).push({ el, ...e.b.toJSON() });
+  cardsIn.get(c).push({ el, ...e.b.toJSON(), bar: s.position === "sticky" || s.position === "fixed" || el.getAttribute("role") === "tablist" || fullBleed(el) });
 }
 for (const cards of cardsIn.values()) {
   if (cards.length < 2 || cards.length > 200) continue;
   const alone = cards.filter((a) => !cards.some((z) => z !== a && overlapY(a, z) > LIMITS.scale_px)).sort((a, z) => a.top - z.top);
   for (let i = 1; i < alone.length; i++) {
     const a = alone[i - 1], z = alone[i];
-    if (overlapX(a, z) <= LIMITS.scale_px) continue;
+    if (a.bar || z.bar || overlapX(a, z) <= LIMITS.scale_px) continue;
     const left = Math.abs(a.left - z.left), right = Math.abs(a.right - z.right);
     if (left > LIMITS.scale_px || right > LIMITS.scale_px) report({ rule: "stacked-card-edges", at: gist(z.el), above: gist(a.el), left: round(left), right: round(right) });
   }

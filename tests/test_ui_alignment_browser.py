@@ -812,3 +812,48 @@ def test_a_card_1px_off_the_gutter_passes_and_2px_off_is_found(
 ) -> None:
     body = f'<main style="padding:16px"><div style="background:#eee;border-radius:12px;padding:16px;margin-left:{shift}">Card {shift}</div><p style="margin-top:16px">Text at the gutter</p></main>'
     assert repro_near(tmp_path, site, browser, body) == edges
+
+
+def repro_cards(
+    tmp_path: Path, site: str, browser: ModuleType, body: str
+) -> list[tuple[object, ...]]:
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body), width=390, design=REPRO_SCALE
+    )
+    return [(item["at"], item["above"]) for item in found(record, "stacked-card-edges")]
+
+
+GUTTER_CARD = '<div style="margin:16px;background:#fff;border:1px solid #ccc;border-radius:12px;height:100px;padding:16px">{text}</div>'
+
+
+@pytest.mark.parametrize(
+    "bar",
+    [
+        '<section style="background:#123;color:#fff;padding:40px 16px"><h2>Band</h2><p>Text</p></section>',
+        '<div style="position:sticky;top:0;margin:0 8px;background:#fff;border-bottom:1px solid #ddd;height:64px">Sticky header</div>',
+        '<div role=tablist style="display:flex;margin:0 8px;background:#f4f4f4;height:64px"><span role=tab>One</span><span role=tab>Two</span></div>',
+    ],
+)
+def test_a_band_a_sticky_header_or_a_tab_bar_above_a_card_is_not_a_stacked_card(
+    bar: str, tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = f"<main>{bar}{GUTTER_CARD.format(text='A card at the gutter')}</main>"
+    assert repro_cards(tmp_path, site, browser, body) == []
+
+
+def test_cards_of_different_widths_under_a_band_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    band = '<section style="background:#123;color:#fff;padding:40px 16px"><h2>Band</h2></section>'
+    narrow = '<div style="margin:16px 48px 16px 16px;background:#fff;border:1px solid #ccc;border-radius:12px;height:100px">Narrow card</div>'
+    body = f"<main>{band}{GUTTER_CARD.format(text='Wide card')}{narrow}</main>"
+    assert repro_cards(tmp_path, site, browser, body) == [("Narrow card", "Wide card")]
+
+
+def test_a_band_between_two_cards_keeps_them_from_being_stacked(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    narrow = '<div style="margin:16px 16px 16px 200px;background:#fff;border:1px solid #ccc;border-radius:12px;height:100px">Short card</div>'
+    band = '<section style="background:#123;color:#fff;padding:40px 16px"><h2>Band between</h2></section>'
+    body = f"<main>{narrow}{band}{GUTTER_CARD.format(text='Wide card')}</main>"
+    assert repro_cards(tmp_path, site, browser, body) == []
