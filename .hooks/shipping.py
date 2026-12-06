@@ -56,6 +56,7 @@ class Shipment:
     review_bypass: bool = False
     rule_note: str | None = None
     method: str = "rebase"
+    opened_at: str | None = None
 
 
 class ShippingError(ValueError):
@@ -133,6 +134,7 @@ class _PullRequest:
     rebaseable: bool | None = field(compare=False)
     default_branch: str | None = field(default=None, compare=False)
     base_sha: str | None = field(default=None, compare=False)
+    created_at: str | None = field(default=None, compare=False)
 
 
 def _run(
@@ -349,7 +351,7 @@ def _policy(raw: dict[str, JsonValue]) -> ShippingPolicy:
         "pre_push_seconds": _number(
             raw["pre_push_seconds"], "shipping pre_push_seconds"
         ),
-        # Zero skips pre-push mutation; the default caps it at two minutes.
+        # Zero skips the mutation report; the default caps it at two minutes.
         "pre_push_mutation_seconds": _number(
             raw.get("pre_push_mutation_seconds", 120), "pre_push_mutation_seconds", True
         ),
@@ -483,6 +485,7 @@ def _pull(root: Path, owner: str, name: str, number: int) -> _PullRequest:
         base_sha=(
             None if base.get("sha") is None else _sha(base.get("sha"), "PR base")
         ),
+        created_at=_optional_text(data, "created_at", "PR"),
     )
 
 
@@ -992,4 +995,5 @@ def _verify_github(root: Path, plan: Path | None, pr_url: str, stage: str) -> Sh
         review_bypass,
         rule_note,
         method,
+        pull.created_at,
     )

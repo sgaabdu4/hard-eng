@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from dependency_graph import reachable
 from gate_config import Gate, Group
@@ -66,13 +67,6 @@ STATIC_ROLES = frozenset(
         "security",
     }
 )
-DART_ANALYSIS = (
-    ["dart", "analyze", "--fatal-infos"],
-    ["dart", "analyze", "--fatal-infos", "."],
-)
-ANALYSIS_SETTINGS = (".yaml", ".lock", ".arb")
-PART_OF_FILE = re.compile(r"""(?m)^part\s+of\s+(?:'([^'\n]*)'|"([^"\n]*)")\s*;""")
-PART_OF_NAME = re.compile(r"(?m)^part\s+of\s+[\w.]+\s*;")
 READ_ONLY_ROLES = (
     QUICK_ROLES
     | SCAN_ROLES
@@ -104,70 +98,6 @@ METADATA_SCAN_ROLES = frozenset(
         "ci-security",
     }
 )
-
-
-def changed_dart(
-    root: Path, groups: list[Group], changed: set[str] | None
-) -> dict[str, list[str]]:
-    """The changed Dart files that a quick check analyses first, for each Dart analysis gate; a gate with no entry analyses its package."""
-    if changed is None or any(name.endswith(ANALYSIS_SETTINGS) for name in changed):
-        return {}
-    gates = [
-        (group, gate)
-        for group in groups
-        for gate in group["checks"]
-        if gate["command"] in DART_ANALYSIS
-    ]
-    # Git names a changed submodule or nested repository by its folder, not by its files.
-    if not gates or any(
-        not (root / name).is_file()
-        if name.endswith(".dart")
-        else (root / name).is_dir()
-        for name in changed
-    ):
-        return {}
-    files = sorted(PurePosixPath(name) for name in changed if name.endswith(".dart"))
-    listed: dict[str, list[PurePosixPath] | None] = {}
-    found: dict[str, list[str]] = {}
-    for group, gate in gates:
-        path = group["path"]
-        if not all(file.is_relative_to(path) for file in files):
-            continue
-        if path not in listed:
-            listed[path] = with_libraries(root, path, files)
-        if (known := listed[path]) is not None:
-            found[f"{path}/{gate['name']}"] = [
-                str(file.relative_to(path)) for file in known
-            ]
-    return found
-
-
-def with_libraries(
-    root: Path, path: str, files: list[PurePosixPath]
-) -> list[PurePosixPath] | None:
-    """The changed files and the library of each changed part file; None when a library cannot be named."""
-    found = set(files)
-    for file in files:
-        try:
-            text = (root / file).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return None
-        if PART_OF_NAME.search(text):
-            return None
-        if (part := PART_OF_FILE.search(text)) is None:
-            continue
-        name = part.group(1) or part.group(2)
-        if ":" in name:
-            return None
-        library = PurePosixPath(posixpath.normpath(posixpath.join(file.parent, name)))
-        if (
-            library.parts[:1] == ("..",)
-            or not library.is_relative_to(path)
-            or not (root / library).is_file()
-        ):
-            return None
-        found.add(library)
-    return sorted(found)
 
 
 def parallel_gate(gate: Gate) -> bool:
@@ -318,13 +248,16 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     return any(path.is_relative_to(folder) for path in touched for folder in dirs)
 
 
+COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
+
+
 def reads_coverage(gate: Gate) -> bool:
-    """A Fallow gate may reuse the coverage of the packages it depends on."""
-    return gate.get("report", {}).get("type") == "fallow"
+    """A Fallow or dart-decimate gate reads the coverage that the tests gate writes."""
+    return gate.get("report", {}).get("type") in COVERAGE_READERS
 
 
 def left_to_ci(gate: Gate) -> bool:
-    """A heavy gate, or a Fallow gate that reads the coverage the tests gate writes."""
+    """A heavy gate, or a gate that reads the coverage the tests gate writes."""
     return gate.get("role") in CI_OWNED_ROLES or reads_coverage(gate)
 
 
@@ -359,7 +292,7 @@ def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
 
 
 def blocked_by(ordered: list[Check], index: int, failed: set[int]) -> str | None:
-    """A Fallow gate cannot read coverage that a failed test gate never wrote."""
+    """A coverage reader cannot read coverage that a failed test gate never wrote."""
     if not reads_coverage(ordered[index][1]):
         return None
     for earlier in sorted(failed):
@@ -753,16 +686,28 @@ def _semgrep_command_jobs(command: list[str], default_jobs: int) -> int:
     return jobs
 
 
-def gate_memory_bytes(gate: Gate, default_semgrep_jobs: int | None = None) -> int:
+def booked(peak: int | None, flat: int) -> int:
+    """Memory to reserve: the flat share with no measured `peak`; with one, the peak plus
+    a margin, never above the flat share while the peak fits in it."""
+    if peak is None:
+        return flat
+    from gate_memory import booking
+
+    return min(booking(peak), max(flat, peak))
+
+
+def gate_memory_bytes(
+    gate: Gate, default_semgrep_jobs: int | None = None, peak: int | None = None
+) -> int:
     """Memory reserved by a running gate; lightweight parallel gates reserve 0."""
     if not parallel_gate(gate):
-        return BYTES_PER_SERIAL_GATE
+        return booked(peak, BYTES_PER_SERIAL_GATE)
     if gate.get("role") == "security":
         base_jobs = (
             MAX_SEMGREP_JOBS if default_semgrep_jobs is None else default_semgrep_jobs
         )
         jobs = _semgrep_command_jobs(gate.get("command", []), base_jobs)
-        return jobs * BYTES_PER_SEMGREP_JOB
+        return booked(peak, jobs * BYTES_PER_SEMGREP_JOB)
     return 0
 
 
@@ -775,72 +720,181 @@ def serial_budget(workers: int, memory_bytes: int | None) -> int:
     return max(1, min(cpu_count, cpu_budget, memory_bytes // BYTES_PER_SERIAL_GATE))
 
 
+def cpu_serial_budget(workers: int) -> int:
+    """Serial gates the CPU allows; the booking sum limits them by memory."""
+    cpu_count = max(1, workers)
+    return min(cpu_count, max(2, min(8, cpu_count // 2)))
+
+
 def _can_admit(
     gate: Gate,
     serial: int,
     budget: int,
     reserved: int,
     memory_limit: int,
-    default_semgrep_jobs: int,
+    cost: int,
 ) -> bool:
     if not parallel_gate(gate) and serial >= budget:
         return False
-    cost = gate_memory_bytes(gate, default_semgrep_jobs)
     return cost == 0 or reserved == 0 or reserved + cost <= memory_limit
 
 
-def run_checks(
-    checks: list[Check], run: Callable[[Group, Gate], bool], packages: list[Group]
-) -> bool | None:
-    """Start each gate once the gates it waits for finish; heavy serial gates and
-    security scans share a memory budget bounded by CPU cores and available memory.
-    None when dependency setup failed."""
+def grows_into(running: list[tuple[int | None, int | None]]) -> int:
+    """Bytes that the running measured gates may still take: their recorded peak less
+    the size they have now; a gate not yet sampled has taken none."""
+    return sum(max(0, peak - (now or 0)) for peak, now in running if peak is not None)
+
+
+def fits_now(cost: int, growth: int) -> bool:
+    """True when `cost` fits in the memory available now, less the growth to come."""
+    available = available_memory_bytes()
+    return available is None or cost <= available - growth
+
+
+class Plan(NamedTuple):
+    ordered: list[Check]
+    needs: list[set[int]]
+    peaks: list[int | None]
+    workers: int
+    budget: int
+    memory_limit: int
+    costs: list[int]
+
+
+def make_plan(
+    checks: list[Check],
+    packages: list[Group],
+    peaks: Callable[[Group, Gate], int | None] | None,
+) -> Plan:
     reach = reachable([group for group in packages if "depends_on" in group])
     ordered = gate_order(checks, reach)
     needs = [
         {i for i in range(index) if waits(ordered[i], item, reach)}
         for index, item in enumerate(ordered)
     ]
+    recorded = [None if peaks is None else peaks(g, x) for g, x in ordered]
     workers = os.cpu_count() or 2
     memory_bytes = available_memory_bytes()
-    budget = serial_budget(workers, memory_bytes)
-    default_semgrep_jobs = semgrep_job_budget(workers, memory_bytes)
-    memory_limit = UNKNOWN_MEMORY_BUDGET_BYTES if memory_bytes is None else memory_bytes
+    budget = (
+        serial_budget(workers, memory_bytes)
+        if memory_bytes is None
+        else cpu_serial_budget(workers)
+    )
+    jobs = semgrep_job_budget(workers, memory_bytes)
+    return Plan(
+        ordered,
+        needs,
+        recorded,
+        workers,
+        budget,
+        UNKNOWN_MEMORY_BUDGET_BYTES if memory_bytes is None else memory_bytes,
+        [
+            gate_memory_bytes(gate, jobs, peak)
+            for (_group, gate), peak in zip(ordered, recorded, strict=True)
+        ],
+    )
+
+
+def admissions(
+    plan: Plan,
+    waiting: list[int],
+    running: list[int],
+    finished: set[int],
+    observed: Callable[[Group, Gate], int | None] | None,
+) -> list[int]:
+    """The waiting gates to start now, in their configured order. A measured gate also
+    needs to fit in the memory available now, less what the running measured gates may
+    still take."""
+    serial = sum(not parallel_gate(plan.ordered[i][1]) for i in running)
+    reserved = sum(plan.costs[i] for i in running)
+    growth: int | None = None
+    started: list[int] = []
+    for index in waiting:
+        if len(running) + len(started) == plan.workers:
+            break
+        gate = plan.ordered[index][1]
+        cost = plan.costs[index]
+        if not plan.needs[index] <= finished or not _can_admit(
+            gate, serial, plan.budget, reserved, plan.memory_limit, cost
+        ):
+            continue
+        peak = plan.peaks[index]
+        if peak is not None and reserved and observed is not None:
+            if growth is None:
+                growth = grows_into(
+                    [
+                        (plan.peaks[i], observed(*plan.ordered[i]))
+                        for i in [*running, *started]
+                    ]
+                )
+            if not fits_now(cost, growth):
+                continue
+            growth += peak
+        serial += not parallel_gate(gate)
+        reserved += cost
+        started.append(index)
+    return started
+
+
+def action_for(
+    run: Callable[[Group, Gate], bool],
+    plan: Plan,
+    index: int,
+    finished: set[int],
+    broken: set[int],
+    same: Callable[[Group, Gate, Gate], bool] | None,
+    on_reused_failure: Callable[[Group, Gate], None] | None = None,
+) -> Callable[[Group, Gate], bool]:
+    """What to run for the gate at `index`: itself, a notice that it is blocked, or
+    the result of its finished strict twin."""
+    action = start(run, blocked_by(plan.ordered, index, plan.needs[index] & broken))
+    if same is None:
+        return action
+    from compiler_twin import reusing, twin_of
+
+    twin = twin_of(plan.ordered, index)
+    if twin is None or twin not in finished:
+        return action
+    return reusing(
+        action, plan.ordered[twin][1], twin in broken, same, on_reused_failure
+    )
+
+
+def run_checks(
+    checks: list[Check],
+    run: Callable[[Group, Gate], bool],
+    packages: list[Group],
+    peaks: Callable[[Group, Gate], int | None] | None = None,
+    observed: Callable[[Group, Gate], int | None] | None = None,
+    same: Callable[[Group, Gate, Gate], bool] | None = None,
+    on_reused_failure: Callable[[Group, Gate], None] | None = None,
+) -> bool | None:
+    """Start each gate once the gates it waits for finish, in their configured order;
+    heavy serial gates and security scans share a memory budget bounded by CPU cores
+    and available memory, each booked by its recorded peak when `peaks` has one.
+    `observed` gives the size a running gate has now. A project compiler check that
+    repeats a finished strict check reports its result when `same` agrees. None when
+    dependency setup failed."""
+    plan = make_plan(checks, packages, peaks)
+    ordered = plan.ordered
     waiting = list(range(len(ordered)))
     running: dict[Future[bool], int] = {}
     finished: set[int] = set()
     broken: set[int] = set()
     failed = False
     try:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        with ThreadPoolExecutor(max_workers=plan.workers) as pool:
             try:
                 while waiting or running:
-                    serial = sum(
-                        not parallel_gate(ordered[i][1]) for i in running.values()
-                    )
-                    reserved = sum(
-                        gate_memory_bytes(ordered[i][1], default_semgrep_jobs)
-                        for i in running.values()
-                    )
-                    for index in list(waiting):
+                    for index in admissions(
+                        plan, waiting, list(running.values()), finished, observed
+                    ):
                         group, gate = ordered[index]
-                        if len(running) == workers:
-                            break
-                        if not needs[index] <= finished or not _can_admit(
-                            gate,
-                            serial,
-                            budget,
-                            reserved,
-                            memory_limit,
-                            default_semgrep_jobs,
-                        ):
-                            continue
-                        if not parallel_gate(gate):
-                            serial += 1
-                        reserved += gate_memory_bytes(gate, default_semgrep_jobs)
                         waiting.remove(index)
-                        source = blocked_by(ordered, index, needs[index] & broken)
-                        running[pool.submit(start(run, source), group, gate)] = index
+                        action = action_for(
+                            run, plan, index, finished, broken, same, on_reused_failure
+                        )
+                        running[pool.submit(action, group, gate)] = index
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in done:
                         index = running.pop(future)

@@ -162,6 +162,7 @@ def _exact_setup_written(name: str) -> bool:
     return (
         maybe_installed(name)
         or name in SETUP_ROOT_FILES
+        or (name.startswith(".agents/plugins/") and name.endswith("/mcp_config.json"))
         or name.startswith(
             (".codex/", ".cursor/", ".husky/", ".context-mode/", ".codebase-memory/")
         )

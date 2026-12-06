@@ -138,7 +138,7 @@ def test_the_prompt_leaves_the_pr_text_to_pr_text_and_ship(
 ) -> None:
     prompt = prompt_sent(branch, tmp_path, monkeypatch)
     assert "`pr-text` and `ship` check the PR text" in prompt
-    assert "review the diff and the plan only" in prompt
+    assert "`plans.py` and `comments.py` check plan format" in prompt
 
 
 def test_re_review_and_host_output_guard_against_synthetic_chaining(

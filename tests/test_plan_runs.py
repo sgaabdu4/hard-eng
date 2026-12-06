@@ -3,12 +3,13 @@
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import plans
 import pytest
+from conftest import SOURCE, init
 from conftest import draft_plan as draft
-from conftest import init
 from conftest import plan_stage as stage
 from conftest import ready_plan as ready
 
@@ -342,3 +343,90 @@ def test_validate_plan_checks_present_sections_when_another_section_is_misnamed(
     handoff_msg = str(handoff_refusal.value)
     assert "Handoff must be Clarification or Approval" in handoff_msg
     assert "'Blockers:'" in handoff_msg
+
+
+def test_edited_plan_rejects_malformed_decline_and_decision_lines(
+    tmp_path: Path, completed_plan: str, visual_plan: str
+) -> None:
+    path = tmp_path / "PLAN.md"
+
+    # Malformed Review declined lines fail on edited active plans.
+    for bad in (
+        "- Review declined: app.py:1 missing separator\n",
+        "Review declined: app.py:1 empty reason ::\n",
+        "- Review declined:  :: missing finding\n",
+    ):
+        path.write_text(completed_plan + "\n" + bad)
+        with pytest.raises(ValueError, match="Review declined needs"):
+            plans.validate_plan(path, changed=True)
+
+    # Untouched historical Complete plans keep passing even with legacy decline syntax.
+    path.write_text(completed_plan + "\nReview declined: legacy without separator\n")
+    assert plans.validate_plan(path, changed=False) == "Complete"
+
+    # Valid Review declined lines and fenced examples pass.
+    valid_decline = (
+        completed_plan
+        + "\n- Review declined: app.py:1 edge :: guarded by caller\n"
+        + "```markdown\nReview declined: example without separator\n```\n"
+    )
+    path.write_text(valid_decline)
+    assert plans.validate_plan(path, changed=True) == "Complete"
+
+    # Malformed or pending Decision lines in ux_reference fail on edited active plans.
+    marker = "## Verification\n"
+    for bad_dec in (
+        "Decision: keep one action\n",
+        "Decision: keep one action —\n",
+        "Decision: keep one action — pending owner approval (2026-12-01)\n",
+    ):
+        path.write_text(visual_plan.replace(marker, f"\n{bad_dec}\n{marker}", 1))
+        with pytest.raises(ValueError, match="Decision needs"):
+            plans.validate_plan(path, changed=True)
+
+    # Valid Decision line in ux_reference passes.
+    valid_dec = visual_plan.replace(
+        marker,
+        "\nDecision: keep one action — owner: keep it (2026-12-01)\n\n" + marker,
+        1,
+    )
+    path.write_text(valid_dec)
+    assert plans.validate_plan(path, changed=True) == "Complete"
+
+
+LOAD_AFTER_PLAN = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import plans
+plans.validate_plan(Path(sys.argv[2]), changed=True)
+print(*(name in sys.modules for name in ("plan_texts", "decision_lines", "plan_tests")))
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "loaded"),
+    [
+        (
+            "Prose names `Review declined:` and `Decision:` lines.\n",
+            "False False False",
+        ),
+        ("- Review declined: app.py:1 edge :: guarded by caller\n", "True False False"),
+        (
+            "Prose names `Decision:` lines.\n- Review declined: app.py:1 a :: b\n",
+            "True False False",
+        ),
+    ],
+)
+def test_only_a_real_answer_line_loads_the_answer_line_rules(
+    tmp_path: Path, completed_plan: str, line: str, loaded: str
+) -> None:
+    path = tmp_path / "PLAN.md"
+    path.write_text(completed_plan + "\n" + line)
+    result = subprocess.run(
+        [sys.executable, "-c", LOAD_AFTER_PLAN, str(SOURCE / ".hooks"), str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == loaded

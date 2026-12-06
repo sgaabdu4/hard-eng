@@ -1,0 +1,215 @@
+"""Motion rules of `browser measure`, and the share of empty space on the first screen."""
+
+from pathlib import Path
+from types import ModuleType
+from typing import cast
+
+import pytest
+from measure_pages import found, measure_html
+
+
+def motion(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, css: str
+) -> list[dict[str, object]]:
+    return found(measure_html(tmp_path, site, browser, body, css), "motion-limits")
+
+
+def test_a_width_transition_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div class=panel>Panel</div>"
+    css = ".panel{width:200px;background:#eee;transition:width .2s ease-out}"
+    items = motion(tmp_path, site, browser, body, css)
+    assert [(item["at"], item["why"]) for item in items] == [("Panel", "width")]
+
+
+def test_an_accordion_height_transition_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<details open><summary>More</summary><div class=body>Details</div></details>"
+        "<button aria-expanded=true aria-controls=p1>Less</button>"
+        "<div id=p1 class=body>Panel body</div>"
+    )
+    css = ".body{transition:height .3s ease-out}"
+    assert motion(tmp_path, site, browser, body, css) == []
+
+
+def test_a_progress_bar_width_transition_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div role=progressbar aria-valuenow=40 aria-label=Upload class=bar></div>"
+    css = ".bar{width:200px;height:8px;background:#ccc;transition:width .3s linear}"
+    assert motion(tmp_path, site, browser, body, css) == []
+
+
+SPIN = (
+    "@keyframes spin{to{transform:rotate(1turn)}}"
+    ".spin{display:inline-block;width:16px;height:16px;animation:spin 1s linear infinite}"
+    ".track{width:200px;height:8px;background:#ccc}.fill{height:8px;width:40%;background:#36c;transition:width .3s linear}"
+)
+
+
+def test_a_spinner_inside_a_status_or_busy_wrapper_and_a_fill_inside_a_progressbar_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div role=status><i class=spin aria-hidden=true>A</i><span>Loading</span></div>"
+        "<div aria-busy=true><i class=spin aria-hidden=true>B</i><span>Saving</span></div>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track><div class=fill></div></div>"
+    )
+    assert motion(tmp_path, site, browser, body, SPIN) == []
+
+
+def test_a_spinner_outside_a_wrapper_and_a_fill_beside_a_progressbar_are_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div><i class=spin aria-hidden=true>A</i><span>Alone</span></div>"
+        "<div aria-busy=false><i class=spin aria-hidden=true>B</i><span>Done</span></div>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload class=track></div>"
+        "<div class=track><div class=fill>Beside</div></div>"
+    )
+    items = motion(tmp_path, site, browser, body, SPIN)
+    assert sorted((item["at"], item["why"]) for item in items) == [
+        ("A", "endless"),
+        ("B", "endless"),
+        ("Beside", "width"),
+    ]
+
+
+def test_a_transition_over_500ms_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div class=fade>Slow fade</div>"
+    css = ".fade{transition:opacity 600ms ease-out}"
+    items = motion(tmp_path, site, browser, body, css)
+    assert [(item["at"], item["why"]) for item in items] == [("Slow fade", "duration")]
+
+
+def test_ease_in_on_a_dialog_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div role=dialog aria-label=Confirm class=sheet>Sure?</div>"
+    css = ".sheet{position:fixed;right:0;bottom:0;background:#fff;border:1px solid #ccc;transition:transform 200ms ease-in}"
+    items = motion(tmp_path, site, browser, body, css)
+    assert [item["why"] for item in items] == ["ease-in"]
+
+
+def test_ease_in_out_on_a_dialog_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div role=dialog aria-label=Confirm class=sheet>Sure?</div>"
+    css = ".sheet{position:fixed;right:0;bottom:0;background:#fff;border:1px solid #ccc;transition:transform 200ms ease-in-out}"
+    assert motion(tmp_path, site, browser, body, css) == []
+
+
+def test_a_short_opacity_fade_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div class=fade>Quick fade</div>"
+    assert (
+        motion(tmp_path, site, browser, body, ".fade{transition:opacity 200ms ease}")
+        == []
+    )
+
+
+def empty_share(record: dict[str, object]) -> float:
+    return cast(float, cast(dict[str, object], record["measured"])["empty_share"])
+
+
+def test_the_empty_share_of_a_sparse_page_is_recorded(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<h1 style='margin:0'>Dashboard</h1>"
+    record = measure_html(tmp_path, site, browser, body, "main{min-height:800px}")
+    assert empty_share(record) >= 0.75
+
+
+def test_a_full_list_records_a_low_share(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rows = "".join(f"<li>Row {n}</li>" for n in range(30))
+    body = f"<ul style='list-style:none;margin:0;padding:0'>{rows}</ul>"
+    record = measure_html(tmp_path, site, browser, body, "li{padding:6px 0}")
+    assert empty_share(record) < 0.5
+
+
+RISE = "@keyframes rise{from{opacity:0}to{opacity:1}}.rise{animation:rise {ms} ease-out}.pair{animation:rise 200ms ease-out,rise 900ms ease-out}"
+
+
+def test_a_finite_animation_over_500ms_is_found_unless_a_status_wrapper_holds_it(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div class=rise>Slow rise</div><div class=pair>Second step slow</div>"
+        "<div role=status><div class=rise>Quiet rise</div></div>"
+        "<div role=progressbar aria-valuenow=40 aria-label=Upload><div class=rise>Bar rise</div></div>"
+    )
+    items = motion(tmp_path, site, browser, body, RISE.replace("{ms}", "800ms"))
+    assert sorted((item["at"], item["why"], item["ms"]) for item in items) == [
+        ("Second step slow", "duration", 900),
+        ("Slow rise", "duration", 800),
+    ]
+
+
+def test_a_short_finite_animation_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "<div class=rise>Quick rise</div>"
+    assert motion(tmp_path, site, browser, body, RISE.replace("{ms}", "300ms")) == []
+
+
+NUDGE = (
+    "@keyframes nudge{from{transform:translateX({a}px)}to{transform:translateX({b}px)}}"
+    ".box{width:200px;height:60px;border:1px solid #888;margin:0 0 16px}"
+    ".moved{animation:nudge 2s steps(1,end) {more}}"
+)
+NUDGED = "<div class=box>First box</div><div class='box moved'>Second box</div>"
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "more", "edges", "why"),
+    [
+        (8, 0, "", [], "duration"),
+        (0, 8, "forwards", [[24, 32], [25, 33]], "duration"),
+        (8, 0, "infinite", [[24, 32], [25, 33]], "endless"),
+    ],
+    ids=["ends-in-place", "ends-off", "endless"],
+)
+def test_the_measure_waits_for_a_finite_animation_and_not_for_an_endless_one(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    a: int,
+    b: int,
+    more: str,
+    edges: list[list[int]],
+    why: str,
+) -> None:
+    css = NUDGE.replace("{a}", str(a)).replace("{b}", str(b)).replace("{more}", more)
+    record = measure_html(tmp_path, site, browser, NUDGED, css)
+    assert [item["edges"] for item in found(record, "near-edge")] == edges
+    assert [item["why"] for item in found(record, "motion-limits")] == [why]
+
+
+STAGGER = (
+    "".join(f"<div class=box>Entry {n}</div>" for n in range(1, 9))
+    + "<script>document.querySelectorAll('.box').forEach((el, i) => setTimeout(() => "
+    "el.animate([{transform: 'translateX(8px)'}, {transform: 'none'}], "
+    "{duration: 700, easing: 'steps(1, end)'}), i * 300));</script>"
+)
+
+
+def test_the_measure_waits_for_entries_that_start_after_the_first_one(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = ".box{width:200px;height:40px;border:1px solid #888;margin:0 0 8px}"
+    runs = [
+        found(
+            measure_html(tmp_path, site, browser, STAGGER, css, name=f"s{n}"),
+            "near-edge",
+        )
+        for n in range(5)
+    ]
+    assert runs == [[]] * 5

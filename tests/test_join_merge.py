@@ -228,7 +228,7 @@ def test_a_join_that_fails_ship_verification_makes_no_github_call(
     monkeypatch.setattr(
         ship_actions, "verify", Mock(side_effect=ShippingError("required check failed"))
     )
-    monkeypatch.setattr(ship_actions, "require_current", Mock())
+    monkeypatch.setattr(ship_actions, "freshness_notice", Mock(return_value=None))
     with pytest.raises(ShippingError, match="required check failed"):
         ship_actions.run(shipment.root, None, shipment.pr_url, "merge", None, "rebase")
     assert fake.calls == []

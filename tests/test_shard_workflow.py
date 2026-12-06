@@ -374,6 +374,61 @@ def test_shard_weights_balance_by_committed_times_and_scale_unknown_files(
     ]
 
 
+def test_the_committed_weights_name_every_test_file_and_split_the_shards_evenly() -> (
+    None
+):
+    import shards
+
+    config = json.loads(OWN_GATES.read_text())
+    group = config["packages"][0]
+    count = next(gate["shards"] for gate in group["checks"] if "shards" in gate)
+    _, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
+    weights = json.loads((SOURCE / shards.SHARD_TIMES_FILE).read_text())
+    assert sorted(weights) == sorted(sizes), (
+        "Run `python3 .hooks/hard-eng.py shard-times` to add a new file by its "
+        "size and drop a deleted one, or add the folder of a CI run's shard "
+        "reports to take times from it"
+    )
+    loads = [
+        sum(weights[name] for name in part) for part in shards.split(weights, count)
+    ]
+    mean = sum(loads) / count
+    assert max(loads) < 1.1 * mean
+    assert min(loads) > 0.9 * mean
+
+
+def test_shard_times_writes_the_mean_of_the_runs_and_scales_a_file_no_run_has(
+    tmp_path: Path,
+) -> None:
+    import shards
+
+    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(suite_config(2)))
+    (tmp_path / "tests").mkdir()
+    for name, size in (("a", 100), ("b", 100), ("c", 300)):
+        (tmp_path / f"tests/test_{name}.py").write_text("x" * size)
+    (tmp_path / shards.SHARD_TIMES_FILE).write_text(
+        json.dumps({"tests/test_a.py": 9, "tests/test_gone.py": 9})
+    )
+    runs = []
+    for number, (first, second) in enumerate(((1.0, 3.0), (2.0, 4.0))):
+        run = tmp_path / f"run{number}/shard-1"
+        run.mkdir(parents=True)
+        (run / "j.xml").write_text(
+            '<testsuites><testsuite name="pytest">'
+            f'<testcase classname="tests.test_a" name="one" time="{first}"/>'
+            f'<testcase classname="tests.test_a.TestInner" name="two" time="{second}"/>'
+            '<testcase classname="tests.test_unknown" name="three" time="50"/>'
+            "</testsuite></testsuites>"
+        )
+        runs.append(run.parent)
+    assert shards.shard_times_command(tmp_path, runs) == 0
+    assert json.loads((tmp_path / shards.SHARD_TIMES_FILE).read_text()) == {
+        "tests/test_a.py": 5000,
+        "tests/test_b.py": 5000,
+        "tests/test_c.py": 15000,
+    }
+
+
 def _ast_uses_dart(path: Path) -> bool:
     import ast
 

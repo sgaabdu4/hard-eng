@@ -540,6 +540,25 @@ def prompt_for(
     return text + ends
 
 
+def earlier_ends(
+    root: Path | None,
+    head: str,
+    point: str,
+    pictures: list[tuple[str, str, str]],
+    judged: list[str],
+    frames: dict[str, dict[str, object] | None],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], Ends]:
+    """The earlier findings that a run rechecks and the ends of the run, from one read of the capture records."""
+    from look_pictures import Pictures
+    from look_records import earlier_findings
+
+    if not root or not head:
+        return [], [], Ends()
+    known = Pictures.read(root)
+    items, fails = earlier_findings(root, head, pictures, judged, frames, known)
+    return items, fails, ends_of(root, head, point, pictures, items, known)
+
+
 def review(
     images: list[Path],
     host: str | None,
@@ -554,7 +573,7 @@ def review(
     decisions: list[str] | None = None,
     point: str = "",
 ) -> dict[str, object]:
-    from look_records import earlier_findings, image_keys, shown_line
+    from look_records import image_keys, shown_line
 
     names = [f"image-{number}.png" for number in range(1, len(images) + 1)]
     record: dict[str, object] = {}
@@ -592,12 +611,9 @@ def review(
         pictures = [
             (n, i.name, d) for n, i, d in zip(names, images, digests, strict=True)
         ]
-        items, earlier_fails = (
-            earlier_findings(root, head, pictures, judged_names(unmeasured), frames)
-            if root and head
-            else ([], [])
+        items, earlier_fails, ends = earlier_ends(
+            root, head, point, pictures, judged_names(unmeasured), frames
         )
-        ends = ends_of(root, head, point, pictures, items) if root and head else Ends()
         ends.mark(listed)
         earlier = [
             f"R{number}: {shown_line(text)}"
@@ -697,7 +713,7 @@ def held_from(
     kept: dict[str, object] | None,
     wanted: dict[str, str],
 ) -> tuple[dict[str, object], set[str]]:
-    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with two counted passes; any other record holds back what `covering_record` covers once it is cut to the images with two counted passes, so a record whose images have two reads is not passed over for one that covers more."""
+    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with a counted pass; any other record holds back what `covering_record` covers once it is cut to the images with a counted pass, so a record whose images have a read is not passed over for one that covers more."""
     from look_passes import held_back
     from look_records import covering_record
 
@@ -715,7 +731,7 @@ def held_from(
 def rerun_refusal(
     root: Path, head: str, digests: list[str], kept: dict[str, object]
 ) -> int:
-    """A findings verdict of a head stays, and so does a clean one whose images all have two counted passes unless `--all` asks to read every image again; a clean one with fewer is run again."""
+    """A findings verdict of a head stays, and so does a clean one whose images all have a counted pass unless `--all` asks to read every image again; a clean one with fewer is run again."""
     record_path(root, head, digests).touch()
     print(
         f"Hard Eng: look: this head already has a {kept['outcome']} verdict for "
@@ -947,6 +963,10 @@ def block_problem(body: str, after_images: int) -> str | None:
 
 def look_main(root: Path, argv: list[str]) -> int:
     try:
+        if argv[:1] == ["prepare"]:
+            from look_prepare import prepare
+
+            return prepare(root, argv[1:])
         return look_command(root, argv)
     except (ValueError, TypeError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}")

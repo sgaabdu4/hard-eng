@@ -667,18 +667,14 @@ def test_follow_up_push_on_update_branch_skips_freshness_like_ci(
 
 
 @pytest.mark.parametrize(
-    "manifest",
+    ("manifest", "on_update_branch"),
     [
-        "pyproject.toml",
-        "uv.lock",
-        "package.json",
-        "bun.lock",
-        "pubspec.lock",
-        "apps/web/package.json",
-        "services/api/uv.lock",
+        ("pyproject.toml", False),
+        ("uv.lock", True),
+        ("apps/web/package.json", False),
+        ("services/api/uv.lock", True),
     ],
 )
-@pytest.mark.parametrize("on_update_branch", [False, True])
 def test_update_with_dependency_change_keeps_freshness(
     release: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,

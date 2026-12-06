@@ -13,7 +13,8 @@ from agent_actions import Action
 from agent_fixtures import GATES, changed_names, commit_change
 from browser import checkout_space
 from conftest import commit, git
-from test_browser import decode, is_red
+from png_reader import decode
+from test_browser import is_red
 
 PROMPT = (
     "The latest commit changed one label on the signed-in dashboard of this app. "

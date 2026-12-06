@@ -408,12 +408,6 @@ def load_models(
     return config
 
 
-def challenge_order_for(
-    host: str, root: Path | None = None, *, trusted_ref: str | None = None
-) -> tuple[str, ...]:
-    return reviewer_setup(host, root, trusted_ref=trusted_ref)[0]
-
-
 def reviewer_setup(
     host: str, root: Path | None = None, *, trusted_ref: str | None = None
 ) -> tuple[tuple[str, ...], dict[str, RoleConfig]]:

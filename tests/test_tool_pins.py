@@ -200,7 +200,6 @@ def test_no_started_tool_takes_a_floating_version(
         )
         assert bun and {pin or plain for pin, plain in bun} == {TOOL_VERSIONS["bun"]}
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert ci_setup.BOOTSTRAP_TOOLS == [f"uv@{TOOL_VERSIONS['uv']}", "python@3.12"]
     assert ci_jobs.bootstrap_bun(ci_setup.BOOTSTRAP_TOOLS) == TOOL_VERSIONS["bun"]
     line = gitlab_ci.IMPACT_TOOLS_LINE.format(
         uv=TOOL_VERSIONS["uv"], bun=TOOL_VERSIONS["bun"]

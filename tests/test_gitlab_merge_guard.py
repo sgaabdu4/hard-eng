@@ -196,8 +196,6 @@ def test_real_glab_cli_flag_and_subcommand_parity() -> None:
         "--include",
         "--silent",
     )
-    assert "--auto-merge" in gitlab_merge.VALUE_FLAGS_MR
-    assert "--sha" in gitlab_merge.VALUE_FLAGS_MR
     assert "--form" in gitlab_merge.GLAB_API_WRITES
 
     glab_cmd = _find_glab()

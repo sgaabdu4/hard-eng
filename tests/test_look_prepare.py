@@ -1,0 +1,219 @@
+"""`look prepare`: one command takes every capture the UI evidence check needs at HEAD, then runs `look` once."""
+
+import argparse
+import functools
+import os
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+import browser
+import local_ui_proof
+import look
+import pytest
+import ui_measure
+from conftest import commit
+from test_local_ui_proof import (
+    clear_ci,
+    surface_ux,
+    three_route_plans,
+    web_change_repo,
+)
+from test_look import PNG, good_answer, install_agent
+from test_push_text_checks import push_check
+from test_ui_drift import library_repo
+
+SIGNED_IN = {"/staff"}
+
+
+def fake_capture(root: Path, argv: list[str], opened: list[str]) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("url")
+    parser.add_argument("--session")
+    parser.add_argument("--name")
+    parser.add_argument("--state")
+    args = parser.parse_args(argv)
+    opened.append(args.url)
+    route = urlparse(args.url).path
+    if route in SIGNED_IN and not (args.state and Path(args.state).is_file()):
+        route = "/login"
+    folder = root / ".hard-eng/browser"
+    folder.mkdir(parents=True, exist_ok=True)
+    for width in browser.WIDTHS:
+        image = folder / f"{args.name}-{width}.png"
+        image.write_bytes(PNG + f"{args.name}-{width}".encode())
+        ui_measure.write_record(root, image, width, [], route)
+    return 0
+
+
+def fake_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Fake captures on a host whose Chrome sandbox can start, so a CI runner's user namespace limit does not refuse them."""
+    opened: list[str] = []
+    monkeypatch.setattr(browser, "USERNS_LIMIT", tmp_path / "no-userns-limit")
+    monkeypatch.setattr(
+        browser, "capture", functools.partial(fake_capture, opened=opened)
+    )
+    return opened
+
+
+def fake_reviewer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, images: int) -> str:
+    tools = os.environ["PATH"]
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv(
+        "PATH",
+        os.pathsep.join(
+            [
+                str(tmp_path / "bin"),
+                str(Path(sys.executable).parent),
+                "/usr/bin",
+                "/bin",
+            ]
+        ),
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    for name in ("CODEX_THREAD_ID", "CLAUDECODE", "ANTIGRAVITY_AGENT"):
+        monkeypatch.delenv(name, raising=False)
+    install_agent(tmp_path, "claude", images, good_answer(images))
+    return tools
+
+
+def test_look_prepare_takes_every_missing_capture_and_the_look_so_the_push_check_passes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import gate_runner
+
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path / "work")
+    tools = fake_reviewer(tmp_path, monkeypatch, 9)
+    opened = fake_browser(tmp_path, monkeypatch)
+    command = ["prepare", "--url", "http://127.0.0.1:9/", "--host", "claude"]
+
+    assert look.look_main(root, command) == 1
+    assert "--route '/c/[id]=<page>'" in capsys.readouterr().out
+    assert opened == []
+
+    assert look.look_main(root, [*command, "--route", "/c/[id]=/c/abc"]) == 0
+    assert opened == [
+        "http://127.0.0.1:9/account",
+        "http://127.0.0.1:9/settings",
+        "http://127.0.0.1:9/c/abc",
+    ]
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    monkeypatch.setenv("PATH", tools)
+    assert push_check(gate_runner, root, monkeypatch) == 0
+
+
+def test_look_prepare_passes_the_saved_sign_in_so_a_signed_in_route_passes_the_push_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import gate_runner
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path / "work", ux=surface_ux("/staff"))
+    saved = root / ".hard-eng/browser/state/staff.json"
+    saved.parent.mkdir(parents=True)
+    saved.write_text("{}\n")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert "--state .hard-eng/browser/state/staff.json`" in problem
+    tools = fake_reviewer(tmp_path, monkeypatch, 3)
+    opened = fake_browser(tmp_path, monkeypatch)
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+
+    assert look.look_main(root, command) == 1
+    assert "/login" in capsys.readouterr().out
+
+    assert look.look_main(root, [*command, "--state", str(saved)]) == 0
+    assert opened == ["http://127.0.0.1:9/staff"] * 2
+    monkeypatch.setenv("PATH", tools)
+    assert push_check(gate_runner, root, monkeypatch) == 0
+
+
+def prepared(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    images: int,
+    real: tuple[str, ...] = (),
+) -> tuple[str, list[str]]:
+    clear_ci(monkeypatch)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    fake_reviewer(tmp_path, monkeypatch, images)
+    opened = fake_browser(tmp_path, monkeypatch)
+    routes = [part for route in real for part in ("--route", route)]
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude", *routes]
+    assert look.look_main(root, command) == 0
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    return problem, opened
+
+
+def test_look_prepare_takes_every_route_of_a_library_change_and_looks_at_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = library_repo(
+        tmp_path / "work", monkeypatch, surface_ux("/account, /settings, /c/[id]")
+    )
+    commit(root, "library change on three routes")
+    problem, opened = prepared(tmp_path, monkeypatch, root, 9, ("/c/[id]=/c/abc",))
+    assert problem.startswith("4 items are missing")
+    for number, (route, name) in enumerate(
+        (("/account", "account"), ("/settings", "settings"), ("/c/[id]", "c-id")),
+        start=1,
+    ):
+        assert f"\n{number}. Route group {route} (PLAN.md):" in problem
+        assert f"under one name, `{name}`" in problem
+    assert "--route '/c/[id]=/c/<value>'" in problem
+    assert opened == [
+        "http://127.0.0.1:9/account",
+        "http://127.0.0.1:9/settings",
+        "http://127.0.0.1:9/c/abc",
+    ]
+
+
+def test_look_prepare_takes_one_capture_of_a_screen_change_on_two_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = web_change_repo(tmp_path / "work", ux=surface_ux("/account, /settings"))
+    problem, opened = prepared(tmp_path, monkeypatch, root, 3)
+    assert problem.startswith("2 items are missing")
+    assert "\n1. Route group /account, /settings (PLAN.md):" in problem
+    assert opened == ["http://127.0.0.1:9/account"]
+
+
+def route_plans(tmp_path: Path, surfaces: tuple[str, ...]) -> Path:
+    root = web_change_repo(tmp_path)
+    base_plan = (root / "PLAN.md").read_text()
+    (root / "PLAN.md").unlink()
+    for number, surface in enumerate(surfaces):
+        (root / f"features/ui-{number}").mkdir(parents=True)
+        (root / f"features/ui-{number}/PLAN.md").write_text(
+            base_plan.replace("Existing — /account,", f"Existing — {surface},")
+        )
+    commit(root, "route plans")
+    return root
+
+
+@pytest.mark.parametrize(
+    "surfaces",
+    [
+        ("/", "/home"),
+        ("/c/[id]", "/c/[id], /settings"),
+        ("/account/billing", "/account-billing"),
+    ],
+)
+def test_look_prepare_gives_each_route_group_its_own_capture_name(
+    surfaces: tuple[str, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = route_plans(tmp_path / "work", surfaces)
+    problem, opened = prepared(tmp_path, monkeypatch, root, 6, ("/c/[id]=/c/abc",))
+    names = re.findall(r"under one name, `([^`]+)`", problem)
+    assert len(names) == 2 and len(set(names)) == 2
+    for name in names:
+        assert (root / f".hard-eng/browser/{name}-390.png").is_file()
+    assert len(opened) == 2

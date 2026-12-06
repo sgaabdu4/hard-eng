@@ -121,6 +121,37 @@ def test_the_route_comes_from_the_capture_record_of_the_reviewed_image(
 
 
 @pytest.mark.parametrize(
+    ("routes", "answered"),
+    [
+        (["/leads"], True),
+        (["/leads", "/leads"], True),
+        (["/leads", ""], True),
+        (["/leads", "/orders"], False),
+    ],
+)
+def test_a_renamed_copy_takes_its_route_from_its_bytes_only_when_they_name_one_route(
+    tmp_path: Path, project: Path, routes: list[str], answered: bool
+) -> None:
+    images, cite = pages(tmp_path, project, OWNER, [LEADS], ["/leads"])
+    images[0].with_suffix(".json").unlink()
+    for number, route in enumerate(routes):
+        images[0].with_name(f"capture-{number}.json").write_text(
+            json.dumps(
+                {
+                    "image": f"capture-{number}-1280.png",
+                    "sha256": ui_measure_sha(images[0]),
+                    "route": route,
+                }
+            )
+        )
+    if answered:
+        assert dispute(project, images, LEADS, [cite]) == 0
+    else:
+        with pytest.raises(ValueError, match="names the route and the element"):
+            dispute(project, images, LEADS, [cite])
+
+
+@pytest.mark.parametrize(
     ("route", "answered"),
     [
         ("/settings", True),

@@ -52,7 +52,12 @@ def write_design(texts: dict[str, str], root: Path) -> None:
     typography = {
         f"t{i}": {"fontFamily": value} for i, value in enumerate(sorted(facts.families))
     }
-    data = {"colors": colours, "spacing": spacing, "typography": typography}
+    data = {
+        "colors": colours,
+        "spacing": spacing or {"none": "0px"},
+        "rounded": {"none": "0px"},
+        "typography": typography,
+    }
     (root / "DESIGN.md").write_text(f"---\n{yaml.safe_dump(data)}---\n\n# Fixture\n")
 
 
@@ -812,7 +817,8 @@ def test_only_style_and_script_files_are_token_files(tmp_path: Path) -> None:
 
 
 def front(data: dict[str, object]) -> str:
-    return f"---\n{yaml.safe_dump(data)}---\n"
+    scales = {"spacing": {"none": "0px"}, "rounded": {"none": "0px"}}
+    return f"---\n{yaml.safe_dump(scales | data)}---\n"
 
 
 def test_token_readers_cover_real_token_forms() -> None:

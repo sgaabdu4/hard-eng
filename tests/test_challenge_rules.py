@@ -259,3 +259,61 @@ def test_each_place_of_a_weighted_finding_needs_its_own_answer_before_ship(
         challenge.shipping_note(branch, head)
         == "Independent review by codex: findings, closing round"
     )
+
+
+def test_prompt_leaves_plan_format_to_code_and_includes_review_bundle(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "features/demo").mkdir(parents=True)
+    (branch / "features/demo/PLAN.md").write_text(
+        "# Demo feature\n\nStatus: Ready\n\n"
+        "## Outcome + scope\nCompute invoice totals safely.\n\n"
+        "## Acceptance + steps\n- [x] Zero count returns 0 → `tests/test_a.py::test_zero`\n\n"
+        "## Verification\nResult: Passed\n"
+        "PLAN-FORMAT-DETAIL-OMITTED\n"
+    )
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert "`plans.py` and `comments.py` check plan format" in prompt
+    assert "report a plan issue only when code contradicts" in prompt
+    assert "Read .agents/skills/code-review/references/challenge.md" not in prompt
+    assert "skip session startup" in prompt
+    assert "free to read any file" in prompt
+    # Open bundle includes diff, commit message, and plan Outcome/Acceptance inside one FENCE pair.
+    assert "+value = 2" in prompt
+    assert "Compute invoice totals safely." in prompt
+    assert "Zero count returns 0" in prompt
+    assert "PLAN-FORMAT-DETAIL-OMITTED" not in prompt
+    fences = [line for line in prompt.splitlines() if line.startswith("FENCE ")]
+    assert len(fences) == 2 and fences[0] == fences[1]
+
+
+def test_closing_round_bundle_includes_fix_diff_and_cited_lines(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "src").mkdir(exist_ok=True)
+    (branch / "src/a.py").write_text(
+        "def f(xs):\n    total = 0\n    return xs[0] + total\n"
+    )
+    commit(branch, "add src")
+    first_review(branch, tmp_path, monkeypatch, FINDING)
+    (branch / "src/a.py").write_text(
+        "def f(xs):\n    if not xs:\n        return 0\n    return xs[0]\n"
+    )
+    commit(branch, "guard empty list")
+    log = fake_cli(tmp_path / "bin", "codex", "VERDICT: clean")
+    assert challenge.challenge(branch, None, None) == 0
+    prompt = prompt_of(log)
+    assert "This is a closing round" in prompt
+    assert "+    if not xs:" in prompt
+    assert "3:         return 0" in prompt
+    fences = [line for line in prompt.splitlines() if line.startswith("FENCE ")]
+    assert len(fences) == 2 and fences[0] == fences[1]
+
+
+def test_open_bundle_clips_oversized_diff_within_budget(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (branch / "huge.py").write_text("".join(f"x_{i} = {i}\n" for i in range(4000)))
+    prompt = prompt_sent(branch, tmp_path, monkeypatch)
+    assert "diff truncated" in prompt
+    assert len(prompt.encode()) < 64_000

@@ -4,12 +4,13 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Container, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
 from challenge import RESETS, git_text, store
+from decision_lines import DECISION_ROUTE
 from look_answer import (
     KIND_TAG,
     Item,
@@ -19,6 +20,7 @@ from look_answer import (
 )
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
+from look_pictures import Pictures, best_match, matched_name
 from plans import split_rule_line, usability_rules
 
 STORE = "look"
@@ -68,30 +70,71 @@ def image_keys(
     unmeasured: bool,
     decisions: list[str] | None = None,
 ) -> list[str]:
-    """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that the reviewer reads. A decision counts by its words, not by its place in the plan."""
+    """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that apply to its screen. A decision counts by its words, not by its place in the plan."""
     import look
 
     names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
     ringed, values, notes = look.image_inputs(root, names, digests)
-    shared = look.sha256(
-        json.dumps(
-            [
-                look.prompt_for(
-                    [], design, scope=scope, unmeasured=unmeasured, decisions=decisions
-                ),
-                design_digest,
-            ]
-        ).encode()
-    )
+    routes = _recorded_routes(root, digests) if decisions else {}
+    shared: dict[tuple[str, ...], str] = {}
+
+    def shared_key(digest: str) -> str:
+        applying = tuple(_decisions_for(decisions or [], routes.get(digest, "")))
+        if applying not in shared:
+            shared[applying] = look.sha256(
+                json.dumps(
+                    [
+                        look.prompt_for(
+                            [],
+                            design,
+                            scope=scope,
+                            unmeasured=unmeasured,
+                            decisions=list(applying),
+                        ),
+                        design_digest,
+                    ]
+                ).encode()
+            )
+        return shared[applying]
+
     return [
         look.sha256(
             json.dumps(
-                [shared, digest, ringed.get(name, []), values.get(name, "")]
+                [shared_key(digest), digest, ringed.get(name, []), values.get(name, "")]
                 + ([notes[name]] if name in notes else [])
             ).encode()
         )
         for name, digest in zip(names, digests, strict=True)
     ]
+
+
+def _recorded_routes(root: Path | None, digests: list[str]) -> dict[str, str]:
+    """The page path of each image that a `.hard-eng/browser` record holds."""
+    if root is None:
+        return {}
+    from ui_proof import browser_record_files
+
+    wanted = set(digests)
+    return {
+        item["sha256"]: route
+        for _, item in browser_record_files(root)
+        if item["sha256"] in wanted and isinstance(route := item.get("route"), str)
+    }
+
+
+def _decisions_for(decisions: list[str], route: str) -> list[str]:
+    """The Decision lines that apply to an image taken on `route`: those that name no route and those that name one the page is on or below. An image with no known route keeps every line."""
+    if not route:
+        return decisions
+    from look_ends import decision_text
+    from ui_proof import on_route
+
+    kept = []
+    for entry in decisions:
+        named = DECISION_ROUTE.findall(decision_text(entry))
+        if not named or any(on_route(route, found) for found in named):
+            kept.append(entry)
+    return kept
 
 
 def _same(recorded: object, wanted: object) -> bool:
@@ -471,29 +514,35 @@ def earlier_findings(
     pairs: list[tuple[str, str, str]],
     judged: list[str],
     measured: dict[str, dict[str, object] | None],
+    known: Pictures,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """The Fail lines of the newest clean or findings record on this branch for each file name: the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a file ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
+    """The Fail lines of the newest clean or findings record on this branch for each picture (see `Pictures`): the (rule, text) items for the reviewer to recheck, and the (rule, item) Fails that code still finds in the record of this run. A measured item that code finds is decided by code now and is not listed; one that code cannot find stays on the list. A later clean record of a picture ends its list. Frame names in a line are set to the names of this run. No line claims that a finding is fixed. `pairs` holds (prompt name, file name, digest)."""
     prefixes = owner_prefixes()
     owned: dict[tuple[str, str], None] = {}
-    current = {file: name for name, file, _ in pairs}
+    current = {name: known.picture(file, digest) for name, file, digest in pairs}
     items: dict[str, tuple[str, list[str]]] = {}
-    claimed: set[str] = set()
-    for _, record in branch_records(root, head):
-        entries = cast(list[dict[str, object]], record.get("images", []))
+    records = [record for _, record in branch_records(root, head)]
+    held = [
+        [
+            (item, known.entry(item))
+            for item in cast(list[dict[str, object]], record.get("images", []))
+        ]
+        for record in records
+    ]
+    pictures = [[picture for _, picture in entries] for entries in held]
+    decider = {name: best_match(picture, pictures) for name, picture in current.items()}
+    for index, record in enumerate(records):
+        if record.get("outcome") != "findings":
+            continue
         then = {
-            str(item.get("name")): str(item.get("file"))
-            for item in entries
+            str(item.get("name")): matched_name(picture, current)
+            for item, picture in held[index]
             if "carried_from" not in item
         }
-        recorded = {str(item.get("file")) for item in entries}
-        unclaimed = [
-            file for file in current if file not in claimed and file in recorded
-        ]
-        claimed.update(unclaimed)
-        files = [file for file in unclaimed if file in then.values()]
-        if not files or record.get("outcome") != "findings":
+        decided = {name for name, at in decider.items() if at == index}
+        names = [name for name in current if name in decided and name in then.values()]
+        if not names:
             continue
-        names = [current[file] for file in files]
 
         lines = [
             *cast(list[str], record.get("rules", [])),
@@ -501,7 +550,7 @@ def earlier_findings(
         ]
         for line in lines:
             label, verdict, text, _ = split_rule_line(line)
-            live = _without_held(line, then, {file: current[file] for file in files})
+            live = _without_held(line, then, decided)
             if (
                 verdict == "Fail"
                 and split_rule_line(live)[1] == "Fail"
@@ -509,7 +558,7 @@ def earlier_findings(
                 and not text.startswith(prefixes)
             ):
                 shown, fails = earlier_split(
-                    _marked(_reframed(live, _namer(then, current))), measured
+                    _marked(_reframed(live, _namer(then))), measured
                 )
                 owned.update({(label, fail): None for fail in fails})
                 if tied := _tied(shown, names) if shown else []:
@@ -557,8 +606,8 @@ def _marked(line: str) -> str:
     return f"{line} (frame names in this Fix are from the earlier run)"
 
 
-def _namer(then: dict[str, str], current: dict[str, str]) -> Callable[[str], str]:
-    return lambda frame: current.get(then.get(frame, ""), UNKNOWN_FRAME)
+def _namer(then: dict[str, str]) -> Callable[[str], str]:
+    return lambda frame: then.get(frame) or UNKNOWN_FRAME
 
 
 def shown_line(text: str) -> str:
@@ -574,7 +623,7 @@ def _frames_of(part: str) -> list[str]:
     return [*FRAME.findall(prose), *([item.frame] if item else [])]
 
 
-def _without_held(line: str, then: dict[str, str], current: dict[str, str]) -> str:
+def _without_held(line: str, then: dict[str, str], current: Container[str]) -> str:
     """The Fail line without the items of an image that this run does not hold, since that image has its own record with no Fail on it; a line with no part left is a Pass line, so no Fail parts reach the list."""
     parts, fix = fail_parts(line)
     if split_rule_line(line)[1] != "Fail":

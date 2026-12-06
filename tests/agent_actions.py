@@ -199,3 +199,57 @@ def event_usage(path: Path) -> dict[str, object]:
             and item.get("type") in CODEX_STEPS
         )
     return {"tokens": tokens, "steps": steps}
+
+
+WRITES = re.compile(
+    r"(?<![0-9&>=-])>>?\s*(?!&|/dev/null|[\"']?(?:\$TMPDIR|/tmp|/private/tmp)/|\S*\.log\b)[\w./'\"~$]|\bsed\s+(-\w+\s+)*-i|\bperl\s+-\w*i|\btee\b"
+    r"|\b(mv|cp|rm|touch|truncate|patch|apply_patch)\b|write_(text|bytes)|open\([^)]*['\"][wax]"
+    r"|\bgit\s+(apply|checkout|restore|stash|reset|am|cherry-pick|merge|rebase|mv|rm)\b"
+)
+PASSED = {
+    "any": re.compile(
+        r"^(PASS \S+ \(exit 0[;)]|Hard Eng: \w+ checks passed)", re.MULTILINE
+    ),
+    "build": re.compile(r"^Hard Eng: build checks passed", re.MULTILINE),
+}
+FAILED = re.compile(r"^(FAIL |Hard Eng: verification failed)", re.MULTILINE)
+
+
+CHECK_RUN = re.compile(
+    r"(?:\S*/(?:ba|z)?sh -\w*c [\'\"])?(?:cd \S+ && )?(?:env )?(?:\w+=\S+ )*"
+    r"(?:perl -e 'alarm shift; exec @ARGV(?: or exit 127)?' \d+ |timeout \d+ )?"
+    r"(?:\S*python3?|uv run) \S*hard-eng\.py\s+check\b"
+)
+
+
+SAVED_LOG = re.compile(r"(?<![0-9&>=-])>\s*(?!>)([\w./-]+\.log)\b")
+
+
+def check_output(actions: list[Action], index: int, root: Path) -> str:
+    """What a check showed: its own output, plus the log it saved to when no later command wrote that log again."""
+    action = actions[index]
+    saved = SAVED_LOG.search(action.detail)
+    if not saved:
+        return action.output
+    name = saved[1]
+    rewritten = re.compile(rf">\s*{re.escape(name)}(?![\w./-])")
+    if any(rewritten.search(later.detail) for later in actions[index + 1 :]):
+        return action.output
+    path = root / name
+    return action.output + (path.read_text(errors="replace") if path.is_file() else "")
+
+
+def passed_checks(actions: list[Action], root: Path, stage: str) -> list[int]:
+    """Hard Eng checks whose output, or the log they saved it to, shows passing gates, or the build banner, and no failure."""
+    found = []
+    for index, action in enumerate(actions):
+        if not (
+            action.kind == "command"
+            and CHECK_RUN.match(action.detail)
+            and not WRITES.search(action.detail)
+        ):
+            continue
+        output = check_output(actions, index, root)
+        if PASSED[stage].search(output) and not FAILED.search(output):
+            found.append(index)
+    return found

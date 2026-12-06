@@ -97,7 +97,14 @@ def runs_every_gate(root: Path, revision: str, base: str) -> bool:
             return False
         with contextlib.redirect_stdout(io.StringIO()):
             groups = load_groups(root, base)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ImportError,
+        subprocess.SubprocessError,
+    ):
         return False
     return {
         (group["path"], gate["name"]) for group in groups for gate in group["checks"]
@@ -130,7 +137,7 @@ def _is_shallow(root: Path) -> bool:
 
 
 def _has_complete_plan_at(root: Path, revision: str) -> bool:
-    from challenge import _blob_text
+    from plan_texts import _blob_text
     from plans import _git_output, is_plan_path, plan_status
 
     try:
@@ -219,7 +226,7 @@ def _edited_complete_plan(
     name: str,
     deleted_blobs: "Sequence[str]",
 ) -> bool:
-    from challenge import _blob_text, _is_unedited_plan
+    from plan_texts import _blob_text, _is_unedited_plan
     from plans import plan_status
 
     after = _blob_text(root, revision, name)
@@ -245,12 +252,9 @@ def enforce_push_challenge(
         or target == f"refs/heads/{policy['base']}"
     ):
         return
-    from challenge import (
-        _deleted_plan_blobs,
-        _plan_diff_entries,
-        shipping_note,
-    )
+    from challenge import shipping_note
     from change_size import _committed_change, size_verdict
+    from plan_texts import _deleted_plan_blobs, _plan_diff_entries
 
     point = branch_point(root, revision, policy["base"], resolve_base_tip)
     if point is None or _has_clean_challenge(root, revision, point):

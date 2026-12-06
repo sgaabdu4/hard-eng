@@ -1,0 +1,252 @@
+"""Drift between screens: one repeated part that two captured screens draw with different padding fails the proof, and a change to the shared library needs two captured routes."""
+
+import json
+import re
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+import ui_drift
+from measure_pages import measure_html
+from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
+from test_ui_quality import REAL_UX
+
+ROWS = (
+    ".row{display:flex;align-items:center;gap:8px;border-bottom:1px solid #ddd;padding:{pad}px}"
+    "ul{list-style:none;margin:0;padding:0}"
+)
+LIST = "<ul>{rows}</ul>"
+ROW = "<li class=row><span>Name {n}</span><span>Role</span></li>"
+
+
+def list_page(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, pad: int, region: str
+) -> dict[str, object]:
+    rows = "".join(ROW.format(n=n) for n in range(3))
+    body = LIST.format(rows=rows)
+    if region != "main":
+        body = f"<nav>{body}</nav>"
+    return measure_html(
+        tmp_path, site, browser, body, ROWS.replace("{pad}", str(pad)), name=name
+    )
+
+
+def test_two_screens_with_different_row_padding_fail(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = list_page(tmp_path, site, browser, "one", 12, "main")
+    second = list_page(tmp_path, site, browser, "two", 16, "main")
+    problem = ui_drift.drift_problem([first, second])
+    assert problem is not None
+    assert "one-1280.png" in problem
+    assert "two-1280.png" in problem
+    assert "padding" in problem
+
+
+def test_a_nav_list_and_a_main_list_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = list_page(tmp_path, site, browser, "one", 12, "main")
+    second = list_page(tmp_path, site, browser, "two", 16, "nav")
+    assert ui_drift.drift_problem([first, second]) is None
+
+
+def test_the_same_screen_twice_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = list_page(tmp_path, site, browser, "one", 12, "main")
+    second = list_page(tmp_path, site, browser, "two", 12, "main")
+    assert ui_drift.drift_problem([first, second]) is None
+
+
+def library_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ux: str) -> Path:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, ux=ux, design="# Design\n\n## Overview\nNavy.\n")
+    (root / "src/ui/Button.tsx").write_text(
+        "export const Button = () => <button>Stop</button>;\n"
+    )
+    return root
+
+
+def test_a_library_change_with_one_route_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit
+
+    root = library_repo(tmp_path, monkeypatch, REAL_UX)
+    commit(root, "library change")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert "src/ui/Button.tsx" in problem
+    assert "2 or more routes" in problem
+
+
+def test_a_screen_only_change_with_one_route_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is None or "2 or more routes" not in problem
+
+
+def test_a_library_change_under_a_plan_with_no_surface_route_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit
+
+    ux = REAL_UX.replace("/account, rendered", "the account page, rendered")
+    root = library_repo(tmp_path, monkeypatch, ux)
+    commit(root, "library change")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "2 or more routes" in problem
+
+
+def test_a_small_library_change_with_no_plan_needs_no_surface_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit, git
+
+    root = library_repo(tmp_path, monkeypatch, REAL_UX)
+    git(root, "checkout", "HEAD~1", "--", "PLAN.md")
+    commit(root, "library change with no plan")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and problem.startswith("Look review: no record")
+
+
+def test_a_one_route_screen_change_beside_a_library_test_and_helper_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    from conftest import commit
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(
+        tmp_path, design="# Design\n\n## Overview\nNavy.\n", commit_work=False
+    )
+    (root / "src/ui/Button.test.tsx").write_text("export const seen = 1;\n")
+    (root / "src/ui/format.ts").write_text(
+        "export const twice = (n: number) => n * 2;\n"
+    )
+    commit(root, "screen change with a library test and helper")
+    write_clean_browser(root, route="/account")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and problem.startswith("Look review: no record")
+
+
+LIBRARY_FILE: dict[str, object] = {
+    "filename": "src/ui/Button.tsx",
+    "patch": "+export const Button = () => <button>Stop</button>;",
+}
+
+
+def ship_library(root: Path, plan_text: str, after: bytes) -> str | None:
+    import ui_proof
+    from conftest import git
+
+    head = git(root, "rev-parse", "HEAD").strip()
+    url = "https://example.test/after.png"
+    return ui_proof.ship_problem(
+        root,
+        head,
+        "",
+        [LIBRARY_FILE],
+        ["src/**", "app/**"],
+        plan_text,
+        [url],
+        "main",
+        downloaded={url: after},
+    )
+
+
+def test_ship_judges_the_surface_routes_only_under_a_visual_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conftest import commit
+
+    root = library_repo(tmp_path, monkeypatch, REAL_UX)
+    commit(root, "library change")
+    after = write_clean_browser(root, route="/account")
+    planned = ship_library(root, (root / "PLAN.md").read_text(), after)
+    assert planned is not None and "2 or more routes" in planned
+    unplanned = ship_library(root, "", after)
+    assert unplanned is not None and unplanned.startswith("Look review: no record")
+
+
+def test_ship_needs_no_surface_routes_beside_an_unchanged_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conftest import commit, git
+    from test_ui_quality import UNCHANGED_UX, write_pair
+
+    root = library_repo(tmp_path, monkeypatch, UNCHANGED_UX)
+    commit(root, "library change shown unchanged")
+    base = git(root, "rev-parse", "origin/main").strip()
+    write_pair(root, base, git(root, "rev-parse", "HEAD").strip())
+    after = (root / ".hard-eng/browser/after-390.png").read_bytes()
+    unchanged = ship_library(root, (root / "PLAN.md").read_text(), after)
+    assert unchanged is not None and unchanged.startswith("Look review: no record")
+
+
+def part(pad: int, route: str) -> dict[str, object]:
+    return {
+        "key": ["main", "li", "", "ul", 0, 1, 0],
+        "at": "Name",
+        "padding": [pad, pad, pad, pad],
+        "gap": 8,
+        "radius": 0,
+        "offset": 0,
+        "route": route,
+    }
+
+
+def test_ship_refuses_drift_between_two_captured_screens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
+    folder = root / ".hard-eng/browser"
+    write_clean_browser(root, name="a", route="/account")
+    write_clean_browser(root, name="b", route="/account")
+    for name, pad in (("a", 12), ("b", 16)):
+        for path in folder.glob(f"{name}-*.json"):
+            data = json.loads(path.read_text())
+            data["measured"] = {"parts": [part(pad, "/account")]}
+            path.write_text(json.dumps(data))
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None
+    assert re.search(r"a-\d+\.png and b-\d+\.png", problem)
+
+
+def test_the_measured_verdict_fails_on_drift_and_names_both_images(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_proof
+    from conftest import git
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
+    folder = root / ".hard-eng/browser"
+    digests = []
+    for name, pad in (("a", 12), ("b", 16)):
+        write_clean_browser(root, name=name, route="/account")
+        for path in folder.glob(f"{name}-*.json"):
+            data = json.loads(path.read_text())
+            data["measured"] = {"parts": [part(pad, "/account")]}
+            path.write_text(json.dumps(data))
+            digests.append(data["sha256"])
+    head = git(root, "rev-parse", "HEAD").strip()
+    verdict, text = ui_proof.measure_verdict(root, head, digests)
+    assert verdict == "Fail"
+    assert re.search(r"a-\d+\.png and b-\d+\.png", text)

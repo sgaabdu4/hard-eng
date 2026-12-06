@@ -31,7 +31,7 @@ Authority: The maintainer chose the pin in the session ("go with your recomendat
 
 ## Acceptance + steps
 
-- [x] The hot-path scan reports every expected finding again → `tests/test_hot_paths.py::test_exact_reported_inputs_keep_all_expected_findings` (existing; failed on `develop` with 1.188.0) passes.
+- [x] The hot-path scan reports every expected finding again → `tests/test_hot_paths_reviewer_inputs.py::test_exact_reported_inputs_keep_all_expected_findings` (existing; failed on `develop` with 1.188.0) passes.
 - [x] A Semgrep command runs 1.187.0 even when a newer version exists → `tests/test_tool_pins.py::test_a_python_scanner_runs_its_exact_version` and `tests/test_tool_pins.py::test_the_semgrep_pin_waits_on_a_dated_hold_for_the_parser_bug`.
 - [x] A pinned scanner is not looked up → `tests/test_tool_pins.py::test_a_check_makes_no_release_lookup` (issue 870 pinned every other tool the same way, so no scanner has a lookup now).
 

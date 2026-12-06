@@ -673,6 +673,8 @@ def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_lis
     ui_measure.write_record(project, images[1], 1280, [], "/kpi", measured=held)
     import hashlib
 
+    import look_pictures
+
     digest = hashlib.sha256(images[1].read_bytes()).hexdigest()
     listed, fails = look_records.earlier_findings(
         project,
@@ -680,6 +682,7 @@ def test_an_earlier_measured_item_of_an_image_that_is_not_in_this_run_is_not_lis
         [("image-1.png", images[1].name, digest)],
         judged_rule_names(),
         {"image-1.png": held},
+        look_pictures.Pictures.read(project),
     )
     assert listed == []
     assert fails == []
@@ -849,3 +852,13 @@ def test_a_carried_clean_record_ends_the_list_of_an_older_findings_record(
     log = install_agent(tmp_path, "claude", 1, good_answer(1))
     run_look(project, "codex", [image])
     assert EARLIER not in prompt_of(log)
+
+
+def test_the_empty_share_of_the_first_screen_is_a_measured_value() -> None:
+    import look_facts
+
+    shown = look_facts.measured_text(values(texts=[text_fact("Row")], empty_share=0.8))
+    assert "empty area: 80% of the first screen of main holds no text" in shown
+    assert "empty area" not in look_facts.measured_text(
+        values(texts=[text_fact("Row")])
+    )

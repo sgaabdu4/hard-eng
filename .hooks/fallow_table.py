@@ -37,6 +37,7 @@ FALLOW_KEYS = {
     "duplicates.normalization": "equal",
     "duplicates.minCorpusSizeForShingleFilter": "free",
     "duplicates.minCorpusSizeForTokenCache": "free",
+    "duplicates.tests": "equal",
     "similarCode.threshold": "limit",
     "similarCode.minLines": "limit",
     "similarCode.ignore": "patterns",

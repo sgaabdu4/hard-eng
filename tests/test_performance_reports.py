@@ -12,9 +12,9 @@ import debt
 import gate_config
 import pytest
 import reports
-import scan_findings
 from conftest import SOURCE
 from gate_config import Gate, Group
+from test_scan_findings import PRINTED_ELSEWHERE
 
 
 def write_json(path: Path, data: object) -> Path:
@@ -550,7 +550,7 @@ def test_gate_config_accepts_new_performance_reports_serially_and_debt_refuses_t
     gate_config.validate_performance(group)
     assert debt.recordable(gate) is False
     assert report_type in reports.FINDING_READERS
-    assert report_type not in scan_findings.PRINTED_ELSEWHERE
+    assert report_type not in PRINTED_ELSEWHERE
 
     gate["parallel"] = True
     with pytest.raises(ValueError, match="serially"):
@@ -740,8 +740,8 @@ def test_performance_xcode_rejects_focused_test_filters_and_wrapper_scripts(
 def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import gate_runner
     import performance_reports
+    import suite_filters
 
     stub_dir = tmp_path / "sysbin"
     stub_dir.mkdir()
@@ -811,7 +811,7 @@ def test_performance_xcode_allows_and_pins_direct_and_inline_commands(
 
     def capture_filters(cmd: list[str], directory: Path, language: str | None) -> None:
         seen_segments.append(cmd)
-        gate_runner.reject_test_filters(cmd, directory, language)
+        suite_filters.reject_test_filters(cmd, directory, language)
 
     for command, expected in cases:
         result = performance_reports.prepare_performance_gate(
@@ -837,8 +837,8 @@ def test_performance_xcode_rejects_repo_local_path_shadowing(
 ) -> None:
     import os
 
-    import gate_runner
     import performance_reports
+    import suite_filters
 
     (tmp_path / "hard-eng.gates.json").write_text("{}")
     package = tmp_path / "ios"
@@ -881,7 +881,7 @@ def test_performance_xcode_rejects_repo_local_path_shadowing(
                 command,
                 package,
                 "swift",
-                gate_runner.reject_test_filters,
+                suite_filters.reject_test_filters,
             )
 
 

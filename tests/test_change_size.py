@@ -878,3 +878,68 @@ def test_gitlab_pipeline_starter_is_not_exempt_from_plan(
     monkeypatch.setenv("CI_MERGE_REQUEST_IID", "7")
     monkeypatch.setenv("GITLAB_USER_LOGIN", "dependabot[bot]")
     assert change_size.dependency_bot_needs_no_plan({"uv.lock"}, False) is False
+
+
+SOURCE_PATH = ".agents/skill-sources/lib"
+
+
+def library_with_two_commits(tmp_path: Path) -> tuple[Path, str, str]:
+    library = tmp_path / "library"
+    library.mkdir()
+    git(library, "init", "-q")
+    git(library, "config", "user.name", "Fixture")
+    git(library, "config", "user.email", "fixture@example.invalid")
+    (library / "a.txt").write_text("one")
+    first = commit(library, "one")
+    (library / "a.txt").write_text("two")
+    return library, first, commit(library, "two")
+
+
+def pinned_submodule(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    """A branch whose base pins a submodule at its first commit and whose checkout is at the first commit; the two commits."""
+    for name, value in (
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "protocol.file.allow"),
+        ("GIT_CONFIG_VALUE_0", "always"),
+    ):
+        monkeypatch.setenv(name, value)
+    library, first, second = library_with_two_commits(tmp_path)
+    sized_branch(repository)
+    git(repository, "switch", "-q", "main")
+    git(repository, "submodule", "add", "-q", str(library), SOURCE_PATH)
+    git(repository / SOURCE_PATH, "checkout", "-q", first)
+    commit(repository, "pin the first commit")
+    git(repository, "switch", "-q", "work")
+    git(repository, "rebase", "-q", "main")
+    git(repository, "submodule", "update", "-q", "--init")
+    return first, second
+
+
+def test_a_submodule_checkout_that_differs_from_the_record_asks_for_no_plan(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, second = pinned_submodule(repository, tmp_path, monkeypatch)
+    git(repository / SOURCE_PATH, "checkout", "-q", second)
+    small, reason = change_size.size_verdict(repository)
+    assert small
+    assert f"git submodule update --init -- {SOURCE_PATH}" in reason
+
+
+def test_a_submodule_with_a_change_inside_it_still_needs_a_plan(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, second = pinned_submodule(repository, tmp_path, monkeypatch)
+    git(repository / SOURCE_PATH, "checkout", "-q", second)
+    (repository / SOURCE_PATH / "a.txt").write_text("my edit")
+    assert not change_size.size_verdict(repository)[0]
+
+
+def test_a_submodule_pointer_that_the_branch_moved_still_needs_a_plan(
+    repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, second = pinned_submodule(repository, tmp_path, monkeypatch)
+    git(repository / SOURCE_PATH, "checkout", "-q", second)
+    commit(repository, "pin the second commit")
+    assert not change_size.size_verdict(repository)[0]

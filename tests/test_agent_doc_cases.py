@@ -762,7 +762,9 @@ def test_design_research_counts_the_rule_lines_pooled_over_the_reads_of_either_c
     root, base = case_fixture(tmp_path, "design-research-established-app")
     save_plan(root, RESEARCHED)
     lines = long_lines(DESIGN_REFERENCE)
-    label = next(line for line in lines if line.startswith("- Label each reference"))
+    label = next(
+        line for line in lines if line.startswith("- Label each outside reference")
+    )
     flip = next(line for line in lines if line.startswith("5. Recommend = pick one"))
     path = ".agents/skills/he-plan/references/design-research.md"
     both = judge_design_research(

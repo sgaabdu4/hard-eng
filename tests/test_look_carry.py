@@ -527,6 +527,7 @@ def earlier_texts(
 ) -> list[str]:
     """The listed texts of a findings record's Fail line `fail`, read at the next head; `pairs` gives this run's pictures, by default image-1.png (desktop) and image-2.png (tablet)."""
     import look
+    import look_pictures
     import look_records
     from test_look import judged_rule_names, next_head
 
@@ -542,7 +543,9 @@ def earlier_texts(
     )
     next_head(project)
     new_head = git(project, "rev-parse", "HEAD").strip()
-    found, _ = look_records.earlier_findings(project, new_head, pairs, [rule], {})
+    found, _ = look_records.earlier_findings(
+        project, new_head, pairs, [rule], {}, look_pictures.Pictures([])
+    )
     return [text for _, text in found]
 
 

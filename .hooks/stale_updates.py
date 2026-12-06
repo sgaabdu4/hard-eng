@@ -933,16 +933,19 @@ def drop_launcher_entries(root: Path) -> None:
 def settle_main(main: Path, own: bool) -> None:
     import hook_chain
 
-    target = hook_chain.locate(main, "post-checkout")[1]
-    place, name, _ = worktree_place(main, target)
-    if place == "loose" and hook_chain.is_own(main, target):
-        hide(main, name)
-    elif (
-        place == "ignored" and target.is_file() and not hook_chain.is_own(main, target)
-    ):
-        unhide(main, name)
-    elif place == "tracked" and own:
-        give_back(main, target, name)
+    for hook in hook_chain.WORKTREE_HOOKS:
+        target = hook_chain.locate(main, hook)[1]
+        place, name, _ = worktree_place(main, target)
+        if place == "loose" and hook_chain.is_own(main, target):
+            hide(main, name)
+        elif (
+            place == "ignored"
+            and target.is_file()
+            and not hook_chain.is_own(main, target)
+        ):
+            unhide(main, name)
+        elif place == "tracked" and own:
+            give_back(main, target, name)
     if own:
         drop_launcher_entries(main)
 

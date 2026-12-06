@@ -76,22 +76,6 @@ def last_result(root: Path) -> str:
     return result.read_text().strip() if result.is_file() else "none recorded yet"
 
 
-def stale_error(root: Path, revision: str) -> ValueError:
-    if update_running(root):
-        return ValueError(
-            f"Hard Eng update to newer verified revision {revision} is still running in the "
-            f"background ({LOG_FILE}). Wait for it to finish without starting another update, "
-            "then reverify before shipping or claiming completion."
-        )
-    from update_pr import next_step
-
-    return UpdateNeeded(
-        f"Hard Eng freshness check found newer verified revision {revision}. "
-        f"Last update result: {last_result(root).rstrip('.')}. {next_step(root)} "
-        "Shipping stays blocked until this branch contains the current Hard Eng; then reverify."
-    )
-
-
 @contextmanager
 def source_reader(root: Path) -> Generator[Callable[[str], str | None]]:
     """One Git process gives the source revision at each ref when it is asked."""

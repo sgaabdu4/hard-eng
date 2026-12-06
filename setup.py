@@ -845,7 +845,9 @@ def install(root: Path, previous: Path | None = None) -> None:
 
     changes, links, hook, launcher, deleted = plan_install(root, previous)
     names = sorted({*changes, *links, *deleted})
-    worktree, worktree_launcher = hook_chain.worktree_hook(root)
+    worktree_hooks = [
+        hook_chain.worktree_hook(root, name)[0] for name in hook_chain.WORKTREE_HOOKS
+    ]
     names += hook_chain.committed_hook_names(
         root,
         [
@@ -854,10 +856,13 @@ def install(root: Path, previous: Path | None = None) -> None:
                 launcher
                 in {hook_chain.CHAINED_LAUNCHER, hook_chain.HUSKY_CHAINED_LAUNCHER},
             ),
-            (
-                worktree,
-                hook_chain.foreign_hook(root, worktree)
-                or hook_chain.keeps_copy(worktree),
+            *(
+                (
+                    worktree,
+                    hook_chain.foreign_hook(root, worktree)
+                    or hook_chain.keeps_copy(worktree),
+                )
+                for worktree in worktree_hooks
             ),
         ],
     )
@@ -877,7 +882,9 @@ def install(root: Path, previous: Path | None = None) -> None:
     hook.parent.mkdir(parents=True, exist_ok=True)
     hook.write_text(launcher)
     hook.chmod(0o755)
-    install_planned_hook(root, (str(worktree), worktree_launcher))
+    for name in hook_chain.WORKTREE_HOOKS:
+        worktree, worktree_launcher = hook_chain.worktree_hook(root, name)
+        install_planned_hook(root, (str(worktree), worktree_launcher))
     if kept:
         print(hook_chain.KEPT)
     from dependency_graph import dependency_review_guidance

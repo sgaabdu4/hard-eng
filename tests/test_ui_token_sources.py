@@ -92,7 +92,7 @@ def test_a_mixed_stylesheet_gets_a_token_gap_line_that_says_why(tmp_path: Path) 
         ".card {\n  margin: var(--spacing-3);\n}\n"
     )
     (root / "DESIGN.md").write_text(
-        "---\ncolors:\n  brand: '#123456'\nspacing:\n  s3: 12px\n---\n# Fixture\n"
+        "---\ncolors:\n  brand: '#123456'\nspacing:\n  s3: 12px\nrounded:\n  none: 0px\n---\n# Fixture\n"
     )
     message = refusal(root)
     assert "the DESIGN.md colour #123456 is missing from the token files" in message
@@ -116,7 +116,7 @@ def test_a_bare_number_in_an_extra_group_matches_a_token_length_but_is_never_mis
 ):
     """HE-UI-SOURCE: a Dart double that DESIGN.md holds as a bare number in its own group matches the token file; a z-index or an opacity there is no missing length; a token length that DESIGN.md lacks is still refused."""
     design = (
-        "---\ncolors:\n  ink: '#101010'\nlayout:\n  navWidth: 80\n"
+        "---\ncolors:\n  ink: '#101010'\nspacing:\n  none: 0px\nrounded:\n  none: 0px\nlayout:\n  navWidth: 80\n"
         "zIndex:\n  modal: 50\nopacity:\n  disabled: 0.4\n---\n# Design\n"
     )
     dart = "class Layout {\n  static const double navWidth = 80;\n  static const ink = Color(0xFF101010);\n}\n"

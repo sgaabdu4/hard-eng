@@ -2,11 +2,12 @@
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from datetime import datetime
 from operator import itemgetter
 from pathlib import Path
 
@@ -18,8 +19,10 @@ from local_edits import refusal_reason
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
-from release_history import StaleRelease, ordered
+from release_history import COMMIT_ID, StaleRelease, ordered, reached_main
 from submodules import update_submodules
+from update_gates import validate_gates
+from update_notices import newer_notice, stale_error
 from update_runner import (
     REPAIR_SUBJECT,
     commit_update,
@@ -27,15 +30,12 @@ from update_runner import (
     known_failure,
     rebase_sessions,
     remember_failure,
-    stale_error,
     tree_entries,
     undo_hooked_commit,
     update_attempt,
     update_blocker,
     uv_run,
 )
-
-COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 
 UPSTREAM = "sgaabdu4/hard-eng"
 REPOSITORY = f"https://github.com/{UPSTREAM}.git"
@@ -122,48 +122,71 @@ def verified_revision(revision: str) -> bool:
     )
 
 
+def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
+    """Each commit of upstream main after `previous`, newest first, as its id and the time it reached main."""
+    return reached_main(
+        previous,
+        lambda page: github_json(
+            f"repos/{UPSTREAM}/commits?sha=main&per_page=100&page={page}"
+        ),
+    )
+
+
 def latest_verified(previous: str) -> str | None:
     if not upstream_moved(previous):
         return None
-    page = 1
-    while True:
-        commits = github_json(
-            f"repos/{UPSTREAM}/commits?sha=main&per_page=100&page={page}"
-        )
-        if not isinstance(commits, list):
-            raise TypeError("GitHub commits response must be a list")
-        if not commits:
-            return None
-        for commit in commits:
-            if not isinstance(commit, dict):
-                raise TypeError("GitHub commit must be an object")
-            revision = commit["sha"]
-            if revision == previous:
-                return None
-            if not isinstance(revision, str) or not COMMIT_ID.fullmatch(revision):
-                raise ValueError("GitHub returned an invalid commit")
-            if verified_revision(revision):
-                return revision
-        page += 1
+    return next(
+        (
+            revision
+            for revision, _ in newer_commits(previous)
+            if verified_revision(revision)
+        ),
+        None,
+    )
 
 
-def require_current(root: Path) -> None:
-    """Check installed-scaffold freshness without changing verified work."""
+def moment(text: str | None, what: str) -> datetime:
+    if not text:
+        raise ValueError(f"the time {what} is unknown")
+    return datetime.fromisoformat(text)
+
+
+def newer_revisions(previous: str, opened: str | None) -> tuple[str | None, str | None]:
+    """The newest verified revision after `previous`, and the newest verified one published before the pull request opened at `opened`."""
+    if not upstream_moved(previous):
+        return None, None
+    cutoff = moment(opened, "the pull request was opened")
+    newest = None
+    for revision, published in newer_commits(previous):
+        before = moment(published, "a newer commit was made") < cutoff
+        if (newest is not None and not before) or not verified_revision(revision):
+            continue
+        newest = newest or revision
+        if before:
+            return newest, revision
+    return newest, None
+
+
+def freshness_notice(root: Path, opened: str | None) -> str | None:
+    """The notice for a newer verified revision that came after the pull request opened at `opened`, or None. Raises when a newer verified revision came before it, or when the installed revision is not a published, verified commit."""
     marker = root / SOURCE_FILE
     if not marker.exists():
-        return
+        return None
     try:
         metadata = json.loads(marker.read_text())
         previous = metadata.get("revision") if isinstance(metadata, dict) else None
         if not isinstance(previous, str) or not COMMIT_ID.fullmatch(previous):
             raise ValueError("installed revision is not a published commit")
-        revision = latest_verified(previous)
+        if not verified_revision(previous):
+            raise ValueError("installed revision has no passing Hard Eng check")
+        newest, before = newer_revisions(previous, opened)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         raise ValueError(
             f"Hard Eng freshness could not be verified: {error}"
         ) from error
-    if revision is not None:
-        raise stale_error(root, revision)
+    if before is not None:
+        raise stale_error(root, before)
+    return None if newest is None else newer_notice(root, newest)
 
 
 def fetch_sources(temporary: Path, revision: str, previous: str) -> tuple[Path, Path]:
@@ -625,37 +648,6 @@ def install_planned_hook(root: Path, hook: tuple[str, str]) -> bool:
     target.write_text(content)
     target.chmod(0o755)
     return True
-
-
-GATE_CHECK = """import sys
-sys.path.insert(0, sys.argv[1])
-from gate_config import parse_config
-from gitleaks_scan import validate_current_files_gate
-config = parse_config(sys.stdin.read())
-gates = config['shared'] + [gate for group in config['packages'] for gate in group['checks']]
-for gate in gates:
-    validate_current_files_gate(gate.get('role'), gate['command'])
-"""
-
-
-def validate_gates(root: Path, source: Path, changes: dict[str, str | None]) -> None:
-    """Upstream CI proved the hooks; pre-push and CI run the project's gates on the commit."""
-    name = "hard-eng.gates.json"
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", GATE_CHECK, str(source / ".hooks")],
-        input=changes.get(name) or (root / name).read_text(),
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
-    if result.returncode:
-        sys.stderr.write(result.stderr)
-        reason = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[
-            -1
-        ]
-        raise ValueError(f"the updated hooks reject {name}: {reason}")
 
 
 def repair_current_hook(root: Path, previous: str) -> str:

@@ -316,7 +316,7 @@ flowchart LR
 - **Stop-hook quick checks:** Run format, lint, types, and current-files Gitleaks (plus install/`generated` when needed). Dart analyzes changed files first and escalates on findings or config/deletion edits.
 - **Fast `pre-push`:** Enforces local `challenge` first, caches remote base lookups in one call, reads `.gitmodules` instead of walking trees, skips absent ADR scans, and runs local-cache `gitleaks` outside CI.
 - **Advisory audits:** `python3 .hooks/hard-eng.py bloat-audit` ranks test-only modules and thin wrappers; `python3 .hooks/hard-eng.py bug-audit` ranks bug-fix hotspots lacking property-based tests.
-- **Mutation reports:** Report-only mutation pass flags untested changed lines after pre-push (`pre_push_mutation_seconds`: 120 s). Run anytime via `python3 .hooks/hard-eng.py mutation --base <ref>`.
+- **Mutation reports:** Report-only mutation pass flags untested changed lines after pre-push, or in the CI tests job under `pre_push_checks: "ci"` (`pre_push_mutation_seconds`: 120 s). Run anytime via `python3 .hooks/hard-eng.py mutation --base <ref>`.
 - **New worktrees:** Symlinks ignored `.env*`, `.claude/settings.local.json`, and `CLAUDE.local.md`; copies ignored hook folders; initializes submodules.
 
 </details>
@@ -343,7 +343,7 @@ More detail: [gates](.agents/skills/he/references/gates.md) · [testing](.agents
 | **Session start** | Last update status + background update + idle branch and Rust build cleanup. |
 | **Shell / tool hooks** | Blocks foreground sleep polling ([HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll)) and unguarded `gh`/`glab` merges (PreToolUse + Codex rules). Claude Code also adds preview notes to Artifact calls and warns after 3 repeated tool failures. |
 | **Agent stops** | Plan handoff validation + quick checks on this session's edits. |
-| **`git push`** | Blocks direct base pushes and enforces local `challenge` on big `Complete`-plan branches. Runs isolated worktree checks (or, when `pre_push_checks` is `"ci"` on branch and remote base, commit-history secrets, newly pushed plan/text/local `Complete` UI checks, plus quick checks and mutation when budgeted). |
+| **`git push`** | Blocks direct base pushes and enforces local `challenge` on big `Complete`-plan branches. Runs isolated worktree checks (or, when `pre_push_checks` is `"ci"` on branch and remote base, commit-history secrets, newly pushed plan/text/local `Complete` UI checks, with no mutation report: the CI tests job prints it). |
 | **`git worktree add`** | Symlinks ignored local env/settings, copies ignored hook folders, initializes submodules. |
 | **CI (GitHub / GitLab)** | Affected packages, dependents, and shared scans; blocks merges on any failure. |
 
@@ -380,6 +380,7 @@ flowchart LR
 | `python3 .hooks/hard-eng.py text-walls` | List UI text over caps (`--stdin` for server-built strings). |
 | `python3 .hooks/hard-eng.py hot-paths` | List `HE-HOT-PATH` and SQL RLS findings. |
 | `python3 .hooks/hard-eng.py tool-pins` | In this repository: list each pinned tool that trails its newest stable release, unless a dated hold names it. |
+| `python3 .hooks/hard-eng.py shard-times <run folder or junit file>...` | Rewrite `hard-eng.shard-times.json`, the shard weights, from the mean time of each test file in CI runs; a file in no run keeps its weight or scales by size. |
 | `python3 .hooks/hard-eng.py bloat-audit` | Rank test-only modules, thin wrappers, and pass-through candidates. |
 | `python3 .hooks/hard-eng.py bug-audit` | Rank surviving bug-fix hotspots lacking property-based tests. |
 | `python3 .hooks/hard-eng.py mutation --base <ref>` | Flag untested changed lines via small injected faults. |

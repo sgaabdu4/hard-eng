@@ -6,6 +6,8 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from ui_shape import GEOMETRY_LIMITS, GEOMETRY_RULES, MEMO_JS, geometry_script
+
 LIMITS = {
     "text_px": 11,
     "control_px": 44,
@@ -30,10 +32,11 @@ LIMITS = {
     "request_hold_ms": 150,
     "action_quiet_ms": 500,
     "action_reaction_ms": 1000,
+    "settle_ms": 3000,
     "blank_frames": 2,
     "remount_window_ms": 1000,
     "revisit_text_share": 0.5,
-}
+} | GEOMETRY_LIMITS
 NO_REACH_CONTROLS = (
     "a control in a page bar (a sticky or pinned header, nav or footer, or one at least "
     f"{LIMITS['page_bar_share']:.0%} as wide as the page at its top or bottom), a toolbar, a menu bar or a tab list"
@@ -46,8 +49,9 @@ PROOF_KINDS = {
     "No clutter": ("measured", "judgement"),
     "Hierarchy": ("measured", "judgement"),
     "Alignment": ("measured", "judgement"),
-    "Spacing": ("judgement",),
+    "Spacing": ("measured", "judgement"),
     "Design system": ("judgement",),
+    "Craft": ("judgement",),
     "Messages": ("judgement",),
     "States": ("test",),
     "Time": ("test",),
@@ -69,20 +73,20 @@ ITEM_KINDS = {
 }
 MEASURED_KINDS = frozenset(ITEM_KINDS) - {"judgement"}
 FINDING_RULES = {
-    "competing-buttons": "Hierarchy",
-    "unequal-buttons": "Hierarchy",
-    "accent-colours": "Hierarchy",
-    "heading-hierarchy": "Hierarchy",
-    "duplicate-buttons": "No clutter",
-    "extra-text": "No clutter",
-    "field-control": "No clutter",
-    "shared-edge": "Alignment",
-    "chosen-row": "Alignment",
-    "press-style": "Design system",
-    "blank-main": "States",
-    "frame-remount": "States",
-    "page-loading": "States",
-}
+    rule: owner
+    for owner, rules in (
+        ("Hierarchy", "competing-buttons unequal-buttons accent-colours"),
+        ("Hierarchy", "heading-hierarchy"),
+        ("No clutter", "duplicate-buttons extra-text field-control"),
+        ("Alignment", "shared-edge chosen-row"),
+        ("Design system", "press-style"),
+        ("States", "blank-main frame-remount page-loading layout-shift"),
+        ("Accessibility", "text-size tap-size contrast link-size label axe"),
+        ("Widths", "overflow wrapped-label clipped-control clipped-chrome"),
+        ("Performance", "fetch-waterfall"),
+    )
+    for rule in rules.split()
+} | GEOMETRY_RULES
 DECORATION = '[aria-hidden="true"],[role=img]'
 COLOUR_JS = (
     "const rgb = (() => { const cv = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true }); "
@@ -187,24 +191,17 @@ const modals = [...document.querySelectorAll("dialog,[aria-modal=true]")].filter
 const modal = modals.length ? modals[modals.length - 1] : null;
 const shown = (el) => drawn(el) && (!modal || modal.contains(el));
 """
-AXE_TAGS = "wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa"
-AXE_NAMES = {
-    "color-contrast": "contrast",
-    "target-size": "link-size",
-    "button-name": "label",
-    "input-button-name": "label",
-    "link-name": "label",
-    "label": "label",
-    "select-name": "label",
-    "image-alt": "label",
-}
 MEASURE_SCRIPT = """(async () => {
 const LIMITS = LIMITS_JSON;
 const found = [];
-if (!window.__heHold || !window.__heFrames) return JSON.stringify({ found: [{ rule: "request-delay-missing" }], measured: {} });
+if (!window.__heHold || !window.__heFrames) return JSON.stringify({ found: [], measured: {}, missing: "request delay" });
+const busyNow = () => document.getAnimations().filter((a) => a.playState === "running" && Number.isFinite(a.effect && a.effect.getComputedTiming().endTime));
+const settleBy = performance.now() + LIMITS.settle_ms;
+for (let busy = busyNow(); busy.length && performance.now() < settleBy; busy = busyNow()) {
+  await Promise.race([Promise.all(busy.map((a) => a.finished.catch(() => null))), new Promise((done) => setTimeout(done, settleBy - performance.now()))]);
+}
 SHOWN_JSFN
-const decorated = DECORATED_JSFN;
-const visible = (el) => !decorated(el) && shown(el);
+MEMO_JS
 COLOUR_JSFN
 HIDE_JSFN
 const opaque = (c) => { const v = rgb(c); return v.length >= 3 && (v.length < 4 || v[3] > 0.1); };
@@ -241,7 +238,7 @@ const selectName = (el) => {
 };
 const shownText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
 const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
-const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^["']./.test(getComputedStyle(el, p).content));
+const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^(["']).+\\1$/.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
   const px = parseFloat(getComputedStyle(el).fontSize);
@@ -301,7 +298,7 @@ const textOnLine = (el) => {
 const controlFacts = new Map();
 const buttonLinks = new Set();
 for (const el of controls) {
-  const b = el.getBoundingClientRect();
+  const b = tapBox(el);
   const link = isLink(el);
   const sentence = link && inSentence(el);
   const asButton = link && el.matches("a[href]") && boxed(el) && !(sentence && textOnLine(el)) && !inNavBar(el);
@@ -433,11 +430,11 @@ for (const [parent, members] of groups) {
   const pad = parseFloat(getComputedStyle(block).paddingLeft);
   const row = parent.getBoundingClientRect();
   const ps = getComputedStyle(parent);
-  const framed = (opaque(ps.backgroundColor) && ps.backgroundColor !== getComputedStyle(block).backgroundColor) || (ps.borderTopWidth !== "0px" && ps.borderTopStyle !== "none");
+  const isFramed = (s, up) => (opaque(s.backgroundColor) && s.backgroundColor !== up.backgroundColor) || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none"); const framed = isFramed(ps, getComputedStyle(block));
   const left = framed ? row.left : Math.min(...members.map((m) => m.getBoundingClientRect().left));
   const stacked = (c) => { const r = c.getBoundingClientRect(); return r.bottom <= row.top + 1 || r.top >= row.bottom - 1; };
   const siblings = [...block.children].filter((c) => c !== parent && visible(c) && ownText(c) && stacked(c));
-  const textLefts = siblings.map((c) => { const r = document.createRange(); r.selectNodeContents(c); return r.getBoundingClientRect().left; });
+  const textLefts = siblings.map((c) => { if (isFramed(getComputedStyle(c), getComputedStyle(block))) return c.getBoundingClientRect().left; const r = document.createRange(); r.selectNodeContents(c); return r.getBoundingClientRect().left; });
   const edges = new Set([left, ...textLefts].map((x) => Math.round(x - box.left - pad)));
   if (edges.size > 1) found.push({ rule: "shared-edge", at: name(block), edges: [...edges] });
 }
@@ -859,13 +856,18 @@ for (const el of rounded) {
   const key = fact && JSON.stringify(fact);
   if (fact && !seenRadii.has(key)) { seenRadii.add(key); radii.push(fact); }
 }
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+GEOMETRY_JS
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, empty_share: emptyShare, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
 
-def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
-    script = MEASURE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
+def measure_script(
+    actions: Sequence[tuple[int, str]] = (), scale: dict[str, list[float]] | None = None
+) -> str:
+    script = MEASURE_SCRIPT.replace("MEMO_JS", MEMO_JS).replace(
+        "LIMITS_JSON", json.dumps(LIMITS)
+    )
     script = script.replace("ACTIONS_JSON", json.dumps(list(actions)))
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
@@ -878,6 +880,7 @@ def measure_script(actions: Sequence[tuple[int, str]] = ()) -> str:
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
     script = script.replace("CHOSEN_ROW_JS", chosen_row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
+    script = script.replace("GEOMETRY_JS", geometry_script(scale or {}))
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
 
 
@@ -920,32 +923,19 @@ def same_element_script(axe_selectors: list[str], paths: list[str]) -> str:
     )
 
 
-def axe_findings(output: str) -> list[dict[str, object]]:
-    """The violations of an axe run, one finding for each element."""
-    data = json.loads(output[output.index("{") :])["data"]
-    return [
-        {
-            "rule": AXE_NAMES.get(item["id"], item["id"]),
-            "at": ", ".join(node["target"][-1:]),
-        }
-        for item in data["violations"]
-        for node in item["nodes"]
-    ]
-
-
 def checkout_state(root: Path) -> dict[str, object]:
-    """The commit a capture was taken from and whether the checkout had uncommitted changes."""
+    """The commit a capture was taken from and whether the checkout had a change that can change the screen."""
+    from capture_fresh import screen_dirty
 
-    def git(*args: str) -> str:
-        done = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
-        )
-        return done.stdout.strip() if done.returncode == 0 else ""
-
-    return {
-        "commit": git("rev-parse", "HEAD"),
-        "dirty": bool(git("status", "--porcelain")),
-    }
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commit = done.stdout.strip() if done.returncode == 0 else ""
+    return {"commit": commit, "dirty": screen_dirty(root, commit)}
 
 
 def _route_without_emails(route: str) -> str:

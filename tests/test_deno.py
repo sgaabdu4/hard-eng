@@ -18,6 +18,7 @@ import gate_config
 import gate_runner
 import pytest
 import reports
+import suite_filters
 import tool_setup
 import whole_project
 from conftest import commit, init
@@ -405,7 +406,7 @@ def test_deno_switch_offs_and_untrusted_json(tmp_path: Path) -> None:
         "src/mod_test.ts",
     ):
         with pytest.raises(ValueError, match="Focused test selection"):
-            gate_runner.reject_test_filters(["deno", "test", flag], root, "deno")
+            suite_filters.reject_test_filters(["deno", "test", flag], root, "deno")
 
     audit_ok = tmp_path / "audit-ok.txt"
     audit_ok.write_text("No known vulnerabilities found\n")

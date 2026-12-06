@@ -7,7 +7,6 @@ from typing import TextIO
 from dart_test_report import failure_summary
 from fallow_report import located
 
-PRINTED_ELSEWHERE = {"deptry", "lighthouse-ci", "osv", "osv-image", "performance-junit"}
 READ_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError)
 # Semgrep prints this when its own engine rejects a rule file and a weaker check takes over.
 SEMGREP_FELL_BACK = "semgrep-core rule validation failed"

@@ -2,7 +2,6 @@
 
 import fcntl
 import os
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -11,6 +10,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, TextIO
 
@@ -38,10 +38,8 @@ from forge import is_ci_env
 from gate_config import Gate, GateConfig, Group, Report, nonproduction_source
 from generated_marks import generated_sources
 from project_files import keeping, stop_keeping
-from project_setup import package_script_arguments as test_arguments
 from python_setup import (
-    leave_out_children,
-    pytest_options,
+    leave_out_tests,
     require_import_contract,
     validate_pyrefly,
 )
@@ -63,17 +61,6 @@ CONFIGURED: list[Group] = []
 CHANGED_DART: dict[str, list[str]] = {}
 RECORDING = threading.Event()
 TEST_REPORTS = {"python-tests", "lcov-tests", "dart-tests", "xcode-tests"}
-SUITE_FILTERS = {
-    "python": "--lf --last-failed --deselect --stepwise --sw --ignore --ignore-glob",
-    "javascript": "--test-only --test-name-pattern --test-skip-pattern --testNamePattern "
-    "--testPathPattern --testPathPatterns --testPathIgnorePatterns --grep --fgrep "
-    "--changed --onlyChanged --findRelatedTests --related --onlyFailures "
-    "--shard --project --selectProjects",
-    "dart": "--name --plain-name --tags --exclude-tags --total-shards --shard-index",
-    "deno": "--filter --ignore --changed --related --shard --retry "
-    "--permit-no-files --no-check --no-lock --no-config --no-run --fail-fast "
-    "-c --config --lock --lock-write --import-map --doc-only",
-}
 
 
 def validate_typing(
@@ -91,42 +78,6 @@ def validate_typing(
         from deno_setup import validate_deno_config
 
         validate_deno_config(directory, ROOT, children)
-
-
-def reject_test_filters(
-    command: list[str], directory: Path, language: str | None
-) -> None:
-    if language == "swift":
-        return swift_setup.reject_test_filters(command)
-    arguments = test_arguments(command, directory)
-    short_flags: tuple[str, ...] = ("-n", "-N", "-t", "-x")
-    if language == "python":
-        short_flags = ()
-        for index, argument in enumerate(arguments):
-            if Path(argument).name in {"pytest", "py.test"}:
-                arguments = arguments[index + 1 :]
-                arguments += shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
-                arguments += pytest_options(directory)
-                short_flags = ("-k", "-m")
-                break
-    elif language == "javascript":
-        short_flags = ("-t", "-g", "-f")
-    elif language == "deno":
-        short_flags = ()
-    long_flags = SUITE_FILTERS.get(language or "", SUITE_FILTERS["dart"]).split()
-    for argument in arguments:
-        if (
-            argument.split("=", 1)[0] in long_flags
-            or argument.startswith(short_flags)
-            or (language == "python" and "::" in argument)
-        ):
-            raise ValueError(
-                f"Focused test selection is not allowed in the full-suite gate: {argument}"
-            )
-    if language == "deno":
-        from deno_setup import reject_deno_test_targets
-
-        reject_deno_test_targets(command, arguments)
 
 
 def production_files(
@@ -290,6 +241,8 @@ def prepare_reports(
         raise ValueError("Reports must be separate package files")
     report_path = paths[0]
     if tests:
+        from suite_filters import reject_test_filters
+
         coverage_path = paths[1]
         expected_sources = production_files(directory, group, groups=groups)
         reject_test_filters(command, directory, group["language"])
@@ -299,6 +252,7 @@ def prepare_reports(
         raise ValueError("Import Linter must run all configured contracts")
     if scanner in {"performance-junit", "performance-dart", "performance-xcode"}:
         from performance_reports import prepare_performance_gate
+        from suite_filters import reject_test_filters
 
         command = prepare_performance_gate(
             scanner, command, directory, group.get("language"), reject_test_filters
@@ -318,6 +272,8 @@ def run_gate(
     related_base: str | None = None,
 ) -> bool:
     """Run a gate under its own limit and record how long a pass took."""
+    import gate_memory
+    from gate_schedule import gate_memory_bytes
     from process_group import install_key, note_install
 
     key = gate_times.gate_key(group, gate, related_base)
@@ -329,7 +285,8 @@ def run_gate(
     if files is not None and changed_dart_pass(group, gate, files, limit, groups):
         return False
     started = time.monotonic()
-    failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
+    with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
+        failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
     if not RECORDING.is_set():
         from debt import judge
 
@@ -352,7 +309,7 @@ def changed_dart_pass(
     groups: list[Group] | None,
 ) -> bool:
     """A quick check passes the Dart analysis on its changed files alone; a finding there leaves the verdict, and each record, to the package run."""
-    from gate_schedule import DART_ANALYSIS
+    from dart_changed import DART_ANALYSIS
 
     if gate["command"] not in DART_ANALYSIS:
         return False
@@ -571,7 +528,7 @@ def run_limited_gate(
             )
         command = leave_out_copies(
             ROOT,
-            leave_out_children(ROOT, command, group, gate),
+            leave_out_tests(ROOT, command, group, gate, related_base is not None),
             group,
             every_group(groups),
             timeout,
@@ -690,6 +647,8 @@ def proven_elsewhere(base: str | None, quick: bool = False) -> bool:
 @keeping("freshness")
 def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool | None:
     """Gate chains of separate packages overlap; None when dependency setup failed."""
+    import gate_memory
+    from compiler_twin import same_compiler
     from gate_config import parse_config
     from gate_schedule import run_checks
 
@@ -697,13 +656,23 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     FAILED_GATES.clear()
     config = parse_config((ROOT / "hard-eng.gates.json").read_text())
     CONFIGURED[:] = config["packages"]
-    return run_checks(
+    peaks, observed = gate_memory.scheduling(ROOT, related)
+    twin = None if RECORDING.is_set() else partial(same_compiler, ROOT)
+    result = run_checks(
         [(group, gate) for group in groups for gate in group["checks"]],
         lambda group, gate: run_gate(
             group, gate, timeout, output_lock, groups, related
         ),
         config["packages"],
+        peaks,
+        observed,
+        twin,
+        lambda group, gate: FAILED_GATES.append(
+            gate_times.gate_key(group, gate, related)
+        ),
     )
+    gate_memory.report_peaks(ROOT, related)
+    return result
 
 
 def merging_in_workflow(shard: str | None) -> bool:
@@ -730,7 +699,7 @@ def check(
     from gate_config import load_groups, parse_config
     from gate_times import gate_budget
     from process_group import (
-        ci_edits,
+        ci_duties,
         clean_start,
         leaves_full_check_to_ci,
         read_installed,
@@ -801,7 +770,7 @@ def check(
         failed |= verify_plan and change_size.plan_skips(
             ROOT, base, groups, int(started)
         )
-        failed |= not quick and ci_edits(ROOT, base)
+        failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:
@@ -833,8 +802,8 @@ def before_gates(groups: list[Group], quick: bool, base: str | None) -> None:
         if note := change_size.commit_note(ROOT):
             print(note)
     elif base:
+        from dart_changed import changed_dart
         from gate_config import changed_files
-        from gate_schedule import changed_dart
 
         CHANGED_DART.update(changed_dart(ROOT, groups, changed_files(ROOT, base)))
 
@@ -972,6 +941,7 @@ DELIVER_COMMANDS = frozenset(
         "ci-usage",
         "hot-paths",
         "tool-pins",
+        "shard-times",
         "pr-text",
         "text-walls",
         "ui-library",

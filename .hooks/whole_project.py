@@ -538,6 +538,28 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         from ci_secret_upload import SECRET_UPLOAD_HEADER
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
+    ai_candidates = [
+        name
+        for name in sources
+        if not name.startswith(UNOWNED)
+        and not is_test_path(PurePosixPath(name))
+        and (
+            name.endswith(".py")
+            or PurePosixPath(name).suffix
+            in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+        )
+        and ("openai" in texts[name] or "anthropic" in texts[name])
+    ]
+    if ai_candidates:
+        from ai_retries import AI_RETRY_HEADER, ai_retry_hits
+
+        if retry_hits := ai_retry_hits(texts, ai_candidates):
+            kinds.append((AI_RETRY_HEADER, retry_hits))
+    if any(name.startswith(".agents/plugins/") for name in texts):
+        from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
+
+        if plugin_hits := agy_plugin_hits(root, texts):
+            kinds.append((AGY_PLUGIN_HEADER, plugin_hits))
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in found)])
         for header, found in kinds

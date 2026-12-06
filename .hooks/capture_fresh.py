@@ -12,8 +12,16 @@ TAKING_FILES = frozenset(
     (
         ".hooks/browser.py",
         ".hooks/ui_measure.py",
+        ".hooks/ui_axe.py",
         ".hooks/ui_flash.py",
         ".hooks/ui_rows.py",
+        ".hooks/ui_shape.py",
+        ".hooks/ui_spacing.py",
+        ".hooks/ui_alignment.py",
+        ".hooks/ui_motion.py",
+        ".hooks/ui_sprawl.py",
+        ".hooks/ui_tokens.py",
+        ".hooks/ui_exempt.py",
         ".hooks/tool_setup.py",
     )
 )
@@ -32,10 +40,10 @@ CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
 PLAN_FOLDERS: dict[tuple[str, str], set[Path]] = {}
 
 
-def ui_patterns(root: Path) -> list[str]:
+def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
     try:
         shipping = json.loads((root / "hard-eng.gates.json").read_text())["shipping"]
-        patterns = shipping["ui_paths"]
+        patterns = shipping[key]
     except (OSError, ValueError, KeyError, TypeError):
         return []
     return [item for item in patterns if isinstance(item, str)]
@@ -99,6 +107,45 @@ def committed_plan_folders(root: Path, head: str) -> set[Path]:
             if is_plan_path(Path(name))
         } - {Path(".")}
     return PLAN_FOLDERS[key]
+
+
+def status_entries(raw: str) -> list[tuple[str, str]]:
+    """Each path in `git status --porcelain -z` output with its status code, with both names of a rename or copy."""
+    found: list[tuple[str, str]] = []
+    entries = iter(raw.split("\0"))
+    for entry in entries:
+        if len(entry) < 4:
+            continue
+        found.append((entry[:2], entry[3:]))
+        if entry[0] in ("R", "C"):
+            found.append((entry[:2], next(entries, "")))
+    return [(code, path) for code, path in found if path]
+
+
+def screen_dirty(root: Path, head: str) -> bool:
+    """Whether a changed file that is not screen-neutral, or an untracked one under `ui_paths`, is in the checkout; committed UI code cannot import an untracked file outside `ui_paths` without failing the build. One git status."""
+    done = subprocess.run(
+        ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    entries = status_entries(done.stdout if done.returncode == 0 else "")
+    if not entries:
+        return False
+    patterns = ui_patterns(root)
+    names = [
+        name
+        for code, name in entries
+        if code != "??" or any(fnmatch.fnmatchcase(name, item) for item in patterns)
+    ]
+    folders = (
+        committed_plan_folders(root, head)
+        if head and any(Path(name).suffix.lower() in CAPTURES for name in names)
+        else set()
+    )
+    return any(not screen_neutral(name, patterns, folders) for name in names)
 
 
 def carry_changes(

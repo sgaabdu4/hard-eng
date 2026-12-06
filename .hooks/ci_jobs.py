@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 from argparse import ArgumentParser, ArgumentTypeError, Namespace
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import redirect_stdout, suppress
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -424,28 +424,58 @@ def migrate_runner_variable(content: str) -> str:
     return content
 
 
+def lacks_history_scan(config: Mapping[str, object]) -> bool:
+    shared = config.get("shared")
+    return config.get("scan_git_history", True) is False or not any(
+        isinstance(gate, dict) and gate.get("role") == "secrets-history"
+        for gate in (shared if isinstance(shared, list) else [])
+    )
+
+
+def is_sharded(config: Mapping[str, object]) -> bool:
+    packages = config.get("packages")
+    return any(
+        isinstance(gate, dict) and "shards" in gate
+        for package in (packages if isinstance(packages, list) else [])
+        if isinstance(package, dict)
+        for gate in (package.get("checks") or [])
+    )
+
+
+def needs_workflow(gap: str) -> str:
+    return f"a workflow that runs `hard-eng.py check` on every pull request: {gap}"
+
+
 def load_checked_policy(
     root: Path, config: GateConfig, workflow_checked: bool = False
 ) -> None:
-    """Load the shipping policy; leaving the push check to CI needs that CI and a commit secret scan. A run inside the workflow needs no check of the workflow."""
+    """Load the shipping policy; leaving the push check to CI needs that CI and a commit secret scan. A run inside the workflow needs no check of the workflow. A policy without the key runs the full check here, and one line says that setup writes it."""
     from shipping import ShippingError, load_policy
 
     policy = load_policy(root)
-    if policy is None or policy["pre_push_checks"] != "ci":
+    if policy is None:
         return
-    if config.get("scan_git_history", True) is False or not any(
-        gate.get("role") == "secrets-history" for gate in config["shared"]
+    shipping = config.get("shipping")
+    if (
+        policy["pre_push_checks"] == "local"
+        and isinstance(shipping, dict)
+        and "pre_push_checks" not in shipping
     ):
+        print(
+            'Hard Eng: shipping pre_push_checks is not set, so the full check runs here. Setup writes "ci" once the project has the Hard Eng CI workflow and the secrets-history gate.',
+            file=sys.stderr,
+        )
+    if policy["pre_push_checks"] != "ci":
+        return
+    if lacks_history_scan(config):
         raise ShippingError(
             'shipping pre_push_checks "ci" needs the secrets-history gate and '
             "scan_git_history on: pre-push still scans the pushed commits for secrets"
         )
-    sharded = any("shards" in g for p in config["packages"] for g in p["checks"])
-    if not workflow_checked and (gap := ci_check_gap(root, sharded)):
+    if not workflow_checked and (gap := ci_check_gap(root, is_sharded(config))):
         raise ShippingError(
-            f'shipping pre_push_checks "ci" needs a workflow that runs `hard-eng.py check` '
-            f"on every pull request: {gap}. Branch protection cannot be read offline, "
-            "so it is not checked"
+            f'shipping pre_push_checks "ci" needs {needs_workflow(gap)}. '
+            "Branch protection cannot be read offline, so it is not checked"
         )
 
 
@@ -613,7 +643,6 @@ def shell_runs_it(raw: str, text: str, start: int) -> bool:
 
 def step_runs_check(job: object, step: object, scope: str = "") -> bool:
     """The step runs `check` whole, or the one `scope` of its shards, and neither the job, the step nor the shell line turns a failure into a pass."""
-    from ci_setup import HARD_ENG_CHECK_COMMAND
     from workflow_blocking import SAFE_FALSE
 
     if not isinstance(job, dict) or not isinstance(step, dict):
@@ -694,16 +723,45 @@ def ci_check_gap(root: Path, sharded: bool = False) -> str | None:
         from gitlab_ci import gitlab_ci_check_gap
 
         return gitlab_ci_check_gap(root, sharded)
+    return workflow_gap(
+        parse_workflows(
+            {path.name: path.read_text() for path in project_workflows(root)}
+        ),
+        sharded,
+    )
+
+
+PR_TEXT = ".github/workflows/pr-text.yml"
+HARD_ENG_CHECK_COMMAND = re.compile(r"\.hooks/hard-eng\.py\s+check(?=\s|$)[^\n;|&]*")
+
+
+def is_project_workflow(relative: str) -> bool:
+    return PurePosixPath(relative).suffix in {".yml", ".yaml"} and relative != PR_TEXT
+
+
+def project_workflows(root: Path) -> list[Path]:
+    return [
+        path
+        for path in (root / ".github/workflows").glob("*")
+        if path.is_file() and is_project_workflow(path.relative_to(root).as_posix())
+    ]
+
+
+def parse_workflows(texts: dict[str, str]) -> dict[str, object]:
+    """Each workflow text that is valid YAML, by file name."""
     import yaml
 
-    from ci_setup import project_workflows
-
     loaded: dict[str, object] = {}
-    for path in project_workflows(root):
+    for name, text in texts.items():
         try:
-            loaded[path.name] = yaml.safe_load(path.read_text())
+            loaded[name] = yaml.safe_load(text)
         except yaml.YAMLError:
             continue
+    return loaded
+
+
+def workflow_gap(loaded: dict[str, object], sharded: bool) -> str | None:
+    """Why no workflow runs the check on every pull request, or None when one does; one judge for a checkout and for a revision."""
     gap = "no workflow in .github/workflows runs it on every pull_request, directly or by calling the one that has only workflow_call"
     for name, workflow in loaded.items():
         if not runs_whole_check(workflow, sharded):

@@ -60,7 +60,7 @@ from shipping import (
 )
 from submodules import update_submodules
 from tool_setup import DART_CACHE, TOOL_OWNER
-from update import require_current
+from update import freshness_notice
 
 OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 GITHUB_SSH_PREFIX = re.compile(r"(?:ssh://)?git@github\.com[:/]")
@@ -551,12 +551,11 @@ def push_checks(
     checkout: Path,
     environment: dict[str, str],
     base: str | None,
-    policy: ShippingPolicy,
     ci: bool,
     passed: bool,
     target: str | None = None,
 ) -> int:
-    """The checks of one pushed revision; CI runs the full check when the base leaves it there, so only the commit secret scan stays."""
+    """The checks of one pushed revision; CI runs the full check and the mutation report when the base leaves them there, so only the commit secret scan stays."""
     if ci:
         scan = ["check", "--commit-secrets", *(["--base", base] if base else [])]
         named = {PUSH_TARGET: target} if target and target != base else {}
@@ -567,12 +566,8 @@ def push_checks(
             "the pushed commits passed the secret scan.",
             flush=True,
         )
-        # Mutation runs on installed dependencies, which the quick check installs.
-        if base is None or not policy["pre_push_mutation_seconds"]:
-            return 0
-        check = push_check("", base, True)
-    else:
-        check = push_check(runner_text(checkout), base, passed)
+        return 0
+    check = push_check(runner_text(checkout), base, passed)
     if returncode := run_hard_eng(checkout, check, environment):
         return returncode
     return int(report_gate_edits(checkout, environment))
@@ -632,18 +627,15 @@ def check_pushes(root: Path) -> int:
         except ValueError as error:
             raise ValueError(with_look_problem(root, revision, base, error)) from error
         passed, earlier = spared(root, revision, base)
-        if passed and not earlier and not policy["pre_push_mutation_seconds"]:
+        ci = base_leaves_checks_to_ci(root, policy, remote_tips)
+        mutates = bool(policy["pre_push_mutation_seconds"]) and not ci
+        if passed and not earlier and not (mutates and base is not None):
             continue
         if base_environment is None:
             warn_ssh(root)
             base_environment = snapshot_environment(root)
         environment = base_environment.copy()
-        ci = base_leaves_checks_to_ci(root, policy, remote_tips)
-        scan_only = (
-            ci
-            and (base is None or not policy["pre_push_mutation_seconds"])
-            and not package_in_submodule(root, revision)
-        )
+        scan_only = ci and not package_in_submodule(root, revision)
         with snapshot(
             root, revision, environment, not scan_only, fields[0]
         ) as checkout:
@@ -651,7 +643,6 @@ def check_pushes(root: Path) -> int:
                 checkout,
                 environment,
                 base,
-                policy,
                 ci,
                 passed,
                 remote_tips.get(policy["base"]) if ci else None,
@@ -659,7 +650,8 @@ def check_pushes(root: Path) -> int:
                 if (number := stop_number(returncode)) is not None:
                     print(stopped_line(number), flush=True)
                 return returncode
-            if base is not None and (limit := policy["pre_push_mutation_seconds"]):
+            if mutates and base is not None:
+                limit = policy["pre_push_mutation_seconds"]
                 began = time.monotonic()
                 arguments = ["mutation", "--base", base, "--in-place"]
                 run_hard_eng(
@@ -964,11 +956,11 @@ def run(
     plan_path = (target / plan).resolve() if plan else None
     if plan_path is not None and not plan_path.is_relative_to(target):
         raise ValueError("Use the selected task's plan inside its worktree")
-    if stage in {"ready", "merge"}:
-        require_current(target)
     with reading_newer_policy_keys() if stage == "cleanup" else nullcontext():
         shipment, landed = stage_proof(target, plan_path, pr_url, stage, verify)
     if stage in {"ready", "merge"} and not landed:
+        if notice := freshness_notice(target, shipment.opened_at):
+            print(notice)
         pass_review(shipment)
     if shipment.rule_note:
         print(shipment.rule_note)

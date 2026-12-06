@@ -1,0 +1,113 @@
+"""`look prepare`: take every capture that the UI evidence check still needs at HEAD, then run `look` once on the set."""
+
+import argparse
+from pathlib import Path
+
+from ui_needs import (
+    RouteGroup,
+    UiEvidence,
+    group_page,
+    head_evidence,
+    missing_text,
+)
+
+SESSION = "look-prepare"
+
+
+def _parse(argv: list[str]) -> tuple[argparse.Namespace, dict[str, str]]:
+    from ui_proof import ROUTE_PARAM, on_route
+
+    parser = argparse.ArgumentParser(prog="hard-eng.py look prepare")
+    parser.add_argument("--url", required=True, help="Base URL of the running app")
+    parser.add_argument(
+        "--route",
+        action="append",
+        default=[],
+        metavar="ROUTE=PAGE",
+        help="A real page for a plan route with a [name] part, such as '/c/[id]=/c/abc'",
+    )
+    parser.add_argument(
+        "--state", help="A saved sign-in from `browser signin`, passed to every capture"
+    )
+    parser.add_argument("--host", choices=("claude", "codex", "agy"))
+    args = parser.parse_args(argv)
+    given: dict[str, str] = {}
+    for item in args.route:
+        route, _, page = item.partition("=")
+        if not (ROUTE_PARAM.search(route) and page.startswith("/")):
+            raise ValueError(
+                f"look prepare: --route takes ROUTE=PAGE for a route with a [name] part, not {item}"
+            )
+        if not on_route(page, route):
+            raise ValueError(
+                f"look prepare: the page {page} is not on the route {route}"
+            )
+        given[route] = page
+    return args, given
+
+
+def _evidence(root: Path) -> UiEvidence:
+    found = head_evidence(root)
+    if isinstance(found, UiEvidence):
+        if found.groups:
+            return found
+        reason = "this change is native; take native screenshots, then run `look`"
+    else:
+        reason = (
+            f"fix this first: {found}"
+            if found
+            else "no visible UI change needs a capture"
+        )
+    raise ValueError(f"look prepare: {reason}")
+
+
+def _images(root: Path, groups: tuple[RouteGroup, ...]) -> list[str]:
+    """One clean capture set of each group, the prepared one when it is clean."""
+    from browser import WIDTHS
+
+    folder = root / ".hard-eng/browser"
+    names = [
+        group.name if group.name in group.clean else next(iter(group.clean))
+        for group in groups
+    ]
+    return [
+        str(folder / f"{name}-{width}.png")
+        for name in dict.fromkeys(names)
+        for width in WIDTHS
+    ]
+
+
+def prepare(root: Path, argv: list[str]) -> int:
+    import browser
+    from look import look_command
+
+    args, given = _parse(argv)
+    missing = [group for group in _evidence(root).groups if group.problem]
+    pages = [(group, group_page(group.routes, given)) for group in missing]
+    if unset := [group.routes[0] for group, page in pages if page is None]:
+        raise ValueError(
+            "look prepare: give a real page for "
+            + ", ".join(f"--route '{route}=<page>'" for route in unset)
+        )
+    for group, page in pages:
+        url = f"{args.url.rstrip('/')}{page}" if page else args.url
+        argv = [
+            "capture",
+            url,
+            "--session",
+            SESSION,
+            "--name",
+            group.name,
+            *(["--state", args.state] if args.state else []),
+        ]
+        if code := browser.browser_command(root, argv):
+            return code
+    found = _evidence(root)
+    if missing := [group for group in found.groups if group.problem]:
+        raise ValueError(
+            f"look prepare: {missing_text(found.head, missing, found.saved_sign_ins)}"
+        )
+    if found.drift:
+        raise ValueError(f"look prepare: {found.drift}")
+    host = ["--host", args.host] if args.host else []
+    return look_command(root, [*host, *_images(root, found.groups)])

@@ -13,10 +13,13 @@ import forge
 import gitlab_ci
 from ci_cache import TOOL_DIRECTORIES, report_cache_problems
 from ci_jobs import (
+    HARD_ENG_CHECK_COMMAND,
+    PR_TEXT,
     migrate_bun_version,
     migrate_runner_variable,
     migrate_swift_runner,
     migrate_tool_pins,
+    project_workflows,
 )
 from gate_config import GateConfig, Group, json_file
 from project_files import read_project_file
@@ -48,7 +51,6 @@ DART_COMMAND = re.compile(r"\bdart\s+(?:pub|test|analyze|compile|run|format)\b")
 BUN_TOOL_SPECIFICATION = re.compile(
     r"bun@(?:latest|\d+(?:\.\d+){0,2}(?:-[\w.-]+)?)(?:\+[\w.-]+)?"
 )
-HARD_ENG_CHECK_COMMAND = re.compile(r"\.hooks/hard-eng\.py\s+check(?=\s|$)[^\n;|&]*")
 PNPM_STEP_BLOCK = re.compile(r"(?m)^      - [^\n]*\n(?:        [^\n]*\n)*")
 PNPM_ENV_LINES = re.compile(
     r'(?m)^( +)echo "PNPM_CONFIG_STORE_DIR=[^\n]*\n +echo "PNPM_CONFIG_CACHE_DIR=[^\n]*\n'
@@ -774,18 +776,11 @@ def migrate_project_workflows(
 def configure_ci(
     root: Path, source: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
+    from ci_default import write_push_checks
+
     adapt_ci(root, source, config, changes)
     report_cache_problems(root, changes)
-
-
-def project_workflows(root: Path) -> list[Path]:
-    return [
-        path
-        for path in (root / ".github/workflows").glob("*")
-        if path.is_file()
-        and path.suffix in {".yml", ".yaml"}
-        and path != root / PR_TEXT
-    ]
+    write_push_checks(root, config, changes)
 
 
 def adapt_ci(
@@ -963,7 +958,6 @@ def push_base(root: Path, base: str | None) -> str | None:
     return gitlab_ci.resolve_push_base(root, base)
 
 
-PR_TEXT = ".github/workflows/pr-text.yml"
 GATES_FILE = "hard-eng.gates.json"
 
 

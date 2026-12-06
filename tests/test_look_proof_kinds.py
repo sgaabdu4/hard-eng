@@ -23,7 +23,7 @@ from test_look_carry import findings_answer
 project = pytest.fixture(look_project)
 MEASURED_ONLY = ("Accessibility", "Widths")
 TEST_ONLY = ("States", "Time", "Audit", "Performance")
-BOTH = ("No clutter", "Hierarchy", "Alignment")
+BOTH = ("No clutter", "Hierarchy", "Alignment", "Spacing")
 OWNER_LINE = re.compile(r"(\S[^:]*): (Pass|Fail|N/A) — (measured|test): (\S.*)")
 
 
@@ -351,7 +351,32 @@ JUDGED_BY_CODE = [
     ("shared-edge", "Alignment"),
     ("chosen-row", "Alignment"),
     ("unequal-buttons", "Hierarchy"),
+    ("off-scale-radius", "Design system"),
+    ("nested-radius", "Design system"),
+    ("radius-mix", "Design system"),
+    ("off-scale-space", "Spacing"),
+    ("uneven-gap", "Spacing"),
+    ("part-drift", "Spacing"),
+    ("near-edge", "Alignment"),
+    ("column-edge", "Alignment"),
+    ("cell-baseline", "Alignment"),
+    ("list-header-edge", "Alignment"),
+    ("leading-align", "Alignment"),
+    ("stacked-card-edges", "Alignment"),
+    ("same-style-facts", "Craft"),
+    ("type-scale", "Craft"),
+    ("corner-stripe", "Craft"),
+    ("motion-limits", "Design system"),
+    ("motion-guard", "Design system"),
+    ("runtime-class", "Design system"),
+    ("heading-sprawl", "Design system"),
+    ("page-scroll", "Craft"),
+    ("micro-label", "Craft"),
 ]
+
+
+def test_the_rules_that_code_and_the_reviewer_share_say_so() -> None:
+    assert all(kinds()[name] == ("measured", "judgement") for name in BOTH)
 
 
 @pytest.mark.parametrize(("finding", "rule"), JUDGED_BY_CODE)

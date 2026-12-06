@@ -136,3 +136,49 @@ def update_submodules(
         timeout=timeout,
         check=True,
     )
+
+
+def moved_pointers(tree: Path, old: str, new: str) -> list[tuple[str, str, str]]:
+    """The path, the old commit and the new commit of each submodule whose recorded commit differs between two revisions."""
+    listing = query(None, tree, "diff-tree", "-r", "-z", "--raw", old, new) or ""
+    parts = listing.split("\0")
+    moved = []
+    for meta, path in zip(parts[0::2], parts[1::2], strict=False):
+        before_mode, after_mode, before, after, _ = meta.lstrip(":").split(" ")
+        if before_mode == after_mode == "160000":
+            moved.append((path, before, after))
+    return moved
+
+
+def sync_moved(tree: Path, old: str, new: str) -> list[str]:
+    """Check out the newly recorded commit of each moved submodule whose checkout is clean and still at the commit the old revision recorded; one line for each submodule left alone."""
+    notices = []
+    for path, before, _ in moved_pointers(tree, old, new):
+        checkout = tree / path
+        if not (checkout / ".git").exists():
+            continue
+        head = query(None, checkout, "rev-parse", "HEAD")
+        status = query(None, checkout, "status", "--porcelain")
+        if head is None or head.strip() != before:
+            reason = "its checkout is not at the commit that the old HEAD recorded"
+        elif status is None or status.strip():
+            reason = "its checkout has local changes"
+        elif subprocess.run(
+            ["git", "submodule", "update", "--init", "--depth=1", "--", path],
+            cwd=tree,
+            capture_output=True,
+            check=False,
+        ).returncode:
+            reason = "git could not check out the new commit"
+        else:
+            continue
+        notices.append(f"Hard Eng: submodule {path} was not synced: {reason}.")
+    return notices
+
+
+if __name__ == "__main__":
+    import sys
+
+    top = Path((query(None, Path.cwd(), "rev-parse", "--show-toplevel") or ".").strip())
+    for notice in sync_moved(top, sys.argv[1], sys.argv[2]):
+        print(notice)

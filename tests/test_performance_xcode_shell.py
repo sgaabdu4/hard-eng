@@ -10,9 +10,9 @@ from collections.abc import Generator
 from pathlib import Path
 from types import ModuleType
 
-import gate_runner
 import performance_reports
 import pytest
+import suite_filters
 from gate_config import Gate, Group
 
 
@@ -71,7 +71,7 @@ def test_inline_sh_expands_tildes_once_blocks_globs_and_keeps_fd_redirections(
         ["sh", "-c", script],
         work,
         "swift",
-        gate_runner.reject_test_filters,
+        suite_filters.reject_test_filters,
     )
     assert pinned[:2] == ["/bin/sh", "-c"]
     assert "~" not in pinned[2]
@@ -168,7 +168,7 @@ def test_inline_sh_rejects_tilde_bundle_collisions_and_ambiguous_oldpwd(
             ["sh", "-c", script],
             work,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
 
 
@@ -203,7 +203,7 @@ def test_inline_sh_rejects_symlinked_bundle_directories_and_targets(
                 ["sh", "-c", script],
                 work,
                 "swift",
-                gate_runner.reject_test_filters,
+                suite_filters.reject_test_filters,
             )
 
 
@@ -273,19 +273,19 @@ def test_xcodebuild_requires_test_action_and_rejects_non_test_flags(
             command,
             tmp_path,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
     allowed = performance_reports.prepare_performance_gate(
         "performance-xcode",
         ["xcodebuild", "test-without-building", "-scheme", "Perf"],
         tmp_path,
         "swift",
-        gate_runner.reject_test_filters,
+        suite_filters.reject_test_filters,
     )
     assert allowed[1:] == ["test-without-building", "-scheme", "Perf"]
 
 
-def test_prepare_cleans_stale_bundle_while_static_validate_preserves_it(
+def test_prepare_cleans_a_stale_bundle(
     tmp_path: Path,
 ) -> None:
     stale = tmp_path / "coverage/Perf.xcresult"
@@ -300,13 +300,12 @@ def test_prepare_cleans_stale_bundle_while_static_validate_preserves_it(
             "xcrun xcresulttool get test-results summary --path coverage/Perf.xcresult > coverage/perf.json"
         ),
     ]
-    performance_reports.validate_xcode_performance_command(
-        command, tmp_path, gate_runner.reject_test_filters
-    )
-    assert stale.is_dir()
-
     performance_reports.prepare_performance_gate(
-        "performance-xcode", command, tmp_path, "swift", gate_runner.reject_test_filters
+        "performance-xcode",
+        command,
+        tmp_path,
+        "swift",
+        suite_filters.reject_test_filters,
     )
     assert not stale.exists()
 
@@ -385,7 +384,7 @@ def test_inline_sh_rejects_unquoted_home_tilde_when_home_unset(
             ["sh", "-c", "xcodebuild test -project ~/src/App.xcodeproj"],
             tmp_path,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
 
 
@@ -421,7 +420,7 @@ def test_rejects_unsafe_result_bundle_paths_without_deleting_checkout(
             direct,
             work,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
     with pytest.raises(
         ValueError,
@@ -432,7 +431,7 @@ def test_rejects_unsafe_result_bundle_paths_without_deleting_checkout(
             inline,
             work,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
     assert sentinel.read_text() == "keep"
     assert (work / "coverage").is_dir()
@@ -470,7 +469,7 @@ def test_rejects_project_ancestor_and_git_dirs_even_when_named_xcresult(
                     command,
                     target_dir,
                     "swift",
-                    gate_runner.reject_test_filters,
+                    suite_filters.reject_test_filters,
                 )
     with pytest.raises(
         ValueError, match="must not point to the project, home, or an ancestor"
@@ -494,7 +493,7 @@ def test_rejects_project_ancestor_and_git_dirs_even_when_named_xcresult(
         ],
         work,
         "swift",
-        gate_runner.reject_test_filters,
+        suite_filters.reject_test_filters,
     )
     assert prepared[1:] == [
         "test",
@@ -558,7 +557,7 @@ def test_inline_sh_allows_extra_rm_rf_operands_like_derived_data(
         ["sh", "-c", script],
         work,
         "swift",
-        gate_runner.reject_test_filters,
+        suite_filters.reject_test_filters,
     )
     assert not stale_bundle.exists()
     assert derived.exists()
@@ -595,7 +594,7 @@ def test_inline_sh_allows_extra_rm_rf_operands_like_derived_data(
                 ],
                 work,
                 "swift",
-                gate_runner.reject_test_filters,
+                suite_filters.reject_test_filters,
             )
     with pytest.raises(ValueError, match=r"dedicated \.xcresult bundle"):
         performance_reports.prepare_performance_gate(
@@ -611,7 +610,7 @@ def test_inline_sh_allows_extra_rm_rf_operands_like_derived_data(
             ],
             work,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
     assert (outside / "keep.txt").read_text() == "keep"
     assert (stale_bundle / "stale.txt").read_text() == "still-here"
@@ -670,7 +669,7 @@ def test_prepare_refuses_to_delete_git_tracked_xcresult_fixture(
                     command,
                     repo,
                     "swift",
-                    gate_runner.reject_test_filters,
+                    suite_filters.reject_test_filters,
                 )
     with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
         performance_reports._clean_xcode_bundles(
@@ -692,7 +691,7 @@ def test_prepare_refuses_to_delete_git_tracked_xcresult_fixture(
         ],
         repo,
         "swift",
-        gate_runner.reject_test_filters,
+        suite_filters.reject_test_filters,
     )
     assert not untracked.exists()
     assert (fixture / "Info.plist").read_text() == "tracked-fixture"
@@ -714,7 +713,7 @@ def test_prepare_refuses_case_insensitive_git_tracked_bundle(tmp_path: Path) -> 
                 ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target],
                 repo,
                 "swift",
-                gate_runner.reject_test_filters,
+                suite_filters.reject_test_filters,
             )
     assert (fixture / "Info.plist").read_text() == "tracked-fixture"
 
@@ -730,7 +729,7 @@ def test_prepare_refuses_case_insensitive_git_tracked_bundle(tmp_path: Path) -> 
         ],
         repo,
         "swift",
-        gate_runner.reject_test_filters,
+        suite_filters.reject_test_filters,
     )
     assert not glob_untracked.exists()
 
@@ -752,7 +751,7 @@ def test_prepare_refuses_extra_rm_rf_operand_with_tracked_files(tmp_path: Path) 
                 ],
                 repo,
                 "swift",
-                gate_runner.reject_test_filters,
+                suite_filters.reject_test_filters,
             )
     assert base_json.read_text() == '{"fixture": true}'
     assert (untracked / "Info.plist").read_text() == "stale-untracked"
@@ -776,7 +775,7 @@ def test_prepare_refuses_tracked_bundle_when_git_literal_pathspecs_set(
             ],
             repo,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
     assert (fixture / "Info.plist").read_text() == "tracked-fixture"
 
@@ -818,7 +817,7 @@ def test_prepare_refuses_unicode_alias_of_git_tracked_directory(
             ],
             repo,
             "swift",
-            gate_runner.reject_test_filters,
+            suite_filters.reject_test_filters,
         )
     assert (tracked / "file.txt").read_text() == "tracked-content"
     assert (untracked / "Info.plist").read_text() == "stale-untracked"
@@ -863,7 +862,7 @@ def test_prepare_preserves_git_config_safe_directory_while_stripping_overrides(
         ],
         repo,
         "swift",
-        gate_runner.reject_test_filters,
+        suite_filters.reject_test_filters,
     )
     assert not untracked.exists()
     assert len(captured) == 1
@@ -901,7 +900,7 @@ def test_prepare_refuses_tracked_file_even_with_untracked_hardlink_sibling(
                 ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target],
                 repo,
                 "swift",
-                gate_runner.reject_test_filters,
+                suite_filters.reject_test_filters,
             )
     assert tracked_file.read_text() == "tracked-file"
     assert early_alias.read_text() == "tracked-file"

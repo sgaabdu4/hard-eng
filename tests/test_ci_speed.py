@@ -759,3 +759,25 @@ def test_a_project_type_check_before_a_code_generation_gate_keeps_its_configured
         "generate",
         "types",
     ]
+
+
+@pytest.mark.parametrize("reader", ["fallow", "dart-decimate"])
+def test_a_parallel_coverage_reader_starts_after_the_tests_of_its_package(
+    reader: str,
+) -> None:
+    tests: Gate = {
+        "name": "tests",
+        "role": "tests",
+        "parallel": True,
+        "command": ["dart", "test", "--coverage=coverage"],
+    }
+    gate: Gate = {
+        "name": "dead-code-duplicates",
+        "role": "dead-code-duplicates",
+        "parallel": True,
+        "writes": False,
+        "command": [reader, "check", "."],
+        "report": {"type": reader, "path": f"coverage/{reader}.json"},
+    }
+    app: Group = {"path": "app", "language": "dart", "checks": [tests, gate]}
+    assert gate_schedule.waits((app, tests), (app, gate), {})

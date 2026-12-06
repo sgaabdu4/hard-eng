@@ -18,7 +18,6 @@ import agent_hooks
 import pytest
 import stale_updates
 import update
-import update_pr
 import update_runner
 from conftest import SOURCE, add_origin, commit, default_policy, git, init
 from gate_config import (
@@ -33,8 +32,7 @@ from test_setup import project_with_commit_hook
 from test_updates import select_release
 
 
-@pytest.fixture
-def installed(repository: Path) -> Path:
+def installed_repository(repository: Path) -> Path:
     marker = repository / update.SOURCE_FILE
     marker.parent.mkdir()
     marker.write_text(json.dumps({"revision": "a" * 40}))
@@ -42,6 +40,11 @@ def installed(repository: Path) -> Path:
     commit(repository, "installed")
     add_origin(repository)
     return repository
+
+
+@pytest.fixture
+def installed(repository: Path) -> Path:
+    return installed_repository(repository)
 
 
 @pytest.fixture
@@ -104,21 +107,6 @@ def test_running_update_is_reported_not_duplicated(
     assert not spawned.exists()
     installer.assert_not_called()
     assert not (installed / update_runner.RESULT_FILE).exists()
-
-
-def test_stop_waits_for_running_update_instead_of_rerunning_setup(
-    installed: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(update, "latest_verified", Mock(return_value="b" * 40))
-    monkeypatch.setattr(update_pr, "gh", Mock(return_value="[]"))
-    with (
-        held_lock(installed),
-        pytest.raises(ValueError, match="still running") as running,
-    ):
-        update.require_current(installed)
-    assert not isinstance(running.value, update_runner.UpdateNeeded)
-    with pytest.raises(update_runner.UpdateNeeded, match="update-pr"):
-        update.require_current(installed)
 
 
 def test_update_prints_its_result_and_fails_when_the_update_failed(

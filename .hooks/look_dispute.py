@@ -23,6 +23,7 @@ from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
 from look_passes import branch_point, read_notice
+from look_pictures import Pictures
 from look_records import CODE_STAMP, owner_prefixes
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line
@@ -36,6 +37,7 @@ RELIES = re.compile(r"(?i)^relies on\s*:\s*(.*?)\s*$")
 PREMISE = re.compile(r"(?i)^premise\s*:\s*(.*?)\s*$")
 NO_PREMISE = re.compile(r"(?i)^(none\b|$)")
 CITE_LINE = re.compile(r"(?i)cite (\d+) line (\d+)")
+QUERY_START = re.compile(r"[?#]")
 PLAIN_FILE = ("100644", "100755")
 PROMPT = (
     "Open each image in this folder with your image reader: {images}. A reviewer "
@@ -465,18 +467,12 @@ def frame_routes(
     frames: list[str],
     passed: list[tuple[Path, str]],
 ) -> dict[str, str]:
-    """The page path of each frame, from the capture record of the reviewed image file itself (its name and its digest), never from another capture of the same bytes."""
-    from ui_proof import browser_record_files
-
-    wanted: dict[tuple[str, str], str] = {}
+    """The page path of each frame, from the picture of the reviewed image file (see `look_records.Pictures`)."""
+    known = Pictures.read(root)
+    routes: dict[str, str] = {}
     for frame in frames:
         image, digest = image_of(record, frame, passed)
-        wanted[(image.name, digest)] = frame
-    routes: dict[str, str] = {}
-    for _, item in browser_record_files(root):
-        frame = wanted.get((str(item.get("image")), str(item.get("sha256"))))
-        if frame and isinstance(route := item.get("route"), str):
-            routes.setdefault(frame, route)
+        routes[frame] = known.route(image.name, digest)
     return routes
 
 
@@ -490,10 +486,23 @@ def pair_named(key: str, names: frozenset[str]) -> bool:
     return False
 
 
+def exact_route(captured: str, route: str) -> bool:
+    """Whether a captured page is the route itself and no page below it, its query and fragment aside; a `[name]` segment of the route matches one path segment."""
+    from ui_proof import ROUTE_PARAM
+
+    path = (QUERY_START.split(captured, maxsplit=1)[0].rstrip("/")) or "/"
+    wanted = route.rstrip("/") or "/"
+    if wanted == "/":
+        return path == "/"
+    pattern = "".join(
+        "[^/]+" if part.startswith("[") else re.escape(part)
+        for part in ROUTE_PARAM.split(wanted)
+    )
+    return re.fullmatch(pattern, path) is not None
+
+
 def placed_by(owned: list[Owner], route: str, shown: Item) -> str | None:
     """The place of the first Decision line that holds a real date, names the element (or, for a gap, the measured pair) exactly, and names the route of the image exactly; None when no line does."""
-    from ui_proof import exact_route
-
     key = folded(shown.element)
     for owner in owned:
         if (

@@ -11,7 +11,6 @@ import tempfile
 import threading
 import time
 import uuid
-import zlib
 from collections.abc import Callable, Generator, Mapping
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,6 +18,7 @@ from types import ModuleType
 from typing import override
 
 import pytest
+from png_reader import decode
 from tool_setup import package_spec
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -159,53 +159,6 @@ def open_sessions(browser: ModuleType, root: Path) -> str:
         check=False,
         env=browser.checkout_space(browser.output_folder(root)),
     ).stdout
-
-
-def paeth(left: int, above: int, corner: int) -> int:
-    guess = left + above - corner
-    nearest = min(abs(guess - value) for value in (left, above, corner))
-    for value in (left, above, corner):
-        if abs(guess - value) == nearest:
-            return value
-    raise AssertionError
-
-
-def decode(path: Path) -> tuple[int, int, list[bytes], int]:
-    data = path.read_bytes()
-    chunks: dict[bytes, bytes] = {}
-    position = 8
-    while position < len(data):
-        size = int.from_bytes(data[position : position + 4], "big")
-        kind = data[position + 4 : position + 8]
-        chunks.setdefault(kind, b"")
-        chunks[kind] += data[position + 8 : position + 8 + size]
-        position += size + 12
-    width, height = (
-        int.from_bytes(chunks[b"IHDR"][:4], "big"),
-        int.from_bytes(chunks[b"IHDR"][4:8], "big"),
-    )
-    step = {2: 3, 6: 4}[chunks[b"IHDR"][9]]
-    raw = zlib.decompress(chunks[b"IDAT"])
-    rows: list[bytes] = []
-    for y in range(height):
-        start = y * (width * step + 1)
-        kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + width * step])
-        above = rows[-1] if rows else bytes(width * step)
-        for x in range(len(line)):
-            left = line[x - step] if x >= step else 0
-            corner = above[x - step] if x >= step else 0
-            line[x] = (
-                line[x]
-                + [
-                    0,
-                    left,
-                    above[x],
-                    (left + above[x]) // 2,
-                    paeth(left, above[x], corner),
-                ][kind]
-            ) % 256
-        rows.append(bytes(line))
-    return width, height, rows, step
 
 
 def plain_step(root: Path, name: str, *arguments: str) -> str:

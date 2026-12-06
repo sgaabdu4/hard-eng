@@ -43,6 +43,12 @@ TREE = {
     ".hooks/look.py": "x = 1\n",
     ".hooks/browser.py": "x = 1\n",
     ".hooks/ui_measure.py": "x = 1\n",
+    ".hooks/ui_shape.py": "x = 1\n",
+    ".hooks/ui_spacing.py": "x = 1\n",
+    ".hooks/ui_alignment.py": "x = 1\n",
+    ".hooks/ui_motion.py": "x = 1\n",
+    ".hooks/ui_sprawl.py": "x = 1\n",
+    ".hooks/ui_tokens.py": "x = 1\n",
     ".hooks/tool_setup.py": "x = 1\n",
     "features/a/PLAN.md": "# A\n",
     "tests/test_app.py": "def test_a() -> None: ...\n",
@@ -110,6 +116,27 @@ def captured_then(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, s
     write_capture(root)
     change(root, files)
     return root, git(root, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize(
+    ("files", "dirty"),
+    [
+        ({"tests/test_report.py": "def test_r() -> None: ...\n"}, False),
+        ({"features/b/PLAN.md": "# B\n", "features/a/shot.png": "png"}, False),
+        ({"tests/test_app.py": "def test_c() -> None: ...\n"}, False),
+        ({"src/widgets/Card.tsx": "export {};\n"}, True),
+        ({"docs/report/template.html": "<p>report</p>\n"}, False),
+        ({"README.md": "# App changed\n"}, True),
+    ],
+)
+def test_only_a_file_that_can_change_the_screen_marks_a_capture_dirty(
+    tmp_path: Path, files: dict[str, str], dirty: bool
+) -> None:
+    root = ui_repo(tmp_path)
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    assert ui_measure.checkout_state(root)["dirty"] is dirty
 
 
 def test_a_capture_carries_across_a_commit_that_changes_only_plan_and_test_files(
@@ -314,12 +341,37 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
     assert problem is not None and ".hooks/tool_setup.py" in problem
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".hooks/ui_shape.py",
+        ".hooks/ui_spacing.py",
+        ".hooks/ui_alignment.py",
+        ".hooks/ui_motion.py",
+        ".hooks/ui_sprawl.py",
+        ".hooks/ui_tokens.py",
+    ],
+)
+def test_a_change_to_the_shape_script_voids_a_capture(
+    tmp_path: Path, name: str
+) -> None:
+    assert name in capture_fresh.TAKING_FILES
+    root, _ = captured_then(tmp_path, {name: "x = 2\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+
+
 def test_a_bun_reach_change_keeps_the_carried_capture(tmp_path: Path) -> None:
     root, _ = captured_then(tmp_path, {".hooks/bun_reach.py": "x = 2\n"})
     assert after_problem(root) is None
 
 
 INSTALL_ONLY_HOOK_FILES = {".hooks/bun_reach.py"}
+CHECKOUT_STATE_HOOK_FILES = {
+    ".hooks/capture_fresh.py",
+    ".hooks/plans.py",
+    ".hooks/update.py",
+}
 
 
 def reached_hook_files(run: Callable[[], object]) -> set[str]:
@@ -381,11 +433,25 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     (root / ".gitignore").write_text(".hard-eng/\n")
     commit(root, "base")
     threads = threading.active_count()
+    for name in ("ui_tokens", "ui_exempt"):
+        sys.modules.pop(name, None)
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert threading.active_count() == threads
-    assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES
+    assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES | {
+        ".hooks/capture_fresh.py"
+    }
     assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
     assert not INSTALL_ONLY_HOOK_FILES & capture_fresh.TAKING_FILES
+    assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES
+
+
+def test_the_dirty_flag_of_a_capture_reaches_only_the_screen_neutral_rule(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    (root / "README.md").write_text("# App changed\n")
+    reached = reached_hook_files(lambda: ui_measure.checkout_state(root))
+    assert reached == {".hooks/ui_measure.py", *CHECKOUT_STATE_HOOK_FILES}
 
 
 @pytest.mark.parametrize(
