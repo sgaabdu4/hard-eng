@@ -384,16 +384,21 @@ def command(reviewer: str, prompt: str, root: Path) -> list[str]:
 
 
 def without_host_markers() -> dict[str, str]:
-    """The host's environment without the markers that would make a nested agent think it is the host."""
+    """The environment of a reviewer that Hard Eng starts: the host's markers that would make it think it is the host are left out, and the reviewer mark is added, so its Stop hook does not judge its report as a turn for the person."""
+    from turn_text import REVIEWER
+
     return {
-        name: value
-        for name, value in os.environ.items()
-        if name != "CLAUDECODE"
-        and (name == "CODEX_HOME" or not name.startswith("CODEX_"))
-        and (
-            name == "AGY_CLI_DISABLE_AUTO_UPDATE"
-            or not name.startswith(("ANTIGRAVITY_", "AGY_"))
-        )
+        REVIEWER: "1",
+        **{
+            name: value
+            for name, value in os.environ.items()
+            if name != "CLAUDECODE"
+            and (name == "CODEX_HOME" or not name.startswith("CODEX_"))
+            and (
+                name == "AGY_CLI_DISABLE_AUTO_UPDATE"
+                or not name.startswith(("ANTIGRAVITY_", "AGY_"))
+            )
+        },
     }
 
 

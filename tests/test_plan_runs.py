@@ -51,11 +51,15 @@ def with_line(plan: str, line: str) -> str:
             "Ready",
         ),
         (
-            "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox, so the fake stays the only proof.\n",
+            'Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox, so the fake stays the only proof, "skip the bank run, they have no sandbox".\n',
             "Complete",
         ),
         (
-            "Real service: N/A — user, chat of 2026-11-14 at 14:05 and 16:30: the bank has no sandbox, so the fake stays the only proof.\n",
+            'Real service: N/A — user, chat of 2026-11-14 at 14:05 and 16:30: the bank has no sandbox, so the fake stays the only proof, "skip the bank run".\n',
+            "Complete",
+        ),
+        (
+            'Real service: N/A — user, chat: no staging account, "skip the real run, we have no staging account"\n',
             "Complete",
         ),
         (
@@ -76,6 +80,7 @@ def with_line(plan: str, line: str) -> str:
         "planned-run-can-name-the-fake",
         "the-user-skips-the-run",
         "the-place-of-the-decision-holds-clock-times",
+        "the-stop-hook-example-line",
         "evidence-can-start-with-the-word-pending",
         "evidence-can-say-that-the-fake-matches",
     ],
@@ -184,6 +189,58 @@ def test_a_complete_plan_from_before_the_real_service_rule_stays_valid(
         stage(tmp_path, bare + "\nReopened for new work.\n")
     monkeypatch.setattr(plans, "touched_since_update", last_edited_before_the_update)
     assert stage(tmp_path, bare) == "Complete"
+
+
+@pytest.mark.parametrize(
+    ("line", "status"),
+    [
+        (
+            "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox.\n",
+            "Complete",
+        ),
+        (
+            "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox, 'skip it'.\n",
+            "Ready",
+        ),
+    ],
+    ids=["no-quote", "single-quotes"],
+)
+def test_a_user_skip_that_quotes_no_words_of_the_person_fails(
+    tmp_path: Path, bare: str, line: str, status: str
+) -> None:
+    plan = with_line(bare, line)
+    with pytest.raises(ValueError, match="quotes none of the person's words"):
+        stage(tmp_path, plan if status == "Complete" else ready(plan))
+
+
+UNQUOTED_E2E = "E2E: N/A — user, chat of 2026-11-14: the journey needs a phone.\n"
+
+
+def test_a_user_skip_of_the_journey_quotes_the_person_too(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    plan = re.sub(r"(?m)^E2E:.*\n", UNQUOTED_E2E, completed_plan)
+    with pytest.raises(
+        ValueError, match="plan E2E says that the user decided"
+    ) as refusal:
+        stage(tmp_path, plan)
+    assert "`E2E: Required — <the journey>`, and run the journey" in str(refusal.value)
+    assert "<service>" not in str(refusal.value)
+    quoted = UNQUOTED_E2E.replace(".\n", ', "skip the phone journey".\n')
+    assert stage(tmp_path, re.sub(r"(?m)^E2E:.*\n", quoted, completed_plan)) == (
+        "Complete"
+    )
+
+
+def test_an_unchanged_complete_plan_with_an_unquoted_user_skip_stays_valid(
+    tmp_path: Path, bare: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = with_line(
+        bare, "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox.\n"
+    )
+    assert stage(tmp_path, plan, changed=False) == "Complete"
+    monkeypatch.setattr(plans, "touched_since_update", last_edited_before_the_update)
+    assert stage(tmp_path, plan) == "Complete"
 
 
 def test_an_unchanged_complete_plan_with_no_e2e_line_is_refused(
@@ -519,11 +576,11 @@ def _project_plan(
     ("reason", "named"),
     [
         (
-            "user, review note 15: the Supabase calls wait for the next release.",
+            'user, this session: the Supabase calls wait for the next release, "skip the Supabase run for now".',
             "Supabase",
         ),
         (
-            "user, review note 15: no run against the staging project by hand.",
+            'user, this session: no run against the staging project by hand, "no staging run by hand".',
             "staging",
         ),
     ],
@@ -578,7 +635,7 @@ def test_the_stop_hook_plan_check_and_an_unchanged_plan_leave_the_test_project_r
     """The quick check behind the Stop hook validates the plan without reading environments/; the full check reads it only for a plan the change holds."""
     import plan_runs
 
-    reason = "user, review note 15: no run against the staging project by hand."
+    reason = 'user, this session: no run against the staging project by hand, "no staging run by hand".'
     path = _project_plan(tmp_path, bare, reason, {"staging.json": STAGING})
 
     def no_read(_root: Path) -> dict[str, str]:

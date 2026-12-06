@@ -1,8 +1,10 @@
 """HE-SOURCE-COVERAGE: the form of a plan's Sources + coverage section; it proves no truth."""
 
+import re
 from collections.abc import Callable
 
 import plans
+from plan_runs import PERSON_QUOTE, skip_cases
 
 SECTION = "Sources + coverage"
 STATUSES = ("In scope", "Later", "Proposal", "Open")
@@ -19,8 +21,9 @@ ROWS = (
     f"that the sources name: {FORMS}"
 )
 ASK = "The plan is not Ready before the answer"
-PAUSE = "in Blockers of a Draft plan with `Handoff: Clarification`"
+PAUSE = "in Blockers, and set the plan to Draft with `Handoff: Clarification`"
 NO_READER = ("pending", "n/a", "none")
+ENTRY_END = re.compile(r';(?=(?:[^"]*"[^"]*")*[^"]*$)')
 LINES = {
     "Sources": (
         "each source the user gave, separated by `;`, each with the words `read "
@@ -131,15 +134,28 @@ def form_errors(sections: dict[str, str]) -> list[str]:
     ]
     if missing_lines:
         return missing_lines
-    entries = [entry.strip() for entry in sources[0].split(";") if entry.strip()]
+    entries = [entry.strip() for entry in ENTRY_END.split(sources[0]) if entry.strip()]
     unread = [entry for entry in entries if not read_state(entry)]
     if unread:
         return [
             (
-                f"source '{unread[0][:60]}' is not read in full; read it and write "
-                "`read in full`. If you cannot read a part, name that part in "
-                f"this entry and {PAUSE}. After the user excludes it, add "
-                "`excluded by the user` to this entry"
+                f"source '{unread[0][:60]}' is not read in full; read the parts that you have not read, and change "
+                "the entry to `<the source>, read in full`. If you cannot read a part, name that part in "
+                f"this entry and {PAUSE}. After the user excludes it in this session, add "
+                "`excluded by the user, \"<the person's own sentence that excludes "
+                'it>"` to this entry'
+            )
+        ]
+    unquoted = [
+        entry
+        for entry in entries
+        if "excluded by the user" in entry and not PERSON_QUOTE.search(entry)
+    ]
+    if unquoted:
+        return [
+            (
+                f"the source entry `{unquoted[0]}` says that the user excluded a "
+                f"part, but it quotes none of the person's words:{skip_cases('source')}"
             )
         ]
     reviewer = found["Reviewer"][0].lower()

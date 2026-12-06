@@ -22,7 +22,7 @@ Deliverables: one walkthrough video for the client.
 NO_SOURCES = "## Sources + coverage\nSources: N/A — the request is the only source.\n"
 EXCLUDED = PART.replace(
     "price sheet, read in full",
-    "price sheet, tabs 2 to 5 not read, excluded by the user in chat of 4 March",
+    'price sheet, tabs 2 to 5 not read, excluded by the user in chat of 4 March, "skip tabs 2 to 5; they are old"',
 )
 NAMED = PART.replace("Later — client, call", "Later — client (the owner), call")
 ONE_SOURCE = PART.replace("; price sheet, read in full", "").replace(
@@ -74,6 +74,11 @@ def test_a_ready_plan_passes_with_each_named_item_given_a_status(
             "price sheet, read in full",
             "price sheet, not read in full",
             "is not read in full",
+        ),
+        (
+            "price sheet, read in full",
+            "price sheet, tabs 2 to 5 not read, excluded by the user in chat of 4 March",
+            "quotes none of the person's words",
         ),
         (
             "Sources: client call of 3 March, read in full; price sheet, read in full.",
@@ -136,6 +141,7 @@ def test_a_ready_plan_passes_with_each_named_item_given_a_status(
         "no-sources-line",
         "source-not-read",
         "source-not-read-in-full",
+        "excluded-with-no-quote-of-the-person",
         "rows-under-no-sources",
         "no-reviewer-line",
         "no-second-reader-for-two-sources",

@@ -9,7 +9,7 @@ Journeys: [TODO: Each affected user role's end-to-end journey (in-app or across 
 
 ## Sources + coverage
 
-Sources: [TODO: HE-SOURCE-COVERAGE. On this one line: each source the user gave, separated by `;`, each with "read in full", or the part not read + "excluded by the user". Request is the only source → `N/A — reason`, and delete the `Reviewer:` line and the row line below.]
+Sources: [TODO: HE-SOURCE-COVERAGE. On this one line: each source the user gave, separated by `;`, each with "read in full", or the part not read + `excluded by the user` + the user's own sentence that excludes it, copied exactly, in double quotes, from the user's message in this session. Request is the only source → `N/A — reason`, and delete the `Reviewer:` line and the row line below.]
 Reviewer: [TODO: More than one source, or one large source → what a second reader found. It read only the sources + this plan, not your notes or this conversation. Else `N/A — reason`.]
 Deliverables: [TODO: Each thing you make for the client outside the repository (video, document), or `None`. Make none while a row is `Open` or a `Proposal` has no answer.]
 
@@ -60,7 +60,7 @@ Rules:
 Result: Pending
 Evidence: [TODO: Actual commands/results + limits before Complete]
 E2E: Required — [TODO: Journey + E2E test + expected proof; Complete needs Passed evidence (a local result, or a CI run: `Passed — CI <run URL> on <40-character commit>: <journey and result>`, added after the push, see plan checks) or N/A — reason; deployment-only proof uses Delivery plus configured Deploy verifier]
-Real service: Required — [TODO: <name of the service>: the changed calls that will run one time against the real service, per HE-REAL-SERVICE-RUN; Complete needs Passed — <service>: what ran + what it returned; no outside service called → N/A — reason; no approved test account → keep Required, set the plan to Draft + ask the user; only the user can approve a skip: N/A — user, <place of the decision>: <reason>]
+Real service: Required — [TODO: <name of the service>: the changed calls that will run one time against the real service, per HE-REAL-SERVICE-RUN; Complete needs Passed — <service>: what ran + what it returned; no outside service called → N/A — reason; no approved test account → keep Required, set the plan to Draft + ask the user; only the user can approve a skip: N/A — user, this session: <reason>, "<the user's own sentence that decides the skip, from this session>"]
 AI calls: [TODO: Each AI or paid-media call — why code cannot decide, deterministic path first, structured output schema, spend/cache proof per .agents/skills/he/references/ai-calls.md; none → N/A — reason]
 Retro: [TODO: Required on Complete plans; write it at task end per HE Learn's Retro section, before setting Status: Complete]
 

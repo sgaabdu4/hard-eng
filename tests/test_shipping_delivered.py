@@ -224,14 +224,14 @@ def test_delivered_fetch_gets_its_own_longer_limit(
 
 
 _DEFERRED = (
-    "Real service: N/A — user, review note 15: the records calls are "
-    "verified after the deploy.\n"
+    "Real service: N/A — user, this session: the records calls are "
+    'verified after the deploy, "check the records after the deploy".\n'
 )
 _PASSED = (
     "Real service: Passed — records service: one test row was written "
     "after the deploy and read back.\n"
 )
-_NO_LATER_RUN = "Real service: N/A — user, review note 15: the bank has no sandbox.\n"
+_NO_LATER_RUN = 'Real service: N/A — user, this session: the bank has no sandbox, "skip the bank run".\n'
 
 
 def _real_service_line(fixture: Fixture, line: str) -> None:
