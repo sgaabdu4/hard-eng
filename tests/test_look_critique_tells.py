@@ -78,3 +78,35 @@ def test_the_tells_field_leaves_the_measured_facts_of_the_reviewer_unchanged() -
     told = {**values, "tells": GLOW}
     assert look_facts.measured_text(told) == look_facts.measured_text(values)
     assert look_facts.item_keys(told) == look_facts.item_keys(values)
+
+
+@pytest.mark.parametrize(
+    ("line", "banned"),
+    [
+        ("- Do not use `Inter` font.", {"named-font"}),
+        (
+            "- Do not use purple gradients or glowing buttons.",
+            {"purple-gradient", "button-glow"},
+        ),
+        (
+            "- Do not use a serif headline with one italic word.",
+            {"italic-serif-headline"},
+        ),
+        ("- Do not place four equal stat cards in a row.", {"four-card-row"}),
+        (
+            "no `Inter` font, no purple gradients and never a glowing button.",
+            {"named-font", "purple-gradient", "button-glow"},
+        ),
+        ("- Headings use the Inter font.", set()),
+        ("- Our hero has a purple gradient and a glowing button.", set()),
+        ("- The display headline is a serif headline with one italic word.", set()),
+        ("- The dashboard shows four equal stat cards in a row.", set()),
+    ],
+)
+def test_only_a_negative_starter_line_bans_a_tell(
+    project: Path, line: str, banned: set[str]
+) -> None:
+    from ui_tells import banned_tells
+
+    (project / "DESIGN.md").write_text(f"# Design\n\n## Do's and Don'ts\n{line}\n")
+    assert banned_tells(project) == banned
