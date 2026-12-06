@@ -917,6 +917,10 @@ def signin(root: Path, argv: list[str]) -> int:
 
 
 def dispatch(root: Path, argv: list[str]) -> int:
+    if argv[:1] in (["capture"], ["measure"]):
+        from tool_setup import ensure_python_runtime
+
+        ensure_python_runtime()
     if argv[:1] == ["capture"]:
         return capture(root, argv[1:])
     if argv[:1] == ["signin"]:
