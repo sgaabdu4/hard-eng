@@ -193,6 +193,17 @@ def test_a_form_that_shlex_reads_unlike_bash_is_refused(
         "cat <<EOF\n`gh pr edit 12 --body-file failing.md`\nEOF",
         "bash <<-EOF\n\tgh pr edit 12 --body-file failing.md\n\tEOF",
         "bash <<< 'gh pr edit 12 --body-file failing.md'",
+        "echo \"$($'\\x67h' pr edit 12 --body-file failing.md)\"",
+        "echo \"`$'\\x67h' pr edit 12 --body-file failing.md`\"",
+        "cat <<EOF\n$($'\\x67h' pr edit 12 --body-file failing.md)\nEOF",
+        'echo "$(echo \\) ; gh pr edit 12 --body-file failing.md)"',
+        'echo "$(case x in x) gh pr edit 12 --body-file failing.md;; esac)"',
+        'echo "$(echo hi # )\ngh pr edit 12 --body-file failing.md)"',
+        'x=a; echo "$(echo ${x%)} ; gh pr edit 12 --body-file failing.md)"',
+        "echo \"$(echo $'\\')' ; gh pr edit 12 --body-file failing.md)\"",
+        'echo "`echo \\"q\\" \\`gh pr edit 12 --body-file failing.md\\``"',
+        "cat <<EOF\n\\\"'$(gh pr edit 12 --body-file failing.md)'\\\"\nEOF",
+        "cat <<EOF\nx\\\\\nEOF\ngh pr edit 12 --body-file failing.md",
     ],
 )
 def test_the_hook_refuses_each_command_where_bash_runs_a_pr_body_write(
@@ -223,6 +234,9 @@ def bash_writes(command: str, cwd: Path) -> bool:
         "cat > note.md <<EOF\ngh pr edit 12 --body-file b.md, don't\nEOF",
         "cat > note.md <<-'EOF'\n\tgh pr create, don't\n\tEOF\necho done",
         "gh pr edit 12 --add-label docs \\\n# don't",
+        'cat > n.json <<EOF\n{"run": "gh pr edit 12 --body-file b.md", "say": "6\\" wide"}\nEOF',
+        "cat > note.md <<EOF\nnever gh pr edit 12 --body-file b.md \\\nEOF",
+        "echo \"$(cat <<'EOF'\nRefuse gh pr edit 12 --body-file b.md; don't.\nEOF\n)\"",
     ],
 )
 def test_the_hook_passes_each_command_where_bash_runs_no_pr_body_write(

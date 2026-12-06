@@ -163,6 +163,14 @@ REFUSED = [
     "$'\\x67'h pr merge 12 --rebase",
     'echo "$(gh pr merge 12 --rebase)"',
     "bash <<'EOF'\ngh pr merge 12 --rebase\nEOF",
+    "echo \"$($'\\x67h' pr $'\\x6derge' 12)\"",
+    "echo \"`$'\\x67h' pr merge 12`\"",
+    "cat <<EOF\n$($'\\x67h' pr merge 12)\nEOF",
+    'echo "$(echo \\) ; gh pr merge 12)"',
+    'echo "$(case x in x) gh pr merge 12;; esac)"',
+    'echo "$(echo hi # )\ngh pr merge 12)"',
+    'x=a; echo "$(echo ${x%)} ; gh pr merge 12)"',
+    "cat <<EOF\n\\\"'$(gh pr merge 12)'\\\"\nEOF",
 ]
 ALLOWED = [
     "gh pr view 12",
@@ -220,6 +228,8 @@ ALLOWED = [
     'gh api repos/o/r/issues/12/labels -f labels[]="$LABEL"',
     "echo $'don\\'t' ; gh pr view 12",
     "cat > n.md <<'EOF'\nnever gh pr merge 12, don't\nEOF",
+    'cat > n.json <<EOF\n{"note": "never gh pr merge 12", "say": "6\\" wide"}\nEOF',
+    "cat > n.md <<EOF\nnever gh pr merge 12 \\\nEOF",
 ]
 
 

@@ -142,7 +142,7 @@ def literal_dollars(command: str) -> str:
 
 
 def bash_view(command: str) -> str:
-    """The command as bash reads its words, in a form that shlex reads the same: a line join and a comment dropped; a `#` inside a word kept as a letter that shlex does not read as a comment; an ANSI-C quote `$'...'` as a plain quote of its text; a command substitution inside double quotes as its own command; and each heredoc body as one quoted word of its command, double-quoted with its substitutions as commands when bash expands it."""
+    """The command as bash reads its words, in a form that shlex reads the same: a line join and a comment dropped; a `#` inside a word kept as a letter that shlex does not read as a comment; an ANSI-C quote `$'...'` as a plain quote of its text; a command substitution inside double quotes as its own command; and each heredoc body as quoted words of its command, with its substitutions as commands when bash expands it."""
     if (
         "#" not in command
         and "$'" not in command
@@ -185,7 +185,7 @@ class _BashReader:
     def in_double_quotes(self, letter: str, pair: str) -> None:
         if pair == "$(" or letter == "`":
             inner, self.index = _substitution(self.command, self.index - 1)
-            self.kept.append(f'$" ; ( {inner} ) ; "')
+            self.kept.append(f'$" ; ( {bash_view(inner)} ) ; "')
             return
         self.quote = "" if letter == '"' else '"'
         self.kept.append(letter)
@@ -218,27 +218,113 @@ class _BashReader:
 
 
 def _substitution(command: str, index: int) -> tuple[str, int]:
-    """The text of the command substitution that starts at `index` (`$(` or a backtick) and the index after it."""
+    """The command text of the substitution that starts at `index` (`$(`, or a backtick inside double quotes or a heredoc body) and the index after it."""
     if command[index] == "`":
-        end = command.find("`", index + 1)
-        if end < 0:
-            raise ValueError("an open backtick")
-        return command[index + 1 : end], end + 1
-    depth, quote, at = 1, "", index + 2
+        end = _backtick_end(command, index + 1)
+        inner, at = list[str](), index + 1
+        while at < end:
+            pair = command[at : at + 2]
+            escaped = pair in ("\\\\", "\\`", "\\$", '\\"')
+            inner.append(pair[escaped])
+            at += 1 + escaped
+        return "".join(inner), end + 1
+    end = _code_end(command, index + 2)
+    return command[index + 2 : end], end + 1
+
+
+def _backtick_end(command: str, at: int) -> int:
+    while at < len(command):
+        if command[at] == "`":
+            return at
+        at += 1 + (command[at] == "\\")
+    raise ValueError("an open backtick")
+
+
+def _quoted_end(command: str, at: int, closer: str) -> int:
+    """The index of the `closer` (`"` or `}`) that ends the double quote or `${` whose text starts at `at`."""
+    depth = 0
+    while at < len(command):
+        letter, pair = command[at], command[at : at + 2]
+        if letter == "\\":
+            at += 1
+        elif letter == closer and not depth:
+            return at
+        elif pair in ("$(", "${") or letter == "`":
+            at = _nested_end(command, at)
+        elif closer == "}" and letter in "'\"":
+            at = _plain_quote_end(command, at)
+        elif closer == "}" and letter in "{}":
+            depth += 1 if letter == "{" else -1
+        at += 1
+    raise ValueError("an open quote")
+
+
+def _plain_quote_end(command: str, at: int) -> int:
+    if command[at] == '"':
+        return _quoted_end(command, at + 1, '"')
+    end = command.find("'", at + 1)
+    if end < 0:
+        raise ValueError("an open quote")
+    return end
+
+
+def _nested_end(command: str, at: int) -> int:
+    """The index of the last letter of the `$(`, `${` or backtick that starts at `at`."""
+    if command[at] == "`":
+        return _backtick_end(command, at + 1)
+    if command[at + 1] == "{":
+        return _quoted_end(command, at + 2, "}")
+    return _code_end(command, at + 2)
+
+
+def _code_end(command: str, at: int) -> int:
+    """The index of the `)` that ends the command substitution whose text starts at `at`, as bash finds it; a bare `case` word raises, since a `case` pattern ends in a `)` that does not end it."""
+    depth, word, plain = 0, list[str](), True
+    bodies: list[tuple[str, bool, bool]] = []
     while at < len(command):
         letter = command[at]
-        if quote:
-            quote = "" if letter == quote else quote
-        elif letter in "'\"":
-            quote = letter
-        elif letter == "(":
-            depth += 1
-        elif letter == ")":
-            depth -= 1
-            if not depth:
-                return command[index + 2 : at], at + 1
-        at += 1
+        if command.startswith("\\\n", at):
+            at += 2
+            continue
+        if letter in " \t\n;&|()<>":
+            if plain and "".join(word) == "case":
+                raise ValueError("a case pattern inside a command substitution")
+            word, plain = list[str](), True
+        else:
+            plain = plain and letter not in "\\'\"$`"
+            word.append(letter)
+        if letter == ")" and not depth:
+            return at
+        depth += (letter == "(") - (letter == ")")
+        at = _code_skip(command, at, len(word) == 1, bodies) + 1
     raise ValueError("an open command substitution")
+
+
+def _code_skip(
+    command: str, at: int, word_start: bool, bodies: list[tuple[str, bool, bool]]
+) -> int:
+    """The index of the last letter of the escape, quote, nested expansion, comment, heredoc operator or heredoc bodies that starts at `at`; `at` itself for any other letter."""
+    letter, pair = command[at], command[at : at + 2]
+    if letter == "\\":
+        return at + 1
+    if pair == "$'":
+        return _ansi_c(command, at + 2)[1] - 1
+    if letter in "'\"":
+        return _plain_quote_end(command, at)
+    if pair in ("$(", "${") or letter == "`":
+        return _nested_end(command, at)
+    if letter == "#" and word_start:
+        end = command.find("\n", at)
+        return len(command) - 1 if end < 0 else end - 1
+    if pair == "<<":
+        if command[at + 2 : at + 3] == "<":
+            return at + 2
+        return _heredoc(command, at + 2, bodies)[1] - 1
+    if letter == "\n" and bodies:
+        for delimiter, strip, expands in bodies:
+            at = _heredoc_body(command, at + 1, delimiter, strip, expands)[1] - 1
+        bodies.clear()
+    return at
 
 
 ANSI_C = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?", strict=True))
@@ -300,24 +386,58 @@ def _heredoc(
 def _heredoc_bodies(
     command: str, index: int, bodies: list[tuple[str, bool, bool]]
 ) -> tuple[str, int]:
-    """The heredoc bodies that start at `index`, each as one quoted word, and the index after the last delimiter line."""
+    """The heredoc bodies that start at `index`, each as quoted words with the substitutions bash runs in an expanding body as commands, and the index after the last delimiter line."""
     words: list[str] = []
     for delimiter, strip, expands in bodies:
-        lines: list[str] = []
-        while index < len(command):
+        body, index = _heredoc_body(command, index, delimiter, strip, expands)
+        words.append(_expanded(body) if expands else _single_quoted(body))
+    return " " + " ".join(words), index
+
+
+def _single_quoted(text: str) -> str:
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def _heredoc_body(
+    command: str, index: int, delimiter: str, strip: bool, expands: bool
+) -> tuple[str, int]:
+    """The body of the heredoc that starts at `index` and the index after its delimiter line; an expanding body joins a line that ends in an odd run of backslashes to the next one, as bash does before it looks for the delimiter."""
+    lines: list[str] = []
+    while index < len(command):
+        end = len(command) if (found := command.find("\n", index)) < 0 else found
+        line, index = command[index:end], end + 1
+        while (
+            expands
+            and index < len(command)
+            and (len(line) - len(line.rstrip("\\"))) % 2
+        ):
             end = len(command) if (found := command.find("\n", index)) < 0 else found
-            line = command[index:end]
-            index = end + 1
-            line = line.lstrip("\t") if strip else line
-            if line == delimiter:
-                break
-            lines.append(line)
-        body = "\n".join(lines)
-        if expands:
-            words.append(bash_view('"' + body.replace('"', '\\"') + '"'))
+            line, index = line[:-1] + command[index:end], end + 1
+        line = line.lstrip("\t") if strip else line
+        if line == delimiter:
+            break
+        lines.append(line)
+    return "\n".join(lines), min(index, len(command))
+
+
+def _expanded(body: str) -> str:
+    """An expanding heredoc body as single-quoted text, with each `$(` or backtick substitution as its own command; `\\$`, `` \\` `` and `\\\\` are plain letters."""
+    words, text, at = list[str](), list[str](), 0
+    while at < len(body):
+        letter, pair = body[at], body[at : at + 2]
+        if pair in ("\\$", "\\`", "\\\\"):
+            text.append(pair[1])
+            at += 2
+        elif pair == "$(" or letter == "`":
+            inner, at = _substitution(body, at)
+            words.append(
+                f"{_single_quoted(''.join(text))}$ ; ( {bash_view(inner)} ) ; "
+            )
+            text = list[str]()
         else:
-            words.append("'" + body.replace("'", "'\\''") + "'")
-    return " " + " ".join(words), min(index, len(command))
+            text.append(letter)
+            at += 1
+    return "".join(words) + _single_quoted("".join(text))
 
 
 def command_segments(command: str) -> list[list[str]]:
