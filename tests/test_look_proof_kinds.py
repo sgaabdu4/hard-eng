@@ -61,6 +61,24 @@ def captures(project: Path) -> list[Path]:
     return images
 
 
+def with_clean_twin(
+    project: Path,
+    found: list[dict[str, object]],
+    width: int = 1280,
+    measured: dict[str, object] | None = None,
+) -> list[Path]:
+    """Two images of one route: the first has these measure findings, so code fails it and the reviewer reads only the second."""
+    import ui_measure
+
+    images = make_images(project, 2)
+    clean: list[dict[str, object]] = []
+    for image, findings in zip(images, (found, clean), strict=True):
+        ui_measure.write_record(
+            project, image, width, findings, "/kpi", measured=measured
+        )
+    return images
+
+
 def stored(record: dict[str, object]) -> dict[str, str]:
     rules = record["rules"]
     assert isinstance(rules, list)
@@ -277,10 +295,7 @@ def test_an_owner_fail_line_is_not_sent_back_as_an_earlier_fix(
 
     (project / ".gitignore").write_text(".hard-eng/\n")
     commit(project, "inputs")
-    images = make_images(project, 1)
-    ui_measure.write_record(
-        project, images[0], 390, [{"rule": "overflow", "at": "page"}], "/kpi"
-    )
+    images = with_clean_twin(project, [{"rule": "overflow", "at": "page"}], 390)
     install_agent(
         tmp_path, "claude", 1, findings_answer(1, "Alignment", "badge and meta apart")
     )
@@ -291,12 +306,13 @@ def test_an_owner_fail_line_is_not_sent_back_as_an_earlier_fix(
     images[0].write_bytes(PNG + b"fixed")
     (project / "notes.txt").write_text("the page is fixed\n")
     commit(project, "fix the page")
-    ui_measure.write_record(project, images[0], 390, [], "/kpi")
+    for image in images:
+        ui_measure.write_record(project, image, 390, [], "/kpi")
     assert git(project, "rev-parse", "HEAD").strip()
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
     run_look(project, "codex", images)
     prompt = prompt_of(log)
-    assert "Alignment: Fail — image-1.png: badge and meta apart" in prompt
+    assert "Alignment: Fail — image-2.png: badge and meta apart" in prompt
     assert "Widths: Fail" not in prompt
 
 
@@ -383,12 +399,7 @@ def test_the_rules_that_code_and_the_reviewer_share_say_so() -> None:
 def test_a_measure_finding_fails_its_judged_rule_in_code(
     tmp_path: Path, project: Path, finding: str, rule: str
 ) -> None:
-    import ui_measure
-
-    images = make_images(project, 1)
-    ui_measure.write_record(
-        project, images[0], 1280, [{"rule": finding, "at": "Save"}], "/kpi"
-    )
+    images = with_clean_twin(project, [{"rule": finding, "at": "Save"}])
     install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "codex", images)
     assert record["outcome"] == "findings"
@@ -403,12 +414,7 @@ def test_a_measure_finding_fails_its_judged_rule_in_code(
 def test_a_finding_that_no_judged_rule_owns_leaves_those_rules_to_the_reviewer(
     tmp_path: Path, project: Path
 ) -> None:
-    import ui_measure
-
-    images = make_images(project, 1)
-    ui_measure.write_record(
-        project, images[0], 1280, [{"rule": "wrapped-label", "at": "Save"}], "/kpi"
-    )
+    images = with_clean_twin(project, [{"rule": "wrapped-label", "at": "Save"}])
     install_agent(tmp_path, "claude", 1, good_answer(1))
     record = run_look(project, "codex", images)
     for name in BOTH:
@@ -546,13 +552,12 @@ def test_a_reviewer_fail_that_a_code_fail_replaces_is_still_rechecked_next_run(
     (project / ".gitignore").write_text(".hard-eng/\n")
     (project / "DESIGN.md").write_text(TOKENS)
     commit(project, "inputs")
-    images = make_images(project, 1)
     values: dict[str, object] = {
         "radii": [{"at": "badge", "px": 7, "clamped": False}],
         "root_px": 16,
     }
     found: list[dict[str, object]] = [{"rule": "competing-buttons", "at": "page"}]
-    ui_measure.write_record(project, images[0], 1280, found, "/kpi", measured=values)
+    images = with_clean_twin(project, found, measured=values)
     answer = good_answer(1).replace(
         "- Hierarchy: Pass — looked at it",
         "- Hierarchy: Fail — image-1.png: a white label is no token. Fix: use paper.",
@@ -561,8 +566,9 @@ def test_a_reviewer_fail_that_a_code_fail_replaces_is_still_rechecked_next_run(
     first = run_look(project, "codex", images)
     assert stored(first)["Hierarchy"].startswith("Hierarchy: Fail — measured:")
     next_head(project)
-    ui_measure.write_record(project, images[0], 1280, [], "/kpi", measured=values)
-    log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    for image in images:
+        ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values)
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
     run_look(project, "codex", images)
     prompt = prompt_of(log)
     assert "a white label is no token" in prompt
