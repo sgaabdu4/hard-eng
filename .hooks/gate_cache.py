@@ -27,7 +27,7 @@ REGISTRY_PACK = re.compile(r"[prs]/[\w.-]+(?:/[\w.-]+)*")
 SAFE_NAME = re.compile(r"[\w.@+=,~/-]+")
 CONFIG_FLAGS = frozenset({"--config", "-c", "-f"})
 JOB_FLAGS = frozenset({"--jobs", "-j"})
-UNNAMED_SCOPE = ("--pro", "--project-root")
+UNNAMED_SCOPE = ("--pro", "--project-root", "--baseline-commit")
 MAX_EXCLUDE_BYTES = 200_000
 MAX_AGE_SECONDS = 14 * 86400
 KEPT_VERSIONS = 8

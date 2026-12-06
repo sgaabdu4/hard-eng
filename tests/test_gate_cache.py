@@ -435,3 +435,15 @@ def test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_
     (runner.ROOT / "uv.lock").write_text("version = 2\n")
     assert not tree.run(runner, "member")
     assert tree.runs == 2
+
+
+@pytest.mark.parametrize(
+    "option", ["--baseline-commit=main", "--pro", "--project-root=sub"]
+)
+def test_a_scan_whose_result_reads_more_than_the_named_inputs_is_not_cached(
+    tmp_path: Path, option: str
+) -> None:
+    import gate_cache
+
+    with pytest.raises(ValueError, match="cannot name"):
+        gate_cache.rule_material([option, "--json"], tmp_path, "1.187.0")
