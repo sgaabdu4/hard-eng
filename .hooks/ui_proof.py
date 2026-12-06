@@ -44,7 +44,6 @@ SURFACE_ROUTES = re.compile(
 )
 ROUTE_TOKEN = re.compile(r"/[^\s,]*")
 ROUTE_PARAM = re.compile(r"(\[[^\]/]+\])")
-QUERY_START = re.compile(r"[?#]")
 TEMPLATE_MARKUP = re.compile(r"""(?:^|[\s`'">])</?[a-z][\w-]*(?:\s[^<>]*)?/?>""")
 STRING_LITERAL = re.compile(r"""(["'])(?:(?!\1)[^\\\n]|\\.)+\1""")
 UX_SECTION = re.compile(r"(?ms)^## ux_reference\n(.*?)(?=^## |\Z)")
@@ -413,19 +412,6 @@ def on_route(captured: str, route: str) -> bool:
         or route.endswith("/")
         or captured[found.end()] in "/?#"
     )
-
-
-def exact_route(captured: str, route: str) -> bool:
-    """Whether a captured page is the route itself and no page below it, its query and fragment aside; a `[name]` segment of the route matches one path segment."""
-    path = (QUERY_START.split(captured, maxsplit=1)[0].rstrip("/")) or "/"
-    wanted = route.rstrip("/") or "/"
-    if wanted == "/":
-        return path == "/"
-    pattern = "".join(
-        "[^/]+" if part.startswith("[") else re.escape(part)
-        for part in ROUTE_PARAM.split(wanted)
-    )
-    return re.fullmatch(pattern, path) is not None
 
 
 def off_surface(captured: str, routes: Sequence[str]) -> bool:
