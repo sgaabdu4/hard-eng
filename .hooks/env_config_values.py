@@ -314,6 +314,38 @@ def key_words(text: str) -> list[str]:
     return [word.lower() for word in CAMEL_SPLIT_RE.split(text) if word]
 
 
+def find_leaf(
+    leaves: dict[tuple[str, ...], tuple[str, object]], *options: set[str]
+) -> tuple[str, str] | None:
+    """The first text leaf whose key path holds every word of an option, options in order."""
+    words = {
+        path: {word for part in path for word in key_words(part)} for path in leaves
+    }
+    for option in options:
+        for path, (_, value) in leaves.items():
+            if option <= words[path] and isinstance(value, str) and value:
+                return ".".join(path), value
+    return None
+
+
+def deployed_url(root: Path, *options: set[str]) -> str | None:
+    """The first matching http(s) URL in the deployed environment's file, then in staging's."""
+    for name in ("production", "staging"):
+        try:
+            data = json.loads((root / ENV_DIR / f"{name}.json").read_text())
+        except (OSError, ValueError):
+            continue
+        found = (
+            find_leaf(flatten_json(data), *options) if isinstance(data, dict) else None
+        )
+        if found is None:
+            continue
+        parts = urlsplit(found[1])
+        if parts.scheme in {"http", "https"} and parts.hostname:
+            return found[1]
+    return None
+
+
 def display_key(key_path: KeyPath) -> str:
     return ".".join(
         "<redacted-key>" if is_secret_value(part) else escape_unsafe_chars(part)

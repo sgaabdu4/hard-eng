@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from env_config_values import flatten_json, key_words
+from env_config_values import find_leaf, flatten_json
 from local_stack import LOCAL_FILE, project_backends
 
 type Fetch = Callable[[str, dict[str, str]], int]
@@ -56,20 +56,6 @@ def _local(url: str) -> bool:
         return False
 
 
-def _find(
-    leaves: dict[tuple[str, ...], tuple[str, object]], *options: set[str]
-) -> Leaf | None:
-    """The first text leaf whose key path holds every word of an option, options in order."""
-    words = {
-        path: {word for part in path for word in key_words(part)} for path in leaves
-    }
-    for option in options:
-        for path, (_, value) in leaves.items():
-            if option <= words[path] and isinstance(value, str) and value:
-                return ".".join(path), value
-    return None
-
-
 def _reached(
     base: Leaf, named: Leaf, url: str, headers: dict[str, str], fetch: Fetch
 ) -> list[str]:
@@ -92,8 +78,8 @@ def supabase_failures(
     status: dict[str, object],
     fetch: Fetch,
 ) -> list[str]:
-    url = _find(leaves, {"supabase", "url"})
-    key = _find(leaves, {"supabase", "publishable"}, {"supabase", "anon"})
+    url = find_leaf(leaves, {"supabase", "url"})
+    key = find_leaf(leaves, {"supabase", "publishable"}, {"supabase", "anon"})
     if url is None or key is None:
         return [
             f"{LOCAL_FILE} has no Supabase {what} (a key path with the words supabase and {words})"
@@ -121,8 +107,8 @@ def supabase_failures(
 def appwrite_failures(
     leaves: dict[tuple[str, ...], tuple[str, object]], fetch: Fetch
 ) -> list[str]:
-    endpoint = _find(leaves, {"appwrite", "endpoint"}, {"appwrite", "url"})
-    project = _find(leaves, {"appwrite", "project", "id"}, {"appwrite", "project"})
+    endpoint = find_leaf(leaves, {"appwrite", "endpoint"}, {"appwrite", "url"})
+    project = find_leaf(leaves, {"appwrite", "project", "id"}, {"appwrite", "project"})
     if endpoint is None or project is None:
         return [
             f"{LOCAL_FILE} has no Appwrite {what} (a key path with the words appwrite and {words})"

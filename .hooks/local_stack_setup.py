@@ -226,6 +226,10 @@ if [ "${{1:-}}" = stop ]; then
 fi
 endpoint=http://localhost:{port}/v1
 project=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["projectId"])' {config})
+if [ "${{1:-}}" = mcp ]; then
+  [ -s .local-stack/appwrite-key ] || {{ echo "Start the local stack first: sh scripts/local-stack.sh" >&2; exit 1; }}
+  APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" exec uvx mcp-server-appwrite@{mcp}
+fi
 if [ ! -f "$settings" ]; then
   sed "s/=local-stack-secret$/=$(openssl rand -hex 32)/" appwrite/.env.example > "$settings"
   echo "LOCAL_STACK_CONSOLE_SECRET=$(openssl rand -hex 16)" >> "$settings"
@@ -245,6 +249,8 @@ console -o /dev/null -d "{{\\"email\\":\\"local@example.com\\",\\"password\\":\\
 console -o /dev/null -d '{{"teamId":"local","name":"Local"}}' "$endpoint/teams"
 console -o /dev/null -d "{{\\"projectId\\":\\"$project\\",\\"name\\":\\"$project\\",\\"teamId\\":\\"local\\",\\"region\\":\\"default\\"}}" "$endpoint/projects"
 key=$(console -d '{{"keyId":"unique()","name":"local-stack","scopes":{scopes}}}' "$endpoint/projects/$project/keys" | python3 -c 'import json, sys; print(json.load(sys.stdin)["secret"])')
+rm -f .local-stack/appwrite-key
+(umask 077 && printf '%s\\n' "$key" > .local-stack/appwrite-key)
 appwrite() {{ HOME="$PWD/.local-stack" bun x appwrite-cli@{cli} "$@"; }}
 appwrite client --endpoint "$endpoint" --project-id "$project" --key "$key" > /dev/null
 python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); c["endpoint"] = sys.argv[2]; json.dump(c, open(sys.argv[3], "w"), indent=2)' {config} "$endpoint" .local-stack.appwrite.json
@@ -426,6 +432,7 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
             config=config,
             scopes=json.dumps(APPWRITE_SCOPES, separators=(",", ":")),
             cli=TOOL_VERSIONS["appwrite-cli"],
+            mcp=TOOL_VERSIONS["mcp-server-appwrite"],
             serve=serve,
             e2e=e2e,
         ),
