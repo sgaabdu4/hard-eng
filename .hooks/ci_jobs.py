@@ -68,6 +68,12 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "ui-library", help="Write UI-LIBRARY.md from the ui_library folders"
     ).add_argument("--write", action="store_true", required=True)
+    e2e_cleanup = add_parser(
+        "e2e-cleanup", help="Check that no tagged E2E leftovers remain"
+    )
+    e2e_cleanup.add_argument("--run-id", default=None)
+    e2e_tag = add_parser("e2e-tag", help="Print a run-scoped tag for E2E-created rows")
+    e2e_tag.add_argument("--run-id", default=None)
     pr_text = add_parser("pr-text", help="Run the CI PR text check on a PR or file")
     pr_text.add_argument("--pr", help="PR URL or number")
     pr_text.add_argument(

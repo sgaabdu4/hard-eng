@@ -538,6 +538,14 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         from ci_secret_upload import SECRET_UPLOAD_HEADER
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
+    if any(
+        name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))
+        for name in texts
+    ):
+        from e2e_cleanup import E2E_CLEANUP_HEADER, e2e_cleanup_hits
+
+        if cleanup_hits := e2e_cleanup_hits(root, texts):
+            kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
     ai_candidates = [
         name
         for name in sources
