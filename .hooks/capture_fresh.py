@@ -11,6 +11,7 @@ from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
 TAKING_FILES = frozenset(
     (
         ".hooks/browser.py",
+        ".hooks/browser_engine.py",
         ".hooks/ui_measure.py",
         ".hooks/ui_axe.py",
         ".hooks/ui_flash.py",

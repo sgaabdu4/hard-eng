@@ -208,6 +208,23 @@ def test_an_unchanged_image_is_not_sent_to_the_reviewer_again(
     assert all(item["read"] is True for item in listed_images)
 
 
+def test_a_capture_retaken_on_a_new_browser_engine_is_read_as_a_new_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    """A new engine redraws text edges, so a screen comes back under its name with other bytes: the reviewer reads it again, the earlier clean read covers nothing, and the change gives no finding."""
+    images, _ = two_images_with_a_clean_look_of_the_first(tmp_path, project)
+    images[0].write_bytes(images[0].read_bytes()[:-1] + b"\x07")
+    log = install_agent(tmp_path, "claude", 2, good_answer(2))
+    record = run_look(project, "claude", images)
+    sent = [name for name in json.loads(log.read_text())["files"] if "image-" in name]
+    assert sent == ["image-1.png", "image-2.png"]
+    assert record["outcome"] == "clean"
+    assert [item.get("carried_from") for item in listed(record, "images")] == [
+        None,
+        None,
+    ]
+
+
 def test_a_run_whose_images_are_all_unchanged_does_not_start_the_reviewer(
     tmp_path: Path, project: Path
 ) -> None:

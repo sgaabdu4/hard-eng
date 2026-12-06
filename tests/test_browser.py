@@ -18,7 +18,9 @@ from types import ModuleType
 from typing import override
 
 import pytest
+from browser_engine import LINUX_SHELLS, shell_path
 from png_reader import decode
+from test_browser_engine import shell_release
 from tool_setup import package_spec
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -225,6 +227,7 @@ def test_installs_like_other_tools(
     tool = fake_tool(
         tmp_path, monkeypatch, f'echo "$@" >> {log}\necho "Installing Chrome..."\n'
     )
+    fetched = shell_release(tmp_path, monkeypatch)
     calls: list[tuple[list[str], bool | None]] = []
     broken: list[bool] = []
 
@@ -257,16 +260,17 @@ def test_installs_like_other_tools(
         ([AGENT_BROWSER], False),
         ([AGENT_BROWSER], True),
     ]
-    assert log.read_text().splitlines() == ["install"]
+    assert not log.exists()
+    assert len(fetched) == 1
     assert sorted(path.name for path in project.iterdir()) == before
 
     assert capfd.readouterr().out == ""
 
 
-def test_each_tool_path_installs_chrome_once(
+def test_every_tool_path_shares_one_shell_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-
+    fetched = shell_release(tmp_path, monkeypatch)
     log = tmp_path / "log"
     tools = []
     for checkout in ("first", "second"):
@@ -283,20 +287,16 @@ def test_each_tool_path_installs_chrome_once(
     started = clock.stat().st_mtime
     os.utime(clock, (started - 3600,) * 2)
     browser.ensure_tool()
-    assert log.read_text().splitlines() == ["first", "second"]
+    assert not log.exists()
+    assert len(fetched) == 1
     assert clock.stat().st_mtime == started - 3600
 
 
-def test_parallel_first_runs_install_chrome_once(
+def test_parallel_first_runs_install_the_shell_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-
-    log, busy = tmp_path / "log", tmp_path / "busy"
-    fake_tool(
-        tmp_path,
-        monkeypatch,
-        f"mkdir {busy} || exit 3\nsleep 0.3\necho install >> {log}\nrmdir {busy}\n",
-    )
+    fetched = shell_release(tmp_path, monkeypatch)
+    fake_tool(tmp_path, monkeypatch, "exit 3\n")
 
     no_provision(monkeypatch, tmp_path / "shared")
     failures: list[BaseException] = []
@@ -313,18 +313,36 @@ def test_parallel_first_runs_install_chrome_once(
     for worker in workers:
         worker.join()
     assert failures == []
-    assert log.read_text().splitlines() == ["install"]
+    assert len(fetched) == 1
 
 
 def test_tests_with_their_own_temporary_folder_install_the_tools_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    own_browsers: Path,
 ) -> None:
+    import browser_engine
     import conftest
     import tool_setup
 
     log = tmp_path / "log"
-    fake_tool(tmp_path, monkeypatch, f"echo install >> {log}\n")
+    tool = fake_tool(tmp_path, monkeypatch, "exit 0\n")
+    monkeypatch.setattr(browser_engine, "agent_browser", lambda: str(tool))
     calls: list[bool | None] = []
+
+    def install_shell(timeout: float) -> bool:
+        del timeout
+        shell = browser_engine.shell_path()
+        if shell.is_file():
+            return False
+        shell.parent.mkdir(parents=True)
+        shell.touch()
+        with log.open("a") as written:
+            written.write("install\n")
+        return True
+
+    monkeypatch.setattr(browser_engine, "install_shell", install_shell)
 
     def provision(
         batch: list[str], timeout: float, offline: bool | None = None
@@ -386,9 +404,13 @@ def test_refuses_switching_off_the_sandbox(
     text = subprocess.run(
         ["sh", "-c", step], capture_output=True, text=True, check=True
     ).stdout
-    assert "@{HOME}/.agent-browser/browsers/chrome-*/chrome" in text
+    assert LINUX_SHELLS in text
     assert "  userns,\n" in text
     profile.parent.mkdir()
+    profile.write_text(
+        text.replace(LINUX_SHELLS, "@{HOME}/.agent-browser/browsers/chrome-*/chrome")
+    )
+    assert browser.sandbox_refusal(["--session", "a", "open", "x"]) is not None
     profile.write_text(text)
     assert browser.sandbox_refusal(["--session", "a", "open", "x"]) is None
 
@@ -494,6 +516,18 @@ def test_the_idle_limit_is_fixed_and_the_environment_cannot_raise_it(
     for given in ("3600000", "0"):
         monkeypatch.setenv("AGENT_BROWSER_IDLE_TIMEOUT_MS", given)
         assert browser.checkout_space(folder)["AGENT_BROWSER_IDLE_TIMEOUT_MS"] == fixed
+
+
+def test_every_step_runs_the_pinned_shell_whatever_browser_the_environment_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    launched = fake_open_sessions(tmp_path, monkeypatch, browser, {tmp_path: []})
+    monkeypatch.setenv("AGENT_BROWSER_EXECUTABLE_PATH", "/usr/bin/false")
+    with pytest.raises(SystemExit):
+        browser.browser_command(tmp_path, ["--session", "a", "open", "about:blank"])
+    assert [env["AGENT_BROWSER_EXECUTABLE_PATH"] for env in launched] == [
+        str(shell_path())
+    ]
 
 
 def test_a_new_session_past_the_cap_is_refused_with_the_open_names(

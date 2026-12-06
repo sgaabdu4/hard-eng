@@ -350,6 +350,7 @@ def test_a_browser_tool_pin_change_refuses_the_carried_capture(
         ".hooks/ui_motion.py",
         ".hooks/ui_sprawl.py",
         ".hooks/ui_tokens.py",
+        ".hooks/browser_engine.py",
     ],
 )
 def test_a_change_to_the_shape_script_voids_a_capture(

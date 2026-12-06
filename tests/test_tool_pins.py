@@ -20,7 +20,13 @@ from conftest import SOURCE, WORKFLOW_TEMPLATE
 from gate_config import Group, JsonObject
 from test_apple_jobs import flutter_app, generated, migrate
 from test_swift import generated_workflow
-from tool_setup import MANAGED_PYTHON_SCANNERS, PACKAGES, TOOL_HOLDS, TOOL_VERSIONS
+from tool_setup import (
+    MANAGED_PYTHON_SCANNERS,
+    PACKAGES,
+    SHELL_VERSION,
+    TOOL_HOLDS,
+    TOOL_VERSIONS,
+)
 
 type Flags = dict[str, bool]
 type Releases = dict[str, tuple[float, Flags]]
@@ -87,15 +93,33 @@ def record(tool: str, releases: Releases) -> object:
     ]
 
 
-def replies(extra: dict[str, Releases] | None = None) -> Callable[[str], object]:
-    """Every table tool sits on its pin, 30 days old, plus the extra releases named."""
+def replies(
+    extra: dict[str, Releases] | None = None,
+    shell: tuple[str, float | None] = (SHELL_VERSION, 30),
+) -> Callable[[str], object]:
+    """Every table tool sits on its pin, 30 days old, plus the extra releases named; the shell's Stable channel names its version, shipped that many days ago (None: not in Chrome's release list)."""
     extra = extra or {}
-    by_url = {
+    by_url: dict[str, object] = {
         release_source(tool)[1]: record(
             tool, {TOOL_VERSIONS[tool]: (30, PLAIN), **extra.get(tool, {})}
         )
         for tool in TOOL_VERSIONS
     }
+    version, age = shell
+    by_url[tool_pins.SHELL_CHANNEL] = {"channels": {"Stable": {"version": version}}}
+    by_url[tool_pins.SHELL_DATES] = [
+        {"version": "1.0.0.1", "time": 0},
+        *(
+            [
+                {
+                    "version": version,
+                    "time": (NOW - timedelta(days=age)).timestamp() * 1000,
+                }
+            ]
+            if age is not None
+            else []
+        ),
+    ]
 
     def fetch(url: str) -> object:
         return by_url[url]
@@ -285,6 +309,21 @@ def test_a_trailing_pin_fails_unless_held(
     assert tool_pins.pin_check(replies({tool: stable}), NOW, [hold]) == 0
     both: Releases = {**stable, later: (3.0, PLAIN)}
     assert tool_pins.pin_check(replies({tool: both}), NOW, [hold]) == 1
+
+
+def test_a_trailing_shell_pin_fails_once_its_stable_release_is_old_enough(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    newer = bumped(SHELL_VERSION)
+    assert tool_pins.pin_check(replies(), NOW, []) == 0
+    assert tool_pins.pin_check(replies(shell=(newer, 3.0)), NOW, []) == 1
+    out = capsys.readouterr().out
+    assert f"chrome-headless-shell: pinned {SHELL_VERSION}" in out and newer in out
+    assert "SHELL_SHA256" in out
+    assert tool_pins.pin_check(replies(shell=(newer, 1.0)), NOW, []) == 0
+    assert tool_pins.pin_check(replies(shell=(newer, None)), NOW, []) == 0
+    older = "158.0.8127.91"
+    assert tool_pins.pin_check(replies(shell=(older, 3.0)), NOW, []) == 0
 
 
 def test_a_preview_pin_trails_only_a_stable_release() -> None:
