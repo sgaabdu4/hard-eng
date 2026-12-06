@@ -14,6 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, TextIO
 
+import gate_config
 import gate_times
 import swift_setup
 from browser import add_browser_command
@@ -273,7 +274,6 @@ def run_gate(
 ) -> bool:
     """Run a gate under its own limit and record how long a pass took."""
     import gate_memory
-    from gate_cache import HITS, RECORDS
     from gate_schedule import gate_memory_bytes
     from process_group import install_key, note_install
 
@@ -288,17 +288,21 @@ def run_gate(
     started = time.monotonic()
     with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
         failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
-    if name in HITS:
-        HITS.discard(name)
-        gate_times.MEASURED.pop(key, None)
-        return False
+    if gate_config.cached_role(gate):
+        from gate_cache import skipped
+
+        if skipped(name):
+            gate_times.MEASURED.pop(key, None)
+            return False
     if not RECORDING.is_set():
         from debt import judge
 
         failed = judge(ROOT, group, gate, failed, OUTPUTS.get(name, ""))
     failed = gate_times.settle_gate_time(ROOT, key, failed, time.monotonic() - started)
-    if (record := RECORDS.pop(name, None)) and not failed:
-        record()
+    if gate_config.cached_role(gate):
+        from gate_cache import settle
+
+        settle(name, failed)
     note_install(install_key(group), gate.get("role"), failed)
     if failed:
         FAILED_GATES.append(key)
@@ -562,19 +566,20 @@ def run_limited_gate(
         command, coverage_path = shard_command(
             group, gate, command, coverage_path, timeout
         )
-        from gate_cache import cached_command
+        if gate_config.cached_role(gate):
+            from gate_cache import cached_command
 
-        if (
-            command := cached_command(
-                ROOT,
-                (group, gate),
-                command,
-                (directory, report_path),
-                bool(related_base) or RECORDING.is_set(),
-                started,
-            )
-        ) is None:
-            return False
+            if (
+                command := cached_command(
+                    ROOT,
+                    (group, gate),
+                    command,
+                    (directory, report_path),
+                    bool(related_base) or RECORDING.is_set(),
+                    started,
+                )
+            ) is None:
+                return False
         capture = (tests and kind == "dart-tests" and report.get("stdout", True)) or (
             scanner and report.get("stdout") is True
         )

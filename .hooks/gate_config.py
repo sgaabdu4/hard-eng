@@ -199,6 +199,11 @@ def performance_suites(command: list[str]) -> list[str]:
 
 
 SKIPPED_FOLDERS = TEST_FOLDERS | {"node_modules", "vendor"}
+CACHED_ROLES = frozenset({"security", "freshness"})
+
+
+def cached_role(gate: Gate) -> bool:
+    return gate.get("role") in CACHED_ROLES
 
 
 def nonproduction_source(relative: Path) -> bool:

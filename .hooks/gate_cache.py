@@ -15,10 +15,9 @@ from functools import partial
 from http.client import HTTPException
 from pathlib import Path
 
-from gate_config import Gate, Group
+from gate_config import Gate, Group, cached_role
 
 FORMAT = 1
-CACHED_ROLES = frozenset({"security", "freshness"})
 HOOKS = Path(__file__).resolve().parent
 SEMGREP_VERDICT = ("gate_cache.py", "semgrep_report.py")
 FRESHNESS_VERDICT = ("gate_cache.py", "freshness.py", "uv_freshness.py")
@@ -160,7 +159,7 @@ def cached_command(
     """The command to run, or None when a pass with these exact inputs is recorded; a miss leaves the record of its pass to the gate's final verdict. A related-only run, a shard or a recording is never cached."""
     group, gate = check
     directory, report = paths
-    if unshared or gate.get("part") or gate.get("role") not in CACHED_ROLES:
+    if unshared or gate.get("part") or not cached_role(gate):
         return command
     cache = plan(root, group, gate, command, directory)
     name = f"{group['path']}/{gate['name']}"
@@ -175,6 +174,20 @@ def cached_command(
         flush=True,
     )
     return None
+
+
+def skipped(name: str) -> bool:
+    """True once for a gate that a recorded pass skipped."""
+    if name not in HITS:
+        return False
+    HITS.discard(name)
+    return True
+
+
+def settle(name: str, failed: bool) -> None:
+    """Record the pass of a run that the gate's final verdict passed."""
+    if (record := RECORDS.pop(name, None)) and not failed:
+        record()
 
 
 def registry_pack(name: str, version: str) -> bytes:
