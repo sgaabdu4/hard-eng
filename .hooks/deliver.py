@@ -174,6 +174,10 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
         from live_change import live_change_command
 
         return live_change_command(args)
+    if args.command == "local-stack":
+        from local_stack_smoke import smoke_command
+
+        return smoke_command(root, args.supabase_status)
     if args.command == "gap-issue":
         from gap_issue import file_gap
 

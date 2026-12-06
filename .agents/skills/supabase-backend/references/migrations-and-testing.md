@@ -29,6 +29,7 @@ Prove RLS policies, triggers, unique constraints, and RPCs directly in Postgres 
 
 - Test **both** allow and deny cases for every role (`anon`, authenticated owner, authenticated non-owner, admin) using `set_config('request.jwt.claims', ...)` and `SET LOCAL ROLE authenticated`.
 - Run `supabase test db` in a **dedicated CI job** (after `supabase start`) rather than inside Hard Eng's local `pre-push` worktree hook, because `supabase start` binds fixed Docker ports that collide across concurrent local worktrees.
+- The app's local stack is `scripts/local-stack.sh` ([local stack](../../he/references/env-config.md#local-stack)): `supabase start`, then `supabase migration up`, because a second `supabase start` does not apply new migrations to an existing database. Its CI job runs it with the argument `e2e`, which runs the app's E2E suite against this stack; it never runs in `pre-push`.
 - Keep Edge Function unit tests fast and self-contained in `deno test` (pure handlers + injected fakes) so Hard Eng's pre-push and Stop checks stay quick; verify real Postgres/PostgREST/Auth contracts once against staging per `HE-REAL-SERVICE-RUN`.
 
 ## Generated database types

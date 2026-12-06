@@ -958,6 +958,7 @@ DELIVER_COMMANDS = frozenset(
         "bug-audit",
         "challenge",
         "env-config",
+        "local-stack",
         "ship",
         "gap-issue",
         "ci-usage",
