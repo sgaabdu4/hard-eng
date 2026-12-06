@@ -1,0 +1,229 @@
+"""An agent command that skips a Git hook is refused by the command hook; other git commands pass, and a command with no push, commit or core.hooksPath change loads nothing new."""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import SOURCE, init
+
+HOOK = SOURCE / ".hooks/polling.py"
+COMMIT_MESSAGE = """git commit -m "$(cat <<'EOF'
+Refuse git push --no-verify and git commit -n in the agent hook
+
+The guard names the skipped hook.
+EOF
+)\""""
+
+
+def decide(command: str, agy: bool = False) -> str:
+    payload: dict[str, object] = (
+        {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
+        if agy
+        else {
+            "tool_name": "Bash",
+            "cwd": str(SOURCE),
+            "tool_input": {"command": command},
+        }
+    )
+    return subprocess.run(
+        [sys.executable, str(HOOK)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+@pytest.mark.parametrize(
+    ("command", "hook"),
+    [
+        ("git push --no-verify origin main", "pre-push"),
+        ("git push origin feature --no-verify", "pre-push"),
+        ("git push --no-veri origin main", "pre-push"),
+        ("git commit --no-verify -m 'save'", "pre-commit"),
+        ("git commit --no-verif -m save", "pre-commit"),
+        ("git commit -n -m save", "pre-commit"),
+        ("git commit -nm save", "pre-commit"),
+        ("git commit -anm save", "pre-commit"),
+        ("git commit -am save -n", "pre-commit"),
+        ("git -c core.hooksPath=/dev/null push origin main", "pre-push"),
+        ("git -c core.hooksPath= commit -m save", "pre-commit"),
+        ("git -C . -c CORE.HOOKSPATH=/tmp/none push", "pre-push"),
+        ("HP=/dev/null git --config-env=core.hooksPath=HP commit -m x", "pre-commit"),
+        ("git --config-env core.hooksPath=HP push", "pre-push"),
+        (
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push",
+            "pre-push",
+        ),
+        (
+            "env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git commit -m x",
+            "pre-commit",
+        ),
+        (
+            "export GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='/dev/null'\"; git push",
+            "pre-push",
+        ),
+        ("cd app && git add -A && git commit --no-verify -m wip", "pre-commit"),
+        ("bash -c 'git push --no-verify'", "pre-push"),
+        ("/usr/bin/git push --no-verify", "pre-push"),
+        ("git push $'--no-verify'", "pre-push"),
+        (COMMIT_MESSAGE + " --no-verify", "pre-commit"),
+        ('git push origin "$(git branch --show-current)" --no-verify', "pre-push"),
+        ("git push origin `git branch --show-current` --no-verify", "pre-push"),
+        (
+            'git -c user.email="$(git config --global user.email)" commit -n -m x',
+            "pre-commit",
+        ),
+        ("cd app&&git commit -n -m x", "pre-commit"),
+        ("(git push --no-verify)", "pre-push"),
+        ('git -C "$(git rev-parse --show-toplevel)" push --no-verify', "pre-push"),
+        (
+            "perl -e 'alarm shift; exec @ARGV or exit 127' 900 git push --no-verify",
+            "pre-push",
+        ),
+        *(
+            (command, "pre-push")
+            for command in (
+                "git config core.hooksPath /dev/null",
+                "git config --local core.hooksPath .none",
+                "git config --worktree core.hooksPath .none",
+                "git config --global core.hooksPath /dev/null",
+                "git config --system core.hooksPath /dev/null",
+                "git config --file .git/config core.hooksPath /dev/null",
+                "git config -f .git/config core.hooksPath /dev/null",
+                "git config --add core.hooksPath /dev/null",
+                "git config --replace-all core.hooksPath /dev/null",
+                "git config --type path core.hooksPath /dev/null",
+                "git config set core.hooksPath /dev/null",
+                "git config set --all core.hooksPath /dev/null",
+                "git config CORE.HOOKSPATH /dev/null",
+                "git config --unset core.hooksPath",
+                "git config --unset-all core.hooksPath",
+                "git config unset core.hooksPath",
+                "git config --remove-section core",
+                "git config remove-section core",
+                "cd app && git config core.hooksPath /dev/null && git push",
+                "git config --get core.hooksPath; git config core.hooksPath /dev/null",
+            )
+        ),
+    ],
+)
+def test_a_command_that_skips_a_git_hook_is_refused(command: str, hook: str) -> None:
+    reply = json.loads(decide(command))["hookSpecificOutput"]
+    assert reply["permissionDecision"] == "deny"
+    reason = reply["permissionDecisionReason"]
+    assert reason.startswith("Hook skip refused:")
+    assert hook in reason
+    assert "fix the finding the hook reports" in reason
+
+
+def test_antigravity_gets_the_same_refusal() -> None:
+    reply = json.loads(decide("git push --no-verify", agy=True))
+    assert reply["decision"] == "deny"
+    assert "pre-push" in reply["reason"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin main",
+        "git push -n origin main",
+        "git push -u origin feature",
+        "git push -o --no-verify origin main",
+        "git push --push-option --no-verify origin main",
+        "git commit -m 'fix the label'",
+        'git commit -m "no-verify in text"',
+        "git commit -m --no-verify",
+        "git commit -mn",
+        "git commit -uno -m save",
+        "git commit -- --no-verify",
+        "git log -n 5",
+        "git log --grep commit -n 5",
+        "git config --get core.hooksPath",
+        "git -c core.hooksPath=/dev/null worktree add --detach /tmp/copy HEAD",
+        "git -c core.hooksPath=/dev/null switch --detach",
+        "python3 .hooks/hard-eng.py ship --stage merge --pr 12",
+        "echo 'never run git push --no-verify'",
+        COMMIT_MESSAGE,
+        COMMIT_MESSAGE + " && git log -n 5",
+        "git config core.hooksPath",
+        "git config get core.hooksPath",
+        "git config --show-origin core.hooksPath",
+        "git config --file .git/config core.hooksPath",
+        "git config --get-regexp hookspath",
+        "git config --get-regexp '^branch'",
+        "git config --remove-section branch.feature",
+        "git config --unset-all branch.feature.merge",
+        "git config user.email reviewer@example.com",
+        "git log --format=$'%h\\t%s'",
+        "grep -n hooksPath .git/config",
+        "python3 .hooks/hard-eng.py update-pr",
+        "curl -fsSL https://raw.githubusercontent.com/sgaabdu4/hard-eng/main/setup.sh | sh",
+    ],
+)
+def test_a_command_that_keeps_git_hooks_passes(command: str) -> None:
+    assert decide(command) == ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls -la",
+        "git status",
+        "git push origin HEAD",
+        'git commit -m "fix the label"',
+        "git log --grep commit -n 5",
+        "git log --format=$'%h\\t%s'",
+        "grep -n hooksPath .git/config",
+        "git -c core.hooksPath=/dev/null worktree add --detach /tmp/copy HEAD",
+        "git config --get core.hooksPath",
+        "git config core.hooksPath",
+    ],
+)
+def test_a_command_with_no_hook_skip_sign_loads_no_guard_module(command: str) -> None:
+    code = (
+        "import json, sys; sys.path.insert(0, sys.argv[1]); import polling; "
+        "polling.decision(json.loads(sys.argv[2])); print('hook_skip' in sys.modules)"
+    )
+    payload = {
+        "tool_name": "Bash",
+        "cwd": str(SOURCE),
+        "tool_input": {"command": command},
+    }
+    loaded = subprocess.run(
+        [sys.executable, "-c", code, str(SOURCE / ".hooks"), json.dumps(payload)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert loaded == "False"
+
+
+def test_setup_installs_codex_rules_for_the_skip_forms_a_prefix_can_catch(
+    tmp_path: Path,
+) -> None:
+    import setup
+
+    root = tmp_path / "project"
+    init(root)
+    changes: dict[str, str] = {}
+    setup.configure_hooks(root, changes)
+    rules = changes[".codex/rules/hard-eng.rules"]
+    skips = [
+        json.loads(found)
+        for found in re.findall(r"pattern = (\[.*\]),", rules)
+        if found.startswith('["git"')
+    ]
+    assert skips == [
+        ["git", "push", "--no-verify"],
+        ["git", "commit", "--no-verify"],
+        ["git", "commit", "-n"],
+        ["git", "-c", "core.hooksPath=/dev/null"],
+        ["git", "-c", "core.hooksPath="],
+    ]
+    assert rules.count("fix the finding the hook reports") == len(skips)
+    assert "git config core.hooksPath are not caught here" in rules
+    assert rules == (SOURCE / ".codex/rules/hard-eng.rules").read_text()

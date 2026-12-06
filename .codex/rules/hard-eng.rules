@@ -38,3 +38,31 @@ prefix_rule(
     decision = "forbidden",
     justification = "Merge through python3 .hooks/hard-eng.py ship --pr <PR URL> --stage merge",
 )
+# Codex matches only a command that starts with these exact words. A later
+# --no-verify, a -nm group, another core.hooksPath value, GIT_CONFIG_* and
+# git config core.hooksPath are not caught here.
+prefix_rule(
+    pattern = ["git", "push", "--no-verify"],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix the finding the hook reports.",
+)
+prefix_rule(
+    pattern = ["git", "commit", "--no-verify"],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix the finding the hook reports.",
+)
+prefix_rule(
+    pattern = ["git", "commit", "-n"],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix the finding the hook reports.",
+)
+prefix_rule(
+    pattern = ["git", "-c", "core.hooksPath=/dev/null"],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix the finding the hook reports.",
+)
+prefix_rule(
+    pattern = ["git", "-c", "core.hooksPath="],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix the finding the hook reports.",
+)
