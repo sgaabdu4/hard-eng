@@ -1,6 +1,6 @@
 # A gate whose exact inputs already passed does not run again
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -93,10 +93,11 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Real Semgrep, this repository: a scan that leaves recorded files out gave the same findings and coverage as a fresh full scan in 5 of 5 steps, with 2 real findings. Real Semgrep, a sub-package of an installed project: 5 of 5 steps agree, the prefixed excludes left the files out, and a real finding showed in a new file and in a recorded file. Replays of this repository: first run 41 s (Semgrep 23.0 s); unchanged 19 s (Semgrep skipped in 1.3 s, freshness skipped); one test file changed 25 s (551 of 3478 files left out, Semgrep 7.2 s); one hook file changed 43 s (Semgrep in full, 24.4 s). Replays of an installed project: after one source change Semgrep fell from 33.4 s to 7.0 s, and the sub-package gate from 10.9 s to 0.6 s (skipped). The tool key was the same from two fresh uv caches on x86_64 Linux with Python 3.12, so CI can reuse a recorded pass. Hook timing against the base hooks, compiled, order swapped each pair, 2 rounds, medians base then new: `import gate_times` 16.71 and 16.74 ms, 14.65 and 14.40 ms; `import gate_config` 12.52 and 12.22 ms, 11.30 and 11.37 ms; `import gate_runner` 44.01 and 43.98 ms, 43.91 and 43.98 ms (40 runs each); the Stop hook on a clean tree 89.54 and 89.67 ms, 93.98 and 93.98 ms (40 runs); the pre-push hook with its secret history gate 2333 and 2274 ms, 8131 and 7771 ms (30 runs; other work loaded the Mac in round 2). Both hooks load the same modules as the base (110 for Stop, 238 for pre-push), and neither loads the cache. A run of the Semgrep gate pays for its key: on this repository the registry packs took 230 to 309 ms, the tool identity 49 to 302 ms, the hook modules 7 to 31 ms and the 3478 listed files 219 to 292 ms. A miss fetches the packs again after the scan. So a full scan after a Hard Eng update or a rule change takes about 1 s more than before; that is a stated limit. Static gates: 16 of 16 pass. Hot paths: 0. Semgrep performance rules on the 7 touched hooks: 0.
 E2E: N/A — no user journey changes; the proof is the replay of real check runs.
 Real service: Passed — Semgrep registry: a logging proxy behind `SEMGREP_URL` showed Semgrep 1.187.0 asks `/c/p/python` and `/c/p/javascript` with the User-Agent `Semgrep/1.187.0 (command/scan)`; a plain fetch of `/c/p/python` returned the same bytes (SHA-256 e3c25cf9…). Tests fake the registry at `registry_pack`.
+Retro: No repeated failure. Two faults reached the replays: a test file passed 1000 lines and a test stand-in failed the types gate. Both were fixed in their own commits; run the types gate on new tests before a replay.
 
 Delivery target: Merge
 Delivery: Pending — the builder does not push; the coordinator ships it.
