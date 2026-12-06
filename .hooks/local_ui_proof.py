@@ -18,21 +18,15 @@ PLAN_ROUTE_TOKEN = re.compile(
     r"|\b(?:route|page|path|url)\s+(/)(?=$|[\s`),.;:?#])",
     re.IGNORECASE,
 )
-from ui_plan_owner import plans_reference_problem
 from ui_proof import (
-    UNCHANGED_LINE,
     Change,
     _stem,
     browser_record_files,
     capture_set_problem,
-    guideline_problem,
-    is_native,
     look_base_problem,
     matches,
     measured_digest_problem,
     merge_base,
-    reference_problem,
-    reference_section,
     surface_routes,
     unchanged_problem,
     visible_files,
@@ -208,7 +202,8 @@ def _local_browser_proof(
     routes: list[str],
     dirty_tree: bool,
     min_mtime_ns: int,
-) -> tuple[set[str], str | None]:
+    name: str,
+) -> tuple[dict[str, set[str]], str | None]:
     from capture_fresh import capture_current
 
     items = browser_record_files(evidence)
@@ -222,14 +217,14 @@ def _local_browser_proof(
     )
     if not stems:
         return (
-            set(),
+            {},
             (
                 f"no measured capture at {head[:12]} in .hard-eng/browser; run "
-                "`python3 .hooks/hard-eng.py browser capture <url> --session <name> --name after` "
+                f"`python3 .hooks/hard-eng.py browser capture <url> --session <name> --name {name}` "
                 "(or `browser measure`), never a scratch screenshot script"
             ),
         )
-    clean_hashes: set[str] = set()
+    clean: dict[str, set[str]] = {}
     first_problem: str | None = None
     for stem in stems:
         problem, hashes = capture_set_problem(
@@ -242,10 +237,10 @@ def _local_browser_proof(
             min_mtime_ns=min_mtime_ns,
         )
         if problem is None:
-            clean_hashes |= hashes
+            clean[stem] = hashes
         elif first_problem is None:
             first_problem = problem
-    return (clean_hashes, None) if clean_hashes else (set(), first_problem)
+    return (clean, None) if clean else ({}, first_problem)
 
 
 def _opened_sets_problem(
@@ -399,9 +394,12 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
     return []
 
 
+type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
+
+
 def _local_visible_context(
     root: Path, base: str | None, changed_names: set[str] | None = None
-) -> tuple[str, str, list[str], set[str], list[str], list[str]] | None:
+) -> VisibleContext | None:
     if in_ci():
         return None
     policy = _shipping_ui(root)
@@ -469,98 +467,16 @@ def _unchanged_plans_problem(
     return None
 
 
-def _browser_proofs(
-    root: Path,
-    evidence: Path,
-    head: str,
-    groups: list[list[str]],
-    plan_routes: list[tuple[str, ...]],
-    visible: list[str],
-    dirty_ui: bool,
-    min_mtime_ns: int,
-) -> tuple[list[set[str]], str | None]:
-    """The clean image hashes of each route group, or the first problem; then the drift between the current captures and, under a visual plan, the library route rule."""
-    from ui_drift import screens_problem
-
-    route_hashes: list[set[str]] = []
-    for group in groups or [[]]:
-        hashes, problem = _local_browser_proof(
-            root, evidence, head, group, dirty_ui, min_mtime_ns
-        )
-        if problem:
-            return [], problem
-        route_hashes.append(hashes)
-    routes = sorted({route for group in plan_routes for route in group})
-    return route_hashes, screens_problem(
-        root,
-        head,
-        evidence,
-        visible,
-        routes if plan_routes else None,
-        allow_dirty=dirty_ui,
-    )
-
-
 def local_ui_proof_problem(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> str | None:
-    """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete."""
+    """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete; what the change still needs is read only past that path."""
     context = _local_visible_context(root, base, changed_names)
     if context is None:
         return None
-    head, base_branch, patterns, changed, visible, candidates = context
-    active = _active_plan_texts(root, base, changed)
-    if problem := plans_reference_problem(active, visible):
-        return problem
-    plans = list(active.values())
-    if problem := guideline_problem(
-        root, [name for name in visible if (root / name).is_file()]
-    ):
-        return problem
-    evidence = evidence_root(root)
-    dirty_ui, min_mtime_ns = _dirty_ui_mtime_ns(root, patterns, visible)
-    unchanged = [
-        (ref, _unchanged_routes(text, ref))
-        for text in plans
-        if UNCHANGED_LINE.match(ref := reference_section(text))
-    ]
-    visual_plans = [
-        text
-        for text in plans
-        if reference_section(text)
-        and not UNCHANGED_LINE.match(reference_section(text))
-        and reference_problem(text, visible, "", False) is None
-    ]
-    if unchanged:
-        if problem := _unchanged_plans_problem(
-            root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
-        ):
-            return problem
-        if not visual_plans:
-            return None
-    plan_routes = [tuple(surface_routes(text)) for text in visual_plans]
-    groups = [list(group) for group in dict.fromkeys(plan_routes) if group]
-    native = is_native(list(dict.fromkeys((*visible, *candidates))), root)
-    route_hashes: list[set[str]] = []
-    if not native:
-        route_hashes, problem = _browser_proofs(
-            root, evidence, head, groups, plan_routes, visible, dirty_ui, min_mtime_ns
-        )
-        if problem:
-            return problem
-    scopes = [*plan_routes, *(routes for _, routes in unchanged)]
-    listed = [route for scope in scopes for route in scope] if all(scopes) else []
-    return _local_look_problem(
-        root,
-        evidence,
-        head,
-        route_hashes,
-        native,
-        min_mtime_ns,
-        lambda opened: _opened_sets_problem(
-            root, evidence, head, listed, dirty_ui, min_mtime_ns, opened
-        ),
-    )
+    from ui_needs import needs_problem
+
+    return needs_problem(root, base, context)
 
 
 def validate_local_ui_proof(

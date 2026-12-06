@@ -963,6 +963,10 @@ def block_problem(body: str, after_images: int) -> str | None:
 
 def look_main(root: Path, argv: list[str]) -> int:
     try:
+        if argv[:1] == ["prepare"]:
+            from look_prepare import prepare
+
+            return prepare(root, argv[1:])
         return look_command(root, argv)
     except (ValueError, TypeError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}")
