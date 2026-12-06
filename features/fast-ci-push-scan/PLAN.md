@@ -25,7 +25,7 @@ Authority: Autonomous. The maintainer approved this fault report on 2026-11-20 a
 ## Acceptance + steps
 
 - [x] In CI mode with no mutation run, the copy of the pushed commit gets no submodule clone, no local file links and no post-checkout hook → `tests/test_push_check.py::test_a_base_that_leaves_checks_to_ci_sets_up_no_copy_for_the_secret_scan`
-- [x] In CI mode with a mutation budget, the copy gets the full setup, because the quick check and mutation read installed dependencies → `tests/test_push_check.py::test_a_base_that_leaves_checks_to_ci_sets_up_the_copy_when_mutation_will_run`
+- [x] In CI mode with a mutation budget, the copy gets the full setup, because the quick check and mutation read installed dependencies; superseded by `features/next-wave/PLAN.md`, where the push in CI mode runs no mutation and prepares no copy → `tests/test_push_check.py::test_a_base_that_leaves_checks_to_ci_runs_only_the_secret_scan_with_mutation_on`
 - [x] Local mode keeps its setup → `tests/test_push_check.py::test_a_push_that_runs_the_full_check_still_sets_up_the_copy`
 - [x] The scan still refuses a pushed commit with a secret that a later commit removed (guard; already held before the change) → `tests/test_push_check.py::test_the_commit_secret_scan_blocks_a_leaked_secret_when_checks_are_left_to_ci`
 - [x] A changed or added working-tree `.gitleaks.toml` or `.gitleaksignore` does not hide a pushed secret (guard; already held before the change) → `tests/test_push_check.py::test_a_changed_working_tree_gitleaks_config_does_not_hide_a_pushed_secret`

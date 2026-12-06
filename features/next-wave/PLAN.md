@@ -72,7 +72,7 @@ Authority: The coordinator's builder brief authorizes the build and local commit
 - [x] A renamed copy reused for another route (#888 case 3): no carry and an open read → `tests/test_look_pictures.py::test_a_renamed_copy_reused_for_another_route_gets_no_finding`
 - [x] A renamed copy of bytes that two routes show: a fallback match → `tests/test_look_pictures.py::test_a_renamed_copy_of_bytes_that_two_routes_show_falls_back`
 - [x] A routed finding wins over a route-less or bare clean record in any record order (#888 case 4): the finding comes back and the new read is a closing read → `tests/test_look_pictures.py::test_a_routed_finding_wins_over_a_route_less_clean_record_in_any_order` (four rows)
-- [x] answer table: one test for each answer-table row, with stored entries in the released writer's form → the Test column of the table
+- [x] answer table: one test for each answer-table row, with stored entries in the released writer's form → N/A — a plan rule; the Test column names one test for each row, and the lines above cite each one
 - [x] A route-less or bare entry alone: a fallback match → `tests/test_look_pictures.py::test_a_route_less_or_bare_entry_alone_is_a_fallback_match`
 - [x] A picture with no capture record under a routed entry's name: a fallback match → `tests/test_look_pictures.py::test_a_picture_with_no_capture_record_is_a_fallback_match_for_a_routed_entry`
 - [x] Earlier findings, closing reads and the dispute call one owner, which reads the capture records once per run → `tests/test_look_pictures.py` (every test calls `earlier_findings` and `ends_of` with one `Pictures`) + `tests/test_look_dispute.py` (the dispute routes) + `tests/test_look_ends.py::test_the_first_read_of_another_route_under_the_same_name_is_open`
@@ -92,7 +92,7 @@ Authority: The coordinator's builder brief authorizes the build and local commit
 - [x] Measure the local push time and the CI tests job time before and after → N/A — a timing, not a test; measured in Verification
 - [x] The report runs inside `check` in the CI jobs that exist, so no job or CI round is added → `tests/test_mutation.py::test_the_ci_job_prints_the_report_only_after_its_gates_pass_and_edit_nothing` (`check` calls `ci_duties` in place of `ci_edits`; the workflow files are unchanged)
 - [x] The brief's build rules: failing test first for each fix, static gates, hot paths, `look_pictures` in `known_first_party`, a weight for `tests/test_look_pictures.py`, the rule-text readers and the Complete check → N/A — process steps; results in Verification
-- [x] `testing.md` points to the survivors in the PR's CI run → `tests/test_skill_links.py` (links resolve) + the Reader check in Verification
+- [x] `testing.md` points to the survivors in the PR's CI run → `tests/test_skill_links.py::test_distributed_skill_links_resolve` + `tests/test_skill_links.py::test_distributed_skills_fit_the_codex_skill_limit` + the Reader check in Verification
 
 ## Baseline + execution
 
