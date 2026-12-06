@@ -70,6 +70,47 @@ const startsItsBlock = (el) => {
   const first = firstTextOf(owner), mine = firstTextOf(el);
   return !!first && !!mine && first.el === mine.el;
 };
+const CENTRE = /center/;
+const centresKids = (s) => {
+  const d = s.display;
+  if (/grid/.test(d)) return CENTRE.test(s.justifyItems) || CENTRE.test(s.justifyContent);
+  return /flex/.test(d) && CENTRE.test(s.flexDirection.startsWith("row") ? s.justifyContent : s.alignItems);
+};
+const middleOf = (el, r) => {
+  const { s, b } = info.get(el);
+  const left = b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0);
+  const right = b.right - (parseFloat(s.borderRightWidth) || 0) - (parseFloat(s.paddingRight) || 0);
+  return Math.abs(r.left + r.right - left - right) <= 2;
+};
+const centredItem = (h, t) => {
+  let p = h.parentElement;
+  while (p && !info.has(p)) p = p.parentElement;
+  if (!p) return false;
+  const ps = info.get(p).s, d = ps.display, grid = /grid/.test(d);
+  if (!grid && !/flex/.test(d)) return false;
+  const hs = info.get(h).s;
+  if (!(grid ? CENTRE.test(ps.justifyContent) || CENTRE.test(hs.justifySelf === "auto" ? ps.justifyItems : hs.justifySelf) : ps.flexDirection.startsWith("row") ? CENTRE.test(ps.justifyContent) : CENTRE.test(hs.alignSelf === "auto" ? ps.alignItems : hs.alignSelf))) {
+    const ml = parseFloat(hs.marginLeft) || 0;
+    if (ml <= AL.edge_min || Math.abs(ml - (parseFloat(hs.marginRight) || 0)) > AL.edge_min) return false;
+  }
+  const r = t || firstTextOf(h);
+  return !!r && middleOf(p, r);
+};
+const centredIn = (owner, t) => {
+  if (centresKids(t.s) && middleOf(t.el, t)) return true;
+  for (let h = t.el; h && h !== owner; h = h.parentElement) if (info.has(h) && centredItem(h, t)) return true;
+  return false;
+};
+const centredText = (el) => {
+  const r = centresKids(info.get(el).s) && firstTextOf(el);
+  if (r && middleOf(el, r)) return true;
+  for (let h = el; h; h = h.parentElement) {
+    if (!info.has(h)) continue;
+    if (centredItem(h, null)) return true;
+    if (!inlineOf(h)) return false;
+  }
+  return false;
+};
 const FIELDS = new Set(["INPUT", "SELECT", "TEXTAREA"]);
 const FLOWS = new Set(["block", "table-cell", "list-item"]);
 const textStart = (el, s, b) => {
@@ -95,13 +136,8 @@ for (const el of els) {
     addItem(c, { el, kind: "text", left: t.left, right: t.right, top: t.top, bottom: t.bottom });
     continue;
   }
-  let inner = null;
-  if (FIELDS.has(el.tagName)) inner = b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0);
-  else {
-    const first = firstTextOf(el);
-    if (first && !cutAlign(first.s)) inner = first.left;
-  }
-  addItem(c, { el, kind: "box", left: b.left, right: b.right, top: b.top, bottom: b.bottom, inner });
+  const field = FIELDS.has(el.tagName) ? b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0) : null;
+  addItem(c, { el, kind: "box", left: b.left, right: b.right, top: b.top, bottom: b.bottom, field, first: field === null ? firstTextOf(el) : null });
 }
 const edgePairs = (entries, group) => {
   entries.sort((a, z) => a.v - z.v);
@@ -124,8 +160,18 @@ for (const items of itemsIn.values()) {
     for (let j = 0; j < i; j++) if (items[j].right <= it.left && overlapY(items[j], it) > 0.5) return false;
     return true;
   });
-  edgePairs(starts.map((it) => ({ v: it.left, el: it.el })), "box");
-  edgePairs(starts.filter((it) => it.kind === "box" && it.inner !== null).map((it) => ({ v: it.inner, el: it.el })), "text");
+  const lefts = [], inners = [];
+  for (const it of starts) {
+    if (it.kind === "text") {
+      if (!centredText(it.el)) lefts.push({ v: it.left, el: it.el });
+      continue;
+    }
+    lefts.push({ v: it.left, el: it.el });
+    const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !centredIn(it.el, it.first) ? it.first.left : null;
+    if (v !== null) inners.push({ v, el: it.el });
+  }
+  edgePairs(lefts, "box");
+  edgePairs(inners, "text");
 }
 
 const tables = [...document.querySelectorAll("table,[role=grid]")].filter((t) => info.has(t));
@@ -141,7 +187,7 @@ for (const table of tables) {
       const align = cutAlign(t.s) ? (/center/.test(t.s.textAlign) ? "center" : "end") : "start";
       if (align !== "center") {
         if (!columns.has(i + 1)) columns.set(i + 1, []);
-        columns.get(i + 1).push({ cell, align, v: align === "end" ? t.right : t.left });
+        columns.get(i + 1).push({ cell, t, align, v: align === "end" ? t.right : t.left });
       }
       if (!t.el.closest(CONTROLISH)) baselines.push(t.top + fontOf(t.s).ascent);
     });
@@ -150,11 +196,13 @@ for (const table of tables) {
       if (off > AL.baseline_px) report({ rule: "cell-baseline", at: gist(row), off: Math.round(off * 10) / 10 });
     }
   }
-  for (const [column, entries] of columns) {
-    const kinds = new Set(entries.map((e) => e.align));
+  const offColumn = (entries) => new Set(entries.map((e) => e.align)).size > 1 || Math.max(...entries.map((e) => e.v)) - Math.min(...entries.map((e) => e.v)) > AL.column_px;
+  for (const [column, all] of columns) {
+    if (!offColumn(all)) continue;
+    const entries = all.filter((e) => !centredIn(e.cell, e.t));
+    if (!entries.length || !offColumn(entries)) continue;
     const edges = [...new Set(entries.map((e) => round(e.v)))].sort((a, z) => a - z);
-    const spread = Math.max(...entries.map((e) => e.v)) - Math.min(...entries.map((e) => e.v));
-    if (kinds.size > 1 || spread > AL.column_px) report({ rule: "column-edge", at: gist(entries[0].cell), column, edges });
+    report({ rule: "column-edge", at: gist(entries[0].cell), column, edges });
   }
 }
 
@@ -179,7 +227,9 @@ for (const group of repeated) {
     const match = kids.get(rows[0]).find((rc) => info.get(rc).b.left <= t.left + AL.edge_min && info.get(rc).b.right > t.left + AL.edge_min);
     const text = match && firstTextOf(match);
     if (!text || text.el.closest(CONTROLISH)) continue;
-    if (Math.abs(t.left - text.left) > LIMITS.scale_px) report({ rule: "list-header-edge", at: gist(c), header: round(t.left), row: round(text.left) });
+    if (Math.abs(t.left - text.left) <= LIMITS.scale_px) continue;
+    const row = centredIn(match, text) ? info.get(match).b.left : text.left;
+    if (Math.abs(t.left - row) > LIMITS.scale_px) report({ rule: "list-header-edge", at: gist(c), header: round(t.left), row: round(row) });
   }
 }
 
