@@ -85,8 +85,26 @@ def identity(entry: Path) -> str | None:
     return result
 
 
+def has_debt(root: Path, group: Group, strict: Gate, copy: Gate) -> bool:
+    """True when `hard-eng.debt.json` holds an entry for either gate, or cannot be trusted."""
+    from debt import DEBT_FILE, load
+
+    debt_path = root / DEBT_FILE
+    if debt_path.is_symlink():
+        return True
+    if not debt_path.is_file():
+        return False
+    try:
+        recorded = load(root)
+    except (OSError, ValueError):
+        return True
+    return any(f"{group['path']}/{gate['name']}" in recorded for gate in (strict, copy))
+
+
 def same_compiler(root: Path, group: Group, strict: Gate, copy: Gate) -> bool:
-    """True when the strict check runs its command as it stands and both compilers are byte-identical, so the two runs give the same result; any doubt says no."""
+    """True when neither gate has recorded debt, the strict check runs its command as it stands and both compilers are byte-identical, so the two runs give the same result; any doubt says no."""
+    if has_debt(root, group, strict, copy):
+        return False
     from untrusted_input import typescript_projects
 
     directory = root / group["path"]
@@ -112,6 +130,7 @@ def reusing(
     strict: Gate,
     failed: bool,
     same: Callable[[Group, Gate, Gate], bool],
+    on_failed: Callable[[Group, Gate], None] | None = None,
 ) -> Callable[[Group, Gate], bool]:
     """Report the result of the finished strict check as the result of its twin when `same` says so; else run the twin."""
 
@@ -124,6 +143,8 @@ def reusing(
             f"{strict['name']}; elapsed 0.000s) @ {group['path']}",
             flush=True,
         )
+        if failed and on_failed is not None:
+            on_failed(group, gate)
         return failed
 
     return reuse

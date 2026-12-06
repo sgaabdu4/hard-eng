@@ -843,6 +843,7 @@ def action_for(
     finished: set[int],
     broken: set[int],
     same: Callable[[Group, Gate, Gate], bool] | None,
+    on_reused_failure: Callable[[Group, Gate], None] | None = None,
 ) -> Callable[[Group, Gate], bool]:
     """What to run for the gate at `index`: itself, a notice that it is blocked, or
     the result of its finished strict twin."""
@@ -854,7 +855,9 @@ def action_for(
     twin = twin_of(plan.ordered, index)
     if twin is None or twin not in finished:
         return action
-    return reusing(action, plan.ordered[twin][1], twin in broken, same)
+    return reusing(
+        action, plan.ordered[twin][1], twin in broken, same, on_reused_failure
+    )
 
 
 def run_checks(
@@ -864,6 +867,7 @@ def run_checks(
     peaks: Callable[[Group, Gate], int | None] | None = None,
     observed: Callable[[Group, Gate], int | None] | None = None,
     same: Callable[[Group, Gate, Gate], bool] | None = None,
+    on_reused_failure: Callable[[Group, Gate], None] | None = None,
 ) -> bool | None:
     """Start each gate once the gates it waits for finish, in their configured order;
     heavy serial gates and security scans share a memory budget bounded by CPU cores
@@ -887,7 +891,9 @@ def run_checks(
                     ):
                         group, gate = ordered[index]
                         waiting.remove(index)
-                        action = action_for(run, plan, index, finished, broken, same)
+                        action = action_for(
+                            run, plan, index, finished, broken, same, on_reused_failure
+                        )
                         running[pool.submit(action, group, gate)] = index
                     done, _ = wait(running, return_when=FIRST_COMPLETED)
                     for future in done:

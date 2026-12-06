@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -281,13 +282,24 @@ def test_a_twin_that_is_still_running_does_not_hold_the_copy_back(
     assert gate_schedule.run_checks(checks, run, [group], None, None, same) is False
 
 
-def logging_compiler(base: Path, log: Path, native: bytes) -> Path:
+def logging_compiler(
+    base: Path,
+    log: Path,
+    native: bytes,
+    *,
+    exit_code: int = 0,
+    output: str = "",
+) -> Path:
     """A `typescript` package whose launcher logs each run, so two installs match when `native` matches."""
     package = base / "node_modules" / "typescript"
     (package / "bin").mkdir(parents=True)
     launcher = package / "bin" / "tsc"
     launcher.write_text(
-        f"#!{sys.executable}\nimport sys\nopen({str(log)!r}, 'a').write(sys.argv[0] + '\\n')\n"
+        f"#!{sys.executable}\n"
+        f"import sys\n"
+        f"open({str(log)!r}, 'a').write(sys.argv[0] + '\\n')\n"
+        f"sys.stdout.write({output!r})\n"
+        f"sys.exit({exit_code})\n"
     )
     launcher.chmod(0o755)
     native_folder = base / "node_modules" / "@typescript" / "native"
@@ -308,6 +320,46 @@ def executing(runner: ModuleType) -> Callable[..., bool]:
     return run_command
 
 
+def debt_json(gates: dict[str, dict[str, int]]) -> str:
+    return json.dumps({"version": 1, "gates": gates})
+
+
+def raw_command(_group: Group, gate: Gate, *_: object) -> list[str]:
+    return gate["command"]
+
+
+def twin_group(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    project_native: bytes = b"same",
+    exit_code: int = 0,
+    output: str = "",
+) -> tuple[Group, Path]:
+    log = tmp_path / "runs.log"
+    managed = logging_compiler(
+        tmp_path / "managed", log, b"same", exit_code=exit_code, output=output
+    )
+    link = tmp_path / "managed" / "bin" / "tsc"
+    link.parent.mkdir()
+    link.symlink_to(os.path.relpath(managed, link.parent))
+    monkeypatch.setenv("PATH", f"{link.parent}{os.pathsep}{os.environ['PATH']}")
+    project = logging_compiler(
+        tmp_path / "app", log, project_native, exit_code=exit_code, output=output
+    )
+    bin_link = tmp_path / "app" / "node_modules" / ".bin" / "tsc"
+    bin_link.parent.mkdir()
+    bin_link.symlink_to(os.path.relpath(project, bin_link.parent))
+    group: Group = {
+        "path": "app",
+        "language": "javascript",
+        "depends_on": [],
+        "checks": [strict_gate(), project_gate()],
+    }
+    packages(tmp_path, monkeypatch, dict(group))
+    return group, log
+
+
 @pytest.mark.parametrize(
     ("project_native", "expected_runs"), [(b"same", 1), (b"patched", 2)]
 )
@@ -319,25 +371,96 @@ def test_run_gates_reuses_the_strict_result_only_for_a_byte_identical_compiler(
     project_native: bytes,
     expected_runs: int,
 ) -> None:
-    log = tmp_path / "runs.log"
-    managed = logging_compiler(tmp_path / "managed", log, b"same")
-    link = tmp_path / "managed" / "bin" / "tsc"
-    link.parent.mkdir()
-    link.symlink_to(os.path.relpath(managed, link.parent))
-    monkeypatch.setenv("PATH", f"{link.parent}{os.pathsep}{os.environ['PATH']}")
-    project = logging_compiler(tmp_path / "app", log, project_native)
-    bin_link = tmp_path / "app" / "node_modules" / ".bin" / "tsc"
-    bin_link.parent.mkdir()
-    bin_link.symlink_to(os.path.relpath(project, bin_link.parent))
-    group: Group = {
-        "path": "app",
-        "language": "javascript",
-        "depends_on": [],
-        "checks": [strict_gate(), project_gate()],
-    }
-    packages(tmp_path, monkeypatch, dict(group))
+    group, log = twin_group(tmp_path, monkeypatch, project_native=project_native)
     monkeypatch.setattr(runner, "run_gate", executing(runner))
     assert runner.run_gates([group], 60, None) is False
     assert len(log.read_text().split()) == expected_runs
     reused = "same compiler and flags as types" in capsys.readouterr().out
     assert reused == (expected_runs == 1)
+
+
+@pytest.mark.parametrize(
+    ("debt_text", "expected"),
+    [
+        (debt_json({"app/lint": {"err": 1}}), True),
+        (debt_json({"app/types": {"err": 1}}), False),
+        (debt_json({"app/project-types": {"err": 1}}), False),
+        ("{bad json", False),
+    ],
+    ids=["unrelated-gate", "strict-has-debt", "project-has-debt", "corrupt-debt"],
+)
+def test_same_compiler_refuses_reuse_when_either_gate_has_debt_or_debt_is_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    debt_text: str,
+    expected: bool,
+) -> None:
+    group = package(tmp_path)
+    managed_tsc(tmp_path / "managed", monkeypatch)
+    project_tsc(tmp_path / "app")
+    (tmp_path / "hard-eng.debt.json").write_text(debt_text)
+    assert (
+        compiler_twin.same_compiler(tmp_path, group, strict_gate(), project_gate())
+        is expected
+    )
+
+
+def test_run_gates_runs_project_types_through_debt_judge_when_project_types_has_stale_debt(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    group, log = twin_group(tmp_path, monkeypatch, exit_code=0)
+    (tmp_path / "hard-eng.debt.json").write_text(
+        debt_json({"app/project-types": {"app/a.ts(N,N): error TSN: old": 1}})
+    )
+    monkeypatch.setattr(runner, "prepare_command", raw_command)
+    assert runner.run_gates([group], 60, None) is True
+    assert len(log.read_text().split()) == 2
+    assert "recorded lines are fixed" in capsys.readouterr().out
+    assert runner.FAILED_GATES == ["app/project-types"]
+
+
+def test_run_gates_runs_project_types_through_debt_judge_when_types_passes_only_via_debt(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group, log = twin_group(
+        tmp_path,
+        monkeypatch,
+        exit_code=1,
+        output="app/a.ts(1,1): error TS1234: bad\n",
+    )
+    (tmp_path / "hard-eng.debt.json").write_text(
+        debt_json({"app/types": {"app/a.ts(N,N): error TSN: bad": 1}})
+    )
+    monkeypatch.setattr(runner, "prepare_command", raw_command)
+    assert runner.run_gates([group], 60, None) is True
+    assert len(log.read_text().split()) == 2
+    assert runner.FAILED_GATES == ["app/project-types"]
+
+
+@pytest.mark.parametrize("related", [None, "main"], ids=["full", "related"])
+def test_run_gates_records_reused_failure_in_failed_gates(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    related: str | None,
+) -> None:
+    group, log = twin_group(
+        tmp_path,
+        monkeypatch,
+        exit_code=1,
+        output="app/a.ts(1,1): error TS1234: bad\n",
+    )
+    monkeypatch.setattr(runner, "prepare_command", raw_command)
+    assert runner.run_gates([group], 60, related) is True
+    assert len(log.read_text().split()) == 1
+    assert "FAIL project-types (same compiler and flags as types" in (
+        capsys.readouterr().out
+    )
+    suffix = "@related" if related else ""
+    assert runner.FAILED_GATES == [f"app/types{suffix}", f"app/project-types{suffix}"]
