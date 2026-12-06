@@ -20,6 +20,11 @@ from test_shipping import (
 )
 
 
+@pytest.fixture(autouse=True)
+def own_browsers(own_browsers: Path) -> Path:
+    return own_browsers
+
+
 @pytest.fixture(
     params=[True, False], ids=["husky ignores itself", "project ignores it"]
 )

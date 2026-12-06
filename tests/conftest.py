@@ -103,6 +103,18 @@ def share_session_tools(temporary: Path) -> None:
     )
 
 
+@pytest.fixture
+def own_browsers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Ship cleanup removes old browser copies; a test's copies live in its own folder, never this machine's."""
+    import browser_engine
+
+    folder = tmp_path / "browsers"
+    monkeypatch.setattr(browser_engine, "browsers_folder", lambda: folder)
+    monkeypatch.setattr(browser_engine, "agent_browser", lambda: None)
+    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    return folder
+
+
 def pytest_sessionfinish() -> None:
     """The capture tests share one browser per worker; it closes when the worker's tests end."""
     if capture := sys.modules.get("ui_capture"):

@@ -21,6 +21,11 @@ from conftest import SOURCE, add_origin, commit, hook_files, init
 from shipping import PendingCheck, Shipment, ShippingError, ShippingPolicy, git
 
 
+@pytest.fixture(autouse=True)
+def own_browsers(own_browsers: Path) -> Path:
+    return own_browsers
+
+
 def test_cleanup_removes_only_squash_merged_task(
     delivered_worktree: tuple[Path, Shipment],
 ) -> None:

@@ -7,10 +7,12 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+import browser_engine
 import pytest
 import worktree_cleanup
 from conftest import commit, git, init
-from worktree_cleanup import Ran, apply_plan, plan_tidy, stop_stack
+from tool_setup import SHELL_VERSION
+from worktree_cleanup import Ran, apply_plan, plan_tidy, stop_stack, tidy
 
 TASK_NAME = "lsab12cd34"
 MAIN_NAME = "ls00000000"
@@ -423,4 +425,42 @@ def test_no_docker_answer_reports_the_images_as_not_checked(tmp_path: Path) -> N
     assert plan.actions == []
     assert plan.kept[-1].startswith(
         "images: not checked, because Docker did not answer"
+    )
+
+
+def _browsers(browsers: Path) -> tuple[Path, Path]:
+    pinned = browsers / f"chrome-headless-shell-{SHELL_VERSION}"
+    old = browsers / "chrome-headless-shell-157.0.8000.1"
+    for folder in (pinned, old):
+        folder.mkdir(parents=True)
+    return pinned, old
+
+
+def test_cleanup_removes_old_browser_copies_and_names_each(
+    tmp_path: Path,
+    own_browsers: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pinned, old = _browsers(own_browsers)
+    monkeypatch.setattr(browser_engine, "running_commands", list)
+    tidy(_project(tmp_path), "main", run=FakeDocker().run)
+    assert pinned.is_dir()
+    assert not old.exists()
+    assert f"Cleanup removed old browser copy {old}" in capsys.readouterr().out
+
+
+def test_cleanup_keeps_old_browsers_when_the_running_processes_are_unknown(
+    tmp_path: Path,
+    own_browsers: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, old = _browsers(own_browsers)
+    monkeypatch.setattr(browser_engine, "running_commands", lambda: None)
+    tidy(_project(tmp_path), "main", run=FakeDocker().run)
+    assert old.is_dir()
+    assert (
+        "Cleanup kept old browser copies: the running processes could not be listed"
+        in capsys.readouterr().out
     )
