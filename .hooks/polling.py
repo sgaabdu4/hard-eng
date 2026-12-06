@@ -1,4 +1,4 @@
-"""PreToolUse hook (Claude Code and Antigravity): refuse a merge that skips ship, a PR body that breaks the PR text rules, and foreground polling (HE-NO-FOREGROUND-POLL)."""
+"""PreToolUse hook (Claude Code and Antigravity): refuse a merge that skips ship, a push or commit that skips a Git hook, a PR body that breaks the PR text rules, and foreground polling (HE-NO-FOREGROUND-POLL)."""
 
 import json
 import sys
@@ -28,6 +28,16 @@ WATCHED_WORDS = frozenset(
 SPLIT = str.maketrans({c: " " for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"})
 API_WRITES = ("--method", "--input", "--field", "--raw-field")
 PR_TOOLS = ("pull_request_create", "pull_request_update")
+SHELL_BREAKS = str.maketrans({c: "\n" for c in ";&|()`"})
+GIT_VALUE_OPTIONS = frozenset(
+    ("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix")
+    + ("--config-env", "--attr-source", "--list-cmds")
+)
+HOOK_SUBCOMMANDS = frozenset(("push", "commit", "$"))
+CONFIG_REMOVALS = frozenset(
+    ("--unset", "--unset-all", "unset", "--remove-section", "remove-section")
+    + ("--rename-section", "rename-section")
+)
 
 
 def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
@@ -164,18 +174,63 @@ def pr_write_refusal(
     return deny(f"PR text refused: {problem}", agy) if problem else None
 
 
-def decision(payload: object) -> dict[str, object] | None:
-    if not isinstance(payload, dict):
-        return None
-    tool = payload.get("tool_name")
-    if tool != "Bash" and isinstance(tool, str) and tool.endswith(PR_TOOLS):
-        return pr_text_refusal(payload)
-    if (parsed := _parse_command(payload)) is None:
-        return None
-    command, agy, skip_poll, cwd = parsed
-    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
-    if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
-        return refusal
+def git_subcommands(words: list[str]) -> set[str]:
+    """The first word after each `git` word and its global options; `$` when a shell expansion hides it."""
+    found = set[str]()
+    for index, word in enumerate(words):
+        if word != "git" and not word.endswith("/git"):
+            continue
+        at = index + 1
+        while at < len(words) and words[at][:1] == "-" and "$" not in words[at]:
+            at = min(at + (2 if words[at] in GIT_VALUE_OPTIONS else 1), len(words))
+            if "$" in words[at - 1]:
+                at -= 1
+                break
+        if at < len(words):
+            found.add("$" if "$" in words[at] else words[at])
+    return found
+
+
+def may_skip_hooks(command: str, bare: str) -> bool:
+    """Whether a command may push, commit or change core.hooksPath with a Git hook skipped, so the hook skip guard must read it."""
+    if "git" not in bare:
+        return False
+    hooks_path, section = "hookspath" in bare, "section" in bare
+    no_verify, quoted = "no-veri" in bare, "$'" in command
+    if not (hooks_path or section or no_verify or quoted or "commit" in bare):
+        return False
+    segments = [piece.split() for piece in bare.translate(SHELL_BREAKS).split("\n")]
+    if set[str]().union(*map(git_subcommands, segments)) & HOOK_SUBCOMMANDS and (
+        hooks_path
+        or no_verify
+        or quoted
+        or any(w[:1] == "-" and w[1:2] != "-" and "n" in w for s in segments for w in s)
+    ):
+        return True
+    return (hooks_path or section) and any(
+        "config" in git_subcommands(words) and config_changes(words)
+        for words in segments
+    )
+
+
+def config_changes(words: list[str]) -> bool:
+    """Whether a `git config` segment may write or remove core.hooksPath: a word after the key, or a removal; a read ends with the key."""
+    return any(
+        (word.endswith("hookspath") and index + 1 < len(words))
+        or word in CONFIG_REMOVALS
+        for index, word in enumerate(words)
+    )
+
+
+def gate_skip_refusal(
+    command: str, bare_lower: str, cwd: str, agy: bool
+) -> dict[str, object] | None:
+    """A push or commit that skips a Git hook, or a merge that skips ship."""
+    if may_skip_hooks(command, bare_lower):
+        from hook_skip import hook_skip_problem
+
+        if problem := hook_skip_problem(command):
+            return deny(f"Hook skip refused: {problem}", agy)
     if watched_gh(command):
         from merge_guard import merge_problem
 
@@ -193,6 +248,23 @@ def decision(payload: object) -> dict[str, object] | None:
             and (problem := glab_merge_problem(command, cwd))
         ):
             return deny(f"Merge refused: {problem}", agy)
+    return None
+
+
+def decision(payload: object) -> dict[str, object] | None:
+    if not isinstance(payload, dict):
+        return None
+    tool = payload.get("tool_name")
+    if tool != "Bash" and isinstance(tool, str) and tool.endswith(PR_TOOLS):
+        return pr_text_refusal(payload)
+    if (parsed := _parse_command(payload)) is None:
+        return None
+    command, agy, skip_poll, cwd = parsed
+    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
+        return refusal
+    if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):
+        return refusal
     if skip_poll or ("sleep" not in command and "select(" not in command):
         return None
     from wait_text import polls

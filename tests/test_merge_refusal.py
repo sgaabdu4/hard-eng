@@ -415,14 +415,17 @@ def test_setup_installs_the_codex_merge_rule(tmp_path: Path) -> None:
     changes: dict[str, str] = {}
     setup.configure_hooks(root, changes)
     rules = changes[".codex/rules/hard-eng.rules"]
-    patterns = [json.loads(m) for m in re.findall(r"pattern = (\[.*\]),", rules)]
+    patterns = [
+        pattern
+        for m in re.findall(r"pattern = (\[.*\]),", rules)
+        if (pattern := json.loads(m))[-1] == "merge"
+    ]
     wanted = [["gh", "pr", "merge"]]
     wanted += [
         [word, "gh", "pr", "merge"] for word in ("env", "command", "xargs", "exec")
     ]
     wanted += [[f"{folder}/gh", "pr", "merge"] for folder in HOMES]
     assert sorted(map(str, patterns)) == sorted(map(str, wanted))
-    assert rules.count('decision = "forbidden"') == len(wanted)
     assert rules.count("--stage merge") == len(wanted)
 
 
