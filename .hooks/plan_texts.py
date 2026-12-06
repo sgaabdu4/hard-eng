@@ -126,7 +126,9 @@ def answer_line_errors(content: str) -> list[str]:
         for number, body in _decline_lines(content)
         if not _valid_decline(body)
     ]
-    if "Decision:" in content:
+    if "Decision:" in content and any(
+        line.strip().startswith("Decision:") for line in content.split("\n")
+    ):
         from decision_lines import scan_decisions
 
         errors.extend(
