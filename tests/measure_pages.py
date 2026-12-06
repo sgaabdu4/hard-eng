@@ -65,3 +65,19 @@ def measure_page_text(
 def found(record: dict[str, object], rule: str) -> list[dict[str, object]]:
     items = cast(list[dict[str, object]], record["findings"])
     return [item for item in items if item["rule"] == rule]
+
+
+REPRO_SCALE = (
+    "---\nspacing:\n  s0: 0px\n  s1: 4px\n  s2: 8px\n  s3: 12px\n  s4: 16px\n  s6: 24px\n"
+    "  s8: 32px\n  s12: 48px\n  s16: 64px\nrounded:\n  sm: 8px\n  md: 12px\n  lg: 16px\n---\n# Design\n"
+)
+
+
+def repro_page(body: str, css: str = "") -> str:
+    """A whole page as the real-project repros were served: a serif body and no default text margins."""
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Repro</title>'
+        f"<style>body{{margin:0;font:16px/1.5 Georgia,serif;color:#111;background:#fff}}p,h1,h2{{margin:0}}{css}</style>"
+        f"</head><body>{body}</body></html>"
+    )

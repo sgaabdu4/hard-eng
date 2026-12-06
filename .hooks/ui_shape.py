@@ -166,7 +166,10 @@ for (const group of repeated) {
 
 def geometry_script(scale: dict[str, list[float]]) -> str:
     """The geometry rules of a page: the shared element pass, then each rule family."""
-    wanted = {group: scale.get(group, []) for group in ("spacing", "rounded")}
+    wanted = {
+        group: scale.get(group, [])
+        for group in ("spacing", "rounded", "spacing_em", "spacing_unit")
+    }
     return (
         BASE_JS.replace("SCALE_JSON", json.dumps(wanted))
         + SHAPE_JS

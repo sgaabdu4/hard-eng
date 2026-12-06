@@ -12,20 +12,92 @@ SPACING_JS = r"""{
 const SIDE_NAMES = SIDES_JSON;
 const MARGIN_KEYS = SIDE_NAMES.map((side) => "margin" + side[0].toUpperCase() + side.slice(1));
 const PADDING_KEYS = SIDE_NAMES.map((side) => "padding" + side[0].toUpperCase() + side.slice(1));
+const MARGIN_PROPS = SIDE_NAMES.map((side) => "margin-" + side), PADDING_PROPS = SIDE_NAMES.map((side) => "padding-" + side);
 const CONTROLS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"]);
 const inline = (s) => s.display.startsWith("inline");
-if (SCALE.spacing.length) {
-  const offScale = (v) => v > 0 && !near(SCALE.spacing, v);
-  const flagSpace = (el, part, value, extra) => {
-    const v = Math.abs(value);
-    if (offScale(v)) report({ rule: "off-scale-space", at: gist(el), part, px: px1(v), ...extra, scale: SCALE.spacing });
+if (SCALE.spacing.length || SCALE.spacing_em.length) {
+  const UNIT = SCALE.spacing_unit[0] || 0;
+  const styleOf = (el) => (info.get(el) || { s: getComputedStyle(el) }).s;
+  const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const onScale = (el, v) => near(SCALE.spacing, v)
+    || (UNIT > 0 && Math.abs(v - Math.round(v / UNIT) * UNIT) <= Math.min(LIMITS.scale_px, UNIT / 4))
+    || (SCALE.spacing_em.length > 0 && near(SCALE.spacing_em.map((f) => f * parseFloat(styleOf(el).fontSize)), v));
+  const FLUID = /\b(?:clamp|min|max)\(/;
+  let fluidRules = null;
+  const gatherRules = (list, out) => {
+    for (const r of list) {
+      if (r instanceof CSSMediaRule && !matchMedia(r.conditionText).matches) continue;
+      if (r instanceof CSSStyleRule && FLUID.test(r.style.cssText)) out.push(r);
+      if (r.cssRules) gatherRules(r.cssRules, out);
+    }
+  };
+  const declaredStyles = (el) => {
+    if (fluidRules === null) {
+      fluidRules = [];
+      for (const sheet of document.styleSheets) {
+        let list = null;
+        try { list = sheet.cssRules; } catch { continue; }
+        gatherRules(list, fluidRules);
+      }
+    }
+    const out = el.style && FLUID.test(el.style.cssText) ? [el.style] : [];
+    for (const r of fluidRules) {
+      try { if (el.matches(r.selectorText)) out.push(r.style); } catch { continue; }
+    }
+    return out;
+  };
+  const topSplit = (text, sep) => {
+    const parts = [];
+    let depth = 0, start = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === "(") depth++;
+      else if (c === ")") depth--;
+      else if (depth === 0 && (sep === " " ? /\s/.test(c) : c === sep)) { parts.push(text.slice(start, i)); start = i + 1; }
+    }
+    parts.push(text.slice(start));
+    return parts.map((p) => p.trim()).filter(Boolean);
+  };
+  const SIDE_AT = { 1: [0, 0, 0, 0], 2: [0, 1, 0, 1], 3: [0, 1, 2, 1], 4: [0, 1, 2, 3] };
+  const declaredValue = (st, prop) => {
+    const own = st.getPropertyValue(prop);
+    if (own) return own;
+    const [short, side] = prop.startsWith("row-") || prop.startsWith("column-") ? ["gap", prop.startsWith("row-") ? 0 : 1] : [prop.split("-")[0], SIDE_NAMES.indexOf(prop.split("-")[1])];
+    const parts = topSplit(st.getPropertyValue(short), " ");
+    if (short === "gap") return parts[Math.min(side, parts.length - 1)] || "";
+    return parts.length ? parts[SIDE_AT[Math.min(parts.length, 4)][side]] : "";
+  };
+  const lengthIn = (el, text) => {
+    let t = text.trim();
+    for (let i = 0; i < 3 && t.includes("var("); i++) t = t.replace(/var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g, (m, name, fallback) => getComputedStyle(el).getPropertyValue(name).trim() || (fallback || "").trim());
+    const hit = /^(-?[\d.]+)(px|rem|em)$/.exec(t.trim());
+    return hit ? parseFloat(hit[1]) * (hit[2] === "px" ? 1 : hit[2] === "rem" ? rootPx : parseFloat(styleOf(el).fontSize)) : null;
+  };
+  const fluidOn = (el, prop, v) => declaredStyles(el).some((st) => {
+    const call = /^(clamp|min|max)\((.*)\)$/s.exec(declaredValue(st, prop).trim());
+    if (!call) return false;
+    const args = topSplit(call[2], ","), fixed = args.map((a) => lengthIn(el, a));
+    const tol = LIMITS.scale_px;
+    if (call[1] === "clamp") return args.length === 3 && fixed[0] !== null && fixed[2] !== null && onScale(el, fixed[0]) && onScale(el, fixed[2]) && v >= fixed[0] - tol && v <= fixed[2] + tol;
+    const known = fixed.filter((x) => x !== null);
+    if (!known.length || known.length === args.length) return false;
+    const bound = call[1] === "min" ? Math.min(...known) : Math.max(...known);
+    return onScale(el, bound) && (call[1] === "min" ? v <= bound + tol : v >= bound - tol);
+  });
+  const offScale = (el, prop, v) => v > 0 && !onScale(el, v) && !fluidOn(el, prop, v);
+  const STEP = rootPx / 4;
+  const flagSpace = (el, part, v, extra) => {
+    const fix = !UNIT && Math.abs(v / STEP - Math.round(v / STEP)) < 0.01 ? { fix: 'declare unit: "0.25rem" in DESIGN.md spacing if the project uses Tailwind steps' } : {};
+    report({ rule: "off-scale-space", at: gist(el), part, px: px1(v), ...extra, scale: SCALE.spacing, ...fix });
   };
   for (const [parent, own] of kids) {
     if (own.length < 2) continue;
     const ps = parent === document.body ? getComputedStyle(parent) : info.get(parent).s;
     if (/flex|grid/.test(ps.display)) {
-      flagSpace(parent, "gap", parseFloat(ps.rowGap) || 0);
-      flagSpace(parent, "gap", parseFloat(ps.columnGap) || 0);
+      for (const prop of ["row-gap", "column-gap"]) {
+        const v = Math.abs(parseFloat(ps[prop === "row-gap" ? "rowGap" : "columnGap"]) || 0);
+        if (offScale(parent, prop, v)) flagSpace(parent, "gap", v);
+      }
     }
     own.forEach((el, i) => {
       const s = info.get(el).s;
@@ -35,7 +107,7 @@ if (SCALE.spacing.length) {
         const trailing = i === own.length - 1 && (side === "bottom" || side === "right");
         if (leading || trailing || (k % 2 === 1 && inline(s))) continue;
         const v = Math.abs(parseFloat(s[MARGIN_KEYS[k]]) || 0);
-        if (offScale(v) && !autoSide(el, side)) flagSpace(el, "margin", v, { side });
+        if (offScale(el, MARGIN_PROPS[k], v) && !autoSide(el, side)) flagSpace(el, "margin", v, { side });
       }
     });
   }
@@ -46,7 +118,7 @@ if (SCALE.spacing.length) {
     let worst = null;
     for (let k = 0; k < 4; k++) {
       const v = parseFloat(s[PADDING_KEYS[k]]) || 0;
-      if (offScale(v) && (!worst || v > worst.v)) worst = { v, side: SIDE_NAMES[k] };
+      if ((!worst || v > worst.v) && offScale(el, PADDING_PROPS[k], v)) worst = { v, side: SIDE_NAMES[k] };
     }
     if (worst) flagSpace(el, "padding", worst.v, { side: worst.side });
   }

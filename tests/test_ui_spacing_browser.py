@@ -3,7 +3,13 @@
 from pathlib import Path
 from types import ModuleType
 
-from measure_pages import found, measure_html
+from measure_pages import (
+    REPRO_SCALE,
+    found,
+    measure_html,
+    measure_page_text,
+    repro_page,
+)
 
 
 def test_a_tailwind_style_rem_gap_off_the_scale_is_found(
@@ -93,3 +99,133 @@ def test_a_row_with_an_extra_badge_passes(
     )
     record = measure_html(tmp_path, site, browser, body, ROW)
     assert found(record, "part-drift") == []
+
+
+FLUID = '<main style="display:grid;gap:clamp(16px,6vw,{top}px);padding:16px"><p>One</p><p>Two</p></main>'
+
+
+def test_fluid_space_between_two_scale_steps_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(FLUID.format(top=64))
+    record = measure_page_text(
+        tmp_path, site, browser, page, width=768, design=REPRO_SCALE
+    )
+    assert found(record, "off-scale-space") == []
+
+
+def test_fluid_space_from_a_stylesheet_with_scale_bounds_in_a_shorthand_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = (
+        "@media (min-width:1px){.band{--lo:16px;--hi:64px;background:#eee;padding:16px clamp(var(--lo),6vw,var(--hi))}}"
+        ".capped{display:flex;gap:min(6vw,48px)}"
+    )
+    body = "<main><div class=band><p>Band one</p><p>Band two</p></div><div class=capped><p>Left</p><p>Right</p></div></main>"
+    record = measure_page_text(
+        tmp_path, site, browser, repro_page(body, css), width=768, design=REPRO_SCALE
+    )
+    assert found(record, "off-scale-space") == []
+
+
+def test_fluid_space_with_a_bound_off_the_scale_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(FLUID.format(top=72))
+    items = found(
+        measure_page_text(tmp_path, site, browser, page, width=768, design=REPRO_SCALE),
+        "off-scale-space",
+    )
+    assert [(item["part"], item["px"]) for item in items] == [("gap", 46.1)]
+
+
+UNIT_SCALE = '---\nspacing:\n  unit: "0.25rem"\n  panel: "320px"\n---\n# Unit scale\n'
+GAP = '<main style="padding:16px"><div style="display:flex;flex-direction:column;gap:{gap}"><p>{word} one</p><p>{word} two</p></div></main>'
+
+
+def test_every_whole_multiple_of_a_declared_unit_is_on_the_scale(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(GAP.format(gap="32px", word="Step"))
+    record = measure_page_text(tmp_path, site, browser, page, design=UNIT_SCALE)
+    assert found(record, "off-scale-space") == []
+
+
+def test_a_half_step_under_a_declared_unit_is_found_without_the_unit_advice(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(GAP.format(gap="10px", word="Half"))
+    items = found(
+        measure_page_text(tmp_path, site, browser, page, design=UNIT_SCALE),
+        "off-scale-space",
+    )
+    assert [(item["px"], "fix" in item) for item in items] == [(10, False)]
+
+
+def test_a_four_px_step_off_a_listed_scale_advises_declaring_the_unit(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = GAP.format(gap="20px", word="Tailwind") + GAP.format(
+        gap="10px", word="Other"
+    )
+    items = found(
+        measure_page_text(
+            tmp_path, site, browser, repro_page(body), design=REPRO_SCALE
+        ),
+        "off-scale-space",
+    )
+    assert [(item["px"], item.get("fix")) for item in items] == [
+        (
+            20,
+            'declare unit: "0.25rem" in DESIGN.md spacing if the project uses Tailwind steps',
+        ),
+        (10, None),
+    ]
+
+
+def test_a_spacing_group_of_a_few_one_off_lengths_judges_nothing(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    design = (
+        "---\nspacing:\n  glyph: 1.05em\n  offscreen: 10000px\n---\n# One-off lengths\n"
+    )
+    page = repro_page(GAP.format(gap="32px", word="Loose"))
+    record = measure_page_text(tmp_path, site, browser, page, design=design)
+    assert found(record, "off-scale-space") == []
+
+
+def test_a_four_step_scale_still_judges_space(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    design = (
+        "---\nspacing:\n  a: 4px\n  b: 8px\n  c: 16px\n  d: 24px\n---\n# Four steps\n"
+    )
+    page = repro_page(GAP.format(gap="12px", word="Short"))
+    items = found(
+        measure_page_text(tmp_path, site, browser, page, design=design),
+        "off-scale-space",
+    )
+    assert [item["px"] for item in items] == [12]
+
+
+EM_SCALE = "---\nspacing:\n  xs: 4px\n  sm: 8px\n  md: 12px\n  lg: 24px\n  glyph: 0.5em\n---\n# Em step\n"
+EM_GAP = '<main style="padding:16px"><div style="display:flex;gap:16px;font-size:{size}px"><p>{word} one</p><p>{word} two</p></div></main>'
+
+
+def test_an_em_step_is_read_at_the_elements_own_font_size(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(EM_GAP.format(size=32, word="Large"))
+    record = measure_page_text(tmp_path, site, browser, page, design=EM_SCALE)
+    assert found(record, "off-scale-space") == []
+
+
+def test_an_em_step_at_another_font_size_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    page = repro_page(EM_GAP.format(size=20, word="Medium"))
+    items = found(
+        measure_page_text(tmp_path, site, browser, page, design=EM_SCALE),
+        "off-scale-space",
+    )
+    assert [item["px"] for item in items] == [16]
