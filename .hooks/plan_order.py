@@ -498,14 +498,78 @@ def order_problem(root: Path, point: str | None) -> None:
         screens = {
             name for name in changed if any(fnmatchcase(name, p) for p in patterns)
         }
-    if not tests and not screens:
+    from plan_features import feature, screen_key
+
+    features = {name for name in changed if feature(name, root)}
+    features |= {name for name in screens if screen_key(name)}
+    if not tests and not screens and not features:
         return
-    mocks = set(plans) | (_parents(root, plans) if screens else set())
-    paths = mocks | tests | screens
+    mocks = set(plans) | (_parents(root, plans) if screens or features else set())
+    paths = mocks | tests | screens | features
     branch = Branch(root, point, read_history(root, point, paths))
     problems = plan_first(branch, plans)
     if screens and (problem := mock_first(branch, sorted(mocks), patterns, screens)):
         problems.append(problem)
+    if features:
+        problems += unplanned_features(branch, sorted(mocks), features, patterns)
     if problems:
         raise ValueError("; ".join(problems))
 
+
+def unplanned_features(
+    branch: Branch, plans: list[str], features: set[str], patterns: list[str]
+) -> list[str]:
+    """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names."""
+    from plan_features import routed_screens, unplanned
+
+    root = branch.root
+
+    added = {
+        name: index
+        for index, commit in reversed(list(enumerate(branch.commits)))
+        for name, touch in commit.files.items()
+        if name in features and touch.status == "A"
+    }
+    if not added:
+        return []
+    routed = routed_screens(root, set(added), patterns)
+    text = "\n".join(_rows_text((root / plan).read_text()) for plan in plans)
+    if not unplanned(sorted(added), text, root, routed):
+        return []
+    moved = _moved(root, branch.point)
+    kept = [
+        name
+        for name in sorted(added)
+        if name not in moved and not branch.before_update(added[name])
+    ]
+    return unplanned(kept, text, root, routed)
+
+
+def _moved(root: Path, point: str) -> set[str]:
+    """The new paths of files that the branch only moves or renames; a moved screen is no new feature."""
+    done = subprocess.run(
+        ["git", "-c", "core.quotepath=off", "diff", "--name-status", "-M"]
+        + ["--diff-filter=R", "--no-color", "--no-ext-diff", point, "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return {line.split("\t")[-1] for line in done.stdout.splitlines() if "\t" in line}
+
+
+def _rows_text(text: str) -> str:
+    """The parts of a plan that hold its rows: scope and journeys, source rows, acceptance rows and the design record with its decisions."""
+    try:
+        sections = plan_sections(text, allow_placeholders=True)
+    except (ValueError, KeyError):
+        return text
+    return "\n".join(
+        sections.get(name, "")
+        for name in (
+            "Outcome + scope",
+            "Sources + coverage",
+            "Acceptance + steps",
+            "ux_reference",
+        )
+    )

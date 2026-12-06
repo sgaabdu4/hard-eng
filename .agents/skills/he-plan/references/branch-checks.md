@@ -2,7 +2,7 @@
 
 These rules read the branch's commits, from the branch point to the tip. `check` and CI run them. `check --quick` skips them; the Stop hook runs that quick form. A branch whose plan set is empty is not judged by them. A pass is kept in the git folder for its commit, base tip and plan text; a repeat `check` at that state, with no other uncommitted change, skips them. Plan and build so that each rule holds.
 
-A test or screen change never fails when its commit is older than the rules. Plan and mock lines in older commits still count. Mock first judges the first newer screen change. Older means that its author date is before the commit date of the commit in this project's history that added `.hooks/plan_order.py`. A rebase keeps author dates.
+A test, screen change or new route, screen or message file never fails when its commit is older than the rules. Plan and mock lines in older commits still count. Mock first judges the first newer screen change. Older means that its author date is before the commit date of the commit in this project's history that added `.hooks/plan_order.py`. A rebase keeps author dates.
 
 ## Terms
 
@@ -30,3 +30,28 @@ A test or screen change never fails when its commit is older than the rules. Pla
 - `check` does not count a line that still holds `[TODO:`. It cannot tell a copied placeholder from real words, so write the real words.
 - Autonomous form: this judges each plan of the plan set whose `Proposed:` or `Mock approval:` lines the branch adds or edits; a mock that the branch reuses unchanged from the branch point is skipped. When such a plan's last `Mock approval:` line at the tip is in the Autonomous form and the branch changes any `ui_paths` file, test files included, `check` on the local machine also needs the `Proposed:` image file in this worktree, with a `look` record of its current bytes that fails no rule on that image. When the `ui_paths` files that the branch changes, from the branch point to the tip, hold a `.css`, `.scss`, `.less`, `.html`, `.vue`, `.svelte`, `.astro`, `.jsx`, `.tsx`, `.js` or `.ts` file, test files included, the image must be a capture file that `browser measure` writes, of the app or of an HTML mock, and its measure record must list no finding. After a fix to the image, run `browser measure` and `look` again. The failure message gives the steps. CI skips the Autonomous form.
 - Exempt: `check` skips Mock first and the Autonomous form for the whole branch, also for screen changes of other plans, when, at the tip, a plan of the plan set has the `N/A — unchanged:` line of the [ship checks](../../he-ship/references/checks.md#ui-evidence-in-the-pr) as its whole `ux_reference` body. A `check` run before the tip holds it judges Mock first as usual. `ship` proves that the screens look the same.
+
+## Progress
+
+- A row of a Ready parent is proven when 1 and 2 both hold:
+  1. Each `path::test` name (a `[case]` end is ignored, in the parent and in the steps) and `REQ-` ID anywhere in the row is in an acceptance row of some Complete step of that parent. Different steps may hold different ones, and steps merged before count.
+  2. The row's proof (the text after its last `→`) holds only `path::test` names (a `[case]` end is fine), `REQ-` IDs and these joining words: `+`, `,`, `;`, `&`, `and`, `plus`, `both`. Backticks, spaces and full stops are ignored. Instead of this, the proof may be exactly the same text as a Complete step row's proof; 1 must still hold.
+- A step's PR ticks each proven row. `check` fails a proven row without a tick when the branch adds or changes the parent or one of its Complete steps. The message names each line to tick.
+  - Fails: parent row `- [ ] Totals add up → tests/test_cart.py::test_total`, and a Complete step names `tests/test_cart.py::test_total`.
+  - Passes with no tick: parent row `- [ ] Totals add up → tests/test_cart.py::test_total + a staging run`, because the row asks for a staging run too.
+
+## New features
+
+- Each new route, screen or message flow needs a plan of the plan set that names it in Outcome + scope, Sources + coverage, Acceptance + steps or `ux_reference`.
+- Give the reason there too. A step plan repeats or narrows a parent row, or cites a `Decision:` line or a quoted user answer. A plan with no parent cites one of those two. `check` does not test the reason.
+- `check` reads only these new files, and never a test file or a file that git's rename detection counts as moved:
+  - Route files: `page.tsx`, `page.jsx`, `page.ts`, `page.js`, `page.mdx` or `+page.svelte` below an `app/` or `routes/` folder, except below its `api/` folder.
+  - Page files: `.tsx`, `.jsx`, `.js`, `.mdx`, `.md`, `.astro` or `.vue` files at any depth below a `pages` folder when a Next, Astro or Nuxt config is in the folder that holds `pages`, or above it. A file whose name starts with `_`, and a file below `pages/api/`, is not one.
+  - Router screens: under `ui_paths`, a `.dart`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.swift` or `.kt` file below a `screens`, `views` or `pages` folder, when a file outside the nearest such folder holds the text `<folder name>/<path inside it>` without the extension, as a router import does (`views/star-map` for `web/views/star-map.tsx`). A folder import such as `./views/star-map` does not count for `views/star-map/index.tsx`.
+  - Named screens: anywhere in the project, except a route or page file, a `.dart`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.swift` or `.kt` file whose name, without its last extension, ends in `screen` or `page` in any case, such as `OrderScreen.tsx`, `order_page.dart` or `Homepage.tsx`.
+  - Message files: `.tsx`, `.jsx`, `.html`, `.mjml`, `.hbs`, `.handlebars`, `.njk`, `.liquid`, `.ejs`, `.pug`, `.mdx`, `.md` or `.txt` files at any depth below an `emails`, `email-templates` or `mail-templates` folder.
+- Name each new file by its path in one of those four sections; that always passes. `check` also accepts its route, or its route or file name as words: `/order-history`, `OrderHistoryPage.tsx` and `order_history_screen.dart` all accept `order history`, and `Homepage.tsx` accepts `home`.
+- `check` fails a new file that no plan of the plan set names.
+  - Fails: the branch adds `web/views/star-map.tsx`, `web/main.tsx` imports it, and no plan says `star map`.
+  - Passes: an Acceptance row says `Star map shows each planet → …`.
+  - Not read: `web/views/field-bits.tsx`, which only files in `web/views/` import.
