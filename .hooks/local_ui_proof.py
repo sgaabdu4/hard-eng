@@ -158,22 +158,13 @@ def _dirty_ui_paths(root: Path, patterns: list[str], visible: list[str]) -> list
     )
     if not raw:
         return []
-    candidates: list[str] = []
-    entries = iter(raw.split("\0"))
-    for entry in entries:
-        if len(entry) < 4:
-            continue
-        code, path = entry[:2], entry[3:]
-        paths = [path]
-        if code[0] in ("R", "C"):
-            paths.append(next(entries, ""))
-        for item in paths:
-            if (
-                item
-                and matches(item, patterns)
-                and not is_test_path(PurePosixPath(item))
-            ):
-                candidates.append(item)
+    from capture_fresh import status_entries
+
+    candidates = [
+        item
+        for _, item in status_entries(raw)
+        if matches(item, patterns) and not is_test_path(PurePosixPath(item))
+    ]
     visible_set = set(visible)
     extra = [item for item in candidates if item not in visible_set]
     extra_visible = (

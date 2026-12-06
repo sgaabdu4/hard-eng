@@ -942,18 +942,18 @@ def axe_findings(output: str) -> list[dict[str, object]]:
 
 
 def checkout_state(root: Path) -> dict[str, object]:
-    """The commit a capture was taken from and whether the checkout had uncommitted changes."""
+    """The commit a capture was taken from and whether the checkout had a change that can change the screen."""
+    from capture_fresh import screen_dirty
 
-    def git(*args: str) -> str:
-        done = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
-        )
-        return done.stdout.strip() if done.returncode == 0 else ""
-
-    return {
-        "commit": git("rev-parse", "HEAD"),
-        "dirty": bool(git("status", "--porcelain")),
-    }
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commit = done.stdout.strip() if done.returncode == 0 else ""
+    return {"commit": commit, "dirty": screen_dirty(root, commit)}
 
 
 def _route_without_emails(route: str) -> str:

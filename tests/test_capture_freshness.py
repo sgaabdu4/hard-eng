@@ -118,6 +118,27 @@ def captured_then(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, s
     return root, git(root, "rev-parse", "HEAD")
 
 
+@pytest.mark.parametrize(
+    ("files", "dirty"),
+    [
+        ({"tests/test_report.py": "def test_r() -> None: ...\n"}, False),
+        ({"features/b/PLAN.md": "# B\n", "features/a/shot.png": "png"}, False),
+        ({"tests/test_app.py": "def test_c() -> None: ...\n"}, False),
+        ({"src/widgets/Card.tsx": "export {};\n"}, True),
+        ({"docs/report/template.html": "<p>report</p>\n"}, False),
+        ({"README.md": "# App changed\n"}, True),
+    ],
+)
+def test_only_a_file_that_can_change_the_screen_marks_a_capture_dirty(
+    tmp_path: Path, files: dict[str, str], dirty: bool
+) -> None:
+    root = ui_repo(tmp_path)
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    assert ui_measure.checkout_state(root)["dirty"] is dirty
+
+
 def test_a_capture_carries_across_a_commit_that_changes_only_plan_and_test_files(
     tmp_path: Path,
 ) -> None:
@@ -346,6 +367,11 @@ def test_a_bun_reach_change_keeps_the_carried_capture(tmp_path: Path) -> None:
 
 
 INSTALL_ONLY_HOOK_FILES = {".hooks/bun_reach.py"}
+CHECKOUT_STATE_HOOK_FILES = {
+    ".hooks/capture_fresh.py",
+    ".hooks/plans.py",
+    ".hooks/update.py",
+}
 
 
 def reached_hook_files(run: Callable[[], object]) -> set[str]:
@@ -411,9 +437,21 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
         sys.modules.pop(name, None)
     reached = reached_hook_files(lambda: capture(browser, root, site, "shot"))
     assert threading.active_count() == threads
-    assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES
+    assert reached == set(capture_fresh.TAKING_FILES) | INSTALL_ONLY_HOOK_FILES | {
+        ".hooks/capture_fresh.py"
+    }
     assert tool_setup_reached_names() == {"bun_node", "link_bun_outside_mise"}
     assert not INSTALL_ONLY_HOOK_FILES & capture_fresh.TAKING_FILES
+    assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES
+
+
+def test_the_dirty_flag_of_a_capture_reaches_only_the_screen_neutral_rule(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    (root / "README.md").write_text("# App changed\n")
+    reached = reached_hook_files(lambda: ui_measure.checkout_state(root))
+    assert reached == {".hooks/ui_measure.py", *CHECKOUT_STATE_HOOK_FILES}
 
 
 @pytest.mark.parametrize(
