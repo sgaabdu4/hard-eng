@@ -123,6 +123,13 @@ if (SCALE.spacing.length || SCALE.spacing_em.length) {
     if (worst) flagSpace(el, "padding", worst.v, { side: worst.side });
   }
 }
+const SIDE_KEYS = SIDE_NAMES.map((side) => side[0].toUpperCase() + side.slice(1));
+const partShape = (el) => {
+  const s = info.get(el).s, e = box.get(el);
+  const corners = !e || e.c === SQUARE ? "square" : e.c.some((k) => k.clamped) ? "round" : "rounded";
+  const rules = SIDE_KEYS.map((side) => (s["border" + side + "Width"] !== "0px" && s["border" + side + "Style"] !== "none" && parseFloat(s["border" + side + "Width"]) >= 1 && opaque(s["border" + side + "Color"]) ? 1 : 0)).join("");
+  return [el.getAttribute("role") || "", corners, rules, s.position === "absolute" || s.position === "fixed" ? "out" : ""].join("|");
+};
 const lineOf = (a, b) => (b.top >= a.bottom - 0.5 && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 ? "column" : b.left >= a.right - 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1 ? "row" : "");
 for (const [parent, own] of kids) {
   if (own.length < 3) continue;
@@ -138,15 +145,20 @@ for (const [parent, own] of kids) {
     }
     return bottom;
   };
+  const unevenGaps = (list) => {
+    const gaps = list.slice(1).map((el, i) => {
+      const a = info.get(list[i]).b, b = info.get(el).b;
+      return axis === "column" ? b.top - rowBottom(list[i], b.top) : b.left - a.right;
+    });
+    return Math.max(...gaps) - Math.min(...gaps) > LIMITS.scale_px ? gaps : null;
+  };
   const close = () => {
-    if (run.length > 2) {
-      const gaps = run.slice(1).map((el, i) => {
-        const a = info.get(run[i]).b, b = info.get(el).b;
-        return axis === "column" ? b.top - rowBottom(run[i], b.top) : b.left - a.right;
-      });
-      if (Math.max(...gaps) - Math.min(...gaps) > LIMITS.scale_px && !run.some((el) => SIDE_NAMES.some((side) => autoSide(el, side)))) {
-        report({ rule: "uneven-gap", at: gist(run[0]), axis, gaps: gaps.map((g) => Math.round(g)) });
-      }
+    if (run.length < 3 || !unevenGaps(run)) return;
+    for (let start = 0, i = 1; i <= run.length; i++) {
+      if (i < run.length && partShape(run[i]) === partShape(run[start])) continue;
+      const kind = run.slice(start, i), gaps = kind.length > 2 && unevenGaps(kind);
+      if (gaps && !kind.some((el) => SIDE_NAMES.some((side) => autoSide(el, side)))) report({ rule: "uneven-gap", at: gist(kind[0]), axis, gaps: gaps.map((g) => Math.round(g)) });
+      start = i;
     }
   };
   for (const el of parent.children) {
@@ -171,13 +183,6 @@ for (const [parent, own] of kids) {
   }
   close();
 }
-const SIDE_KEYS = SIDE_NAMES.map((side) => side[0].toUpperCase() + side.slice(1));
-const partShape = (el) => {
-  const s = info.get(el).s, e = box.get(el);
-  const corners = !e || e.c === SQUARE ? "square" : e.c.some((k) => k.clamped) ? "round" : "rounded";
-  const rules = SIDE_KEYS.map((side) => (s["border" + side + "Width"] !== "0px" && s["border" + side + "Style"] !== "none" && parseFloat(s["border" + side + "Width"]) >= 1 && opaque(s["border" + side + "Color"]) ? 1 : 0)).join("");
-  return [el.getAttribute("role") || "", corners, rules, s.position === "absolute" || s.position === "fixed" ? "out" : ""].join("|");
-};
 const partSign = memo((el) => el.tagName + ":" + kids.get(el).map((c) => c.tagName).join(","));
 const contentLeft = (el) => { const { s, b } = info.get(el); return b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0); };
 const contentRight = (el) => { const { s, b } = info.get(el); return b.right - (parseFloat(s.borderRightWidth) || 0) - (parseFloat(s.paddingRight) || 0); };
@@ -192,7 +197,7 @@ const dividerOf = (el) => {
   return d && d.width > 0 ? { left: d.left - contentLeft(el), right: contentRight(el) - d.right } : null;
 };
 const PART_VALUES = [
-  ...SIDE_NAMES.map((side) => ({ what: "padding", side, of: (el) => parseFloat(info.get(el).s["padding" + side[0].toUpperCase() + side.slice(1)]) || 0 })),
+  ...SIDE_NAMES.map((side, k) => ({ what: "padding", side, edge: k % 2 === 1, of: (el) => parseFloat(info.get(el).s["padding" + side[0].toUpperCase() + side.slice(1)]) || 0 })),
   { what: "gap", of: (el) => { const s = info.get(el).s; return /flex|grid/.test(s.display) && kids.get(el).length > 1 ? Math.max(parseFloat(s.rowGap) || 0, parseFloat(s.columnGap) || 0) : null; } },
   { what: "radius", of: (el) => { const e = box.get(el); return e ? Math.max(...e.c.map((k) => k.px)) : null; } },
   { what: "text offset", of: rawEdgeText, exact: leftEdgeText },
@@ -224,23 +229,40 @@ for (const group of repeated) {
     if (!seenParts.has(sign)) { seenParts.add(sign); screenParts.push(part); }
   }
 }
+const atRowEdge = (part, parts, side) => {
+  const b = info.get(part).b, p = part.parentElement;
+  if (!info.has(p) || Math.abs(side === "left" ? b.left - contentLeft(p) : contentRight(p) - b.right) > 1) return false;
+  return parts.some((o) => {
+    const ob = info.get(o).b;
+    return o !== part && Math.min(b.bottom, ob.bottom) - Math.max(b.top, ob.top) > 1 && (side === "left" ? ob.left >= b.right - 0.5 : ob.right <= b.left + 0.5);
+  });
+};
+const byRowEdge = (parts, spec) => {
+  const edge = parts.filter((part) => spec.of(part) <= LIMITS.scale_px && atRowEdge(part, parts, spec.side));
+  return [edge, parts.filter((part) => !edge.includes(part))];
+};
 const driftOf = (parts, exact) => {
   const best = new Map();
   for (const spec of PART_VALUES) {
-    const values = parts.map(exact && spec.exact ? spec.exact : spec.of).filter((v) => v !== null);
-    if (values.length < 2) continue;
-    const spread = Math.max(...values) - Math.min(...values);
-    if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: values.map((v) => Math.round(v)) });
+    const read = exact && spec.exact ? spec.exact : spec.of;
+    const all = parts.map(read).filter((v) => v !== null);
+    if (all.length < 2 || Math.max(...all) - Math.min(...all) <= LIMITS.scale_px) continue;
+    for (const values of spec.edge ? byRowEdge(parts, spec).map((set) => set.map(read).filter((v) => v !== null)) : [all]) {
+      if (values.length < 2) continue;
+      const spread = Math.max(...values) - Math.min(...values);
+      if (spread > LIMITS.scale_px && (!best.has(spec.what) || spread > best.get(spec.what).spread)) best.set(spec.what, { spread, side: spec.side, values: values.map((v) => Math.round(v)) });
+    }
   }
   return best;
 };
+const kindOf = (el) => partShape(el) + (/grid/.test(info.get(el).s.display) ? "|grid" : /flex/.test(info.get(el).s.display) ? "|flex" : "|flow");
 for (const group of repeated) {
   const bySign = new Map();
   for (const part of group) if (!inline(info.get(part).s)) bySign.set(partSign(part), [...(bySign.get(partSign(part)) || []), part]);
   for (const built of bySign.values()) {
     if (built.length < 2 || !driftOf(built).size) continue;
     const byShape = new Map();
-    for (const part of built) byShape.set(partShape(part), [...(byShape.get(partShape(part)) || []), part]);
+    for (const part of built) byShape.set(kindOf(part), [...(byShape.get(kindOf(part)) || []), part]);
     for (const parts of byShape.values()) {
       if (parts.length < 2) continue;
       for (const [what, hit] of driftOf(parts, true)) report({ rule: "part-drift", at: gist(parts[0]), what, ...(hit.side ? { side: hit.side } : {}), values: hit.values });
