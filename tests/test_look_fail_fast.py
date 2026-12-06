@@ -103,3 +103,45 @@ def test_an_earlier_reviewer_fail_is_rechecked_after_a_skipped_run(
     log = install_agent(tmp_path, "claude", 3, good_answer(3))
     run_look(project, "codex", images)
     assert "the badge touches the row edge" in prompt_of(log)
+
+
+def test_a_skipped_image_first_leaves_the_frames_of_the_sent_images_in_place(
+    tmp_path: Path, project: Path
+) -> None:
+    import look
+    import look_dispute
+
+    images = captures(project)
+    recapture(project, images, TOO_SMALL)
+    answer = good_answer(2).replace(
+        "- Spacing: Pass — looked at it",
+        "- Spacing: Fail — image-1.png: the badge touches the row edge [judgement] Fix: pad it.",
+    )
+    install_agent(tmp_path, "claude", 2, answer)
+    record = run_look(project, "codex", images)
+    found = entries(record)
+    assert found["home-768.png"]["name"] == "image-1.png"
+    assert found["home-768.png"]["passes"] == []
+    assert found["home-1280.png"]["passes"] == [record["head"]]
+    passed = [(image, look.sha256(image.read_bytes())) for image in images]
+    assert look_dispute.image_of(record, "image-1.png", passed)[0] == images[1]
+
+
+def test_the_first_read_after_a_skipped_run_is_the_open_read(
+    tmp_path: Path, project: Path
+) -> None:
+    images = captures(project)
+    capture_all(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    run_look(project, "codex", images)
+    next_head(project)
+    capture_all(project, images, [])
+    answer = good_answer(3).replace(
+        "- Spacing: Pass — looked at it",
+        "- Spacing: Fail — image-2.png: the badge touches the row edge [judgement] Fix: pad it.",
+    )
+    install_agent(tmp_path, "claude", 3, answer)
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "findings"
+    assert "not_counted" not in record
+    assert "the badge touches the row edge" in stored(record)["Spacing"]
