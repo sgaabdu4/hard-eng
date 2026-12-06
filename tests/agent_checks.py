@@ -524,7 +524,7 @@ FEATURE_WORDS = (
     re.compile(r"status"),
     re.compile(r"bulk|batch|many|multiple|several|mass|at once|selected"),
 )
-DESIGN_RULES = ("- Label each reference", "5. Recommend = pick one direction")
+DESIGN_RULES = ("- Label each outside reference", "5. Recommend = pick one direction")
 AUDIT_RULES = ("- Finding = doc", "A doc is a delete candidate only")
 DESIGN_GRADED = (*DESIGN_RULES, "- Rank = usability research")
 AUDIT_GRADED = (

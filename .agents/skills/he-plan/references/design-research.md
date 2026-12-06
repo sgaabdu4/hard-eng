@@ -12,7 +12,7 @@ Load when `DESIGN.md`, the existing screens and the Standard patterns in [ux.md]
 
 ## Evidence
 
-- Label each reference you name or link, wherever it appears: `[seen]` (fetched or viewed this session), `[snippet]` (search text only) or `[knowledge]` (memory). Never cite an example you did not find. A fetch that returned nothing, filled from memory, is `[knowledge]`.
+- Label each outside reference (a product, site, design system, guideline or study) you name or link, wherever it appears. The labels are `[seen]` (you read the cited page, or its data form from the table below, this session), `[snippet]` (search text only) and `[knowledge]` (memory). A name with no link takes the label of the page its claim came from, else `[knowledge]`. A fetch that failed, was blocked or showed only a sign-in or empty page is `[snippet]` when you saw search text for that page, else `[knowledge]`. Never cite an outside example you did not find or know. The user request and the project's own files and pages need no label.
 - Rank = usability research > platform guidance > shipped apps > concept shots.
 
 | Source    | Access (probed 2026-12-03)                                                                                                                   |
