@@ -278,6 +278,7 @@ IMPACT_BASE = (
     "          BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha"
     " || github.event.before }}\n"
 )
+IMPACT_TOKEN = "          GH_TOKEN: ${{ github.token }}\n"
 OLD_OUTPUT = "      runner: ${{ steps.impact.outputs.runner }}\n"
 OLD_FALLBACK = '|| echo runner=ubuntu-latest >> "$GITHUB_OUTPUT"'
 FALLBACK = "|| printf 'runner=ubuntu-latest\\napple=true\\n' >> \"$GITHUB_OUTPUT\""
@@ -289,7 +290,7 @@ RUNNER_JOB = (
     + "      apple: ${{ steps.impact.outputs.apple }}\n    steps:\n%s"
     + "      - name: Choose the runner\n        id: impact\n        env:\n"
     + IMPACT_BASE
-    + "          GH_TOKEN: ${{ github.token }}\n"
+    + IMPACT_TOKEN
     + '        run: python3 .hooks/hard-eng.py impact --base "$BASE_SHA" >> "$GITHUB_OUTPUT" '
     + FALLBACK
     + "\n\n"
@@ -808,3 +809,32 @@ def called_gap(loaded: dict[str, object], name: str) -> str | None:
         else:
             return ""
     return found
+
+
+def migrate_impact_token(content: str) -> str:
+    """Give the impact step the token it needs to find an already-proven change."""
+    start = content.find("        id: impact\n")
+    if start < 0:
+        return content
+    end = content.find("      - ", start)
+    end = len(content) if end < 0 else end
+    step = content[start:end]
+    if IMPACT_TOKEN in step or IMPACT_BASE not in step:
+        return content
+    step = step.replace(IMPACT_BASE, IMPACT_BASE + IMPACT_TOKEN, 1)
+    return content[:start] + step + content[end:]
+
+
+DOCS_SCAN = "      - name: Run the secret scan for docs-only changes\n"
+MISE_TOKEN = "          GITHUB_TOKEN: ${{ github.token }}\n"
+
+
+def migrate_docs_token(content: str) -> str:
+    """mise reads GITHUB_TOKEN, not GH_TOKEN; without it runners hit the anonymous limit."""
+    start = content.find(DOCS_SCAN)
+    end = content.find("      - ", start + 1)
+    step = content[start:end]
+    if start < 0 or end < 0 or "GITHUB_TOKEN:" in step or IMPACT_TOKEN not in step:
+        return content
+    step = step.replace(IMPACT_TOKEN, IMPACT_TOKEN + MISE_TOKEN, 1)
+    return content[:start] + step + content[end:]
