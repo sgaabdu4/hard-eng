@@ -146,6 +146,7 @@
   "tests/test_look_decision_placement.py": 6086,
   "tests/test_look_decision_reach.py": 18000,
   "tests/test_look_design_limit.py": 830,
+  "tests/test_look_design_parts.py": 1830,
   "tests/test_look_dispute.py": 15551,
   "tests/test_look_ends.py": 6396,
   "tests/test_look_facts.py": 9475,
