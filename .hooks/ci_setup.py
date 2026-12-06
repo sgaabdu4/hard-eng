@@ -556,6 +556,18 @@ IMPACT_BASE = "          BASE_SHA: ${{ inputs.base_sha || github.event.pull_requ
 IMPACT_TOKEN = "          GH_TOKEN: ${{ github.token }}\n"
 
 
+def migrate_gate_record(source: Path, content: str) -> str:
+    """Add the template's record of passed gates before the first check run of a generated workflow."""
+    from shards import RECORD_STEP
+
+    template = template_text(source)
+    checks = "      - name: Run required checks\n"
+    if RECORD_STEP in content or RECORD_STEP not in template or checks not in content:
+        return content
+    step = template[template.index(RECORD_STEP) : template.index(checks)]
+    return content.replace(checks, step + checks, 1)
+
+
 def migrate_impact_token(content: str) -> str:
     """Give the impact step the token it needs to find an already-proven change."""
     start = content.find("        id: impact\n")
@@ -804,6 +816,7 @@ def adapt_ci(
         )
         migrated = migrate_affected_tools(root, source, config, migrated)
         migrated = migrate_docs_token(migrate_impact_token(migrated))
+        migrated = migrate_gate_record(source, migrated)
         template = source / TEMPLATE
         migrated = add_fallow_report(
             template.read_text() if template.is_file() else "", migrated

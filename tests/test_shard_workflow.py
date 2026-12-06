@@ -712,3 +712,44 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
     assert "dart@latest" not in ci_setup.impact_tools(
         tmp_path, shards.shard_groups([group], "rest"), [group]
     )
+
+
+GATE_RECORD = {
+    "path": ".git/hard-eng/gate-cache",
+    "key": "hard-eng-gates-${{ runner.os }}-${{ github.sha }}",
+    "restore-keys": "hard-eng-gates-${{ runner.os }}-",
+}
+RECORD_STEP = "      - name: Keep the record of passed gates\n"
+
+
+def gate_records(job: dict[str, list[dict[str, object]]]) -> list[object]:
+    return [
+        step["with"]
+        for step in job["steps"]
+        if str(step.get("uses", "")).startswith("actions/cache@")
+    ]
+
+
+def test_only_the_job_that_runs_the_cached_gates_keeps_their_record(
+    tmp_path: Path,
+) -> None:
+    one = yaml.safe_load(generated(tmp_path, SOURCE, suite_config(None)))["jobs"]
+    split = yaml.safe_load(generated(tmp_path, SOURCE, suite_config(3)))["jobs"]
+    assert gate_records(one["hard-eng"]) == [GATE_RECORD]
+    assert gate_records(split["checks"]) == [GATE_RECORD]
+    assert gate_records(split["tests"]) == []
+
+
+def test_an_installed_workflow_without_the_record_gains_it_once(
+    tmp_path: Path,
+) -> None:
+    current = generated(tmp_path, SOURCE, suite_config(3))
+    start = current.index(RECORD_STEP)
+    older = current[:start] + current[current.index("\n      - ", start) + 1 :]
+    project = installed(tmp_path, older)
+    once = rewritten(project, suite_config(3))
+    assert once == current
+    installed(tmp_path, once)
+    changes: dict[str, str] = {}
+    configure_ci(project, SOURCE, suite_config(3), changes)
+    assert OLD_PATH not in changes

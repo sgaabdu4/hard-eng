@@ -753,3 +753,24 @@ def test_every_gitlab_tool_list_holds_the_bun_that_mise_launcher_needs(
                     name,
                     tools,
                 )
+
+
+def test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record(
+    tmp_path: Path,
+) -> None:
+    repo = _init_repo(tmp_path / "gl-record", "https://gitlab.com/acme/app.git")
+    record = {
+        "key": "hard-eng-gates-$CI_COMMIT_REF_SLUG",
+        "fallback_keys": ["hard-eng-gates-$CI_DEFAULT_BRANCH"],
+        "paths": [".git/hard-eng/gate-cache"],
+    }
+    one = yaml.safe_load(
+        gitlab_ci.render_gitlab_ci(repo, _shipping_gates(), "main", 180)
+    )
+    split = yaml.safe_load(
+        gitlab_ci.render_gitlab_ci(repo, _shipping_gates(shards=4), "main", 180)
+    )
+    assert one["hard-eng"]["cache"] == record
+    assert split["hard-eng-checks"]["cache"] == record
+    assert "cache" not in split["hard-eng-tests"]
+    assert "cache" not in split["hard-eng"]

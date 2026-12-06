@@ -16,7 +16,7 @@ Reviewer: N/A — one small source, the builder brief.
 - Only a pass is cached: In scope — A failed earlier run records nothing, so the next run scans every file
 - Per-file cache where results and rules are per file, proven on real runs: In scope — A real cached merge gives the same findings as a fresh scan, including a file that changes a finding
 - Local store under the git common dir, atomic writes, corrupt or foreign entries ignored: In scope — A corrupt or foreign entry is ignored
-- CI platform cache keyed so a PR reuses its base branch's results: In scope — The shipped workflow and the GitLab file keep the store
+- CI platform cache keyed so a PR reuses its base branch's results: In scope — Only the CI job that runs the cached gates keeps their record; shard jobs do not
 - One printed line per cached skip, naming the gate and the key: In scope — An unchanged tree skips the scan and prints the gate and its key
 - Security and secret-history gates keep their strength: In scope — Changed tool bytes force a full scan
 - Secret scans and lint cached per file: In scope — A role outside the cached set always runs, secret scans included
@@ -44,7 +44,7 @@ Decisions:
 5. A record is written only when the gate passes after the debt judge and the time limit. A file is recorded when the report scanned it with no partial-parse line and no timeout, its bytes are the same after the scan as before, and the registry packs fetched again after the scan match the key. W is written only when every scanned file is a listed file and no file was partly parsed, so a skip never hides a printed gap.
 6. Freshness key = the gate entry (command and holds), the bytes of every manifest and lockfile the tool reads, the cutoff day, the tool binary bytes and the registry variables. A yank inside the same day is not seen until the next day: a stated limit, the same one the day floor already has.
 7. Store: `<git common dir>/hard-eng/gate-cache/`, one JSON file per whole-gate key and one per Semgrep key. Writes go to a temporary file and `os.replace`. An entry whose format or key does not match is ignored. A write removes entries older than 14 days.
-8. CI: the checks job restores and saves the store with `actions/cache`, keyed by OS and commit, with an OS prefix as restore key, so a PR reads the newest record of its base branch. GitLab keeps the same folder in its job cache.
+8. CI: the job that runs the cached gates (the one job, or `checks` when tests are sharded) restores and saves the store with `actions/cache` v6.1.0, keyed by OS and commit, with the OS prefix as restore key, so a PR reads the newest record of its own branch, then of its base branch. GitHub saves a cache only when the job passes. Shard jobs run no cached gate, so the split leaves the step out of them. An installed workflow gains the step on update, before its first `Run required checks` step; a customised workflow without that step is left as it is. GitLab keeps the same folder in the job cache, keyed by branch with the default branch as fallback key. GitLab keeps protected-branch caches apart by default, so a merge request may not read the default branch's record there: a stated limit.
 
 ## Acceptance + steps
 
@@ -63,7 +63,9 @@ Decisions:
 - [x] A role outside the cached set always runs, secret scans included → `tests/test_gate_cache.py::test_a_role_outside_the_cached_set_always_runs`
 - [x] A hook that runs no gate does not load the cache → `tests/test_gate_cache.py::test_loading_the_gate_runner_does_not_load_the_cache`
 - [x] A change behind a listed link runs the gate → `tests/test_gate_cache.py::test_a_change_behind_a_listed_link_runs_the_gate`
-- [ ] The shipped workflow and the GitLab file keep the store → Pending
+- [x] Only the CI job that runs the cached gates keeps their record; shard jobs do not → `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record`
+- [x] An installed workflow without the record gains it once on update → `tests/test_shard_workflow.py::test_an_installed_workflow_without_the_record_gains_it_once`
+- [x] The GitLab job that runs the cached gates keeps their record → `tests/test_gitlab_ci.py::test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record`
 - [ ] A real cached merge gives the same findings as a fresh scan, including a file that changes a finding → N/A — a real-tool comparison outside the suite, recorded in Verification (tests never call the registry)
 - [ ] Replays on this repository and one installed project: first run, unchanged run, run after one file change → N/A — replays outside the suite, recorded in Verification
 
