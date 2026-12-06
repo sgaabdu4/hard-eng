@@ -759,6 +759,34 @@ def test_a_full_bleed_band_is_not_paired_with_gutter_content(
     assert repro_near(tmp_path, site, browser, body) == []
 
 
+PANEL_CARD = '<div style="margin-left:12px;background:#eee;border:1px solid #ccc;padding:12px;height:80px"><p>Card</p></div>'
+PANEL = "<p>Line</p>{wrap}" + PANEL_CARD + "{unwrap}"
+SHOW = "<script>document.querySelector('dialog').showModal()</script>"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<main><p>Body</p></main><dialog style="padding:16px">{PANEL.format(wrap="<header style=display:contents>", unwrap="</header>")}</dialog>{SHOW}',
+        f'<main><p>Body</p></main><dialog style="padding:16px">{PANEL.format(wrap="<header style=position:sticky;top:0;height:0>", unwrap="</header>")}</dialog>{SHOW}',
+        f'<main><p>Body</p></main><dialog style="padding:16px">{PANEL.format(wrap="<header style=visibility:hidden><div style=visibility:visible>", unwrap="</div></header>")}</dialog>{SHOW}',
+        f'<main><p>Body</p><div role=dialog aria-modal=true style="margin:16px;padding:16px;background:#fff;border:1px solid #ccc">{PANEL.format(wrap="", unwrap="")}</div></main>',
+        f'<header style="position:relative"><p>Site</p><div role=dialog aria-modal=true style="position:absolute;top:40px;left:16px;width:240px;padding:16px;background:#fff;border:1px solid #ccc">{PANEL.format(wrap="", unwrap="")}</div></header><main><p>Body</p></main>',
+    ],
+    ids=[
+        "contents",
+        "zero-height",
+        "hidden",
+        "modal-in-main",
+        "placed-modal-in-header",
+    ],
+)
+def test_a_landmark_the_measure_leaves_out_is_not_a_container(
+    body: str, tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert [b - a for a, b in repro_near(tmp_path, site, browser, body)] == [12]
+
+
 @pytest.mark.parametrize(("text_at", "edges"), [(32, []), (31, [[16, 31]])])
 def test_edges_16px_apart_pass_and_15px_apart_are_found(
     text_at: int, edges: list[list[int]], tmp_path: Path, site: str, browser: ModuleType
