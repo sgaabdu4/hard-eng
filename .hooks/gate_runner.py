@@ -291,7 +291,7 @@ def run_gate(
     if gate_config.cached_role(gate):
         from gate_cache import skipped
 
-        if skipped(name):
+        if skipped():
             gate_times.MEASURED.pop(key, None)
             return False
     if not RECORDING.is_set():
@@ -302,7 +302,7 @@ def run_gate(
     if gate_config.cached_role(gate):
         from gate_cache import settle
 
-        settle(name, failed)
+        settle(failed)
     note_install(install_key(group), gate.get("role"), failed)
     if failed:
         FAILED_GATES.append(key)
