@@ -572,3 +572,31 @@ def test_guide_steps_with_inline_details_or_links_and_logins_table_and_near_miss
         ),
     )
     assert problems(near_miss, template) == []
+
+
+def test_plain_bullets_and_nested_guide_items_are_not_refused(tmp_path: Path) -> None:
+    template = write(tmp_path, "template.html")
+    bullets = write(
+        tmp_path,
+        "bullets.html",
+        body=(
+            "<h2>How it was checked</h2>"
+            "<ul>"
+            "<li>Open orders now sort by date.</li>"
+            "<li>Added Apple Pay support.</li>"
+            "<li>Sign in button works on mobile.</li>"
+            "</ul>"
+            "<ol>"
+            '<li>Open the Orders page at <a href="https://staging.example.test/orders">Orders</a>.'
+            "<ul><li>Check that the newest order is first.</li></ul>"
+            "</li>"
+            "</ol>"
+        ),
+    )
+    assert problems(bullets, template) == []
+    unlinked = write(
+        tmp_path,
+        "unlinked.html",
+        body="<ol><li>Open the Orders page.<ul><li>Check the totals.</li></ul></li></ol>",
+    )
+    assert any("link" in line for line in problems(unlinked, template))

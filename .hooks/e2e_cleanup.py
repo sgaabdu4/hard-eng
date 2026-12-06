@@ -56,15 +56,6 @@ def is_older_tag(
     return other != current_run_id
 
 
-def e2e_cleanup_step() -> dict[str, object]:
-    """Return the CI step dict that checks for leftover E2E rows."""
-    return {
-        "name": "Check E2E leftovers",
-        "if": "always()",
-        "run": "python3 .hooks/hard-eng.py e2e-cleanup",
-    }
-
-
 def _leftovers_command(root: Path) -> list[str] | None:
     path = root / "hard-eng.gates.json"
     if not path.is_file():
@@ -84,6 +75,25 @@ def _leftovers_command(root: Path) -> list[str] | None:
     return None
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _parse_json_leftovers(parsed: object) -> list[tuple[str, int]] | int | None:
+    if _is_int(parsed):
+        return int(parsed)  # type: ignore[arg-type]
+    if isinstance(parsed, dict) and all(_is_int(v) for v in parsed.values()):
+        return [(str(k), int(v)) for k, v in parsed.items()]
+    if isinstance(parsed, list) and all(
+        isinstance(e, dict)
+        and isinstance(e.get("table"), str)
+        and _is_int(e.get("count"))
+        for e in parsed
+    ):
+        return [(e["table"], int(e["count"])) for e in parsed]
+    return None
+
+
 def _parse_leftovers_output(text: str) -> list[tuple[str, int]] | int | None:
     stripped = text.strip()
     if not stripped:
@@ -91,40 +101,18 @@ def _parse_leftovers_output(text: str) -> list[tuple[str, int]] | int | None:
     if stripped.isdigit():
         return int(stripped)
     try:
-        parsed = json.loads(stripped)
+        return _parse_json_leftovers(json.loads(stripped))
     except json.JSONDecodeError:
-        parsed = None
-    if isinstance(parsed, int) and not isinstance(parsed, bool):
-        return parsed
-    if isinstance(parsed, dict):
-        rows: list[tuple[str, int]] = []
-        for table, count in parsed.items():
-            if isinstance(count, int) and not isinstance(count, bool):
-                rows.append((str(table), count))
-            else:
-                return None
-        return rows
-    if isinstance(parsed, list):
-        rows = []
-        for entry in parsed:
-            if (
-                isinstance(entry, dict)
-                and isinstance(entry.get("table"), str)
-                and isinstance(entry.get("count"), int)
-                and not isinstance(entry.get("count"), bool)
-            ):
-                rows.append((entry["table"], entry["count"]))
-            else:
-                return None
-        return rows
-    lines = [line for line in stripped.splitlines() if line.strip()]
-    rows = []
-    for line in lines:
+        pass
+    rows: list[tuple[str, int]] = []
+    for line in stripped.splitlines():
+        if not line.strip():
+            continue
         match = TABLE_COUNT_LINE.match(line)
         if not match:
             return None
         rows.append((match[1], int(match[2])))
-    return rows if rows else None
+    return rows or None
 
 
 def check_leftovers(root: Path, run_id: str | None = None) -> list[str]:
@@ -180,7 +168,10 @@ def _job_has_cleanup(job: dict[object, object]) -> bool:
 
 def _job_targets(job: dict[object, object]) -> list[str]:
     """The settings that name where an E2E job's tests go: URL-like env values, base URL flags and the deploy environment."""
-    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+    listed = job.get("steps")
+    steps = (
+        [s for s in listed if isinstance(s, dict)] if isinstance(listed, list) else []
+    )
     found = [
         str(value)
         for env in (job.get("env"), *(step.get("env") for step in steps))
