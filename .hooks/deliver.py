@@ -174,6 +174,10 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
         from live_change import live_change_command
 
         return live_change_command(args)
+    if args.command == "local-stack" and args.action == "changed":
+        from local_stack_setup import changed_command
+
+        return changed_command(root, args.base or "")
     if args.command == "local-stack":
         from local_stack_smoke import smoke_command
 
