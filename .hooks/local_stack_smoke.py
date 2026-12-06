@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from env_config_values import find_leaf, flatten_json
-from local_stack import LOCAL_FILE, project_backends
+from local_stack import project_backends
+from local_stack_layout import LOCAL_FILE
 
 type Fetch = Callable[[str, dict[str, str]], int]
 type Leaf = tuple[str, str]

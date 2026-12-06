@@ -288,7 +288,7 @@ def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
     import stat
 
     import local_stack_setup
-    from local_stack import local_appwrite_server
+    from local_stack_layout import local_appwrite_server
     from tool_setup import TOOL_VERSIONS
 
     _project(tmp_path, "appwrite.config.json")

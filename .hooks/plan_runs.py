@@ -408,7 +408,7 @@ def _journey_errors(
 ) -> list[str]:
     if not (changed and "\nJourneys:" in content and plan_rules_run()):
         return []
-    from plan_e2e import plan_stack_root
+    from local_stack_layout import plan_stack_root
 
     if plan_stack_root(path) is None:
         return []

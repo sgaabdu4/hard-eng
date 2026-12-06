@@ -62,6 +62,11 @@ def test_a_journey_row_proved_only_by_a_unit_test_fails_naming_the_row(
             True,
         ),
         (
+            "- [ ] The notes page loads → `app/test_driver/notes_test.dart::notes page loads`",
+            JOURNEY,
+            True,
+        ),
+        (
             "- [ ] Logic: the total rounds half up → `tests/total.test.ts::rounds half up`",
             JOURNEY,
             True,
@@ -70,7 +75,15 @@ def test_a_journey_row_proved_only_by_a_unit_test_fails_naming_the_row(
         (UNIT_ROW, "Journeys: N/A — no user-facing journey changes.", True),
         (UNIT_ROW, JOURNEY, False),
     ],
-    ids=["e2e", "nested-integration", "logic", "no-test", "no-journey", "no-stack"],
+    ids=[
+        "e2e",
+        "nested-integration",
+        "flutter-drive",
+        "logic",
+        "no-test",
+        "no-journey",
+        "no-stack",
+    ],
 )
 def test_rows_that_keep_passing(
     tmp_path: Path, row: str, journeys: str, stack: bool
@@ -85,7 +98,7 @@ def test_an_unchanged_complete_plan_keeps_its_rows(tmp_path: Path) -> None:
 
 
 def test_a_nested_plan_finds_the_start_script_at_the_root(tmp_path: Path) -> None:
-    from plan_e2e import plan_stack_root
+    from local_stack_layout import plan_stack_root
 
     path = _plan(tmp_path, UNIT_ROW, folder="features/app/notes")
     assert plan_stack_root(path) == tmp_path
@@ -195,7 +208,8 @@ def test_the_plan_stage_runs_the_journeys_line_rule(tmp_path: Path) -> None:
 def test_a_plan_under_a_package_folder_uses_the_root_script_for_both_rules(
     tmp_path: Path,
 ) -> None:
-    from plan_e2e import journey_line_problem, plan_stack_root
+    from local_stack_layout import plan_stack_root
+    from plan_e2e import journey_line_problem
 
     path = _plan(tmp_path, UNIT_ROW, folder="packages/web/features/notes")
     assert plan_stack_root(path) == tmp_path

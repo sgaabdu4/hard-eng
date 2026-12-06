@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from gate_config import JsonObject, JsonValue, json_file, repository_files
-from local_stack import local_appwrite_server
+from local_stack_layout import local_appwrite_server
 from project_files import parse_project_text, read_project_file
 
 PATH_SEPARATOR = r"""(?:[/\\]+|['"]\s*/\s*['"])"""
