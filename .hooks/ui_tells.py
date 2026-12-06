@@ -11,14 +11,16 @@ TELLS = {
     "italic-serif-headline": "a serif headline with one italic word",
     "four-card-row": "four equal cards in one row",
 }
+NOT = r"\b(?:do not|don't|never|no)\b[^.\n]{0,40}?"
 BANS = {
-    "named-font": re.compile(r"\binter`? font", re.IGNORECASE),
-    "purple-gradient": re.compile(r"purple gradient", re.IGNORECASE),
-    "button-glow": re.compile(r"glowing button", re.IGNORECASE),
-    "italic-serif-headline": re.compile(
-        r"serif headline with one italic word", re.IGNORECASE
-    ),
-    "four-card-row": re.compile(r"four equal stat cards", re.IGNORECASE),
+    name: re.compile(NOT + words, re.IGNORECASE)
+    for name, words in {
+        "named-font": r"\binter`? font",
+        "purple-gradient": r"purple gradient",
+        "button-glow": r"glowing button",
+        "italic-serif-headline": r"serif headline with one italic word",
+        "four-card-row": r"four equal stat cards",
+    }.items()
 }
 TELLS_JS = r"""const tells = [];
 {
