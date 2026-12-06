@@ -1,6 +1,6 @@
 <!-- Use only when DESIGN.md is missing. Study the running interface and its code.
 Fill the relevant prompts; omit visual sections for a CLI/backend-only repository.
-Add YAML tokens only when actual token values are established in the project. Front matter groups: colors:, spacing:, rounded: and typography: (each role with fontFamily and fontSize). `spacing:` and `rounded:` are required for visual projects (a square design: `rounded:` with `none: 0px`). The token files must hold the same values. -->
+Add YAML tokens only when actual token values are established in the project. Front matter groups: colors:, spacing:, rounded: and typography: (each role with fontFamily and fontSize). With `shipping.ui_paths` set, `python3 .hooks/hard-eng.py check` requires a `spacing:` group and a `rounded:` group, each with at least one length, even when no other token is set yet; take them from the spacing and corner values the code uses. A design with only square corners writes `rounded:` with `none: 0px`. The token files must hold the same values. -->
 
 # [TODO: Product name] Design
 
@@ -27,7 +27,7 @@ Add YAML tokens only when actual token values are established in the project. Fr
 
 ## Shapes
 
-[TODO: The corner levels (control, card, pill), where square corners stay, and the nested corner rule: an inner radius is the outer radius minus the inset.]
+[TODO: The corner levels (control, card, pill), which elements keep square corners, and the nested corner rule: an inner radius is at most the outer radius minus the inset.]
 
 ## Hierarchy
 
@@ -58,7 +58,7 @@ Atomic Design does not apply. Do not create components just to fill a level.]
 
 [TODO: Established interaction, accessibility and consistency rules.]
 
-<!-- Starter defaults for new visual apps and full visual redesigns (keep unless the user or brand explicitly asks otherwise; remove or adjust when documenting an existing app's current design or in CLI/backend-only repositories; the full list of tells is `.agents/skills/he-plan/references/craft.md`): -->
+<!-- Starter defaults for new visual apps and full visual redesigns (keep unless the user or brand explicitly asks otherwise; remove or adjust when documenting an existing app's current design or in CLI/backend-only repositories; `.agents/skills/he-plan/references/craft.md` lists more signs of a template): -->
 - Do not use `Inter` font.
 - Do not use purple gradients or glowing buttons.
 - Do not use a serif headline with one italic word.
