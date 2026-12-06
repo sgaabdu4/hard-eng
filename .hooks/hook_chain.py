@@ -52,8 +52,8 @@ esac
 if [ -n "$old" ]; then
   [ -f .gitmodules ] || exit 0
   git diff-tree -r "$old" HEAD 2>/dev/null | grep -Eq '^:(160000 |[0-7]+ 160000 )' || exit 0
-  runner="$(git rev-parse --show-toplevel)/.hooks/submodules.py"
-  [ ! -f "$runner" ] || python3 "$runner" "$old" HEAD
+  [ "$old" = ORIG_HEAD ] || [ ! -s "$(git rev-parse --git-path rebase-merge/git-rebase-todo)" ] || exit 0
+  [ ! -f .hooks/submodules.py ] || python3 .hooks/submodules.py "$old" HEAD
   exit 0
 fi
 common=$(git rev-parse --path-format=absolute --git-common-dir)
