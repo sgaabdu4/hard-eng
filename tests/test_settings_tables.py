@@ -113,14 +113,16 @@ def test_a_new_ruff_setting_at_its_default_passes() -> None:
     assert any("no table classes" in hit for hit in hits)
 
 
+def _drop(patterns: list[str]) -> list[str]:
+    return []
+
+
+def _covered(glob: str) -> str:
+    return ""
+
+
 def test_a_new_fallow_setting_at_its_default_passes() -> None:
-    def drop(patterns: list[str]) -> list[str]:
-        return []
-
-    def covered(glob: str) -> str:
-        return ""
-
-    nothing = (drop, covered)
+    nothing = (_drop, _covered)
     assert judge({"madeUpKey": 1}, {"madeUpKey": 1}, *nothing) == []
     hits = judge({"madeUpKey": 2}, {"madeUpKey": 1}, *nothing)
     assert any("no table classes" in hit and "default" in hit for hit in hits)
@@ -148,6 +150,16 @@ def test_the_six_keys_of_fallow_3_43_have_a_class() -> None:
         and not any(key.startswith(prefix) for prefix in FALLOW_PREFIXES)
     ]
     assert not missing
+
+
+def test_fallow_3_54_test_clone_sizes_keep_their_default() -> None:
+    default: dict[str, object] = {"duplicates": {"tests": {}}}
+    assert {name: FALLOW_KEYS.get(name) for name in flatten(default)} == {
+        "duplicates.tests": "equal"
+    }
+    assert judge(default, default, _drop, _covered) == []
+    larger: dict[str, object] = {"duplicates": {"tests": {"minTokens": 200}}}
+    assert judge(larger, default, _drop, _covered)
 
 
 def test_fallow_3_46_inline_threshold_overrides_has_a_class_and_report_rejects_it() -> (

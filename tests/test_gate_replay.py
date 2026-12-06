@@ -1,16 +1,12 @@
-"""Replay of a CI job through the real scheduler with fake gates that take the logged times and assumed peak sizes."""
+"""Replay of a CI job through the real scheduler's admission rules on a virtual clock, with fake gates that take the logged times and assumed peak sizes."""
 
 from __future__ import annotations
-
-import threading
-import time
 
 import gate_schedule
 import pytest
 from gate_config import Gate, Group
 
 GIB = gate_schedule.GIB
-SCALE = 0.0006
 
 
 LOGGED: dict[int, float] = {}
@@ -95,28 +91,37 @@ def replay(
     *,
     memory_gib: int = 14,
 ) -> tuple[float, dict[str, list[str]]]:
-    """Wall time in logged seconds, and the order in which each package's gates started."""
+    """Job time in logged seconds, and the order in which each package's gates started."""
     monkeypatch.setattr(gate_schedule.os, "cpu_count", lambda: 8)
     monkeypatch.setattr(
         gate_schedule, "available_memory_bytes", lambda: memory_gib * GIB
     )
     packages = fixture()
     checks = [(group, gate) for group in packages for gate in group["checks"]]
-    started: dict[str, list[str]] = {}
-    lock = threading.Lock()
-
-    def run(group: Group, gate: Gate) -> bool:
-        with lock:
-            started.setdefault(group["path"], []).append(gate["name"])
-        time.sleep(seconds_of(gate) * SCALE)
-        return False
 
     def history(_group: Group, _gate: Gate) -> int | None:
         return None if peak_gib is None else int(peak_gib * GIB)
 
-    begin = time.perf_counter()
-    gate_schedule.run_checks(checks, run, packages, history)
-    return (time.perf_counter() - begin) / SCALE, started
+    plan = gate_schedule.make_plan(checks, packages, history)
+    waiting = list(range(len(plan.ordered)))
+    ends: dict[int, float] = {}
+    finished: set[int] = set()
+    started: dict[str, list[str]] = {}
+    now = 0.0
+    while waiting or ends:
+        for index in gate_schedule.admissions(
+            plan, waiting, list(ends), finished, None
+        ):
+            group, gate = plan.ordered[index]
+            waiting.remove(index)
+            started.setdefault(group["path"], []).append(gate["name"])
+            ends[index] = now + seconds_of(gate)
+        assert ends, "no gate can start and none is running"
+        now = min(ends.values())
+        for index in [index for index, end in ends.items() if end == now]:
+            del ends[index]
+            finished.add(index)
+    return now, started
 
 
 def serial_order(package: Group, started: dict[str, list[str]]) -> list[str]:
