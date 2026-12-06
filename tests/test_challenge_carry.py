@@ -465,3 +465,144 @@ def test_nested_markdown_in_javascript_package_and_plan_symlink_do_not_carry(
     (branch / "docs/link.md").symlink_to("../extra.py")
     commit(branch, "symlink doc")
     assert not carries(branch, monkeypatch, capsys)
+
+
+def test_all_findings_answered_by_plan_lines_settle_clean_in_code(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Case 1: code findings answered by Review declined lines + plan finding answered by Decision line.
+    big(branch)
+    write_parts(
+        branch,
+        {
+            "features/x/PLAN.md": (
+                "# Plan\n\n## ux_reference\n\n"
+                "Decision: keep one primary action — owner: keep it (2026-12-01)\n"
+            )
+        },
+    )
+    first = commit(branch, "add plan")
+    point = git(branch, "merge-base", "HEAD", "main")
+    findings = (
+        "src/a.py:3 `must fix` empty read\n"
+        "features/x/PLAN.md:5 `worth fixing` second action hidden\n"
+        "VERDICT: findings"
+    )
+    challenge.save(branch, (first, point), "codex", ("findings", findings))
+    write_parts(
+        branch,
+        {
+            "features/x/PLAN.md": (
+                "# Plan\n\n## ux_reference\n\n"
+                "Decision: keep one primary action — owner: keep it (2026-12-01)\n\n"
+                "- Review declined: src/a.py:3 empty read :: caller validates first\n"
+            )
+        },
+    )
+    head = commit(branch, "decline findings")
+    code, shown = asked(branch, monkeypatch, capsys)
+    assert code == 0
+    assert f"Independent review by codex at {head}: clean" in shown
+    assert f"Settled in code from the review at {first}" in shown
+    assert challenge_host.requests(branch) == []
+    assert push_text._has_clean_challenge(branch, head, point)
+    assert challenge.shipping_note(branch, head, verdict=(False, "big")) == (
+        f"Independent review by codex, settled in code from {first[:12]}: clean, closing round"
+    )
+    record = challenge_host.finished(branch, head)
+    assert record["outcome"] == "clean"
+    assert record["closing"] == "yes"
+    assert Path(record["output"]).read_text().endswith("VERDICT: clean\n")
+    # Also settles through --local without calling a reviewer CLI.
+    write_parts(
+        branch,
+        {
+            "features/x/PLAN.md": (
+                "# Plan\n\n## ux_reference\n\n"
+                "Decision: keep one primary action — owner: keep it (2026-12-01)\n\n"
+                "- Review declined: src/a.py:3 empty read :: caller validates first\n"
+                "- Extra plan note\n"
+            )
+        },
+    )
+    second = commit(branch, "extra plan note after settle")
+    capsys.readouterr()
+    session(monkeypatch, ASKER)
+    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
+    assert push_text._has_clean_challenge(branch, second, point)
+
+
+@pytest.mark.parametrize(
+    ("findings", "edits"),
+    [
+        # Only one of two findings is declined.
+        (
+            "src/a.py:3 empty\nsrc/b.py:9 leak\nVERDICT: findings",
+            {
+                "features/x/PLAN.md": "# Plan\n\n- Review declined: src/a.py:3 empty :: fine\n"
+            },
+        ),
+        # All findings declined, but a code file also changed.
+        (
+            "src/a.py:3 empty\nVERDICT: findings",
+            {
+                "features/x/PLAN.md": "# Plan\n\n- Review declined: src/a.py:3 empty :: fine\n",
+                "extra.py": "value = 9\n",
+            },
+        ),
+        # All findings declined, but a non-plan doc also changed.
+        (
+            "src/a.py:3 empty\nVERDICT: findings",
+            {
+                "features/x/PLAN.md": "# Plan\n\n- Review declined: src/a.py:3 empty :: fine\n",
+                "README.md": "# Updated\n",
+            },
+        ),
+        # Decision line cites a code place (never answers code findings).
+        (
+            "src/a.py:3 empty\nVERDICT: findings",
+            {
+                "features/x/PLAN.md": (
+                    "# Plan\n\n## ux_reference\n\n"
+                    "Decision: keep src/a.py:3 — owner: keep it (2026-12-01)\n"
+                )
+            },
+        ),
+        # Pending Decision line does not answer plan finding.
+        (
+            "features/x/PLAN.md:5 choice\nVERDICT: findings",
+            {
+                "features/x/PLAN.md": (
+                    "# Plan\n\n## ux_reference\n\n"
+                    "Decision: keep it — pending approval (2026-12-01)\n"
+                )
+            },
+        ),
+        # Malformed Review declined line (no :: separator).
+        (
+            "src/a.py:3 empty\nVERDICT: findings",
+            {
+                "features/x/PLAN.md": "# Plan\n\n- Review declined: src/a.py:3 empty - fine\n"
+            },
+        ),
+        # Findings without file:line do not auto-settle in code.
+        (
+            "The change is wrong.\nVERDICT: findings",
+            {"features/x/PLAN.md": "# Plan\n\n- Review declined: wrong :: fine\n"},
+        ),
+    ],
+)
+def test_unanswered_finding_or_code_change_does_not_settle_in_code(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    findings: str,
+    edits: dict[str, str],
+) -> None:
+    big(branch)
+    first = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (first, point), "codex", ("findings", findings))
+    write_parts(branch, edits)
+    commit(branch, "answer attempt")
+    assert not carries(branch, monkeypatch, capsys)

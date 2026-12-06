@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from challenge import RESETS, git_text, store
+from challenge import FINDING_START, RESETS, git_text, store, unanswered_findings
 from change_size import _is_dependency_file, _is_protected, configured_packages
 from dependency_graph import impact_inputs, owner_language
 from plans import default_branch_point, is_documentation, is_plan_path
@@ -550,9 +550,85 @@ def _base_carry_reason(root: Path, old: str, point: str, rebased: str) -> str | 
     )
 
 
+def _settled_in_code(
+    root: Path,
+    revision: str,
+    point: str,
+    head: str,
+    record: dict[str, str],
+) -> dict[str, str]:
+    """Settle a findings round as clean in code when only plan files changed since `head` and every cited finding is answered."""
+    if record.get("covers") != point:
+        return {}
+    git_text(root, "merge-base", "--is-ancestor", head, revision)
+    entries = _raw_diff_entries(root, head, revision)
+    if not entries or any(
+        old_mode not in REGULAR_MODES
+        or new_mode not in REGULAR_MODES
+        or not is_plan_path(Path(name))
+        for old_mode, new_mode, name in entries
+    ):
+        return {}
+    output = Path(record.get("output", ""))
+    text = output.read_text(errors="replace") if output.is_file() else ""
+    if not any(FINDING_START.match(line) for line in text.splitlines()):
+        return {}
+    if unanswered_findings(root, record, revision, point=point):
+        return {}
+    dest = store(root, revision)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    out_file = dest.with_suffix(".txt")
+    out_file.write_text(
+        f"Settled in code from the review by {record['reviewer']} at {head}: "
+        "every finding is answered by a plan decline or Decision line and nothing else changed.\n"
+        "VERDICT: clean\n"
+    )
+    settled: dict[str, str] = {
+        "reviewer": record["reviewer"],
+        "revision": revision,
+        "outcome": "clean",
+        "covers": point,
+        "output": str(out_file),
+        "closing": "yes",
+        "settled_from": head,
+    }
+    if fresh := record.get("fresh"):
+        settled["fresh"] = fresh
+    if via := record.get("via"):
+        settled["via"] = via
+    dest.with_suffix(".json").write_text(json.dumps(settled))
+    return settled
+
+
+def _carry_clean(
+    root: Path,
+    revision: str,
+    point: str,
+    old: str,
+    head: str,
+    record: dict[str, str],
+) -> dict[str, str]:
+    if old == point:
+        git_text(root, "merge-base", "--is-ancestor", head, revision)
+        if _plan_or_doc_only(root, head, revision, point):
+            return carry_to(root, record, revision, point, head, reason="plan-only")
+        return {}
+    git_text(root, "merge-base", "--is-ancestor", old, point)
+    if same_change(root, (old, head), (point, revision)):
+        rebased = revision
+    else:
+        start = rebased_head(root, (old, head), point, revision)
+        if start is None or not _plan_or_doc_only(root, start, revision, point):
+            return {}
+        rebased = start
+    if reason := _base_carry_reason(root, old, point, rebased):
+        return carry_to(root, record, revision, point, head, reason=reason)
+    return {}
+
+
 def carried(root: Path, revision: str) -> dict[str, str]:
-    """A clean review of an earlier head carried to `revision` across plan/docs-only commits, a Hard Eng update, or a disjoint-base rebase."""
-    head, record = carry_source(root, revision)
+    """Carry a clean review across plan/docs-only commits, a Hard Eng update, or a disjoint-base rebase, or settle answered findings in code."""
+    head, record = last_completed_review(root, revision)
     point = default_branch_point(root)
     old = record.get("covers")
     if not (head and point and isinstance(old, str)):
@@ -560,30 +636,24 @@ def carried(root: Path, revision: str) -> dict[str, str]:
     if git_text(root, "status", "--porcelain", "--untracked-files=all"):
         return {}
     try:
-        if old == point:
-            git_text(root, "merge-base", "--is-ancestor", head, revision)
-            if _plan_or_doc_only(root, head, revision, point):
-                return carry_to(root, record, revision, point, head, reason="plan-only")
-            return {}
-        git_text(root, "merge-base", "--is-ancestor", old, point)
-        if same_change(root, (old, head), (point, revision)):
-            rebased = revision
-        else:
-            start = rebased_head(root, (old, head), point, revision)
-            if start is None or not _plan_or_doc_only(root, start, revision, point):
-                return {}
-            rebased = start
-        if reason := _base_carry_reason(root, old, point, rebased):
-            return carry_to(root, record, revision, point, head, reason=reason)
+        if record["outcome"] == "findings":
+            return _settled_in_code(root, revision, point, head, record)
+        if record["outcome"] == "clean":
+            return _carry_clean(root, revision, point, old, head, record)
     except subprocess.CalledProcessError:
         return {}
     return {}
 
 
 def carry_note(record: dict[str, str]) -> str:
-    """The carry explanation line for `shown()`, or empty when `record` was not carried."""
+    """The carry or settle explanation line for `shown()`, or empty when `record` ran directly."""
     if source := record.get("carried_from"):
         reason = record.get("carried_reason", "hard-eng-update")
         why = CARRIED_MESSAGES.get(reason, CARRIED_MESSAGES["hard-eng-update"])
         return f"Carried from the clean review at {source}: {why}"
+    if settled := record.get("settled_from"):
+        return (
+            f"Settled in code from the review at {settled}: "
+            "every finding is answered in the plans and nothing else changed."
+        )
     return ""
