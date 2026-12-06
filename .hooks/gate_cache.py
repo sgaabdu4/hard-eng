@@ -417,13 +417,15 @@ def semgrep_plan(
 
 
 def left_out(command: list[str], start: int, run: SemgrepRun, prefix: str) -> list[str]:
-    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest, so the report still holds a scan."""
+    """The scan with one anchored exclude for each listed file that passed before with these bytes, but the smallest one with content, so the report still holds a scan of source."""
     passed = sorted(
         (size, name)
         for name, (sha, size) in run.files.items()
         if SAFE_NAME.fullmatch(name) and sha in run.known.get(name, [])
     )
-    excludes = [f"--exclude=/{prefix}{name}" for _, name in passed[1:]]
+    kept = next((name for size, name in passed if size), None)
+    excludes = [f"--exclude=/{prefix}{name}" for _, name in passed if name != kept]
+    excludes = excludes if kept else []
     if not excludes or sum(len(part) + 1 for part in excludes) > MAX_EXCLUDE_BYTES:
         return command
     print(
