@@ -9,7 +9,7 @@ from gate_config import Gate, Group
 def performance_paths(directory: Path, group: Group) -> list[str]:
     """Package-relative files and folders that the performance gates run, read from their commands and package scripts."""
     found: list[str] = []
-    for gate in group["checks"]:
+    for gate in group.get("checks", []):
         if gate.get("role") != "performance":
             continue
         for argument in resolved_arguments(gate["command"], directory, group)[1:]:
