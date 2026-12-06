@@ -60,6 +60,29 @@ def test_a_set_where_every_image_has_findings_never_starts_the_reviewer(
     assert stored(record)["Spacing"].startswith("Spacing: N/A — not read:")
 
 
+def test_a_code_only_record_is_a_plain_refusal_in_both_proof_readers(
+    tmp_path: Path, project: Path
+) -> None:
+    import local_ui_proof
+    import look
+    import ui_proof
+
+    images = captures(project)
+    capture_all(project, images, TOO_SMALL)
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    head = str(run_look(project, "codex", images)["head"])
+    after = [image.read_bytes() for image in images]
+    hashes = [{look.sha256(data)} for data in after]
+    shipped = ui_proof.look_problem(project, head, "", after)
+    local = local_ui_proof._local_look_problem(
+        project, project, head, hashes, False, 0, lambda _: None
+    )
+    for message in (shipped, local):
+        assert message == (
+            f"Look review: the record for {head[:12]} is findings; fix the screen and run `look` again"
+        )
+
+
 def spaced(images: int, frame: str) -> str:
     """An answer with one judgement Fail of the Spacing rule on this frame."""
     return good_answer(images).replace(
@@ -141,3 +164,23 @@ def test_the_first_read_after_a_skipped_run_is_the_open_read(
     assert record["outcome"] == "findings"
     assert "not_counted" not in record
     assert "the badge touches the row edge" in stored(record)["Spacing"]
+
+
+def test_only_a_finished_reviewer_read_replaces_the_timed_look_run(
+    tmp_path: Path, project: Path
+) -> None:
+    import ship_status
+
+    ship_status.record_step(project, "look", 412.0)
+    images = captures(project)
+    capture_all(project, images, TOO_SMALL)
+    run_look(project, "codex", images)
+    assert ship_status.recorded(project)["look"] == 412.0
+    next_head(project)
+    capture_all(project, images, [])
+    install_agent(tmp_path, "claude", 1, good_answer(3))
+    assert str(run_look(project, "codex", images)["outcome"]).startswith("not done")
+    assert ship_status.recorded(project)["look"] == 412.0
+    install_agent(tmp_path, "claude", 3, good_answer(3))
+    assert run_look(project, "codex", images, ["--all"])["outcome"] == "clean"
+    assert ship_status.recorded(project)["look"] != 412.0

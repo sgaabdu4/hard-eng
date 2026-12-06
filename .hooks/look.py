@@ -906,7 +906,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         read_notice(root, head, point, record)
     elif record["outcome"] == "findings":
         print("\n".join([FINDINGS_NOTE, *block_lines(record)]))
-    if fresh is not None:
+    if sent and not str(record["outcome"]).startswith("not done"):
         from ship_status import record_step
 
         record_step(root, "look", time.monotonic() - started, path.parents[2])
