@@ -144,12 +144,24 @@ def test_non_box_styles_and_distinct_library_boxes_pass(tmp_path: Path) -> None:
         ".clear { background: transparent; border-radius: var(--radius-md); }\n"
         "img { max-width: 100%; }\n"
     )
-    (root / "src/pages/Plain.tsx").write_text(
+    from ui_library import box_findings
+
+    plain_tsx = (
         "export function Plain() {\n"
         '  return <div className="bg-surface max-w-full">'
         '<span className="max-w-xs bg-transparent rounded-md">ok</span>'
         "</div>;\n"
         "}\n"
+    )
+    assert (
+        box_findings(
+            {"src/pages/Plain.tsx": plain_tsx},
+            ["src/pages/Plain.tsx"],
+            ["src/ui/*"],
+            set(),
+            set(),
+        )
+        == []
     )
     (root / "src/ui/boxes.css").write_text(
         ".card {\n"
@@ -168,6 +180,28 @@ def test_non_box_styles_and_distinct_library_boxes_pass(tmp_path: Path) -> None:
         "  box-shadow: var(--shadow-md);\n"
         "}\n"
     )
+    validate_whole_project(root)
+
+
+def test_keyframe_steps_are_not_boxes_or_copies(tmp_path: Path) -> None:
+    root = layout_project(tmp_path, COLOURS + SPACING + SQUARE + LAYOUT)
+    shimmer = (
+        "@keyframes shimmer {\n"
+        "  0% {\n"
+        "    background: var(--surface);\n"
+        "    box-shadow: var(--shadow-md);\n"
+        "    border-radius: var(--radius-md);\n"
+        "  }\n"
+        "  100% {\n"
+        "    background: var(--surface);\n"
+        "    box-shadow: var(--shadow-md);\n"
+        "    border-radius: var(--radius-md);\n"
+        "  }\n"
+        "}\n"
+    )
+    (root / "src/ui/motion.css").write_text(shimmer)
+    (root / "src/pages").mkdir(exist_ok=True)
+    (root / "src/pages/loading.css").write_text(shimmer.replace("shimmer", "pulse"))
     validate_whole_project(root)
 
 

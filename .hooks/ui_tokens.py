@@ -591,24 +591,3 @@ def layout_findings(data: dict[str, object]) -> list[str]:
         ):
             found.append(f"{DESIGN_NAME} layout.{key} must be {' or '.join(allowed)}")
     return found
-
-
-def design_layout(root: Path) -> dict[str, object]:
-    import yaml
-
-    try:
-        front = FRONT_MATTER.match((root / DESIGN_NAME).read_text())
-        data = yaml.safe_load(front[1]) if front else None
-    except (OSError, yaml.YAMLError):
-        data = None
-    group = data.get("layout") if isinstance(data, dict) else None
-    if not isinstance(group, dict):
-        return {}
-    result: dict[str, object] = {}
-    if (px := _positive_px(group.get("content_max"))) is not None:
-        result["content_max"] = px
-    for key, allowed in LAYOUT_CHOICES.items():
-        val = str(group.get(key, "")).strip().lower()
-        if val in allowed:
-            result[key] = val
-    return result

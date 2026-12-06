@@ -487,6 +487,19 @@ def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> lis
     ]
 
 
+def workflow_e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
+    if not any(
+        name.startswith(".github/workflows/")
+        and name.endswith((".yml", ".yaml"))
+        and any(word in text.lower() for word in ("playwright", "cypress", "e2e"))
+        for name, text in texts.items()
+    ):
+        return []
+    from e2e_cleanup import e2e_cleanup_hits
+
+    return e2e_cleanup_hits(root, texts)
+
+
 def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
     from doc_checks import DOC_HEADER, doc_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
@@ -538,14 +551,10 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         from ci_secret_upload import SECRET_UPLOAD_HEADER
 
         kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
-    if any(
-        name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))
-        for name in texts
-    ):
-        from e2e_cleanup import E2E_CLEANUP_HEADER, e2e_cleanup_hits
+    if cleanup_hits := workflow_e2e_cleanup_hits(root, texts):
+        from e2e_cleanup import E2E_CLEANUP_HEADER
 
-        if cleanup_hits := e2e_cleanup_hits(root, texts):
-            kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
+        kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
     ai_candidates = [
         name
         for name in sources

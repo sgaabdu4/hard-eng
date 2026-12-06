@@ -98,9 +98,11 @@ def role_findings(parts: list[str]) -> list[str]:
 
 
 INDEX_NAME = "UI-LIBRARY.md"
-INDEX_HEAD = "# UI library\n\nOne section for each library entry of `ui_library`; one row for each part. Written by `python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by hand.\n"
+INDEX_HEAD = "# UI library\n\nOne section for each library entry of `ui_library`, grouped by atomic layer (`atom`, `molecule`, `organism`, `template`); one row for each part. Written by `python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by hand.\n"
 INDEX_ROW = re.compile(r"^- `([^`]+)` — ?(.*)$")
 INDEX_SECTION = re.compile(r"^## (.+)$")
+INDEX_LAYER = re.compile(r"^### (atom|molecule|organism|template)$")
+VARIANTS_TAG = re.compile(r"\s*\(variants: [^)]*\)$")
 
 
 def expected_index(texts: dict[str, str], library: list[str]) -> dict[str, list[str]]:
@@ -125,19 +127,64 @@ def read_index(text: str) -> dict[str, dict[str, str]]:
             section = heading[1].strip("`")
             found[section] = {}
         elif (row := INDEX_ROW.match(line)) and section:
-            found[section][row[1]] = row[2].strip()
+            found[section][row[1]] = VARIANTS_TAG.sub("", row[2].strip()).strip()
     return found
 
 
+def read_index_layers(text: str) -> dict[str, str]:
+    layers: dict[str, str] = {}
+    layer = ""
+    for line in text.splitlines():
+        if INDEX_SECTION.match(line):
+            layer = ""
+        elif heading := INDEX_LAYER.match(line):
+            layer = heading[1]
+        elif (row := INDEX_ROW.match(line)) and layer:
+            layers[row[1]] = layer
+    return layers
+
+
+def _part_meta(
+    texts: dict[str, str], entry: str, old_layers: dict[str, str]
+) -> dict[str, tuple[str, list[str]]]:
+    from ui_atomic import part_layer, part_variants
+
+    meta: dict[str, tuple[str, list[str]]] = {}
+    for name, text in sorted(texts.items()):
+        if not fnmatchcase(name, entry):
+            continue
+        variants = part_variants(text)
+        for part in library_parts(name, text):
+            if part not in meta:
+                layer = old_layers.get(part) or part_layer(name, part, text)
+                meta[part] = (layer, variants)
+    return meta
+
+
 def index_text(
-    texts: dict[str, str], library: list[str], old: dict[str, dict[str, str]]
+    texts: dict[str, str],
+    library: list[str],
+    old: dict[str, dict[str, str]],
+    old_layers: dict[str, str] | None = None,
 ) -> str:
+    from ui_atomic import LAYERS
+
     blocks = [INDEX_HEAD]
+    prior_layers = old_layers or {}
     for entry, parts in expected_index(texts, library).items():
-        rows = "".join(
-            f"- `{part}` — {old.get(entry, {}).get(part, '')}\n" for part in parts
-        )
-        blocks.append(f"## `{entry}`\n\n{rows}")
+        meta = _part_meta(texts, entry, prior_layers)
+        grouped: dict[str, list[str]] = {layer: [] for layer in LAYERS}
+        for part in parts:
+            layer, variants = meta.get(part, ("atom", []))
+            use = old.get(entry, {}).get(part, "")
+            suffix = f" (variants: {', '.join(variants)})" if variants else ""
+            grouped[layer].append(f"- `{part}` — {use}{suffix}\n")
+        sections = [
+            f"### {layer}\n{''.join(grouped[layer])}"
+            for layer in LAYERS
+            if grouped[layer]
+        ]
+        blocks.append(f"## `{entry}`\n\n" + "\n".join(sections))
     return "\n".join(blocks)
 
 
@@ -175,306 +222,13 @@ def write_index(root: Path) -> int:
 
     policy = load_policy(root)
     texts = owned_texts(root, text_files(root))
-    old = read_index(texts.get(INDEX_NAME, ""))
+    raw_index = texts.get(INDEX_NAME, "")
+    old = read_index(raw_index)
+    old_layers = read_index_layers(raw_index)
     (root / INDEX_NAME).write_text(
-        index_text(texts, policy["ui_library"] if policy else [], old)
+        index_text(texts, policy["ui_library"] if policy else [], old, old_layers)
     )
     return 0
-
-
-BOX_STEP = "make it a library part"
-SPACE = re.compile(r"\s+")
-CSS_AT_SKIP = re.compile(
-    r"^@(?:keyframes|font-face|page|property|theme|import|charset|layer|namespace)\b",
-    re.IGNORECASE,
-)
-PSEUDO_STATE = re.compile(
-    r":(?:hover|focus|focus-visible|focus-within|active|disabled|checked|visited|before|after)\b|::"
-)
-ZERO_OR_NONE = frozenset(
-    {
-        "",
-        "0",
-        "0px",
-        "0rem",
-        "0em",
-        "0%",
-        "none",
-        "transparent",
-        "inherit",
-        "initial",
-        "unset",
-        "revert",
-        "currentcolor",
-        "auto",
-    }
-)
-WIDTH_IGNORED = ZERO_OR_NONE | frozenset(
-    {"100%", "100vw", "fit-content", "max-content", "min-content"}
-)
-NON_WRAPPER_TARGET = re.compile(
-    r"^(?:img|svg|video|canvas|picture|iframe|figure|audio|h[1-6]|p|blockquote|figcaption|label|span|a|li|dd|dt)(?:[.:#[\s]|$)",
-    re.IGNORECASE,
-)
-WRAPPER_SELECTOR = re.compile(
-    r"(?:^|[.#_-])(?:page|shell|frame|container|wrapper|main|content|layout|app|body)(?:$|[.#_-])",
-    re.IGNORECASE,
-)
-COMBINATOR_SPLIT = re.compile(r"[\s>~+]+")
-
-
-def _final_selector(selector: str) -> str:
-    first = selector.split(",", 1)[0].strip()
-    parts = [part for part in COMBINATOR_SPLIT.split(first) if part]
-    return parts[-1] if parts else first
-
-
-PAGE_VAR = re.compile(
-    r"var\(--[^)]*(?:page|content|container|layout|shell|max)[^)]*\)",
-    re.IGNORECASE,
-)
-TW_BG_NON_PAINT = frozenset(
-    {
-        "bg-transparent",
-        "bg-none",
-        "bg-current",
-        "bg-inherit",
-        "bg-auto",
-        "bg-cover",
-        "bg-contain",
-        "bg-center",
-        "bg-top",
-        "bg-bottom",
-        "bg-left",
-        "bg-right",
-        "bg-no-repeat",
-        "bg-repeat",
-        "bg-repeat-x",
-        "bg-repeat-y",
-        "bg-repeat-round",
-        "bg-repeat-space",
-        "bg-fixed",
-        "bg-local",
-        "bg-scroll",
-    }
-)
-TW_BG_NON_PAINT_PREFIX = ("bg-clip-", "bg-origin-", "bg-opacity-", "bg-blend-")
-TW_BORDER_WIDTH = re.compile(r"^border(?:-[trblxyse])?(?:-(?:[1248]|\[[^\]]+\]))?$")
-TW_SHADOW_SIZE = re.compile(
-    r"^shadow(?:-(?:2xs|xs|sm|md|lg|xl|2xl|inner|\[[^\]]+\]))?$"
-)
-TW_PAGE_MAX_W = frozenset(
-    {
-        "max-w-3xl",
-        "max-w-4xl",
-        "max-w-5xl",
-        "max-w-6xl",
-        "max-w-7xl",
-        "max-w-page",
-        "max-w-content",
-        "max-w-container",
-    }
-)
-TW_ARBITRARY_MAX_W = re.compile(r"^max-w-\[([^\]]+)\]$")
-TW_STATE_PREFIX = re.compile(
-    r"(?:^|:)(?:hover|focus|focus-visible|focus-within|active|disabled|group-hover|peer-hover|placeholder|before|after):"
-)
-CLASS_ATTR = re.compile(r"""(?:className|class)\s*=\s*(?:\{\s*)?(["'`])([^"'`]+)\1""")
-CLASS_HELPER = re.compile(
-    r"""\b(?:cn|clsx|classNames|twMerge)\(\s*(["'`])([^"'`]+)\1"""
-)
-PAGE_WIDTH_PX = 800.0
-
-
-def _norm(value: str) -> str:
-    return SPACE.sub(" ", value.strip().strip("\"'")).lower()
-
-
-def _is_page_width_value(value: str) -> bool:
-    from ui_tokens import length_px
-
-    norm = _norm(value)
-    if norm in WIDTH_IGNORED:
-        return False
-    if PAGE_VAR.search(norm):
-        return True
-    length = length_px(norm)
-    return length is not None and length >= PAGE_WIDTH_PX
-
-
-def _declarations_look(props: dict[str, str]) -> tuple[str, str, str, str] | None:
-    bg = ""
-    radius = ""
-    border = ""
-    shadow = ""
-    for prop, raw in props.items():
-        val = _norm(raw)
-        if prop in ("background", "background-color") and val not in ZERO_OR_NONE:
-            bg = val
-        elif (
-            prop == "border-radius"
-            or (prop.startswith("border-") and prop.endswith("-radius"))
-        ) and val not in ZERO_OR_NONE:
-            radius = val
-        elif (
-            prop
-            in (
-                "border",
-                "border-top",
-                "border-right",
-                "border-bottom",
-                "border-left",
-                "border-width",
-            )
-            and val not in ZERO_OR_NONE
-            and not val.startswith(("0 ", "0px ", "none "))
-        ):
-            border = val
-        elif prop == "box-shadow" and val not in ZERO_OR_NONE:
-            shadow = val
-    if bg and (radius or border or shadow):
-        return (bg, radius, border, shadow)
-    return None
-
-
-def _tailwind_scan(
-    class_str: str,
-) -> tuple[tuple[str, str, str, str] | None, str | None]:
-    bg: list[str] = []
-    radius: list[str] = []
-    border: list[str] = []
-    shadow: list[str] = []
-    width_hit: str | None = None
-    for token in class_str.split():
-        if TW_STATE_PREFIX.search(token):
-            continue
-        base = token.rsplit(":", 1)[-1]
-        if (
-            base.startswith("bg-")
-            and base not in TW_BG_NON_PAINT
-            and not base.startswith(TW_BG_NON_PAINT_PREFIX)
-        ):
-            bg.append(token)
-        elif (
-            base == "rounded" or base.startswith("rounded-")
-        ) and base != "rounded-none":
-            radius.append(token)
-        elif TW_BORDER_WIDTH.fullmatch(base):
-            border.append(token)
-        elif TW_SHADOW_SIZE.fullmatch(base):
-            shadow.append(token)
-        if (
-            base in TW_PAGE_MAX_W
-            or base.startswith("max-w-screen-")
-            or (match := TW_ARBITRARY_MAX_W.fullmatch(base))
-            and _is_page_width_value(match[1].replace("_", " "))
-        ):
-            width_hit = token
-    look = (
-        (
-            " ".join(sorted(bg)),
-            " ".join(sorted(radius)),
-            " ".join(sorted(border)),
-            " ".join(sorted(shadow)),
-        )
-        if bg and (radius or border or shadow)
-        else None
-    )
-    return look, width_hit
-
-
-def _css_rules(
-    lines: list[tuple[int, str]],
-) -> list[tuple[int, str, dict[str, str], list[str]]]:
-    from ui_raw import APPLY, DECLARATION, kebab
-
-    rules: list[tuple[int, str, dict[str, str], list[str]]] = []
-    stack: list[tuple[int, str, dict[str, str], list[str], bool]] = []
-    pending_selector = ""
-    pending_line = 0
-    for number, line in lines:
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if "{" in stripped:
-            head, _, rest = stripped.partition("{")
-            sel = (f"{pending_selector} {head}" if pending_selector else head).strip()
-            sel_line = pending_line or number
-            pending_selector = ""
-            pending_line = 0
-            is_at = sel.startswith("@")
-            stack.append((sel_line, sel, {}, [], is_at))
-            stripped = rest.strip()
-        if stack and stripped:
-            if "}" in stripped:
-                before, _, _ = stripped.partition("}")
-                if before.strip():
-                    _collect_css_line(before, stack[-1], DECLARATION, APPLY, kebab)
-                sel_line, sel, props, applies, is_at = stack.pop()
-                if not is_at and not CSS_AT_SKIP.match(sel) and sel != ":root":
-                    rules.append((sel_line, sel, props, applies))
-            else:
-                _collect_css_line(stripped, stack[-1], DECLARATION, APPLY, kebab)
-        elif not stack and not stripped.endswith(";"):
-            pending_selector = f"{pending_selector} {stripped}".strip()
-            if not pending_line:
-                pending_line = number
-    return rules
-
-
-def _collect_css_line(
-    text: str,
-    frame: tuple[int, str, dict[str, str], list[str], bool],
-    decl_re: re.Pattern[str],
-    apply_re: re.Pattern[str],
-    kebab_fn: object,
-) -> None:
-    if frame[4]:
-        return
-    if apply_re.search(text):
-        after = apply_re.split(text, maxsplit=1)[1].split(";", 1)[0].strip()
-        if after:
-            frame[3].append(after)
-        return
-    for match in decl_re.finditer(text):
-        prop = kebab_fn(match[1])  # type: ignore[operator]
-        frame[2][prop] = match[2].split(";", 1)[0].strip()
-
-
-def _style_object_blocks(
-    lines: list[tuple[int, str]],
-) -> list[tuple[int, str, dict[str, str]]]:
-    from ui_raw import DECLARATION, STYLE_OPEN, kebab, object_depth, used_style_objects
-
-    blocks: list[tuple[int, str, dict[str, str]]] = []
-    used = used_style_objects(lines)
-    depth = 0
-    start_line = 0
-    header = ""
-    props: dict[str, str] = {}
-    for number, line in lines:
-        opened = (
-            (STYLE_OPEN.search(line) or (used and used.search(line)))
-            if depth <= 0
-            else None
-        )
-        if opened:
-            start_line = number
-            header = line[: opened.end()].strip()
-            props = {}
-            depth = object_depth(line, opened.start())
-            body = line[opened.start() :]
-        elif depth > 0:
-            depth += object_depth(line)
-            body = line
-        else:
-            continue
-        for match in DECLARATION.finditer(body):
-            props[kebab(match[1])] = match[2].split("}", 1)[0].strip()
-        if depth <= 0:
-            blocks.append((start_line, header, props))
-            depth = 0
-    return blocks
 
 
 def box_findings(
@@ -484,98 +238,6 @@ def box_findings(
     token_files: set[str],
     exempt_files: set[str],
 ) -> list[str]:
-    from ui_raw import STYLE_SUFFIXES
-    from ui_whole import code_lines, inside
+    from ui_atomic import box_findings as _box_findings
 
-    found: list[str] = []
-    seen_looks: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
-    for name in judged:
-        if name in token_files or name in exempt_files:
-            continue
-        in_lib = inside(name, library)
-        lines = code_lines(texts[name])
-        if name.endswith(STYLE_SUFFIXES):
-            for line_no, sel, props, applies in _css_rules(lines):
-                if PSEUDO_STATE.search(sel):
-                    continue
-                look = _declarations_look(props)
-                width_hit: str | None = None
-                target = _final_selector(sel)
-                raw_mw = props.get("max-width", "")
-                norm_mw = _norm(raw_mw)
-                if (
-                    raw_mw
-                    and norm_mw not in WIDTH_IGNORED
-                    and not norm_mw.endswith("ch")
-                    and not NON_WRAPPER_TARGET.match(target)
-                    and (
-                        WRAPPER_SELECTOR.search(target) or _is_page_width_value(raw_mw)
-                    )
-                ):
-                    width_hit = f"max-width: {props['max-width']}"
-                for applied in applies:
-                    tw_look, tw_width = _tailwind_scan(applied)
-                    look = look or tw_look
-                    width_hit = width_hit or tw_width
-                if look:
-                    seen_looks.setdefault(look, []).append(
-                        (f"{name}:{line_no}", f"{name}::{sel}")
-                    )
-                    if not in_lib:
-                        found.append(
-                            f"{name}:{line_no}: a page-made box outside the library ({sel}); {BOX_STEP}"
-                        )
-                if width_hit and not in_lib:
-                    found.append(
-                        f"{name}:{line_no}: a page width limit outside the library ({sel}, {width_hit}); {BOX_STEP}"
-                    )
-        else:
-            for line_no, header, props in _style_object_blocks(lines):
-                look = _declarations_look(props)
-                if look:
-                    seen_looks.setdefault(look, []).append((f"{name}:{line_no}", name))
-                    if not in_lib:
-                        found.append(
-                            f"{name}:{line_no}: a page-made box outside the library (inline style); {BOX_STEP}"
-                        )
-                if (
-                    "max-width" in props
-                    and _norm(props["max-width"]) not in WIDTH_IGNORED
-                    and (
-                        WRAPPER_SELECTOR.search(header)
-                        or _is_page_width_value(props["max-width"])
-                    )
-                    and not in_lib
-                ):
-                    found.append(
-                        f"{name}:{line_no}: a page width limit outside the library (maxWidth: {props['max-width']}); {BOX_STEP}"
-                    )
-            for line_no, line in lines:
-                for pattern in (CLASS_ATTR, CLASS_HELPER):
-                    for match in pattern.finditer(line):
-                        look, width_hit = _tailwind_scan(match[2])
-                        if look:
-                            seen_looks.setdefault(look, []).append(
-                                (f"{name}:{line_no}", name)
-                            )
-                            if not in_lib:
-                                found.append(
-                                    f"{name}:{line_no}: a page-made box outside the library (class); {BOX_STEP}"
-                                )
-                        if width_hit and not in_lib:
-                            found.append(
-                                f"{name}:{line_no}: a page width limit outside the library ({width_hit}); {BOX_STEP}"
-                            )
-    for entries in seen_looks.values():
-        unique: list[tuple[str, str]] = []
-        keys: set[str] = set()
-        for loc, key in entries:
-            if key not in keys:
-                keys.add(key)
-                unique.append((loc, key))
-        if len(unique) > 1:
-            locs = ", ".join(loc for loc, _ in unique)
-            found.append(
-                f"duplicate painted box definitions ({locs}) are copies; keep one box part in the library"
-            )
-    return found
+    return _box_findings(texts, judged, library, token_files, exempt_files)

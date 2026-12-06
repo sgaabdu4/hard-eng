@@ -23,7 +23,7 @@ SYMBOLS = re.compile(r"\s*([{};,])\s*|(:)\s+")
 
 
 STEP_OPEN = re.compile(
-    r"\bopen\s+(?:the\s+)?(?!questions?\b|issues?\b|items?\b|tasks?\b|bugs?\b|threads?\b)[A-Za-z0-9][A-Za-z0-9\s-]{0,40}\b(?:page|screen|tab|view|dashboard|console|portal|app|site|form|settings|list|link|url)?",
+    r"\bopen\s+(?:the\s+)?(?!questions?\b|issues?\b|items?\b|tasks?\b|bugs?\b|threads?\b)[A-Za-z0-9][A-Za-z0-9\s-]{0,40}\b(?:page|screen|tab|view|dashboard|console|portal|app|site|form|settings|list|link|url)\b",
     re.IGNORECASE,
 )
 STEP_SIGN_IN = re.compile(
@@ -54,13 +54,32 @@ class Page(HTMLParser):
         self.headings: list[str] = []
         self.in_heading = False
         self.steps: list[tuple[str, list[str]]] = []
-        self._step_buf: list[str] | None = None
-        self._step_hrefs: list[str] = []
+        self._lists: list[str] = []
+        self._items: list[tuple[list[str], list[str], bool]] = []
         self._in_links_section = False
         self._in_table = False
         self._row_buf: list[str] | None = None
         self._row_hrefs: list[str] = []
         self.links_rows: list[tuple[str, list[str]]] = []
+
+    def _track_guide_start(self, tag: str, attr_map: dict[str, str | None]) -> None:
+        if tag in {"ol", "ul"}:
+            self._lists.append(tag)
+        elif tag == "li":
+            self._items.append(([], [], self._lists[-1:] == ["ol"]))
+        elif tag == "table" and self._in_links_section:
+            self._in_table = True
+        elif tag == "tr" and self._in_table:
+            self._row_buf, self._row_hrefs = [], []
+        elif tag == "a" and (href := (attr_map.get("href") or "").strip()):
+            if self._items:
+                self._items[-1][1].append(href)
+            if self._row_buf is not None:
+                self._row_hrefs.append(href)
+        if self._items and tag == "br":
+            self._items[-1][0].append(" ")
+        if self._row_buf is not None and tag in {"td", "th", "br"}:
+            self._row_buf.append(" ")
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -71,29 +90,11 @@ class Page(HTMLParser):
             self.headings.append("")
         if tag == "style":
             self.css.append(f"<style {sorted(attrs)}>;")
-        if tag == "li":
-            self._step_buf = []
-            self._step_hrefs = []
-        if tag == "table" and self._in_links_section:
-            self._in_table = True
-        if tag == "tr" and self._in_table:
-            self._row_buf = []
-            self._row_hrefs = []
-        if tag == "a":
-            href = (attr_map.get("href") or "").strip()
-            if href:
-                if self._step_buf is not None:
-                    self._step_hrefs.append(href)
-                if self._row_buf is not None:
-                    self._row_hrefs.append(href)
+        self._track_guide_start(tag, attr_map)
         if tag not in INLINE:
             self.text.append(" " if tag == "br" else BLOCK)
             if self.in_heading:
                 self.headings[-1] += " "
-            if self._step_buf is not None and tag == "br":
-                self._step_buf.append(" ")
-            if self._row_buf is not None and tag in {"td", "th", "br"}:
-                self._row_buf.append(" ")
         for name, value in attrs:
             self.inline_style |= name == "style"
             self.text += [BLOCK, value or "", BLOCK] if name in SHOWN else []
@@ -107,12 +108,12 @@ class Page(HTMLParser):
             self.in_heading = False
             heading_text = " ".join(self.headings[-1].split()) if self.headings else ""
             self._in_links_section = bool(LINKS_TABLE_REF.search(heading_text))
-        if tag == "li" and self._step_buf is not None:
-            self.steps.append(
-                (" ".join("".join(self._step_buf).split()), list(self._step_hrefs))
-            )
-            self._step_buf = None
-            self._step_hrefs = []
+        if tag in {"ol", "ul"} and self._lists:
+            self._lists.pop()
+        if tag == "li" and self._items:
+            words, hrefs, step = self._items.pop()
+            if step:
+                self.steps.append((" ".join("".join(words).split()), hrefs))
         if tag == "tr" and self._row_buf is not None:
             self.links_rows.append(
                 (" ".join("".join(self._row_buf).split()), list(self._row_hrefs))
@@ -132,8 +133,8 @@ class Page(HTMLParser):
             self.text.append(data)
             if self.in_heading:
                 self.headings[-1] += data
-            if self._step_buf is not None:
-                self._step_buf.append(data)
+            if self._items:
+                self._items[-1][0].append(data)
             if self._row_buf is not None:
                 self._row_buf.append(data)
 
