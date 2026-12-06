@@ -283,8 +283,16 @@ def run_gate(
     OUTPUTS.pop(name, None)
     gate_times.STOPPED_AT_LIMIT.discard(key)
     files = CHANGED_DART.get(name)
-    if files is not None and changed_dart_pass(group, gate, files, limit, groups):
-        return False
+    if files is not None:
+        from dart_changed import changed_pass
+
+        if changed_pass(
+            gate,
+            files,
+            group["path"],
+            partial(passes_alone, group, timeout=limit, groups=groups),
+        ):
+            return False
     started = time.monotonic()
     with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
         failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
@@ -312,45 +320,15 @@ def run_gate(
     return failed
 
 
-def changed_dart_pass(
-    group: Group,
-    gate: Gate,
-    files: list[str],
-    timeout: float,
-    groups: list[Group] | None,
+def passes_alone(
+    group: Group, gate: Gate, timeout: float, groups: list[Group] | None
 ) -> bool:
-    """A quick check passes the Dart analysis on its changed files alone; a finding there leaves the verdict, and each record, to the package run."""
-    from dart_changed import DART_ANALYSIS
-
-    if gate["command"] not in DART_ANALYSIS:
-        return False
-    started = time.monotonic()
-    first: Gate = {**gate, "command": [*DART_ANALYSIS[0], *files]}
-    try:
-        command = prepare_command(group, first, timeout, groups)
-        with tempfile.TemporaryFile(mode="w+") as log:
-            passed = (
-                not files
-                or not run_projects(
-                    group, first, command, ROOT / group["path"], timeout, log, log
-                ).returncode
-            )
-    except (ImportError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        passed = False
-    if not passed:
-        print(
-            f"Dart analysis of the changed files @ {group['path']} did not pass; "
-            "the package analysis decides.",
-            flush=True,
+    command = prepare_command(group, gate, timeout, groups)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        ran = run_projects(
+            group, gate, command, ROOT / group["path"], timeout, log, log
         )
-        return False
-    print(
-        f"PASS {gate['name']} (changed Dart files only: {len(files)}; elapsed "
-        f"{time.monotonic() - started:.3f}s) @ {group['path']}; "
-        "the full check analyses the package.",
-        flush=True,
-    )
-    return True
+    return not ran.returncode
 
 
 def run_projects(
@@ -497,22 +475,6 @@ def run_settled(
     return result
 
 
-def judge_test_reports(
-    paths: tuple[Path | None, Path],
-    kind: str,
-    tests: bool,
-    directory: Path,
-    expected_sources: set[Path],
-) -> None:
-    """A passing tests gate must have run tests and met the coverage minimum."""
-    from reports import check_coverage, completed_tests
-
-    report_path, coverage_path = paths
-    if tests and report_path is not None and not completed_tests(report_path, kind):
-        raise ValueError("No tests actually ran (empty or entirely skipped report)")
-    check_coverage(coverage_path, kind, directory, expected_sources)
-
-
 def run_limited_gate(
     group: Group,
     gate: Gate,
@@ -617,6 +579,8 @@ def run_limited_gate(
         from process_group import parallel_hint, stopped_note
 
         if result.returncode == 0 and coverage_path is not None:
+            from reports import judge_test_reports
+
             judge_test_reports(
                 (report_path, coverage_path), kind, tests, directory, expected_sources
             )
