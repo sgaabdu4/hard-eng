@@ -378,6 +378,7 @@ SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
 
 
 def sized_source(name: str) -> bool:
-    return (
-        name.endswith(SIZED_SUFFIXES) and PurePosixPath(name).suffix in SIZED_SUFFIXES
-    )
+    if not name.endswith(SIZED_SUFFIXES):
+        return False
+    base = name.rpartition("/")[2]
+    return base[0] != "." or PurePosixPath(base).suffix in SIZED_SUFFIXES
