@@ -25,10 +25,6 @@ flowchart TD
   U -->|No| R[Readiness + authorization]
   N --> X
   X --> R
-  click W "references/wayfinding.md"
-  click P "templates/PLAN.md"
-  click X "references/ux.md"
-  click N "references/new-design.md"
 ```
 
 ## Participation
@@ -59,5 +55,5 @@ Follow [Participation](../he/references/workflow.md#participation) for Human-loo
 ## Before handoff
 
 - Baseline (Start Gate B) = run [Draft check](../he/references/plan-checks.md#plan-checks) on starting code after planning/UX, before approval or build; keep previews out. Reuse only matching code/config/environment evidence; the check reuses the branch point's passed CI for unchanged packages. Record command + actual result. Failure → [baseline repair](../he/references/plan-checks.md#baseline-repair); no waiver.
-- Sequencing = each substantial slice delivers observable behavior + its journey's E2E test; an early thin slice tests the main uncertainty, never around it. Parallel work needs agreed interfaces + a named integration check. One effort in several PRs → [step plans](../he/references/plan-checks.md#step-plans).
+- Sequencing = each substantial slice delivers observable behavior + its journey's E2E test; an early thin slice tests the main uncertainty, never around it. Parallel work needs agreed interfaces + a named integration check. One effort in several PRs → [step plans](../he/references/plan-checks.md#step-plans). Rules for commit order, mock lines → [checks](references/branch-checks.md).
 - Execution recommendation = smallest fit: one builder for contained work; parallel only for independent work; a fresh verifier for substantial work. Name roles, dependencies and available models/tools; never invent models or dispatch while planning. Respect delegation limits.
