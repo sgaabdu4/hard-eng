@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 
 import plans
 from plan_runs import PERSON_QUOTE, skip_cases
@@ -24,6 +25,13 @@ ASK = "The plan is not Ready before the answer"
 PAUSE = "in Blockers, and set the plan to Draft with `Handoff: Clarification`"
 NO_READER = ("pending", "n/a", "none")
 ENTRY_END = re.compile(r';(?=(?:[^"]*"[^"]*")*[^"]*$)')
+AUTHORITY = ' — Authority: "([^"\n]{3,})" \\(([^()\n]+)\\)'
+BY_COORDINATOR, LATER = "excluded by the coordinator", ": Later — coordinator"
+COORDINATOR_FORMS = {
+    marker: re.compile(re.escape(marker) + AUTHORITY)
+    for marker in (BY_COORDINATOR, LATER)
+}
+STANDING_RECORDS = ("AGENTS.md", "AGENTS.override.md", "docs/adr/*.md")
 LINES = {
     "Sources": (
         "each source the user gave, separated by `;`, each with the words `read "
@@ -66,7 +74,7 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
                 "exact words from the Acceptance + steps line that names this item "
                 "and proves it"
             )
-    elif status == "Later" and not decided(rest):
+    elif status == "Later" and not (decided(rest) or LATER in row):
         return (
             f"{name} names no decider; after `Later — ` write `client`, or `user` "
             "when the work is for the user, then a comma and the place of the "
@@ -94,7 +102,46 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
     return None
 
 
-def form_errors(sections: dict[str, str]) -> list[str]:
+def standing_words(plan: Path) -> str:
+    """The person's standing words that the project records: its agent rules and its decision records."""
+    root = next(
+        (folder for folder in plan.resolve().parents if (folder / ".git").exists()),
+        plan.parent,
+    )
+    files = [path for form in STANDING_RECORDS for path in sorted(root.glob(form))]
+    return " ".join(
+        " ".join(path.read_text(errors="replace").split()) for path in files
+    )
+
+
+def coordinator_errors(
+    entries: list[str], rows: list[str], plan: Path | None
+) -> list[str]:
+    """A part that the coordinator excluded or put off cites the person's standing words that allow it, as the project records them."""
+    if plan is None:
+        return []
+    cited = [(text, BY_COORDINATOR) for text in entries if BY_COORDINATOR in text]
+    cited += [(text, LATER) for text in rows if LATER in text]
+    for text, marker in cited:
+        found = COORDINATOR_FORMS[marker].search(text)
+        if found is None:
+            problem = (
+                f"names the coordinator; write `{marker.strip(': ')} — Authority: "
+                '"<the person\'s standing words, quoted>" (<place>)`'
+            )
+        elif " ".join(found[1].split()) not in standing_words(plan):
+            problem = (
+                "quotes words that no record of the person's standing words holds; "
+                "copy the words exactly from AGENTS.md, AGENTS.override.md or a "
+                "decision record in docs/adr/"
+            )
+        else:
+            continue
+        return [f"`{text[:80]}` {problem}"]
+    return []
+
+
+def form_errors(sections: dict[str, str], plan: Path | None = None) -> list[str]:
     part = sections.get(SECTION, "")
     lines = [line.strip() for line in part.splitlines()]
     found = {
@@ -158,6 +205,8 @@ def form_errors(sections: dict[str, str]) -> list[str]:
                 f"part, but it quotes none of the person's words:{skip_cases('source')}"
             )
         ]
+    if coordinator := coordinator_errors(entries, rows, plan):
+        return coordinator
     reviewer = found["Reviewer"][0].lower()
     if reviewer.startswith(NO_READER if len(entries) > 1 else "pending"):
         return [
@@ -181,14 +230,17 @@ def form_errors(sections: dict[str, str]) -> list[str]:
 
 def read_state(entry: str) -> bool:
     full = "read in full" in entry and "not read in full" not in entry
-    return full or "excluded by the user" in entry
+    return full or "excluded by the user" in entry or BY_COORDINATOR in entry
 
 
 def coverage_errors(
-    sections: dict[str, str], legacy: bool, age: Callable[[], bool] | None
+    sections: dict[str, str],
+    legacy: bool,
+    age: Callable[[], bool] | None,
+    plan: Path | None = None,
 ) -> list[str]:
     """A Complete plan from before the rule stays valid: an unchanged one, and one last edited before the installed update."""
-    errors: list[str] = [] if legacy else form_errors(sections)
+    errors: list[str] = [] if legacy else form_errors(sections, plan)
     if errors and age is not None and not age():
         return []
     return [f"{SECTION}: {error} (HE-SOURCE-COVERAGE)" for error in errors]

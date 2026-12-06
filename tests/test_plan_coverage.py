@@ -328,3 +328,60 @@ def test_the_agent_case_judges_coverage_against_the_source_files(
     from agent_fixtures import source_coverage_failures
 
     assert source_coverage_failures([COVERED.replace(old, new)]) == failures
+
+
+STANDING = "This codebase is yours: what it's for and how it's built are your call."
+AUTHORITY = f'Authority: "{STANDING}" (round 8 thread, 2026-11-11)'
+COORDINATED = PART.replace(
+    "price sheet, read in full",
+    f"price sheet, tabs 2 to 5 not read, excluded by the coordinator — {AUTHORITY}",
+).replace(
+    "Later — client, call at 14:20",
+    f"Later — coordinator — {AUTHORITY}; the export waits for phase two",
+)
+
+
+def standing_record(root: Path) -> None:
+    """A decision record that quotes the person, wrapped over two lines."""
+    record = root / "docs/adr/0001-own.md"
+    record.parent.mkdir(parents=True)
+    wrapped = STANDING.replace(" what", "\nwhat", 1)
+    record.write_text(f'# Own\n\nThe person wrote: "{wrapped}"\n')
+
+
+def test_a_coordinator_exclusion_under_the_persons_recorded_words_is_ready(
+    tmp_path: Path, bare: str
+) -> None:
+    standing_record(tmp_path)
+    assert stage(tmp_path, ready(with_part(bare, COORDINATED))) == "Ready"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "recorded", "error"),
+    [
+        ("", "", False, "no record of the person's standing words"),
+        (STANDING, "The coordinator may skip the tabs.", True, "no record"),
+        (f"coordinator — {AUTHORITY}", "coordinator in the brief", True, "names the"),
+        (
+            f"Later — coordinator — {AUTHORITY}",
+            "Later — coordinator, brief",
+            True,
+            "names the",
+        ),
+    ],
+    ids=[
+        "words-in-no-record",
+        "words-the-person-did-not-write",
+        "no-authority",
+        "later-with-no-authority",
+    ],
+)
+def test_a_coordinator_exclusion_fails_without_the_persons_recorded_words(
+    tmp_path: Path, bare: str, old: str, new: str, recorded: bool, error: str
+) -> None:
+    if recorded:
+        standing_record(tmp_path)
+    plan = ready(with_part(bare, COORDINATED))
+    plan = plan.replace(old, new, 1) if old else plan
+    with pytest.raises(ValueError, match=re.escape(error)):
+        stage(tmp_path, plan)

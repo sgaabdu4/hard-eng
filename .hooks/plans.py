@@ -435,7 +435,7 @@ def readiness_errors(
 
     if sections.get("Verification", "").strip():
         errors += run_errors(sections["Verification"], status, legacy, age)
-    return errors + coverage_errors(sections, legacy, age)
+    return errors + coverage_errors(sections, legacy, age, plan)
 
 
 def no_blockers(text: str) -> bool:
