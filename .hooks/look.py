@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import cast
 
@@ -816,6 +817,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         with_owner_lines,
     )
 
+    started = time.monotonic()
     args = _parse_look_args(argv)
     if (submode := _submode_result(root, args)) is not None:
         return submode
@@ -889,6 +891,10 @@ def look_command(root: Path, argv: list[str]) -> int:
         read_notice(root, head, point, record)
     elif record["outcome"] == "findings":
         print("\n".join([FINDINGS_NOTE, *block_lines(record)]))
+    if fresh is not None:
+        from ship_status import record_step
+
+        record_step(root, "look", time.monotonic() - started, path.parents[2])
     return 0 if record["outcome"] == "clean" else 1
 
 

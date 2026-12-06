@@ -246,6 +246,7 @@
   "tests/test_ship_freshness.py": 6947,
   "tests/test_ship_review_findings.py": 4276,
   "tests/test_ship_routes.py": 1375,
+  "tests/test_ship_status.py": 4000,
   "tests/test_shipped_shapes.py": 3536,
   "tests/test_shipping.py": 4014,
   "tests/test_shipping_delivered.py": 589,

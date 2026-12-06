@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import shlex
+import time
 from typing import TYPE_CHECKING
 
 from challenge import (
@@ -368,7 +369,9 @@ def task(root: Path, token: str) -> int:
     point = (start if isinstance(start, str) else None) or branch
     if point is None:
         raise refusal("the branch point cannot be found")
-    taken = json.dumps({**asked, "reviewer": mine, "snapshot": snapshot(root)})
+    taken = json.dumps(
+        {**asked, "reviewer": mine, "snapshot": snapshot(root), "taken": time.time()}
+    )
     try:
         path.write_text(taken)
     except OSError as error:
@@ -413,7 +416,7 @@ def answer(root: Path, token: str, text: str) -> int:
     theirs = asked["asker"] if isinstance(asked["asker"], dict) else {}
     reviewer = reviewer_of(mine, theirs)
     covers = asked["covers"] if isinstance(asked["covers"], str) else None
-    return save(
+    code = save(
         root,
         (str(asked["revision"]), covers),
         reviewer,
@@ -421,6 +424,11 @@ def answer(root: Path, token: str, text: str) -> int:
         SAME_AGENT if reviewer == asked["host"] else "",
         VIA,
     )
+    if isinstance(taken := asked.get("taken"), float):
+        from ship_status import record_step
+
+        record_step(root, "challenge", time.time() - taken)
+    return code
 
 
 def host_review(
