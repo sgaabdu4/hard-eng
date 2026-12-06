@@ -1,12 +1,13 @@
 """A scheduled job bumps each direct dependency whose newest release passed the freshness cutoff, in one PR, so open PRs never fail on freshness."""
 
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from gate_config import GateConfig, Group
+from gate_config import SOURCE_FILE, GateConfig, Group
 
 BUMP_WORKFLOW = ".github/workflows/hard-eng-bump.yml"
 BUMP_BRANCH = "hard-eng/dependency-bump"
@@ -146,6 +147,14 @@ def bump(root: Path, steps: Path) -> int:
     if code := apply_repairs(root, *due_repairs(root, load_groups(root)), steps):
         return code
     moved = repin_mcp(root)
+    if not (root / SOURCE_FILE).exists():
+        from tool_pins import bump_pins
+
+        pins, failed = bump_pins(root)
+        if failed:
+            print("Tool pin lookups failed:\n" + "\n".join(failed), file=sys.stderr)
+            return 1
+        moved += pins
     with steps.open("a") as listed:
         listed.write("".join(f"{line}\n" for line in moved))
     for line in moved:
@@ -164,11 +173,35 @@ def run(command: list[str], root: Path) -> str:
     ).stdout
 
 
+def pushed_tree(root: Path) -> str:
+    """The tree on origin's bump branch, or "" when the branch does not exist."""
+    fetched = subprocess.run(
+        ["git", "fetch", "--quiet", "origin", f"refs/heads/{BUMP_BRANCH}"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        timeout=GATE_SECONDS,
+    )
+    if fetched.returncode:
+        return ""
+    return run(["git", "rev-parse", "FETCH_HEAD^{tree}"], root)
+
+
 def publish(root: Path, base: str, steps: str) -> int:
-    """Push the bumped tree to the one bump branch and open its PR when none is open; nothing changed opens nothing."""
-    if not run(["git", "status", "--porcelain"], root).strip():
+    """Push the bumped tree to the one bump branch unless origin holds that tree, then open its PR or give the open one the new steps; nothing changed opens nothing."""
+    status = run(["git", "status", "--porcelain", "--untracked-files=all"], root)
+    if not status.strip():
         print("Nothing is due; no PR.")
         return 0
+    workflows = any(
+        line[3:].startswith(".github/workflows/") for line in status.splitlines()
+    )
+    if workflows and os.environ.get("BUMP_TOKEN_SET") != "true":
+        print(
+            f"The bump moves workflow pins, which the job's own token cannot push; add the {TOKEN_SECRET} secret.",
+            file=sys.stderr,
+        )
+        return 1
     name, email = BOT
     run(["git", "switch", "--force-create", BUMP_BRANCH], root)
     run(["git", "add", "--all"], root)
@@ -187,7 +220,11 @@ def publish(root: Path, base: str, steps: str) -> int:
         root,
     )
     run(["gh", "auth", "setup-git"], root)
-    run(["git", "push", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], root)
+    changed = pushed_tree(root) != run(["git", "rev-parse", "HEAD^{tree}"], root)
+    if changed:
+        run(
+            ["git", "push", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], root
+        )
     open_pull = run(
         [
             "gh",
@@ -204,12 +241,16 @@ def publish(root: Path, base: str, steps: str) -> int:
         ],
         root,
     )
-    if open_pull.strip():
-        print(f"Updated the open bump PR #{open_pull.strip()}.")
-        return 0
     body = BODY.format(
         steps="\n".join(f"- `{line}`" for line in steps.splitlines() if line)
     )
+    if number := open_pull.strip():
+        if changed:
+            run(["gh", "pr", "edit", number, "--body", body], root)
+            print(f"Updated the open bump PR #{number}.")
+        else:
+            print(f"The open bump PR #{number} already holds this bump.")
+        return 0
     run(
         [
             "gh",
@@ -303,6 +344,7 @@ jobs:
       - name: Open the one bump PR, or update it
         env:
           GH_TOKEN: ${{{{ secrets.{TOKEN_SECRET} || github.token }}}}
+          BUMP_TOKEN_SET: ${{{{ secrets.{TOKEN_SECRET} != '' }}}}
         run: python3 .hooks/dependency_bump.py publish {base} {STEPS_FILE}
 """
 

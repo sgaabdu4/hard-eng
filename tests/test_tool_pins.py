@@ -1,5 +1,6 @@
 """Every tool Hard Eng starts runs one exact version from one table."""
 
+import hashlib
 import json
 import re
 import subprocess
@@ -24,6 +25,7 @@ from test_swift import generated_workflow
 from tool_setup import (
     MANAGED_PYTHON_SCANNERS,
     PACKAGES,
+    SHELL_SHA256,
     SHELL_VERSION,
     TOOL_HOLDS,
     TOOL_VERSIONS,
@@ -422,3 +424,125 @@ def test_a_project_tool_version_is_kept(tmp_path: Path) -> None:
     assert ci_jobs.migrate_tool_pins(floating) == own_check.replace(
         "uv@0.11.28", f"uv@{TOOL_VERSIONS['uv']}"
     )
+
+
+def pin_repository(tmp_path: Path) -> Path:
+    """A copy of this repository's pin table and workflows."""
+    root = tmp_path / "repo"
+    for source in [
+        SOURCE / tool_pins.PIN_TABLE,
+        *sorted(SOURCE.glob(".github/**/*.yml")),
+    ]:
+        target = root / source.relative_to(SOURCE)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source.read_text())
+    return root
+
+
+def changed_lines(before: str, after: str) -> list[tuple[str, str]]:
+    return [
+        (old, new)
+        for old, new in zip(before.splitlines(), after.splitlines(), strict=True)
+        if old != new
+    ]
+
+
+def unused_archive(url: str) -> str:
+    raise AssertionError(f"no shell archive is due: {url}")
+
+
+def test_the_bump_moves_each_trailing_pin_in_the_table_and_the_workflows(
+    tmp_path: Path,
+) -> None:
+    root = pin_repository(tmp_path)
+    before = {path: path.read_text() for path in root.rglob("*") if path.is_file()}
+    mise, skylos = TOOL_VERSIONS["mise"], TOOL_VERSIONS["skylos"]
+    due: dict[str, Releases] = {
+        "mise": {bumped(mise): (3.0, PLAIN)},
+        "skylos": {bumped(skylos): (3.0, PLAIN)},
+    }
+    rows, failed = tool_pins.stale_pins(replies(due), NOW, [])
+    assert failed == []
+    moved = tool_pins.move_pins(root, rows, unused_archive)
+    assert moved == [
+        f"{tool_pins.PIN_TABLE}: mise {mise} -> {bumped(mise)}",
+        f"{tool_pins.PIN_TABLE}: skylos {skylos} -> {bumped(skylos)}",
+    ]
+    table = root / tool_pins.PIN_TABLE
+    assert changed_lines(before[table], table.read_text()) == [
+        (f'    "mise": "{mise}",', f'    "mise": "{bumped(mise)}",'),
+        (f'    "skylos": "{skylos}",', f'    "skylos": "{bumped(skylos)}",'),
+    ]
+    workflows = [path for path in before if path.suffix == ".yml"]
+    assert workflows
+    for path in workflows:
+        text = path.read_text()
+        launcher = re.findall(r"\[:lower:\]'\)@([\w.+-]+)", before[path])
+        assert re.findall(r"\[:lower:\]'\)@([\w.+-]+)", text) == [bumped(mise)] * len(
+            launcher
+        )
+        assert all(mise not in new for _, new in changed_lines(before[path], text))
+
+
+def test_the_bump_moves_the_shell_pin_with_the_hash_of_each_platform_archive(
+    tmp_path: Path,
+) -> None:
+    root = pin_repository(tmp_path)
+    table = root / tool_pins.PIN_TABLE
+    before = table.read_text()
+    newer = bumped(SHELL_VERSION)
+    rows, _ = tool_pins.stale_pins(replies(shell=(newer, 3.0)), NOW, [])
+    asked: list[str] = []
+
+    def archive(url: str) -> str:
+        asked.append(url)
+        return hashlib.sha256(url.encode()).hexdigest()
+
+    assert tool_pins.move_pins(root, rows, archive) == [
+        f"{tool_pins.PIN_TABLE}: chrome-headless-shell {SHELL_VERSION} -> {newer}"
+    ]
+    assert len(asked) == len(SHELL_SHA256) and all(newer in url for url in asked)
+    after = table.read_text()
+    assert len(changed_lines(before, after)) == 1 + len(SHELL_SHA256)
+    assert f'SHELL_VERSION = "{newer}"' in after
+    for url in asked:
+        assert f'": "{hashlib.sha256(url.encode()).hexdigest()}",' in after
+
+
+def test_a_missing_platform_archive_moves_no_pin(tmp_path: Path) -> None:
+    root = pin_repository(tmp_path)
+    before = {path: path.read_text() for path in root.rglob("*") if path.is_file()}
+    due: dict[str, Releases] = {"mise": {bumped(TOOL_VERSIONS["mise"]): (3.0, PLAIN)}}
+    rows = tool_pins.stale_pins(
+        replies(due, shell=(bumped(SHELL_VERSION), 3.0)), NOW, []
+    )[0]
+
+    def archive(url: str) -> str:
+        if "mac-x64" in url:
+            raise OSError("404 Not Found")
+        return "0" * 64
+
+    with pytest.raises(OSError, match="404"):
+        tool_pins.move_pins(root, rows, archive)
+    assert {path: path.read_text() for path in before} == before
+
+
+def test_a_held_pin_moves_nothing_and_a_failed_lookup_is_named(tmp_path: Path) -> None:
+    pinned = TOOL_VERSIONS["skylos"]
+    due: dict[str, Releases] = {"skylos": {bumped(pinned): (3.0, PLAIN)}}
+    hold: JsonObject = {
+        "package": "skylos",
+        "version": bumped(pinned),
+        "reason": "test",
+        "until": "2026-12-12",
+    }
+    assert tool_pins.stale_pins(replies(due), NOW, [hold]) == ([], [])
+    answers = replies()
+
+    def broken(url: str) -> object:
+        if "skylos" in url:
+            raise OSError("no network")
+        return answers(url)
+
+    rows, failed = tool_pins.stale_pins(broken, NOW, [])
+    assert rows == [] and len(failed) == 1 and failed[0].startswith("skylos: ")

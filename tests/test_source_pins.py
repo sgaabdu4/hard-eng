@@ -12,7 +12,7 @@ import pytest
 from conftest import SOURCE, commit, git, init
 from dependency_bump import repair_commands, repin_mcp
 from freshness import validate_freshness
-from gate_config import Gate, Group
+from gate_config import SOURCE_FILE, Gate, Group
 from test_submodule_sync import allow_file_protocol
 
 NOW = datetime(2026, 12, 6, 12, tzinfo=UTC)
@@ -95,6 +95,22 @@ def sources(tmp_path: Path, pins: dict[str, str]) -> Path:
     return listing
 
 
+def test_a_copy_that_the_root_sync_script_rebuilds_gets_that_script_as_its_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    fetch, _ = github()
+    (tmp_path / "official_skills.py").write_text("print('synced')\n")
+    with pytest.raises(ValueError) as failure:
+        validate_freshness(
+            sources(tmp_path, {UNSYNCED: OLD}), GATE, fetch, NOW, directory=tmp_path
+        )
+    assert repair_commands(str(failure.value)) == [
+        f"python3 .hooks/source_pins.py pin {UNSYNCED} {TARGET}",
+        "python3 official_skills.py",
+    ]
+
+
 def test_pins_behind_the_cutoff_fail_with_one_step_each_and_pins_at_or_past_it_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -109,7 +125,13 @@ def test_pins_behind_the_cutoff_fail_with_one_step_each_and_pins_at_or_past_it_p
     for path in behind:
         assert f"{path} {OLD} → {TARGET}" in message
     assert "no sync script at .agents/skills/other/scripts/sync-official.*" in message
-    assert repair_commands(message) == [
+    assert repair_commands(message) is None
+    del behind[UNSYNCED]
+    with pytest.raises(ValueError) as synced:
+        validate_freshness(
+            sources(tmp_path, behind), GATE, fetch, NOW, directory=tmp_path
+        )
+    assert repair_commands(str(synced.value)) == [
         f"git submodule update --init -- {SUBMODULE} && git -C {SUBMODULE} checkout --quiet {TARGET}",
         f"python3 .hooks/source_pins.py pin {SYNCED} {TARGET}",
         f"python3 .hooks/source_pins.py pin {SECOND} {TARGET}",
@@ -179,6 +201,7 @@ def test_the_bump_job_moves_a_submodule_pin_and_the_locked_marionette_entry_only
     (project / ".hooks").mkdir()
     for name in ("source_pins.py", "project_files.py"):
         (project / ".hooks" / name).write_text((SOURCE / ".hooks" / name).read_text())
+    (project / SOURCE_FILE).write_text("{}\n")
     commit(project, "pin the first commit")
     step = f"git submodule update --init -- {SUBMODULE} && git -C {SUBMODULE} checkout --quiet {second}"
     official = [f"python3 .hooks/source_pins.py pin {SYNCED} {TARGET}", SCRIPT]

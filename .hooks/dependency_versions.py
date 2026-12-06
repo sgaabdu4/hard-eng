@@ -7,7 +7,7 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from change_size import _is_dependency_file
+from change_size import _is_dependency_file, _pin_file
 from project_files import MCP_FILES, SKILL_SUBMODULES
 
 LOCKS = frozenset(
@@ -181,11 +181,24 @@ def changed_only_versions(root: Path, base: str, name: str) -> bool:
         return False
 
 
+def pins_only(root: Path, base: str, name: str) -> bool:
+    """In Hard Eng's own repository, the pin table or a workflow changed only the tool pins that the bump job moves."""
+    from gate_config import SOURCE_FILE
+    from tool_pins import masked_pins
+
+    old, path = base_blob(root, base, name), root / name
+    if (root / SOURCE_FILE).exists() or old is None or not path.is_file():
+        return False
+    return masked_pins(old.decode()) == masked_pins(path.read_text())
+
+
 def versions_only(root: Path, base: str, changed: set[str]) -> bool:
-    """Each changed file is a skill submodule pointer that moved, or a file that changed only versions; a lock file may change freely."""
+    """Each changed file is a skill submodule pointer that moved, a pin file that moved only tool pins, or a file that changed only versions; a lock file may change freely."""
     return all(
         pointer_moved(root, base, name)
         if name.startswith(SKILL_SUBMODULES)
+        else pins_only(root, base, name)
+        if _pin_file(name)
         else changed_only_versions(root, base, name)
         for name in sorted(changed)
     )
