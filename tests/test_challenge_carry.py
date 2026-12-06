@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import challenge
+import challenge_carry
 import challenge_host
 import push_text
 import pytest
@@ -149,6 +150,24 @@ def test_a_clean_review_carries_across_disjoint_rebase_with_hard_eng_update_or_p
     assert carries(branch, monkeypatch, capsys)
 
 
+def rebase_after_clean(
+    branch: Path,
+    base_seed: dict[str, str],
+    branch_files: dict[str, str],
+    base_move: dict[str, str],
+) -> str:
+    if base_seed:
+        on_main(branch, base_seed, "seed")
+        git(branch, "rebase", "-q", "main")
+    write_parts(branch, branch_files)
+    head = commit(branch, "branch change")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    on_main(branch, base_move, "base change")
+    git(branch, "rebase", "-q", "main")
+    return git(branch, "rev-parse", "HEAD")
+
+
 @pytest.mark.parametrize(
     ("base_seed", "branch_files", "base_move"),
     [
@@ -194,15 +213,7 @@ def test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config(
     branch_files: dict[str, str],
     base_move: dict[str, str],
 ) -> None:
-    if base_seed:
-        on_main(branch, base_seed, "seed")
-        git(branch, "rebase", "-q", "main")
-    write_parts(branch, branch_files)
-    head = commit(branch, "branch change")
-    point = git(branch, "merge-base", "HEAD", "main")
-    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
-    on_main(branch, base_move, "base change")
-    git(branch, "rebase", "-q", "main")
+    rebase_after_clean(branch, base_seed, branch_files, base_move)
     assert not carries(branch, monkeypatch, capsys)
 
 
@@ -613,3 +624,227 @@ def test_unanswered_finding_or_code_change_does_not_settle_in_code(
     write_parts(branch, edits)
     commit(branch, "answer attempt")
     assert not carries(branch, monkeypatch, capsys)
+
+
+@pytest.mark.parametrize(
+    ("base_seed", "branch_files", "base_move", "follow_up"),
+    [
+        (
+            {},
+            {"extra.py": "V = 1\n"},
+            {"AGENTS.md": "# Updated rules\n"},
+            {"features/task/PLAN.md": "# Plan\n"},
+        ),
+        (
+            {},
+            {"extra.py": "V = 1\n"},
+            {".github/workflows/ci.yml": "name: ci\n"},
+            {"later.py": "L = 1\n"},
+        ),
+        (
+            {"dep.py": "X = 1\n"},
+            {"extra.py": "import dep\nV = dep.X\n"},
+            {"dep.py": "X = 2\n"},
+            {"features/task/PLAN.md": "# Plan\n"},
+        ),
+        (
+            {"dep.py": "X = 1\n"},
+            {"extra.py": "import dep\nV = dep.X\n"},
+            {"dep.py": "X = 2\n"},
+            {"extra.py": "V = 99\n"},
+        ),
+    ],
+    ids=["rules", "workflow", "connected-plan", "connected-removed-in-followup"],
+)
+def test_clean_start_refuses_carry_when_base_changed_rules_workflow_or_connected_code(
+    branch: Path,
+    base_seed: dict[str, str],
+    branch_files: dict[str, str],
+    base_move: dict[str, str],
+    follow_up: dict[str, str],
+) -> None:
+    rebased = rebase_after_clean(branch, base_seed, branch_files, base_move)
+    write_parts(branch, follow_up)
+    head = commit(branch, "follow up")
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert challenge_carry.clean_start(branch, point, head) == (None, point)
+    assert not challenge.store(branch, rebased).with_suffix(".json").exists()
+
+
+def test_clean_start_records_disjoint_rebase_reason_for_safe_rebased_start(
+    branch: Path,
+) -> None:
+    reviewed(branch)
+    on_main(branch, {"src/unrelated.py": "X = 1\n"}, "disjoint base")
+    git(branch, "rebase", "-q", "main")
+    rebased = git(branch, "rev-parse", "HEAD")
+    write_parts(branch, {"later.py": "L = 1\n"})
+    head = commit(branch, "later")
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert challenge_carry.clean_start(branch, point, head) == (rebased, point)
+    stored = json.loads(
+        challenge.store(branch, rebased).with_suffix(".json").read_text()
+    )
+    assert stored["carried_reason"] == "disjoint-rebase"
+
+
+@pytest.mark.parametrize(
+    ("linker", "doc"),
+    [
+        ("AGENTS.md", "docs/branch-rule.md"),
+        (".agents/skills/code-review/references/extra.md", "docs/ref-rule.md"),
+    ],
+    ids=["agents-link", "review-reference-link"],
+)
+def test_plan_or_doc_only_does_not_carry_when_branch_linked_a_doc_after_branch_point(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    linker: str,
+    doc: str,
+) -> None:
+    rel_link = doc if linker == "AGENTS.md" else f"../../../../{doc}"
+    write_parts(branch, {linker: f"See [rule]({rel_link}).\n", doc: "v1\n"})
+    first = commit(branch, "add linked doc")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (first, point), "codex", ("clean", REVIEW))
+    write_parts(branch, {doc: "v2\n"})
+    commit(branch, "edit linked doc")
+    assert not carries(branch, monkeypatch, capsys)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (
+            {"src/dep.mts": "export const x = 1;\n"},
+            {"src/feat.ts": "import { x } from './dep';\nexport const y = x;\n"},
+            {"src/dep.mts": "export const x = 2;\n"},
+        ),
+        (
+            {"src/dep.mts": "export const x = 1;\n"},
+            {"src/feat.mts": "import { x } from './dep.mjs';\nexport const y = x;\n"},
+            {"src/dep.mts": "export const x = 2;\n"},
+        ),
+        (
+            {"src/dep.cts": "export const x = 1;\n"},
+            {"src/feat.cts": "import { x } from './dep.cjs';\nexport const y = x;\n"},
+            {"src/dep.cts": "export const x = 2;\n"},
+        ),
+        (
+            {"src/dir/index.mts": "export const x = 1;\n"},
+            {"src/feat.ts": "import { x } from './dir';\nexport const y = x;\n"},
+            {"src/dir/index.mts": "export const x = 2;\n"},
+        ),
+        (
+            {"apps/web/src/lib/auth.ts": "export const a = 1;\n"},
+            {
+                "apps/web/src/page.tsx": "import { a } from '@/lib/auth';\nexport const p = a;\n"
+            },
+            {"apps/web/src/lib/auth.ts": "export const a = 2;\n"},
+        ),
+        (
+            {
+                "src/lib/auth.ts": "export const r = 0;\n",
+                "apps/web/src/lib/auth.ts": "export const a = 1;\n",
+            },
+            {
+                "apps/web/src/page.tsx": "import { a } from '@/lib/auth';\nexport const p = a;\n"
+            },
+            {"apps/web/src/lib/auth.ts": "export const a = 2;\n"},
+        ),
+        (
+            {"apps/web/src/lib/auth.ts": "export const a = 1;\n"},
+            {
+                "apps/web/src/page.tsx": "import { a } from '~/lib/auth';\nexport const p = a;\n"
+            },
+            {"apps/web/src/lib/auth.ts": "export const a = 2;\n"},
+        ),
+        (
+            {"apps/web/src/lib/auth.ts": "export const a = 1;\n"},
+            {
+                "apps/web/src/page.tsx": "import { a } from '#lib/auth';\nexport const p = a;\n"
+            },
+            {"apps/web/src/lib/auth.ts": "export const a = 2;\n"},
+        ),
+        (
+            {"packages/shared/src/index.ts": "export const x = 1;\n"},
+            {
+                "apps/web/src/page.tsx": "import { x } from '@acme/shared';\nexport const p = x;\n"
+            },
+            {"packages/shared/src/index.ts": "export const x = 2;\n"},
+        ),
+        (
+            {
+                "packages/shared/package.json": '{"name": "@acme/shared"}\n',
+                "packages/shared/src/index.ts": "export const x = 1;\n",
+                "apps/web/package.json": '{"name": "@acme/web", "dependencies": {"@acme/shared": "workspace:*"}}\n',
+            },
+            {
+                "apps/web/src/page.tsx": "import { x } from '@acme/shared';\nexport const p = x;\n"
+            },
+            {"packages/shared/src/index.ts": "export const x = 2;\n"},
+        ),
+        (
+            {"crates/core/src/b.rs": "pub fn f() -> i32 { 1 }\n"},
+            {"crates/core/src/a.rs": "use crate::b;\npub fn g() -> i32 { b::f() }\n"},
+            {"crates/core/src/b.rs": "pub fn f() -> i32 { 2 }\n"},
+        ),
+        (
+            {
+                "apps/web/src/lib/auth.ts": "export const a = 1;\n",
+                "apps/web/src/mid.ts": "import { a } from '@/lib/auth';\nexport const m = a;\n",
+            },
+            {
+                "apps/web/src/page.tsx": "import { m } from './mid';\nexport const p = m;\n"
+            },
+            {"apps/web/src/lib/auth.ts": "export const a = 2;\n"},
+        ),
+    ],
+    ids=[
+        "mts-extensionless",
+        "mjs-to-mts",
+        "cjs-to-cts",
+        "mts-index",
+        "monorepo-at-alias",
+        "monorepo-at-alias-shadowed-root",
+        "tilde-alias",
+        "hash-subpath-alias",
+        "workspace-pkg-no-manifest",
+        "workspace-pkg-with-manifest",
+        "non-root-rust-crate",
+        "transitive-alias-via-mid",
+    ],
+)
+def test_a_rebase_does_not_carry_on_unresolved_js_or_rust_import_forms(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[dict[str, str], dict[str, str], dict[str, str]],
+) -> None:
+    base_seed, branch_files, base_move = case
+    rebase_after_clean(branch, base_seed, branch_files, base_move)
+    assert not carries(branch, monkeypatch, capsys)
+
+
+def test_disjoint_js_with_declared_external_dep_and_root_rust_still_carry(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rebase_after_clean(
+        branch,
+        {
+            "package.json": '{"name": "app", "dependencies": {"react": "^19.0.0"}}\n',
+            "src/b.rs": "pub fn f() -> i32 { 1 }\n",
+        },
+        {
+            "src/feat.ts": "import React from 'react';\nimport fs from 'node:fs';\nexport const x = [React, fs];\n",
+            "src/a.rs": "use crate::b;\npub fn g() -> i32 { b::f() }\n",
+        },
+        {
+            "src/unrelated.ts": "export const u = 1;\n",
+            "src/unrelated.rs": "pub fn u() -> i32 { 1 }\n",
+        },
+    )
+    assert carries(branch, monkeypatch, capsys)
