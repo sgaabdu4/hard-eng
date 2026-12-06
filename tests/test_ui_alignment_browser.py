@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 from measure_pages import found, measure_html, measure_page_text
 
@@ -11,14 +12,14 @@ EDGE_RULES = ("near-edge", "column-edge")
 
 def edge_findings(record: dict[str, object]) -> list[tuple[object, ...]]:
     return sorted(
-        (item["rule"], *item["edges"])
+        (item["rule"], *cast(list[int], item["edges"]))
         for rule in EDGE_RULES
         for item in found(record, rule)
     )
 
 
 def near(record: dict[str, object]) -> list[list[int]]:
-    return [item["edges"] for item in found(record, "near-edge")]
+    return [cast(list[int], item["edges"]) for item in found(record, "near-edge")]
 
 
 TABS = "<div class=tabs><a href=#>Open</a><a href=#>Closed</a></div>"
@@ -227,7 +228,7 @@ def test_a_cell_baseline_off_by_3px_is_found(
     )
     items = found(measure_html(tmp_path, site, browser, body, css), "cell-baseline")
     assert len(items) == 1
-    assert 2.5 < items[0]["off"] < 3.5
+    assert 2.5 < cast(float, items[0]["off"]) < 3.5
 
 
 def test_a_16px_title_and_13px_meta_on_one_baseline_pass(
@@ -425,7 +426,7 @@ def test_a_short_card_above_a_full_width_card_is_found(
     )
     assert len(items) == 1
     assert items[0]["left"] == 0
-    assert items[0]["right"] > 100
+    assert cast(int, items[0]["right"]) > 100
 
 
 def test_stacked_cards_with_equal_edges_pass(
