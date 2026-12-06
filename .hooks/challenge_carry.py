@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import posixpath
+import re
 import subprocess
+from collections import deque
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from challenge import RESETS, git_text, store
-from change_size import configured_packages
-from dependency_graph import owner_language
+from change_size import _is_dependency_file, _is_protected, configured_packages
+from dependency_graph import impact_inputs, owner_language
 from plans import default_branch_point, is_documentation, is_plan_path
 from rule_files import is_rule_file
 
 if TYPE_CHECKING:
+    from dart_pubspec import DartIndex
     from gate_config import Group
+    from python_package_layout import PyLayout
 
 REVIEW_INPUTS = frozenset(
     {
@@ -43,6 +48,23 @@ SUBMODULES = "--ignore-submodules=none"
 RAW_DIFF = ("diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", SUBMODULES)
 REGULAR_MODES = frozenset({"000000", "100644", "100755"})
 SPEC_DOCS = frozenset({"design.md", "ui-library.md"})
+JS_SUFFIXES = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"})
+ANALYZABLE_SUFFIXES = frozenset({".py", ".dart", ".rs", *JS_SUFFIXES})
+HARNESS_FILES = frozenset({"conftest.py", "setup.py", "setup.cfg", "manage.py"})
+BARREL_NAMES = frozenset(
+    {
+        "__init__.py",
+        "index.js",
+        "index.jsx",
+        "index.ts",
+        "index.tsx",
+        "index.mjs",
+        "index.cjs",
+        "mod.rs",
+        "lib.rs",
+    }
+)
+JS_DYNAMIC_IMPORT = re.compile(r"\b(?:import|require)\s*\(\s*(?!['\"])")
 CARRIED_MESSAGES = {
     "hard-eng-update": "the base gained only Hard Eng files.",
     "plan-only": "only plan or docs files changed.",
@@ -256,25 +278,280 @@ def _plan_or_doc_only(root: Path, start: str, revision: str, point: str) -> bool
     return all(is_safe_plan_or_doc(name, linked, packages) for name in names)
 
 
-def only_hard_eng_files(root: Path, old: str, point: str) -> bool:
-    """Whether a verified Hard Eng update, and nothing else, brought in what the base gained since `old`, with no file among it that the review read, and no CI or hook file."""
+def _is_analyzable_base_code(name: str) -> bool:
+    posix = PurePosixPath(name)
+    if posix.name.startswith(".") or any(
+        part.startswith(".") for part in posix.parts[:-1]
+    ):
+        return False
+    if (
+        is_rule_file(name)
+        or _is_protected(posix)
+        or _is_dependency_file(posix)
+        or posix.name in HARNESS_FILES
+    ):
+        return False
+    return posix.suffix.lower() in ANALYZABLE_SUFFIXES
+
+
+def _touches_ancestor_barrel(remaining_code: set[str], branch_code: set[str]) -> bool:
+    branch_dirs = {
+        parent for name in branch_code for parent in PurePosixPath(name).parents
+    }
+    return any(
+        PurePosixPath(name).name in BARREL_NAMES
+        and PurePosixPath(name).parent in branch_dirs
+        for name in remaining_code
+    )
+
+
+def _touches_impact_inputs(
+    packages: dict[str, Group], remaining: set[str], branch_code: set[str]
+) -> bool:
+    branch_pkgs: set[str] = set()
+    for name in branch_code:
+        matches = [path for path in packages if Path(name).is_relative_to(path)]
+        if matches:
+            branch_pkgs.add(max(matches, key=len))
+    for pkg_path in branch_pkgs:
+        try:
+            prefixes = impact_inputs(packages[pkg_path])
+        except ValueError:
+            return True
+        for name in remaining:
+            rel = PurePosixPath(name)
+            if any(rel == pref or rel.is_relative_to(pref) for pref in prefixes):
+                return True
+    return False
+
+
+def _has_py_dynamic_import(tree: ast.Module) -> bool:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in {"__import__", "import_module"}:
+            return True
+        if isinstance(func, ast.Attribute) and func.attr == "import_module":
+            return True
+    return False
+
+
+def _batch_git_blobs(root: Path, rev: str, names: set[str]) -> dict[str, str]:
+    """Read multiple blobs at `rev` in a single `git cat-file --batch` call."""
+    if not names:
+        return {}
+    ordered = sorted(names)
+    payload = "".join(f"{rev}:{name}\n" for name in ordered).encode()
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input=payload,
+        capture_output=True,
+        check=True,
+    )
+    out = proc.stdout
+    pos = 0
+    blobs: dict[str, str] = {}
+    for name in ordered:
+        nl = out.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = out[pos:nl].decode(errors="replace")
+        pos = nl + 1
+        parts = header.split()
+        if len(parts) >= 3 and parts[1] == "blob":
+            size = int(parts[2])
+            blobs[name] = out[pos : pos + size].decode(errors="replace")
+            pos += size + 1
+    return blobs
+
+
+def _python_file_imports(
+    rel: str, text: str, strict: bool, py_layout: PyLayout | None
+) -> set[str] | None:
+    import bloat_audit
+
+    if py_layout is None:
+        return None
+    if not strict:
+        return bloat_audit._python_test_imports(rel, text, py_layout)
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    if _has_py_dynamic_import(tree):
+        return None
+    return bloat_audit._python_imports(rel, tree, py_layout)
+
+
+def _extract_file_imports(
+    rel: str,
+    text: str,
+    strict: bool,
+    all_set: set[str],
+    indexes: tuple[PyLayout | None, DartIndex | None],
+) -> set[str] | None:
+    import bloat_audit
+
+    py_layout, dart_index = indexes
+    suffix = PurePosixPath(rel).suffix.lower()
+    if suffix == ".py":
+        return _python_file_imports(rel, text, strict, py_layout)
+    if suffix in JS_SUFFIXES:
+        if strict and JS_DYNAMIC_IMPORT.search(text):
+            return None
+        return bloat_audit._js_imports(rel, text, all_set)
+    if suffix == ".dart":
+        return (
+            None
+            if dart_index is None
+            else bloat_audit._dart_imports(rel, text, all_set, dart_index)
+        )
+    if suffix == ".rs":
+        return bloat_audit._rust_imports(rel, text, all_set)
+    return None
+
+
+def _bfs(seeds: set[str], edges: dict[str, set[str]]) -> set[str]:
+    seen = set(seeds)
+    pending = deque(seeds)
+    while pending:
+        node = pending.popleft()
+        for nxt in edges.get(node, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                pending.append(nxt)
+    return seen
+
+
+def _imports_disjoint(
+    root: Path,
+    old: str,
+    rebased: str,
+    branch_code: set[str],
+    remaining_code: set[str],
+) -> bool:
+    """Whether `remaining_code` and `branch_code` have no direct or transitive static import edge in either direction."""
+    from python_package_layout import build_py_layout
+
+    tracked = [
+        name
+        for name in subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", "-z", rebased],
+            cwd=root,
+            text=True,
+        ).split("\0")
+        if name
+    ]
+    all_set = set(tracked) | remaining_code
+    wanted_suffixes = {
+        PurePosixPath(name).suffix.lower() for name in branch_code | remaining_code
+    }
+    if wanted_suffixes & JS_SUFFIXES:
+        wanted_suffixes |= JS_SUFFIXES
+    relevant = [
+        name
+        for name in tracked
+        if PurePosixPath(name).suffix.lower() in wanted_suffixes
+    ]
+    py_files = [name for name in all_set if name.endswith(".py")]
+    py_layout = (
+        build_py_layout(root, py_files, repo_paths=tracked) if py_files else None
+    )
+    from dart_pubspec import load_dart_index
+
+    dart_index: DartIndex | None = (
+        load_dart_index(
+            root,
+            [name for name in tracked if PurePosixPath(name).name == "pubspec.yaml"],
+        )
+        if ".dart" in wanted_suffixes
+        else None
+    )
+    indexes: tuple[PyLayout | None, DartIndex | None] = (py_layout, dart_index)
+    strict_set = branch_code | remaining_code
+    forward: dict[str, set[str]] = {}
+    reverse: dict[str, set[str]] = {}
+    for rel in relevant:
+        path = root / rel
+        if not path.is_file():
+            continue
+        targets = _extract_file_imports(
+            rel, path.read_text(errors="replace"), rel in strict_set, all_set, indexes
+        )
+        if targets is None:
+            return False
+        forward[rel] = targets
+        for target in targets:
+            reverse.setdefault(target, set()).add(rel)
+    for rel, old_text in _batch_git_blobs(root, old, remaining_code).items():
+        targets = _extract_file_imports(rel, old_text, True, all_set, indexes)
+        if targets is None:
+            return False
+        forward.setdefault(rel, set()).update(targets)
+        for target in targets:
+            reverse.setdefault(target, set()).add(rel)
+    connected = _bfs(branch_code, forward) | _bfs(branch_code, reverse)
+    return remaining_code.isdisjoint(connected)
+
+
+def _base_carry_reason(root: Path, old: str, point: str, rebased: str) -> str | None:
+    """`'hard-eng-update'`, `'disjoint-rebase'`, or None when base changes since `old` require a review."""
     import update
 
-    listing = git_text(
-        root, "diff", "--name-only", "--no-renames", SUBMODULES, "-z", old, point
-    )
-    names = {name for name in listing.split("\0") if name}
-    found = update.recorded_revisions(root, old)
-    if not names or found is None or found[0] == found[1]:
-        return False
+    entries = _raw_diff_entries(root, old, point)
+    if not entries or any(
+        old_mode not in REGULAR_MODES or new_mode not in REGULAR_MODES
+        for old_mode, new_mode, _ in entries
+    ):
+        return None
+    names = {name for _, _, name in entries}
     linked = linked_files(root, point)
     if any(reads_review(name, linked) for name in names):
-        return False
-    return update.proven_installed(root, old, names, *found) == names
+        return None
+    found = update.recorded_revisions(root, old)
+    proven = (
+        update.proven_installed(root, old, names, *found)
+        if found is not None and found[0] != found[1]
+        else set()
+    )
+    remaining = names - proven
+    if not remaining:
+        return "hard-eng-update"
+    branch_names = {name for _, _, name in _raw_diff_entries(root, point, rebased)}
+    if remaining & branch_names:
+        return None
+    packages = configured_packages(root, revision=rebased)
+    remaining_docs = {
+        name for name in remaining if is_safe_plan_or_doc(name, linked, packages)
+    }
+    remaining_code = remaining - remaining_docs
+    if not all(_is_analyzable_base_code(name) for name in remaining_code):
+        return None
+    if not remaining_code:
+        return "disjoint-rebase"
+    branch_code = {
+        name for name in branch_names if not is_safe_plan_or_doc(name, linked, packages)
+    }
+    if not all(
+        PurePosixPath(name).suffix.lower() in ANALYZABLE_SUFFIXES
+        for name in branch_code
+    ):
+        return None
+    if _touches_ancestor_barrel(remaining_code, branch_code) or _touches_impact_inputs(
+        packages, remaining, branch_code
+    ):
+        return None
+    return (
+        "disjoint-rebase"
+        if _imports_disjoint(root, old, rebased, branch_code, remaining_code)
+        else None
+    )
 
 
 def carried(root: Path, revision: str) -> dict[str, str]:
-    """A clean review of an earlier head carried to `revision` when only safe plan/docs files changed or the base gained only Hard Eng files."""
+    """A clean review of an earlier head carried to `revision` across plan/docs-only commits, a Hard Eng update, or a disjoint-base rebase."""
     head, record = carry_source(root, revision)
     point = default_branch_point(root)
     old = record.get("covers")
@@ -289,12 +566,15 @@ def carried(root: Path, revision: str) -> dict[str, str]:
                 return carry_to(root, record, revision, point, head, reason="plan-only")
             return {}
         git_text(root, "merge-base", "--is-ancestor", old, point)
-        if same_change(root, (old, head), (point, revision)) and only_hard_eng_files(
-            root, old, point
-        ):
-            return carry_to(
-                root, record, revision, point, head, reason="hard-eng-update"
-            )
+        if same_change(root, (old, head), (point, revision)):
+            rebased = revision
+        else:
+            start = rebased_head(root, (old, head), point, revision)
+            if start is None or not _plan_or_doc_only(root, start, revision, point):
+                return {}
+            rebased = start
+        if reason := _base_carry_reason(root, old, point, rebased):
+            return carry_to(root, record, revision, point, head, reason=reason)
     except subprocess.CalledProcessError:
         return {}
     return {}
