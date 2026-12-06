@@ -14,9 +14,18 @@ const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.quer
 let moves = false;
 for (const el of els) {
   const s = info.get(el).s;
-  if (s.animationName !== "none" && parseFloat(s.animationDuration) > 0) {
-    moves = true;
-    if (/infinite/.test(s.animationIterationCount) && !el.closest("[role=status],[role=progressbar],[aria-busy=true]")) report({ rule: "motion-limits", at: gist(el), why: "endless" });
+  if (s.animationName !== "none") {
+    const durations = s.animationDuration.split(",").map((d) => seconds(d.trim()));
+    const counts = s.animationIterationCount.split(",").map((c) => c.trim());
+    const busy = !!el.closest("[role=status],[role=progressbar],[aria-busy=true]");
+    s.animationName.split(",").forEach((name, i) => {
+      const ms = durations[i % durations.length];
+      if (name.trim() === "none" || !(ms > 0)) return;
+      moves = true;
+      if (busy) return;
+      if (counts[i % counts.length] === "infinite") report({ rule: "motion-limits", at: gist(el), why: "endless" });
+      else if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
+    });
   }
   if (s.transitionDuration === "0s") continue;
   const props = s.transitionProperty.split(",").map((p) => p.trim());

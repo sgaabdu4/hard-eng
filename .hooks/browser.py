@@ -657,7 +657,8 @@ def eval_flags(tool: str, folder: Path, session: str, script: str) -> list[bool]
 
 def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
     """The axe violations on elements the page shows: none behind a modal and no contrast finding on decoration."""
-    from ui_measure import AXE_TAGS, axe_findings, behind_script, decoration_script
+    from ui_axe import AXE_TAGS, axe_findings
+    from ui_measure import behind_script, decoration_script
 
     audit = require(
         run_tool(tool, folder, session, "a11y", "--tags", AXE_TAGS, "--json")
@@ -699,7 +700,7 @@ def measure_page(
     )
     page = json.loads(json.loads(reply))
     measured = cast(dict[str, object], page["measured"])
-    if any(item["rule"] == "request-delay-missing" for item in page["found"]):
+    if page.get("missing"):
         raise ValueError(
             "the open page has no fixed request delay, because its session was opened outside this command; "
             f"close session {session} and open the page again with `browser --session {session} open <url>`"

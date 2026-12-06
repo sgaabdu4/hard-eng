@@ -32,6 +32,7 @@ LIMITS = {
     "request_hold_ms": 150,
     "action_quiet_ms": 500,
     "action_reaction_ms": 1000,
+    "settle_ms": 3000,
     "blank_frames": 2,
     "remount_window_ms": 1000,
     "revisit_text_share": 0.5,
@@ -72,19 +73,19 @@ ITEM_KINDS = {
 }
 MEASURED_KINDS = frozenset(ITEM_KINDS) - {"judgement"}
 FINDING_RULES = {
-    "competing-buttons": "Hierarchy",
-    "unequal-buttons": "Hierarchy",
-    "accent-colours": "Hierarchy",
-    "heading-hierarchy": "Hierarchy",
-    "duplicate-buttons": "No clutter",
-    "extra-text": "No clutter",
-    "field-control": "No clutter",
-    "shared-edge": "Alignment",
-    "chosen-row": "Alignment",
-    "press-style": "Design system",
-    "blank-main": "States",
-    "frame-remount": "States",
-    "page-loading": "States",
+    rule: owner
+    for owner, rules in (
+        ("Hierarchy", "competing-buttons unequal-buttons accent-colours"),
+        ("Hierarchy", "heading-hierarchy"),
+        ("No clutter", "duplicate-buttons extra-text field-control"),
+        ("Alignment", "shared-edge chosen-row"),
+        ("Design system", "press-style"),
+        ("States", "blank-main frame-remount page-loading layout-shift"),
+        ("Accessibility", "text-size tap-size contrast link-size label axe"),
+        ("Widths", "overflow wrapped-label clipped-control clipped-chrome"),
+        ("Performance", "fetch-waterfall"),
+    )
+    for rule in rules.split()
 } | GEOMETRY_RULES
 DECORATION = '[aria-hidden="true"],[role=img]'
 COLOUR_JS = (
@@ -190,21 +191,15 @@ const modals = [...document.querySelectorAll("dialog,[aria-modal=true]")].filter
 const modal = modals.length ? modals[modals.length - 1] : null;
 const shown = (el) => drawn(el) && (!modal || modal.contains(el));
 """
-AXE_TAGS = "wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa"
-AXE_NAMES = {
-    "color-contrast": "contrast",
-    "target-size": "link-size",
-    "button-name": "label",
-    "input-button-name": "label",
-    "link-name": "label",
-    "label": "label",
-    "select-name": "label",
-    "image-alt": "label",
-}
 MEASURE_SCRIPT = """(async () => {
 const LIMITS = LIMITS_JSON;
 const found = [];
-if (!window.__heHold || !window.__heFrames) return JSON.stringify({ found: [{ rule: "request-delay-missing" }], measured: {} });
+if (!window.__heHold || !window.__heFrames) return JSON.stringify({ found: [], measured: {}, missing: "request delay" });
+const busyNow = () => document.getAnimations().filter((a) => a.playState === "running" && Number.isFinite(a.effect && a.effect.getComputedTiming().endTime));
+const settleBy = performance.now() + LIMITS.settle_ms;
+for (let busy = busyNow(); busy.length && performance.now() < settleBy; busy = busyNow()) {
+  await Promise.race([Promise.all(busy.map((a) => a.finished.catch(() => null))), new Promise((done) => setTimeout(done, settleBy - performance.now()))]);
+}
 SHOWN_JSFN
 MEMO_JS
 COLOUR_JSFN
@@ -243,7 +238,7 @@ const selectName = (el) => {
 };
 const shownText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
 const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
-const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^["']./.test(getComputedStyle(el, p).content));
+const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^(["']).+\\1$/.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
   const px = parseFloat(getComputedStyle(el).fontSize);
@@ -926,19 +921,6 @@ def same_element_script(axe_selectors: list[str], paths: list[str]) -> str:
         f"const hit = new Set({json.dumps(axe_selectors)}.map(pick).filter(Boolean)); "
         f"return JSON.stringify({json.dumps(paths)}.map((p) => hit.has(pick(p)))); }})()"
     )
-
-
-def axe_findings(output: str) -> list[dict[str, object]]:
-    """The violations of an axe run, one finding for each element."""
-    data = json.loads(output[output.index("{") :])["data"]
-    return [
-        {
-            "rule": AXE_NAMES.get(item["id"], item["id"]),
-            "at": ", ".join(node["target"][-1:]),
-        }
-        for item in data["violations"]
-        for node in item["nodes"]
-    ]
 
 
 def checkout_state(root: Path) -> dict[str, object]:

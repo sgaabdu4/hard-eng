@@ -24,6 +24,7 @@ ALIGNMENT_RULES = {
     "same-style-facts": "Craft",
     "type-scale": "Craft",
     "corner-stripe": "Craft",
+    "cut-label": "Widths",
 }
 ALIGNMENT_JS = r"""{
 const AL = ALIGN_JSON;
