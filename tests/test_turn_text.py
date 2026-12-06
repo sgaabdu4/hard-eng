@@ -277,6 +277,10 @@ def test_a_skip_with_no_transcript_is_not_judged() -> None:
         ("Real service: N/A — user, chat: the user agreed", True),
         ('Sources: brief.pdf excluded by the user ("leave the brief out")', False),
         ("Sources: brief.pdf excluded by the user", True),
+        (
+            'Sources: brief.pdf excluded by the coordinator — Authority: "the codebase is yours" (round 8 thread)',
+            False,
+        ),
         ("Real service: N/A — user request is a UI change with no service", False),
     ],
 )

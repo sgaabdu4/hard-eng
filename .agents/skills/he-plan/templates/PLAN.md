@@ -9,7 +9,7 @@ Journeys: [TODO: Each affected user role's end-to-end journey (in-app or across 
 
 ## Sources + coverage
 
-Sources: [TODO: HE-SOURCE-COVERAGE. On this one line: each source the user gave, separated by `;`, each with "read in full", or the part not read + `excluded by the user` + the user's own sentence that excludes it, copied exactly, in double quotes, from the user's message in this session. Request is the only source → `N/A — reason`, and delete the `Reviewer:` line and the row line below.]
+Sources: [TODO: HE-SOURCE-COVERAGE. On this one line: each source the user gave, separated by `;`, each with "read in full", or the part not read + `excluded by the user` + the user's own sentence that excludes it, copied exactly, in double quotes, from the user's message in this session; a coordinator's exclusion → `excluded by the coordinator — Authority: "<standing words>" (<place>)`. Request is the only source → `N/A — reason`, and delete the `Reviewer:` line and the row line below.]
 Reviewer: [TODO: More than one source, or one large source → what a second reader found. It read only the sources + this plan, not your notes or this conversation. Else `N/A — reason`.]
 Deliverables: [TODO: Each thing you make for the client outside the repository (video, document), or `None`. Make none while a row is `Open` or a `Proposal` has no answer.]
 
