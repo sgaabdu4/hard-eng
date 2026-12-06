@@ -182,6 +182,7 @@
   "tests/test_plan_ci_proof.py": 10464,
   "tests/test_plan_controls.py": 708,
   "tests/test_plan_coverage.py": 250,
+  "tests/test_plan_e2e.py": 1300,
   "tests/test_plan_parent.py": 3748,
   "tests/test_plan_runs.py": 241,
   "tests/test_planning_handoffs.py": 4320,

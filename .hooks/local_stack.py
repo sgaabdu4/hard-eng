@@ -51,6 +51,7 @@ FIXED_NAME = re.compile(
 STOP_MODE = "= stop"
 CI_FILE = re.compile(r"^(?:\.github/workflows/[^/]+|\.gitlab/.+)\.ya?ml$")
 E2E_SCRIPTS = ("test:e2e", "e2e")
+E2E_FOLDERS = frozenset({"e2e", "integration_test"})
 
 
 def project_backends(names: list[str]) -> list[str]:
@@ -297,6 +298,11 @@ def e2e_suite(names: list[str], texts: dict[str, str]) -> tuple[Suite | None, st
         f"no E2E suite found: add a `test:e2e` script to package.json or Flutter tests in "
         f"integration_test/; the local stack runs it against {LOCAL_FILE}"
     )
+
+
+def is_e2e_test(path: str) -> bool:
+    """A test in the E2E suite that the local stack runs: under an `e2e` or `integration_test` folder."""
+    return bool(E2E_FOLDERS & set(PurePosixPath(path).parts[:-1]))
 
 
 def runs_local_e2e(names: list[str], texts: dict[str, str], line: str = CI_RUN) -> bool:
