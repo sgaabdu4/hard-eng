@@ -292,18 +292,47 @@ def _running_check(commit: dict[str, JsonValue], head_sha: str) -> str | None:
     return None
 
 
+def _head_commit(pull: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    nodes = _object(pull.get("commits"), "review commits").get("nodes")
+    return (
+        _object(_object(nodes[0], "review commit").get("commit"), "review commit")
+        if isinstance(nodes, list) and len(nodes) == 1
+        else {}
+    )
+
+
+def head_checks_problem(
+    root: Path, owner: str, name: str, number: int, head_sha: str
+) -> str | None:
+    """Why the head's checks block a merge: each check the base requires, or every head check when it requires none, must pass in its newest run."""
+    _, pull = _graphql_pull(root, owner, name, number, _REVIEW_QUERY)
+    commit, base = _head_commit(pull), _dict(pull.get("baseRef"))
+    rules = _complete_nodes(base.get("rules"))
+    contexts = _complete_nodes(_dict(commit.get("statusCheckRollup")).get("contexts"))
+    if rules is None:
+        return "the base branch rules are unreadable"
+    if commit.get("oid") != head_sha or not contexts:
+        return "the head has no checks"
+    required = _required_checks(_dict(base.get("branchProtectionRule")), rules)
+    judged = [
+        node
+        for node in contexts
+        if not required or str(node.get("name") or node.get("context")) in required
+    ]
+    ran = {str(node.get("name") or node.get("context")) for node in judged}
+    if missing := ", ".join(sorted(required - ran)):
+        return f"a required check has not run: {missing}"
+    unpassed = _unpassed_check(judged)
+    return None if unpassed is None else f"a check has not passed: {unpassed}"
+
+
 def bypass_problem(
     root: Path, owner: str, name: str, number: int, head_sha: str
 ) -> str | None:
     """Why a blocked PR is not blocked solely by a review only its author could give."""
     data, pull = _graphql_pull(root, owner, name, number, _REVIEW_QUERY)
     viewer = _text(_object(data.get("viewer"), "viewer"), "login", "viewer")
-    nodes = _object(pull.get("commits"), "review commits").get("nodes")
-    commit = (
-        _object(_object(nodes[0], "review commit").get("commit"), "review commit")
-        if isinstance(nodes, list) and len(nodes) == 1
-        else {}
-    )
+    commit = _head_commit(pull)
     if pull.get("viewerDidAuthor") is not True:
         return "the viewer did not author the PR"
     if (running := _running_check(commit, head_sha)) is not None:
