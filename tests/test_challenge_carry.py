@@ -281,3 +281,103 @@ def test_a_review_does_not_carry_when_the_base_did_not_move(
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2030-01-01T00:00:00")
     git(branch, "commit", "-q", "--amend", "--no-edit")
     assert not carries(branch, monkeypatch, capsys)
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"features/task/PLAN.md": "# Task\n\nStatus: Complete\n"},
+        {"PLAN.md": "# Root plan\n"},
+        {"README.md": "# Project\n\nUpdated docs.\n"},
+        {"docs/guide.md": "# Guide\n"},
+    ],
+)
+def test_plan_or_doc_only_commits_after_a_clean_review_carry_without_a_model_call(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    files: dict[str, str],
+) -> None:
+    old = reviewed(branch)
+    write_parts(branch, files)
+    head = commit(branch, "plan or docs edit")
+    code, shown = asked(branch, monkeypatch, capsys)
+    assert code == 0
+    assert f"Independent review by codex at {head}: clean" in shown
+    assert (
+        f"Carried from the clean review at {old}: only plan or docs files changed."
+        in shown
+    )
+    assert challenge_host.requests(branch) == []
+    point = git(branch, "merge-base", "HEAD", "main")
+    assert push_text._has_clean_challenge(branch, head, point)
+    assert challenge.shipping_note(branch, head, verdict=(False, "big")) == (
+        f"Independent review by codex, carried from {old[:12]} across plan/docs-only commits: clean"
+    )
+    # A second plan-only commit carries through `--local` too with zero reviewer calls.
+    write_parts(branch, {"features/task/PLAN.md": "# Task\n\nSecond edit.\n"})
+    second = commit(branch, "second plan edit")
+    capsys.readouterr()
+    session(monkeypatch, ASKER)
+    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
+    assert push_text._has_clean_challenge(branch, second, point)
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"extra.py": "value = 3\n"},
+        {"tests/test_extra.py": "def test_ok() -> None:\n    assert True\n"},
+        {"pyproject.toml": '[project]\nname = "x"\n'},
+        {"hard-eng.gates.json": '{"packages": [], "shared": []}\n'},
+        {"AGENTS.md": "# Changed rules\n"},
+        {"sub/AGENTS.md": "# Nested rules\n"},
+        {"CLAUDE.md": "# Claude rules\n"},
+        {".github/copilot-instructions.md": "# Copilot rules\n"},
+        {".agents/skills/he/SKILL.md": "# Skill change\n"},
+        {".claude/rules/local.md": "# Rule\n"},
+        {"docs/requirements.md": "# Requirements\n"},
+        {LINKED: "# Linked doc changed\n"},
+        {"DESIGN.md": "# Design\n"},
+        {"UI-LIBRARY.md": "# UI library\n"},
+        {"features/task/PLAN.md": "# Plan\n", "extra.py": "value = 3\n"},
+    ],
+)
+def test_code_test_config_or_rule_text_after_a_clean_review_still_needs_a_review(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    files: dict[str, str],
+) -> None:
+    reviewed(branch)
+    write_parts(branch, files)
+    commit(branch, "needs review")
+    assert not carries(branch, monkeypatch, capsys)
+
+
+def test_nested_markdown_in_javascript_package_and_plan_symlink_do_not_carry(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    on_main(
+        branch,
+        {
+            "hard-eng.gates.json": json.dumps(
+                {"packages": [{"path": ".", "language": "javascript"}], "shared": []}
+            )
+        },
+        "js pkg",
+    )
+    reviewed(branch)
+    write_parts(branch, {"site/page.md": "# Blog post\n"})
+    commit(branch, "site markdown")
+    assert not carries(branch, monkeypatch, capsys)
+
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    (branch / "docs").mkdir(exist_ok=True)
+    (branch / "docs/link.md").symlink_to("../extra.py")
+    commit(branch, "symlink doc")
+    assert not carries(branch, monkeypatch, capsys)
