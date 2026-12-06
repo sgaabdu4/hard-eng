@@ -343,7 +343,7 @@ More detail: [gates](.agents/skills/he/references/gates.md) · [testing](.agents
 | **Session start** | Last update status + background update + idle branch and Rust build cleanup. |
 | **Shell / tool hooks** | Blocks foreground sleep polling ([HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll)) and unguarded `gh`/`glab` merges (PreToolUse + Codex rules). Claude Code also adds preview notes to Artifact calls and warns after 3 repeated tool failures. |
 | **Agent stops** | Plan handoff validation + quick checks on this session's edits. |
-| **`git push`** | Blocks direct base pushes and enforces local `challenge` on big `Complete`-plan branches. Runs isolated worktree checks (or, when `pre_push_checks` is `"ci"` on branch and remote base, commit-history secrets, newly pushed plan/text/local `Complete` UI checks; the CI tests job prints the mutation report). |
+| **`git push`** | Blocks direct base pushes and enforces local `challenge` on big `Complete`-plan branches. Runs isolated worktree checks (or, when `pre_push_checks` is `"ci"` on branch and remote base, commit-history secrets, newly pushed plan/text/local `Complete` UI checks, with no mutation report: the CI tests job prints it). |
 | **`git worktree add`** | Symlinks ignored local env/settings, copies ignored hook folders, initializes submodules. |
 | **CI (GitHub / GitLab)** | Affected packages, dependents, and shared scans; blocks merges on any failure. |
 
