@@ -15,6 +15,8 @@ ONLY_PLACEHOLDER = re.compile(r"(?i)(?:pending|none|blocked|n/a)\W*")
 NOT_REAL = re.compile(
     r"(?i)\b(?:fakes?|faked|mocks?|mocked|stubs?|stubbed|test doubles?|in-memory)\b"
 )
+TEST_ENVIRONMENTS = "environments"
+NOT_TEST_PROJECTS = frozenset({"local", "production", "prod", "live", "schema"})
 E2E = "E2E"
 REAL = "Real service"
 REAL_HELP = (
@@ -57,6 +59,80 @@ def run_line(verification: str, name: str, status: str) -> tuple[str, str]:
             f"delivery {name} requires Delivery target: Deploy and configured delivery checks"
         )
     return match[1], match[2]
+
+
+def staging_names(root: Path) -> dict[str, str]:
+    """Each test or staging environment file's name and service keys, mapped to that file: a service key holds an object with a set value."""
+    import json
+
+    named: dict[str, str] = {}
+    folder = root / TEST_ENVIRONMENTS
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+        if path.stem in NOT_TEST_PROJECTS or path.stem.endswith(".schema"):
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, UnicodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        file = f"{TEST_ENVIRONMENTS}/{path.name}"
+        named.setdefault(path.stem.lower(), file)
+        for key, value in data.items():
+            if isinstance(value, dict) and any(
+                v not in (None, "") for v in value.values()
+            ):
+                named.setdefault(key.lower(), file)
+    return named
+
+
+def _skipped_test_project(text: str, plan: Path) -> tuple[str, str] | None:
+    from plan_controls import plan_root
+
+    root = plan_root(plan)
+    named = staging_names(root) if root is not None else {}
+    words = "".join(c if c.isalnum() or c in "_-" else " " for c in text).split()
+    for word in words:
+        if (file := named.get(word.lower())) is not None:
+            return word, file
+    return None
+
+
+def staging_skip_problem(plan: Path) -> str | None:
+    """Why a user skip of the real-service run is refused: a file in environments/ names a test project for that service."""
+    from plans import plan_sections
+
+    try:
+        verification = plan_sections(plan.read_text()).get("Verification", "")
+        kind, text = run_line(verification, REAL, "Complete")
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if kind != "N/A" or not USER_SKIP.match(text):
+        return None
+    if (hit := _skipped_test_project(text, plan)) is None:
+        return None
+    return (
+        f"{REAL} N/A — user names {hit[0]}, and {hit[1]} names a test "
+        "project for it; run the changed calls there and write Passed. If that file "
+        "points at production, move it into production.json and update each "
+        "reader of the old file name. While a test project "
+        "for this service exists, a user skip of the service is refused "
+        "(HE-REAL-SERVICE-RUN)"
+    )
+
+
+def staging_skip_check(root: Path, changed: set[str]) -> None:
+    """The full check refuses each changed plan whose user skip names a service with a test project; the quick check behind the Stop hook leaves it out."""
+    from plans import is_plan_path
+
+    problems = [
+        f"{name}: {problem}"
+        for name in sorted(changed)
+        if is_plan_path(Path(name)) and (root / name).is_file()
+        if (problem := staging_skip_problem(root / name)) is not None
+    ]
+    if problems:
+        raise ValueError("\n".join(problems))
 
 
 def real_service(verification: str, status: str) -> None:
