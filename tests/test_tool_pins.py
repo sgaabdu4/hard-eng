@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType
 from urllib.parse import quote
 
+import browser_engine
 import ci_jobs
 import freshness
 import https_open
@@ -206,11 +207,11 @@ def test_no_started_tool_takes_a_floating_version(
     def collect(batch: list[str], *_: object, **__: object) -> None:
         batches.append(batch)
 
-    def missing(_: str) -> None:
+    def missing() -> None:
         return None
 
     monkeypatch.setattr(tool_setup, "provision_batch", collect)
-    monkeypatch.setattr(browser.shutil, "which", missing)
+    monkeypatch.setattr(browser_engine, "agent_browser", missing)
     with pytest.raises(ValueError, match="not on PATH"):
         browser.ensure_tool()
     assert batches == [[tool_setup.package_spec("agent-browser")]]
@@ -253,7 +254,7 @@ def test_a_check_makes_no_release_lookup(
     def lookup_free(*_: object, **__: object) -> None:
         return None
 
-    def no_tool(_: str) -> None:
+    def no_tool() -> None:
         return None
 
     assert not hasattr(ci_jobs, "bun_releases")
@@ -269,7 +270,7 @@ def test_a_check_makes_no_release_lookup(
     started_installs(monkeypatch, tmp_path, [*PYTHON_TOOLS, *sorted(PACKAGES)])
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
     monkeypatch.setattr(tool_setup, "provision_batch", lookup_free)
-    monkeypatch.setattr(browser.shutil, "which", no_tool)
+    monkeypatch.setattr(browser_engine, "agent_browser", no_tool)
     with pytest.raises(ValueError, match="not on PATH"):
         browser.ensure_tool()
     assert not list((tmp_path / "runner").rglob("scanner-versions.json"))

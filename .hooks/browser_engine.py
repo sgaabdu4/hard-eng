@@ -27,6 +27,11 @@ FETCH = (
 )
 
 
+def agent_browser() -> str | None:
+    """The agent-browser that PATH finds."""
+    return shutil.which("agent-browser")
+
+
 def browsers_folder() -> Path:
     """agent-browser's own browser folder; it outlives a CI job on a self-hosted runner."""
     return Path.home() / ".agent-browser/browsers"

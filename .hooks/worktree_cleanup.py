@@ -1,4 +1,4 @@
-"""What `ship cleanup` removes beside the task worktree: each removed worktree's local stack, merged worktrees that no session uses, and old backend image tags of this project that nothing uses."""
+"""What `ship cleanup` removes beside the task worktree: each removed worktree's local stack, merged worktrees that no session uses, old backend image tags of this project that nothing uses, and old browser copies."""
 
 from __future__ import annotations
 
@@ -401,6 +401,20 @@ def tidy(
 ) -> None:
     run = run or run_command
     plan = plan_tidy(coordinator, base, run, used=frozenset(used or ()))
-    for line in apply_plan(plan, coordinator, run):
+    for line in [*apply_plan(plan, coordinator, run), *old_browser_lines()]:
         print(line, flush=True)
-    # Old Chrome copies: call the ci-speed `browser_engine.remove_old_browsers` here once that change lands.
+
+
+def old_browser_lines() -> list[str]:
+    """Remove the browser copies that the pinned shell replaced; with no list of running processes, keep them all."""
+    from browser_engine import agent_browser, remove_old_browsers, running_commands
+    from tool_setup import shared_tool_folder
+
+    commands = running_commands()
+    if commands is None:
+        return [
+            "Cleanup kept old browser copies: the running processes could not be listed"
+        ]
+    tool = agent_browser() or ""
+    gone = remove_old_browsers(tool, shared_tool_folder(), commands)
+    return [f"Cleanup removed old browser copy {path}" for path in gone]
