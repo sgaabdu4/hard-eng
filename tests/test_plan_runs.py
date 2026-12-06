@@ -8,9 +8,8 @@ from pathlib import Path
 
 import plans
 import pytest
-from conftest import SOURCE
+from conftest import SOURCE, init
 from conftest import draft_plan as draft
-from conftest import init
 from conftest import plan_stage as stage
 from conftest import ready_plan as ready
 
@@ -408,7 +407,10 @@ print(*(name in sys.modules for name in ("plan_texts", "decision_lines", "plan_t
 @pytest.mark.parametrize(
     ("line", "loaded"),
     [
-        ("Prose names `Review declined:` and `Decision:` lines.\n", "False False False"),
+        (
+            "Prose names `Review declined:` and `Decision:` lines.\n",
+            "False False False",
+        ),
         ("- Review declined: app.py:1 edge :: guarded by caller\n", "True False False"),
         (
             "Prose names `Decision:` lines.\n- Review declined: app.py:1 a :: b\n",
