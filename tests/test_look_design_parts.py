@@ -1,4 +1,4 @@
-"""The look prompt holds the DESIGN.md text that the reviewer judges; the token values and the UI library index, which the full check owns, stay out of the prompt and the folder."""
+"""The look prompt holds DESIGN.md whole, front matter too; the UI library index, which the full check owns, stays out of the prompt and the folder."""
 
 import json
 from pathlib import Path
@@ -39,12 +39,12 @@ def test_the_prompt_holds_the_design_prose_and_the_folder_holds_only_the_images(
     run_look(project, "codex", images)
     sent = json.loads(log.read_text())
     assert "one filled button for each group" in sent["stdin"]
-    assert "#0b57d0" not in sent["stdin"]
+    assert '"#0b57d0"' in sent["stdin"]
     assert "ActionButton" not in sent["stdin"]
     assert sent["files"] == ["image-1.png"]
 
 
-def test_a_design_system_fail_that_quotes_only_the_front_matter_still_counts(
+def test_a_design_system_fail_that_quotes_the_front_matter_counts(
     tmp_path: Path, project: Path
 ) -> None:
     images = designed(project)
@@ -52,3 +52,15 @@ def test_a_design_system_fail_that_quotes_only_the_front_matter_still_counts(
     install_agent(tmp_path, "claude", 1, answer(line))
     record = run_look(project, "codex", images)
     assert record["outcome"] == "findings"
+
+
+def test_a_project_with_only_a_ui_library_gets_no_design_document_section() -> None:
+    import look
+
+    library_only = look.prompt_for(["image-1.png"], look.LIBRARY_HEAD + LIBRARY)
+    both = look.prompt_for(
+        ["image-1.png"], f"### DESIGN.md\n{DESIGN}\n\n{look.LIBRARY_HEAD}{LIBRARY}"
+    )
+    assert "Project design document" not in library_only
+    assert "Project design document" in both
+    assert "one filled button for each group" in both
