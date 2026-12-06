@@ -18,6 +18,7 @@ AUTOMATIC = re.compile(
     r"Run (`[^`]+`(?:, then `[^`]+`)*) in a separate PR first \(baseline repair\)\."
 )
 QUOTED = re.compile(r"`([^`]+)`")
+MARIONETTE = re.compile(r"marionette_mcp@[0-9][0-9A-Za-z.+-]*")
 GATE_SECONDS = 600
 STEP_SECONDS = 1800
 BODY = """Each direct dependency below had a new release pass the two-day freshness cutoff.
@@ -116,10 +117,39 @@ def apply_repairs(
     return 0
 
 
+def repin_mcp(root: Path) -> list[str]:
+    """Move each existing Marionette MCP entry to the locked marionette_flutter version; add none."""
+    from agy_plugins import plugin_mcp_files
+    from mcp_setup import MCP_FILES, marionette_server
+
+    server = marionette_server(root) or {}
+    args = server.get("args")
+    wanted = str(args[1]) if isinstance(args, list) and len(args) == 2 else ""
+    if not MARIONETTE.fullmatch(wanted):
+        return []
+    moved = []
+    for name in (*MCP_FILES, *plugin_mcp_files(root)):
+        path = root / name
+        if not path.is_file():
+            continue
+        text = path.read_text()
+        if (pinned := MARIONETTE.sub(wanted, text)) != text:
+            path.write_text(pinned)
+            moved.append(f"{name}: {wanted}")
+    return moved
+
+
 def bump(root: Path, steps: Path) -> int:
     from gate_config import load_groups
 
-    return apply_repairs(root, *due_repairs(root, load_groups(root)), steps)
+    if code := apply_repairs(root, *due_repairs(root, load_groups(root)), steps):
+        return code
+    moved = repin_mcp(root)
+    with steps.open("a") as listed:
+        listed.write("".join(f"{line}\n" for line in moved))
+    for line in moved:
+        print(line, flush=True)
+    return 0
 
 
 def run(command: list[str], root: Path) -> str:
@@ -262,6 +292,7 @@ jobs:
           bun-version: {bun[1]}
       - name: Bump each direct dependency whose newest release passed the freshness cutoff
         env:
+          GH_TOKEN: ${{{{ github.token }}}}
           GITHUB_TOKEN: ${{{{ github.token }}}}
           SDK_TOOLS: {" ".join(tools)}
         run: |
