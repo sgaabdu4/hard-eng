@@ -244,7 +244,7 @@ class FakeGitHub:
             else self.codeowners
         )
         if path not in store:
-            raise shipping.ShippingError("gh query failed")
+            raise shipping.ShippingError("gh query failed: gh: Not Found (HTTP 404)")
         return store[path]
 
     def __call__(self, _root: Path, *args: str) -> str:

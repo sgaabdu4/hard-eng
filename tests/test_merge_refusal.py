@@ -1,12 +1,15 @@
 """A merge goes through ship: the shell hook and the Codex rule file refuse every other route."""
 
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
+import merge_guard
 import pytest
 import ship_actions
 import shipping
@@ -15,10 +18,14 @@ from test_ship_routes import develop_policy
 from test_shipping import (
     _PR_URL,
     FakeGitHub,
+    Fixture,
     _check,
+    _contexts,
     _fixture,
     _patch_gh,
     _pull,
+    _review,
+    _run,
 )
 
 HOOK = SOURCE / ".hooks/polling.py"
@@ -467,3 +474,139 @@ def test_a_release_pull_request_records_a_merge_commit(
     ship_actions.pass_review(shipment)
     record = json.loads((fixture.root / ".git/hard-eng/ship/1.json").read_text())
     assert (record["head"], record["method"]) == (head, "merge")
+
+
+OUTSIDE = f"gh pr merge 12 -R acme/widget --rebase --match-head-commit {HEAD}"
+
+
+def outside_fake(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, **review: object
+) -> FakeGitHub:
+    fake = FakeGitHub(_pull(Fixture(repo, repo / "PLAN.md", HEAD)), [])
+    fake.review = _review(HEAD, **review)
+    _patch_gh(monkeypatch, fake)
+    return fake
+
+
+@pytest.mark.parametrize("flag", ["--rebase", "-r", "--squash", "-s", "--merge", "-m"])
+def test_a_ready_plain_merge_in_a_repo_with_no_hard_eng_passes_the_guard(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, flag: str
+) -> None:
+    outside_fake(monkeypatch, repo)
+    command = f"gh pr merge 12 --repo acme/widget {flag} --match-head-commit {HEAD}"
+    assert merge_guard.merge_problem(command, str(repo)) is None
+
+
+def test_a_plain_merge_in_a_repo_with_no_hard_eng_is_refused_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    outside_fake(monkeypatch, repo, rollup="FAILURE")
+    failed = str(merge_guard.merge_problem(OUTSIDE, str(repo)))
+    assert "a check has not passed: build" in failed
+    assert "ship" not in failed
+
+    fake = outside_fake(monkeypatch, repo)
+    fake.comparison = {"behind_by": 2}
+    assert "2 commit(s) behind main" in str(
+        merge_guard.merge_problem(OUTSIDE, str(repo))
+    )
+
+    fake = outside_fake(monkeypatch, repo)
+    fake.rebase_merge_allowed = False
+    assert "does not allow rebase" in str(merge_guard.merge_problem(OUTSIDE, str(repo)))
+
+    outside_fake(monkeypatch, repo)
+    moved = OUTSIDE.replace(HEAD, "e" * 40)
+    assert "not the typed" in str(merge_guard.merge_problem(moved, str(repo)))
+
+    outside_fake(monkeypatch, repo, contexts=_contexts())
+    assert "no checks" in str(merge_guard.merge_problem(OUTSIDE, str(repo)))
+
+
+def test_a_base_with_required_checks_judges_only_those_checks(
+    monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    required = {
+        "rules": _contexts(),
+        "branchProtectionRule": {"requiredStatusCheckContexts": ["build"]},
+    }
+    lint = _run(2, "FAILURE", name="lint", workflow=2)
+    outside_fake(monkeypatch, repo, baseRef=required, contexts=_contexts(_run(), lint))
+    assert merge_guard.merge_problem(OUTSIDE, str(repo)) is None
+
+    outside_fake(monkeypatch, repo, baseRef=required, contexts=_contexts(lint))
+    assert "build" in str(merge_guard.merge_problem(OUTSIDE, str(repo)))
+
+
+@pytest.mark.parametrize(
+    "marker", ["installed", "unreadable"], ids=["installed", "unreadable"]
+)
+def test_a_plain_merge_in_a_repo_with_hard_eng_still_needs_ship(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, marker: str
+) -> None:
+    fake = outside_fake(monkeypatch, repo)
+    if marker == "installed":
+        fake.ref_files[(".hooks/hard-eng.py", "main")] = '".hooks/hard-eng.py"'
+    else:
+        real = shipping.gh
+
+        def broken(root: Path, *args: str) -> str:
+            if "/contents/" in args[-1]:
+                raise shipping.ShippingError("gh query failed: gh: HTTP 502")
+            return real(root, *args)
+
+        monkeypatch.setattr(shipping, "gh", broken)
+    problem = str(merge_guard.merge_problem(OUTSIDE, str(repo)))
+    assert "A typed rebase merge" in problem
+    assert "ship --stage merge" in problem
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"gh pr merge https://github.com/acme/widget/pull/12 --rebase --match-head-commit {HEAD}",
+        f"gh pr merge 12 --repo=acme/widget --rebase --match-head-commit {HEAD}",
+        f"gh pr merge 12 -R acme/widget --rebase --match-head-commit {HEAD} --delete-branch",
+        f"gh pr merge 12 -R acme/widget -R acme/widget --rebase --match-head-commit {HEAD}",
+        f"gh pr merge 12 -R acme/widget --rebase --squash --match-head-commit {HEAD}",
+        "gh pr merge 12 -R acme/widget --rebase",
+        f"gh pr merge 12 --rebase --match-head-commit {HEAD}",
+        f"gh pr merge 12 -R acme/widget --match-head-commit {HEAD}",
+        f"gh pr merge 12 -R github.com/acme/widget --rebase --match-head-commit {HEAD}",
+        f"gh pr merge 12 -R acme/widget --rebase --match-head-commit {HEAD[:12]}",
+        f"gh pr merge 12 -R acme/widget --rebase --match-head-commit {'g' * 40}",
+        f"gh pr merge 012 -R acme/widget --rebase --match-head-commit {HEAD}",
+        f"gh pr merge 12 -R acme/wid+get --rebase --match-head-commit {HEAD}",
+    ],
+)
+def test_any_other_merge_form_keeps_the_ship_rule_and_reads_nothing(
+    monkeypatch: pytest.MonkeyPatch, repo: Path, command: str
+) -> None:
+    fake = outside_fake(monkeypatch, repo)
+    problem = merge_guard.merge_problem(command, str(repo))
+    assert problem is not None
+    assert "ship" in problem
+    assert (fake.calls, fake.setting_reads) == ([], [])
+
+
+def test_a_slow_github_read_is_refused_before_the_hook_time_limit(
+    tmp_path: Path, repo: Path
+) -> None:
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    started_read = tmp_path / "read-started"
+    (folder / "gh").write_text(f"#!/bin/sh\ntouch '{started_read}'\nexec sleep 10\n")
+    (folder / "gh").chmod(0o755)
+    env = os.environ | {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"}
+    started = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, str(HOOK)],
+        input=json.dumps(bash(repo, OUTSIDE)),
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert time.monotonic() - started < 4.5
+    assert denied(done.stdout)
+    assert started_read.exists()
