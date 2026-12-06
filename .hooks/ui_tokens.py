@@ -80,6 +80,7 @@ GROUP_KINDS = ("c", "s", "r", "t")
 NOT_ALNUM = re.compile(r"[^a-z0-9]")
 DESIGN_NAME = "DESIGN.md"
 SCALE_GROUPS = ("spacing", "rounded")
+MIN_SCALE_STEPS = 4
 COMPONENT_SCALES = {"rounded": "rounded", "padding": "spacing"}
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
@@ -437,7 +438,32 @@ def design_scale(root: Path) -> dict[str, list[float]]:
     except (OSError, yaml.YAMLError):
         data = None
     values = data if isinstance(data, dict) else {}
-    return {group: sorted(scale_lengths(values.get(group))) for group in SCALE_GROUPS}
+    return {
+        "rounded": sorted(scale_lengths(values.get("rounded"))),
+        **spacing_steps(values.get("spacing")),
+    }
+
+
+def spacing_steps(group: object) -> dict[str, list[float]]:
+    """The page spacing scale: px steps, em steps that each element reads at its own font size, and a declared `unit` whose every whole multiple is a step. With no unit, fewer than MIN_SCALE_STEPS lengths are one-off sizes, not a scale, so no space is judged."""
+    members = group if isinstance(group, dict) else {}
+    unit = length_px(str(members["unit"])) if "unit" in members else None
+    px: set[float] = set()
+    em: set[float] = set()
+    for leaf in leaf_values({k: v for k, v in members.items() if k != "unit"}):
+        text = str(leaf).strip().strip("\"'")
+        hit = CSS_LENGTH.fullmatch(text)
+        if hit and hit[2] == "em":
+            em.add(float(hit[1]))
+        elif (length := length_px(text)) is not None:
+            px.add(length)
+    if not unit and len(px) + len(em) < MIN_SCALE_STEPS:
+        px, em = set(), set()
+    return {
+        "spacing": sorted(px | ({unit} if unit else set())),
+        "spacing_em": sorted(em),
+        "spacing_unit": [unit] if unit else [],
+    }
 
 
 def scale_example(group: str, token_texts: list[str]) -> str:
