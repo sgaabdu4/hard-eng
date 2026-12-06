@@ -135,6 +135,27 @@ def test_a_changed_file_is_scanned_and_each_unchanged_file_but_the_smallest_is_l
     assert semgrep.excluded() == ["--exclude=/c.py"]
 
 
+def test_a_scan_that_leaves_files_out_keeps_the_time_and_memory_record_of_full_scans(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_times
+
+    scan = semgrep.scan
+
+    def measured(*arguments: object) -> object:
+        gate_times.MEASURED["./security"] = 10_000 * len(semgrep.scans)
+        return scan(*arguments)
+
+    monkeypatch.setattr(runner, "run_projects", measured)
+    assert not semgrep.run(runner)
+    record = gate_times.gate_times(runner.ROOT)
+    before = json.loads(record.read_text())
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert semgrep.excluded()
+    assert json.loads(record.read_text()) == before
+
+
 def test_a_file_that_changes_a_finding_fails_after_a_cached_pass(
     runner: ModuleType, semgrep: Semgrep
 ) -> None:
