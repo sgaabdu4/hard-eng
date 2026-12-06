@@ -312,6 +312,51 @@ def test_parallel_first_runs_install_chrome_once(
     assert log.read_text().splitlines() == ["install"]
 
 
+def test_tests_with_their_own_temporary_folder_install_the_tools_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    import conftest
+    import tool_setup
+
+    log = tmp_path / "log"
+    fake_tool(tmp_path, monkeypatch, f"echo install >> {log}\n")
+    calls: list[bool | None] = []
+
+    def provision(
+        batch: list[str], timeout: float, offline: bool | None = None
+    ) -> None:
+        del batch, timeout
+        calls.append(offline)
+
+    monkeypatch.setattr(tool_setup, "provision_batch", provision)
+    monkeypatch.setattr(conftest, "SEAL", tmp_path / "seal")
+    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    folders = []
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        with monkeypatch.context() as test:
+            conftest.isolate_temporary(tmp_path / name, test)
+            browser.ensure_tool()
+            folders.append(
+                subprocess.check_output(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "from tool_setup import shared_tool_folder; "
+                            "print(shared_tool_folder().resolve())"
+                        ),
+                    ],
+                    text=True,
+                    env={**os.environ, "PYTHONPATH": str(SOURCE / ".hooks")},
+                )
+            )
+
+    assert calls == [False, True]
+    assert log.read_text().splitlines() == ["install"]
+    assert len(set(folders)) == 1
+
+
 def test_refuses_switching_off_the_sandbox(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
