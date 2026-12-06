@@ -146,6 +146,7 @@
   "tests/test_look_no_token_verdicts.py": 1448,
   "tests/test_look_part_claims.py": 527,
   "tests/test_look_pictures.py": 3000,
+  "tests/test_look_prepare.py": 3300,
   "tests/test_look_prompt_stdin.py": 190,
   "tests/test_look_proof_kinds.py": 8382,
   "tests/test_look_reach.py": 84,

@@ -49,20 +49,12 @@ def drift_problem(records: Sequence[Mapping[str, object]]) -> str | None:
     return None
 
 
-def library_problem(
-    root: Path,
-    visible: Iterable[str],
-    routes: Sequence[str] | None,
-    records: Sequence[Mapping[str, object]],
-) -> str | None:
-    """A visible change to a shared library file shows on many screens: the Surface of the visual plan names 2 or more routes, and each has a capture. `routes` is None when no visual plan judges the change."""
-    if routes is None:
-        return None
+def library_file(root: Path, visible: Iterable[str]) -> str | None:
+    """The first visible changed file in the shared UI library, whose change shows on every screen that uses it."""
     from capture_fresh import ui_patterns
-    from ui_proof import on_route
 
     patterns = ui_patterns(root, "ui_library")
-    hit = next(
+    return next(
         (
             name
             for name in sorted(visible)
@@ -70,8 +62,18 @@ def library_problem(
         ),
         None,
     )
-    if hit is None:
+
+
+def library_problem(
+    hit: str | None,
+    routes: Sequence[str] | None,
+    records: Sequence[Mapping[str, object]],
+) -> str | None:
+    """A visible change to a shared library file `hit` shows on many screens: the Surface of the visual plan names 2 or more routes, and each has a capture. `routes` is None when no visual plan judges the change."""
+    if routes is None or hit is None:
         return None
+    from ui_proof import on_route
+
     if len(routes) < 2:
         return (
             f"{hit} is in the shared UI library, so the change shows on many screens; "
@@ -101,11 +103,11 @@ def screens_problem(
     root: Path,
     head: str,
     evidence: Path,
-    visible: Iterable[str],
+    library: str | None,
     routes: Sequence[str] | None,
     *,
     allow_dirty: bool = False,
 ) -> str | None:
-    """The drift between the current captures, then the library route rule."""
+    """The drift between the current captures, then the library route rule for the changed library file `library`."""
     records = current_records(root, head, evidence, allow_dirty=allow_dirty)
-    return drift_problem(records) or library_problem(root, visible, routes, records)
+    return drift_problem(records) or library_problem(library, routes, records)

@@ -14,6 +14,7 @@ import local_ui_proof
 import look
 import pytest
 import ui_measure
+import ui_needs
 import ui_proof
 from comments import validate_rules
 from conftest import SOURCE, commit, git
@@ -180,9 +181,9 @@ def test_local_complete_check_names_every_opened_image_that_matches_no_capture(
     stray_look(root, head, after, strays)
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None and problem.startswith("3 After images")
-    assert problem == ui_proof.measured_problem(
-        root, head, [after, *strays], ["/account"]
-    )
+    measured = ui_proof.measured_problem(root, head, [after, *strays], ["/account"])
+    assert measured is not None
+    assert problem == f"{measured}\n{ui_needs.prepare_command([])}"
 
 
 def test_local_complete_check_passes_again_after_look_runs_on_the_clean_captures_only(
@@ -480,7 +481,7 @@ def _assert_unchanged_routes_and_owners(root: Path, base_plan: str) -> None:
         )
         assert (
             local_ui_proof._unchanged_routes(
-                plan_body, local_ui_proof.reference_section(plan_body)
+                plan_body, ui_proof.reference_section(plan_body)
             )
             == expected
         )
@@ -557,6 +558,67 @@ def test_local_complete_check_handles_multi_plan_siblings_and_multiple_routes(
         path.write_text(json.dumps(data))
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
     _assert_unchanged_routes_and_owners(root, base_plan)
+
+
+def three_route_plans(tmp_path: Path) -> Path:
+    root = web_change_repo(tmp_path)
+    base_plan = (root / "PLAN.md").read_text()
+    (root / "PLAN.md").unlink()
+    for folder, route in (
+        ("ui-a", "/account"),
+        ("ui-b", "/settings"),
+        ("ui-c", "/c/[id]"),
+    ):
+        (root / "features" / folder).mkdir(parents=True)
+        (root / "features" / folder / "PLAN.md").write_text(
+            base_plan.replace("/account", route)
+        )
+    commit(root, "three routes")
+    return root
+
+
+def test_one_refusal_names_every_missing_route_group_the_look_record_and_the_prepare_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import gate_runner
+
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path)
+    head = git(root, "rev-parse", "HEAD").strip()
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and problem.startswith("4 items are missing")
+    for number, (plan, routes, name) in enumerate(
+        (
+            ("features/ui-a/PLAN.md", "/account", "account"),
+            ("features/ui-b/PLAN.md", "/settings", "settings"),
+            ("features/ui-c/PLAN.md", "/c/[id]", "c-id"),
+        ),
+        start=1,
+    ):
+        assert f"\n{number}. Route group {routes} ({plan}):" in problem
+        assert f"under one name, `{name}`" in problem
+    assert problem.count("390, 768 and 1280 px") == 3
+    assert "--name after" not in problem and "--name c-id`" in problem
+    assert f"\n4. A `look` record at {head[:12]}" in problem
+    assert (
+        "python3 .hooks/hard-eng.py look prepare --url <base url> --route '/c/[id]=/c/<value>'"
+        in problem
+    )
+    assert push_check(gate_runner, root, monkeypatch) == 1
+    shown = capsys.readouterr().out
+    assert shown.count("UI evidence") == 1 and "look prepare" in shown
+
+    for name, route in (
+        ("account", "/account"),
+        ("settings", "/settings"),
+        ("c-id", "/c/abc"),
+    ):
+        write_clean_browser(root, name=name, route=route)
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and problem.startswith("Look review: no record")
+    assert problem.endswith(ui_needs.prepare_command([]))
 
 
 def test_local_complete_check_ignores_a_refused_look_that_a_later_clean_look_of_another_route_outlasts(

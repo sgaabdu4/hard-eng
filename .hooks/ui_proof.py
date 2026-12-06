@@ -668,11 +668,12 @@ def evidence_problem(
     if not is_native(
         native_paths, root, native_heads(head), verify_native=verify_native
     ):
-        from ui_drift import screens_problem
+        from ui_drift import library_file, screens_problem
 
+        library = None if routes is None else library_file(root, visible)
         if problem := measured_problem(
             root, head, after, routes or ()
-        ) or screens_problem(root, head, root, visible, routes):
+        ) or screens_problem(root, head, root, library, routes):
             return problem
     if problem := look_problem(
         root, head, body, after, plan_rel, plan_digest, read_point
