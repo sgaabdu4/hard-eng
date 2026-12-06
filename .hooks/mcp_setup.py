@@ -32,6 +32,12 @@ RETIRED_APPWRITE_REFERENCE = re.compile(
 MCP_SECTION_HEADER = re.compile(r"(?m)^\[[^\n]+\][ \t]*(?:#.*)?$")
 
 APPWRITE_CLOUD_MCP_URL = "https://mcp.appwrite.io/"
+MCP_FILES = (
+    ".mcp.json",
+    ".github/mcp.json",
+    ".codex/config.toml",
+    ".agents/mcp_config.json",
+)
 RETIRED_INTEGRATIONS = re.compile(
     r"(?<![a-z0-9-])(?:context-mode|codebase-memory(?:-mcp)?)(?![a-z0-9-])",
     re.IGNORECASE,
@@ -154,13 +160,7 @@ def existing_servers(root: Path, service: str) -> list[JsonObject]:
     from agy_plugins import plugin_mcp_files
 
     existing: list[JsonObject] = []
-    for name in (
-        ".mcp.json",
-        ".github/mcp.json",
-        ".codex/config.toml",
-        ".agents/mcp_config.json",
-        *plugin_mcp_files(root),
-    ):
+    for name in (*MCP_FILES, *plugin_mcp_files(root)):
         path = root / name
         if not path.exists():
             continue

@@ -33,6 +33,7 @@ Stale = tuple[str, str, str]
 
 _FETCH_LOCK = threading.Lock()
 _IN_FLIGHT: dict[str, threading.Event] = {}
+CLI_TOKEN: list[str] = []
 
 
 def cutoff_moment(now: datetime | None = None) -> datetime:
@@ -57,6 +58,32 @@ def _cached_or_claim(key: tuple[str, str], url: str) -> tuple[bool, object]:
         wait_for.wait()
 
 
+def github_token() -> str | None:
+    return (
+        os.environ.get("GH_TOKEN")
+        or os.environ.get("GITHUB_TOKEN")
+        or next(iter(CLI_TOKEN), None)
+    )
+
+
+def load_cli_token() -> None:
+    """Read `gh auth token` once when the environment holds no token; only the source pin gate calls it, never a hook."""
+    if github_token():
+        return
+    try:
+        found = subprocess.run(
+            ["gh", "auth", "token"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if found.returncode == 0 and found.stdout.strip():
+        CLI_TOKEN.append(found.stdout.strip())
+
+
 def fetch_json(url: str) -> object:
     import urllib.request
 
@@ -71,9 +98,7 @@ def fetch_json(url: str) -> object:
         raise cast(Exception, cached)
     try:
         headers = {"User-Agent": "hard-eng-freshness"}
-        if url.startswith("https://api.github.com/") and (
-            token := os.environ.get("GH_TOKEN")
-        ):
+        if url.startswith("https://api.github.com/") and (token := github_token()):
             headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(url, headers=headers)
         with https_open.open_https(request, timeout=60) as response:
@@ -286,6 +311,10 @@ def stale_dependencies(
         return deno_stale(text, fetch, cutoff, directory)
     if tool == "poetry":
         return poetry_rows(text)
+    if tool == "git":
+        from source_pins import source_stale
+
+        return source_stale(text, fetch, cutoff, directory or Path())
     if tool in {"dart", "flutter"}:
         rows = dart_rows(text)
         return behind(
@@ -424,6 +453,38 @@ def validate_gate_holds(gate: Gate) -> None:
     validate_holds(gate["holds"])
 
 
+def failure_text(
+    tool: str, gate: Gate, path: Path, directory: Path, stale: list[Stale]
+) -> str:
+    """Each stale dependency with its target, then the step that repairs them."""
+    if tool == "git":
+        from source_pins import source_failure
+
+        return source_failure(directory, stale)
+    if tool == "deno":
+        from deno_setup import deno_freshness_step
+
+        step = deno_freshness_step(directory, gate["command"], stale)
+    else:
+        names = " ".join(dict.fromkeys(name for name, _, _ in stale))
+        recursive = "-r " if "-r" in gate["command"] else ""
+        step = (
+            UPGRADES.get(tool, "")
+            .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
+            .rstrip()
+        )
+        step = f"Run `{step}` in a separate PR first (baseline repair)."
+    if tool == "uv":
+        from uv_freshness import uv_steps
+
+        step = uv_steps(directory, path.read_text(), stale)
+    if tool == "poetry":
+        from poetry_freshness import poetry_steps
+
+        step = poetry_steps(directory, stale)
+    return "; ".join(f"{n} {c} → {t}" for n, c, t in stale) + f". {step}"
+
+
 def validate_freshness(
     path: Path,
     gate: Gate,
@@ -453,30 +514,8 @@ def validate_freshness(
                 print(f"{name} {target} needs a dependency {age_words(tool, now)[0]}")
             stale = [item for item in stale if item not in early]
     if stale:
-        if tool == "deno":
-            from deno_setup import deno_freshness_step
-
-            step = deno_freshness_step(directory, gate["command"], stale)
-        else:
-            names = " ".join(dict.fromkeys(name for name, _, _ in stale))
-            recursive = "-r " if "-r" in gate["command"] else ""
-            step = (
-                UPGRADES.get(tool, "")
-                .format(recursive=recursive, names=names, age=RELEASE_AGE_SECONDS)
-                .rstrip()
-            )
-            step = f"Run `{step}` in a separate PR first (baseline repair)."
-        if tool == "uv":
-            from uv_freshness import uv_steps
-
-            step = uv_steps(directory, path.read_text(), stale)
-        if tool == "poetry":
-            from poetry_freshness import poetry_steps
-
-            step = poetry_steps(directory, stale)
         raise ValueError(
             "Outdated direct dependencies: "
-            + "; ".join(f"{n} {c} → {t}" for n, c, t in stale)
-            + f". {step}"
+            + failure_text(tool, gate, path, directory, stale)
         )
     print(f"Every direct dependency is on its newest release {age_words(tool, now)[1]}")

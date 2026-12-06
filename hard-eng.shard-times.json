@@ -263,6 +263,7 @@
   "tests/test_skill_links.py": 4845,
   "tests/test_skill_routing.py": 126,
   "tests/test_snapshot_imports.py": 1514,
+  "tests/test_source_pins.py": 1500,
   "tests/test_source_trees.py": 31362,
   "tests/test_sql_invariants.py": 3390,
   "tests/test_stop_checks.py": 6844,
