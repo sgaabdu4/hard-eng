@@ -305,9 +305,19 @@ def test_a_finding_on_the_decision_line_itself_is_answered_by_it(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     big(branch)
-    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    decision_plan(branch, "one primary action — maintainer: keep it (chat, 2026-12-01)")
     head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
     assert challenge.shipping_note(branch, head) is not None
+
+
+def test_a_decision_line_with_no_date_answers_nothing_as_in_look(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big(branch)
+    decision_plan(branch, "one primary action — maintainer: keep it (chat)")
+    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
+    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
+        challenge.shipping_note(branch, head)
 
 
 def test_a_decision_line_that_names_code_places_answers_no_finding_there(
@@ -323,14 +333,28 @@ def test_a_decision_line_that_names_code_places_answers_no_finding_there(
         challenge.shipping_note(branch, head)
 
 
+def refused_then_answers_nothing(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_cli(tmp_path / "bin", "codex", PLAN_LINE)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with pytest.raises(
+        ValueError, match=r"features/x/PLAN\.md:5: this line has the wrong form"
+    ):
+        challenge.challenge(branch, None, None)
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("findings", PLAN_LINE))
+    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
+        challenge.shipping_note(branch, head)
+
+
 def test_a_decision_line_without_the_owners_words_answers_nothing(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     big(branch)
     decision_plan(branch, "one primary action —")
-    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
-    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
-        challenge.shipping_note(branch, head)
+    refused_then_answers_nothing(branch, tmp_path, monkeypatch)
 
 
 def test_a_decision_line_that_puts_the_approval_off_answers_nothing(
@@ -338,9 +362,7 @@ def test_a_decision_line_that_puts_the_approval_off_answers_nothing(
 ) -> None:
     big(branch)
     decision_plan(branch, "one primary action — pending owner approval, 2026-12-01")
-    head = review_with(branch, tmp_path, monkeypatch, PLAN_LINE)
-    with pytest.raises(ValueError, match=r"answers: features/x/PLAN\.md:5\."):
-        challenge.shipping_note(branch, head)
+    refused_then_answers_nothing(branch, tmp_path, monkeypatch)
 
 
 def test_a_decision_line_outside_the_ux_reference_answers_nothing(

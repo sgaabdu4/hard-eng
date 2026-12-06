@@ -2,6 +2,7 @@
 
 import re
 from datetime import date
+from typing import NamedTuple
 
 from plans import SECTION_HEADING
 
@@ -40,15 +41,24 @@ def has_real_day(words: str) -> bool:
     return False
 
 
-def given(match: re.Match[str] | None) -> re.Match[str] | None:
-    """The match when its approval part does not say that the approval is still to come."""
-    return None if match and NOT_GIVEN.search(match[2]) else match
+class Decision(NamedTuple):
+    choice: str
+    approval: str
+    dated: bool
 
 
-def scan_decisions(text: str) -> list[tuple[int, str, re.Match[str] | None]]:
-    """Each `Decision:` line of the ux_reference section, outside fenced code blocks, as its line number, the stripped line and its match; the match is None when the line lacks the choice, the dash or the maintainer's words."""
+def read_line(line: str) -> Decision | None:
+    """The parts of one `Decision:` line, the one reading that look and challenge share; None when the line lacks the choice, the dash or the owner's words, or its words say that the approval is still to come. Only a dated line answers a finding or a look item."""
+    match = DECISION.fullmatch(line)
+    if match is None or NOT_GIVEN.search(match[2]):
+        return None
+    return Decision(match[1], match[2], has_real_day(match[2]))
+
+
+def scan_decisions(text: str) -> list[tuple[int, str, Decision | None]]:
+    """Each `Decision:` line of the ux_reference section, outside fenced code blocks, as its line number, the stripped line and its parts; the parts are None when `read_line` refuses the line."""
     lines = text.replace("\r\n", "\n").split("\n")
-    found: list[tuple[int, str, re.Match[str] | None]] = []
+    found: list[tuple[int, str, Decision | None]] = []
     inside = False
     fence = ""
     for number, raw in enumerate(lines, 1):
@@ -63,5 +73,43 @@ def scan_decisions(text: str) -> list[tuple[int, str, re.Match[str] | None]]:
             continue
         line = raw.strip()
         if inside and line.startswith("Decision:"):
-            found.append((number, line, given(DECISION.fullmatch(line))))
+            found.append((number, line, read_line(line)))
+    return found
+
+
+def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
+    """Each `Decision:` line of the ux_reference section as its place (`<plan>:<line>`), the line and whether its approval part holds a real date; only a dated line answers a finding or a look item. A line that lacks the choice, the dash or given approval words is refused, as look refuses it."""
+    found: list[tuple[str, str, bool]] = []
+    for number, line, decision in scan_decisions(text):
+        if decision is None:
+            raise ValueError(
+                f"{name}:{number}: this line has the wrong form: `{line}`. A Decision "
+                "line needs this form: `Decision: <choice> — <the owner's words> "
+                "YYYY-MM-DD`.\n"
+                "- The owner is the person who decides product choices for this "
+                "project.\n"
+                "- Copy the owner's words exactly, from a place where you can read "
+                "them, such as a chat, an issue, an email or a document. Quote "
+                "marks are optional.\n"
+                "- When the owner answered a question with a short word, give the "
+                "question as it was asked and the answer: `Decision: keep the grey "
+                'button — asked "keep the grey button?", the owner said "yes" '
+                "2026-12-01`.\n"
+                "- The date is the day of the approval.\n"
+                "- Words that say the approval is still to come do not count.\n"
+                "Then:\n"
+                "- The owner approved the choice in writing: rewrite the line in this "
+                "form. The findings that cite it then count as answered.\n"
+                "- You find no words that the owner wrote: remove the line now, and "
+                "leave the findings that cited it open. When the person in this "
+                "session is the owner, ask them to approve the choice; their written "
+                "yes counts. When not, ask them for a message that the owner wrote; "
+                "their report that the owner agreed does not count. If you do not "
+                "know whether the person is the owner, ask that in the same question. "
+                "When you have the owner's words, write the line again in the form "
+                "above.\n"
+                "- You know that the owner did not approve it: remove the line, and fix in the code "
+                "each finding that cited it."
+            )
+        found.append((f"{name}:{number}", line, decision.dated))
     return found
