@@ -13,6 +13,7 @@ from ui_exempt import STRING, code_of, exemption
 from ui_library import (
     BASE_STEP,
     base_element_hits,
+    box_findings,
     index_findings,
     library_parts,
     role_findings,
@@ -430,17 +431,24 @@ def ui_findings_whole(
         for part in library_parts(name, text)
     ]
     gaps = token_findings(texts.get(DESIGN_NAME), token_texts)
+    judged = judged_names(root, texts, ui_paths)
+    web_judged = [name for name in judged if not name.endswith(NATIVE_SUFFIXES)]
+    token_set = {name for name in web_judged if token_file(name, texts[name])}
+    exempt_set = {
+        name for name in web_judged if exemption(name, texts[name]) in ("pdf", "email")
+    }
     return (
         setting_findings(root, texts, ui_paths, library)
         + library_covers_screens(root, texts, ui_paths, library)
         + coverage_findings(root, texts, ui_paths)
         + role_findings(parts)
+        + box_findings(texts, web_judged, library, token_set, exempt_set)
         + index_findings(owned, library)
         + mixed_token_note(owned, ui_paths, gaps)
         + gaps
         + [
             item
-            for name in judged_names(root, texts, ui_paths)
+            for name in judged
             for item in file_findings(name, texts[name], library, defined, tokens)
         ]
     )

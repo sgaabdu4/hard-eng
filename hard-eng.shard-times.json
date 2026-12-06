@@ -298,6 +298,7 @@
   "tests/test_ui_flash_guards.py": 83857,
   "tests/test_ui_gap_and_init_script.py": 25535,
   "tests/test_ui_label_masks.py": 14788,
+  "tests/test_ui_layout_roles.py": 1500,
   "tests/test_ui_library_refusals.py": 436,
   "tests/test_ui_measure_repairs_browser.py": 3695,
   "tests/test_ui_missed_faults.py": 180293,

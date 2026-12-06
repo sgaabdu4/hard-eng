@@ -29,6 +29,11 @@ typography:
   display:
     fontFamily: Inter
     fontSize: 24px
+layout:
+  content_max: 1200px
+  list: card
+  detail: dialog
+  form: beside
 ---
 
 # Fixture design

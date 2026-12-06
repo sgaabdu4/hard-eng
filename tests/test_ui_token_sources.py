@@ -116,7 +116,8 @@ def test_a_bare_number_in_an_extra_group_matches_a_token_length_but_is_never_mis
 ):
     """HE-UI-SOURCE: a Dart double that DESIGN.md holds as a bare number in its own group matches the token file; a z-index or an opacity there is no missing length; a token length that DESIGN.md lacks is still refused."""
     design = (
-        "---\ncolors:\n  ink: '#101010'\nspacing:\n  none: 0px\nrounded:\n  none: 0px\nlayout:\n  navWidth: 80\n"
+        "---\ncolors:\n  ink: '#101010'\nspacing:\n  none: 0px\nrounded:\n  none: 0px\nshell:\n  navWidth: 80\n"
+        "layout:\n  content_max: 1200px\n  list: card\n  detail: page\n  form: above\n"
         "zIndex:\n  modal: 50\nopacity:\n  disabled: 0.4\n---\n# Design\n"
     )
     dart = "class Layout {\n  static const double navWidth = 80;\n  static const ink = Color(0xFF101010);\n}\n"

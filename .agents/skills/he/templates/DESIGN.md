@@ -1,6 +1,6 @@
 <!-- Use only when DESIGN.md is missing. Study the running interface and its code.
 Fill the relevant prompts; omit visual sections for a CLI/backend-only repository.
-Add YAML tokens only when actual token values are established in the project. Front matter groups: colors:, spacing:, rounded: and typography: (each role with fontFamily and fontSize). With `shipping.ui_paths` set, `python3 .hooks/hard-eng.py check` requires a `spacing:` group and a `rounded:` group, each with at least one length, even when no other token is set yet; take them from the spacing and corner values the code uses. A design with only square corners writes `rounded:` with `none: 0px`. The token files must hold the same values. -->
+Add YAML tokens only when actual token values are established in the project. Front matter groups: colors:, spacing:, rounded:, typography: (each role with fontFamily and fontSize) and layout:. With `shipping.ui_paths` set, `python3 .hooks/hard-eng.py check` requires a `spacing:` group and a `rounded:` group (each with at least one length, even when no other token is set yet; take them from the spacing and corner values the code uses; a design with only square corners writes `rounded:` with `none: 0px`) and a `layout:` group with `content_max` (px), `list` (`card` or `bare`), `detail` (`dialog` or `page`) and `form` (`beside` or `above`). The token files must hold the same colour, spacing, rounded and typography values. -->
 
 # [TODO: Product name] Design
 
