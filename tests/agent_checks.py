@@ -94,6 +94,7 @@ from agent_fixtures import (
     sources_judge,
 )
 from conftest import SOURCE, commit, git, init
+from judge_cache import Calibrated
 
 
 class Ungraded(Exception):
@@ -109,6 +110,7 @@ class Run(NamedTuple):
     grade: Callable[[str, str], dict[str, object] | None] | None = None
     events: Path | None = None
     source: Path = SOURCE
+    calibrated: Calibrated | None = None
 
 
 class Outcome(NamedTuple):
@@ -299,9 +301,15 @@ def judge_rubric(
     """The model-judged part of a case: the judge first grades one report that must pass and one that must fail, then the agent's own; without --judge the case is Ungraded."""
     if fixture.grade is None:
         raise Ungraded(f"{what} needs rubric judgement; rerun with --judge")
+    kept = fixture.calibrated
     for name, (control, expected) in controls.items():
+        if kept and kept.held(rubric + control, expected):
+            fixture.log.append(f"calibration {name}: graded as expected before")
+            continue
         if graded(fixture.grade(rubric + control, name), keys) is not expected:
             raise Ungraded(f"the judge misgraded the {name} calibration report")
+        if kept:
+            kept.keep(rubric + control, expected)
     verdict = graded(fixture.grade(rubric + report, "report"), keys)
     if verdict is None:
         raise Ungraded("the judge returned no usable verdict")
@@ -792,6 +800,12 @@ def judge_grade(
     return verdict if isinstance(verdict, dict) else None
 
 
+def calibration(options: argparse.Namespace) -> Calibrated:
+    common = SOURCE / git(SOURCE, "rev-parse", "--git-common-dir")
+    who = (options.client, options.model, options.effort)
+    return Calibrated(common / "hard-eng/judge-calibration", who)
+
+
 def execute(
     case: Case, client: Client, options: argparse.Namespace, evidence: Path
 ) -> Outcome:
@@ -841,6 +855,7 @@ def execute(
             grade,
             evidence / "events.jsonl",
             options.installed,
+            calibration(options) if options.judge else None,
         )
         try:
             failures = case.judge(result)
