@@ -17,6 +17,7 @@ from http.client import HTTPException
 from pathlib import Path
 
 from gate_config import Gate, Group, cached_role
+from gate_times import PART_RUNS, gate_key
 
 FORMAT = 1
 HOOKS = Path(__file__).resolve().parent
@@ -164,9 +165,12 @@ def cached_command(
         return command
     cache = plan(root, group, gate, command, directory)
     if cache is None or not cache.hit:
-        if cache is not None:
-            DECISION.record = partial(cache.record, report)
-        return command if cache is None else cache.command
+        if cache is None:
+            return command
+        DECISION.record = partial(cache.record, report)
+        if len(cache.command) != len(command):
+            PART_RUNS.add(gate_key(group, gate, None))
+        return cache.command
     DECISION.hit = True
     print(
         f"PASS {gate['name']} (inputs unchanged since a passing run, cache key "
