@@ -16,8 +16,7 @@ for (const el of els) {
   const s = info.get(el).s;
   if (s.animationName !== "none" && parseFloat(s.animationDuration) > 0) {
     moves = true;
-    const calm = el.matches("[role=status],[role=progressbar],[aria-busy=true]");
-    if (/infinite/.test(s.animationIterationCount) && !calm) report({ rule: "motion-limits", at: gist(el), why: "endless" });
+    if (/infinite/.test(s.animationIterationCount) && !el.closest("[role=status],[role=progressbar],[aria-busy=true]")) report({ rule: "motion-limits", at: gist(el), why: "endless" });
   }
   if (s.transitionDuration === "0s") continue;
   const props = s.transitionProperty.split(",").map((p) => p.trim());
@@ -29,8 +28,7 @@ for (const el of els) {
     const timing = timings[i % timings.length];
     moves = true;
     if (property === "all") report({ rule: "motion-limits", at: gist(el), why: "all", ms });
-    const exempt = (property === "height" && discloses(el)) || el.getAttribute("role") === "progressbar";
-    if (LAYOUT.test(property) && !exempt) report({ rule: "motion-limits", at: gist(el), why: property, ms });
+    if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest("[role=progressbar]")) report({ rule: "motion-limits", at: gist(el), why: property, ms });
     if (ms > MO.max_ms) report({ rule: "motion-limits", at: gist(el), why: "duration", ms });
     if (timing === "ease-in" && (el.matches(ENTERS) || s.position === "fixed")) report({ rule: "motion-limits", at: gist(el), why: "ease-in", ms });
   });
