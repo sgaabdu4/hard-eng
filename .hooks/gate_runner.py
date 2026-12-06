@@ -43,7 +43,6 @@ from python_setup import (
     require_import_contract,
     validate_pyrefly,
 )
-from suite_filters import reject_test_filters
 from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
 from untrusted_input import (
     next_route_types,
@@ -242,6 +241,8 @@ def prepare_reports(
         raise ValueError("Reports must be separate package files")
     report_path = paths[0]
     if tests:
+        from suite_filters import reject_test_filters
+
         coverage_path = paths[1]
         expected_sources = production_files(directory, group, groups=groups)
         reject_test_filters(command, directory, group["language"])
@@ -251,6 +252,7 @@ def prepare_reports(
         raise ValueError("Import Linter must run all configured contracts")
     if scanner in {"performance-junit", "performance-dart", "performance-xcode"}:
         from performance_reports import prepare_performance_gate
+        from suite_filters import reject_test_filters
 
         command = prepare_performance_gate(
             scanner, command, directory, group.get("language"), reject_test_filters

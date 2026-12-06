@@ -9,8 +9,8 @@ from types import ModuleType
 
 import deno_setup
 import gate_config
-import gate_runner
 import pytest
+import suite_filters
 import tool_setup
 from conftest import SOURCE, commit, init
 
@@ -116,7 +116,7 @@ def test_deno_inline_entrypoints_and_command_allowlist(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             deno_setup.validate_deno_command(cmd, role, tmp_path, "deno")
     with pytest.raises(ValueError, match="Focused test selection"):
-        gate_runner.reject_test_filters(
+        suite_filters.reject_test_filters(
             ["deno", "test", "--env-file", "src/test.ts"], inline, "deno"
         )
 
