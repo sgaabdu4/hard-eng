@@ -38,7 +38,7 @@ ALWAYS_LOADED = {
     ".agents/skills/client-report/SKILL.md": 1332,
     ".agents/skills/code-review/SKILL.md": 690,
     ".agents/skills/codebase-design/SKILL.md": 672,
-    ".agents/skills/e2e/SKILL.md": 6854,
+    ".agents/skills/e2e/SKILL.md": 6682,
     ".agents/skills/gitlab/SKILL.md": 3427,
     ".agents/skills/he-build/SKILL.md": 7997,
     ".agents/skills/he-learn/SKILL.md": 7996,
