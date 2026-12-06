@@ -28,6 +28,7 @@ LEFT = (
     ".then((reply) => (reply.ok ? 1 : 0), () => 0)]))()"
 )
 opened: list[str] = []
+worker_tools: list[Path] = []
 
 
 def cleared(
@@ -52,7 +53,7 @@ def cleared(
 
 @contextmanager
 def shared_session(browser: ModuleType) -> Generator[str]:
-    """One browser per test worker: the shared session lives in the worker's namespace, and its close clears the page's cookies, storage and HTTP cache instead; a clear that fails or leaves anything closes it for real."""
+    """One browser per test worker: the shared session lives in the worker's namespace and keeps the first test's tool folder, so its init scripts keep one path while each test has its own temporary folder; its close clears the page's cookies, storage and HTTP cache instead; a clear that fails or leaves anything closes it for real."""
     space, run = browser.checkout_space, browser.run_tool
 
     def worker_space(folder: Path, name: str = "") -> dict[str, str]:
@@ -69,7 +70,11 @@ def shared_session(browser: ModuleType) -> Generator[str]:
             return subprocess.CompletedProcess([tool, *arguments], 0, "", "")
         return run(tool, folder, name, *arguments, text=text)
 
+    import tool_setup
+
+    worker_tools[:] = worker_tools or [tool_setup.shared_tool_folder()]
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tool_setup, "shared_tool_folder", lambda: worker_tools[0])
         patch.setattr(browser, "checkout_space", worker_space)
         patch.setattr(browser, "run_tool", clear_on_close)
         yield SHARED
