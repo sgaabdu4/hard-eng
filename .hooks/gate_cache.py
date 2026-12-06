@@ -21,8 +21,6 @@ from gate_times import PART_RUNS, gate_key
 
 FORMAT = 1
 HOOKS = Path(__file__).resolve().parent
-SEMGREP_VERDICT = ("gate_cache.py", "semgrep_report.py")
-FRESHNESS_VERDICT = ("gate_cache.py", "freshness.py", "uv_freshness.py")
 UV_INPUTS = frozenset({"pyproject.toml", "uv.lock", "uv.toml", ".python-version"})
 REGISTRY = "https://semgrep.dev"
 REGISTRY_PACK = re.compile(r"[prs]/[\w.-]+(?:/[\w.-]+)*")
@@ -37,6 +35,7 @@ SITE = (
     "import sys, sysconfig; print(sysconfig.get_paths()['purelib']); print(sys.version)"
 )
 TOOL_IDENTITIES: dict[tuple[str, ...], str | None] = {}
+VERDICTS: dict[Path, str] = {}
 DECISION = threading.local()
 UNNAMED = (
     OSError,
@@ -108,8 +107,13 @@ def write_entry(path: Path, entry: dict[str, object]) -> None:
         return
 
 
-def verdict_code(names: tuple[str, ...]) -> str:
-    return digest(*(file_digest(HOOKS / name) for name in names))
+def verdict_code() -> str:
+    """Every hook module, as any of them may judge a verdict: a pass under one Hard Eng release is never reused by another."""
+    if HOOKS not in VERDICTS:
+        VERDICTS[HOOKS] = digest(
+            *((path.name, file_digest(path)) for path in sorted(HOOKS.glob("*.py")))
+        )
+    return VERDICTS[HOOKS]
 
 
 def listed_files(directory: Path) -> dict[str, tuple[str, int]]:
@@ -404,7 +408,7 @@ def semgrep_plan(
         before[0],
         command[stop:],
         tool,
-        verdict_code(SEMGREP_VERDICT),
+        verdict_code(),
         environment,
     )
     files = listed_files(directory)
@@ -493,7 +497,7 @@ def freshness_plan(
         release_cutoff(),
         today(),
         file_digest(Path(binary)),
-        verdict_code(FRESHNESS_VERDICT),
+        verdict_code(),
     )
     path = store(root) / f"{key}.json"
 
