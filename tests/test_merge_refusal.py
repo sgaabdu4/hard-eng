@@ -357,6 +357,19 @@ def test_release_and_squash_only_merges_stay_possible(
     assert written["result"] == "passed"
 
 
+@pytest.mark.parametrize(
+    ("method", "flag"), [("merge", "--merge"), ("squash", "--squash")]
+)
+def test_an_upper_case_repo_flag_is_not_read_as_a_rebase(
+    repo: Path, method: str, flag: str
+) -> None:
+    record_ship(repo, 7, HEAD, method)
+    named = f"gh pr merge 7 -R o/r {flag} --match-head-commit {HEAD}"
+    assert not denied(hook(bash(repo, named)))
+    typed = f"gh pr merge 7 -r --match-head-commit {HEAD}"
+    assert "A typed rebase merge" in hook(bash(repo, typed))
+
+
 def test_ship_ready_records_a_rebase_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
