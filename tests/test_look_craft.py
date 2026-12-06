@@ -30,7 +30,7 @@ NUMBERED = re.compile(r"^(\d+)\. ")
 SOURCE_CODE = re.compile(r"\b[AB]\d+\b|\bemil\b")
 MAX_TELLS = 14
 MAX_ITEM = 320
-OWNER = re.compile(r"\[(?:final|code: slice \d)")
+OWNER = re.compile(r"\[(final|code: [a-z-]+)\]")
 ALWAYS_LOADED = {
     "AGENTS.md": 3919,
     ".agents/skills/appwrite-backend/SKILL.md": 10606,
@@ -82,10 +82,16 @@ def test_the_craft_rule_is_one_short_item_and_look_adds_no_checklist(
 
 
 def test_the_checklist_lines_cite_a_source_and_say_who_decides() -> None:
+    from ui_measure import FINDING_RULES
+
     lines = checklist_lines()
     assert [int(line.split(".")[0]) for line in lines] == list(range(1, len(lines) + 1))
     assert len([line for line in lines if "emil" not in line]) <= MAX_TELLS
-    assert all(SOURCE_CODE.search(line) and OWNER.search(line) for line in lines)
+    owners = [OWNER.findall(line) for line in lines]
+    assert all(SOURCE_CODE.search(line) for line in lines)
+    assert all(len(found) == 1 for found in owners), owners
+    rules = {found[0].removeprefix("code: ") for found in owners} - {"final"}
+    assert rules <= set(FINDING_RULES), rules - set(FINDING_RULES)
 
 
 def test_always_loaded_text_keeps_its_size() -> None:

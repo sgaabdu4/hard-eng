@@ -80,7 +80,10 @@ def test_the_finding_prints_the_group_from_the_token_files(tmp_path: Path) -> No
 
 def test_the_template_names_the_required_groups() -> None:
     template = (TEMPLATES / "DESIGN.md").read_text()
-    assert "`spacing:` and `rounded:` are required for visual projects" in template
+    assert (
+        "With `shipping.ui_paths` set, `python3 .hooks/hard-eng.py check` requires a `spacing:` group and a `rounded:` group"
+        in template
+    )
     shapes = template.partition("## Shapes")[2].partition("\n## ")[0]
     assert "outer radius minus" in shapes
 
