@@ -287,6 +287,7 @@
   "tests/test_ui_audit_guards.py": 237053,
   "tests/test_ui_button_links.py": 367638,
   "tests/test_ui_capture_match.py": 1743,
+  "tests/test_ui_capture_sharing.py": 15000,
   "tests/test_ui_chosen_row.py": 239695,
   "tests/test_ui_colour_reader.py": 4864,
   "tests/test_ui_comment_cut.py": 7,

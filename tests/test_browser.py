@@ -48,6 +48,10 @@ class Site(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/login":
             self.reply(200, LOGIN)
+        elif self.path == "/cached":
+            self.reply(200, "<p>cached</p>", ("Cache-Control", "max-age=3600"))
+        elif self.path == "/clear-site-data":
+            self.reply(200, "", ("Clear-Site-Data", '"cache", "cookies", "storage"'))
         elif self.path == "/home":
             signed = "sid=session-7741" in self.headers.get("Cookie", "")
             self.reply(200, "<p>signed in</p>" if signed else "<p>anonymous</p>")

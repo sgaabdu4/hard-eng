@@ -98,6 +98,12 @@ def share_session_tools(temporary: Path) -> None:
     )
 
 
+def pytest_sessionfinish() -> None:
+    """The capture tests share one browser per worker; it closes when the worker's tests end."""
+    if capture := sys.modules.get("ui_capture"):
+        capture.close_shared()
+
+
 def isolate_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Update cleanup sweeps the temporary directory; keep it off this machine's.
 
