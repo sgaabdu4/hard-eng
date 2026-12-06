@@ -388,9 +388,10 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
 
 
-def _local_visible_context(
+def local_visible_context(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> VisibleContext | None:
+    """Outside CI, the head, the base branch, the screen patterns, the changed files, the visible screen files and the candidates of a branch that changes screens; None when it changes none."""
     if in_ci():
         return None
     policy = _shipping_ui(root)
@@ -462,7 +463,7 @@ def local_ui_proof_problem(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> str | None:
     """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete; what the change still needs is read only past that path."""
-    context = _local_visible_context(root, base, changed_names)
+    context = local_visible_context(root, base, changed_names)
     if context is None:
         return None
     from ui_needs import needs_problem
