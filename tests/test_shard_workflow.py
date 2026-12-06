@@ -12,7 +12,7 @@ import yaml
 from ci_setup import configure_ci
 from conftest import SOURCE, WORKFLOW_TEMPLATE, configure
 from gate_config import Gate, GateConfig, Group, affected_groups
-from shards import split_test_shards
+from shards import split_test_shards, without_record
 from test_shards import serve
 
 OLD_PATH = ".github/workflows/hard-eng.yml"
@@ -719,7 +719,6 @@ GATE_RECORD = {
     "key": "hard-eng-gates-${{ runner.os }}-${{ github.sha }}",
     "restore-keys": "hard-eng-gates-${{ runner.os }}-",
 }
-RECORD_STEP = "      - name: Keep the record of passed gates\n"
 
 
 def gate_records(job: dict[str, list[dict[str, object]]]) -> list[object]:
@@ -744,8 +743,8 @@ def test_an_installed_workflow_without_the_record_gains_it_once(
     tmp_path: Path,
 ) -> None:
     current = generated(tmp_path, SOURCE, suite_config(3))
-    start = current.index(RECORD_STEP)
-    older = current[:start] + current[current.index("\n      - ", start) + 1 :]
+    older = without_record(current)
+    assert older != current
     project = installed(tmp_path, older)
     once = rewritten(project, suite_config(3))
     assert once == current

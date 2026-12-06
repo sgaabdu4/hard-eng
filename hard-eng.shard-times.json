@@ -47,7 +47,7 @@
   "tests/test_ci_launcher.py": 2,
   "tests/test_ci_reuse_delivery.py": 2192,
   "tests/test_ci_secret_upload.py": 794,
-  "tests/test_ci_setup.py": 3082,
+  "tests/test_ci_setup.py": 3046,
   "tests/test_ci_setup_pr_text.py": 52,
   "tests/test_ci_speed.py": 10421,
   "tests/test_ci_usage.py": 3272,
@@ -356,6 +356,7 @@
   "tests/test_updates.py": 133422,
   "tests/test_uv_binary.py": 4649,
   "tests/test_verified_release.py": 13,
+  "tests/test_workflow_migration.py": 36,
   "tests/test_workflow_shell.py": 84,
   "tests/test_worktree_cleanup.py": 3800
 }
