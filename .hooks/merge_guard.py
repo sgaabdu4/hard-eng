@@ -209,7 +209,8 @@ class _BashReader:
         elif letter == "\n" and self.bodies:
             words, self.index = _heredoc_bodies(command, index, self.bodies)
             self.kept.append(words + "\n")
-            self.bodies, self.start = [], True
+            self.bodies.clear()
+            self.start = True
         else:
             self.quote = letter if letter in "'\"" else ""
             self.start = not self.quote and letter in " \t\n;&|()"
