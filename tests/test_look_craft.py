@@ -109,7 +109,7 @@ def render_fixture(
     name = session()
     open_board(tmp_path, site, name, page)
     try:
-        rules = {rule for rule, _ in measured(tmp_path, browser, name)}
+        rules = {str(rule) for rule, _ in measured(tmp_path, browser, name)}
     finally:
         plain_step(tmp_path, name, "close")
     record = json.loads((tmp_path / ".hard-eng/browser/state-768.json").read_text())
