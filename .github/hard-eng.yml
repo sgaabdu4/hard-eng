@@ -50,7 +50,7 @@ jobs:
             echo "MISE_CACHE_DIR=${MISE_CACHE_DIR:-$RUNNER_TEMP/hard-eng-tools/mise/cache}"
             echo "MISE_STATE_DIR=${MISE_STATE_DIR:-$RUNNER_TEMP/hard-eng-tools/mise/state}"
             echo "BUN_INSTALL_CACHE_DIR=${BUN_INSTALL_CACHE_DIR:-$RUNNER_TEMP/hard-eng-tools/bun/cache}"
-            echo "MISE_PACKAGE=@jdxcode/mise-$(uname -s | tr '[:upper:]' '[:lower:]')-$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')@2026.12.2"
+            echo "MISE_PACKAGE=@jdxcode/mise-$(uname -s | tr '[:upper:]' '[:lower:]')-$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')@2026.12.3"
           } >> "$GITHUB_ENV"
           python3 .hooks/hard-eng.py impact --base "$BASE_SHA" >> "$GITHUB_OUTPUT" || echo docs_only=false >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -64,8 +64,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
         run: |
-          bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.12 &&
-          bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.12 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"
+          bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.13 &&
+          bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.13 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"
       - name: Keep the record of passed gates
         if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -79,7 +79,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
-          SDK_TOOLS: ${{ steps.impact.outputs.tools || 'uv@0.13.12 python@3.12' }}
+          SDK_TOOLS: ${{ steps.impact.outputs.tools || 'uv@0.13.13 python@3.12' }}
         run: |
           read -r -a tools <<< "$SDK_TOOLS ${EXTRA_SDK_TOOLS:-}"
           bun x --package="$MISE_PACKAGE" mise --no-config install "${tools[@]}" &&
