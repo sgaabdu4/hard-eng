@@ -156,7 +156,40 @@ def not_ready(
             "checkout that stays as it is; commit them, remove them or have Git ignore "
             f"them first, or run `{COMMAND} --local`"
         )
-    return ""
+    return look_first(root, base)
+
+
+def look_first(root: Path, base: str | None) -> str:
+    """Why a new review waits on `look`: the branch changes what a screen shows and no clean look record backs HEAD. Look runs first, so a fix for a look item cannot make the review out of date."""
+    from local_ui_proof import local_visible_context
+
+    context = local_visible_context(root, base)
+    if context is None:
+        return ""
+    import look
+    from look_records import records_for
+    from plans import usability_rules
+    from ui_proof import look_base_problem
+
+    head, visible = context[0], context[4]
+    design = look.design_hash(root)
+    wanted = [name for name, _ in usability_rules()]
+    if any(
+        look_base_problem(record, head, design, wanted) is None
+        for record in records_for(root, head)
+    ):
+        return ""
+    return (
+        f"this branch changes screens ({', '.join(visible[:3])}), and `look` has no "
+        f"clean record for this commit ({head[:12]}). Capture After screenshots of every "
+        "screen that shows a change of this branch, including each screen that "
+        "uses a changed component, with `python3 .hooks/hard-eng.py browser "
+        "capture`, run `python3 "
+        ".hooks/hard-eng.py look <those screenshot files>`, and for each item that it reports, do what `look` says. "
+        "Commit the fixes, capture all of those screens again, "
+        "and run `look` on the new screenshots. Repeat until `look` is clean for the newest commit. Then run "
+        f"`{COMMAND}` again"
+    )
 
 
 def own_requests(root: Path) -> list[tuple[Path, dict[str, object]]]:
@@ -409,5 +442,8 @@ def host_review(
             path.unlink()
         if at_branch_point(root, base) and shown(root, revision):
             return 0
+        if problem := look_first(root, base):
+            print(f"Independent review at {revision}: not started: {problem}")
+            return 1
         return challenge(root, base, host)
     return ask(root, base, host)
