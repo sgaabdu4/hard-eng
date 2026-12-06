@@ -410,6 +410,10 @@ print("plan_texts" in sys.modules, "decision_lines" in sys.modules)
     [
         ("Prose names `Review declined:` and `Decision:` lines.\n", "False False"),
         ("- Review declined: app.py:1 edge :: guarded by caller\n", "True False"),
+        (
+            "Prose names `Decision:` lines.\n- Review declined: app.py:1 a :: b\n",
+            "True False",
+        ),
     ],
 )
 def test_only_a_real_answer_line_loads_the_answer_line_rules(
