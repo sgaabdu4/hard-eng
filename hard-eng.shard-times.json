@@ -172,6 +172,7 @@
   "tests/test_models.py": 9962,
   "tests/test_mutation.py": 26043,
   "tests/test_new_project.py": 608,
+  "tests/test_official_skills.py": 1500,
   "tests/test_old_plan_test_ref_repair.py": 3739,
   "tests/test_osv_local_packages.py": 42,
   "tests/test_osv_unfixed.py": 368,
