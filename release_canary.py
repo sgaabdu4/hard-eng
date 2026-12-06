@@ -700,20 +700,20 @@ def new_project_runs(revision: str) -> list[tuple[str, str]]:
 
 
 def proven_revision(revision: str) -> str:
-    """The commit itself, or the head of a merged PR with the same files when it has no runs."""
+    """The commit itself, or the nearest merged PR head with the same files and runs; a head that a covered push left without runs leads on to its own merged PR."""
     if new_project_runs(revision):
         return revision
-    tree = output(["git", "rev-parse", f"{revision}^{{tree}}"])
+    tree, seen = output(["git", "rev-parse", f"{revision}^{{tree}}"]), {revision}
     try:
-        for head in merged_heads(revision):
-            found = output(
-                [
-                    *("gh", "api", "-q", ".tree.sha"),
-                    f"repos/{UPSTREAM}/git/commits/{head}",
-                ]
+        for head in (heads := merged_heads(revision)):
+            commit = f"repos/{UPSTREAM}/git/commits/{head}"
+            found = head not in seen and output(
+                ["gh", "api", "-q", ".tree.sha", commit]
             )
-            if found == tree:
+            seen.add(head)
+            if found == tree and new_project_runs(head):
                 return head
+            heads += merged_heads(head) if found == tree else []
     except subprocess.CalledProcessError:
         print(
             "The lookup of the merged PR failed; the new projects run.", file=sys.stderr

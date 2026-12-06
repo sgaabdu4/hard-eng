@@ -156,6 +156,77 @@ def test_a_push_runs_the_new_projects_when_a_lookup_stalls(
     assert "merged PR failed" in capsys.readouterr().err
 
 
+DEVELOP_TIP, FEATURE_HEAD = "d" * 40, "f" * 40
+UNEXPANDED = "new project (${{ matrix.target }}, ${{ matrix.os }})\tskipped"
+
+
+def release_chain_world(monkeypatch: pytest.MonkeyPatch, case: str) -> list[str]:
+    """The real shape of a main push: the release merge, then develop's tip whose canary the feature PR covered, then the feature PR head that ran every new project."""
+    trees = {PUSHED: "t1", DEVELOP_TIP: "t1", FEATURE_HEAD: "t1"}
+    trees.update(
+        {"other files at the feature head": {FEATURE_HEAD: "t2"}}.get(case, {})
+    )
+    trees.update({"other files at the develop tip": {DEVELOP_TIP: "t2"}}.get(case, {}))
+    failed = [*all_passed()[1:], all_passed()[0][:-7] + "failure"]
+    runs = {
+        PUSHED: [],
+        DEVELOP_TIP: [UNEXPANDED, UNEXPANDED],
+        FEATURE_HEAD: failed
+        if case == "a failed job at the feature head"
+        else all_passed(),
+    }
+    pulls = {PUSHED: [DEVELOP_TIP], DEVELOP_TIP: [FEATURE_HEAD], FEATURE_HEAD: []}
+    asked: list[str] = []
+
+    def output(command: list[str]) -> str:
+        text = " ".join(command)
+        asked.append(text)
+        if command[0] == "git":
+            return trees[PUSHED]
+        sha = text.split("/commits/")[1][:40]
+        if (
+            case == "a failed lookup at the develop tip"
+            and f"{DEVELOP_TIP}/pulls" in text
+        ):
+            raise subprocess.CalledProcessError(1, "gh")
+        if "check-runs" in text:
+            return "\n".join(runs[sha])
+        if text.endswith("/pulls"):
+            return "\n".join(pulls[sha])
+        assert "/git/commits/" in text
+        return trees[sha]
+
+    monkeypatch.setattr(release_canary, "output", output)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a covered develop push",
+        "other files at the feature head",
+        "other files at the develop tip",
+        "a failed job at the feature head",
+        "a failed lookup at the develop tip",
+    ],
+)
+def test_a_main_push_follows_a_covered_develop_push_to_the_pr_that_ran_the_new_projects(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    asked = release_chain_world(monkeypatch, case)
+    listed = [release_canary.folder(" ".join(t)) for t in release_canary.CI_TARGETS]
+    got = release_canary.push_outputs(["setup.py"], PUSHED)
+    if case == "a covered develop push":
+        assert got == f"targets=[]\ncovered={FEATURE_HEAD}"
+        assert len(asked) == 9
+        assert release_canary.ci_failures(PUSHED) == []
+    else:
+        assert got == "targets=" + json.dumps(listed)
+        assert release_canary.ci_failures(PUSHED)
+    failed_lookup = "merged PR failed" in capsys.readouterr().err
+    assert failed_lookup == (case == "a failed lookup at the develop tip")
+
+
 @pytest.mark.parametrize(
     ("release", "covered", "line"),
     [
