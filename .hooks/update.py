@@ -125,9 +125,18 @@ def verified_revision(revision: str) -> bool:
     )
 
 
+def earlier(first: str, second: str) -> str:
+    """The earlier of two commit times; an unknown time wins, so its check refuses."""
+    if not (first and second):
+        return ""
+    return min(first, second, key=datetime.fromisoformat)
+
+
 def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
-    """Each commit of upstream main after `previous`, newest first, as its id and the time it was committed."""
+    """Each commit of upstream main after `previous`, newest first, as its id and the time it reached main: the commit time of main's first-parent commit that first holds it."""
     page = 1
+    line: str | None = None
+    landed: dict[str, str] = {}
     while True:
         commits = github_json(
             f"repos/{UPSTREAM}/commits?sha=main&per_page=100&page={page}"
@@ -145,7 +154,15 @@ def newer_commits(previous: str) -> Iterator[tuple[str, str]]:
             if not isinstance(revision, str) or not COMMIT_ID.fullmatch(revision):
                 raise ValueError("GitHub returned an invalid commit")
             committed = commit.get("commit")
-            yield revision, str(committed["committer"]["date"]) if committed else ""
+            own = str(committed["committer"]["date"]) if committed else ""
+            parents = [str(parent["sha"]) for parent in commit.get("parents", [])]
+            if line in (None, revision):
+                reached, line, merged = own, next(iter(parents), ""), parents[1:]
+            else:
+                reached, merged = landed.get(revision, own), parents
+            for parent in merged:
+                landed[parent] = earlier(landed.get(parent, reached), reached)
+            yield revision, reached
         page += 1
 
 

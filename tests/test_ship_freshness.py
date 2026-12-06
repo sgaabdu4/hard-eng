@@ -1,6 +1,8 @@
 """Ship refuses for a Hard Eng release that came before the PR opened, and prints a notice for one that came after."""
 
 import json
+import os
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
@@ -30,16 +32,18 @@ def ship_with_marker(
     delivered_worktree: tuple[Path, Shipment],
     monkeypatch: pytest.MonkeyPatch,
     stage: str,
-    newer: Mock,
+    newer: Mock | None,
     verified: bool = True,
+    installed: str = "a" * 40,
 ) -> Mock:
-    """Run ship with a newer upstream result; the run ends with `Reached` once it passes the freshness step."""
+    """Run ship with a newer upstream result, or with the real walk when `newer` is None; the run ends with `Reached` once it passes the freshness step."""
     root, shipment = delivered_worktree
     marker = root / ".hooks/hard-eng-source.json"
     marker.parent.mkdir(exist_ok=True)
-    marker.write_text(json.dumps({"revision": "a" * 40}))
+    marker.write_text(json.dumps({"revision": installed}))
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=verified))
-    monkeypatch.setattr(update, "newer_revisions", newer)
+    if newer is not None:
+        monkeypatch.setattr(update, "newer_revisions", newer)
     opened = replace(shipment, opened_at="2026-12-05T12:00:00Z")
     proof = Mock(return_value=(opened, False))
     monkeypatch.setattr(ship_actions, "stage_proof", proof)
@@ -64,6 +68,84 @@ def test_shipping_with_a_release_after_the_pr_opened_prints_one_notice_and_goes_
     assert len(notices) == 1
     assert "update-pr" in notices[0]
     assert newer.call_args.args[1] == "2026-12-05T12:00:00Z"
+
+
+def stamped(root: Path, time: str, *arguments: str) -> None:
+    moment = {"GIT_AUTHOR_DATE": time, "GIT_COMMITTER_DATE": time}
+    subprocess.run(
+        ["git", *arguments], cwd=root, env={**os.environ, **moment}, check=True
+    )
+
+
+def release_merge(tmp_path: Path, merged: str) -> tuple[str, list[dict[str, object]]]:
+    """An upstream whose develop commits, made before the PR opened, reach main through a merge commit at `merged`; the installed base and main's commit listing, as GitHub lists it."""
+    upstream = tmp_path / "upstream"
+    git(tmp_path, "init", "-q", "-b", "main", str(upstream))
+    for key, value in (("user.name", "Fixture"), ("user.email", "f@example.test")):
+        git(upstream, "config", key, value)
+    stamped(
+        upstream, "2026-12-05T09:00:00Z", "commit", "-q", "--allow-empty", "-m", "base"
+    )
+    base = git(upstream, "rev-parse", "HEAD")
+    git(upstream, "checkout", "-qb", "develop")
+    for time in ("2026-12-05T10:00:00Z", "2026-12-05T11:00:00Z"):
+        stamped(upstream, time, "commit", "-q", "--allow-empty", "-m", time)
+    git(upstream, "checkout", "-q", "main")
+    stamped(upstream, merged, "merge", "-q", "--no-ff", "-m", "release", "develop")
+    listing = []
+    for line in git(upstream, "log", "--format=%H %cI %P", "main").splitlines():
+        sha, date, *parents = line.split()
+        listing.append(
+            {
+                "sha": sha,
+                "commit": {"committer": {"date": date}},
+                "parents": [{"sha": parent} for parent in parents],
+            }
+        )
+    return base, listing
+
+
+def walk_github(
+    monkeypatch: pytest.MonkeyPatch, listing: list[dict[str, object]]
+) -> None:
+    def answer(endpoint: str) -> object:
+        assert "commits?sha=main" in endpoint
+        return listing if endpoint.endswith("&page=1") else []
+
+    monkeypatch.setattr(update, "upstream_moved", Mock(return_value=True))
+    monkeypatch.setattr(update, "github_json", answer)
+
+
+@pytest.mark.parametrize("stage", ["ready", "merge"])
+def test_a_release_merged_after_the_pr_opened_over_older_develop_commits_prints_one_notice(
+    delivered_worktree: tuple[Path, Shipment],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    stage: str,
+) -> None:
+    base, listing = release_merge(tmp_path, "2026-12-05T13:00:00Z")
+    walk_github(monkeypatch, listing)
+    with pytest.raises(Reached):
+        ship_with_marker(delivered_worktree, monkeypatch, stage, None, installed=base)
+    release = str(listing[0]["sha"])[:12]
+    notices = [line for line in capsys.readouterr().out.splitlines() if release in line]
+    assert len(notices) == 1
+    assert "update-pr" in notices[0]
+
+
+@pytest.mark.parametrize("stage", ["ready", "merge"])
+def test_a_release_merged_before_the_pr_opened_still_refuses(
+    delivered_worktree: tuple[Path, Shipment],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stage: str,
+) -> None:
+    base, listing = release_merge(tmp_path, "2026-12-05T11:30:00Z")
+    walk_github(monkeypatch, listing)
+    monkeypatch.setattr(update_pr, "gh", Mock(return_value="[]"))
+    with pytest.raises(ValueError, match="before this PR was opened"):
+        ship_with_marker(delivered_worktree, monkeypatch, stage, None, installed=base)
 
 
 @pytest.mark.parametrize(
