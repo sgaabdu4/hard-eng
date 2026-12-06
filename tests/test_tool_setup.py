@@ -435,6 +435,7 @@ def test_a_new_pin_is_installed_online_once_before_quick_checks(
     uvx.chmod(0o755)
     monkeypatch.setenv("PATH", f"{uvx.parent}{os.pathsep}{os.environ['PATH']}")
     isolate_runner(tmp_path, monkeypatch)
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check", "--quick"])
     ruff, vulture = (f"{name}@{TOOL_VERSIONS[name]}" for name in ("ruff", "vulture"))
     tool_setup.warm_scanner_cache(["ruff", "vulture"], 30)
