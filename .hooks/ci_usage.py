@@ -73,12 +73,16 @@ def phases(job: dict[str, JsonValue]) -> tuple[float, float, float] | None:
     return max(started - created, 0.0), total - work, work
 
 
+def utc_seconds() -> float:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).timestamp()
+
+
 def queue_note(
     root: Path, repository: str, run: dict[str, JsonValue], budget: float
 ) -> str:
     """Text to add to a queued check's message when no runner took it past the budget."""
-    from datetime import UTC, datetime
-
     from shipping import ShippingError, _json, _object, _timestamp, gh
 
     try:
@@ -89,9 +93,7 @@ def queue_note(
             ),
             "job",
         )
-        waited = datetime.now(UTC).timestamp() - _timestamp(
-            job.get("created_at"), "job"
-        )
+        waited = utc_seconds() - _timestamp(job.get("created_at"), "job")
     except ShippingError:
         return ""
     labels = job.get("labels")

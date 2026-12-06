@@ -1,18 +1,23 @@
 import dataclasses
 import importlib
 import json
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from conftest import add_origin, commit, git, init
-from trello_fakes import CONFIG, KEY, SCRIPTS, TOKEN, FakeTrello, Mods, Project
+from trello_fakes import CONFIG, KEY, NOW, SCRIPTS, TOKEN, FakeTrello, Mods, Project
 
 CLAIM_REF = "refs/trello-coordinator/claim"
 
 
 def load_claim() -> ModuleType:
     return importlib.import_module("trello_board.claim")
+
+
+def fixed_now() -> datetime:
+    return NOW
 
 
 def origin_of(project: Project) -> Path:
@@ -67,6 +72,8 @@ def make_project(
     (main / ".env.trello.local").write_text(f"TRELLO_KEY={KEY}\nTRELLO_TOKEN={TOKEN}\n")
     commit(main, "fixture")
     add_origin(main)
+    monkeypatch.setattr(mods.state, "utc_now", fixed_now)
+    monkeypatch.setattr(load_claim(), "utc_now", fixed_now)
     place = importlib.import_module("trello_board.secrets").locate(main)
     assert load_claim().hold(place, mods.api.Secrets(KEY, TOKEN)) is None
     fake = FakeTrello(mods.api)

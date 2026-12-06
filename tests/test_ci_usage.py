@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
 
+import ci_usage as ci_usage_module
 import plans
 import pytest
 import shipping
@@ -200,8 +201,15 @@ def test_ci_usage_reads_only_the_newest_runs_across_pages(
     assert "last 150 runs: 150 runs, 150 jobs." in output
 
 
+_NOW = datetime(2030, 1, 15, 12, tzinfo=UTC)
+
+
+def _now() -> float:
+    return _NOW.timestamp()
+
+
 def _ago(minutes: int) -> str:
-    return (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat()
+    return (_NOW - timedelta(minutes=minutes)).isoformat()
 
 
 def _queued(
@@ -213,6 +221,7 @@ def _queued(
     fake.job = job
     fake.rules = rules_answer(required_rule("build"))
     _patch_gh(monkeypatch, fake)
+    monkeypatch.setattr(ci_usage_module, "utc_seconds", _now)
     return fixture, fake
 
 

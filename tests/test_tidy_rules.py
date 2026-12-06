@@ -2,14 +2,13 @@
 
 import os
 import subprocess
-import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import stale_updates
 import tidy_guards
-from conftest import age_branch, commit, git, git_path
+from conftest import OLD, age_branch, commit, git, git_path
 from test_tidy import (
     age,
     age_folders,
@@ -135,7 +134,7 @@ def test_tidy_writes_what_it_removes_to_a_file_in_the_common_git_folder(
         Path(git(primary, "rev-parse", "--absolute-git-dir"))
         / "hard-eng-tidy-removed.log"
     )
-    log.write_text(f"{int(time.time()) - 40 * 86400} branch old {head}\n")
+    log.write_text(f"{OLD} branch old {head}\n")
     tidy(linked(primary, "session"))
     rows = [row.partition(" ")[2] for row in log.read_text().splitlines()]
     assert rows == [f"branch done {head}"]
@@ -179,7 +178,7 @@ def test_rescue_refs_expire_after_thirty_days_and_no_other_reader_lists_them(
 ) -> None:
     head = git(primary, "rev-parse", "HEAD")
     old = "refs/hard-eng/tidy/20200101T000000Z/0"
-    new = f"refs/hard-eng/tidy/{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}/0"
+    new = "refs/hard-eng/tidy/21000101T000000Z/0"
     git(primary, "update-ref", old, head)
     git(primary, "update-ref", new, head)
     tidy(linked(primary, "session"))

@@ -4,7 +4,6 @@ import os
 import re
 import shutil
 import subprocess
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -151,8 +150,8 @@ def nested_in_linked_target(primary: Path) -> None:
     nested_in_target(linked(primary, "work"))
 
 
-def dated(root: Path, days: int, *arguments: str) -> None:
-    stamp = f"{int(time.time()) - days * 86400} +0000"
+def dated(root: Path, day: str, *arguments: str) -> None:
+    stamp = f"{day}T12:00:00+0000"
     env = {**os.environ, "GIT_COMMITTER_DATE": stamp, "GIT_AUTHOR_DATE": stamp}
     subprocess.run(
         ["git", *arguments], cwd=root, env=env, check=True, capture_output=True
@@ -162,11 +161,20 @@ def dated(root: Path, days: int, *arguments: str) -> None:
 def reset_then_real_gc(primary: Path) -> None:
     path = linked(primary, "work")
     (path / "w.txt").write_text("work kept nowhere else\n")
-    dated(path, 40, "add", "w.txt")
-    dated(path, 40, "commit", "-qm", "work W")
-    dated(path, 20, "reset", "-q", "--hard", "main")
+    dated(path, "2020-01-01", "add", "w.txt")
+    dated(path, "2020-01-01", "commit", "-qm", "work W")
+    dated(path, "2020-01-21", "reset", "-q", "--hard", "main")
     git(primary, "worktree", "remove", "--force", str(path))
-    git(primary, "gc", "-q")
+    cutoff = "=2020-01-11"
+    git(
+        primary,
+        "-c",
+        f"gc.reflogExpire{cutoff}",
+        "-c",
+        f"gc.reflogExpireUnreachable{cutoff}",
+        "gc",
+        "-q",
+    )
 
 
 def rewound(primary: Path) -> None:

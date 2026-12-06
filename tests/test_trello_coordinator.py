@@ -178,7 +178,7 @@ def test_check_reports_every_missed_item(project: Project) -> None:
     fake.labels.append({"id": "lb-real", "name": "Waiting for real case"})
     fake.actions = [
         comment("a1", 1, "m-sam", "Please add the export", 48),
-        comment("a2", 2, "m-pat", "Looks odd to me", 24),
+        comment("a2", 2, "m-pat", "Looks odd to me", 25),
         comment("o1", 3, "m-owner", "Owner note before the first check", 3),
         comment("ours-4", 4, "m-owner", "I will fix this", 8),
         comment("ours-5", 5, "m-owner", "@sam can you confirm?", 30),

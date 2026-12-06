@@ -2,12 +2,11 @@
 
 import json
 import sys
-import time
 from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import git, record_challenge, secrets_gates
+from conftest import PASSED_AT, freeze_pass_clock, git, record_challenge, secrets_gates
 from shipping import ShippingPolicy
 from test_push_check import (
     Pushed,
@@ -180,7 +179,8 @@ def push_after_pass(
     ran: list[list[str]] | None,
 ) -> list[str]:
     git(pushed.root, "push", "-q", "origin", "feature/pass")
-    record = {"head": second, "base": pushed.base, "time": time.time()}
+    freeze_pass_clock(monkeypatch)
+    record = {"head": second, "base": pushed.base, "time": PASSED_AT}
     pushed.record().write_text(
         json.dumps(record if ran is None else {**record, "gates": ran})
     )

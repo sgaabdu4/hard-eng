@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -48,7 +47,7 @@ def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
     old_tool = installs / "npm-biomejs-biome"
     for minutes, version in enumerate(("1.1.0", "1.0.0", "0.9.0", BIOME)):
         (old_tool / version).mkdir(parents=True)
-        stamp = time.time() - minutes * 60
+        stamp = OLD - minutes * 60
         os.utime(old_tool / version, (stamp, stamp))
     (old_tool / "latest").symlink_to("0.9.0")
     (installs / "node/20.1.0").mkdir(parents=True)
@@ -282,7 +281,7 @@ def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
     ):
         path.mkdir(parents=True)
     (dart_pm / "symlink").symlink_to(link_target)
-    eight_days = time.time() - 8 * 86400
+    eight_days = OLD
     for folder in (stale_plugin, open_plugin):
         marker = folder / "plugin.aot"
         marker.write_bytes(b"bin")
