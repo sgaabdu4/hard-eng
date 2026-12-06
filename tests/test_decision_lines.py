@@ -79,3 +79,62 @@ def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
     text = plan("Decision: keep it at the end — pending owner approval, 2026-12-01")
     with pytest.raises(ValueError, match="still to come"):
         decisions_of("features/x/PLAN.md", text.encode())
+
+
+ANSWERING = (
+    "# Plan\n\n## ux_reference\n\n"
+    f'Decision: keep "Save" grey on /orders — {GIVEN}\n'
+    'Decision: keep "Cancel" grey — maintainer said so in the call\n'
+    "```\n"
+    f"Decision: sample — {GIVEN}\n"
+    "```\n\n## Notes\n\n"
+    f"Decision: outside the section — {GIVEN}\n"
+)
+
+
+def look_answers(text: str) -> list[str]:
+    from look_dispute import owners
+    from look_ends import decisions_of
+
+    entries = decisions_of("features/a/PLAN.md", text.encode())
+    found = [(e.partition(" ")[0], e.partition(" ")[2]) for e in entries]
+    return [owner.place for owner in owners(found) if owner.dated]
+
+
+def challenge_answers(text: str) -> list[str]:
+    from plan_texts import decided_places
+
+    return decided_places([("features/a/PLAN.md", text)])
+
+
+def test_look_and_challenge_answer_with_the_same_decision_lines() -> None:
+    assert look_answers(ANSWERING) == ["features/a/PLAN.md:5"]
+    assert challenge_answers(ANSWERING) == look_answers(ANSWERING)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Decision: keep it — pending owner approval, 2026-12-01",
+        "Decision: keep it, the maintainer said so",
+    ],
+)
+def test_look_and_challenge_both_refuse_a_decision_line_they_cannot_read(
+    line: str,
+) -> None:
+    from plan_texts import decided_in
+
+    text = ANSWERING.replace("## Notes", f"{line}\n\n## Notes")
+    with pytest.raises(ValueError, match="Decision line needs"):
+        look_answers(text)
+    with pytest.raises(ValueError, match="Decision line needs"):
+        decided_in([("features/a/PLAN.md", text)])
+    assert challenge_answers(text) == look_answers(ANSWERING)
+
+
+def test_look_and_challenge_refuse_the_same_line_when_it_is_cited_alone() -> None:
+    from look_dispute import owners
+
+    line = "Decision: keep it — pending owner approval 2026-12-01"
+    assert owners([("features/a/PLAN.md:5", line)]) == []
+    assert challenge_answers(f"# Plan\n\n## ux_reference\n\n{line}\n") == []

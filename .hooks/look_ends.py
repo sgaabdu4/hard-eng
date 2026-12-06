@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from decision_lines import scan_decisions
+from decision_lines import plan_decisions
 from look_answer import (
     Item,
     fail_parts,
@@ -44,19 +44,9 @@ NO_POINT = (
 
 
 def decisions_of(rel: str, committed: bytes) -> list[str]:
-    """Each `Decision:` line of the ux_reference section of the committed plan, as `<plan>:<line> <the line>`. A Decision line needs the choice, then a dash and the owner's words that give the approval; any other form, and words that say the approval is still to come, are refused."""
-    found: list[str] = []
-    for number, line, match in scan_decisions(
-        committed.decode("utf-8", errors="replace")
-    ):
-        if match is None:
-            raise ValueError(
-                f"look: {rel}:{number}: a Decision line needs the choice, then ` — ` "
-                f"and the owner's words that give the approval, not words that say it is "
-                f"still to come: {line}"
-            )
-        found.append(f"{rel}:{number} {line}")
-    return found
+    """Each `Decision:` line of the ux_reference section of the committed plan, as `<plan>:<line> <the line>`, read by the one reader that challenge also uses; a line that it refuses stops look."""
+    text = committed.decode("utf-8", errors="replace")
+    return [f"{place} {line}" for place, line, _ in plan_decisions(rel, text)]
 
 
 def decision_text(entry: str) -> str:
