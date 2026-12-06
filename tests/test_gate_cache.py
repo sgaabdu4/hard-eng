@@ -6,6 +6,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import IO
 
+import gate_config
 import pytest
 from conftest import CACHED_ROLES
 from gate_config import Gate, Group, JsonObject, JsonValue
@@ -42,7 +43,7 @@ class Semgrep:
     def __init__(self, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
         import gate_cache
 
-        monkeypatch.setattr(gate_cache, "CACHED_ROLES", CACHED_ROLES)
+        monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
         self.root: Path = runner.ROOT
         self.scans: list[list[str]] = []
         self.findings: list[JsonValue] = []
@@ -300,7 +301,7 @@ class Freshness:
     def __init__(self, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
         import gate_cache
 
-        monkeypatch.setattr(gate_cache, "CACHED_ROLES", CACHED_ROLES)
+        monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
         self.runs = 0
         self.day = "2026-12-06"
         (runner.ROOT / "pyproject.toml").write_text("[project]\nname = 'x'\n")
@@ -343,7 +344,7 @@ def test_a_role_outside_the_cached_set_always_runs(
 ) -> None:
     import gate_cache
 
-    monkeypatch.setattr(gate_cache, "CACHED_ROLES", CACHED_ROLES)
+    monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
 
     def planned(*_arguments: object) -> None:
         pytest.fail("a role outside the cached set was planned")
@@ -359,19 +360,35 @@ def test_a_role_outside_the_cached_set_always_runs(
     assert f"./{role}" not in gate_cache.RECORDS
 
 
-def test_loading_the_gate_runner_does_not_load_the_cache() -> None:
+PROBE = """
+import sys, threading
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import gate_runner
+loaded = ["gate_cache" in sys.modules]
+gate_runner.ROOT = Path(sys.argv[2])
+gate = {"name": "probe", "role": "format", "command": ["ruff", "format", "--check", "."]}
+group = {"path": ".", "checks": [gate]}
+gate_runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
+loaded.append("gate_cache" in sys.modules)
+print(loaded)
+"""
+
+
+def test_a_hook_that_runs_no_cached_gate_never_loads_the_cache(tmp_path: Path) -> None:
     import subprocess
     import sys
 
-    probe = "import sys; sys.path.insert(0, '.hooks'); import gate_runner; print('gate_cache' in sys.modules)"
+    hooks = Path(__file__).resolve().parents[1] / ".hooks"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     loaded = subprocess.run(
-        [sys.executable, "-c", probe],
-        cwd=Path(__file__).resolve().parents[1],
+        [sys.executable, "-c", PROBE, str(hooks), str(tmp_path)],
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=True,
-    ).stdout.strip()
-    assert loaded == "False"
+    ).stdout.splitlines()[-1]
+    assert loaded == "[False, False]"
 
 
 def test_a_change_behind_a_listed_link_runs_the_gate(

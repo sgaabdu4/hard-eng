@@ -20,7 +20,7 @@ Reviewer: N/A — one small source, the builder brief.
 - One printed line per cached skip, naming the gate and the key: In scope — An unchanged tree skips the scan and prints the gate and its key
 - Security and secret-history gates keep their strength: In scope — Changed tool bytes force a full scan
 - Secret scans and lint cached per file: In scope — A role outside the cached set always runs, secret scans included
-- No hook pays when no gate runs: In scope — A hook that runs no gate does not load the cache
+- No hook pays when no gate runs: In scope — A hook that runs no cached gate never loads the cache
 - Replay proof on this repository and one installed project: In scope — Replays on this repository and one installed project: first run, unchanged run, run after one file change
 - Tests for a changed input file, tool bytes, config, environment and a failed run: In scope — A changed environment forces a full scan
 
@@ -61,7 +61,7 @@ Decisions:
 - [x] A debt record or a login token runs the whole scan → `tests/test_gate_cache.py::test_a_debt_record_or_a_login_token_runs_the_whole_scan`
 - [x] Freshness runs again on a new day, a changed lockfile or a changed index → `tests/test_gate_cache.py::test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index`
 - [x] A role outside the cached set always runs, secret scans included → `tests/test_gate_cache.py::test_a_role_outside_the_cached_set_always_runs`
-- [x] A hook that runs no gate does not load the cache → `tests/test_gate_cache.py::test_loading_the_gate_runner_does_not_load_the_cache`
+- [x] A hook that runs no cached gate never loads the cache → `tests/test_gate_cache.py::test_a_hook_that_runs_no_cached_gate_never_loads_the_cache`
 - [x] A change behind a listed link runs the gate → `tests/test_gate_cache.py::test_a_change_behind_a_listed_link_runs_the_gate`
 - [x] Only the CI job that runs the cached gates keeps their record; shard jobs do not → `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record`
 - [x] An installed workflow without the record gains it once on update → `tests/test_shard_workflow.py::test_an_installed_workflow_without_the_record_gains_it_once`
