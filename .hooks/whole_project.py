@@ -1,5 +1,6 @@
 """The full check judges every tracked file and every new file that Git does not ignore, with the patterns of the changed-file checks, old code included."""
 
+import os
 import re
 import subprocess
 import tomllib
@@ -572,6 +573,17 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
 
         if retry_hits := ai_retry_hits(texts, ai_candidates):
             kinds.append((AI_RETRY_HEADER, retry_hits))
+    from forge import is_ci_env
+    from source_scan import reply_candidates
+
+    whole = changed is None or is_ci_env() or bool(os.environ.get("CI"))
+    scanned = (
+        sources if whole else [name for name in sorted(changed) if name not in skipped]
+    )
+    if own := reply_candidates(root, scanned, UNOWNED, texts):
+        from changed_scans import scan_kinds
+
+        kinds += scan_kinds(root, own, texts)
     if any(name.startswith(".agents/plugins/") for name in texts):
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
 
