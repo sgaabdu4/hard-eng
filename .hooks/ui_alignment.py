@@ -3,6 +3,7 @@
 import json
 
 ALIGNMENT_LIMITS = {
+    "edge_seen": 2,
     "edge_max": 16,
     "column_px": 1,
     "baseline_px": 1,
@@ -94,20 +95,21 @@ for (const el of els) {
     continue;
   }
   const field = FIELDS.has(el.tagName) ? b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0) : null;
-  addItem(c, { el, kind: "box", left: b.left, right: b.right, top: b.top, bottom: b.bottom, field, first: field === null ? firstTextOf(el) : null });
+  const first = field === null ? firstTextOf(el) : null;
+  const lead = blockButton ? kids.get(el).find((k) => info.get(k).b.width > 0) : null;
+  const left = blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
+  addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, bleed: !blockButton && fullBleed(el) });
 }
 const edgePairs = (entries, group) => {
   entries.sort((a, z) => a.v - z.v);
-  let last = null, rep = null;
+  let rep = null;
   for (const entry of entries) {
-    if (last === null || entry.v - last >= LIMITS.edge_min) {
-      if (rep !== null) {
-        const gap = entry.v - rep.v;
-        if (gap >= LIMITS.edge_min && gap <= AL.edge_max) report({ rule: "near-edge", group, edges: [round(rep.v), round(entry.v)], at: gist(entry.el) });
-      }
-      rep = entry;
+    if (rep !== null) {
+      const gap = entry.v - rep.v;
+      if (gap < AL.edge_seen) continue;
+      if (gap < AL.edge_max && !rep.el.contains(entry.el) && !entry.el.contains(rep.el)) report({ rule: "near-edge", group, edges: [round(rep.v), round(entry.v)], at: gist(entry.el) });
     }
-    last = entry.v;
+    rep = entry;
   }
 };
 for (const items of itemsIn.values()) {
@@ -123,7 +125,7 @@ for (const items of itemsIn.values()) {
       if (!centredText(it.el)) lefts.push({ v: it.left, el: it.el });
       continue;
     }
-    lefts.push({ v: it.left, el: it.el });
+    if (!it.bleed) lefts.push({ v: it.left, el: it.el });
     const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? it.first.left : null;
     if (v !== null) inners.push({ v, el: it.el });
   }

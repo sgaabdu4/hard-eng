@@ -164,6 +164,12 @@ for (const el of els) {
   const p = el.parentElement;
   cont.set(el, !p || p === document.body ? document.body : box.has(p) || p.matches(LANDMARKS) ? p : cont.get(p) || document.body);
 }
+const spans = (b, c) => b.left <= c.left + LIMITS.edge_min && b.right >= c.right - LIMITS.edge_min;
+const VIEWPORT = { left: 0, right: document.documentElement.clientWidth };
+const fullBleed = (el) => {
+  const b = info.get(el).b, c = cont.get(el);
+  return spans(b, VIEWPORT) || (c !== document.body && spans(b, info.get(c).b));
+};
 const once = new Set();
 const report = (item) => {
   const key = JSON.stringify(item);
