@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from io import StringIO
 from pathlib import Path
 from types import ModuleType
@@ -705,7 +705,7 @@ def test_a_base_that_leaves_checks_to_ci_runs_one_cheap_check_and_no_full_gate_w
     assert 'the full check is left to CI (shipping pre_push_checks "ci")' in output
 
 
-def test_a_base_that_leaves_checks_to_ci_still_runs_the_secret_scan_and_the_mutation_report(
+def test_a_base_that_leaves_checks_to_ci_runs_only_the_secret_scan_with_mutation_on(
     runner: ModuleType,
     tmp_path: Path,
     shipping_policy: ShippingPolicy,
@@ -716,12 +716,18 @@ def test_a_base_that_leaves_checks_to_ci_still_runs_the_secret_scan_and_the_muta
     )
     revision = pushed.task()
     calls = recorded_runs(monkeypatch)
+    real, prepared = ship_actions.snapshot, list[bool]()
+
+    def snapshot(
+        root: Path, commit: str, environment: dict[str, str], prepare: bool, ref: str
+    ) -> AbstractContextManager[Path]:
+        prepared.append(prepare)
+        return real(root, commit, environment, prepare, ref)
+
+    monkeypatch.setattr(ship_actions, "snapshot", snapshot)
     assert pushed.push(monkeypatch, revision, pushed.base) == 0
-    assert calls == [
-        ["check", "--commit-secrets", "--base", pushed.base],
-        ["check", "--base", pushed.base, "--quick"],
-        ["mutation", "--base", pushed.base, "--in-place", "--seconds", "30.0"],
-    ]
+    assert calls == [["check", "--commit-secrets", "--base", pushed.base]]
+    assert prepared == [False]
 
 
 def test_a_pushed_commit_that_turns_the_key_on_still_runs_the_full_check(
@@ -832,21 +838,6 @@ def test_a_base_that_leaves_checks_to_ci_sets_up_no_copy_for_the_secret_scan(
     assert not marker.exists()
 
 
-def test_a_base_that_leaves_checks_to_ci_sets_up_the_copy_when_mutation_will_run(
-    runner: ModuleType,
-    tmp_path: Path,
-    shipping_policy: ShippingPolicy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pushed = leaves_checks_to_ci(
-        runner, tmp_path, shipping_policy, monkeypatch, mutation=30.0
-    )
-    pushed.task()
-    marker, prepare = watch_checkout_setup(pushed, monkeypatch)
-    revision = git(pushed.root, "rev-parse", "HEAD").strip()
-    push_expecting_setup(pushed, monkeypatch, revision, marker, prepare)
-
-
 @pytest.mark.parametrize(
     "path", ["component/inner", "packages/../component/inner", "packages/../other"]
 )
@@ -922,7 +913,7 @@ def test_under_ci_a_gate_that_edits_a_tracked_file_fails_only_when_the_base_leav
 def test_a_failed_base_lookup_in_ci_leaves_the_check_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: str
 ) -> None:
-    from process_group import ci_edits, ci_owns_checks
+    from process_group import ci_duties, ci_owns_checks
 
     root = project(tmp_path)
     (root / "task.txt").write_text("edited")
@@ -943,7 +934,7 @@ def test_a_failed_base_lookup_in_ci_leaves_the_check_unchanged(
         base = commit(root, "base without a usable policy")
     monkeypatch.setenv("CI", "true")
     assert ci_owns_checks(root, base) is False
-    assert ci_edits(root, base) is False
+    assert ci_duties(root, base, [], False, Mock()) is False
 
 
 def test_left_to_ci_push_lists_every_failed_record_in_one_refusal(

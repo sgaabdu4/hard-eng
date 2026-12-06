@@ -351,7 +351,7 @@ def _policy(raw: dict[str, JsonValue]) -> ShippingPolicy:
         "pre_push_seconds": _number(
             raw["pre_push_seconds"], "shipping pre_push_seconds"
         ),
-        # Zero skips pre-push mutation; the default caps it at two minutes.
+        # Zero skips the mutation report; the default caps it at two minutes.
         "pre_push_mutation_seconds": _number(
             raw.get("pre_push_mutation_seconds", 120), "pre_push_mutation_seconds", True
         ),

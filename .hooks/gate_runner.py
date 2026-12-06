@@ -730,7 +730,7 @@ def check(
     from gate_config import load_groups, parse_config
     from gate_times import gate_budget
     from process_group import (
-        ci_edits,
+        ci_duties,
         clean_start,
         leaves_full_check_to_ci,
         read_installed,
@@ -801,7 +801,7 @@ def check(
         failed |= verify_plan and change_size.plan_skips(
             ROOT, base, groups, int(started)
         )
-        failed |= not quick and ci_edits(ROOT, base)
+        failed |= not quick and ci_duties(ROOT, base, groups, failed, production_files)
         plans.report_stage(failed, plan_stage, FAILED_GATES, quick)
         record_pass(lock, ROOT, start, failed, groups)
         if shard:
