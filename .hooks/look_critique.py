@@ -8,6 +8,7 @@ from pathlib import Path
 
 import look
 from look_reviewer import folder_proof, run_first_reviewer
+from ui_tells import banned_tells, tell_lines
 
 CRAFT_REFERENCE = ".agents/skills/he-plan/references/craft.md"
 MAX_REFS = 3
@@ -243,6 +244,20 @@ def critique_review(
     return record
 
 
+def recorded_tells(
+    root: Path, images: list[Path]
+) -> dict[str, list[dict[str, str]] | None]:
+    """The tells of each target from its measure record; None for a target whose record holds no tells."""
+    from ui_tells import tells_of
+
+    return {
+        image.name: tells_of(
+            look.recorded_measured(root, look.sha256(image.read_bytes()))
+        )
+        for image in images
+    }
+
+
 def critique(root: Path, args: argparse.Namespace) -> int:
     if not args.critique:
         raise problem("--refs requires --critique")
@@ -250,6 +265,21 @@ def critique(root: Path, args: argparse.Namespace) -> int:
         raise problem("--plan and --all do not apply to --critique")
     refs = ref_files(args.refs) if args.refs else design_refs(root)
     images = look.image_files(args.images)
+    found = recorded_tells(root, images)
+    banned = banned_tells(root)
+    stops = {
+        image: [item for item in told or [] if item["tell"] in banned]
+        for image, told in found.items()
+    }
+    if lines := [
+        line for image, told in stops.items() for line in tell_lines(image, told)
+    ]:
+        print(
+            "Hard Eng: look: critique: computed styles show tells that DESIGN.md bans; "
+            "fix them, capture again and rerun:"
+        )
+        print("\n".join(lines))
+        return 1
     record = critique_review(images, refs, args.host, root)
     if record["outcome"] != "done":
         print(f"Hard Eng: look: critique {record['outcome']}")

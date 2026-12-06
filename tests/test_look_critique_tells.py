@@ -1,0 +1,80 @@
+"""`look --critique` takes the tells that computed styles show from the measure record: a tell that DESIGN.md bans stops it before the model; any other tell goes to the reviewer with the whole Craft checklist."""
+
+import json
+from pathlib import Path
+
+import look
+import look_facts
+import pytest
+import ui_measure
+from test_look import install_agent, look_project, make_images
+from test_look_critique import GOOD_CRITIQUE, make_refs
+
+project = pytest.fixture(look_project)
+GLOW = [{"tell": "button-glow", "at": "Start free"}]
+BANS = (
+    "# Design\n\n## Do's and Don'ts\n- Do not use `Inter` font.\n"
+    "- Do not use purple gradients or glowing buttons.\n"
+)
+
+
+def critique(project: Path, images: list[Path]) -> int:
+    refs = make_refs(project, 1)
+    return look.look_command(
+        project,
+        [
+            "--host",
+            "codex",
+            "--critique",
+            "--refs",
+            str(refs[0]),
+            "--",
+            *map(str, images),
+        ],
+    )
+
+
+def measured(project: Path, images: list[Path], tells: list[dict[str, str]]) -> None:
+    for image in images:
+        ui_measure.write_record(
+            project, image, 1280, [], "/", measured={"tells": tells}
+        )
+
+
+def test_a_recorded_tell_stops_the_critique_before_the_model(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / "DESIGN.md").write_text(BANS)
+    images = make_images(project, 2)
+    measured(project, images[:1], GLOW)
+    measured(project, images[1:], [])
+    log = install_agent(tmp_path, "claude", 0, GOOD_CRITIQUE)
+    assert critique(project, images) == 1
+    assert not log.exists()
+    shown = capsys.readouterr().out
+    assert "after-0.png: a button with a coloured glow (Start free)" in shown
+
+
+def test_a_tell_that_design_md_allows_goes_to_the_reviewer_with_every_tell(
+    tmp_path: Path, project: Path
+) -> None:
+    (project / "DESIGN.md").write_text(
+        "# Design\n\n## Do's and Don'ts\n- Use the brand glow.\n"
+    )
+    images = make_images(project, 1)
+    measured(project, images, GLOW)
+    log = install_agent(
+        tmp_path, "claude", 0, GOOD_CRITIQUE, read_names=["ref-1.png", "image-1.png"]
+    )
+    assert critique(project, images) == 0
+    assert "glowing buttons" in json.loads(log.read_text())["stdin"]
+
+
+def test_the_tells_field_leaves_the_measured_facts_of_the_reviewer_unchanged() -> None:
+    values: dict[str, object] = {
+        "texts": [{"at": "Body", "px": 16, "weight": 400, "under": False}],
+        "root_px": 16,
+    }
+    told = {**values, "tells": GLOW}
+    assert look_facts.measured_text(told) == look_facts.measured_text(values)
+    assert look_facts.item_keys(told) == look_facts.item_keys(values)
