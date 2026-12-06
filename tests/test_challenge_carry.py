@@ -367,6 +367,19 @@ def test_a_review_does_not_carry_when_the_base_did_not_move(
     assert not carries(branch, monkeypatch, capsys)
 
 
+def assert_local_carries(
+    branch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    revision: str,
+    point: str,
+) -> None:
+    capsys.readouterr()
+    session(monkeypatch, ASKER)
+    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
+    assert push_text._has_clean_challenge(branch, revision, point)
+
+
 @pytest.mark.parametrize(
     "files",
     [
@@ -401,10 +414,7 @@ def test_plan_or_doc_only_commits_after_a_clean_review_carry_without_a_model_cal
     # A second plan-only commit carries through `--local` too with zero reviewer calls.
     write_parts(branch, {"features/task/PLAN.md": "# Task\n\nSecond edit.\n"})
     second = commit(branch, "second plan edit")
-    capsys.readouterr()
-    session(monkeypatch, ASKER)
-    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
-    assert push_text._has_clean_challenge(branch, second, point)
+    assert_local_carries(branch, monkeypatch, capsys, second, point)
 
 
 @pytest.mark.parametrize(
@@ -526,10 +536,7 @@ def test_all_findings_answered_by_plan_lines_settle_clean_in_code(
         },
     )
     second = commit(branch, "extra plan note after settle")
-    capsys.readouterr()
-    session(monkeypatch, ASKER)
-    assert challenge_host.host_review(branch, None, None, (True, "", "")) == 0
-    assert push_text._has_clean_challenge(branch, second, point)
+    assert_local_carries(branch, monkeypatch, capsys, second, point)
 
 
 @pytest.mark.parametrize(
