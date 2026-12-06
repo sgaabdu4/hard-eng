@@ -18,7 +18,7 @@ Deliverables: [TODO: Each thing you make for the client outside the repository (
 ## Repository context
 
 Owners: [TODO: Relevant paths + decisive evidence links]
-Same cause: [TODO: Fix → earlier fixes of this cause (plan/issue + helped, hurt, no effect or confounded) + every other place it can occur, searched + fixed; else N/A — reason]
+Same cause: [TODO: Fix → earlier fixes of this cause (plan/issue + helped, hurt, no effect or confounded) + every other place it can occur, searched + fixed (a `Hotfix:` plan names them for its follow-up instead); else N/A — reason]
 Single source: [TODO: For each rule, value or type this change touches (constants, types, UI text, config, validation, queries): its one owner; the paths searched for other copies; each copy found, merged in this change. A copy you cannot merge in this change → Blockers; the plan cannot be Ready or Complete until that copy is merged. Else N/A — reason]
 
 ## Decisions + authorization
@@ -35,7 +35,7 @@ Authority: [TODO: Task mode + user's actual scope/approval; pending if absent]
 
 Result: Pending
 Evidence: [TODO: Starting command + actual result]
-Execution: [TODO: Builder/reviewer + first slice (an app with environments and a Supabase or Appwrite config, and no `scripts/local-stack.sh`: the first slice adds its [local stack](../../he/references/env-config.md#local-stack)); dependencies if parallel; a step of a larger effort → a `Parent:` line under Status naming the parent plan]
+Execution: [TODO: Builder/reviewer + first slice (an app with environments and a Supabase or Appwrite config, and no `scripts/local-stack.sh`: the first slice adds its [local stack](../../he/references/env-config.md#local-stack)); dependencies if parallel; each code-defect review runs through `challenge`, and no brief adds a code review loop outside `challenge` (Review briefs in he-plan references/branch-checks.md); a step of a larger effort → a `Parent:` line under Status naming the parent plan; the person asks for a hotfix → `Hotfix:` + `Follow-up:` lines under Status, per the Hotfix rule of he-plan references/branch-checks.md]
 
 ## Risks + recovery
 

@@ -1,0 +1,184 @@
+"""A `Hotfix:` plan quotes the person and stays inside the files its steps name and a size cap; its open `Follow-up:` plan holds those files until it lands."""
+
+import re
+import subprocess
+from pathlib import Path
+
+from gate_config import changed_files
+from plans import (
+    BACKTICKED_TEXT,
+    is_plan_capture,
+    is_plan_path,
+    plan_files,
+    plan_folders,
+    plan_status,
+)
+
+HOTFIX_FILES = 6
+HOTFIX_LINES = 200
+HEAD_BYTES = 2048
+QUOTED = re.compile(r'"[^"\n]*\w[^"\n]*"|“[^”\n]*\w[^”\n]*”')
+STEPS = "\n## Acceptance + steps\n"
+
+
+def header(text: str) -> str:
+    return text.split("\n## ", 1)[0]
+
+
+def fields(text: str, name: str) -> list[str]:
+    return re.findall(rf"(?m)^{name}:[ \t]*(.*?)[ \t]*$", header(text))
+
+
+def named_files(text: str) -> set[str]:
+    """The file and folder paths in backticks on the plan's step lines; a `path::test` name gives its path."""
+    steps = text.split(STEPS, 1)[1].split("\n## ", 1)[0] if STEPS in text else ""
+    found = {token.split("::", 1)[0] for token in BACKTICKED_TEXT.findall(steps)}
+    return {path for path in found if " " not in path and ("/" in path or "." in path)}
+
+
+def covered(name: str, named: set[str]) -> bool:
+    return name in named or any(
+        item.endswith("/") and name.startswith(item) for item in named
+    )
+
+
+def follow_up(root: Path, plan: str, text: str) -> tuple[Path | None, str | None]:
+    """The follow-up plan, or the problem with the `Follow-up:` line."""
+    from plan_parent import find_plan
+
+    values = fields(text, "Follow-up")
+    if len(values) != 1 or not values[0]:
+        return None, (
+            f"{plan}: a Hotfix plan needs one 'Follow-up:' line: the path of the plan "
+            "that holds the prevention and same-cause work, or `None — <reason>`"
+        )
+    if values[0].startswith("None — ") and values[0][7:].strip():
+        return None, None
+    found = find_plan(root, values[0])
+    if found is None:
+        return None, f"{plan}: Follow-up {values[0]} is not a plan; add it"
+    return found, None
+
+
+def _size(root: Path, point: str, names: list[str]) -> tuple[int, int]:
+    if not names:
+        return 0, 0
+    done = subprocess.run(
+        ["git", "diff", "--numstat", "--no-renames", point, "--", *names],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines, counted = 0, set()
+    for entry in done.stdout.splitlines():
+        added, removed, name = entry.split("\t", 2)
+        lines += int(added) + int(removed) if added != "-" else 0
+        counted.add(name)
+    for name in set(names) - counted:
+        path = root / name
+        lines += (
+            len(path.read_text(errors="replace").splitlines()) if path.is_file() else 0
+        )
+    return len(names), lines
+
+
+def own_problems(
+    root: Path, point: str, plan: str, text: str, changed: set[str]
+) -> list[str]:
+    problems = []
+    quoted = fields(text, "Hotfix")
+    if len(quoted) != 1 or not QUOTED.search(quoted[0]):
+        problems.append(
+            f"{plan}: Hotfix: needs the person's words in quotes, as "
+            '`Hotfix: "<their words>" — <place>`'
+        )
+    if problem := follow_up(root, plan, text)[1]:
+        problems.append(problem)
+    folders = plan_folders(root)
+    diff = sorted(
+        name
+        for name in changed
+        if not is_plan_path(Path(name)) and not is_plan_capture(name, folders)
+    )
+    named = named_files(text)
+    if outside := [name for name in diff if not covered(name, named)]:
+        more = f" and {len(outside) - 1} more" if len(outside) > 1 else ""
+        problems.append(
+            f"{plan}: Hotfix — the change touches {outside[0]}{more}, which no step "
+            "names; name it in a step, or move that work to the follow-up plan"
+        )
+    files, lines = _size(root, point, diff)
+    if files > HOTFIX_FILES or lines > HOTFIX_LINES:
+        problems.append(
+            f"{plan}: Hotfix — the change has {lines} changed lines in {files} files, "
+            f"more than {HOTFIX_LINES} lines or {HOTFIX_FILES} files; move the rest "
+            "to the follow-up plan"
+        )
+    return problems
+
+
+def held_problem(root: Path, plan: str, text: str, changed: set[str]) -> str | None:
+    """An open follow-up holds the hotfix's files: only the hotfix and the follow-up's own change may touch them."""
+    found, _ = follow_up(root, plan, text)
+    if found is None:
+        return None
+    name = found.relative_to(root).as_posix()
+    if name in changed or plan_status(found.read_text()) == "Complete":
+        return None
+    named = named_files(text)
+    touched = sorted(
+        item
+        for item in changed
+        if covered(item, named) and not is_plan_path(Path(item))
+    )
+    if not touched:
+        return None
+    return (
+        f"the follow-up plan {name} of hotfix {plan} is open, and this change touches "
+        f"{touched[0]}, which the hotfix changed; land {name} first, or do this work "
+        "under it"
+    )
+
+
+def _landed(root: Path, point: str, plan: str) -> bool:
+    """A hotfix plan whose `Hotfix:` line the branch point holds has landed: a later edit is the follow-up's work, not the hotfix."""
+    blob = f"{point}:{plan}"
+    found = subprocess.run(
+        ["git", "show", blob],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return not found.returncode and "\nHotfix:" in f"\n{header(found.stdout)}"
+
+
+def _is_hotfix(path: Path) -> bool:
+    """Every hook run asks this of every plan, so it reads only the bytes before the first section."""
+    with path.open("rb") as handle:
+        head = handle.read(HEAD_BYTES)
+        while b"\n## " not in head and (more := handle.read(HEAD_BYTES)):
+            head += more
+    return b"\nHotfix:" in b"\n" + head.split(b"\n## ", 1)[0]
+
+
+def hotfix_problem(root: Path, point: str | None) -> None:
+    """Raise for a changed Hotfix plan that breaks its form, files or cap, and for a change that touches the files of an open follow-up."""
+    if point is None:
+        return
+    changed = changed_files(root, point) or set()
+    if not changed:
+        return
+    problems: list[str] = []
+    for path in plan_files(root):
+        if not _is_hotfix(path):
+            continue
+        text = path.read_text()
+        plan = path.relative_to(root).as_posix()
+        if plan in changed and not _landed(root, point, plan):
+            problems += own_problems(root, point, plan, text, changed)
+        elif problem := held_problem(root, plan, text, changed):
+            problems.append(problem)
+    if problems:
+        raise ValueError("; ".join(problems))
