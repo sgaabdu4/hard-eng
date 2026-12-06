@@ -888,19 +888,29 @@ def test_prepare_refuses_tracked_file_even_with_untracked_hardlink_sibling(
         with real_scandir(os.fsdecode(path)) as entries:
             yield sorted(entries, key=lambda entry: entry.name)
 
-    monkeypatch.setattr(os, "scandir", _alias_first_scandir)
-    for target in (
-        "Tests/Fixtures/Single.xcresult",
-        "Tests/Fixtures/single.xcresult",
-        "Tests/Fixtures/000-alias.xcresult",
-    ):
-        with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
-            performance_reports.prepare_performance_gate(
-                "performance-xcode",
-                ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target],
-                repo,
-                "swift",
-                suite_filters.reject_test_filters,
-            )
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", _alias_first_scandir)
+        for target in (
+            "Tests/Fixtures/Single.xcresult",
+            "Tests/Fixtures/single.xcresult",
+            "Tests/Fixtures/000-alias.xcresult",
+        ):
+            with pytest.raises(
+                ValueError, match="refusing to delete git-tracked bundle"
+            ):
+                performance_reports.prepare_performance_gate(
+                    "performance-xcode",
+                    [
+                        "xcodebuild",
+                        "test",
+                        "-scheme",
+                        "Perf",
+                        "-resultBundlePath",
+                        target,
+                    ],
+                    repo,
+                    "swift",
+                    suite_filters.reject_test_filters,
+                )
     assert tracked_file.read_text() == "tracked-file"
     assert early_alias.read_text() == "tracked-file"

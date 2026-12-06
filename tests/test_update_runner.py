@@ -183,9 +183,14 @@ def test_update_removes_only_candidates_whose_update_ended(
 
 
 def test_update_sweeps_day_old_hard_eng_temporary_directories(
-    installed: Path, monkeypatch: pytest.MonkeyPatch
+    installed: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    own_temporary: Path,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     temporary = Path(tempfile.gettempdir())
+    assert temporary == own_temporary
+    assert temporary.is_relative_to(tmp_path_factory.getbasetemp())
     for name in ("hard-eng-push-left0001", "hard-eng-push-fresh001"):
         git(
             installed,

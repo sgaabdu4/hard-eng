@@ -105,17 +105,22 @@ def pytest_sessionfinish() -> None:
         capture.close_shared()
 
 
-def isolate_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Update cleanup sweeps the temporary directory; keep it off this machine's.
+@pytest.fixture(autouse=True)
+def own_temporary(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Each test gets its own temporary folder beside its tmp_path, so an update sweep never reaches this machine's or another test's."""
+    return isolate_temporary(tmp_path_factory.mktemp("temporary"), monkeypatch)
 
-    A Mac reaches its temporary folder through a link, so each test does too.
-    """
-    directory = tmp_path / "tmp-real"
-    directory.mkdir()
-    share_session_tools(directory)
-    (tmp_path / "tmp").symlink_to(directory, target_is_directory=True)
-    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+
+def isolate_temporary(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A Mac reaches its temporary folder through a link, so each test does too."""
+    (folder / "real").mkdir()
+    share_session_tools(folder / "real")
+    (folder / "tmp").symlink_to(folder / "real", target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(folder / "tmp"))
     monkeypatch.setattr(tempfile, "tempdir", None)
+    return Path(tempfile.gettempdir())
 
 
 def spawner(pid_file: Path) -> list[str]:
@@ -301,7 +306,6 @@ def installer() -> ModuleType:
 
 @pytest.fixture
 def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    isolate_temporary(tmp_path, monkeypatch)
     root = tmp_path / "repository"
     init(root)
     git(root, "commit", "--allow-empty", "-qm", "baseline")
@@ -600,7 +604,6 @@ def release(
     monkeypatch: pytest.MonkeyPatch,
     release_template: tuple[Path, str],
 ) -> Generator[tuple[Path, Path, str]]:
-    isolate_temporary(tmp_path, monkeypatch)
     template, old = release_template
     source, target = tmp_path / "source", tmp_path / "target"
     for name in ("source", "target"):
