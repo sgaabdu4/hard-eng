@@ -167,7 +167,11 @@ def test_generated_ci_timeout(tmp_path: Path, seconds: int, minutes: int) -> Non
     assert yaml.safe_load(workflow)["jobs"]["hard-eng"]["timeout-minutes"] == minutes
     assert '--base "$BASE_SHA"' in workflow
     steps = yaml.safe_load(workflow)["jobs"]["hard-eng"]["steps"]
-    assert not any("actions/cache@" in step.get("uses", "") for step in steps)
+    assert [
+        step["with"]["path"]
+        for step in steps
+        if "actions/cache@" in step.get("uses", "")
+    ] == [".git/hard-eng/gate-cache"]
     checks = next(step for step in steps if step.get("name") == "Run required checks")
     environment = yaml.safe_load(workflow)["jobs"]["hard-eng"]["env"]
     impact = next(step for step in steps if step.get("id") == "impact")
@@ -631,7 +635,11 @@ def test_old_workflow_gains_docs_only_steps(
     assert migrated_workflow(tmp_path, old) == {
         ".github/workflows/hard-eng.yml": template
     }
-    pre_proven = template.replace(
+    record = template.index("      - name: Keep the record of passed gates\n")
+    before_record = (
+        template[:record] + template[template.index("\n      - ", record) + 1 :]
+    )
+    pre_proven = before_record.replace(
         "        if: steps.impact.outputs.proven != 'true'\n", ""
     ).replace(
         "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only",
@@ -874,7 +882,7 @@ def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> 
         "rust@latest",
     ]
     assert installed == executed == tools
-    assert "actions/cache@" not in workflow
+    assert "Cache native tool downloads" not in workflow
     path.write_text(workflow)
     changes: dict[str, str] = {}
     configure_ci(tmp_path, SOURCE, config, changes)
@@ -887,7 +895,7 @@ def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> 
     assert installed == executed
     assert [tool for tool in installed if tool.startswith("bun@")] == ["bun@1.3.0"]
     assert "          version: latest\n" not in workflow
-    assert "actions/cache@" not in workflow
+    assert "Cache native tool downloads" not in workflow
     path.write_text(old.replace("python@3.12", "python@3.11"))
     configure_ci(tmp_path, SOURCE, config, changes)
     assert "python@3.11" in changes[".github/workflows/hard-eng.yml"]

@@ -32,6 +32,7 @@ GITLAB_GLOBAL_KEYS = frozenset(
     )
 )
 SAFE_FALSE = {False, "false", "False"}
+GATE_RECORD = "  cache:\n    key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n    fallback_keys:\n      - hard-eng-gates-$CI_DEFAULT_BRANCH\n    paths:\n      - .git/hard-eng/gate-cache\n"
 ZERO_SHA = "0" * 40
 FIX = (
     "the Hard Eng GitLab CI job must be blocking and run on every merge request; "
@@ -200,6 +201,7 @@ def render_gitlab_ci(
             "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
             "  interruptible: true\n"
             + _script_block("", default_tools, extra_tools)
+            + GATE_RECORD
             + fallow
             + "\n"
         )
@@ -209,6 +211,7 @@ def render_gitlab_ci(
         "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
         "  interruptible: true\n"
         + _script_block("rest", default_tools, extra_tools)
+        + GATE_RECORD
         + fallow
         + "\n"
     )

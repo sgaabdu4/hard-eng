@@ -66,6 +66,13 @@ jobs:
         run: |
           bun x --package="$MISE_PACKAGE" mise --no-config install uv@0.13.12 &&
           bun x --package="$MISE_PACKAGE" mise --no-config exec uv@0.13.12 -- uv run --no-project --with pyyaml python .hooks/hard-eng.py check --base "$BASE_SHA"
+      - name: Keep the record of passed gates
+        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/hard-eng/gate-cache
+          key: hard-eng-gates-${{ runner.os }}-${{ github.sha }}
+          restore-keys: hard-eng-gates-${{ runner.os }}-
       - name: Run required checks
         if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'
         env:
