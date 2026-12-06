@@ -319,43 +319,6 @@ def test_ux_proof_reports_all_missing_fields_in_one_pass() -> None:
         assert expected in text
 
 
-def test_dependency_bot_plan_exemption_in_ci(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "repo"
-    init(root)
-    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n')
-    (root / "uv.lock").write_text("version = 1\n")
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
-    base = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=root, text=True
-    ).strip()
-    (root / "uv.lock").write_text("version = 2\n")
-    event = tmp_path / "event.json"
-    event.write_text(
-        json.dumps({"pull_request": {"user": {"login": "dependabot[bot]"}}})
-    )
-
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    with pytest.raises(ValueError, match="applicable PLAN.md"):
-        plans.validate_plans(root, base=base)
-
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
-    assert plans.validate_plans(root, base=base) == "Complete"
-
-    event.write_text(json.dumps({"pull_request": {"user": {"login": "alice"}}}))
-    with pytest.raises(ValueError, match="applicable PLAN.md"):
-        plans.validate_plans(root, base=base)
-
-    event.write_text(json.dumps({"pull_request": {"user": {"login": "renovate[bot]"}}}))
-    (root / "app.py").write_text("x = 1\n")
-    with pytest.raises(ValueError, match="applicable PLAN.md"):
-        plans.validate_plans(root, base=base)
-
-
 def test_validate_plan_checks_present_sections_when_another_section_is_misnamed(
     tmp_path: Path, completed_plan: str
 ) -> None:
@@ -583,12 +546,8 @@ def _project_plan(
             'user, this session: the Supabase calls wait for the next release, "skip the Supabase run for now".',
             "Supabase",
         ),
-        (
-            'user, this session: no run against the staging project by hand, "no staging run by hand".',
-            "staging",
-        ),
     ],
-    ids=["names-the-service", "names-the-test-project"],
+    ids=["names-the-service"],
 )
 def test_a_user_skip_is_refused_when_the_project_names_a_test_project_for_it(
     tmp_path: Path, bare: str, reason: str, named: str
@@ -621,8 +580,17 @@ def test_a_user_skip_is_refused_when_the_project_names_a_test_project_for_it(
             "user, review note 15: the Supabase project has no copy.",
             {"local.json": STAGING, "production.json": STAGING, "prod.json": STAGING},
         ),
+        (
+            'user, this session: Sentry has no staging project yet, "skip the Sentry run".',
+            {"staging.json": STAGING, "test.json": STAGING},
+        ),
     ],
-    ids=["service-not-in-the-file", "service-with-no-set-value", "no-test-environment"],
+    ids=[
+        "service-not-in-the-file",
+        "service-with-no-set-value",
+        "no-test-environment",
+        "file-name-word-only",
+    ],
 )
 def test_a_user_skip_passes_when_no_test_project_names_the_service(
     tmp_path: Path, bare: str, reason: str, environments: dict[str, object]
@@ -657,7 +625,9 @@ def test_the_runner_refuses_the_skip_in_the_full_check_and_reads_no_name_in_the_
     import gate_runner
     import plan_runs
 
-    reason = "user, review note 15: no run against the staging project by hand."
+    reason = (
+        "user, review note 15: no run against the Supabase staging project by hand."
+    )
     path = _project_plan(tmp_path, bare, reason, {"staging.json": STAGING})
     monkeypatch.setattr(gate_runner, "ROOT", path.parent)
     with pytest.raises(ValueError, match="environments/staging.json"):

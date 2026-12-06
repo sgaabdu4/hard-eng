@@ -1,7 +1,6 @@
 """Decide whether a branch change is small enough to need no plan."""
 
 import json
-import os
 import subprocess
 from pathlib import Path, PurePosixPath
 
@@ -29,7 +28,14 @@ from plans import (
     release_references,
     validate_plan,
 )
-from project_files import GIT_LISTING, KEPT, keep, keeping
+from project_files import (
+    GIT_LISTING,
+    KEPT,
+    MCP_FILES,
+    SKILL_SUBMODULES,
+    keep,
+    keeping,
+)
 
 NO_CHANGE = "no change"
 MAX_SMALL_LINES = 20
@@ -369,38 +375,31 @@ def _is_dependency_file(path: PurePosixPath) -> bool:
     )
 
 
-def _ci_dependency_bot() -> bool:
-    from pr_text import DEPENDENCY_BOTS
-
-    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get(
-        "GITHUB_EVENT_NAME"
-    ) not in {"pull_request", "pull_request_target"}:
-        return False
-    event_path = os.environ.get("GITHUB_EVENT_PATH", "")
-    if not event_path:
-        return False
-    try:
-        event = json.loads(Path(event_path).read_text())
-    except (OSError, ValueError):
-        return False
-    pull = event.get("pull_request") if isinstance(event, dict) else None
-    user = pull.get("user") if isinstance(pull, dict) else None
-    login = user.get("login") if isinstance(user, dict) else None
-    return isinstance(login, str) and login in DEPENDENCY_BOTS
+def _bump_candidate(name: str) -> bool:
+    """A first look by path alone: a dependency file, an MCP file or a skill submodule."""
+    return (
+        _is_dependency_file(PurePosixPath(name))
+        or name in MCP_FILES
+        or name.startswith(SKILL_SUBMODULES)
+    )
 
 
-def dependency_bot_needs_no_plan(changed: set[str], explicit_stage: bool) -> bool:
-    """Exempt verified dependency bots in CI when every changed file is a dependency manifest or lockfile."""
+def dependency_bump_needs_no_plan(
+    root: Path, base: str | None, changed: set[str], explicit_stage: bool
+) -> bool:
+    """A change of only dependency versions or pins needs no plan, whoever made it; every CI gate still runs on it."""
     if (
         explicit_stage
+        or base is None
         or not changed
-        or not _ci_dependency_bot()
-        or not all(_is_dependency_file(PurePosixPath(name)) for name in changed)
+        or not all(_bump_candidate(name) for name in changed)
     ):
         return False
-    print(
-        "Plan: dependency bot changed only dependency manifests/lockfiles; no plan needed."
-    )
+    from dependency_versions import versions_only
+
+    if not versions_only(root, base, changed):
+        return False
+    print("Plan: only dependency versions or pins changed; no plan needed.")
     return True
 
 

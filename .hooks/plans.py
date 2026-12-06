@@ -799,7 +799,7 @@ def validate_plans(
     root: Path, base: str | None = None, stage: str | None = None
 ) -> str:
     from change_size import (
-        dependency_bot_needs_no_plan,
+        dependency_bump_needs_no_plan,
         judged_plans,
         judged_point,
         plan_not_needed,
@@ -815,10 +815,10 @@ def validate_plans(
         raise ValueError("Cannot verify plan scope; fetch or supply a valid Git --base")
     if stage is None:
         stage = "Draft" if planning_only(root, changed) else "Complete"
-    # Unrelated open plans must not block a verified Hard Eng update branch or dependency bot PR.
+    # Unrelated open plans must not block a verified Hard Eng update branch or a dependency version bump.
     if update_needs_no_plan(
         root, base, changed, explicit_stage
-    ) or dependency_bot_needs_no_plan(changed, explicit_stage):
+    ) or dependency_bump_needs_no_plan(root, base, changed, explicit_stage):
         return stage
     changed, paths, applicable = judged_plans(root, base, changed)
     unchanged_plan_test_problem(

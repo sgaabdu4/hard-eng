@@ -120,7 +120,8 @@ def apply_repairs(
 def repin_mcp(root: Path) -> list[str]:
     """Move each existing Marionette MCP entry to the locked marionette_flutter version; add none."""
     from agy_plugins import plugin_mcp_files
-    from mcp_setup import MCP_FILES, marionette_server
+    from mcp_setup import marionette_server
+    from project_files import MCP_FILES
 
     server = marionette_server(root) or {}
     args = server.get("args")

@@ -77,6 +77,7 @@
   "tests/test_deno_guards.py": 10102,
   "tests/test_deno_jscpd.py": 918,
   "tests/test_dependency_bump.py": 3000,
+  "tests/test_dependency_versions.py": 2300,
   "tests/test_deployment_and_shell_gates.py": 368,
   "tests/test_derived_copies.py": 1366,
   "tests/test_direct_commands.py": 333,
