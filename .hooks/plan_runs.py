@@ -153,6 +153,19 @@ def ux_proof_errors(
     return errors
 
 
+def _answer_errors(
+    content: str, changed: bool, age: Callable[[], bool] | None
+) -> list[str]:
+    if not changed or (
+        "Review declined:" not in content and "Decision:" not in content
+    ):
+        return []
+    from plan_texts import answer_line_errors
+
+    bad = answer_line_errors(content)
+    return bad if bad and (age is None or age()) else []
+
+
 def active_plan_errors(
     path: Path,
     content: str,
@@ -182,6 +195,7 @@ def active_plan_errors(
     errors.extend(
         plans.newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
+    errors.extend(_answer_errors(content, changed, soft))
     if status == "Complete":
         if any(
             marker.lower() != "x" for marker in plans.CHECKBOX_LABEL.findall(content)
