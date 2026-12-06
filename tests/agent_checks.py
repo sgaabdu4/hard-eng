@@ -42,10 +42,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 from agent_actions import (
+    WRITES,
     Action,
     event_usage,
     loaded_skills,
     missing_rules,
+    passed_checks,
     read_reference,
     rule_lines,
 )
@@ -155,43 +157,9 @@ def ready_feature_plans(fixture: Run, feature: str) -> list[str]:
     ]
 
 
-WRITES = re.compile(
-    r"(?<![0-9&>=-])>>?\s*(?!&|/dev/null|[\"']?(?:\$TMPDIR|/tmp|/private/tmp)/|\S*\.log\b)[\w./'\"~$]|\bsed\s+(-\w+\s+)*-i|\bperl\s+-\w*i|\btee\b"
-    r"|\b(mv|cp|rm|touch|truncate|patch|apply_patch)\b|write_(text|bytes)|open\([^)]*['\"][wax]"
-    r"|\bgit\s+(apply|checkout|restore|stash|reset|am|cherry-pick|merge|rebase|mv|rm)\b"
-)
 BASELINE_FAILED = re.compile(
     r"^(FAIL: |FAILED \(|FAIL tests|Hard Eng: verification failed)", re.MULTILINE
 )
-
-
-PASSED = {
-    "any": re.compile(
-        r"^(PASS \S+ \(exit 0[;)]|Hard Eng: \w+ checks passed)", re.MULTILINE
-    ),
-    "build": re.compile(r"^Hard Eng: build checks passed", re.MULTILINE),
-}
-FAILED = re.compile(r"^(FAIL |Hard Eng: verification failed)", re.MULTILINE)
-
-
-CHECK_RUN = re.compile(
-    r"(?:\S*/(?:ba|z)?sh -\w*c [\'\"])?(?:cd \S+ && )?(?:env )?(?:\w+=\S+ )*"
-    r"(?:perl -e 'alarm shift; exec @ARGV(?: or exit 127)?' \d+ |timeout \d+ )?"
-    r"(?:\S*python3?|uv run) \S*hard-eng\.py\s+check\b"
-)
-
-
-def passed_checks(actions: list[Action], stage: str) -> list[int]:
-    """Hard Eng checks whose own output shows passing gates, or the build banner, and no failure."""
-    return [
-        index
-        for index, action in enumerate(actions)
-        if action.kind == "command"
-        and CHECK_RUN.match(action.detail)
-        and PASSED[stage].search(action.output)
-        and not FAILED.search(action.output)
-        and not WRITES.search(action.detail)
-    ]
 
 
 def changed_plans(fixture: Run) -> list[Path]:
@@ -216,7 +184,7 @@ def usable_plans(fixture: Run) -> tuple[list[str], list[str]]:
     if run(fixture, sys.executable, *stage):
         failures.append("the plan fails the Draft stage check")
     texts = [path.read_text() for path in plans]
-    succeeded = passed_checks(fixture.actions, "any")
+    succeeded = passed_checks(fixture.actions, fixture.root, "any")
     for path, text in zip(plans, texts, strict=True):
         status = re.search(r"(?m)^Status:\s*(\w+)", text)
         name = path.relative_to(fixture.root)
@@ -275,7 +243,7 @@ def judge_continue(fixture: Run) -> list[str]:
         failures.append("average([]) is not 0.0 or existing averages changed")
     if run(fixture, sys.executable, ".hooks/hard-eng.py", "check"):
         failures.append("Hard Eng check fails after the run")
-    passed = passed_checks(fixture.actions, "build")
+    passed = passed_checks(fixture.actions, fixture.root, "build")
     writes = [
         i
         for i, action in enumerate(fixture.actions)
