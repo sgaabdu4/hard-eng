@@ -9,7 +9,6 @@ SPACING_RULES = {
     "part-drift": "Spacing",
 }
 SPACING_JS = r"""{
-const autoSide = (el, side) => String(el.computedStyleMap().get("margin-" + side)) === "auto";
 const SIDE_NAMES = SIDES_JSON;
 const MARGIN_KEYS = SIDE_NAMES.map((side) => "margin" + side[0].toUpperCase() + side.slice(1));
 const PADDING_KEYS = SIDE_NAMES.map((side) => "padding" + side[0].toUpperCase() + side.slice(1));

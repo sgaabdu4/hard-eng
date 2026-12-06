@@ -91,7 +91,7 @@ const centredItem = (h, t) => {
   const hs = info.get(h).s;
   if (!(grid ? CENTRE.test(ps.justifyContent) || CENTRE.test(hs.justifySelf === "auto" ? ps.justifyItems : hs.justifySelf) : ps.flexDirection.startsWith("row") ? CENTRE.test(ps.justifyContent) : CENTRE.test(hs.alignSelf === "auto" ? ps.alignItems : hs.alignSelf))) {
     const ml = parseFloat(hs.marginLeft) || 0;
-    if (ml <= AL.edge_min || Math.abs(ml - (parseFloat(hs.marginRight) || 0)) > AL.edge_min) return false;
+    if (ml <= AL.edge_min || Math.abs(ml - (parseFloat(hs.marginRight) || 0)) > AL.edge_min || !autoSide(h, "left") || !autoSide(h, "right")) return false;
   }
   const r = t || firstTextOf(h);
   return !!r && middleOf(p, r);
@@ -208,9 +208,13 @@ for (const table of tables) {
 
 const sameLine = (list) => list.every((it) => overlapY(it.t, list[0].t) > 0);
 const headerOf = (h) => {
-  const items = (kids.get(h) || []).map((c) => ({ c, t: firstTextOf(c) })).filter((it) => it.t && !it.t.el.closest(CONTROLISH));
+  const all = (kids.get(h) || []).map((c) => ({ c, t: firstTextOf(c) })).filter((it) => it.t && !it.t.el.closest(CONTROLISH));
+  if (all.some((it) => it.t.el.closest("h1,h2,h3,h4,h5,h6,[role=heading]"))) return null;
+  const plain = all.filter((it) => !it.t.el.closest("a[href],[role=link]"));
+  const items = plain.length && plain.length < all.length ? plain : all;
   return items.length > 1 && sameLine(items) ? items : null;
 };
+const END = /right|end/;
 const sign = (el) => el.tagName + ":" + kids.get(el).map((c) => c.tagName).join(",");
 for (const group of repeated) {
   const list = group[0].parentElement;
@@ -227,9 +231,11 @@ for (const group of repeated) {
     const match = kids.get(rows[0]).find((rc) => info.get(rc).b.left <= t.left + AL.edge_min && info.get(rc).b.right > t.left + AL.edge_min);
     const text = match && firstTextOf(match);
     if (!text || text.el.closest(CONTROLISH)) continue;
-    if (Math.abs(t.left - text.left) <= LIMITS.scale_px) continue;
-    const row = centredIn(match, text) ? info.get(match).b.left : text.left;
-    if (Math.abs(t.left - row) > LIMITS.scale_px) report({ rule: "list-header-edge", at: gist(c), header: round(t.left), row: round(row) });
+    const end = END.test(t.s.textAlign) && END.test(text.s.textAlign);
+    const head = end ? t.right : t.left;
+    if (Math.abs(head - (end ? text.right : text.left)) <= LIMITS.scale_px) continue;
+    const row = end ? text.right : centredIn(match, text) ? info.get(match).b.left : text.left;
+    if (Math.abs(head - row) > LIMITS.scale_px) report({ rule: "list-header-edge", at: gist(c), header: round(head), row: round(row) });
   }
 }
 
@@ -281,6 +287,8 @@ for (const [el, e] of box) {
   }
 }
 
+const PAGE_MARKS = "nav,aside,main,[role=banner],[role=contentinfo],[role=navigation],[role=complementary],[role=main]";
+const pageMark = (el) => el.matches(PAGE_MARKS) || ((el.tagName === "HEADER" || el.tagName === "FOOTER") && !el.parentElement.closest("article,aside,main,nav,section"));
 const cardsIn = new Map();
 for (const [el, e] of box) {
   if (e.b.height < AL.card_px) continue;
@@ -288,6 +296,7 @@ for (const [el, e] of box) {
   if (s.display.startsWith("inline") || FIELDS.has(el.tagName) || el.tagName === "BUTTON") continue;
   const up = el.parentElement && info.get(el.parentElement);
   if (!edged(s) && !(opaque(s.backgroundColor) && (!up || s.backgroundColor !== up.s.backgroundColor))) continue;
+  if (pageMark(el)) continue;
   const c = cont.get(el);
   if (!cardsIn.has(c)) cardsIn.set(c, []);
   cardsIn.get(c).push({ el, ...e.b.toJSON() });
