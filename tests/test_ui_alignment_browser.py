@@ -4,6 +4,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
+import pytest
 from measure_pages import found, measure_html, measure_page_text
 from ui_alignment import ALIGNMENT_RULES
 
@@ -409,6 +410,78 @@ def test_a_list_header_with_the_icon_gutter_passes(
     )
 
 
+@pytest.mark.parametrize(
+    "bar",
+    [
+        "<div class=bar><h2>Recent orders</h2><span>12 items</span></div>",
+        "<div class=bar><span>Recent orders</span><a href=#>View all</a></div>",
+    ],
+)
+def test_a_heading_bar_or_title_and_link_bar_above_a_list_is_not_a_column_header(
+    tmp_path: Path, site: str, browser: ModuleType, bar: str
+) -> None:
+    css = (
+        ICON_ROWS + ".bar{display:flex;justify-content:space-between}.bar h2{margin:0}"
+    )
+    record = measure_html(tmp_path, site, browser, bar + ROWS, css)
+    assert found(record, "list-header-edge") == []
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "<h2>Team</h2><div class=head><span>Name</span><span>Role</span></div>",
+        "<div class=head><span><a href=#>Name</a></span><span><a href=#>Role</a></span></div>",
+    ],
+)
+def test_a_column_header_of_links_or_under_a_heading_is_still_found(
+    tmp_path: Path, site: str, browser: ModuleType, head: str
+) -> None:
+    record = measure_html(tmp_path, site, browser, head + ROWS, ICON_ROWS)
+    items = found(record, "list-header-edge")
+    assert [(item["header"], item["row"]) for item in items] == [(24, 62)]
+
+
+AMOUNTS = (
+    ".head,.rows li{display:flex}.head span,.rows li span{width:160px}"
+    ".rows{list-style:none;margin:0;padding:0}.end{text-align:right}.pad{padding-right:12px;box-sizing:border-box}"
+)
+
+
+def amount_rows(header: str, cell: str) -> str:
+    rows = "".join(
+        f"<li><span>{name}</span><span class='{cell}'>{amount}</span></li>"
+        for name, amount in (("Ann", "$12"), ("Bo", "$1,250"))
+    )
+    head = (
+        f"<div class=head><span>Name</span><span class='{header}'>Amount</span></div>"
+    )
+    return f"{head}<ul class=rows>{rows}</ul>"
+
+
+def test_a_right_aligned_list_column_under_a_right_aligned_header_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = amount_rows("end", "end")
+    record = measure_html(tmp_path, site, browser, body, AMOUNTS)
+    assert found(record, "list-header-edge") == []
+
+
+def test_a_right_aligned_list_column_off_its_header_or_under_a_left_header_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    off = measure_html(
+        tmp_path, site, browser, amount_rows("end", "end pad"), AMOUNTS, name="off"
+    )
+    assert [(i["header"], i["row"]) for i in found(off, "list-header-edge")] == [
+        (344, 332)
+    ]
+    left = measure_html(
+        tmp_path, site, browser, amount_rows("", "end"), AMOUNTS, name="left"
+    )
+    assert [i["header"] for i in found(left, "list-header-edge")] == [184]
+
+
 def test_a_table_header_gives_no_list_header_finding(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -568,3 +641,69 @@ def test_a_short_inline_button_above_a_card_passes(
         found(measure_html(tmp_path, site, browser, body, css), "stacked-card-edges")
         == []
     )
+
+
+SHELL = (
+    "<!doctype html><html lang=en><title>T</title><style>"
+    "body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}"
+    ".top,.foot{min-height:64px;background:#1d2a44;color:#fff;padding:0 24px}"
+    ".page{max-width:800px;margin:0 auto;min-height:200px;border:1px solid #ccc;padding:24px}"
+    "{css}</style><body>{body}</body>"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<header class=top>Brand</header><main class=page>Body</main><footer class=foot>Foot</footer>",
+        "<div role=banner class=top>Brand</div><div role=main class=page>Body</div><div role=contentinfo class=foot>Foot</div>",
+        "<nav class=top>Links</nav><aside class=page>Side</aside>",
+        "<div role=navigation class=top>Links</div><div role=complementary class=page>Side</div>",
+    ],
+)
+def test_page_landmarks_of_different_widths_are_not_stacked_cards(
+    tmp_path: Path, site: str, browser: ModuleType, body: str
+) -> None:
+    page = SHELL.replace("{css}", STACK).replace("{body}", body)
+    record = measure_page_text(tmp_path, site, browser, page)
+    assert found(record, "stacked-card-edges") == []
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        (
+            "<div class=row><div class='card fit'>Short summary</div></div>"
+            "<div class='card two'><div>Left cell</div><div>Right cell</div></div>"
+        ),
+        "<article><header class='card fit'>Short title</header><div class=card>Full width</div></article>",
+    ],
+)
+def test_cards_inside_a_landmark_page_and_a_painted_article_header_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType, inner: str
+) -> None:
+    body = f"<header class=top>Brand</header><main class=page>{inner}</main>"
+    page = SHELL.replace("{css}", STACK).replace("{body}", body)
+    items = found(
+        measure_page_text(tmp_path, site, browser, page), "stacked-card-edges"
+    )
+    assert len(items) == 1 and items[0]["left"] == 0
+
+
+INSET = (
+    ".box{border:1px solid #ccc;margin-bottom:8px}.col{display:flex;flex-direction:column}"
+    ".col p{margin:0;text-align:justify}.fixed{margin:0 12px!important}"
+    ".auto{width:calc(100% - 24px);margin:0 auto!important}"
+)
+WORDS = " ".join(["Steady wording that wraps across the line"] * 8)
+
+
+def test_text_with_fixed_equal_margins_is_judged_and_auto_margins_stay_centred(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = "".join(
+        f"<div class=box><div class=col><p>Plain line</p><p class={kind}>{kind.title()} {WORDS}</p></div></div>"
+        for kind in ("fixed", "auto")
+    )
+    record = measure_html(tmp_path, site, browser, body, INSET)
+    assert near(record) == [[25, 37]]

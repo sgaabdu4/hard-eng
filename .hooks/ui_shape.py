@@ -104,6 +104,7 @@ const firstTextOf = memo((el) => {
   }
   return null;
 });
+const autoSide = (el, side) => String(el.computedStyleMap().get("margin-" + side)) === "auto";
 const hasText = memo((el) => { for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) return true; return false; });
 const LANDMARKS = "main,nav,aside,header,footer,[role=main],[role=navigation],[role=region]";
 const cont = new Map();
