@@ -280,9 +280,14 @@ def test_every_tool_path_shares_one_shell_install(
         )
 
     no_provision(monkeypatch, tmp_path / "shared")
+    browsers = tmp_path / "home/.agent-browser/browsers"
+    (browsers / "chrome-1.0.0.0").mkdir(parents=True)
     for tool in [*tools, *tools, *tools]:
         monkeypatch.setattr(shutil, "which", functools.partial(found_at, tool))
         assert browser.ensure_tool() == str(tool)
+        (browsers / "chrome-2.0.0.0").mkdir(exist_ok=True)
+    assert not (browsers / "chrome-1.0.0.0").exists()
+    assert (browsers / "chrome-2.0.0.0").is_dir()
     clock = tmp_path / "shared/browser-refreshed"
     started = clock.stat().st_mtime
     os.utime(clock, (started - 3600,) * 2)

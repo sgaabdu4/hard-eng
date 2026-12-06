@@ -1,12 +1,14 @@
-"""The pinned headless shell that every browser step runs on: its path and its checked install."""
+"""The pinned headless shell that every browser step runs on: its path, its checked install, and the removal of old browser copies."""
 
 import hashlib
 import platform
+import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
-from tool_setup import SHELL_SHA256, SHELL_VERSION
+from tool_setup import SHELL_SHA256, SHELL_VERSION, TOOL_VERSIONS
 
 SHELL = "chrome-headless-shell"
 SHELL_URL = "https://storage.googleapis.com/chrome-for-testing-public/{version}/{platform}/chrome-headless-shell-{platform}.zip"
@@ -81,3 +83,57 @@ def install_shell(timeout: float) -> bool:
                     (unpacked / item.filename).chmod(mode)
         unpacked.rename(folder)
     return True
+
+
+def running_commands() -> list[str] | None:
+    try:
+        done = subprocess.run(
+            ["ps", "-axww", "-o", "command="],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.splitlines() if done.returncode == 0 else None
+
+
+def in_use(path: Path, commands: Iterable[str]) -> bool:
+    forms = {f"{path}/", f"{path.resolve()}/"}
+    return any(form in command for command in commands for form in forms)
+
+
+def remove_old_copies(
+    folder: Path, keep: str, commands: list[str], gone: list[Path]
+) -> None:
+    """Remove each copy in the folder other than the kept name that no running process runs from; a link left pointing at nothing goes too."""
+    if not folder.is_dir():
+        return
+    copies = sorted(folder.iterdir())
+    for copy in copies:
+        if copy.name == keep or copy.is_symlink() or not copy.is_dir():
+            continue
+        if not in_use(copy, commands):
+            shutil.rmtree(copy, ignore_errors=True)
+            gone.append(copy)
+    for link in copies:
+        if link.is_symlink() and not link.exists():
+            link.unlink()
+
+
+def remove_old_browsers(
+    tool: str, markers: Path, commands: list[str] | None = None
+) -> list[Path]:
+    """Every browser copy but the pinned shell, and every agent-browser version but the pinned one, unless a running process uses it. Older Hard Eng revisions skip their Chrome install while their marker stands, so the markers go too."""
+    found = running_commands() if commands is None else commands
+    gone: list[Path] = []
+    if found is None:
+        return gone
+    remove_old_copies(browsers_folder(), f"{SHELL}-{SHELL_VERSION}", found, gone)
+    version = Path(tool).parent.parent
+    if version.name == TOOL_VERSIONS["agent-browser"]:
+        remove_old_copies(version.parent, version.name, found, gone)
+    for marker in markers.glob("browser-chrome-*"):
+        marker.unlink(missing_ok=True)
+    return gone

@@ -260,11 +260,11 @@ def output_folder(root: Path) -> Path:
 
 
 def ensure_tool() -> str:
-    """Install agent-browser and the pinned headless shell when missing, else reuse them offline; look for a newer agent-browser once a day."""
+    """Install agent-browser and the pinned headless shell when missing, else reuse them offline; look for a newer agent-browser once a day, and remove old browser copies after an install."""
     import fcntl
     from contextlib import redirect_stdout
 
-    from browser_engine import install_shell
+    from browser_engine import install_shell, remove_old_browsers
     from tool_setup import package_spec, provision_batch, shared_tool_folder
 
     stamp = shared_tool_folder() / "browser-refreshed"
@@ -288,7 +288,8 @@ def ensure_tool() -> str:
             tool = shutil.which(TOOL)
             if tool is None:
                 raise ValueError(f"{TOOL} is not on PATH after its install")
-            install_shell(TIMEOUT)
+            if install_shell(TIMEOUT) or due:
+                remove_old_browsers(tool, stamp.parent)
             if due:
                 stamp.touch()
     return tool
