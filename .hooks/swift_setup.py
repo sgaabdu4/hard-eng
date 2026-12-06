@@ -107,19 +107,25 @@ def unchanged_starters(files: Iterable[Path]) -> set[Path]:
     }
 
 
-def flutter_apps(root: Path, files: list[Path]) -> list[str]:
+def flutter_apps(
+    root: Path, files: list[Path], manifests: set[tuple[str, str]] | None = None
+) -> list[str]:
     from project_setup import dependency_command
 
+    found = package_manifests(root, files) if manifests is None else manifests
     return sorted(
         path
-        for path, language in package_manifests(root, files)
+        for path, language in found
         if language == "dart"
         and dependency_command(root / path, "dart")[0] == "flutter"
     )
 
 
 def swift_projects(
-    root: Path, files: list[Path] | None = None, names: list[str] | None = None
+    root: Path,
+    files: list[Path] | None = None,
+    names: list[str] | None = None,
+    manifests: set[tuple[str, str]] | None = None,
 ) -> dict[str, SwiftProject]:
     """Platform folders of Flutter apps that hold an Xcode project and authored Swift."""
     files = repository_files(root) if files is None else files
@@ -127,7 +133,7 @@ def swift_projects(
         names = [str(path.relative_to(root)) for path in files]
     authored = set(names) - generated_sources(root, names)
     found: dict[str, SwiftProject] = {}
-    for app in flutter_apps(root, files):
+    for app in flutter_apps(root, files, manifests):
         for platform in PLATFORMS:
             base = Path(app) / platform
             if str(base / "Runner.xcodeproj/project.pbxproj") not in authored:
@@ -253,10 +259,14 @@ def add_swift_groups(root: Path, config: GateConfig) -> None:
 
 
 def require_swift_groups(
-    root: Path, config: GateConfig, files: list[Path], names: list[str] | None = None
+    root: Path,
+    config: GateConfig,
+    files: list[Path],
+    names: list[str] | None,
+    manifests: set[tuple[str, str]],
 ) -> None:
     declared = {str(Path(group["path"])): group for group in config["packages"]}
-    projects = swift_projects(root, files, names)
+    projects = swift_projects(root, files, names, manifests)
     for path, group in declared.items():
         if (
             group.get("language") == "swift"

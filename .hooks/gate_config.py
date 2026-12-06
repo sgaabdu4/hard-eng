@@ -760,7 +760,7 @@ def validate_required_checks(
     from dependency_graph import require_shared_roles
     from swift_setup import require_swift_groups
 
-    require_swift_groups(root, config, files, relative if listed else None)
+    require_swift_groups(root, config, files, relative if listed else None, manifests)
     # Session start keeps its speed: `check` alone judges what this round added.
     require_listed_sources(root, config["packages"], files, python_only=starting)
     basic = not config["packages"] and not manifests
