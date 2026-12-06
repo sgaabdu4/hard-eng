@@ -63,6 +63,7 @@ Decisions:
 - [x] Freshness runs again on a new day, a changed lockfile or a changed index → `tests/test_gate_cache.py::test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index`
 - [x] Freshness of a workspace member runs again when the workspace lockfile above it changes → `tests/test_gate_cache.py::test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_changes`
 - [x] A role outside the cached set always runs, secret scans included → `tests/test_gate_cache.py::test_a_role_outside_the_cached_set_always_runs`
+- [x] A skip belongs to the gate run that decided it, since two gates may share a path and name → `tests/test_gate_cache.py::test_a_skip_belongs_to_the_gate_run_that_decided_it`
 - [x] A hook that runs no cached gate never loads the cache → `tests/test_gate_cache.py::test_a_hook_that_runs_no_cached_gate_never_loads_the_cache`
 - [x] A change behind a listed link runs the gate → `tests/test_gate_cache.py::test_a_change_behind_a_listed_link_runs_the_gate`
 - [x] A docs-only change keeps a file with content in the scan, so the report still holds source → `tests/test_gate_cache.py::test_a_docs_change_keeps_a_file_with_content_in_the_scan`

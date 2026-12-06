@@ -360,7 +360,7 @@ def test_a_role_outside_the_cached_set_always_runs(
             tmp_path, (group, gate), ["tool", "."], (tmp_path, None), False, 0.0
         )
         assert command == ["tool", "."]
-    assert f"./{role}" not in gate_cache.RECORDS
+    assert gate_cache.DECISION.record is None
 
 
 PROBE = """
@@ -447,3 +447,31 @@ def test_a_scan_whose_result_reads_more_than_the_named_inputs_is_not_cached(
 
     with pytest.raises(ValueError, match="cannot name"):
         gate_cache.rule_material([option, "--json"], tmp_path, "1.187.0")
+
+
+def test_a_skip_belongs_to_the_gate_run_that_decided_it(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    import gate_cache
+
+    assert not semgrep.run(runner)
+    (runner.ROOT / "coverage/semgrep.json").unlink()
+    group: Group = {"path": ".", "checks": [SECURITY]}
+    decided: list[bool] = []
+
+    def decide() -> None:
+        command = gate_cache.cached_command(
+            runner.ROOT,
+            (group, SECURITY),
+            list(semgrep.scans[0]),
+            (runner.ROOT, None),
+            False,
+            0.0,
+        )
+        decided.append(command is None)
+
+    other = threading.Thread(target=decide)
+    other.start()
+    other.join()
+    assert decided == [True]
+    assert not gate_cache.skipped()

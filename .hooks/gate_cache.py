@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,8 +36,7 @@ SITE = (
     "import sys, sysconfig; print(sysconfig.get_paths()['purelib']); print(sys.version)"
 )
 TOOL_IDENTITIES: dict[tuple[str, ...], str | None] = {}
-HITS: set[str] = set()
-RECORDS: dict[str, Callable[[], None]] = {}
+DECISION = threading.local()
 UNNAMED = (
     OSError,
     ValueError,
@@ -159,15 +159,15 @@ def cached_command(
     """The command to run, or None when a pass with these exact inputs is recorded; a miss leaves the record of its pass to the gate's final verdict. A related-only run, a shard or a recording is never cached."""
     group, gate = check
     directory, report = paths
+    DECISION.hit, DECISION.record = False, None
     if unshared or gate.get("part") or not cached_role(gate):
         return command
     cache = plan(root, group, gate, command, directory)
-    name = f"{group['path']}/{gate['name']}"
     if cache is None or not cache.hit:
         if cache is not None:
-            RECORDS[name] = partial(cache.record, report)
+            DECISION.record = partial(cache.record, report)
         return command if cache is None else cache.command
-    HITS.add(name)
+    DECISION.hit = True
     print(
         f"PASS {gate['name']} (inputs unchanged since a passing run, cache key "
         f"{cache.key}; elapsed {time.monotonic() - started:.3f}s) @ {group['path']}",
@@ -176,17 +176,18 @@ def cached_command(
     return None
 
 
-def skipped(name: str) -> bool:
-    """True once for a gate that a recorded pass skipped."""
-    if name not in HITS:
-        return False
-    HITS.discard(name)
-    return True
+def skipped() -> bool:
+    """True once when this thread's gate run was skipped by a recorded pass; a decision belongs to the thread that runs its gate, as two gates may share a path and name."""
+    hit = getattr(DECISION, "hit", False)
+    DECISION.hit = False
+    return hit
 
 
-def settle(name: str, failed: bool) -> None:
-    """Record the pass of a run that the gate's final verdict passed."""
-    if (record := RECORDS.pop(name, None)) and not failed:
+def settle(failed: bool) -> None:
+    """Record the pass of this thread's gate run when its final verdict passed."""
+    record = getattr(DECISION, "record", None)
+    DECISION.record = None
+    if record is not None and not failed:
         record()
 
 
