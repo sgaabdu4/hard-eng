@@ -47,6 +47,16 @@ def fake_capture(root: Path, argv: list[str], opened: list[str]) -> int:
     return 0
 
 
+def fake_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Fake captures on a host whose Chrome sandbox can start, so a CI runner's user namespace limit does not refuse them."""
+    opened: list[str] = []
+    monkeypatch.setattr(browser, "USERNS_LIMIT", tmp_path / "no-userns-limit")
+    monkeypatch.setattr(
+        browser, "capture", functools.partial(fake_capture, opened=opened)
+    )
+    return opened
+
+
 def fake_reviewer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, images: int) -> str:
     tools = os.environ["PATH"]
     (tmp_path / "bin").mkdir()
@@ -78,10 +88,7 @@ def test_look_prepare_takes_every_missing_capture_and_the_look_so_the_push_check
     clear_ci(monkeypatch)
     root = three_route_plans(tmp_path / "work")
     tools = fake_reviewer(tmp_path, monkeypatch, 9)
-    opened: list[str] = []
-    monkeypatch.setattr(
-        browser, "capture", functools.partial(fake_capture, opened=opened)
-    )
+    opened = fake_browser(tmp_path, monkeypatch)
     command = ["prepare", "--url", "http://127.0.0.1:9/", "--host", "claude"]
 
     assert look.look_main(root, command) == 1
@@ -115,10 +122,7 @@ def test_look_prepare_passes_the_saved_sign_in_so_a_signed_in_route_passes_the_p
     assert problem is not None
     assert "--state .hard-eng/browser/state/staff.json`" in problem
     tools = fake_reviewer(tmp_path, monkeypatch, 3)
-    opened: list[str] = []
-    monkeypatch.setattr(
-        browser, "capture", functools.partial(fake_capture, opened=opened)
-    )
+    opened = fake_browser(tmp_path, monkeypatch)
     command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
 
     assert look.look_main(root, command) == 1
@@ -141,10 +145,7 @@ def prepared(
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
     fake_reviewer(tmp_path, monkeypatch, images)
-    opened: list[str] = []
-    monkeypatch.setattr(
-        browser, "capture", functools.partial(fake_capture, opened=opened)
-    )
+    opened = fake_browser(tmp_path, monkeypatch)
     routes = [part for route in real for part in ("--route", route)]
     command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude", *routes]
     assert look.look_main(root, command) == 0
