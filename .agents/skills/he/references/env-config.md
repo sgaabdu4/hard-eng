@@ -45,6 +45,19 @@ Reference specification for [HE-ENV-CONFIG](requirements.md#he-env-config).
 - Tests, test-support/fixture/mock folders, `scripts/`, `tool/`/`tools/`, build configs (`next.config.*`, `vite.config.*`, `wrangler.*`, etc.), generated/vendored files, comments, string literals (for env-read scanning), and `.hooks/`/`.agents/`/`.claude/` are exempt.
 - Declare `shipping.config_owners` in `hard-eng.gates.json` using exact paths or single-segment filename-anchored globs (such as `apps/*/src/config.ts` or `functions/*/lib/config.dart`, where `*` never crosses `/`). Double-star `**` globs, filename wildcards (`src/*.ts`), unmatched globs, and globs covering every production source file in a multi-file package are refused. Explicit `shipping.config_owners` allows intentional multi-file splits (such as `config/client.ts` + `config/server.ts`); without `shipping.config_owners`, at most one canonical config file per package is exempt from env-read and hard-coded value checks.
 
+## Local stack
+
+- Applies when the check is active and the project tracks a backend config: `supabase/config.toml` or `supabase/config.jsonc` (Supabase), or `appwrite.json` or `appwrite.config.json` (Appwrite). Files in test or fixture folders do not count.
+- `scripts/local-stack.sh` is the one local start command; run it with `sh` from the repository root. It starts the backend in Docker, applies migrations and seed data, and serves the app with `environments/local.json`. With the argument `e2e`, it starts the backend, runs `python3 .hooks/hard-eng.py local-stack smoke` (it checks the backend values in `local.json`), then runs the project's whole E2E suite with `APP_ENVIRONMENT_FILE=environments/local.json` instead of serving the app. The app's config owner reads the file that `APP_ENVIRONMENT_FILE` names.
+  - Supabase: it runs `supabase start` (a new database gets migrations and seed data) and `supabase migration up` (an existing database gets new migrations). For `e2e`, it passes the output of `supabase status -o json` with `--supabase-status` (`-` reads stdin), because the local gateway accepts any key: the value check compares the Supabase URL and publishable key in `local.json` with the running stack, then reads `<url>/rest/v1/`.
+  - Appwrite: the value check reads `<endpoint>/health/version`, then `<endpoint>/locale/codes` with the project ID from `local.json`, and expects 200 from both.
+  - Appwrite: the script runs `docker compose -f <file> up` on a tracked self-hosted compose file whose every image has a pinned version, then pushes the schema with the Appwrite CLI.
+  - The CLI version is exact: in the script (`aqua:supabase/cli@3.5.0`, `appwrite-cli@28.19.0`), in `mise.toml`, or in `package.json`.
+- The E2E suite is the root `package.json` script `test:e2e` (else `e2e`), run with `bun run`, or Flutter tests in `integration_test/`, run with `flutter test integration_test`. The script runs that command. A project with neither has a finding.
+- The root README names `scripts/local-stack.sh`.
+- A CI job runs `scripts/local-stack.sh` with the argument `e2e` (a line in `.github/workflows/*.yml`, `.gitlab-ci.yml` or `.gitlab/*.yml`; comment lines do not count).
+- The check reads files only. It starts no container.
+
 ## Commands
 
 - Full checks enforce the whole repository automatically.

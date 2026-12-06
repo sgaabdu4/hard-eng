@@ -306,8 +306,10 @@ def env_config_findings(
     root: Path,
     names: list[str] | None = None,
     texts: dict[str, str] | None = None,
+    *,
+    stack: bool = True,
 ) -> list[str]:
-    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive."""
+    """Run all whole-project HE-ENV-CONFIG checks; empty list when clean or inactive. The edit hook skips the local stack rules, which read the script, README and CI files."""
     from env_config_dotenv import dotenv_findings
     from env_config_scan import scan_source_findings
     from whole_project import listed_names, text_files
@@ -336,6 +338,10 @@ def env_config_findings(
     )
     findings.extend(dotenv_findings(root, all_names, dotenv_envs))
     findings.extend(scan_source_findings(root, all_names, all_texts, parsed, owners))
+    if stack:
+        from local_stack import local_stack_findings
+
+        findings.extend(local_stack_findings(all_names, all_texts))
     return findings
 
 
@@ -410,7 +416,7 @@ def env_config_quick_check(
     if not has_env_dir and not has_shipping:
         return
     if any(_is_config_path(name) for name in changed):
-        found = env_config_findings(root)
+        found = env_config_findings(root, stack=False)
     else:
         from env_config_scan import is_exempt_source
 

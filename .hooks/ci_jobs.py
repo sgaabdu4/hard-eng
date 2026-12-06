@@ -108,6 +108,14 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "env-config",
         help="Check modular per-environment config, secret hygiene, and config owners (HE-ENV-CONFIG)",
     )
+    stack = add_parser(
+        "local-stack",
+        help="Smoke-test the running local backend with environments/local.json (HE-ENV-CONFIG)",
+    )
+    stack.add_argument("action", choices=["smoke"])
+    stack.add_argument(
+        "--supabase-status", help="Output of `supabase status -o json`; - reads stdin"
+    )
 
 
 def add_scope_options(checks: ArgumentParser) -> None:
