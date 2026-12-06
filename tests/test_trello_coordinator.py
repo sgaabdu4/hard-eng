@@ -81,8 +81,13 @@ def test_secrets_file_must_be_ignored_and_is_found_from_a_worktree(
     result = project.run("probe")
     assert result.code == 0, result.text
     assert result.payload["account"] == "owner"
+    refused_check = project.run("check")
+    assert refused_check.code == 1
+    assert "not in a worktree" in str(refused_check.payload["error"])
+    monkeypatch.chdir(project.main)
     assert project.run("check").code == 0
     assert (project.state / "state.json").is_file()
+    monkeypatch.chdir(worktree)
     (project.main / ".env.trello.local").write_text(f"TRELLO_KEY={KEY}\n")
     missing = project.run("probe")
     assert "TRELLO_TOKEN" in str(missing.payload["error"])
@@ -207,6 +212,8 @@ def test_check_reports_every_missed_item(project: Project) -> None:
         "overdue": {"9"},
         "realCases": {"11"},
         "idle": {"1", "2", "5"},
+        "mergedInDoing": set(),
+        "unresolvedErrors": set(),
     }
     assert {name: refs(items) for name, items in report.items()} == expected
     owner = report["owner"][0]
@@ -842,7 +849,7 @@ def first_cells(section: str) -> list[str]:
 def test_every_report_list_has_a_run_action(mods: Mods) -> None:
     rules = sections((SKILL / "references/run.md").read_text())["Report lists"]
     acted = {name for cell in first_cells(rules) for name in re.findall(r"\w+", cell)}
-    assert acted == set(mods.report.FIELDS)
+    assert acted == {*mods.report.FIELDS, "mergedInDoing", "unresolvedErrors"}
 
 
 def test_cli_matches_the_reference_contract(mods: Mods) -> None:

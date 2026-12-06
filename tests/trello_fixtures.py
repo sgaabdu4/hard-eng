@@ -1,6 +1,7 @@
 import dataclasses
 import importlib
 import json
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
@@ -18,6 +19,19 @@ def load_claim() -> ModuleType:
 
 def fixed_now() -> datetime:
     return NOW
+
+
+def serve_pulls(
+    pulls: list[dict[str, object]],
+) -> Callable[[Path], list[dict[str, object]]]:
+    def read(_root: Path) -> list[dict[str, object]]:
+        return pulls
+
+    return read
+
+
+def load_health() -> ModuleType:
+    return importlib.import_module("trello_board.health")
 
 
 def origin_of(project: Project) -> Path:
@@ -82,4 +96,5 @@ def make_project(
     monkeypatch.chdir(main)
     monkeypatch.setattr(mods.api, "transport", fake)
     monkeypatch.setattr(mods.api, "pause", waits.append)
+    monkeypatch.setattr(load_health(), "merged_pulls", serve_pulls([]))
     return Project(main, fake, mods, capsys, waits, real)

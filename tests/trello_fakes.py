@@ -352,7 +352,7 @@ class Project:
         assert result.code == 0, result.text
         found: dict[str, list[dict[str, str]]] = {}
         for name, items in result.payload.items():
-            if name == "runId":
+            if name in {"runId", "healthy", "notChecked"}:
                 continue
             assert isinstance(items, list), name
             found[name] = [{k: str(v) for k, v in item.items()} for item in items]
