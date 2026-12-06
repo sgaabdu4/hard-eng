@@ -281,29 +281,35 @@ def test_setup_writes_an_appwrite_script_only_beside_a_pinned_compose_file(
     assert _named_by_the_check(tmp_path) == []
 
 
+def _appwrite_start_script(root: Path, config: str) -> str:
+    """The planned start script of a Flutter project on a local Appwrite stack with this config."""
+    import local_stack_setup
+
+    _project(root, "appwrite.config.json")
+    _write(root, "appwrite.config.json", config)
+    _write(root, "integration_test/app_test.dart", "void main() {}\n")
+    _write(root, "pubspec.yaml", "name: app\n")
+    _write(
+        root,
+        "appwrite/docker-compose.yml",
+        "services:\n  appwrite:\n    image: appwrite/appwrite:2.7.5\n",
+    )
+    _write(root, "appwrite/.env.example", '_APP_HTTP_PORT="58080"\n')
+    changes: dict[str, str] = {}
+    local_stack_setup.plan_local_stack(root, changes)
+    return changes["scripts/local-stack.sh"]
+
+
 def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
     tmp_path: Path,
 ) -> None:
     import os
     import stat
 
-    import local_stack_setup
     from local_stack_layout import local_appwrite_server
     from tool_setup import TOOL_VERSIONS
 
-    _project(tmp_path, "appwrite.config.json")
-    _write(tmp_path, "appwrite.config.json", '{"projectId": "zzlocal"}\n')
-    _write(tmp_path, "integration_test/app_test.dart", "void main() {}\n")
-    _write(tmp_path, "pubspec.yaml", "name: app\n")
-    _write(
-        tmp_path,
-        "appwrite/docker-compose.yml",
-        "services:\n  appwrite:\n    image: appwrite/appwrite:2.7.5\n",
-    )
-    _write(tmp_path, "appwrite/.env.example", '_APP_HTTP_PORT="58080"\n')
-    changes: dict[str, str] = {}
-    local_stack_setup.plan_local_stack(tmp_path, changes)
-    script = changes["scripts/local-stack.sh"]
+    script = _appwrite_start_script(tmp_path, '{"projectId": "zzlocal"}\n')
     assert (
         "(umask 077 && printf '%s\\n' \"$key\" > .local-stack/appwrite-key)" in script
     )
@@ -342,6 +348,54 @@ def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
     assert served.stdout == (
         f"mcp-server-appwrite@{pin} http://localhost:58080/v1 zzlocal zzlocalkey\n"
     )
+
+
+FAKE_APPWRITE_TOOLS = {
+    "docker": "#!/bin/sh\nexit 0\n",
+    "curl": '#!/bin/sh\necho \'{"secret":"zzkey"}\'\n',
+    "openssl": "#!/bin/sh\necho 0123\n",
+    "flutter": "#!/bin/sh\nexit 0\n",
+    "bun": (
+        "#!/bin/sh\n"
+        'case "$*" in *" client "*) ;; *) exit 0 ;; esac\n'
+        "target=appwrite.config.json\n"
+        'for a; do [ "$prev" != --config-file ] || target=$a; prev=$a; done\n'
+        '[ -f "$target" ] || exit 0\n'
+        "python3 -c 'import json, sys; p = sys.argv[1]; "
+        'json.dump(json.load(open(p)), open(p, "w"), indent=4)\' "$target"\n'
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "original", ['{\n  "projectId": "zzlocal"\n}\n', '{\n    "projectId": "zzlocal"\n}']
+)
+def test_the_appwrite_start_script_keeps_the_tracked_config_bytes(
+    tmp_path: Path, original: str
+) -> None:
+    import os
+    import stat
+
+    _write(
+        tmp_path, "scripts/local-stack.sh", _appwrite_start_script(tmp_path, original)
+    )
+    for name, text in FAKE_APPWRITE_TOOLS.items():
+        tool = tmp_path / "bin" / name
+        _write(tmp_path, f"bin/{name}", text)
+        tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+    before = (tmp_path / "appwrite.config.json").read_bytes()
+    started = subprocess.run(
+        ["sh", "scripts/local-stack.sh"],
+        cwd=tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert started.returncode == 0, started.stderr
+    assert (tmp_path / "appwrite.config.json").read_bytes() == before
+    copy = json.loads((tmp_path / ".local-stack.appwrite.json").read_text())
+    assert copy["endpoint"] == "http://localhost:58080/v1"
 
 
 def test_the_write_command_adds_the_script_and_job_in_this_checkout(

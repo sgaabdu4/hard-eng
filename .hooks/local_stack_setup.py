@@ -252,8 +252,8 @@ key=$(console -d '{{"keyId":"unique()","name":"local-stack","scopes":{scopes}}}'
 rm -f .local-stack/appwrite-key
 (umask 077 && printf '%s\\n' "$key" > .local-stack/appwrite-key)
 appwrite() {{ HOME="$PWD/.local-stack" bun x appwrite-cli@{cli} "$@"; }}
-appwrite client --endpoint "$endpoint" --project-id "$project" --key "$key" > /dev/null
 python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); c["endpoint"] = sys.argv[2]; json.dump(c, open(sys.argv[3], "w"), indent=2)' {config} "$endpoint" .local-stack.appwrite.json
+appwrite client --endpoint "$endpoint" --project-id "$project" --key "$key" --config-file .local-stack.appwrite.json > /dev/null
 appwrite push all --all --force --config-file .local-stack.appwrite.json
 if [ "${{1:-}}" = e2e ]; then
   python3 .hooks/hard-eng.py local-stack smoke
