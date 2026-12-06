@@ -787,6 +787,58 @@ def test_a_landmark_the_measure_leaves_out_is_not_a_container(
     assert [b - a for a, b in repro_near(tmp_path, site, browser, body)] == [12]
 
 
+FILTER = '<main><aside style="margin-left:322px;width:320px"><select style="display:block;width:200px;height:40px;padding:0 12px;border:1px solid #888;background:#fff;font:inherit"><option>All</option></select>{rows}</aside></main>'
+ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px solid transparent;background:none;font:inherit;text-align:left">{inner}</button>'
+
+
+@pytest.mark.parametrize(
+    ("rows", "edges"),
+    [
+        (ROW.format(pad=12, inner="<span>Row one</span>") * 2, []),
+        (
+            ROW.format(pad=12, inner="<div><div>Row one</div><div>Meta</div></div>")
+            * 2,
+            [],
+        ),
+        (
+            '<button style="display:block;width:calc(100% - 13px);margin-left:13px;padding:8px 12px;border:1px solid #ccc;background:none;font:inherit;text-align:left"><span>Row one</span></button>'
+            * 2,
+            [[322, 335], [335, 348]],
+        ),
+        (
+            ROW.format(
+                pad=12,
+                inner='Row one <svg width="12" height="12" aria-hidden="true"><rect width="12" height="12"/></svg>',
+            )
+            * 2,
+            [],
+        ),
+        (ROW.format(pad=7, inner="<span>Row one</span>") * 2, [[330, 335]]),
+        (
+            ROW.format(pad=0, inner='<div style="padding-left:7px">Row one</div>') * 2,
+            [[330, 335]],
+        ),
+    ],
+    ids=[
+        "transparent-row",
+        "wrapped-row",
+        "bordered-row-at-335",
+        "trailing-icon",
+        "text-at-330",
+        "wrapper-text-at-330",
+    ],
+)
+def test_text_in_a_transparent_row_button_lines_up_with_the_field_text(
+    rows: str,
+    edges: list[list[int]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    body = FILTER.format(rows=rows)
+    assert repro_near(tmp_path, site, browser, body, width=1280) == edges
+
+
 @pytest.mark.parametrize(("text_at", "edges"), [(32, []), (31, [[16, 31]])])
 def test_edges_16px_apart_pass_and_15px_apart_are_found(
     text_at: int, edges: list[list[int]], tmp_path: Path, site: str, browser: ModuleType
