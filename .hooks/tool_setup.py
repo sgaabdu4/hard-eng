@@ -70,6 +70,7 @@ TOOL_VERSIONS: dict[str, str] = {
     "jscpd": "5.4.3",
     "k6": "2.4.0",
     "lhci": "0.16.1",
+    "mcp-server-appwrite": "2.15.2",
     "mise": "2026.12.2",
     "osv-scanner": "2.7.1",
     "poetry": "2.5.2",

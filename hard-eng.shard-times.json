@@ -160,6 +160,7 @@
   "tests/test_look_reach_browser.py": 16242,
   "tests/test_look_stale.py": 540,
   "tests/test_look_weight_claims.py": 16,
+  "tests/test_mcp_environment_targets.py": 600,
   "tests/test_mcp_setup.py": 7531,
   "tests/test_memory_budget.py": 736,
   "tests/test_merge_landing.py": 2534,

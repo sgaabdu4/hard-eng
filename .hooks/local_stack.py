@@ -5,9 +5,13 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from gate_config import JsonObject
 
 SCRIPT = "scripts/local-stack.sh"
+MCP_MODE = '[ "${1:-}" = mcp ]'
 START = f"sh {SCRIPT}"
 CI_RUN = f"{START} e2e"
 CI_STOP = f"{START} stop"
@@ -347,3 +351,11 @@ def local_stack_findings(names: list[str], texts: dict[str, str]) -> list[str]:
             f"no CI step runs `{CI_STOP}` after the E2E run; run it in an `if: always()` step so the job removes its stack"
         )
     return findings
+
+
+def local_appwrite_server(root: Path) -> JsonObject | None:
+    """The start script's `mcp` mode, which reads the key from the owner-only `.local-stack/appwrite-key`, so no key reaches the MCP config."""
+    script = root / SCRIPT
+    if not script.is_file() or MCP_MODE not in script.read_text():
+        return None
+    return {"command": "sh", "args": [SCRIPT, "mcp"]}

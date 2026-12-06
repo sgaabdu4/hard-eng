@@ -131,7 +131,7 @@ def test_the_table_names_every_started_tool() -> None:
     started = (
         set(PACKAGES)
         | MANAGED_PYTHON_SCANNERS
-        | {"skylos", "mise", "bun", "supabase", "appwrite-cli"}
+        | {"skylos", "mise", "bun", "supabase", "appwrite-cli", "mcp-server-appwrite"}
     )
     assert started <= set(TOOL_VERSIONS)
     assert set(TOOL_VERSIONS) <= started
