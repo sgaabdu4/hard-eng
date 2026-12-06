@@ -37,7 +37,7 @@ Authority: see the parent plan.
 
 Review carry:
 - [x] A clean review carries across a rebase onto a base that gained only Hard Eng files → `tests/test_challenge_carry.py::test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_hard_eng_files` (fails on the base).
-- [x] A review does not carry when the base gained a project file → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_gained_a_project_file`.
+- [x] A review does not carry when the base gained a project file → `tests/test_challenge_carry.py::test_a_rebase_does_not_carry_when_base_touches_connected_code_or_config`.
 - [x] A review does not carry when the base changed a review input (`AGENTS.md`, a code-review reference, `.hooks/challenge.py`, `.agents/models.json`, a file `AGENTS.md` links) → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_review_input`.
 - [x] A review does not carry when the base changed a CI or hook file (workflows, `.gitlab-ci.yml`, `.husky/pre-push`, the agent hook files, the Codex rules file, `.hooks/hard-eng.py`) → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_base_changed_a_ci_or_hook_file`.
 - [x] A review does not carry when the rebase changed one line of the change, and the changed patch never reaches the release proof → `tests/test_challenge_carry.py::test_a_review_does_not_carry_when_the_rebase_changed_one_line_of_the_change` (the proof assertion fails on the earlier order).

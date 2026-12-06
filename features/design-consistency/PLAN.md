@@ -204,5 +204,5 @@ N/A — Hard Eng has no app UI; this change adds rules that installed projects' 
 Result: Pending
 Evidence: Pending — per-slice red commits, focused tests, timing runs and the Complete gate.
 E2E: Required — `tests/test_ui_drift.py::test_ship_refuses_drift_between_two_captured_screens`: two captured screens with drifting rows in a scratch installed web project; `ship ready` refuses and names both images.
-Real service: Required — Codex and Claude reviewer CLIs: one `look` run each on the faulty and the clean scratch captures with the Craft rule; expected: Craft Fail with the radius mix, the meta-line pill and the dead space on the faulty capture, and no Craft Fail on the clean one.
+Real service: Required — Codex, Claude and Gemini (`agy`) reviewer CLIs: one `look` run each on the 1280px faulty and clean captures of `tests/fixtures/craft/`, taken fresh with the joined hooks; expected (Direction of 2026-12-05): on the faulty capture the radius mix and nested corner come from code as `radius-mix` and `nested-radius` measure findings, and the Craft item judges only `[final]` tells, so a Craft Fail, if any, names a `[final]` line such as the meta-line pill (6) or dead space (5, 8); on the clean capture 0 measure findings and no Craft Fail.
 Retro: Pending — written at task end per HE Learn.
