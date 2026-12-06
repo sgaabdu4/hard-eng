@@ -4,16 +4,29 @@ Status: Ready
 
 ## Outcome + scope
 
-The security gate (Semgrep) and the uv and Deno freshness gates keep a content-addressed record of their passes. A whole-gate hit skips the gate and prints the gate and its key. A Semgrep miss scans only the files that have no pass for the same rules, tool and bytes. CI keeps the record in the platform cache, so a PR reads its base branch's passes. No check is skipped, sampled or weakened: any input that the key cannot name means the gate runs. Non-goals: caching any other role, a new queue, any change to the gate order or to what a gate reports.
+The security gate (Semgrep) and the uv freshness gate keep a content-addressed record of their passes. A whole-gate hit skips the gate and prints the gate and its key. A Semgrep miss scans only the files that have no pass for the same rules, tool and bytes. CI keeps the record in the platform cache, so a PR reads its base branch's passes. No check is skipped, sampled or weakened: any input that the key cannot name means the gate runs. Non-goals: caching any other role, a new queue, any change to the gate order or to what a gate reports.
 
 ## Sources + coverage
 
-Sources: /Users/abid/hard-eng-wt/gate-cache-BRIEF.md (builder brief); research item 1 of the 2026-12-05 determinism findings (Semgrep 36 to 146 s and Freshness 20 to 85 s per PR, measured).
+Sources: the builder brief for this task, read in full. It quotes research item 1 (Semgrep 36 to 146 s and Freshness 20 to 85 s per PR, measured).
 Deliverables: None
+Reviewer: N/A — one small source, the builder brief.
+
+- Content key over the command, config, tool bytes, input files and environment: In scope — A changed rule pack or rules file forces a full scan
+- Only a pass is cached: In scope — A failed earlier run records nothing, so the next run scans every file
+- Per-file cache where results and rules are per file, proven on real runs: In scope — A real cached merge gives the same findings as a fresh scan, including a file that changes a finding
+- Local store under the git common dir, atomic writes, corrupt or foreign entries ignored: In scope — A corrupt or foreign entry is ignored
+- CI platform cache keyed so a PR reuses its base branch's results: In scope — The shipped workflow and the GitLab file keep the store
+- One printed line per cached skip, naming the gate and the key: In scope — An unchanged tree skips the scan and prints the gate and its key
+- Security and secret-history gates keep their strength: In scope — Changed tool bytes force a full scan
+- Secret scans and lint cached per file: In scope — A role outside the cached set always runs, secret scans included
+- No hook pays when no gate runs: In scope — A hook that runs no gate does not load the cache
+- Replay proof on this repository and one installed project: In scope — Replays on this repository and one installed project: first run, unchanged run, run after one file change
+- Tests for a changed input file, tool bytes, config, environment and a failed run: In scope — A changed environment forces a full scan
 
 ## Repository context
 
-Owners: `run_gate`, `run_limited_gate` and `run_settled` in `.hooks/gate_runner.py` (the gate run and its verdict); `semgrep_report.py` (the report checks); `freshness.py` (the day-floored verdict); `.github/hard-eng.yml` and `ci_setup.py` (the shipped workflow); `gitlab_ci.py` (the GitLab file). New owner: `.hooks/gate_cache.py` (the key, the store and the Semgrep file plan). `gate_runner.py` has 963 lines, so it gets only short calls.
+Owners: `run_gate` and `run_limited_gate` in `.hooks/gate_runner.py` (the gate run and its verdict); `semgrep_report.py` (the report checks); `freshness.py` (the day-floored verdict); `.github/hard-eng.yml` and `ci_setup.py` (the shipped workflow); `gitlab_ci.py` (the GitLab file). New owner: `.hooks/gate_cache.py` (the key, the store and the Semgrep file plan). `gate_runner.py` has 963 lines, so it gets only short calls.
 Same cause: every PR scans every file again because nothing records a pass by content. `compiler_twin.py` already reuses a result within one run by byte identity; this change reuses it across runs.
 Single source: one store in the git common folder (`hard-eng/gate-cache`), shared by worktrees; in CI the same folder is the platform cache path.
 
@@ -24,7 +37,7 @@ Handoff: Approval
 Authority: Autonomous. The owner asked for the fastest CI with no check weakened, in the brief for this task.
 Decisions:
 
-1. Cached roles: `security` when it runs Semgrep through the managed `uvx semgrep@<pin>`, and `freshness` when its tool is uv or Deno. Bun and Poetry use a live clock and Dart can ask a live resolver, so those run each time. Every other role runs as before.
+1. Cached roles: `security` when it runs Semgrep through the managed `uvx semgrep@<pin>`, and `freshness` when its tool is uv. Bun and Poetry use a live clock, Dart can ask a live resolver, and the Deno inputs are not named here, so those run each time. Every other role runs as before. Secret scans are not cached: `gitleaks dir` reads files that Git ignores and `gitleaks git` reads the whole history, so neither input set is named by a file listing; both take about 5 s. Ruff lint and format take about 1 s, so a cache there has no measured gain.
 2. Semgrep key K = SHA-256 over: the format number; the final command, with each local `--config` path replaced by the SHA-256 of its bytes and the `--jobs` value left out; the bytes of each registry pack, fetched from the URL Semgrep uses (`SEMGREP_URL` or `https://semgrep.dev`, `/c/<pack>`) with Semgrep's own User-Agent (a proxy capture showed the same bytes as Semgrep's own fetch); the SHA-256 of every `RECORD` file in the uvx environment that the command resolves to (each `RECORD` lists the SHA-256 of every file of its package, `semgrep-core` included); the bytes of `gate_cache.py`, `semgrep_report.py` and the modules it imports; every `SEMGREP_` variable. Not cached when: a Semgrep login token is set, a config is neither a local file nor a registry pack, `--pro` or `--project-root` is given, the gate has a debt record, the run is related-only, a shard or a recording, or a fetch fails.
 3. Whole-gate key W = K plus the name and content SHA-256 of every file that Git lists in the package folder. A hit is one file read. A hit prints `PASS <gate> (inputs unchanged since a passing run, cache key <W>; elapsed 0.000s)` after the usual `CHECK` line, and skips the time record, the memory record and the debt judge.
 4. A Semgrep miss passes Semgrep one anchored `--exclude` for each listed file whose recorded SHA-256 matches. A file the record does not know is scanned. Semgrep ignores excludes for files named as targets, so those always scan. The smallest excluded file stays in the scan, so every report still holds a scan and its checks. When the excludes would pass 200 KB of arguments, the scan runs in full.
@@ -35,21 +48,29 @@ Decisions:
 
 ## Acceptance + steps
 
-- [ ] A changed input file forces the gate to run → `tests/test_gate_cache.py`
-- [ ] Changed tool bytes force the gate to run → `tests/test_gate_cache.py`
-- [ ] A changed config forces the gate to run → `tests/test_gate_cache.py`
-- [ ] A changed environment forces the gate to run → `tests/test_gate_cache.py`
-- [ ] A failed earlier run leaves no record, so the gate runs → `tests/test_gate_cache.py`
-- [ ] A corrupt or foreign entry is ignored → `tests/test_gate_cache.py`
-- [ ] A Semgrep miss scans only files with no matching pass, and a real cached merge gives the same findings as a fresh scan, including a file that changes a finding → `tests/test_gate_cache.py` and a real-tool comparison
-- [ ] Freshness reruns on a new day or a changed lockfile → `tests/test_gate_cache.py`
-- [ ] The shipped workflow and the GitLab file keep the store → `tests/test_gate_cache.py`
-- [ ] Replays on this repository and one installed project: first run, unchanged run, run after one file change
+- [x] An unchanged tree skips the scan and prints the gate and its key → `tests/test_gate_cache.py::test_an_unchanged_tree_skips_the_scan_and_prints_the_gate_and_its_key`
+- [x] A changed input file is scanned; each unchanged file but the smallest is left out → `tests/test_gate_cache.py::test_a_changed_file_is_scanned_and_each_unchanged_file_but_the_smallest_is_left_out`
+- [x] A file that changes a finding fails after a cached pass → `tests/test_gate_cache.py::test_a_file_that_changes_a_finding_fails_after_a_cached_pass`
+- [x] Changed tool bytes force a full scan → `tests/test_gate_cache.py::test_changed_tool_bytes_scan_every_file` and `tests/test_gate_cache.py::test_the_tool_identity_changes_with_any_package_record`
+- [x] A changed rule pack or rules file forces a full scan → `tests/test_gate_cache.py::test_a_changed_rule_set_scans_every_file`
+- [x] A changed environment forces a full scan → `tests/test_gate_cache.py::test_a_changed_semgrep_variable_scans_every_file`
+- [x] A failed earlier run records nothing, so the next run scans every file → `tests/test_gate_cache.py::test_a_failed_run_records_nothing_so_the_next_run_scans_every_file`
+- [x] A corrupt or foreign entry is ignored → `tests/test_gate_cache.py::test_a_corrupt_or_foreign_entry_is_ignored`
+- [x] Rules that change during the scan record nothing → `tests/test_gate_cache.py::test_rules_that_change_during_the_scan_record_nothing`
+- [x] A partly parsed file is never left out and never skips the gate → `tests/test_gate_cache.py::test_a_partly_parsed_file_is_never_left_out_and_never_skips_the_gate`
+- [x] A debt record or a login token runs the whole scan → `tests/test_gate_cache.py::test_a_debt_record_or_a_login_token_runs_the_whole_scan`
+- [x] Freshness runs again on a new day, a changed lockfile or a changed index → `tests/test_gate_cache.py::test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index`
+- [x] A role outside the cached set always runs, secret scans included → `tests/test_gate_cache.py::test_a_role_outside_the_cached_set_always_runs`
+- [x] A hook that runs no gate does not load the cache → `tests/test_gate_cache.py::test_loading_the_gate_runner_does_not_load_the_cache`
+- [x] A change behind a listed link runs the gate → `tests/test_gate_cache.py::test_a_change_behind_a_listed_link_runs_the_gate`
+- [ ] The shipped workflow and the GitLab file keep the store → Pending
+- [ ] A real cached merge gives the same findings as a fresh scan, including a file that changes a finding → N/A — a real-tool comparison outside the suite, recorded in Verification (tests never call the registry)
+- [ ] Replays on this repository and one installed project: first run, unchanged run, run after one file change → N/A — replays outside the suite, recorded in Verification
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: on `feat/gate-cache` at 2e0e6d85b, before the first edit, 301 of 305 focused tests passed (`tests/test_semgrep_rescan.py`, `tests/test_runner.py`, `tests/test_freshness.py`, `tests/test_debt.py`, `tests/test_check_signals.py`, `tests/test_compiler_twin.py`). The 4 failures do not touch this change: 3 in `tests/test_runner.py` fail with `KeyError: 'checks'` in `.hooks/perf_split.py`, which is new on the base branch and not on `develop`; `tests/test_check_signals.py::test_a_stopped_check_says_that_it_was_stopped` fails because this sandbox refuses `setpgid`. The new test file failed at import before the new module existed.
 Execution: one builder; store and key first, then the Semgrep file plan, then freshness, then CI, then the replays.
 
 ## Risks + recovery
@@ -66,6 +87,8 @@ N/A — no screen changes.
 
 Result: Pending
 Evidence: Pending
+E2E: N/A — no user journey changes; the proof is the replay of real check runs.
+Real service: Passed — Semgrep registry: a logging proxy behind `SEMGREP_URL` showed Semgrep 1.187.0 asks `/c/p/python` and `/c/p/javascript` with the User-Agent `Semgrep/1.187.0 (command/scan)`; a plain fetch of `/c/p/python` returned the same bytes (SHA-256 e3c25cf9…). Tests fake the registry at `registry_pack`.
 
 Delivery target: Merge
 Delivery: Pending — the builder does not push; the coordinator ships it.
