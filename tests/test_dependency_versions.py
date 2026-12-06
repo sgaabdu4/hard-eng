@@ -9,9 +9,12 @@ import dependency_versions
 import plans
 import pytest
 import ship_actions
-from conftest import commit, git, init
+import tool_pins
+from conftest import SOURCE, commit, git, init
+from gate_config import SOURCE_FILE
 from test_push_check import project, push_input, stub_snapshot, update_line
 from test_submodule_sync import allow_file_protocol
+from tool_setup import SHELL_VERSION, TOOL_VERSIONS
 
 PACKAGE = {
     "name": "app",
@@ -269,3 +272,71 @@ def test_a_change_with_a_file_that_holds_no_pin_reads_no_file(
         tmp_path, "HEAD", changed, False
     )
     read.assert_not_called()
+
+
+PIN_FILES = (
+    ".hooks/tool_setup.py",
+    ".github/hard-eng.yml",
+    ".github/workflows/hard-eng.yml",
+    ".github/workflows/hard-eng-bump.yml",
+)
+
+
+def pin_project(tmp_path: Path, installed: bool) -> tuple[Path, str]:
+    """Hard Eng's pin table and workflows beside a lock file large enough that only the bump rule can waive the plan."""
+    root = tmp_path / "repo"
+    init(root)
+    for name in PIN_FILES:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text((SOURCE / name).read_text())
+    (root / "uv.lock").write_text(lock_text(1))
+    if installed:
+        (root / SOURCE_FILE).write_text("{}\n")
+    base = commit(root, "base")
+    (root / "uv.lock").write_text(lock_text(2))
+    return root, base
+
+
+def moved_pins(root: Path) -> None:
+    mise = TOOL_VERSIONS["mise"]
+    rows = [
+        ("mise", mise, mise + ".1"),
+        ("uv", TOOL_VERSIONS["uv"], TOOL_VERSIONS["uv"] + ".1"),
+        (tool_pins.SHELL, SHELL_VERSION, SHELL_VERSION + ".1"),
+    ]
+    tool_pins.move_pins(root, rows, lambda url: "0" * 64)
+
+
+def test_a_tool_pin_bump_in_hard_eng_needs_no_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = pin_project(tmp_path, installed=False)
+    moved_pins(root)
+    assert git(root, "diff", "--name-only").split() == sorted([*PIN_FILES, "uv.lock"])
+    assert plans.validate_plans(root, base=base) == "Complete"
+
+
+@pytest.mark.parametrize(
+    "miss",
+    ["installed project", "table value that is no pin", "workflow line", "added pin"],
+)
+def test_a_pin_file_change_beyond_the_pins_still_needs_a_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, miss: str
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root, base = pin_project(tmp_path, installed=miss == "installed project")
+    moved_pins(root)
+    zizmor = f'    "zizmor": "{TOOL_VERSIONS["zizmor"]}",'
+    edits = {
+        "table value that is no pin": (PIN_FILES[0], '"uv": "uv",', '"uv": "uvx",'),
+        "workflow line": (PIN_FILES[3], "timeout-minutes: 30", "timeout-minutes: 31"),
+        "added pin": (PIN_FILES[0], zizmor, f'{zizmor}\n    "zizmorx": "1.0",'),
+    }
+    if miss in edits:
+        name, old, new = edits[miss]
+        text = (root / name).read_text()
+        assert text.count(old) == 1, (name, old)
+        (root / name).write_text(text.replace(old, new))
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root, base=base)

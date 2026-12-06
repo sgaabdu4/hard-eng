@@ -22,6 +22,10 @@ GITHUB_URL = re.compile(
 SYNC_SCRIPT = re.compile(
     r"\.agents/skills/[A-Za-z0-9_.-]+/scripts/sync-official\.[A-Za-z0-9]+"
 )
+ROOT_SYNC = "official_skills.py"
+ROOT_COPY = re.compile(
+    r"\.agents/skills/[A-Za-z0-9_.-]+/references/official/[A-Za-z0-9_.-]+/SOURCE\.json"
+)
 SUBMODULE_PATH = re.compile(re.escape(SKILL_SUBMODULES) + r"[A-Za-z0-9_.-]+")
 GITLINK = "160000"
 OFF_BRANCH = "a commit not on its default branch"
@@ -117,7 +121,12 @@ def sync_script(directory: Path, path: str) -> str | None:
         (directory / ".agents/skills" / skill / "scripts").glob("sync-official.*")
     )
     found = scripts[0].relative_to(directory).as_posix() if scripts else None
-    return found if found and SYNC_SCRIPT.fullmatch(found) else None
+    if found and SYNC_SCRIPT.fullmatch(found):
+        return found
+    linked = (directory / ".agents/skills" / skill).is_symlink()
+    if (directory / ROOT_SYNC).is_file() and ROOT_COPY.fullmatch(path) and not linked:
+        return f"python3 {ROOT_SYNC}"
+    return None
 
 
 def source_failure(directory: Path, stale: list[Stale]) -> str:
@@ -138,6 +147,7 @@ def source_failure(directory: Path, stale: list[Stale]) -> str:
             commands.append(f"python3 .hooks/source_pins.py pin {path} {target}")
             scripts.append(script)
         else:
+            manual = True
             skill = PurePosixPath(path).parts[2]
             item += (
                 f" (no sync script at .agents/skills/{skill}/scripts/sync-official.*)"

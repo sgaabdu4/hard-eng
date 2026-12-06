@@ -32,6 +32,7 @@ from project_files import (
     GIT_LISTING,
     KEPT,
     MCP_FILES,
+    PIN_TABLE,
     SKILL_SUBMODULES,
     keep,
     keeping,
@@ -375,11 +376,17 @@ def _is_dependency_file(path: PurePosixPath) -> bool:
     )
 
 
+def _pin_file(name: str) -> bool:
+    """A file that holds the tool pins the bump job moves: the pin table or a workflow."""
+    return name == PIN_TABLE or (name.startswith(".github/") and name.endswith(".yml"))
+
+
 def _bump_candidate(name: str) -> bool:
-    """A first look by path alone: a dependency file, an MCP file or a skill submodule."""
+    """A first look by path alone: a dependency file, an MCP file, a pin file or a skill submodule."""
     return (
         _is_dependency_file(PurePosixPath(name))
         or name in MCP_FILES
+        or _pin_file(name)
         or name.startswith(SKILL_SUBMODULES)
     )
 

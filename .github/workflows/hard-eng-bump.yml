@@ -54,4 +54,5 @@ jobs:
       - name: Open the one bump PR, or update it
         env:
           GH_TOKEN: ${{ secrets.HARD_ENG_BUMP_TOKEN || github.token }}
+          BUMP_TOKEN_SET: ${{ secrets.HARD_ENG_BUMP_TOKEN != '' }}
         run: python3 .hooks/dependency_bump.py publish develop "$RUNNER_TEMP/hard-eng-bump.txt"

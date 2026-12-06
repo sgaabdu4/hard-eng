@@ -5,21 +5,27 @@ import os
 import subprocess
 from pathlib import Path
 
+import dependency_bump
+import gate_config
 import gate_runner
 import pytest
+import tool_pins
 import yaml
 from ci_cache import mise_token_hits
 from ci_setup import configure_github_ci, workflow_tools
+from conftest import init
 from dependency_bump import (
     BODY,
     BUMP_BRANCH,
     BUMP_WORKFLOW,
+    TOKEN_SECRET,
     apply_repairs,
+    bump,
     due_repairs,
     publish,
     repair_commands,
 )
-from gate_config import Gate, GateConfig, Group, JsonObject
+from gate_config import SOURCE_FILE, Gate, GateConfig, Group, JsonObject
 from pr_text import body_problems
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -71,6 +77,9 @@ def test_ci_setup_writes_the_bump_workflow_only_beside_a_freshness_gate(
         'dependency_bump.py bump "$RUNNER_TEMP/hard-eng-bump.txt"\n'
     )
     assert mise_token_hits(BUMP_WORKFLOW, changes[BUMP_WORKFLOW]) == []
+    assert (
+        steps[4]["env"]["BUMP_TOKEN_SET"] == "${{ secrets.HARD_ENG_BUMP_TOKEN != '' }}"
+    )
     assert steps[4]["run"] == (
         'python3 .hooks/dependency_bump.py publish main "$RUNNER_TEMP/hard-eng-bump.txt"'
     )
@@ -191,7 +200,7 @@ def stub_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_pull: str) -> 
     [
         (False, "", ""),
         (True, "", "auth setup-git\npr list\npr create\n"),
-        (True, "12", "auth setup-git\npr list\n"),
+        (True, "12", "auth setup-git\npr list\npr edit\n"),
     ],
     ids=["nothing-due", "first-bump", "open-pr-updated"],
 )
@@ -215,5 +224,100 @@ def test_publish_opens_one_pr_only_when_a_bump_changed_files(
         assert "3.0.1" in shown
 
 
+def hourly_run(
+    root: Path, monkeypatch: pytest.MonkeyPatch, hour: int, pins: str
+) -> None:
+    """A fresh checkout of main at this hour of the day, where the bump wrote these pins."""
+    git(root, "switch", "--quiet", "--force", "main")
+    for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+        monkeypatch.setenv(name, f"2026-12-07T{hour:02}:07:00Z")
+    (root / "package.json").write_text(f'{{"dependencies": {pins}}}\n')
+
+
+def test_an_open_bump_pr_gets_no_push_for_the_same_bump_and_a_new_body_for_a_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, origin = checkout_with_origin(tmp_path)
+    stub_gh(tmp_path, monkeypatch, "")
+    hourly_run(root, monkeypatch, 1, '{"is-odd": "3.0.1"}')
+    assert publish(root, "main", ".: bun update --latest is-odd\n") == 0
+    first = git(origin, "rev-parse", BUMP_BRANCH)
+    (tmp_path / "open").mkdir()
+    log = stub_gh(tmp_path / "open", monkeypatch, "12")
+    hourly_run(root, monkeypatch, 2, '{"is-odd": "3.0.1"}')
+    assert publish(root, "main", ".: bun update --latest is-odd\n") == 0
+    assert git(origin, "rev-parse", BUMP_BRANCH) == first
+    assert log.read_text() == "auth setup-git\npr list\n"
+    hourly_run(root, monkeypatch, 3, '{"is-odd": "3.0.1", "is-even": "1.0.0"}')
+    assert publish(root, "main", ".: bun update --latest is-odd is-even\n") == 0
+    assert git(origin, "rev-parse", BUMP_BRANCH) != first
+    assert log.read_text().endswith("auth setup-git\npr list\npr edit\n")
+
+
 def test_the_bump_pr_text_passes_the_pr_text_check() -> None:
     assert body_problems(BODY.format(steps="- `.: bun update --latest is-odd`")) == []
+
+
+@pytest.mark.parametrize("token_set", [False, True])
+def test_a_workflow_pin_move_publishes_only_with_the_bump_token(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    token_set: bool,
+) -> None:
+    root, origin = checkout_with_origin(tmp_path)
+    stub_gh(tmp_path, monkeypatch, "")
+    monkeypatch.setenv("BUMP_TOKEN_SET", str(token_set).lower())
+    workflow = root / ".github/workflows/hard-eng.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("uv@0.13.13\n")
+    assert publish(root, "main", ".github/workflows/hard-eng.yml\n") == (
+        0 if token_set else 1
+    )
+    pushed = git(origin, "branch", "--list", BUMP_BRANCH)
+    assert bool(pushed.strip()) is token_set
+    assert (TOKEN_SECRET in capsys.readouterr().err) is not token_set
+
+
+@pytest.mark.parametrize(
+    ("installed", "found", "code", "listed"),
+    [
+        (False, (["pin moved"], []), 0, "pin moved\n"),
+        (False, ([], ["skylos: lookup failed"]), 1, ""),
+        (True, (["pin moved"], []), 0, ""),
+    ],
+    ids=["own-moved", "own-lookup-failed", "installed-project"],
+)
+def test_the_bump_moves_tool_pins_only_in_hard_eng_and_fails_on_a_failed_lookup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    installed: bool,
+    found: tuple[list[str], list[str]],
+    code: int,
+    listed: str,
+) -> None:
+    root = tmp_path / "repo"
+    init(root)
+    if installed:
+        (root / SOURCE_FILE).parent.mkdir()
+        (root / SOURCE_FILE).write_text("{}")
+
+    def no_groups(_: Path) -> list[Group]:
+        return []
+
+    def no_repairs(
+        _: Path, __: list[Group]
+    ) -> tuple[list[tuple[Path, str]], list[str]]:
+        return [], []
+
+    def pins(_: Path) -> tuple[list[str], list[str]]:
+        return found
+
+    monkeypatch.setattr(gate_config, "load_groups", no_groups)
+    monkeypatch.setattr(dependency_bump, "due_repairs", no_repairs)
+    monkeypatch.setattr(tool_pins, "bump_pins", pins)
+    steps = tmp_path / "steps.txt"
+    assert bump(root, steps) == code
+    assert steps.read_text() == listed
+    assert ("skylos: lookup failed" in capsys.readouterr().err) is (code == 1)

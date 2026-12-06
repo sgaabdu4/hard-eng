@@ -29,6 +29,7 @@ MCP_FILES = (
     ".agents/mcp_config.json",
 )
 SKILL_SUBMODULES = ".agents/skill-sources/"
+PIN_TABLE = ".hooks/tool_setup.py"
 INSTALL_STEP = "run the project's install to write the file, "
 KINDS = {".toml": "TOML", ".yaml": "YAML", ".yml": "YAML"}
 KEPT: dict[str, dict[tuple[str, ...], object]] = {}
