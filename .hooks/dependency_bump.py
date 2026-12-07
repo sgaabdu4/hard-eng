@@ -11,6 +11,7 @@ from gate_config import SOURCE_FILE, GateConfig, Group
 
 BUMP_WORKFLOW = ".github/workflows/hard-eng-bump.yml"
 BUMP_BRANCH = "hard-eng/dependency-bump"
+BUMP_REF = "refs/heads/" + BUMP_BRANCH
 BUMP_TITLE = "Bump dependencies that passed the freshness cutoff"
 TOKEN_SECRET = "HARD_ENG_BUMP_TOKEN"
 BOT = ("github-actions[bot]", "41898283+github-actions[bot]@users.noreply.github.com")
@@ -176,7 +177,7 @@ def run(command: list[str], root: Path) -> str:
 def pushed_tree(root: Path) -> str:
     """The tree on origin's bump branch, or "" when the branch does not exist."""
     fetched = subprocess.run(
-        ["git", "fetch", "--quiet", "origin", f"refs/heads/{BUMP_BRANCH}"],
+        ["git", "fetch", "--quiet", "origin", BUMP_REF],
         cwd=root,
         check=False,
         capture_output=True,
@@ -222,9 +223,7 @@ def publish(root: Path, base: str, steps: str) -> int:
     run(["gh", "auth", "setup-git"], root)
     changed = pushed_tree(root) != run(["git", "rev-parse", "HEAD^{tree}"], root)
     if changed:
-        run(
-            ["git", "push", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], root
-        )
+        run(["git", "push", "--force", "origin", "HEAD:" + BUMP_REF], root)
     open_pull = run(
         [
             "gh",
