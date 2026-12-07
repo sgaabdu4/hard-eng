@@ -45,6 +45,25 @@ def test_cleanup_removes_only_squash_merged_task(
     )
 
 
+def test_cleanup_removes_old_test_folders_that_no_run_holds(
+    delivered_worktree: tuple[Path, Shipment],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """HE-TEST-SETUP-ONCE: task cleanup also removes the test folders of finished runs."""
+    import tempfile
+
+    root, shipment = delivered_worktree
+    temporary = tmp_path / "machine-temp"
+    old = temporary / f"pytest-of-{os.environ.get('USER', '')}" / "pytest-7"
+    old.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    ship_actions.cleanup(root, shipment)
+    assert not old.exists()
+    assert "Removed 1 old test folders" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("path", ["change.txt", "untracked.txt", "notes.private"])
 def test_cleanup_preserves_every_uncommitted_file(
     delivered_worktree: tuple[Path, Shipment], path: str
