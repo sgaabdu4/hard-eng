@@ -165,6 +165,7 @@ def matched_setup_yaml(
 
 def _exact_setup_written(name: str) -> bool:
     from agent_hooks import CLAUDE_WRAPPERS
+    from hook_chain import WORKTREE_HOOKS
     from mcp_setup import COPILOT_HOOKS
     from update import maybe_installed
 
@@ -174,6 +175,7 @@ def _exact_setup_written(name: str) -> bool:
         or name in SETUP_ROOT_FILES
         or name in OLD_GENERATION
         or path.name in CLAUDE_WRAPPERS
+        or path.name.removesuffix(".project") in WORKTREE_HOOKS
         or (path.parent.as_posix() == COPILOT_HOOKS and path.suffix == ".json")
         or (name.startswith(".agents/plugins/") and name.endswith("/mcp_config.json"))
         or name.startswith(
