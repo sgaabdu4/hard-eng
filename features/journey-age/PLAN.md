@@ -37,7 +37,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Acceptance + steps
 
 - [x] A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do → `tests/test_plan_e2e.py::test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line`: `[complete-before-update]` was refused before the fix ("plan needs a `Journeys:` line") and passes after; `[ready]` and `[complete-after-update]` are refused, and with the line added their rows are judged ("names no E2E test"). The change is in `.hooks/plan_e2e.py`, and the test is in `tests/test_plan_e2e.py`.
-- [x] The Journeys line rule and the row rule read one age predicate → `tests/test_plan_e2e.py::test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line` replaces `plans.touched_since_update`, and both rules follow it; the predicate is asked only when a Complete plan would be refused, so a plan that passes today costs no added git call.
+- [x] The Journeys line rule and the row rule read one age predicate → `tests/test_plan_e2e.py::test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line` replaces `plans.touched_since_update`, and both rules follow it. From the code: the predicate is asked only when a Complete plan would be refused, so a plan that passes today costs no added git call.
 
 ## Baseline + execution
 
@@ -56,7 +56,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: Tests: `tests/test_plan_e2e.py` and `tests/test_plan_runs.py` (each test file that names `plan_e2e`, `plan_parent` or `plan_runs`), 93 passed. `ruff format` and `ruff check` passed; Semgrep `performance.yaml` and `python.yaml` on `.hooks/plan_e2e.py` passed.
+Evidence: Tests: `tests/test_plan_e2e.py` and `tests/test_plan_runs.py` (each test file that names `plan_e2e`, `plan_parent` or `plan_runs`), 93 passed. `ruff format` and `ruff check` passed; the check's types gate first refused the test's untyped stand-in, now a typed function; Semgrep `performance.yaml` and `python.yaml` on `.hooks/plan_e2e.py` passed.
 E2E: N/A — plan check rule with no user journey; the test drives the real rule on plan files.
 Real service: N/A — the rule calls no outside service.
 AI calls: N/A — the change adds no AI call.
