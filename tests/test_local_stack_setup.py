@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -588,6 +589,21 @@ BACKENDS = {
 }
 
 
+@pytest.fixture(scope="module")
+def pinned_shellcheck() -> Iterator[None]:
+    from tool_setup import TOOL_VERSIONS, package_spec, provision_batch
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", os.environ["PATH"])
+        provision_batch([package_spec("shellcheck")], 900, offline=True)
+        version = subprocess.run(
+            ["shellcheck", "--version"], capture_output=True, text=True, check=True
+        ).stdout
+        assert f"version: {TOOL_VERSIONS['shellcheck']}" in version
+        yield
+
+
+@pytest.mark.usefixtures("pinned_shellcheck")
 @pytest.mark.parametrize("backend", sorted(BACKENDS))
 @pytest.mark.parametrize("suite", sorted(SUITES))
 def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
@@ -600,7 +616,6 @@ def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
     import gate_runner
     import local_stack_setup
     from local_stack_layout import SCRIPT
-    from tool_setup import TOOL_VERSIONS, package_spec, provision_batch
 
     _git(tmp_path, "init", "-q")
     files = {"environments/local.json": "{}\n", **BACKENDS[backend], **SUITES[suite]}
@@ -617,12 +632,6 @@ def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
     monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
     command = gate_runner.prepare_command(group, gate, 60.0, [group])
     assert SCRIPT in command
-    monkeypatch.setenv("PATH", os.environ["PATH"])
-    provision_batch([package_spec("shellcheck")], 900)
-    version = subprocess.run(
-        ["shellcheck", "--version"], capture_output=True, text=True, check=True
-    ).stdout
-    assert f"version: {TOOL_VERSIONS['shellcheck']}" in version
     ran = subprocess.run(
         command, cwd=tmp_path, capture_output=True, text=True, check=False
     )
