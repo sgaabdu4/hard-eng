@@ -108,6 +108,7 @@ SETUP_ROOT_FILES = frozenset(
         ".github/mcp.json",
         ".agents/mcp_config.json",
         ".codex/config.toml",
+        "scripts/local-stack.sh",
     }
 )
 
@@ -189,3 +190,8 @@ def maybe_setup_written(name: str, kind: str = "", *, has_dart: bool = False) ->
     return _exact_setup_written(name) or is_ambiguous_setup_yaml(
         name, kind, has_dart=has_dart
     )
+
+
+def setup_may_write(name: str) -> bool:
+    """Whether an update or setup pass can write `name` in any project, before any fetch or tree plan."""
+    return maybe_setup_written(name, "M", has_dart=True)
