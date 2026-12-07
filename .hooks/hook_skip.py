@@ -262,7 +262,7 @@ def segment_problem(
             problem := _config_problem(
                 arguments,
                 partial(_unfolded, text, number, segment, len(rest)),
-                cwd,
+                cwd if len(rest) == len(segment) else None,
                 segments,
             )
         ):
