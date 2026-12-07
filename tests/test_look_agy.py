@@ -161,7 +161,8 @@ def heavy_images(project: Path, count: int) -> list[Path]:
     images = make_images(project, count)
     for number, image in enumerate(images):
         names = [
-            f"Settings row {row} for account {number} and region" for row in range(80)
+            f"Settings row {row} for account {number} in the northern sales region"
+            for row in range(600)
         ]
         texts = [
             {"at": name, "px": 14, "weight": 400, "under": False} for name in names
@@ -176,10 +177,10 @@ def heavy_images(project: Path, count: int) -> list[Path]:
 def test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none(
     tmp_path: Path, project: Path, other: bool
 ) -> None:
-    images = heavy_images(project, 40)
-    log = install_agy(tmp_path, 40, good_answer(40))
+    images = heavy_images(project, 6)
+    log = install_agy(tmp_path, 6, good_answer(6))
     if other:
-        install_agent(tmp_path, "claude", 40, good_answer(40))
+        install_agent(tmp_path, "claude", 6, good_answer(6))
     record = run_look(project, "claude" if other else "agy", images)
     assert (
         not log.exists()
