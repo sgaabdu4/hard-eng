@@ -21,31 +21,66 @@ def values_of(part: Mapping[str, object], name: str) -> list[float | None]:
     return cast(list[float | None], value if isinstance(value, list) else [value])
 
 
+Slots = dict[tuple[str, int], set[float]]
+
+
+def slot_values(parts: Sequence[Mapping[str, object]]) -> Slots:
+    slots: Slots = {}
+    for part in parts:
+        for name in PROPERTIES:
+            for index, value in enumerate(values_of(part, name)):
+                if value is not None:
+                    slots.setdefault((name, index), set()).add(value)
+    return slots
+
+
+def lone_value(own: Slots, other: Slots) -> tuple[str, int, float, float] | None:
+    """A value of `own` more than 1px from every value of the same slot in `other`, with the nearest value of `other`; a slot that `other` does not hold is not compared."""
+    for (name, index), values in own.items():
+        theirs = other.get((name, index))
+        if not theirs:
+            continue
+        for value in sorted(values):
+            near = min(theirs, key=lambda y: abs(value - y))
+            if abs(value - near) > TOLERANCE_PX:
+                return name, index, value, near
+    return None
+
+
+def part_at(
+    parts: Sequence[Mapping[str, object]], name: str, index: int, value: float
+) -> object:
+    return next(
+        part.get("at")
+        for part in parts
+        if values_of(part, name)[index : index + 1] == [value]
+    )
+
+
 def drift_problem(records: Sequence[Mapping[str, object]]) -> str | None:
-    """The first part that two records at one width draw with a length more than 1px apart, naming both images; parts match when region, tag and role, list container, lead size, line count and control count match."""
-    seen: dict[tuple[object, str], list[tuple[str, Mapping[str, object]]]] = {}
+    """The first part that two records at one width draw with a length more than 1px from every length of the same part in the other record, naming both images; parts match when region, tag and role, list container, lead size, line count and control count match, and siblings that differ inside one record are not drift."""
+    seen: dict[tuple[object, str], dict[str, list[Mapping[str, object]]]] = {}
     for record in records:
         for part in measured_parts(record):
             key = (record.get("width"), json.dumps(part.get("key")))
-            seen.setdefault(key, []).append((str(record["image"]), part))
-    for (width, _), entries in sorted(seen.items(), key=lambda item: str(item[0])):
-        for index, (first, a) in enumerate(entries):
-            for second, b in entries[index + 1 :]:
-                if first == second:
+            seen.setdefault(key, {}).setdefault(str(record["image"]), []).append(part)
+    for (width, _), pictures in sorted(seen.items(), key=lambda item: str(item[0])):
+        images = list(pictures)
+        slots = {image: slot_values(pictures[image]) for image in images}
+        for index, first in enumerate(images):
+            for second in images[index + 1 :]:
+                if hit := lone_value(slots[first], slots[second]):
+                    name, side, x, y = hit
+                    at = part_at(pictures[first], name, side, x)
+                elif hit := lone_value(slots[second], slots[first]):
+                    name, side, y, x = hit
+                    at = part_at(pictures[second], name, side, y)
+                else:
                     continue
-                for name in PROPERTIES:
-                    for x, y in zip(
-                        values_of(a, name), values_of(b, name), strict=False
-                    ):
-                        if (
-                            x is not None
-                            and y is not None
-                            and abs(x - y) > TOLERANCE_PX
-                        ):
-                            return (
-                                f"{first} and {second} draw the same part ({a.get('at')}) with {name} {x:g} against {y:g} at {width} px; "
-                                "use one part on both screens, or give one of them a different region or structure"
-                            )
+                return (
+                    f"{first} and {second} draw the same part ({at}) with {name} {x:g} against {y:g} at {width} px; "
+                    "use one part on both screens, or give one of them a different region or structure"
+                )
     return None
 
 
