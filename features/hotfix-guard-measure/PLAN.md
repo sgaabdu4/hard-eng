@@ -1,6 +1,6 @@
 # Merge guard and measure faults found after the 0690ddd release
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -72,12 +72,12 @@ N/A — no screen changes; measure rules change only what they report.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: 1800 tests in the 45 files that read the changed modules or the rule text passed; after the review fixes, `tests/test_ui_alignment_browser.py` (89), the 13 other measure files (446), `tests/test_merge_refusal.py` comment cases and `tests/test_skill_links.py` (14) passed; the 94 files that name the tool folder passed in the #927 builder run (pytest-cov shard tests with `--with pytest-cov`); 16 static gates and the Semgrep performance and python rules on the changed hook files passed; independent review clean at c8b814787 after 3 rounds.
 E2E: N/A — agent tool commands with no user journey; the hook and measure tests drive the real hook and a real browser.
 Real service: N/A — GitHub reads run read-only on real PRs in the builder run; no write to an outside service.
 AI calls: N/A — no AI call.
-Retro: Pending.
+Retro: Two lasting points. A builder's `git bisect run` passed `GIT_DIR` into tests, and a bare init turned the shared repository bare; filed as #930 for the next PR. A rule-text agent case counts only when its actions show the agent read the changed file; the routing case did not read `checks.md`, `delivery-promotion` did.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
