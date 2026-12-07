@@ -4,7 +4,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from measure_pages import REPRO_SCALE, found, measure_page_text, repro_page
+from measure_pages import REPRO_SCALE, found, measure_page_text, repro_near, repro_page
 
 FACT_LIST = (
     '<dl style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0">'
@@ -381,3 +381,45 @@ def test_a_lower_edge_past_many_far_lines_is_still_found(
     far = tuple((3000 + 40 * n, 21) for n in range(24))
     inner = lines_in_sections((0, 20), (100, 28), *far)
     assert edges_of(tmp_path, site, browser, inner) == [[20, 28]]
+
+
+PHONE = '<svg width="20" height="20" aria-hidden="true"><path d="M4 2h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 2 4a2 2 0 0 1 2-2" fill="none" stroke="#333"/></svg>'
+DIALOG = (
+    '<div role="dialog" aria-label="Row detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border-radius:16px">'
+    '<header style="position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:16px 23px;background:#f6f1ea;border-bottom:1px solid #ddd">'
+    '<span style="display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#ede3d3">'
+    + PHONE.replace("#333", "#555")
+    + '</span><div><h2 style="font-size:20px">Person name</h2><p>Listed</p></div></header>'
+    '<div style="padding:16px 23px"><h3 style="margin:0 0 12px">Call history (1)</h3>'
+    '<ul style="list-style:none;margin:0;padding:12px {pad}px;border:1px solid #ccc;border-radius:12px">'
+    '<li style="display:flex;gap:11px"><span style="display:flex">'
+    + PHONE
+    + "</span><div><p><b>First caller</b>, Mon 2 Nov</p><p>Listed on two sites</p></div></li></ul></div></div>"
+)
+
+
+@pytest.mark.parametrize(
+    ("pad", "width", "edges"),
+    [(17, 390, []), (17, 768, []), (6, 390, [[39, 46]])],
+    ids=["icons-of-unequal-width-390", "icons-of-unequal-width-768", "leads-7px-apart"],
+)
+def test_text_after_a_lead_icon_is_judged_by_its_lead(
+    pad: int,
+    width: int,
+    edges: list[list[int]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    body = DIALOG.replace("{pad}", str(pad))
+    assert repro_near(tmp_path, site, browser, body, width=width) == edges
+
+
+def test_two_plain_labels_7px_apart_in_one_list_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rows = "".join(
+        f'<li style="padding-left:{left}px">Label at {left}</li>' for left in (0, 7)
+    )
+    body = f'<main style="padding:16px"><ul style="list-style:none;margin:0;padding:0">{rows}</ul></main>'
+    assert repro_near(tmp_path, site, browser, body) == [[16, 23]]
