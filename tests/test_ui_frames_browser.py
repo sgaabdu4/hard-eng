@@ -280,6 +280,81 @@ def test_a_same_origin_frame_in_the_same_wrapper_keeps_its_findings(
     ] == [["div", "iframe"]] * 2
 
 
+def plain_page(body: str) -> str:
+    return (
+        f"<!doctype html><html lang=en><title>Menu</title><style>{STYLE}</style>"
+        f"<body><main><h1>Menu</h1><p>Our dishes this week.</p>{body}</main></body></html>"
+    )
+
+
+def test_a_wrapper_around_an_embed_is_judged_before_and_after_capture(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages/menu.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    page = plain_page(
+        "<div class=pdf><div class=inner style='margin-left:4px'><embed src='/menu.pdf'"
+        " style='display:block;width:320px;height:160px;border:1px solid #8a8a8a'></div></div>"
+    )
+    states = measure_twice(tmp_path, site, browser, page, 1)
+    edges = [
+        [item["edges"] for item in state] for state in rule_items(states, "near-edge")
+    ]
+    assert edges == [[[24, 28]]] * 2
+
+
+def test_an_untitled_frame_in_a_project_wrapper_keeps_its_frame_title_finding(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    page = plain_page(
+        f"<div class=video><iframe src='{cross_site(provider)}'"
+        " style='display:block;width:320px;height:180px;border:0'></iframe></div>"
+    )
+    first = measure_twice(tmp_path, site, browser, page, 1)[0]
+    assert [item.get("check") for item in first] == ["frame-title"]
+
+
+def test_project_text_beside_the_frame_group_keeps_its_contrast_finding(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    page = card_form(
+        cross_site(provider), field="<p style='color:#c8c8c8'>Card help</p>"
+    )
+    states = measure_twice(tmp_path, site, browser, page, 3)
+    assert [[item["rule"] for item in state] for state in states] == [["contrast"]] * 2
+    assert states[0] == states[1]
+
+
+def test_capture_shows_no_holder_for_a_frame_the_page_hides(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    url = cross_site(provider)
+    page = card_form(url).replace(
+        "</main>",
+        f"</main><iframe width=0 height=0 title='Pixel' src='{url}'></iframe>",
+    )
+    (tmp_path / "pages/checkout.html").write_text(page)
+    (tmp_path / "DESIGN.md").write_text(SCALE)
+    tab = session()
+    plain_step(tmp_path, tab, "open", f"{site}/checkout.html")
+    try:
+        assert (
+            browser.browser_command(
+                tmp_path, ["measure", "--session", tab, "--name", "t"]
+            )
+            == 0
+        )
+        shown = plain_step(
+            tmp_path,
+            tab,
+            "eval",
+            "JSON.stringify([...document.querySelectorAll('[data-hard-eng-frame]')].map((h) =>"
+            " h.checkVisibility({ visibilityProperty: true }) && h.getBoundingClientRect().height > 0))",
+        )
+    finally:
+        plain_step(tmp_path, tab, "close")
+    assert json.loads(json.loads(shown)) == [True, False, False, False]
+
+
 def capture(
     tmp_path: Path, site: str, browser: ModuleType, page: str, *rings: str
 ) -> int:
