@@ -86,14 +86,17 @@ def local_stack_job(root: Path, template: str) -> str | None:
     """The job: the main job's tool steps, the change filter, then the script's E2E mode; None when the template has no tool steps."""
     from ci_jobs import LINUX_HEADER
     from ci_setup import BOOTSTRAP_TOOLS
+    from shipping import load_policy
 
     tools = TOOL_STEPS.search(template)
     if tools is None:
         return None
+    policy = load_policy(root, required=False)
+    minutes = _minutes(policy["ci_seconds"] if policy else None)
     suite, _ = e2e_suite(*project_files(root))
     cache = PLAYWRIGHT_CACHE if suite and playwright_version(root, suite) else ""
     return (
-        f"{JOB_NAME}    name: {JOB}\n{LINUX_HEADER}    timeout-minutes: {_minutes(root)}\n"
+        f"{JOB_NAME}    name: {JOB}\n{LINUX_HEADER}    timeout-minutes: {minutes}\n"
         + tools[0]
         + CHANGED
         + cache
@@ -102,11 +105,10 @@ def local_stack_job(root: Path, template: str) -> str | None:
     )
 
 
-def _minutes(root: Path) -> int:
-    from shipping import load_policy
-
-    policy = load_policy(root, required=False)
-    return math.ceil(policy["ci_seconds"] / 60) + STACK_START_MINUTES if policy else 30
+def _minutes(ci_seconds: float | None) -> int:
+    return (
+        30 if ci_seconds is None else math.ceil(ci_seconds / 60) + STACK_START_MINUTES
+    )
 
 
 def _flutter(suite: Suite | None) -> list[str]:
@@ -114,17 +116,25 @@ def _flutter(suite: Suite | None) -> list[str]:
 
 
 def gitlab_local_stack_job(
-    root: Path, config: GateConfig, changes: dict[str, str], runner: str
+    root: Path,
+    config: GateConfig,
+    changes: dict[str, str],
+    runner: str,
+    ci_seconds: float,
 ) -> str:
     """The job for a managed .gitlab-ci.yml, which setup renders again on each run; empty when the project needs none."""
     from ci_setup import BOOTSTRAP_TOOLS
     from gitlab_ci import GITLAB_CI_FILE, mise_lines
     from tool_setup import TOOL_VERSIONS
 
-    if not local_stack_backends(root) or not _job_wanted(root, changes, GITLAB_CI_FILE):
+    if SCRIPT not in changes and not (root / SCRIPT).is_file():
+        return ""
+    if not local_stack_backends(root):
+        return ""
+    wanted, suite = _job_wanted(root, changes, GITLAB_CI_FILE)
+    if not wanted:
         return ""
     _require_job(config)
-    suite, _ = e2e_suite(*project_files(root))
     tools = [*BOOTSTRAP_TOOLS, f"bun@{TOOL_VERSIONS['bun']}", *_flutter(suite)]
     setup = mise_lines()
     run = [
@@ -142,7 +152,7 @@ def gitlab_local_stack_job(
         f'mise --no-config exec "${{tools[@]}}" -- {CI_STOP}',
     ]
     return (
-        f"\n{JOB}:\n  stage: verify\n{runner}  timeout: {_minutes(root)}m\n"
+        f"\n{JOB}:\n  stage: verify\n{runner}  timeout: {_minutes(ci_seconds)}m\n"
         "  interruptible: true\n  variables:\n"
         "    LOCAL_STACK_NAME: ls-$CI_PIPELINE_ID-$CI_JOB_ID\n"
         f'    LOCAL_STACK_TOOLS: "{" ".join(tools)}"\n'
@@ -176,7 +186,7 @@ def add_local_stack_job(
     if not local_stack_backends(root):
         return content
     if CI_RUN not in content:
-        if not _job_wanted(root, changes):
+        if not _job_wanted(root, changes)[0]:
             return content
         job = local_stack_job(root, template)
         if job is None:
@@ -194,22 +204,24 @@ def add_local_stack_job(
     return content
 
 
-def _job_wanted(root: Path, changes: dict[str, str], rendered: str = "") -> bool:
-    """Never beside a job that already runs the stack or the E2E suite, and never before the start script exists; `rendered` is the CI file being written again, so its old text does not count."""
+def _job_wanted(
+    root: Path, changes: dict[str, str], rendered: str = ""
+) -> tuple[bool, Suite | None]:
+    """Never beside a job that already runs the stack or the E2E suite, and never before the start script exists; `rendered` is the CI file being written again, so its old text does not count. Also gives the E2E suite."""
     if SCRIPT not in changes and not (root / SCRIPT).is_file():
         print(f"Local stack: CI job not added: {SCRIPT} is missing.", file=sys.stderr)
-        return False
+        return False, None
     texts = {name: text for name, text in _ci_texts(root).items() if name != rendered}
     if runs_local_e2e(list(texts), texts):
-        return False
+        return False, None
     suite, _ = e2e_suite(*project_files(root))
     if suite and any(suite.command in code_lines(text) for text in texts.values()):
         print(
             f"Local stack: a CI job already runs `{suite.command}`; make it run `{CI_RUN}` instead of adding a second E2E job.",
             file=sys.stderr,
         )
-        return False
-    return True
+        return False, suite
+    return True, suite
 
 
 def _require_job(config: GateConfig) -> None:

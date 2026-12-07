@@ -287,7 +287,9 @@ def configure_gitlab_ci(
         return
     require_shipping_checks(config)
     rendered = render_gitlab_ci(root, config, policy["base"], policy["ci_seconds"])
-    rendered += gitlab_local_stack_job(root, config, changes, _runner_block(config))
+    rendered += gitlab_local_stack_job(
+        root, config, changes, _runner_block(config), policy["ci_seconds"]
+    )
     if rendered != existing:
         changes[GITLAB_CI_FILE] = rendered
 

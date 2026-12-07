@@ -766,7 +766,7 @@ def test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_scrip
     changes: dict[str, str] = {}
     ci_setup.configure_github_ci(missing, SOURCE, config, changes)
     assert "local-stack" not in changes[".gitlab-ci.yml"]
-    assert "scripts/local-stack.sh is missing" in capsys.readouterr().err
+    assert "scripts/local-stack.sh not written" in capsys.readouterr().err
 
 
 def test_the_write_command_adds_the_job_to_a_managed_gitlab_file(
