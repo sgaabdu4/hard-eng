@@ -293,20 +293,25 @@ def test_a_skip_reads_the_same_in_each_bash_spelling(
 
 @pytest.fixture
 def chained(tmp_path: Path) -> Path:
-    """A checkout whose `.githooks` and Husky folders hold the pre-push Hard Eng's setup chains, beside a folder whose pre-push is the project's own and a folder with none."""
+    """A checkout whose `.githooks`, Husky and `.git/hooks` folders hold the pre-push Hard Eng's setup chains, beside a folder whose pre-push is the project's own, one whose Hard Eng pre-push is not executable, and one with none."""
     import hook_launchers
 
     root = tmp_path / "project"
     init(root)
-    for folder in (".githooks", ".husky/_", ".plain", ".empty"):
+    for folder in (".githooks", ".husky/_", ".plain", ".empty", ".noexec"):
         (root / folder).mkdir(parents=True)
     (root / ".githooks/pre-push").write_text(hook_launchers.CHAINED_LAUNCHER)
+    (root / ".git/hooks/pre-push").write_text(hook_launchers.CHAINED_LAUNCHER)
+    (root / ".noexec/pre-push").write_text(hook_launchers.CHAINED_LAUNCHER)
     (root / ".husky/pre-push").write_text(hook_launchers.HUSKY_CHAINED_LAUNCHER)
     (root / ".husky/_/pre-push").write_text(
         '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n'
     )
     (root / ".husky/_/h").write_text("")
     (root / ".plain/pre-push").write_text("#!/bin/sh\nexit 0\n")
+    (root / "README.md").write_text("Project\n")
+    for hook in (".githooks", ".git/hooks", ".husky/_", ".plain"):
+        (root / hook / "pre-push").chmod(0o755)
     return root
 
 
@@ -329,10 +334,9 @@ def test_a_hooks_path_that_keeps_hard_engs_pre_push_is_allowed(
     assert decide(command, cwd=chained) == ""
 
 
-def test_a_hooks_path_named_by_its_full_path_or_from_another_folder_is_allowed(
+def test_a_hooks_path_set_through_git_dash_c_from_another_folder_is_allowed(
     chained: Path,
 ) -> None:
-    assert decide(f"git config core.hooksPath {chained}/.githooks", cwd=chained) == ""
     assert decide(f"git -C {chained} config core.hooksPath .husky/_") == ""
 
 
@@ -392,12 +396,48 @@ def test_a_hooks_path_set_loads_no_git_process_or_hook_install_module(
         "git --git-dir=/tmp/other config core.hooksPath .githooks",
         "git config --file other core.hooksPath .githooks",
         "bash -c 'git config core.hooksPath .githooks'",
+        "git config core.hooksPath '.git/hooks/$'",
+        "git config core.hooksPath '.git/$hooks'",
+        "git config core.hooksPath '.git$hooks'",
+        "git config core.hooksPath $'.githooks/\\x24'",
+        "git config core.hooksPath '.husky/$_'",
+        "git config core.hooksPath .husky/#",
+        "git config core.hooksPath nonexistent/../.git/hooks",
+        "git config core.hooksPath README.md/../.git/hooks",
+        "git config core.hooksPath nonexistent/../.githooks",
+        "git config core.hooksPath <root>/.githooks",
+        "git config core.hooksPath .noexec",
     ],
 )
 def test_a_hooks_path_that_drops_hard_engs_pre_push_is_refused(
     chained: Path, command: str
 ) -> None:
-    assert decide(command, cwd=chained).startswith('{"hookSpecificOutput"')
+    reply = decide(command.replace("<root>", str(chained)), cwd=chained)
+    assert reply.startswith('{"hookSpecificOutput"')
+
+
+def test_a_hooks_path_set_in_a_folder_whose_name_holds_a_hash_is_refused(
+    chained: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "copy_name").symlink_to(chained)
+    init(tmp_path / "copy#name")
+    command = f"git -C {tmp_path}/copy#name config core.hooksPath .githooks"
+    assert decide(command).startswith('{"hookSpecificOutput"')
+
+
+@pytest.mark.parametrize(
+    ("command", "folder"),
+    [
+        ("git config core.hooksPath ~/.githooks", "chained"),
+        ("git -C ~ config core.hooksPath .githooks", "source"),
+    ],
+)
+def test_a_home_folder_mark_in_a_hooks_path_is_refused(
+    chained: Path, monkeypatch: pytest.MonkeyPatch, command: str, folder: str
+) -> None:
+    monkeypatch.setenv("HOME", str(chained))
+    cwd = chained if folder == "chained" else SOURCE
+    assert decide(command, cwd=cwd).startswith('{"hookSpecificOutput"')
 
 
 def test_a_hooks_path_to_hard_engs_hooks_in_another_checkout_is_refused(
