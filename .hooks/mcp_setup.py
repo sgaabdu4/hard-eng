@@ -11,7 +11,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from gate_config import JsonObject, JsonValue, json_file, repository_files
-from local_edits import COPILOT_HOOKS
 from project_files import MCP_FILES, parse_project_text, read_project_file
 
 PATH_SEPARATOR = r"""(?:[/\\]+|['"]\s*/\s*['"])"""
@@ -36,6 +35,7 @@ RETIRED_INTEGRATIONS = re.compile(
     r"(?<![a-z0-9-])(?:context-mode|codebase-memory(?:-mcp)?)(?![a-z0-9-])",
     re.IGNORECASE,
 )
+COPILOT_HOOKS = ".github/hooks"
 COPILOT_HOOK_COMMAND = re.compile(
     r'(?:bash|sh) (?:"\$\((?:env -u GIT_DIR )?git rev-parse --show-toplevel\)/)?'
     r'\.hard-eng/(?:bootstrap|hook)\.sh"? copilot(?: [a-z]+)?'
