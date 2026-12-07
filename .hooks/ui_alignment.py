@@ -218,7 +218,8 @@ for (const items of itemsIn.values()) {
     }
     if (!it.bleed && !it.textLed) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
     const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? labelStart(it.el, it.first) : null;
-    if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
+    if (v !== null && it.field === null && v < it.first.left) lefts.push({ v, el: it.el, top: it.top, bottom: it.bottom });
+    else if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
   }
   edgePairs(lefts, "box");
   edgePairs(inners, "text");
