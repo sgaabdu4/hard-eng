@@ -98,6 +98,10 @@ WRITE_SITES = [
     "app/test/support/shared_test_options.yaml",
     "app/.dart-decimaterc.json",
     ".githooks/pre-push",
+    ".githooks/post-checkout",
+    ".githooks/post-checkout.project",
+    ".githooks/post-merge",
+    ".githooks/post-rewrite.project",
     ".hard-eng/bootstrap.sh",
     ".hard-eng/hook.sh",
     ".github/instructions/hard-eng.instructions.md",
@@ -126,6 +130,8 @@ def test_every_name_setup_can_write_passes_the_cheap_exit(name: str) -> None:
         ".github/hooks/notes.md",
         "api/pyrefly.toml",
         ".githooks/pre-push.project",
+        ".githooks/post-commit",
+        ".githooks/post-commit.project",
     ],
 )
 def test_a_project_file_fails_the_cheap_exit(name: str) -> None:
