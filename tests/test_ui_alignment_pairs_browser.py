@@ -384,35 +384,61 @@ def test_a_lower_edge_past_many_far_lines_is_still_found(
 
 
 PHONE = '<svg width="20" height="20" aria-hidden="true"><path d="M4 2h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 2 4a2 2 0 0 1 2-2" fill="none" stroke="#333"/></svg>'
-DIALOG = (
-    '<div role="dialog" aria-label="Row detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border-radius:16px">'
-    '<header style="position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:16px 23px;background:#f6f1ea;border-bottom:1px solid #ddd">'
+TILE = (
     '<span style="display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#ede3d3">'
-    + PHONE.replace("#333", "#555")
-    + '</span><div><h2 style="font-size:20px">Person name</h2><p>Listed</p></div></header>'
-    '<div style="padding:16px 23px"><h3 style="margin:0 0 12px">Call history (1)</h3>'
-    '<ul style="list-style:none;margin:0;padding:12px {pad}px;border:1px solid #ccc;border-radius:12px">'
-    '<li style="display:flex;gap:11px"><span style="display:flex">'
     + PHONE
-    + "</span><div><p><b>First caller</b>, Mon 2 Nov</p><p>Listed on two sites</p></div></li></ul></div></div>"
+    + "</span>"
 )
+WRAPPED = f'<span style="display:flex">{PHONE}</span>'
+DIALOG = (
+    '<div role="dialog" aria-label="Detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border-radius:16px">'
+    '<header style="position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:16px 23px;background:#f6f1ea;border-bottom:1px solid #ddd">'
+    + TILE
+    + '<div><h2 style="font-size:20px">Person name</h2><p>Status</p></div></header>'
+    '<div style="padding:16px 23px"><h3 style="margin:0 0 12px">History</h3>'
+    '<ul style="list-style:none;margin:0;padding:12px 17px;border:1px solid #ccc;border-radius:12px">'
+    '<li style="display:flex;gap:11px">'
+    + WRAPPED
+    + "<div><p><b>First caller</b>, Monday</p><p>Second line</p></div></li></ul></div></div>"
+)
+
+
+@pytest.mark.parametrize("width", [390, 768])
+def test_text_after_lead_icons_of_unequal_width_in_a_header_and_a_card_is_not_paired(
+    width: int, tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert repro_near(tmp_path, site, browser, DIALOG, width=width) == []
+
+
+CARD = '<li style="display:flex;gap:{gap}px;align-items:center;margin-bottom:12px;padding:12px {pad}px;border:1px solid #ccc;border-radius:12px">{lead}<div><p>{text}</p><p>Second line</p></div></li>'
+WIDE = '<img alt="" width="120" height="80" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'
 
 
 @pytest.mark.parametrize(
-    ("pad", "width", "edges"),
-    [(17, 390, []), (17, 768, []), (6, 390, [[39, 46]])],
-    ids=["icons-of-unequal-width-390", "icons-of-unequal-width-768", "leads-7px-apart"],
+    ("cards", "edges"),
+    [
+        (
+            CARD.format(gap=11, pad=16, lead=WRAPPED, text="Icon card")
+            + CARD.format(gap=12, pad=23, lead=TILE, text="Tile card"),
+            [[33, 40]],
+        ),
+        (
+            CARD.format(gap=12, pad=16, lead=WIDE, text="Image card")
+            + CARD.format(gap=0, pad=155, lead="", text="Plain card"),
+            [[165, 172]],
+        ),
+    ],
+    ids=["leads-7px-apart", "wide-image-is-no-lead"],
 )
-def test_text_after_a_lead_icon_is_judged_by_its_lead(
-    pad: int,
-    width: int,
+def test_like_cards_are_judged_by_their_leads(
+    cards: str,
     edges: list[list[int]],
     tmp_path: Path,
     site: str,
     browser: ModuleType,
 ) -> None:
-    body = DIALOG.replace("{pad}", str(pad))
-    assert repro_near(tmp_path, site, browser, body, width=width) == edges
+    body = f'<main style="padding:16px"><ul style="list-style:none;margin:0;padding:0">{cards}</ul></main>'
+    assert repro_near(tmp_path, site, browser, body) == edges
 
 
 def test_two_plain_labels_7px_apart_in_one_list_are_still_found(
