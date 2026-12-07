@@ -1,5 +1,6 @@
 """Refuse an agent command that skips a Git hook: `--no-verify` or `commit -n` on a push or commit, a `core.hooksPath` override on one, or a saved `core.hooksPath` change, unless that change names a folder in the checkout whose pre-push runs Hard Eng's."""
 
+import os
 from collections.abc import Callable
 from functools import partial
 
@@ -166,37 +167,45 @@ def _unfolded(text: str, number: int, segment: list[str], size: int) -> list[str
     return segments[number][len(segment) - size :]
 
 
+def _checkout_top(folder: str) -> str | None:
+    """The work tree top Git finds from `folder`: the nearest folder that holds `.git`, a repository folder or a file whose `gitdir:` line names one."""
+    while True:
+        marker = os.path.join(folder, ".git")
+        if os.path.isfile(marker):
+            with open(marker, errors="replace") as text:
+                line = text.readline().rstrip("\n")
+            gitdir = os.path.join(folder, line.removeprefix("gitdir: "))
+            found = line.startswith("gitdir: ") and os.path.isfile(
+                os.path.join(gitdir, "HEAD")
+            )
+            return folder if found else None
+        if os.path.isdir(marker):
+            return folder if os.path.isfile(os.path.join(marker, "HEAD")) else None
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+
+
 def _keeps_hard_eng(options: list[str], value: str, cwd: str) -> bool:
     """Whether a saved core.hooksPath names a folder in the command's checkout whose pre-push is one Hard Eng's setup chains."""
     folders = options[1::2]
     if not value or "$" in value or options[::2] != ["-C"] * len(folders):
         return False
-    import subprocess
-    from pathlib import Path
+    from hook_launchers import is_own, project_hook
 
-    from agent_hooks import project_pre_push
-    from hook_chain import is_own
-
-    directory = Path(cwd)
+    directory = cwd
     if not any("$" in folder for folder in folders):
-        directory = directory.joinpath(
-            *(Path(folder).expanduser() for folder in folders)
-        )
+        directory = os.path.join(cwd, *map(os.path.expanduser, folders))
     try:
-        found = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            cwd=directory,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        root = Path(found.stdout.strip()).resolve()
-        folder = (root / Path(value).expanduser()).resolve()
-        if found.returncode or not folder.is_relative_to(root):
+        top = _checkout_top(os.path.realpath(directory))
+        if top is None or not os.path.isdir(directory):
             return False
-        hook = project_pre_push(root, folder / "pre-push")
-        return is_own(root, hook)
-    except (OSError, RuntimeError, ValueError):
+        folder = os.path.realpath(os.path.join(top, os.path.expanduser(value)))
+        if os.path.commonpath((top, folder)) != top:
+            return False
+        return is_own(top, project_hook(top, top, os.path.join(folder, "pre-push")))
+    except (OSError, ValueError):
         return False
 
 
