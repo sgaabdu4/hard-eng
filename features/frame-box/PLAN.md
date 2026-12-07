@@ -1,10 +1,10 @@
 # Judge a cross-site frame and the wrapper its library adds as one box, before and after capture hides it
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
-A checkout page with a hosted card frame gave measure findings that no project change can clear: contrast on Hard Eng's own frame holder, height motion on the frame's wrapper and on the holder, and a near-edge from the frame, which its library places 4 px outside its container. Now one owner says what a frame box is (an opaque frame or Hard Eng's holder) and which elements stand around it (the closed group). The outermost element of the group stands for the frame; every element inside it is skipped by the contrast, text, motion and geometry rules, and axe findings inside it are dropped. A second measure in one session, after capture hid the frame, gives the same findings as the first. Non-goals: a frame that a capture holder makes visible when the page hid it with a tag rule (Later).
+A checkout page with a hosted card frame gave measure findings that no project change can clear: contrast on Hard Eng's own frame holder, height motion on the frame's wrapper and on the holder, and a near-edge from the frame, which its library places 4 px outside its container. Now one owner says what a frame box is (an opaque frame or Hard Eng's holder) and which elements stand around it (the closed group). The outermost element of the group stands for the frame; every element inside it is skipped by the contrast, text, motion and geometry rules, and axe findings inside it are dropped. A second measure in one session, after capture hid the frame, gives the same findings as the first. Non-goal: a frame that the page hides with the `hidden` attribute or a tag rule, which the capture holder does not copy (Later).
 Journeys: N/A — no product user journey; these are agent tool commands and measure rules.
 
 ## Sources + coverage
@@ -27,6 +27,7 @@ Deliverables: None
 - Brief tests, capture at 390, 768 and 1280 gives no finding on the card form: In scope — Capture of the card form gives no frame finding
 - Brief checks, measure time on the 1,244-element page is no slower: In scope — Logic: the page script is no slower
 - Brief checks, measure on installed projects with a cross-site frame, develop against this branch: In scope — The branch holds on real installed projects
+- Brief report 1, the holder at the page end, where capture can show a grey label for a frame that the page hid with the `hidden` attribute or a tag rule (the holder copies only id, class and style): Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); measure now skips that label, so no finding comes from it; only the picture keeps it
 
 ## Repository context
 
@@ -42,19 +43,19 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] The card form gives no frame finding in either page state → `tests/test_ui_frames_browser.py::test_the_card_form_gives_no_frame_finding_in_either_page_state`
-- [ ] Capture of the card form gives no frame finding → `tests/test_ui_frames_browser.py::test_capture_of_the_card_form_gives_no_frame_finding`
-- [ ] A project transition on the frame's mount is found → `tests/test_ui_frames_browser.py::test_a_project_transition_on_the_frame_mount_is_found`
-- [ ] A frame mount 4 px off the text edge is found → `tests/test_ui_frames_browser.py::test_a_frame_mount_off_the_text_edge_is_found`
-- [ ] A frame holder whose parent also holds project text leaves that parent judged → `tests/test_ui_frames_browser.py::test_a_frame_holder_beside_project_text_leaves_its_parent_judged`
-- [ ] A same-origin frame in the same wrapper keeps its findings → `tests/test_ui_frames_browser.py::test_a_same_origin_frame_in_the_same_wrapper_keeps_its_findings`
-- [ ] Logic: one owner says what a frame box is → N/A — code reading: the frame tests in `.hooks/ui_motion.py`, `.hooks/ui_axe.py` and `.hooks/ui_shape.py` read the owner in `.hooks/ui_measure.py`; the holder comes from `.hooks/browser.py`
-- [ ] Logic: the page script is no slower → N/A — timed, not a test
-- [ ] The branch holds on real installed projects → N/A — a run on real projects, not a test
+- [x] The card form gives no frame finding in either page state → `tests/test_ui_frames_browser.py::test_the_card_form_gives_no_frame_finding_in_either_page_state`: a project mount div, the library's wrapper with a -4px margin and an inline height transition, a cross-site frame (localhost against 127.0.0.1) with inline height and opacity transitions, an aria-hidden input and a hidden frame at the page end, measured twice in one session at 390, 768 and 1280 (the test checks 0 holders before the first measure and 2 before the second). Red on `04a09a869` at each width: wrapper height motion, motion-guard and the input's aria-hidden-focus in the first state, and the holder's contrast, height motion and near-edge in the second. Green after.
+- [x] Capture of the card form gives no frame finding → `tests/test_ui_frames_browser.py::test_capture_of_the_card_form_gives_no_frame_finding`: red on `04a09a869` (the wrapper's motion findings at each width), green after.
+- [x] A project transition on the frame's mount is found → `tests/test_ui_frames_browser.py::test_a_project_transition_on_the_frame_mount_is_found`: the mount's 300 ms height transition alone in both states; red on `04a09a869` (the wrapper's 350 ms and the holder's findings came too), green after.
+- [x] A frame mount 4 px off the text edge is found → `tests/test_ui_frames_browser.py::test_a_frame_mount_off_the_text_edge_is_found`: near-edge 24 against 28 at the mount in both states; red on `04a09a869` (no edge finding: the bare frame was no box, and the holder sat at 24), green after. The outermost group element now counts as a box for the geometry rules, so both page states judge the same box.
+- [x] A frame holder whose parent also holds project text leaves that parent judged → `tests/test_ui_frames_browser.py::test_a_frame_holder_beside_project_text_leaves_its_parent_judged`: the parent's own 300 ms height transition is found in both states, and nothing from the holder; red on `04a09a869`, green after. The holder's label now sits in a child element, so it is inside the group even when the holder is the outermost element.
+- [x] A same-origin frame in the same wrapper keeps its findings → `tests/test_ui_frames_browser.py::test_a_same_origin_frame_in_the_same_wrapper_keeps_its_findings`: the wrapper's and the frame's height motion in both states, with no holder; green before and after. The #928 tests in the same file stay green, among them the opaque frame's own resize, which motion still skips on the frame box itself.
+- [x] Logic: one owner says what a frame box is → N/A — code reading: `opaqueFrame`, `frameBox`, `frameTops` and `framed` live only in `SHOWN_JS` of `.hooks/ui_measure.py`; `shown` drops every element inside a group, so the element pass, `visible`, the texts and the controls skip it; motion (`.hooks/ui_motion.py`) skips a frame box, the shared pass (`.hooks/ui_shape.py`) counts a group top as a box and names no finding after text inside a group, `behind_script` drops axe findings inside a group, and `readable_frames_script` (moved from `.hooks/ui_axe.py`) uses `opaqueFrame`. A search of the hooks folder for `iframe,frame`, `contentDocument` and `hard-eng-frame` finds only that owner and the capture page script in `.hooks/browser.py`, which decides what to read and mask, not what a rule skips.
+- [x] Logic: the page script is no slower → N/A — timed, not a test: the 1,244-element page, each call the median of 50 page script runs after 1 warm run, 2 interleaved calls a side in each of 2 rounds, on a Mac at load 350 to 415: round 1 new 116.6 and 115.0 ms, old 124.9 and 115.3 ms (paired median -4.30 ms); round 2 new 113.8 and 113.4 ms, old 110.9 and 115.5 ms (+0.40 ms). The sign changes, so the gap is noise. The added work is one query for frames and one set lookup for each shown element.
+- [x] The branch holds on real installed projects → N/A — a run on real projects, not a test: 3 installed projects hold a cross-site frame (p1 a hosted card form on its checkout page, p2 a video and a map frame on its listing pages, p3 a sandboxed preview frame on a signed-in admin page). Their pages need their own backends, so the check used each project's own embed markup and options with the live third-party frames, measured twice in one session at 390, 768 and 1280, develop against this branch. p1 shape (the live card form with p1's options and Stripe's public test key): develop gives the wrapper's height motion and motion-guard in the first state and the holder's contrast, height motion and a 4 px near-edge in the second, at each width; all false (the library's and Hard Eng's own). This branch gives only `press-style` on the page's own button, which both sides give. p2 shape (live video and map frames in p2's wrapper markup): develop only, the holder contrast for both frames in the second state, false; this branch only, `off-scale-radius` 16 px on the rounded wrapper of each frame, true (a visible 16 px corner against the test scale of 4, 8 and 12; p2's wrapper uses its card corner token, which its DESIGN.md scale lists, so p2's own page would not get it). p3 is not checked: its frame has its own border and sits beside text, so its group is the frame alone, as #928 already judged it.
 
 ## Baseline + execution
 
-Result: Pending
+Result: Passed
 Evidence: Base develop `c71d3dc52`. A scratch page of the reported form, measured twice in one session at 390 and 1280: the first measure gives height motion on the wrapper and motion-guard; the second adds a near-edge of the holder against the text edge (20 against 24), height motion on the holder and axe contrast on the holder.
 Execution: one builder; failing tests, then the owner and its readers.
 
@@ -68,12 +69,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: the 64 test files that load a changed hook module (`browser`, `ui_measure`, `ui_motion`, `ui_shape` or `ui_axe`, directly or through the browser and measure helpers), `-n 6` on a Mac at load 350 to 415: 1,415 passed, 1 failed, `tests/test_ui_frames_browser.py::test_capture_waits_for_scripts_the_page_loads_after_load` (the five-script chain did not end inside the 3 s settle limit at 768); it and the two other capture wait tests then passed alone (3 passed, load 145). The settle wait is in `.hooks/ui_requests.py`, which this change does not touch. The frame file alone: 16 passed twice. `ruff format` and `ruff check` passed; Semgrep `performance.yaml` and `python.yaml` on the 5 changed hook files: 0 findings. `.hooks/browser.py` stays at 996 lines and gets no new import.
 E2E: N/A — agent tool command with no user journey; the tests drive the real `browser measure` and `browser capture` commands in the real browser.
 Real service: N/A — no remote service; the real-project run is under Acceptance.
 AI calls: N/A — the change adds no AI call.
-Retro: Pending
+Retro: The #928 tests measured each page once in a session, but capture swaps a frame it cannot read for a holder, so every later measure in that session judged the holder and the frame's wrapper. This escaped bug is now caught by `tests/test_ui_frames_browser.py::test_the_card_form_gives_no_frame_finding_in_either_page_state`, which measures twice in one session and checks that the holder is there. A rule that skips page parts is tested in both page states: before and after capture changes the page.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
