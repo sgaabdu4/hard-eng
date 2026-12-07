@@ -1,0 +1,78 @@
+# Never send a reviewer more than it reads
+
+Status: Ready
+Hotfix: "ship the guard and its tests on this branch as the hotfix" — task owner's round 2 brief for #937, 2026-12-07
+Follow-up: features/look-prompt-shrink/PLAN.md
+
+## Outcome + scope
+
+agy 1.5.25 keeps the first 191,586 bytes of a message and drops the rest, so a big closing `look` reached the model without its recheck list and could not finish (#937). Now `look` and `challenge` never send a reviewer more than it reads: such a reviewer counts as one that could not run, with the prompt and limit sizes, and the next reviewer takes the review. Non-goals: making a big look fit agy (the follow-up plan); the "0 removed" count failure (Later).
+Journeys: N/A — no product user journey; this is an agent tool command.
+
+## Sources + coverage
+
+Sources: hard-eng issue #937, read in full; the model run table (raw run results and probe replies), read in full; the task owner's round 2 brief for #937, read in full
+Reviewer: a second reader (a separate agent) read only the three sources and this plan, in two rounds. Round 1: 7 source items with no row, 3 rows with a wrong status, 10 unsourced or contradicted claims, 0 private names. Fixed: rows for the answer contents, the release, the reviewer order, the file route and the brief items; suggestion 2 as a Proposal; the stdin, argument and file read claims; the margin wording; the tool version and fixture rows in the run table. Round 2: 8, 3, 7 and 0. Fixed: rows for each brief item, the release row as a Proposal, the first-look case, the one-owner proof, the timing line, the probe routes and the argument limit wording. Declined: the long before answer (48,356 characters: an answer length, no effect on the result); claims from this plan's own tests, timings and code reading, which no source can state; a source for each checked number that the tests and logs hold.
+Deliverables: None
+
+- #937 a closing look with earlier findings on agy writes no Recheck line, though each answer has the rule lines, an Image line per image and the VERDICT line, and the record's `rechecks` is `[]`: In scope — A prompt over agy's limit is never sent to agy; look moves to the next reviewer, or ends not done with the prompt and limit sizes
+- #937 revision, release `ee6cb0de4` on `main`: Proposal — reproduced on develop `eb12abff0` instead (Real agy runs on a 63-image fixture with a 12,000-byte design document and 9 earlier findings); the cut is in agy, not in that release; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- #937 while Codex is over its quota, `--host claude` tries Codex, then agy, and nothing can finish the look (look then tries a fresh claude session, `look_reviewer.reviewer_attempts`; agy answered the cut prompt, so that step never came): In scope — A prompt over agy's limit is never sent to agy; look moves to the next reviewer, or ends not done with the prompt and limit sizes
+- #937 cause, the answer form only at the start of a long prompt: Proposal — not the cause: agy cuts the message, and under the cut the old prompt wrote all 9 Recheck lines (Verification); yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- #937 suggestion 1, end the prompt with the exact answer form: Proposal — not built: on the fixture over the cut the end block also wrote 0 Recheck lines, since agy never got it; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- #937 suggestion 2, prove it with a real agy run on a fixture with a long measured block and earlier findings, no Recheck lines on the old prompt and all of them on the new one: Proposal — the guard changes no prompt, so the proof is: the old code sends the over-limit fixture and gets 0 Recheck lines; the new code does not start agy on it; the new code sends an under-limit fixture whole and gets all 9 (Real agy runs on a 63-image fixture with a 12,000-byte design document and 9 earlier findings); yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- Run table, agy reads a file in the work folder whole, at most 46,080 bytes per read call: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); one way to fit a big look, in the follow-up `features/look-prompt-shrink/PLAN.md`
+- Task owner's brief, an over-limit first look with no earlier findings is sent and can come back clean: In scope — A prompt over agy's limit is never sent to agy; look moves to the next reviewer, or ends not done with the prompt and limit sizes
+- Task owner's brief, replace the test that says the whole prompt reaches agy, with a fake that cuts at the real limit: In scope — agy gets a prompt over the argument limit whole, and never one it would cut
+- Task owner's brief, fact 2, whether the cut follows the route: In scope — Real agy runs on a 63-image fixture with a 12,000-byte design document and 9 earlier findings
+- Task owner's brief, facts 1 and 3, the section sizes and the measured rows the answer needs: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the follow-up `features/look-prompt-shrink/PLAN.md` holds them in its Blockers
+- Task owner's brief, look and challenge prompt building no slower: In scope — Logic: the size check adds no prompt building time
+- Task owner's brief, one owner for reviewer input limits that challenge and look both read: In scope — Challenge never sends a reviewer more than it reads, and moves to the next reviewer
+- #937 a big closing look that agy can finish: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the follow-up `features/look-prompt-shrink/PLAN.md`
+- #937 one run ended "No clutter is a Fail, but its own count says 0 removed": Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); a separate cause: the count form sits in the opening text of the prompt (the first 9,708 bytes of the 208,544-byte fixture prompt, whose measured values took 196,012), which agy keeps, so the cut does not explain it; not reproduced
+
+## Repository context
+
+Owners: `.hooks/models.py` (`INPUT_BYTES` and `too_long`, beside `cli_flags`, the facts of each reviewer binary); `.hooks/look_reviewer.py` (`run_reviewer`, the one place where look, dispute and critique start a reviewer); `.hooks/challenge.py` (`review` and `unavailable`; the task owner's brief asks that challenge reads the same owner).
+Same cause: the places that send a reviewer a long prompt are look, dispute and critique (all through `look_reviewer.run_reviewer`) and challenge; this hotfix guards both. `release_canary.py` sends agy one short fixed task. The shrink that lets a big look fit is the follow-up plan.
+Single source: The limit is `models.INPUT_BYTES`; `challenge_bundle.PROMPT_LIMIT_BYTES` (118,000) is challenge's own budget under Linux's 131,072-byte limit for one argument, not a reviewer limit, and stays.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+
+## Acceptance + steps
+
+- [ ] A prompt over agy's limit is never sent to agy; look moves to the next reviewer, or ends not done with the prompt and limit sizes → `tests/test_look_agy.py::test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none`: 40 images whose measured values make a prompt agy cuts; `[False]` (agy alone, a first look with no earlier findings) came back clean on the cut text before the fix and is "not done: agy reads at most 180,000 bytes of a prompt, and this one is ..." after; `[True]` (agy, then a fresh claude session) gave agy the cut text before and gives claude the whole prompt after, with the agy reason under `skipped`. The fake agy keeps 191,586 bytes, the cut measured on look's route.
+- [ ] agy gets a prompt over the argument limit whole, and never one it would cut → `tests/test_look_agy.py::test_antigravity_gets_a_prompt_over_the_argument_limit_whole_and_never_one_it_would_cut` replaces the test that said the whole prompt reaches agy; a 191,605-byte prompt started agy before the fix and is refused after, with both sizes.
+- [ ] Challenge never sends a reviewer more than it reads, and moves to the next reviewer → `tests/test_challenge.py::test_challenge_never_sends_a_reviewer_more_than_it_reads` (limit set to 1,000 bytes): agy ran before the fix; after it, agy does not start and the fresh claude session reviews, with the agy reason in `fresh`. The limit lives only in `models.INPUT_BYTES`: a search of `.hooks/` for `180_000` and `191,586` finds only `.hooks/models.py`, and the test sets the limit there, so challenge reads the same owner as look. The changed files are `.hooks/models.py`, `.hooks/look_reviewer.py`, `.hooks/challenge.py`, `tests/test_look_agy.py` and `tests/test_challenge.py`.
+- [ ] Logic: the size check adds no prompt building time → N/A — timed, not a test: `prompt_for` and the challenge prompt did not change; `too_long` takes 160.5 µs on a 221,222-byte prompt and 2.6 µs on challenge's 118,000-byte argument; `challenge.command` took 201,672 µs before and 132,296 µs after (git reads; noise).
+- [ ] Real agy runs on a 63-image fixture with a 12,000-byte design document and 9 earlier findings → N/A — real model runs, not a test; the table is under Verification.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: Base develop `eb12abff0`. The failing tests came first in their own commit and failed on it for the reasons above (3 look cases and the challenge case).
+Execution: one builder; failing tests, then the guard. The shrink waits for the follow-up plan, because with it the change is about 11 files, over the Hotfix cap of 6.
+
+## Risks + recovery
+
+The limit is 180,000 bytes, a margin of 11,586 under the measured cut; the probes found the cut at 191,585 and 191,586. A later agy release with another cut needs a new probe; the fake in `tests/test_look_agy.py` holds the measured number. Codex's limit is not known (over its quota until 2026-12-10 during this work), so codex has no entry. Until the follow-up lands, a big closing look skips agy, so it needs codex or the host's own fresh session. Recovery: revert the commits; there is no non-Git step.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — agent tool command with no user journey; the tests drive the real `look` and `challenge` commands with fake reviewer binaries.
+Real service: Required — agy: a closing look on a 63-image fixture with a design document, before and after.
+AI calls: N/A — the change adds no AI call; it only refuses to start one that would get a cut prompt.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
