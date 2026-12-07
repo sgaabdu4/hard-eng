@@ -160,3 +160,30 @@ def test_cleanup_removes_only_test_folders_that_no_run_holds(tmp_path: Path) -> 
     ]
     assert note == "Removed 2 old test folders (0.0 MB)."
     assert temp_budget.remove_old_test_folders(tmp_path / "none") is None
+
+
+def test_cleanup_removes_a_read_only_test_folder_and_reports_only_what_went(
+    tmp_path: Path,
+) -> None:
+    import getpass
+
+    import temp_budget
+
+    runs = tmp_path / f"pytest-of-{getpass.getuser()}"
+    locked = runs / "pytest-1" / "test_a0"
+    locked.mkdir(parents=True)
+    (locked / "tool.bin").write_bytes(bytes(1024))
+    locked.chmod(0o555)
+    (runs / "pytest-1").chmod(0o555)
+    assert temp_budget.remove_old_test_folders(tmp_path) == (
+        "Removed 1 old test folders (0.0 MB)."
+    )
+    assert not (runs / "pytest-1").exists()
+    (runs / "pytest-2").mkdir()
+    runs.chmod(0o555)
+    try:
+        assert temp_budget.remove_old_test_folders(tmp_path) is None
+        assert (runs / "pytest-2").exists()
+        assert runs.stat().st_mode & 0o777 == 0o555
+    finally:
+        runs.chmod(0o755)

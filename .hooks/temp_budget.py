@@ -2,8 +2,11 @@
 
 import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
@@ -133,12 +136,30 @@ def old_test_folders(temporary: Path | None = None) -> list[Path]:
     )
 
 
+def _allow_removal(
+    run: Path, function: Callable[[str], object], path: str, _error: BaseException
+) -> None:
+    """Give the owner the rights to remove a read-only part of the run folder, as pytest's own cleanup does, and try again; nothing outside the run folder changes."""
+    target = Path(path)
+    for part in (target.parent, target):
+        if run in (part, *part.parents) and not part.is_symlink():
+            mode = part.lstat().st_mode
+            wanted = stat.S_IRWXU if stat.S_ISDIR(mode) else stat.S_IRUSR | stat.S_IWUSR
+            part.chmod(stat.S_IMODE(mode) | wanted)
+    if function in (os.open, os.scandir):
+        shutil.rmtree(target, onexc=partial(_allow_removal, run))
+    else:
+        function(path)
+
+
 def remove_old_test_folders(temporary: Path | None = None) -> str | None:
-    removed = old_test_folders(temporary)
-    freed = 0
-    for run in removed:
-        freed += folder_sizes(run)[0].get(run, 0)
-        shutil.rmtree(run, ignore_errors=True)
+    removed, freed = 0, 0
+    for run in old_test_folders(temporary):
+        size = folder_sizes(run)[0].get(run, 0)
+        with suppress(OSError):
+            shutil.rmtree(run, onexc=partial(_allow_removal, run))
+        if not run.exists():
+            removed, freed = removed + 1, freed + size
     if not removed:
         return None
-    return f"Removed {len(removed)} old test folders ({freed / MIB:.1f} MB)."
+    return f"Removed {removed} old test folders ({freed / MIB:.1f} MB)."
