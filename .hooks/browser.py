@@ -663,8 +663,8 @@ def eval_flags(tool: str, folder: Path, session: str, script: str) -> list[bool]
 
 def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
     """The axe violations on elements the page shows: none inside a frame the page cannot read, none behind a modal and no contrast finding on decoration."""
-    from ui_axe import AXE_TAGS, axe_findings, readable_frames_script
-    from ui_measure import behind_script, decoration_script
+    from ui_axe import AXE_TAGS, axe_findings
+    from ui_measure import behind_script, decoration_script, readable_frames_script
 
     audit = require(
         run_tool(tool, folder, session, "a11y", "--tags", AXE_TAGS, "--json")
