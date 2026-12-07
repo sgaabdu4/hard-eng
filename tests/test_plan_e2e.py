@@ -219,7 +219,11 @@ def test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line(
         .replace("Status: Ready", f"Status: {status}")
         .replace("- [ ]", "- [x]" if status == "Complete" else "- [ ]")
     )
-    monkeypatch.setattr(plans, "touched_since_update", lambda _: edited)
+
+    def touched_since_update(_: Path) -> bool:
+        return edited
+
+    monkeypatch.setattr(plans, "touched_since_update", touched_since_update)
     touched = {"features/notes/PLAN.md", "web/notes.tsx"}
     if not fails:
         journey_line_problem(tmp_path, path, touched)
