@@ -81,3 +81,18 @@ def repro_page(body: str, css: str = "") -> str:
         f"<style>body{{margin:0;font:16px/1.5 Georgia,serif;color:#111;background:#fff}}p,h1,h2{{margin:0}}{css}</style>"
         f"</head><body>{body}</body></html>"
     )
+
+
+def near(record: dict[str, object]) -> list[list[int]]:
+    return [cast(list[int], item["edges"]) for item in found(record, "near-edge")]
+
+
+def repro_near(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, width: int = 390
+) -> list[list[int]]:
+    page = repro_page(body)
+    return near(
+        measure_page_text(
+            tmp_path, site, browser, page, width=width, design=REPRO_SCALE
+        )
+    )
