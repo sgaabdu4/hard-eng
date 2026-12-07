@@ -1,0 +1,144 @@
+"""HE-TEST-SETUP-ONCE: the pytest tests gate keeps its temporary folders in one folder it owns and measures it once, and task cleanup removes old test folders that no run holds."""
+
+import os
+import shutil
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import IO, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gate_config import Gate
+
+MIB = 1024**2
+BUDGET_MB = 2048
+FOLDER = "pytest-temp"
+SHOWN = 5
+
+
+def budget_bytes(gate: "Gate") -> int:
+    return gate.get("temp_budget_mb", BUDGET_MB) * MIB
+
+
+def validate_budget(gate: "Gate") -> None:
+    value = gate.get("temp_budget_mb", BUDGET_MB)
+    if "temp_budget_mb" in gate and not (
+        gate.get("role") == "tests" and type(value) is int and 1 <= value <= BUDGET_MB
+    ):
+        raise ValueError(
+            f"{gate['name']}: temp_budget_mb must be 1 to {BUDGET_MB} on a tests gate"
+        )
+
+
+def owned_command(command: list[str], temporary: Path) -> tuple[list[str], Path | None]:
+    """A pytest command gets the gate's folder as its base; a command that names its own base keeps it, unmeasured."""
+    if "pytest" not in command or any(
+        word == "--basetemp" or word.startswith("--basetemp=") for word in command
+    ):
+        return command, None
+    folder = temporary / FOLDER
+    return [*command, f"--basetemp={folder}"], folder
+
+
+def run_measured(
+    command: list[str],
+    temporary: Path,
+    space: int | None,
+    run: Callable[[list[str]], int],
+    stderr: IO[str],
+) -> int:
+    """Run the gate; a tests gate with a `space` budget runs pytest in a folder below `temporary` and fails when the passed tests left more than the budget there."""
+    folder = None
+    if space is not None:
+        command, folder = owned_command(command, temporary)
+    code = run(command)
+    problem = None
+    if code == 0 and folder is not None and space is not None:
+        problem = space_problem(folder, space)
+    if problem is None:
+        return code
+    stderr.write(problem + "\n")
+    return 1
+
+
+def folder_sizes(top: Path) -> tuple[dict[Path, int], dict[Path, int]]:
+    """Each folder's total size and the size of its largest child folder, from one walk that follows no link."""
+    sizes: dict[Path, int] = {}
+    biggest: dict[Path, int] = {}
+    for folder, children, files in os.walk(top, topdown=False):
+        here = Path(folder)
+        total = 0
+        for name in files:
+            try:
+                total += (here / name).lstat().st_size
+            except OSError:
+                continue
+        inner = [sizes.get(here / name, 0) for name in children]
+        sizes[here] = total + sum(inner)
+        biggest[here] = max(inner, default=0)
+    return sizes, biggest
+
+
+def largest(sizes: dict[Path, int], biggest: dict[Path, int], top: Path) -> list[Path]:
+    """The biggest folders, each named where its size still sits, so a copied install is named and not only its parents."""
+    held = [
+        folder
+        for folder, size in sizes.items()
+        if folder != top and biggest[folder] * 10 < size * 9
+    ]
+    return sorted(held, key=lambda folder: -sizes[folder])[:SHOWN]
+
+
+def space_problem(folder: Path, budget: int) -> str | None:
+    sizes, biggest = folder_sizes(folder)
+    total = sizes.get(folder, 0)
+    if total <= budget:
+        return None
+    shown = ", ".join(
+        f"{path.relative_to(folder)} ({sizes[path] / MIB:.1f} MB)"
+        for path in largest(sizes, biggest, folder)
+    )
+    return (
+        f"HE-TEST-SETUP-ONCE: the tests left {total / MIB:.1f} MB in their temporary "
+        f"folders, over the {budget // MIB} MB budget. Largest: {shown}. Set up a "
+        "tool install, browser download, build, container or seeded database once "
+        "for the session (a session-scoped fixture) and share it."
+    )
+
+
+def live(lock: Path) -> bool:
+    try:
+        pid = int(lock.read_text().strip())
+        os.kill(pid, 0)
+    except FileNotFoundError:
+        return False
+    except ProcessLookupError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return True
+
+
+def old_test_folders(temporary: Path | None = None) -> list[Path]:
+    """pytest's numbered run folders whose lock is gone or names a finished process; a folder with a live run stays."""
+    base = (
+        temporary or Path(tempfile.gettempdir())
+    ) / f"pytest-of-{os.environ.get('USER', '')}"
+    if not base.is_dir():
+        return []
+    return sorted(
+        run
+        for run in base.glob("pytest-*")
+        if not run.is_symlink() and run.is_dir() and not live(run / ".lock")
+    )
+
+
+def remove_old_test_folders(temporary: Path | None = None) -> str | None:
+    removed = old_test_folders(temporary)
+    freed = 0
+    for run in removed:
+        freed += folder_sizes(run)[0].get(run, 0)
+        shutil.rmtree(run, ignore_errors=True)
+    if not removed:
+        return None
+    return f"Removed {len(removed)} old test folders ({freed / MIB:.1f} MB)."

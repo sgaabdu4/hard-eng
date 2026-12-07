@@ -71,6 +71,7 @@ Gate = TypedDict(
         "report": NotRequired[Report],
         "holds": NotRequired[list[JsonObject]],
         "shards": NotRequired[int],
+        "temp_budget_mb": NotRequired[int],
         "part": NotRequired[str],
     },
 )
@@ -280,6 +281,10 @@ def validate_shards(gate: Gate) -> None:
         gate.get("role") == "tests" and type(count) is int and 2 <= count <= 16
     ):
         raise ValueError(f"{gate['name']}: shards must be 2 to 16 on a tests gate")
+    if "temp_budget_mb" in gate:
+        from temp_budget import validate_budget
+
+        validate_budget(gate)
 
 
 def validate_gate(

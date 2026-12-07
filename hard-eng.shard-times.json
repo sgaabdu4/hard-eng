@@ -289,6 +289,7 @@
   "tests/test_swift.py": 12548,
   "tests/test_swift_scripts.py": 768,
   "tests/test_swift_starters.py": 384,
+  "tests/test_temp_budget.py": 5845,
   "tests/test_text_readers.py": 12603,
   "tests/test_text_walls.py": 21916,
   "tests/test_text_walls_update.py": 3270,
