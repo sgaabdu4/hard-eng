@@ -390,16 +390,22 @@ TILE = (
     + "</span>"
 )
 WRAPPED = f'<span style="display:flex">{PHONE}</span>'
-DIALOG = (
-    '<div role="dialog" aria-label="Detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border-radius:16px">'
-    '<header style="position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:16px 23px;background:#f6f1ea;border-bottom:1px solid #ddd">'
-    + TILE
-    + '<div><h2 style="font-size:20px">Person name</h2><p>Status</p></div></header>'
-    '<div style="padding:16px 23px"><h3 style="margin:0 0 12px">History</h3>'
+
+
+def dialog(inner: str, pad: int = 23, tile: str = TILE) -> str:
+    return (
+        '<div role="dialog" aria-label="Detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border-radius:16px">'
+        f'<header style="position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:16px {pad}px;background:#f6f1ea;border-bottom:1px solid #ddd">'
+        f'{tile}<div><h2 style="font-size:20px">Person name</h2><p>Status</p></div></header>'
+        f'<div style="padding:16px 23px">{inner}</div></div>'
+    )
+
+
+DIALOG = dialog(
+    '<h3 style="margin:0 0 12px">History</h3>'
     '<ul style="list-style:none;margin:0;padding:12px 17px;border:1px solid #ccc;border-radius:12px">'
-    '<li style="display:flex;gap:11px">'
-    + WRAPPED
-    + "<div><p><b>First caller</b>, Monday</p><p>Second line</p></div></li></ul></div></div>"
+    f'<li style="display:flex;gap:11px">{WRAPPED}'
+    "<div><p><b>First caller</b>, Monday</p><p>Second line</p></div></li></ul>"
 )
 
 
@@ -408,6 +414,45 @@ def test_text_after_lead_icons_of_unequal_width_in_a_header_and_a_card_is_not_pa
     width: int, tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     assert repro_near(tmp_path, site, browser, DIALOG, width=width) == []
+
+
+OUTCOME = '<button style="display:block;width:100%;margin-top:8px;padding:12px;border:1px solid #ccc;border-radius:12px;background:none;font:inherit;text-align:left">{text}</button>'
+OUTCOMES = "".join(OUTCOME.format(text=text) for text in ("First", "Second", "Third"))
+PICKER = (
+    '<label style="display:block;margin-bottom:8px">Owner</label>'
+    '<select style="display:block;width:100%;height:44px;padding:0 12px;border:1px solid #888;border-radius:12px;background:#fff;font:inherit"><option>First person</option></select>'
+    + OUTCOMES
+)
+QUESTION = '<h3 style="margin:0 0 4px">What happened?</h3>' + OUTCOMES
+SMALL_TILE = TILE.replace("44px", "36px")
+
+
+@pytest.mark.parametrize(
+    ("body", "width", "edges"),
+    [
+        (dialog(PICKER), 390, []),
+        (dialog(PICKER), 768, []),
+        (dialog(QUESTION, tile=SMALL_TILE), 390, []),
+        (dialog(QUESTION, tile=SMALL_TILE), 768, []),
+        (dialog(PICKER, pad=30), 390, [[39, 46]]),
+    ],
+    ids=[
+        "select-and-buttons-390",
+        "select-and-buttons-768",
+        "question-and-buttons-390",
+        "question-and-buttons-768",
+        "tile-7px-off-the-box-edge",
+    ],
+)
+def test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes(
+    body: str,
+    width: int,
+    edges: list[list[int]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    assert repro_near(tmp_path, site, browser, body, width=width) == edges
 
 
 CARD = '<li style="display:flex;gap:{gap}px;align-items:{align};margin-bottom:12px;padding:12px {pad}px;border:1px solid #ccc;border-radius:12px">{lead}<div><p>{text}</p>{more}</div></li>'
