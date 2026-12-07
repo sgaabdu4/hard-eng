@@ -65,12 +65,16 @@ class FakeGh:
         return [" ".join(call[:2]) for call in self.calls]
 
 
-@pytest.fixture
-def gh(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
+def use_fake_gh(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
     fake = FakeGh()
     monkeypatch.setattr(update_pr, "gh", fake)
     monkeypatch.setattr("shipping.gh", fake)
     return fake
+
+
+@pytest.fixture
+def gh(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
+    return use_fake_gh(monkeypatch)
 
 
 def publish(target: Path, monkeypatch: pytest.MonkeyPatch, merge: bool = True) -> int:
@@ -747,16 +751,21 @@ def test_next_update_adds_the_stack_skill_the_base_branch_now_needs(
     assert git(target, "show", f"{BRANCH}:.agents/skills/{skill}/SKILL.md")
 
 
+def plan_a_backend(target: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A backend file on the base, so a setup rerun with no newer release repairs the install."""
+    (target / "appwrite.config.json").write_text("{}\n")
+    commit(target, "plan the backend")
+    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
+
+
 def test_setup_rerun_without_a_newer_release_publishes_its_repair(
     feature: tuple[Path, Path, Path],
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, target, remote = feature
-    (target / "appwrite.config.json").write_text("{}\n")
-    commit(target, "plan the backend")
-    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
-    monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
+    plan_a_backend(target, monkeypatch)
     assert "hard-eng.py update-pr" in update_runner.locked_update(target, repair=True)
     assert git(target, "show", f"{BRANCH}:.agents/skills/appwrite-backend/SKILL.md")
     checkout = target.parent / "repair"
