@@ -72,7 +72,9 @@ def test_a_ui_language_with_no_token_reader_skips_only_the_compare(
     tmp_path: Path, language: str
 ) -> None:
     """The DESIGN.md groups stay required in every language; only the compare with token files is skipped."""
-    design = DESIGN.replace("spacing:\n  xs: 2px\n  sm: 4px\n  md: 6px\n  lg: 8px\n", "")
+    design = DESIGN.replace(
+        "spacing:\n  xs: 2px\n  sm: 4px\n  md: 6px\n  lg: 8px\n", ""
+    )
     if language == "swift":
         found = native(tmp_path, design)
     else:
