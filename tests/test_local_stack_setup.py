@@ -590,7 +590,7 @@ BACKENDS = {
 
 
 @pytest.fixture(scope="module")
-def pinned_shellcheck() -> Iterator[None]:
+def pinned_shellcheck() -> Iterator[str]:
     from tool_setup import TOOL_VERSIONS, package_spec, provision_batch
 
     with pytest.MonkeyPatch.context() as patch:
@@ -600,16 +600,16 @@ def pinned_shellcheck() -> Iterator[None]:
             ["shellcheck", "--version"], capture_output=True, text=True, check=True
         ).stdout
         assert f"version: {TOOL_VERSIONS['shellcheck']}" in version
-        yield
+        yield os.environ["PATH"]
 
 
-@pytest.mark.usefixtures("pinned_shellcheck")
 @pytest.mark.parametrize("backend", sorted(BACKENDS))
 @pytest.mark.parametrize("suite", sorted(SUITES))
 def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
     installer: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    pinned_shellcheck: str,
     backend: str,
     suite: str,
 ) -> None:
@@ -632,6 +632,7 @@ def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
     monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
     command = gate_runner.prepare_command(group, gate, 60.0, [group])
     assert SCRIPT in command
+    monkeypatch.setenv("PATH", pinned_shellcheck)
     ran = subprocess.run(
         command, cwd=tmp_path, capture_output=True, text=True, check=False
     )
