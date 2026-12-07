@@ -127,14 +127,24 @@ def _runner_block(config: GateConfig) -> str:
     return "  image: python:3.12-bookworm\n"
 
 
+def mise_lines() -> list[str]:
+    """The shell lines that put the pinned mise and its tool folders in place in a job."""
+    from tool_setup import TOOL_VERSIONS
+
+    folder = f"$TOOL_ROOT/mise-{TOOL_VERSIONS['mise']}"
+    return [
+        *SETUP_LINES,
+        f'[ -x "{folder}/mise" ] || curl -fsSL https://mise.run | MISE_VERSION=v{TOOL_VERSIONS["mise"]} MISE_INSTALL_PATH="{folder}/mise" sh',
+        f'export PATH="{folder}:$PATH"',
+    ]
+
+
 def _script_block(shard_arg: str, default_tools: str, extra_tools: str) -> str:
     from tool_setup import TOOL_VERSIONS
 
     check_args = f" --shard {shard_arg}" if shard_arg else ""
     lines = [
-        *SETUP_LINES,
-        f'[ -x "$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}/mise" ] || curl -fsSL https://mise.run | MISE_VERSION=v{TOOL_VERSIONS["mise"]} MISE_INSTALL_PATH="$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}/mise" sh',
-        f'export PATH="$TOOL_ROOT/mise-{TOOL_VERSIONS["mise"]}:$PATH"',
+        *mise_lines(),
         IMPACT_TOOLS_LINE.format(uv=TOOL_VERSIONS["uv"], bun=TOOL_VERSIONS["bun"]),
         'read -r -a tools <<< "$SDK_TOOLS"',
         'mise --no-config install "${tools[@]}" &&',
@@ -250,6 +260,7 @@ def configure_gitlab_ci(
 ) -> None:
     """Generate, update managed, or preserve custom .gitlab-ci.yml for a GitLab repository."""
     from ci_setup import require_shipping_checks
+    from local_stack_setup import gitlab_local_stack_job
     from shipping import load_policy
 
     target = root / GITLAB_CI_FILE
@@ -276,6 +287,7 @@ def configure_gitlab_ci(
         return
     require_shipping_checks(config)
     rendered = render_gitlab_ci(root, config, policy["base"], policy["ci_seconds"])
+    rendered += gitlab_local_stack_job(root, config, changes, _runner_block(config))
     if rendered != existing:
         changes[GITLAB_CI_FILE] = rendered
 
