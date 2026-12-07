@@ -830,9 +830,7 @@ def _job_mise_token_hits(
             raw_lines = run_text.splitlines()
             raw_hit = raw_lines[offset].strip() if offset < len(raw_lines) else hit_line
             first = next((s for r in raw_lines if (s := r.strip()) and s[0] != "#"), "")
-            targets = (raw_hit, first)
-            pos = next((p for t in targets if t and (p := text.find(t)) >= 0), -1)
-            line_no = text.count("\n", 0, pos) + 1 if pos >= 0 else 1
+            line_no = step_line(text, job_name, index, (raw_hit, first))
             label = step.get("name") or f"#{index}"
             hits.append(
                 f"{name}:{line_no} job {job_name} step {label!r} invokes mise "
@@ -843,6 +841,48 @@ def _job_mise_token_hits(
             for var in names:
                 events_by_var.setdefault(var, []).append((cond, is_add))
     return hits
+
+
+def _key_value(node: object, key: str) -> object:
+    import yaml
+
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    return next((value for name, value in node.value if name.value == key), None)
+
+
+def _step_rows(text: str) -> dict[tuple[str, int], int]:
+    import yaml
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return {}
+    jobs = _key_value(root, "jobs")
+    rows: dict[tuple[str, int], int] = {}
+    for name, job in jobs.value if isinstance(jobs, yaml.MappingNode) else []:
+        steps = _key_value(job, "steps")
+        for index, step in enumerate(
+            steps.value if isinstance(steps, yaml.SequenceNode) else [], 1
+        ):
+            rows[(str(name.value), index)] = step.start_mark.line
+    return rows
+
+
+def step_line(text: str, job: object, index: int, needles: tuple[str, ...]) -> int:
+    """The line of the first needle from the start of the job's numbered step on; text that occurs once needs no parse."""
+    start = 0
+    row = None
+    if any(
+        (at := text.find(needle)) >= 0 and text.find(needle, at + 1) >= 0
+        for needle in needles
+        if needle
+    ):
+        row = _step_rows(text).get((str(job), index))
+        for _ in range(row or 0):
+            start = text.index("\n", start) + 1
+    pos = next((p for t in needles if t and (p := text.find(t, start)) >= 0), -1)
+    return text.count("\n", 0, pos) + 1 if pos >= 0 else (row or 0) + 1
 
 
 def workflow_parts(text: str) -> tuple[dict[object, object], dict[object, object]]:

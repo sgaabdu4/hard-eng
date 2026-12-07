@@ -13,10 +13,12 @@ from ui_audit_rules import whole_design_findings
 from ui_exempt import STRING, code_of, exemption, pdf_scripts
 from ui_library import (
     BASE_STEP,
+    INDEX_NAME,
     base_element_hits,
     box_findings,
     index_findings,
     part_findings,
+    read_index,
     read_index_layers,
 )
 from ui_raw import (
@@ -300,9 +302,12 @@ def setting_findings(
     root: Path, texts: dict[str, str], ui_paths: list[str], library: list[str]
 ) -> list[str]:
     if not library:
-        value = default_library(root, list(texts), ui_paths) or ["<folder>/*"]
+        names = list(texts)
+        named = indexed_library(root, names, ui_paths, texts.get(INDEX_NAME, ""))
+        value = named or guessed_library(root, names, ui_paths) or ["<folder>/*"]
+        known = f"{INDEX_NAME} already names {', '.join(named)}. " if named else ""
         return [
-            f'hard-eng.gates.json: ui_library is missing or empty. Add shipping "ui_library": {json.dumps(value)}, the folder of the shared parts; screens stay outside it'
+            f'hard-eng.gates.json: ui_library is missing or empty. {known}Add shipping "ui_library": {json.dumps(value)}, the folder of the shared parts; screens stay outside it'
         ]
     found: list[str] = []
     for entry in library:
@@ -333,20 +338,37 @@ def library_covers_screens(
     return []
 
 
-def default_library(root: Path, names: list[str], ui_paths: list[str]) -> list[str]:
-    """The `ui` folders among the project's UI files as library entries, when they pass the library rules; else none."""
+def passing_library(
+    root: Path, names: list[str], ui_paths: list[str], entries: list[str]
+) -> list[str]:
     texts = dict.fromkeys(names, "")
-    entries = sorted(
-        {
-            "/".join(parts[: parts.index("ui") + 1]) + "/*"
-            for name in names
-            if inside(name, ui_paths)
-            and "ui" in (parts := PurePosixPath(name).parts[:-1])
-        }
-    )
     if not entries or setting_findings(root, texts, ui_paths, entries):
         return []
     return [] if library_covers_screens(root, texts, ui_paths, entries) else entries
+
+
+def indexed_library(
+    root: Path, names: list[str], ui_paths: list[str], index: str
+) -> list[str]:
+    """The sections of UI-LIBRARY.md as library entries, when they pass the library rules; else none."""
+    return passing_library(root, names, ui_paths, sorted(read_index(index)))
+
+
+def guessed_library(root: Path, names: list[str], ui_paths: list[str]) -> list[str]:
+    """The `ui` folders among the project's UI files as library entries, when they pass the library rules; else none."""
+    entries = {
+        "/".join(parts[: parts.index("ui") + 1]) + "/*"
+        for name in names
+        if inside(name, ui_paths) and "ui" in (parts := PurePosixPath(name).parts[:-1])
+    }
+    return passing_library(root, names, ui_paths, sorted(entries))
+
+
+def default_library(root: Path, names: list[str], ui_paths: list[str]) -> list[str]:
+    index = (root / INDEX_NAME).read_text() if INDEX_NAME in names else ""
+    return indexed_library(root, names, ui_paths, index) or guessed_library(
+        root, names, ui_paths
+    )
 
 
 def add_ui_library(root: Path, config: "GateConfig") -> None:

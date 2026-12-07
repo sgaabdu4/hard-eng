@@ -147,12 +147,6 @@ def job_hits(
     return hits
 
 
-def line_of(text: str, step: dict[str, object]) -> int:
-    first = next(iter(str(step.get("run", "")).strip().splitlines()), "").strip()
-    at = text.find(first) if first else -1
-    return text.count("\n", 0, at) + 1 if at >= 0 else 1
-
-
 def trigger_hits(name: str, data: dict[object, object]) -> list[str]:
     triggers = data.get("on", data.get(True))
     events = (
@@ -191,11 +185,21 @@ def covers_every_branch(patterns: object) -> bool:
     )
 
 
-def skip_hits(name: str, words: list[tuple[str, str, int]]) -> list[str]:
+type Place = tuple[object, int, str]
+
+
+def line_of(text: str, place: Place) -> int:
+    from ci_cache import step_line
+
+    job_id, index, first = place
+    return step_line(text, job_id, index, (first,))
+
+
+def skip_hits(name: str, text: str, words: list[tuple[str, str, Place]]) -> list[str]:
     only = {language for kind, language, _ in words if kind == "only"}
     return [
-        f"{name}:{line} skips {language} with no job that checks only {language}: {FIX}"
-        for kind, language, line in words
+        f"{name}:{line_of(text, place)} skips {language} with no job that checks only {language}: {FIX}"
+        for kind, language, place in words
         if kind == "skip" and language not in only
     ]
 
@@ -240,17 +244,23 @@ def check_steps(job: dict[str, object]) -> list[dict[str, object]]:
 
 
 def step_findings(
-    name: str, text: str, steps: list[dict[str, object]]
-) -> tuple[list[str], list[tuple[str, str, int]]]:
+    name: str, text: str, job_id: object, job: dict[str, object]
+) -> tuple[list[str], list[tuple[str, str, Place]]]:
     found: list[str] = []
-    words: list[tuple[str, str, int]] = []
-    for step in steps:
-        line = line_of(text, step)
+    words: list[tuple[str, str, Place]] = []
+    checked = {id(step) for step in check_steps(job)}
+    for index, step in enumerate(job["steps"], 1):
+        if id(step) not in checked:
+            continue
+        first = next(iter(str(step["run"]).strip().splitlines()), "").strip()
+        place = (job_id, index, first)
         words += [
-            (match[1], match[2], line)
+            (match[1], match[2], place)
             for match in LANGUAGE_FLAG.finditer(str(step["run"]))
         ]
-        found += [f"{name}:{line} {hit}: {FIX}" for hit in step_hits(step)]
+        if hits := step_hits(step):
+            line = line_of(text, place)
+            found += [f"{name}:{line} {hit}: {FIX}" for hit in hits]
     return found, words
 
 
@@ -277,7 +287,7 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
     found: list[str] = trigger_hits(name, data)
     jobs = data.get("jobs")
     checks = 0
-    words: list[tuple[str, str, int]] = []
+    words: list[tuple[str, str, Place]] = []
     skipped = skippable_jobs(jobs) if isinstance(jobs, dict) else set()
     for job_id, job in (jobs if isinstance(jobs, dict) else {}).items():
         if not isinstance(job, dict):
@@ -291,10 +301,10 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
         found += [
             f"{name}:1 {hit}: {FIX}" for hit in job_hits(job, data, launchers, job_id)
         ]
-        step_found, step_words = step_findings(name, text, steps)
+        step_found, step_words = step_findings(name, text, job_id, job)
         found += step_found
         words += step_words
-    found += skip_hits(name, words)
+    found += skip_hits(name, text, words)
     if not checks:
         found.append(f"{name}:1 holds no generated check step: {FIX}")
     return found
