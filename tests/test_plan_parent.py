@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import commit, ready_plan
 from plans import plan_files, validate_plans
+from test_plan_e2e import JOURNEY
 from test_plans import edit, released_branch
 from test_ui_quality import UNCHANGED_NOTE, VISIBLE_FILE, ci_problem
 
@@ -537,3 +538,116 @@ def test_a_parent_row_that_asks_for_more_than_the_step_proves_stays_open(
     staging = PROVEN.replace("[x]", "[ ]") + " run on the staging site"
     progress_branch(repository, completed_plan, f"{staging}\n{LATER}")
     assert full_check(repository) == "Complete"
+
+
+DB_ROW = "- [ ] A saved note keeps its owner → `supabase/tests/notes_test.sql::a saved note keeps its owner`"
+STEP_JOURNEYS = "Journeys: N/A — the step changes only how a note is saved.\n"
+
+
+def stack_effort(root: Path, plan: str, journeys: str, *, craft: bool) -> str:
+    """An app with a local stack and a Ready parent whose old rows name unit and database tests; the branch makes the parent's step Complete and changes a screen. Returns the parent's text with its proven row ticked."""
+    from conftest import install_ux_reference
+
+    install_ux_reference(root)
+    write(root, "scripts/local-stack.sh", "#!/bin/sh\n")
+    write(root, "hard-eng.gates.json", '{"shipping": {"ui_paths": ["web/**"]}}')
+    write(root, "tests/test_app.py", "def test_works():\n    pass\n")
+    design = plan if craft else re.sub(r"(?m)^- Craft:.*\n", "", plan)
+    rows = f"{PROVEN.replace('[x]', '[ ]')}\n{LATER}\n{DB_ROW}"
+    parent = ready_plan(design).replace(FIXTURE_ROW.replace("[x]", "[ ]"), rows)
+    write(root, PARENT, parent.replace("Status: Ready\n", f"Status: Ready\n{journeys}"))
+    done = done_step()
+    write(root, CHILD, ready_plan(done))
+    commit(root, "parent plan and its open step")
+    write(root, CHILD, done)
+    write(root, "web/notes.tsx", "export const notes = 1;\n")
+    return (root / PARENT).read_text().replace(PROVEN.replace("[x]", "[ ]"), PROVEN)
+
+
+def done_step() -> str:
+    from conftest import plan_document
+
+    step = with_parent(plan_document().replace(FIXTURE_ROW, PROVEN))
+    return step.replace("Status: Complete\n", f"Status: Complete\n{STEP_JOURNEYS}", 1)
+
+
+@pytest.mark.parametrize(
+    ("journeys", "craft", "finding"),
+    [
+        ("", True, "plan needs a `Journeys:` line"),
+        (f"{JOURNEY}\n", True, "names no E2E test"),
+        ("", False, "no line: Craft"),
+    ],
+    ids=["no-journeys-line", "real-journey", "old-design-rules"],
+)
+def test_a_parent_changed_only_by_its_required_ticks_counts_as_unchanged(
+    repository: Path, visual_plan: str, journeys: str, craft: bool, finding: str
+) -> None:
+    ticked = stack_effort(repository, visual_plan, journeys, craft=craft)
+    write(repository, PARENT, ticked)
+    assert full_check(repository) == "Complete"
+    assert check(repository) == "Complete"
+    for near_miss in (
+        ticked.replace(LATER, f"{LATER} as a file"),
+        ticked.replace(LATER, LATER.replace("[ ]", "[x]")),
+    ):
+        write(repository, PARENT, near_miss)
+        with pytest.raises(ValueError, match=re.escape(finding)):
+            full_check(repository)
+
+
+def test_the_tick_rule_still_fires_on_a_stack_parent_that_is_not_ticked(
+    repository: Path, visual_plan: str
+) -> None:
+    stack_effort(repository, visual_plan, f"{JOURNEY}\n", craft=False)
+    with pytest.raises(ValueError, match="proven by Complete steps; tick"):
+        full_check(repository)
+
+
+@pytest.mark.parametrize("craft", [True, False], ids=["current-design", "old-design"])
+def test_a_parent_that_ticks_and_adds_a_reasoned_n_a_journeys_line_gets_every_rule(
+    repository: Path, visual_plan: str, craft: bool
+) -> None:
+    ticked = stack_effort(repository, visual_plan, "", craft=craft)
+    reasoned = "Journeys: N/A — the effort's steps hold its journeys.\n"
+    write(
+        repository,
+        PARENT,
+        ticked.replace("Status: Ready\n", f"Status: Ready\n{reasoned}"),
+    )
+    if craft:
+        assert full_check(repository) == "Complete"
+        return
+    with pytest.raises(ValueError, match="no line: Craft") as error:
+        full_check(repository)
+    assert "Journeys" not in str(error.value)
+    assert "names no E2E test" not in str(error.value)
+
+
+def test_the_real_service_skip_rule_skips_a_parent_changed_only_by_its_required_ticks(
+    repository: Path, completed_plan: str
+) -> None:
+    from plan_runs import staging_skip_check
+
+    skip = 'Real service: N/A — user, this session: supabase is not needed, "skip supabase"'
+    plan = completed_plan.replace(
+        "Real service: N/A — the fixture command calls no outside service.", skip
+    )
+    write(repository, "tests/test_app.py", "def test_works():\n    pass\n")
+    write(
+        repository,
+        "environments/staging.json",
+        '{"supabase": {"url": "https://staging.example.test"}}',
+    )
+    unticked = PROVEN.replace("[x]", "[ ]")
+    parent = ready_plan(plan).replace(
+        FIXTURE_ROW.replace("[x]", "[ ]"), f"{unticked}\n{LATER}"
+    )
+    step_branch(repository, completed_plan, parent)
+    write(repository, CHILD, with_parent(completed_plan.replace(FIXTURE_ROW, PROVEN)))
+    ticked = parent.replace(unticked, PROVEN)
+    write(repository, PARENT, ticked)
+    staging_skip_check(repository, {PARENT, CHILD})
+    write(repository, PARENT, ticked.replace(LATER, f"{LATER} as a file"))
+    with pytest.raises(ValueError, match="names a test project"):
+        staging_skip_check(repository, {PARENT, CHILD})
