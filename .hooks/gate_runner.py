@@ -759,13 +759,9 @@ def check(
 
         if verify_plan:
             plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
-        changed_file_rules(
-            validate_rules(
-                ROOT, base, shard != "merge", full=not quick, stage=plan_stage
-            ),
-            quick,
-            verify_plan,
-        )
+        screens = shard != "merge"
+        changed = validate_rules(ROOT, base, screens, full=not quick, stage=plan_stage)
+        changed_file_rules(changed, quick, verify_plan, base)
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
         stop_keeping("listings")
@@ -789,7 +785,9 @@ def check(
         return int(failed)
 
 
-def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
+def changed_file_rules(
+    changed: set[str], quick: bool, verify_plan: bool, base: str | None = None
+) -> None:
     """The quick check scans the changed sources for backend query names and dropped replies, which the full check scans in the whole-project pass; only the full check reads the test projects of the changed plans."""
     if quick:
         from comments import UNOWNED
@@ -802,7 +800,7 @@ def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> Non
     elif verify_plan:
         from plan_runs import staging_skip_check
 
-        staging_skip_check(ROOT, changed)
+        staging_skip_check(ROOT, changed, base)
 
 
 def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> None:
