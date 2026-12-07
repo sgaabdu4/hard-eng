@@ -410,7 +410,17 @@ def test_text_after_lead_icons_of_unequal_width_in_a_header_and_a_card_is_not_pa
     assert repro_near(tmp_path, site, browser, DIALOG, width=width) == []
 
 
-CARD = '<li style="display:flex;gap:{gap}px;align-items:center;margin-bottom:12px;padding:12px {pad}px;border:1px solid #ccc;border-radius:12px">{lead}<div><p>{text}</p><p>Second line</p></div></li>'
+CARD = '<li style="display:flex;gap:{gap}px;align-items:{align};margin-bottom:12px;padding:12px {pad}px;border:1px solid #ccc;border-radius:12px">{lead}<div><p>{text}</p>{more}</div></li>'
+SLOT = '<span style="flex:none;width:20px;height:20px"></span>'
+
+
+def card(
+    gap: int, pad: int, lead: str, text: str, lines: int = 2, align: str = "center"
+) -> str:
+    more = "".join(f"<p>Line {n}</p>" for n in range(2, lines + 1))
+    return CARD.format(gap=gap, pad=pad, lead=lead, text=text, more=more, align=align)
+
+
 WIDE = '<img alt="" width="120" height="80" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'
 
 
@@ -418,17 +428,35 @@ WIDE = '<img alt="" width="120" height="80" src="data:image/gif;base64,R0lGODlhA
     ("cards", "edges"),
     [
         (
-            CARD.format(gap=11, pad=16, lead=WRAPPED, text="Icon card")
-            + CARD.format(gap=12, pad=23, lead=TILE, text="Tile card"),
+            card(11, 16, WRAPPED, "Icon card") + card(12, 23, TILE, "Tile card"),
             [[33, 40]],
         ),
         (
-            CARD.format(gap=12, pad=16, lead=WIDE, text="Image card")
-            + CARD.format(gap=0, pad=155, lead="", text="Plain card"),
+            card(12, 16, WIDE, "Image card") + card(0, 155, "", "Plain card"),
             [[165, 172]],
         ),
+        (
+            card(11, 16, WRAPPED, "Icon card", lines=4)
+            + card(12, 23, TILE, "Tile card", lines=4),
+            [[33, 40]],
+        ),
+        (
+            card(11, 16, WRAPPED, "Icon card", lines=5, align="stretch")
+            + card(12, 23, TILE, "Tile card"),
+            [[33, 40]],
+        ),
+        (
+            card(11, 16, SLOT, "Slot card") + card(0, 54, "", "Plain card"),
+            [[64, 71]],
+        ),
     ],
-    ids=["leads-7px-apart", "wide-image-is-no-lead"],
+    ids=[
+        "leads-7px-apart",
+        "wide-image-is-no-lead",
+        "leads-centred-beside-four-lines",
+        "wrapped-icon-in-a-tall-stretched-row",
+        "empty-slot-is-no-lead",
+    ],
 )
 def test_like_cards_are_judged_by_their_leads(
     cards: str,
