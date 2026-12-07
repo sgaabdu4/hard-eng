@@ -17,6 +17,7 @@ Deliverables: None
 - Follow-up case A, a Ready parent whose only change is the required ticks: In scope — A parent changed only by its required ticks gets no Journeys line, row or design rule finding, while a changed row or an extra tick still gets them
 - Brief, the tick rule itself is unchanged: In scope — The tick rule still fires on a stack parent that is not ticked
 - Brief report 3 and follow-up case B, ticks plus an added `Journeys: N/A — <reason>` line: In scope — A parent that ticks and adds a reasoned N/A Journeys line gets every rule, and passes when its form is current
+- Follow-up, the client's GitLab CI `hard-eng` job fails on the Craft line for a parent changed only by its ticks: In scope — The CI check of a committed branch passes a parent whose only change is its required ticks, with no design rule finding
 - Brief, every reader of "this plan changed": In scope — The full check's Real service skip rule skips a parent changed only by its required ticks
 - Brief, hooks no slower: In scope — Logic: a change with no changed step plan reads no plan text and runs no git command for this
 - Brief, real-project check: In scope — The plan rules of installed projects with step plans give the same result on develop and on this branch, or each difference is judged
@@ -39,6 +40,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [ ] The tick rule still fires on a stack parent that is not ticked → `tests/test_plan_parent.py::test_the_tick_rule_still_fires_on_a_stack_parent_that_is_not_ticked`
 - [ ] A parent that ticks and adds a reasoned N/A Journeys line gets every rule, and passes when its form is current → `tests/test_plan_parent.py::test_a_parent_that_ticks_and_adds_a_reasoned_n_a_journeys_line_gets_every_rule`
 - [ ] The full check's Real service skip rule skips a parent changed only by its required ticks → `tests/test_plan_parent.py::test_the_real_service_skip_rule_skips_a_parent_changed_only_by_its_required_ticks`
+- [ ] The CI check of a committed branch passes a parent whose only change is its required ticks, with no design rule finding → `tests/test_plan_parent.py::test_the_ci_check_passes_a_parent_committed_with_only_its_required_ticks`
 - [ ] Logic: a change with no changed step plan reads no plan text and runs no git command for this → N/A — timed, not a test
 - [ ] The plan rules of installed projects with step plans give the same result on develop and on this branch, or each difference is judged → N/A — real project runs, not a test
 
