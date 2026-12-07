@@ -1,6 +1,6 @@
 # Judge a cross-site frame and the wrapper its library adds as one box, before and after capture hides it
 
-Status: Complete
+Status: Draft
 
 ## Outcome + scope
 
@@ -37,8 +37,8 @@ Single source: the holder mark is written by `browser.py` and read only by the o
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: the second reader has not run; the task owner starts it (builder brief), then this plan goes to Complete
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
