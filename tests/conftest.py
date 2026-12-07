@@ -44,11 +44,9 @@ os.environ["PATH"] = f"{SEAL}{os.pathsep}{os.environ.get('PATH', '')}"
 os.environ["XDG_CONFIG_HOME"] = str(SEAL / "config")
 os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
 sys.path[:0] = [str(SOURCE / ".hooks"), str(SOURCE)]
-from process_group import GIT_ENV_STRIP
+from process_group import drop_git_location
 
-# A caller's GIT_DIR (git bisect run, a worktree hook) would send each fixture's git to the caller's repository.
-for name in GIT_ENV_STRIP:
-    os.environ.pop(name, None)
+drop_git_location()
 CODEBASE_MEMORY = {
     "command": "sh",
     "args": [

@@ -46,6 +46,12 @@ INSTALL_FOLDERS = (".venv", "node_modules", ".dart_tool")
 LOADED = time.monotonic()
 
 
+def drop_git_location() -> None:
+    """A caller's GIT_DIR (git bisect run, a hook in a linked worktree) would send a gate's or a test's git to the caller's repository."""
+    for name in GIT_ENV_STRIP:
+        os.environ.pop(name, None)
+
+
 class Process(NamedTuple):
     pid: int
     parent: int
