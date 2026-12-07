@@ -660,6 +660,26 @@ def test_the_real_service_skip_rule_skips_a_parent_changed_only_by_its_required_
         staging_skip_check(repository, {PARENT, CHILD})
 
 
+def test_the_real_service_skip_rule_skips_a_committed_tick_only_parent_on_a_pull_request_pipeline(
+    repository: Path, completed_plan: str
+) -> None:
+    from plan_runs import staging_skip_check
+
+    released_branch(repository)
+    git(repository, "switch", "-q", "main")
+    ticked = staging_effort(repository, completed_plan)
+    git(repository, "push", "-q", "origin", "main")
+    git(repository, "fetch", "-q", "origin")
+    git(repository, "switch", "-qc", "ticks")
+    write(repository, PARENT, ticked)
+    commit(repository, "step done, parent ticked")
+    staging_skip_check(repository, {PARENT, CHILD})
+    write(repository, PARENT, ticked.replace(LATER, f"{LATER} as a file"))
+    commit(repository, "one more parent edit")
+    with pytest.raises(ValueError, match="names a test project"):
+        staging_skip_check(repository, {PARENT, CHILD})
+
+
 MIGRATION = "supabase/migrations/1_notes.sql"
 
 
