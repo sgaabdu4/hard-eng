@@ -1,6 +1,6 @@
 # Judge a cross-site frame and the wrapper its library adds as one box, before and after capture hides it
 
-Status: In progress
+Status: Draft
 
 ## Outcome + scope
 
