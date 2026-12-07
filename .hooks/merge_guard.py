@@ -5,6 +5,8 @@ import re
 import shlex
 from itertools import chain, pairwise
 
+from command_guard import SHELL_RUNNERS, shell_segments
+
 METHOD_FLAGS = {
     "--rebase": "rebase",
     "-r": "rebase",
@@ -109,7 +111,6 @@ def ship_record_problem(arguments: list[str], cwd: str) -> str | None:
     return None
 
 
-MARKS = re.compile(r"[;&|()\n]+")
 WORD = re.compile(r"[a-z0-9_]+")
 UNSAFE = re.compile(r"[{}$`]")
 ASSIGNMENT = re.compile(r"[a-z_][a-z0-9_]*=")
@@ -117,7 +118,7 @@ API_WORDS = frozenset(
     ("merge", "merges", "mergebranch", "enqueuepullrequest", "mergepullrequest")
     + ("enablepullrequestautomerge",)
 )
-SHELLS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "eval", "source", "."))
+SHELLS = SHELL_RUNNERS | frozenset(("source", "."))
 INTERPRETERS = frozenset(("python", "python3", "node", "ruby", "perl", "php", "deno"))
 WRAPPERS = frozenset(
     ("env", "command", "exec", "nice", "nohup", "time", "timeout", "sudo", "xargs")
@@ -457,17 +458,7 @@ def _expanded(body: str) -> str:
 def command_segments(command: str) -> list[list[str]]:
     text = literal_dollars(bash_view(LOOKUP.sub("gh", command)).replace("\\\n", ""))
     text = text.replace("`", "$ ; ").replace("$(", "$ ; ( ").replace("<(", "$ ; ( ")
-    lexer = shlex.shlex(text.lower(), posix=True, punctuation_chars=";&|()\n")
-    vars(lexer).update(whitespace=" \t\r", whitespace_split=True)
-    segments, current = list[list[str]](), list[str]()
-    for token in lexer:
-        if MARKS.fullmatch(token):
-            if current:
-                segments.append(current)
-            current = list[str]()
-        else:
-            current.append(token)
-    return segments + ([current] if current else [])
+    return shell_segments(text.lower())
 
 
 def words_of(tokens: list[str]) -> set[str]:

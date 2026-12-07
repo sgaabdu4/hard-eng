@@ -28,7 +28,9 @@ WATCHED_WORDS = frozenset(
 SPLIT = str.maketrans({c: " " for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"})
 API_WRITES = ("--method", "--input", "--field", "--raw-field")
 PR_TOOLS = ("pull_request_create", "pull_request_update")
-SHELL_BREAKS = str.maketrans({c: "\n" for c in ";&|()`"})
+REDIRECT_MARKS = frozenset("<>&")
+BREAK_MARKS = frozenset(";&|()<>\n")
+SHELL_RUNNERS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "eval"))
 GIT_VALUE_OPTIONS = frozenset(
     ("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix")
     + ("--config-env", "--attr-source", "--list-cmds")
@@ -179,12 +181,37 @@ def hides(word: str) -> bool:
     return not HIDDEN.isdisjoint(word)
 
 
+def shell_segments(text: str) -> list[list[str]]:
+    """The words of each simple command as bash splits them: quotes and escapes removed, a redirect with its target and its file number dropped, a here-string kept as a word; raises ValueError on an open quote."""
+    import shlex
+
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
+    vars(lexer).update(whitespace=" \t\r", whitespace_split=True, commenters="")
+    segments, current, target = list[list[str]](), list[str](), False
+    for token in lexer:
+        marks = set(token)
+        if target:
+            target = False
+        elif token == "<<<":
+            continue
+        elif marks <= REDIRECT_MARKS and not marks.isdisjoint("<>"):
+            if current[-1:] and current[-1].isdigit():
+                current.pop()
+            target = True
+        elif marks and marks <= BREAK_MARKS:
+            if current:
+                segments.append(current)
+            current = list[str]()
+        else:
+            current.append(token)
+    return segments + ([current] if current else [])
+
+
 def git_subcommands(words: list[str]) -> set[str]:
-    """The first word after each `git` word and its global options; `$` when a quote, escape or shell expansion hides it."""
+    """The first word after each `git` word and its global options; `$` when a shell expansion hides it."""
     found = set[str]()
     for index, word in enumerate(words):
-        name = word.strip("'\"\\")
-        if name != "git" and not name.endswith("/git"):
+        if word != "git" and not word.endswith("/git"):
             continue
         at = index + 1
         while at < len(words) and words[at][:1] == "-" and not hides(words[at]):
@@ -203,36 +230,40 @@ def may_skip_hooks(command: str, bare: str) -> bool:
         return False
     hooks_path, section = "hookspath" in bare, "section" in bare
     no_verify, quoted = "no-veri" in bare, "$'" in command
-    if not (hooks_path or section or no_verify or quoted or "commit" in bare):
+    short_n = "commit" in bare and any(
+        w[:1] == "-" and w[1:2] != "-" and "n" in w for w in bare.split()
+    )
+    if not (hooks_path or section or no_verify or quoted or short_n):
         return False
-    text = command.replace("\\\n", "").lower().translate(SHELL_BREAKS)
-    segments = [piece.split() for piece in text.split("\n")]
-    if set[str]().union(*map(git_subcommands, segments)) & HOOK_SUBCOMMANDS and (
-        hooks_path
-        or no_verify
-        or quoted
-        or any(w[:1] == "-" and w[1:2] != "-" and "n" in w for w in bare.split())
+    try:
+        segments = shell_segments(command.replace("\\\n", "").lower())
+    except ValueError:
+        return True
+    if any(
+        word.rsplit("/", 1)[-1] in SHELL_RUNNERS for words in segments for word in words
     ):
         return True
-    return (hooks_path or section) and any(
-        "config" in git_subcommands(words) and config_changes(words)
-        for words in segments
+    subcommands = set[str]().union(*map(git_subcommands, segments))
+    if subcommands & HOOK_SUBCOMMANDS and (
+        hooks_path or no_verify or quoted or short_n
+    ):
+        return True
+    return (hooks_path or section) and (
+        "$" in subcommands
+        or any(
+            "config" in git_subcommands(words) and config_changes(words)
+            for words in segments
+        )
     )
 
 
 def config_changes(words: list[str]) -> bool:
-    """Whether a `git config` segment may write or remove core.hooksPath: a word after the key, an unset of the key, or a removal of the core section; a read ends with the key, and a redirect is not a word."""
-    kept, redirect = list[str](), False
-    for word in words:
-        if redirect or "<" in word or ">" in word:
-            redirect = not redirect and word.endswith(("<", ">"))
-            continue
-        kept.append(word.strip("'\""))
-    keys = [index for index, word in enumerate(kept) if word.endswith("hookspath")]
+    """Whether a `git config` segment may write or remove core.hooksPath: a word after the key, an unset of the key, or a removal of the core section; a read ends with the key."""
+    keys = [index for index, word in enumerate(words) if word.endswith("hookspath")]
     return (
-        any(index + 1 < len(kept) for index in keys)
-        or (bool(keys) and not CONFIG_UNSETS.isdisjoint(kept))
-        or ("core" in kept and not CONFIG_SECTION_REMOVALS.isdisjoint(kept))
+        any(index + 1 < len(words) for index in keys)
+        or (bool(keys) and not CONFIG_UNSETS.isdisjoint(words))
+        or ("core" in words and not CONFIG_SECTION_REMOVALS.isdisjoint(words))
     )
 
 
