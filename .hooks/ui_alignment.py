@@ -97,7 +97,7 @@ for (const el of els) {
   const { s, b } = info.get(el);
   const c = cont.get(el);
   const blockButton = !box.has(el) && (el.tagName === "BUTTON" || el.getAttribute("role") === "button") && b.width >= widthOf(c) / 2;
-  const under = inButton.has(el.parentElement);
+  const under = inButton.has(shownUp.get(el));
   if (under || blockButton) inButton.add(el);
   if (s.position === "absolute" || s.position === "fixed") continue;
   const isBox = box.has(el) || blockButton;
