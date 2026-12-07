@@ -19,13 +19,13 @@ EOF
 )\""""
 
 
-def decide(command: str, agy: bool = False) -> str:
+def decide(command: str, agy: bool = False, cwd: Path = SOURCE) -> str:
     payload: dict[str, object] = (
         {"toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
         if agy
         else {
             "tool_name": "Bash",
-            "cwd": str(SOURCE),
+            "cwd": str(cwd),
             "tool_input": {"command": command},
         }
     )
@@ -279,6 +279,84 @@ def test_a_skip_reads_the_same_in_each_bash_spelling(
 ) -> None:
     reply = decide(SPELLINGS[spelling](command))
     assert reply.startswith('{"hookSpecificOutput"') is refused
+
+
+@pytest.fixture
+def chained(tmp_path: Path) -> Path:
+    """A checkout whose `.githooks` and Husky folders hold the pre-push Hard Eng's setup chains, beside a folder whose pre-push is the project's own and a folder with none."""
+    import hook_chain
+
+    root = tmp_path / "project"
+    init(root)
+    for folder in (".githooks", ".husky/_", ".plain", ".empty"):
+        (root / folder).mkdir(parents=True)
+    (root / ".githooks/pre-push").write_text(hook_chain.CHAINED_LAUNCHER)
+    (root / ".husky/pre-push").write_text(hook_chain.HUSKY_CHAINED_LAUNCHER)
+    (root / ".husky/_/pre-push").write_text(
+        '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n'
+    )
+    (root / ".husky/_/h").write_text("")
+    (root / ".plain/pre-push").write_text("#!/bin/sh\nexit 0\n")
+    return root
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git config core.hooksPath .githooks",
+        "git config core.hooksPath .husky/_",
+        "git config core.hooksPath ./.githooks/",
+        "git config --local core.hooksPath .githooks",
+        "git config --worktree core.hooksPath .husky/_",
+        "git config set core.hooksPath .githooks",
+        'git -C "$repo_root" config core.hooksPath .husky/_',
+        'git -C "$worktree_path" config --worktree core.hooksPath .husky/_',
+    ],
+)
+def test_a_hooks_path_that_keeps_hard_engs_pre_push_is_allowed(
+    chained: Path, command: str
+) -> None:
+    assert decide(command, cwd=chained) == ""
+
+
+def test_a_hooks_path_named_by_its_full_path_or_from_another_folder_is_allowed(
+    chained: Path,
+) -> None:
+    assert decide(f"git config core.hooksPath {chained}/.githooks", cwd=chained) == ""
+    assert decide(f"git -C {chained} config core.hooksPath .husky/_") == ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git config core.hooksPath /dev/null",
+        'git config core.hooksPath ""',
+        "git config core.hooksPath .empty",
+        "git config core.hooksPath .plain",
+        "git config core.hooksPath .missing",
+        "git config core.hooksPath ../outside",
+        "git config core.hooksPath /tmp",
+        "git config --global core.hooksPath .githooks",
+        "git config --add core.hooksPath .githooks",
+        "git config --unset core.hooksPath",
+        "git config --remove-section core",
+        "git -c core.hooksPath=.githooks push",
+        "git -c core.hooksPath=.githooks commit -m x",
+        "git config core.hooksPath .githooks && git config core.hooksPath .plain",
+    ],
+)
+def test_a_hooks_path_that_drops_hard_engs_pre_push_is_refused(
+    chained: Path, command: str
+) -> None:
+    assert decide(command, cwd=chained).startswith('{"hookSpecificOutput"')
+
+
+def test_a_hooks_path_to_hard_engs_hooks_in_another_checkout_is_refused(
+    chained: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "other"
+    init(other)
+    assert decide(f"git config core.hooksPath {chained}/.githooks", cwd=other) != ""
 
 
 def test_the_reader_drops_a_redirect_with_its_file_number_and_keeps_a_here_string() -> (
