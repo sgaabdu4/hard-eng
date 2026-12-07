@@ -532,6 +532,100 @@ def test_a_flutter_suite_in_a_folder_quotes_the_settings_path_for_the_shell_chec
     assert '--dart-define=APP_ENVIRONMENT_FILE="$file"\n  exit 0' in line
 
 
+def test_the_layout_module_loads_no_local_stack_owner() -> None:
+    import ast
+
+    import local_stack_layout
+
+    tree = ast.parse(Path(local_stack_layout.__file__).read_text())
+    loaded = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert not loaded & {"local_stack", "local_stack_setup", "mcp_setup"}
+
+
+SUITES = {
+    "flutter-folder": {
+        "app/pubspec.yaml": "name: app\n",
+        "app/integration_test/a_test.dart": "",
+    },
+    "flutter-root": {"pubspec.yaml": "name: app\n", "integration_test/a_test.dart": ""},
+    "drive-folder": {
+        "app/pubspec.yaml": "name: app\n",
+        "app/test_driver/a.dart": "",
+        "app/test_driver/a_test.dart": "",
+    },
+    "drive-root": {
+        "pubspec.yaml": "name: app\n",
+        "test_driver/a.dart": "",
+        "test_driver/a_test.dart": "",
+    },
+    "bun-folder": {
+        "web/package.json": '{"scripts": {"dev": "vite", "test:e2e": "playwright test"},'
+        ' "devDependencies": {"@playwright/test": "1"}}'
+    },
+    "bun-root": {
+        "package.json": '{"scripts": {"dev": "vite", "test:e2e": "playwright test"},'
+        ' "devDependencies": {"@playwright/test": "1"}}'
+    },
+    "bun-folder-python-serve": {
+        "web/package.json": '{"scripts": {"test:e2e": "bun test e2e"}}',
+        "pyproject.toml": '[project]\nname = "app"\n',
+        "main.py": "print('app')\n",
+    },
+}
+BACKENDS = {
+    "Supabase": {"supabase/config.toml": 'project_id = "app"\n'},
+    "Appwrite": {
+        "appwrite.config.json": '{"projectId": "app"}\n',
+        "appwrite/docker-compose.yml": "services:\n  appwrite:\n    image: appwrite/appwrite:2.7.5\n",
+        "appwrite/.env.example": '_APP_HTTP_PORT="58080"\n',
+    },
+}
+
+
+@pytest.mark.parametrize("backend", sorted(BACKENDS))
+@pytest.mark.parametrize("suite", sorted(SUITES))
+def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
+    installer: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: str,
+    suite: str,
+) -> None:
+    import shutil
+
+    import gate_runner
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+    from tool_setup import package_spec
+
+    _git(tmp_path, "init", "-q")
+    files = {"environments/local.json": "{}\n", **BACKENDS[backend], **SUITES[suite]}
+    for name, text in files.items():
+        _write(tmp_path, name, text)
+    _git(tmp_path, "add", "-A")
+    text, reason = local_stack_setup.start_script(tmp_path, [backend])
+    assert text is not None, reason
+    _write(tmp_path, SCRIPT, text)
+    config: GateConfig = {"packages": [], "shared": []}
+    installer.configure_shellcheck(tmp_path, config)
+    group = {"path": ".", "language": "shared", "checks": config["shared"]}
+    (gate,) = config["shared"]
+    monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
+    command = gate_runner.prepare_command(group, gate, 60.0, [group])
+    assert SCRIPT in command
+    if shutil.which(command[0]) is None:
+        command = ["mise", "exec", package_spec("shellcheck"), "--", *command]
+    ran = subprocess.run(
+        command, cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
 def test_a_planned_script_joins_the_listed_shell_check_and_a_custom_one_owns_its_inputs(
     installer: ModuleType, tmp_path: Path
 ) -> None:
