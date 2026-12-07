@@ -41,6 +41,7 @@ LOGIN_RE = re.compile(
 )
 CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 LINKS_TABLE_REF = re.compile(r"\blinks\s+and\s+logins\b", re.IGNORECASE)
+STAGE_BOX = "what is needed before each next stage"
 
 
 class Page(HTMLParser):
@@ -66,7 +67,11 @@ class Page(HTMLParser):
         if tag in {"ol", "ul"}:
             self._lists.append(tag)
         elif tag == "li":
-            self._items.append(([], [], self._lists[-1:] == ["ol"]))
+            heading = (
+                " ".join(self.headings[-1].split()).lower() if self.headings else ""
+            )
+            step = self._lists[-1:] == ["ol"] and heading != STAGE_BOX
+            self._items.append(([], [], step))
         elif tag == "table" and self._in_links_section:
             self._in_table = True
         elif tag == "tr" and self._in_table:

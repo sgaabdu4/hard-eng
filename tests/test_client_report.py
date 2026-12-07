@@ -591,6 +591,10 @@ def test_plain_bullets_and_nested_guide_items_are_not_refused(tmp_path: Path) ->
             "<ul><li>Check that the newest order is first.</li></ul>"
             "</li>"
             "</ol>"
+            '<div class="box"><h3>What is needed before each next stage</h3>'
+            "<p><strong>Stage: launch.</strong> Needed before it starts:</p>"
+            "<ol><li>Pay the hosting bill before launch.</li>"
+            "<li>Sign in to the domain registrar and point the domain at the new host.</li></ol></div>"
         ),
     )
     assert problems(bullets, template) == []
