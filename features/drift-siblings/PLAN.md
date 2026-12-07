@@ -6,7 +6,7 @@ Follow-up: None — the cause, a check that pairs each part of one picture with 
 
 ## Outcome + scope
 
-`ui_drift.drift_problem` gave "A and B draw the same part (...) with padding 0 against 24 at 1280 px" for a row of figure cells whose first cell has no left padding by design and whose other cells have 24 px, drawn the same in both pictures (#966). The check paired the first cell of one picture with a later cell of the other. Now it compares a key's values in one picture with the same key's values in the other as sets. It reports drift only when a value in one picture is more than 1 px from every value of the same key in the other. Siblings that differ inside one picture are never drift. The issue's "overlap of the two sets" is read as the keys and values that both pictures hold at one width: a key, or one value slot, in one picture only is not compared, as before. The rule runs in both directions. The false finding goes, so no dispute is needed. Non-goals: the in-page `part-drift` rule; other measure rules.
+`ui_drift.drift_problem` gave "A and B draw the same part (...) with padding 0 against 24 at 1280 px" for a row of figure cells whose first cell has no left padding by design and whose other cells have 24 px, drawn the same in both pictures (#966). The check paired the first cell of one picture with a later cell of the other. Now it compares a key's values in one picture with the same key's values in the other as sets, for each width and each property. It reports drift only when neither set lies within the other: each picture holds a value more than 1 px from every value of the other. A list shows a different number of cells in different states, so one cell gives {0} and three give {0, 24}; that is not drift. Siblings that differ inside one picture are never drift. The issue's "overlap of the two sets" is read as the keys and values that both pictures hold at one width: a key, or one value slot, in one picture only is not compared, as before. The false finding goes, so no dispute is needed. Non-goals: the in-page `part-drift` rule; other measure rules.
 Journeys: N/A — no product user journey; this is an agent tool command.
 
 ## Sources + coverage
@@ -18,11 +18,13 @@ Deliverables: None
 - #966 problem, the false finding "padding 0 against 24 at 1280 px" for a figure row whose first cell has no left padding, drawn the same in both pictures: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
 - #966 cause, every part of one picture compared with every part of the same key in the other: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
 - #966 an owner check finding, so `look --dispute` refuses it and the project is blocked: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
-- #966 fix, compare a key's values as sets; drift only when a value in one picture is more than 1 px from every value of the same key in the other: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
-- #966 fix, "for the overlap of the two sets": In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
+- #966 fix, compare a key's values as sets: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
+- #966 fix, drift when a value in one picture is more than 1 px from every value of the same key in the other: Proposal — narrowed: no finding when one picture's values for a key, width and property each lie within 1 px of a value of the other picture, because a list shows a different number of cells in different states (one cell gives {0}, three give {0, 24}); a finding only when neither set lies within the other, proved by A screen whose paddings all appear on the other screen gives no drift; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- #966 fix, "for the overlap of the two sets": In scope — A screen whose paddings all appear on the other screen gives no drift
 - #966 fix, siblings that differ by position inside one picture are never drift: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
 - #966 acceptance, a failing test first that gives the finding today and none after: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
 - #966 acceptance, near miss, a part drawn with 16 in one picture and 24 in the other: In scope — A part at 16 on one screen and 24 on the other still fails
+- #966 problem, an installed project is blocked by a false finding: In scope — Logic: old and new drift_problem on one installed project's real look records differ only in judged findings
 - #966 acceptance, near miss, a row whose cells are all 0 in one picture and all 24 in the other: In scope — A figure row with every cell at 0 on one screen and at 24 on the other still fails
 - #966 acceptance, check time no worse: In scope — Logic: drift_problem is no slower on large records
 
@@ -43,6 +45,9 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] A figure row whose first cell has no left padding gives no drift on two screens drawn the same → `tests/test_ui_drift.py::test_a_figure_row_whose_first_cell_has_no_left_padding_passes_on_two_screens`: a real page measured twice gives two parts under one key, `["main", "figure", "div", 0, 2, 0]`, with padding `[16, 24, 16, 0]` and `[16, 24, 16, 24]`. Before the fix: "one-1280.png and two-1280.png draw the same part (0) with padding 0 against 24 at 1280 px"; after: none. The fix is in `.hooks/ui_drift.py`.
 - [x] A part at 16 on one screen and 24 on the other still fails → `tests/test_ui_drift.py::test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails`: "padding 16 against 24" before and after the fix.
 - [x] A figure row with every cell at 0 on one screen and at 24 on the other still fails → `tests/test_ui_drift.py::test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fails`: "padding 0 against 24" before and after the fix.
+- [ ] A screen whose paddings all appear on the other screen gives no drift → `tests/test_ui_drift.py::test_a_screen_whose_paddings_all_appear_on_the_other_screen_passes[first-cell-on-one-screen-only]` ({0, 24} against {24}) and `[one-cell-against-three]` ({0} against {0, 24}).
+- [ ] Paddings that each screen alone holds still fail → `tests/test_ui_drift.py::test_paddings_that_each_screen_alone_holds_fail` ({16, 24} against {0, 24}).
+- [ ] Logic: old and new drift_problem on one installed project's real look records differ only in judged findings → N/A — a read-only run on copied records, not a test.
 - [x] Every drift test still passes → `tests/test_ui_drift.py` and `tests/test_look_prepare.py`, the test files that name `ui_drift` or `drift_problem`, with `tests/test_ui_drift.py::test_two_screens_with_different_row_padding_fail`, `tests/test_ui_drift.py::test_the_same_screen_twice_passes` and `tests/test_ui_drift.py::test_the_measured_verdict_fails_on_drift_and_names_both_images`: 22 passed.
 - [x] Logic: drift_problem is no slower on large records → N/A — timed, not a test: compiled modules, develop `7e62e58ec` and the fix in turns, 5 rounds, best of 3 runs of 20 calls, two whole runs. Two records of 300 parts under one key, no drift: develop 308 and 291 ms, fix 1.6 and 1.8 ms. Eight records of 60 parts (the measure's cap) under 50 keys, no drift: develop 6.1 and 9.4 ms, fix 5.7 and 9.0 ms. The fix compares sets of distinct values per key, not pairs of parts.
 
@@ -54,7 +59,7 @@ Execution: one builder; plan, then the failing tests, then the fix.
 
 ## Risks + recovery
 
-A picture that holds a value the other picture does not hold at all still fails. For example, the first cell at 0 and the others at 24 in one picture, against only cells at 24 in the other, fails on the 0. This follows the issue's rule in both directions. Recovery: revert the commits; there is no non-Git step.
+A real change that only adds a value to one picture, such as one cell moved from 24 to 0 while others stay 24, gives no finding when the other picture already holds 0, or when it holds only 24 and the first holds both. This is the cost of not flagging lists that show a different number of cells. Recovery: revert the commits; there is no non-Git step.
 
 ## ux_reference
 
