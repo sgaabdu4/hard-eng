@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from conftest import SOURCE, git
 from process_group import GIT_ENV_STRIP
 
@@ -46,3 +47,27 @@ def test_the_cleared_names_cover_every_repo_locating_variable_git_lists() -> Non
         check=True,
     ).stdout.split()
     assert set(listed) - CONFIG_ONLY <= GIT_ENV_STRIP
+
+
+@pytest.mark.parametrize("entry", ["pre-push", "check"])
+def test_a_check_started_with_an_inherited_git_dir_gives_its_gates_none(
+    entry: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+    import ship_actions
+    import tool_setup
+
+    seen: dict[str, str | None] = {}
+
+    def record(*_args: object, **_kwargs: object) -> int:
+        seen.update((name, os.environ.get(name)) for name in ("GIT_DIR", "GIT_PREFIX"))
+        return 0
+
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    monkeypatch.setenv("GIT_PREFIX", "sub/")
+    monkeypatch.setattr(ship_actions, "pre_push", record)
+    monkeypatch.setattr(gate_runner, "check", record)
+    monkeypatch.setattr(tool_setup, "ensure_python_runtime", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", entry])
+    assert gate_runner.main() == 0
+    assert seen == {"GIT_DIR": None, "GIT_PREFIX": None}

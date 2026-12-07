@@ -837,8 +837,10 @@ def impact(
 
 
 def pre_push() -> int:
+    from process_group import drop_git_location
     from ship_actions import pre_push as verify_push
 
+    drop_git_location()
     return verify_push(ROOT)
 
 
@@ -869,7 +871,7 @@ def adopt() -> int:
 
 
 def check_command(args: "Namespace") -> int:
-    from process_group import exit_when_stopped
+    from process_group import drop_git_location, exit_when_stopped
     from tool_setup import ensure_python_runtime
 
     if not merging_in_workflow(args.shard):
@@ -879,6 +881,7 @@ def check_command(args: "Namespace") -> int:
         from push_text import commit_secrets_check
 
         return commit_secrets_check(ROOT, args.base)
+    drop_git_location()
     return check(
         base=args.base,
         plan_stage=args.plan_stage,
