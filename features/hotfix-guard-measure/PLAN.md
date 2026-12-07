@@ -22,13 +22,13 @@ Deliverables: None
 - Report point 1, measure crash with an open dialog: In scope — Measure does not crash when a landmark parent is not measured
 - Report point 2, near-edge on transparent row buttons: In scope — Text in a transparent full-width row button is judged by its text start
 - Second report, search text button counted from the whole form: In scope — A form's own submit button that is not beside an icon search box is no search text button
-- Second report, reply to the reporting thread: Out of scope — a message to that thread after the release, not code
+- Second report, reply to the reporting thread: Proposal — a message to that thread after the release, not code; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - #927 per-test tool installs: In scope — Tests with their own temporary folder install the browser tools once per worker
 - #927 install tests keep their own folder: In scope — Tests of the install keep their own folder and their fake provisioning
 - #927 measure before and after: In scope — Disk use and wall time of the browser test files are recorded before and after the fix
-- #927 CI shard numbers: Out of scope — they come from this PR's own CI run and go in the next PR's plan
-- #927 task cleanup of old pytest folders: Out of scope — the next PR, with the #912 cleanup
-- #927 standard (comment): Out of scope — the next PR
+- #927 CI shard numbers: Proposal — they come from this PR's own CI run and go in the next PR's plan; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- #927 task cleanup of old pytest folders: Proposal — the next PR, with the #912 cleanup; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- #927 standard (comment): Proposal — the next PR; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - Report point 3, old findings on a changed page: Proposal — no change; a changed page keeps the no-findings rule (HE-DEBT-SHRINK-ONLY); yes — user, "hard eng is hard for a reason" (this session)
 
 ## Repository context
@@ -56,7 +56,7 @@ Authority: Autonomous — "feel free to use opsu 5.5 as subagents etc and then l
 - [x] A form's own submit button that is not beside an icon search box is no search text button → `tests/test_ui_variants.py::test_real_patterns_that_look_like_faults_are_not_findings[icon-search-in-a-form-with-its-own-save]` (Save below) and `[icon-search-with-save-on-its-row]` (Save on the same row, a field between): each failed at 390 before the fix, passes after; the true fault still found: `test_real_variants_of_each_field_and_text_fault_are_found[icon-search-with-a-text-button]`.
 - [x] Tests with their own temporary folder install the browser tools once per worker → `tests/test_browser.py::test_tests_with_their_own_temporary_folder_install_the_tools_once`: two installs before the fix, one after.
 - [x] Tests of the install keep their own folder and their fake provisioning → `tests/test_browser.py::test_installs_like_other_tools`, `test_each_tool_path_installs_chrome_once` and `test_parallel_first_runs_install_chrome_once` set their own tool folder through `no_provision`/`shared_tool_folder` and pass.
-- [x] Disk use and wall time of the browser test files are recorded before and after the fix → 4 workers on this Mac: with a temporary folder per test, before the fix 19 tests took 91 s with a 1.65 GB peak (4 failed on Chrome download time limits); after it all 308 passed in 266 s with a 212 MB peak; plain develop 307 passed in 490 s at a 6.4 MB peak, after the fix 308 in 301 s at 12.7 MB (machine load differed, so the time gap is not a speed claim).
+- [x] Disk use and wall time of the browser test files are recorded before and after the fix → N/A — a measured run, not a test: 4 workers on this Mac: with a temporary folder per test, before the fix 19 tests took 91 s with a 1.65 GB peak (4 failed on Chrome download time limits); after it all 308 passed in 266 s with a 212 MB peak; plain develop 307 passed in 490 s at a 6.4 MB peak, after the fix 308 in 301 s at 12.7 MB (machine load differed, so the time gap is not a speed claim).
 
 ## Baseline + execution
 
