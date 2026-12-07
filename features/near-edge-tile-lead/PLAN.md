@@ -12,7 +12,7 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 ## Sources + coverage
 
 Sources: hard-eng issue #949, read in full.
-Reviewer: N/A — one small source, issue #949 (about 250 words); each of its items has a row below.
+Reviewer: N/A — one small source, issue #949 (about 250 words); each of its items has a row below. Review round 1 on `e98fe8783`: fixed, a row led by an initials tile lost its tile pair (row below). Declined: a zero-padding row button with a padded inner wrapper shows its square at the same inset as a padded row button, so it is the same look as #949; the pair is not reported for either, and that is the intended outcome; `[tile-in-a-padded-wrapper]` pins it as no finding.
 Deliverables: None
 
 - #949 false pair `[322, 335]` at 1280, 768 and 390 for rows whose second line starts with a 22 px painted square: In scope — A painted square on a row button's second line under a select gives no near-edge pair at 1280, 768 and 390
@@ -25,7 +25,7 @@ Deliverables: None
 
 Owners: `.hooks/ui_alignment.py` (the loop that builds near-edge items, and `labelStart`); `.hooks/ui_shape.py` (`box`, `cont` and `painted`, read only).
 Same cause: the item loop in `.hooks/ui_alignment.py` skipped a text item under a wide row button (`under`), but still added a painted shape under it as a box item in the outer container, so the shape paired with the select's outer edge. A probe on develop `c5dd2c07c` found the pair at "span", the square itself, at all three widths; a text-only second line gives none. This loop is the one place that adds near-edge items, so no other place has this cause.
-Single source: the fix reuses the existing `under` flag; nothing is copied.
+Single source: the fix reuses the existing `under` flag and `box`; nothing is copied.
 
 ## Decisions + authorization
 
@@ -36,7 +36,8 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Acceptance + steps
 
 - [x] A painted square on a row button's second line under a select gives no near-edge pair at 1280, 768 and 390 → `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_rows_with_a_painted_square_on_the_second_line_is_no_finding` `[1280]`, `[768]` and `[390]`: `[[322, 335]]` before the fix, `[]` after. Near miss `tests/test_ui_row_buttons_browser.py::test_text_in_a_transparent_row_button_lines_up_with_the_field_text[tile-led-row]`: a 22 px painted square before the first line's text still judges the row by the square, `[[322, 335]]` once; before the fix the square also paired on its own, two pairs. The fix is in `.hooks/ui_alignment.py`.
-- [x] Every near-edge test file still passes → `tests/test_ui_alignment_pairs_browser.py::test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes` (the #933 cases: a full-width header's lead still pairs with box edges) and `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding` pass, with every test in `tests/test_ui_row_buttons_browser.py`, `tests/test_ui_alignment_pairs_browser.py`, `tests/test_ui_alignment_browser.py` and `tests/test_capture_freshness.py` (a search of `tests/` for `ui_alignment` found the last two): 212 passed.
+- [x] A row button led by a painted tile that holds text is still judged by the tile → `tests/test_ui_row_buttons_browser.py::test_rows_led_by_an_initials_tile_are_judged_by_the_tile` `[1280]`, `[768]` and `[390]`: a 32 px initials tile with a letter inside; develop `c5dd2c07c` gave `[[322, 335]]`, `e98fe8783` gave `[]`, and the fix gives `[[322, 335]]` again. Pin `tests/test_ui_row_buttons_browser.py::test_text_in_a_transparent_row_button_lines_up_with_the_field_text[tile-in-a-padded-wrapper]`: a zero-padding row button with a padded inner wrapper gives `[]` (develop gave `[[322, 335]]`).
+- [x] Every near-edge test file still passes → `tests/test_ui_alignment_pairs_browser.py::test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes` (the #933 cases: a full-width header's lead still pairs with box edges) and `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding` pass, with every test in `tests/test_ui_row_buttons_browser.py`, `tests/test_ui_alignment_pairs_browser.py`, `tests/test_ui_alignment_browser.py` and `tests/test_capture_freshness.py` (a search of `tests/` for `ui_alignment` found the last two): 216 passed.
 - [x] Logic: the measure takes no more time on the new test page → N/A — timed, not a test: the whole `browser measure` command on the new test page, median of 7 runs, two runs each side, at 1280, 768 and 390: before 968, 937, 1,014 ms and 850, 865, 1,063 ms; after 742, 660, 629 ms and 945, 907, 747 ms. The change only skips items, so the pair search gets fewer items.
 
 ## Baseline + execution
@@ -56,7 +57,7 @@ N/A — no screen changes; measure rules change only what they report.
 ## Verification
 
 Result: Passed
-Evidence: Tests: the 4 files of the near-edge acceptance line, 212 passed in one run. `ruff format` and `ruff check` on the 2 changed files and Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_alignment.py` passed. `check --base origin/develop --plan-stage Complete` is reported by the task owner. Not checked: the independent review and the real page (the task owner runs both).
+Evidence: Tests: the 4 files of the near-edge acceptance line, 212 passed on `e98fe8783` and 216 passed after review round 1, each in one run. `ruff format` and `ruff check` on the 2 changed files and Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_alignment.py` passed. `check --base origin/develop --plan-stage Complete` is reported by the task owner. Not checked: the independent review and the real page (the task owner runs both).
 E2E: N/A — agent tool command with no user journey; the measure tests drive the real hook and a real browser.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
