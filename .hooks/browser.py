@@ -103,8 +103,8 @@ const replaceFrame = (frame) => {
     const value = frame.getAttribute(name);
     if (value !== null) holder.setAttribute(name, value);
   }
-  holder.dataset.hardEngFrame = "";
-  holder.textContent = "[frame hidden]";
+  holder.setAttribute("data-hard-eng-frame", "");
+  holder.append(Object.assign(frame.ownerDocument.createElement("span"), { textContent: "[frame hidden]" }));
   Object.assign(holder.style, {
     boxSizing: "border-box", overflow: "hidden", background: "#888", color: "#fff", font: "12px sans-serif",
   });
