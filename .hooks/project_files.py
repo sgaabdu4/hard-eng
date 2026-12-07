@@ -33,6 +33,8 @@ PIN_TABLE = ".hooks/tool_setup.py"
 INSTALL_STEP = "run the project's install to write the file, "
 KINDS = {".toml": "TOML", ".yaml": "YAML", ".yml": "YAML"}
 KEPT: dict[str, dict[tuple[str, ...], object]] = {}
+MAKING: dict[str, dict[tuple[str, ...], threading.Lock]] = {}
+MAKING_LOCK = threading.Lock()
 JSONC = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
 TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
@@ -45,25 +47,31 @@ def keeping(*scopes: str) -> Generator[None]:
     opened = [name for name in scopes if name not in KEPT]
     for name in opened:
         KEPT[name] = {}
+        MAKING[name] = {}
     try:
         yield
     finally:
         for name in opened:
-            KEPT.pop(name, None)
+            stop_keeping(name)
 
 
 def stop_keeping(scope: str) -> None:
     """End a scope before its block ends."""
     KEPT.pop(scope, None)
+    MAKING.pop(scope, None)
 
 
 def keep[T](scope: str, key: tuple[str, ...], make: Callable[[], T]) -> T:
-    """The answer of make() for this key, asked one time while the scope is open; asked each time when it is not."""
+    """The answer of make() for this key, asked one time while the scope is open, also when threads ask at once; asked each time when it is not."""
     store = KEPT.get(scope)
     if store is None:
         return make()
     if key not in store:
-        store[key] = make()
+        with MAKING_LOCK:
+            making = MAKING.get(scope, {}).setdefault(key, threading.Lock())
+        with making:
+            if key not in store:
+                store[key] = make()
     return cast(T, store[key])
 
 
