@@ -1,8 +1,6 @@
 # Old Complete plans need no Journeys line
 
 Status: Complete
-Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #941
-Follow-up: None — #941 part 1 for the Journeys line rule is fixed at its one owner, the age predicate of the rows rule; #941 part 2 (a renamed test changes its plan line) stays open in #941.
 
 ## Outcome + scope
 
