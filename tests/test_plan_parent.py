@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import commit, ready_plan
+from conftest import commit, git, ready_plan
 from plans import plan_files, validate_plans
 from test_plan_e2e import JOURNEY
 from test_plans import edit, released_branch
@@ -544,7 +544,9 @@ DB_ROW = "- [ ] A saved note keeps its owner → `supabase/tests/notes_test.sql:
 STEP_JOURNEYS = "Journeys: N/A — the step changes only how a note is saved.\n"
 
 
-def stack_effort(root: Path, plan: str, journeys: str, *, craft: bool) -> str:
+def stack_effort(
+    root: Path, plan: str, journeys: str, *, craft: bool, touched: str = "web/notes.tsx"
+) -> str:
     """An app with a local stack and a Ready parent whose old rows name unit and database tests; the branch makes the parent's step Complete and changes a screen. Returns the parent's text with its proven row ticked."""
     from conftest import install_ux_reference
 
@@ -560,7 +562,7 @@ def stack_effort(root: Path, plan: str, journeys: str, *, craft: bool) -> str:
     write(root, CHILD, ready_plan(done))
     commit(root, "parent plan and its open step")
     write(root, CHILD, done)
-    write(root, "web/notes.tsx", "export const notes = 1;\n")
+    write(root, touched, "export const notes = 1;\n")
     return (root / PARENT).read_text().replace(PROVEN.replace("[x]", "[ ]"), PROVEN)
 
 
@@ -651,3 +653,22 @@ def test_the_real_service_skip_rule_skips_a_parent_changed_only_by_its_required_
     write(repository, PARENT, ticked.replace(LATER, f"{LATER} as a file"))
     with pytest.raises(ValueError, match="names a test project"):
         staging_skip_check(repository, {PARENT, CHILD})
+
+
+MIGRATION = "supabase/migrations/1_notes.sql"
+
+
+def test_the_ci_check_passes_a_parent_committed_with_only_its_required_ticks(
+    repository: Path, visual_plan: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from change_size import judged_stage
+
+    write(repository, MIGRATION, "create table notes ();\n")
+    ticked = stack_effort(repository, visual_plan, "", craft=False, touched=MIGRATION)
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PARENT, ticked)
+    commit(repository, "step done, parent ticked")
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("GITLAB_CI", "true")
+    assert judged_stage(repository, base, None, quick=False) == "Complete"
+    assert validate_plans(repository, base) == "Complete"
