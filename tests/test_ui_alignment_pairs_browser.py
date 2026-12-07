@@ -130,8 +130,13 @@ BAND = '<div style="border:{border}px solid #ccc;border-radius:12px"><div style=
 
 @pytest.mark.parametrize(
     ("border", "gap", "pairs"),
-    [(1, 0, []), (2, 0, []), (1, 24, [("Inner card", "Band")])],
-    ids=["1px-border", "2px-border", "band-24px-short"],
+    [
+        (1, 0, []),
+        (2, 0, []),
+        (1, 24, [("Inner card", "Band")]),
+        (1, 3, [("Inner card", "Band")]),
+    ],
+    ids=["1px-border", "2px-border", "band-24px-short", "band-3px-short"],
 )
 def test_a_band_across_a_bordered_card_is_not_stacked_with_the_card_below_it(
     border: int,
@@ -460,6 +465,7 @@ SMALL_TILE = TILE.replace("44px", "36px")
         (dialog(QUESTION, tile=SMALL_TILE, border=2), 390, []),
         (dialog(QUESTION, tile=SMALL_TILE, border=1), 768, []),
         (dialog(PICKER, pad=30, border=1), 390, [[39, 46]]),
+        (dialog(PICKER + SPACER.format(h=1200), border=1), 390, []),
     ],
     ids=[
         "select-and-buttons-390",
@@ -472,6 +478,7 @@ SMALL_TILE = TILE.replace("44px", "36px")
         "question-and-buttons-390-2px-border",
         "question-and-buttons-768-1px-border",
         "tile-7px-off-the-box-edge-1px-border",
+        "scrolling-dialog-390-1px-border",
     ],
 )
 def test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes(
