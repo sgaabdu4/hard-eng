@@ -81,10 +81,12 @@ const textStart = (el, s, b) => {
 const ICONS = "svg,img,picture,canvas,[role=img]";
 const labelStart = (box, t) => {
   let left = t.left;
-  for (let h = t.el, depth = 0; h && depth < 2; h = h === box ? null : h.parentElement, depth++) {
+  for (let h = t.el; h; h = h === box ? null : h.parentElement) {
     for (const k of kids.get(h) || NONE) {
-      const kb = info.get(k).b;
-      if (kb.right <= t.left + 1 && kb.bottom > t.top && kb.top < t.bottom && k.matches(ICONS)) left = Math.min(left, kb.left);
+      const { s: ks, b: kb } = info.get(k);
+      if (kb.width <= 0 || kb.right > t.left + 1 || kb.bottom <= t.top || kb.top >= t.bottom) continue;
+      const lead = k.matches(ICONS) || (!firstTextOf(k) && !/absolute|fixed/.test(ks.position) && kb.width <= AL.lead_max && kb.height <= AL.lead_max);
+      if (lead) left = Math.min(left, kb.left);
     }
   }
   return left;
