@@ -245,19 +245,11 @@ def render_gitlab_ci(
     return header + checks_job + tests_job + merge_job + pr_text_job
 
 
-def _require_shipping_checks(config: GateConfig) -> None:
-    shipping = config.get("shipping")
-    checks = shipping.get("checks") if isinstance(shipping, dict) else None
-    if not isinstance(checks, list) or not all(isinstance(c, str) for c in checks):
-        raise ValueError("Generated CI requires shipping checks in gate configuration")
-    if "hard-eng" not in checks:
-        checks.append("hard-eng")
-
-
 def configure_gitlab_ci(
     root: Path, config: GateConfig, changes: dict[str, str]
 ) -> None:
     """Generate, update managed, or preserve custom .gitlab-ci.yml for a GitLab repository."""
+    from ci_setup import require_shipping_checks
     from shipping import load_policy
 
     target = root / GITLAB_CI_FILE
@@ -282,7 +274,7 @@ def configure_gitlab_ci(
                 file=sys.stderr,
             )
         return
-    _require_shipping_checks(config)
+    require_shipping_checks(config)
     rendered = render_gitlab_ci(root, config, policy["base"], policy["ci_seconds"])
     if rendered != existing:
         changes[GITLAB_CI_FILE] = rendered
