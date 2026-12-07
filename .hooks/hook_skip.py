@@ -291,7 +291,11 @@ def hook_skip_problem(command: str, cwd: str | None) -> str | None:
         (
             problem
             for text, segments in views
-            if (problem := segment_problem(segments, text, cwd))
+            if (
+                problem := segment_problem(
+                    segments, text, cwd if text == command else None
+                )
+            )
         ),
         None,
     )
