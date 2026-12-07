@@ -216,7 +216,7 @@ def health_report(
     else:
         try:
             count = unresolved_issues(tracker, token, fetch_page)
-        except (OSError, ValueError) as error:
+        except (TrelloError, OSError, ValueError) as error:
             unread = True
             not_checked.append(f"Error tracker: {error}")
         else:
