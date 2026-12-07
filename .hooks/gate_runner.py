@@ -348,6 +348,11 @@ def run_projects(
     projects: list[list[str]] = [[]]
     if gate.get("role") == "types" and group.get("language") == "javascript":
         projects = typescript_projects(ROOT, command, directory)
+    space = None
+    if gate.get("role") == "tests":
+        from temp_budget import budget_bytes
+
+        space = budget_bytes(gate)
     results = [
         run_gate_command(
             gate.get("role"),
@@ -356,6 +361,7 @@ def run_projects(
             timeout,
             stdout,
             stderr,
+            space,
         )
         for project in projects
     ]

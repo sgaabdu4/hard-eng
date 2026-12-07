@@ -372,8 +372,9 @@ def run_gate_command(
     timeout: float,
     stdout: IO[str] | None,
     stderr: IO[str],
+    space: int | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run ordinary gates directly and point current-file scans at a snapshot."""
+    """Run ordinary gates directly and point current-file scans at a snapshot; a tests gate with a `space` budget keeps pytest's temporary folders in its own folder and measures them once."""
     if role == "secrets-files":
         return run_current_files(command, directory, timeout, stdout, stderr)
     environment = {**scan_environment(), "PNPM_CONFIG_DLX_CACHE_MAX_AGE": "0"}
@@ -396,16 +397,26 @@ def run_gate_command(
         if role == "deployment":
             copy_scan_tree(directory, Path(temporary))
             command = [temporary if value == "." else value for value in command]
+        from temp_budget import run_measured
+
         result = subprocess.CompletedProcess(
             command,
-            run_in_group(
+            run_measured(
                 command,
-                cwd=directory,
-                timeout=timeout,
-                env=environment,
-                stdout=stdout,
-                stderr=stderr,
-            ).returncode,
+                Path(temporary),
+                space,
+                lambda words: (
+                    run_in_group(
+                        words,
+                        cwd=directory,
+                        timeout=timeout,
+                        env=environment,
+                        stdout=stdout,
+                        stderr=stderr,
+                    ).returncode
+                ),
+                stderr,
+            ),
         )
     if role == "ci-security" and result.returncode == 3:
         from gate_config import has_workflows, repository_files
