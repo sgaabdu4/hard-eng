@@ -221,6 +221,32 @@ def test_a_mock_with_no_quoted_answer_fails(repository: Path) -> None:
         order_problem(repository, base)
 
 
+@pytest.mark.parametrize(
+    ("proposed", "approval"),
+    [
+        (
+            "Proposed: ![Proposed](.hard-eng/mock/orders.png)",
+            'Mock approval: Human-loop — "<the person\'s answer, word for word>" (<place>)',
+        ),
+        (
+            "Proposed: ![Proposed]([TODO: image path])",
+            'Mock approval: Human-loop — "Looks good, go ahead" (chat) [TODO: check]',
+        ),
+    ],
+    ids=["form-copied-from-the-message", "template-placeholders"],
+)
+def test_a_mock_line_that_still_holds_a_placeholder_fails(
+    repository: Path, proposed: str, approval: str
+) -> None:
+    base = screen_project(repository)
+    write(repository, PLAN, plan(proposed, approval))
+    commit(repository, "plan with a copied mock form")
+    write(repository, SCREEN, "export const Page = () => <main>Hi</main>;\n")
+    commit(repository, "screen")
+    with pytest.raises(ValueError, match="mock first"):
+        order_problem(repository, base)
+
+
 def test_a_plan_with_no_mock_cannot_skip_it(repository: Path) -> None:
     base = screen_project(repository)
     write(repository, PLAN, plan())

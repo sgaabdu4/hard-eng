@@ -24,7 +24,7 @@ RULE_FILE = ".hooks/plan_order.py"
 PROPOSED = re.compile(r"^Proposed: *!\[[^\]\n]*\]\((\S[^)\n]*)\)")
 MOCK_APPROVAL = re.compile(
     r"^Mock approval: (Human-loop|Autonomous) — .*?"
-    r'(?:"[^"\n]*\w[^"\n]*"|“[^”\n]*\w[^”\n]*”)'
+    r'(?:"(?!<[^"\n]*>")[^"\n]*\w[^"\n]*"|“(?!<[^”\n]*>”)[^”\n]*\w[^”\n]*”)'
 )
 MOCK_FORM = (
     "add two lines to the ux_reference section of one of those plans. First "
@@ -266,8 +266,9 @@ def plan_first(branch: Branch, plans: dict[str, list[tuple[str, str]]]) -> list[
 
 
 def _mocked(lines: list[str]) -> bool:
-    return any(PROPOSED.match(line) for line in lines) and any(
-        MOCK_APPROVAL.match(line) for line in lines
+    real = [line for line in lines if not PLACEHOLDERS.search(line)]
+    return any(PROPOSED.match(line) for line in real) and any(
+        MOCK_APPROVAL.match(line) for line in real
     )
 
 
