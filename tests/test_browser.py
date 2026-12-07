@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import uuid
 from collections.abc import Callable, Generator, Mapping
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -18,7 +17,10 @@ from types import ModuleType
 from typing import override
 
 import pytest
+from browser_engine import shell_path
+from conftest import OLD
 from png_reader import decode
+from test_browser_engine import shell_release
 from tool_setup import package_spec
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -48,6 +50,10 @@ class Site(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path == "/login":
             self.reply(200, LOGIN)
+        elif self.path == "/cached":
+            self.reply(200, "<p>cached</p>", ("Cache-Control", "max-age=3600"))
+        elif self.path == "/clear-site-data":
+            self.reply(200, "", ("Clear-Site-Data", '"cache", "cookies", "storage"'))
         elif self.path == "/home":
             signed = "sid=session-7741" in self.headers.get("Cookie", "")
             self.reply(200, "<p>signed in</p>" if signed else "<p>anonymous</p>")
@@ -99,11 +105,6 @@ def load_browser(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         Path(tempfile.gettempdir()) / "hard-eng-browser-profile.lock",
     )
     return module
-
-
-@pytest.fixture
-def browser(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    return load_browser(monkeypatch)
 
 
 def no_provision(monkeypatch: pytest.MonkeyPatch, shared: Path) -> None:
@@ -221,6 +222,7 @@ def test_installs_like_other_tools(
     tool = fake_tool(
         tmp_path, monkeypatch, f'echo "$@" >> {log}\necho "Installing Chrome..."\n'
     )
+    fetched = shell_release(tmp_path, monkeypatch)
     calls: list[tuple[list[str], bool | None]] = []
     broken: list[bool] = []
 
@@ -243,7 +245,7 @@ def test_installs_like_other_tools(
     for _ in range(2):
         assert browser.ensure_tool() == str(tool)
     stamp = tmp_path / "shared/browser-refreshed"
-    os.utime(stamp, (time.time() - 3 * 86400,) * 2)
+    os.utime(stamp, (OLD, OLD))
     broken.append(True)
     browser.ensure_tool()
 
@@ -253,16 +255,17 @@ def test_installs_like_other_tools(
         ([AGENT_BROWSER], False),
         ([AGENT_BROWSER], True),
     ]
-    assert log.read_text().splitlines() == ["install"]
+    assert not log.exists()
+    assert len(fetched) == 1
     assert sorted(path.name for path in project.iterdir()) == before
 
     assert capfd.readouterr().out == ""
 
 
-def test_each_tool_path_installs_chrome_once(
+def test_every_tool_path_shares_one_shell_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-
+    fetched = shell_release(tmp_path, monkeypatch)
     log = tmp_path / "log"
     tools = []
     for checkout in ("first", "second"):
@@ -272,27 +275,28 @@ def test_each_tool_path_installs_chrome_once(
         )
 
     no_provision(monkeypatch, tmp_path / "shared")
+    browsers = tmp_path / "home/.agent-browser/browsers"
+    (browsers / "chrome-1.0.0.0").mkdir(parents=True)
     for tool in [*tools, *tools, *tools]:
         monkeypatch.setattr(shutil, "which", functools.partial(found_at, tool))
         assert browser.ensure_tool() == str(tool)
+        (browsers / "chrome-2.0.0.0").mkdir(exist_ok=True)
+    assert not (browsers / "chrome-1.0.0.0").exists()
+    assert (browsers / "chrome-2.0.0.0").is_dir()
     clock = tmp_path / "shared/browser-refreshed"
     started = clock.stat().st_mtime
     os.utime(clock, (started - 3600,) * 2)
     browser.ensure_tool()
-    assert log.read_text().splitlines() == ["first", "second"]
+    assert not log.exists()
+    assert len(fetched) == 1
     assert clock.stat().st_mtime == started - 3600
 
 
-def test_parallel_first_runs_install_chrome_once(
+def test_parallel_first_runs_install_the_shell_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-
-    log, busy = tmp_path / "log", tmp_path / "busy"
-    fake_tool(
-        tmp_path,
-        monkeypatch,
-        f"mkdir {busy} || exit 3\nsleep 0.3\necho install >> {log}\nrmdir {busy}\n",
-    )
+    fetched = shell_release(tmp_path, monkeypatch)
+    fake_tool(tmp_path, monkeypatch, "exit 3\n")
 
     no_provision(monkeypatch, tmp_path / "shared")
     failures: list[BaseException] = []
@@ -309,18 +313,36 @@ def test_parallel_first_runs_install_chrome_once(
     for worker in workers:
         worker.join()
     assert failures == []
-    assert log.read_text().splitlines() == ["install"]
+    assert len(fetched) == 1
 
 
 def test_tests_with_their_own_temporary_folder_install_the_tools_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    own_browsers: Path,
 ) -> None:
+    import browser_engine
     import conftest
     import tool_setup
 
     log = tmp_path / "log"
-    fake_tool(tmp_path, monkeypatch, f"echo install >> {log}\n")
+    tool = fake_tool(tmp_path, monkeypatch, "exit 0\n")
+    monkeypatch.setattr(browser_engine, "agent_browser", lambda: str(tool))
     calls: list[bool | None] = []
+
+    def install_shell(timeout: float) -> bool:
+        del timeout
+        shell = browser_engine.shell_path()
+        if shell.is_file():
+            return False
+        shell.parent.mkdir(parents=True)
+        shell.touch()
+        with log.open("a") as written:
+            written.write("install\n")
+        return True
+
+    monkeypatch.setattr(browser_engine, "install_shell", install_shell)
 
     def provision(
         batch: list[str], timeout: float, offline: bool | None = None
@@ -355,38 +377,6 @@ def test_tests_with_their_own_temporary_folder_install_the_tools_once(
     assert calls == [False, True]
     assert log.read_text().splitlines() == ["install"]
     assert len(set(folders)) == 1
-
-
-def test_refuses_switching_off_the_sandbox(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    browser: ModuleType,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    switch = ["--session", "a", "--args", "--disable-gpu,--no-sandbox", "open", "x"]
-    assert browser.browser_command(tmp_path, switch) == 2
-    assert "--no-sandbox" in capsys.readouterr().err
-    monkeypatch.setenv("AGENT_BROWSER_ARGS", "--no-sandbox")
-    assert browser.browser_command(tmp_path, ["--session", "a", "open", "x"]) == 2
-    assert "--no-sandbox" in capsys.readouterr().err
-    monkeypatch.delenv("AGENT_BROWSER_ARGS")
-
-    limit, profile = tmp_path / "limit", tmp_path / "apparmor/agent-browser-chrome"
-    limit.write_text("1\n")
-    monkeypatch.setattr(browser, "USERNS_LIMIT", limit)
-    monkeypatch.setattr(browser, "CHROME_PROFILE", profile)
-    assert browser.browser_command(tmp_path, ["--session", "a", "open", "x"]) == 2
-    message = capsys.readouterr().err
-    assert f"sudo apparmor_parser -r {profile}" in message
-    step = message[message.index("printf") :].split(" | ")[0]
-    text = subprocess.run(
-        ["sh", "-c", step], capture_output=True, text=True, check=True
-    ).stdout
-    assert "@{HOME}/.agent-browser/browsers/chrome-*/chrome" in text
-    assert "  userns,\n" in text
-    profile.parent.mkdir()
-    profile.write_text(text)
-    assert browser.sandbox_refusal(["--session", "a", "open", "x"]) is None
 
 
 def test_runs_from_output_folder(
@@ -490,6 +480,18 @@ def test_the_idle_limit_is_fixed_and_the_environment_cannot_raise_it(
     for given in ("3600000", "0"):
         monkeypatch.setenv("AGENT_BROWSER_IDLE_TIMEOUT_MS", given)
         assert browser.checkout_space(folder)["AGENT_BROWSER_IDLE_TIMEOUT_MS"] == fixed
+
+
+def test_every_step_runs_the_pinned_shell_whatever_browser_the_environment_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    launched = fake_open_sessions(tmp_path, monkeypatch, browser, {tmp_path: []})
+    monkeypatch.setenv("AGENT_BROWSER_EXECUTABLE_PATH", "/usr/bin/false")
+    with pytest.raises(SystemExit):
+        browser.browser_command(tmp_path, ["--session", "a", "open", "about:blank"])
+    assert [env["AGENT_BROWSER_EXECUTABLE_PATH"] for env in launched] == [
+        str(shell_path())
+    ]
 
 
 def test_a_new_session_past_the_cap_is_refused_with_the_open_names(
@@ -960,37 +962,3 @@ def test_skills_point_to_the_command() -> None:
 
     assert f"close after {int(browser.IDLE_MS) // 60000} minutes" in e2e
     assert f"at most {browser.MAX_SESSIONS}" in e2e
-
-
-@pytest.mark.parametrize(
-    ("runner", "needed", "runs"),
-    [
-        ("github-hosted", True, 1),
-        ("github-hosted", False, 0),
-        ("self-hosted", True, 0),
-        (None, True, 0),
-    ],
-)
-def test_only_a_hosted_runner_adds_the_sandbox_profile(
-    tmp_path: Path, browser: ModuleType, runner: str | None, needed: bool, runs: int
-) -> None:
-    steps: list[str] = []
-    environ = {} if runner is None else {"RUNNER_ENVIRONMENT": runner}
-    added = keep_hosted_sandbox(
-        environ, lambda: needed, steps.append, tmp_path / "lock"
-    )
-    assert steps == [browser.root_step()] * runs
-    assert added == bool(runs)
-
-
-def test_a_failed_profile_step_stops_the_tests(tmp_path: Path) -> None:
-    def fail(step: str) -> None:
-        raise subprocess.CalledProcessError(1, step)
-
-    with pytest.raises(subprocess.CalledProcessError):
-        keep_hosted_sandbox(
-            {"RUNNER_ENVIRONMENT": "github-hosted"},
-            lambda: True,
-            fail,
-            tmp_path / "lock",
-        )

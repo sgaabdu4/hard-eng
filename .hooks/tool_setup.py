@@ -60,6 +60,7 @@ UVX_TOOLS = MANAGED_PYTHON_SCANNERS | {"skylos"}
 TOOL_VERSIONS: dict[str, str] = {
     "actionlint": "1.7.12",
     "agent-browser": "0.45.0",
+    "appwrite-cli": "28.19.0",
     "biome": "2.6.10",
     "bun": "1.4.5",
     "dart-decimate": "0.0.82",
@@ -69,7 +70,8 @@ TOOL_VERSIONS: dict[str, str] = {
     "jscpd": "5.4.3",
     "k6": "2.4.0",
     "lhci": "0.16.1",
-    "mise": "2026.12.2",
+    "mcp-server-appwrite": "2.15.2",
+    "mise": "2026.12.3",
     "osv-scanner": "2.7.1",
     "poetry": "2.5.2",
     "pyrefly": "1.5.2",
@@ -77,14 +79,22 @@ TOOL_VERSIONS: dict[str, str] = {
     "ruff": "0.17.6",
     "semgrep": "1.187.0",
     "shellcheck": "0.12.0",
-    "skylos": "5.9.0",
+    "skylos": "5.10.0",
     "stryker": "10.1.1",
+    "supabase": "3.5.0",
     "trivy": "0.77.0",
     "tsc": "7.0.2",
     "tsgo": "7.0.0-dev.20260707.2",
-    "uv": "0.13.12",
+    "uv": "0.13.13",
     "vulture": "2.16",
     "zizmor": "1.33.1",
+}
+SHELL_VERSION = "158.0.8127.107"
+SHELL_SHA256 = {
+    "linux64": "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af",
+    "linux-arm64": "efa5fb5763113b9ef27ca815ec53550e20626c033681a59a7f00bbbde7a59bcd",
+    "mac-arm64": "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
+    "mac-x64": "342b6f94805bc36cfd19118e34991d8416956d79189cf027c6c1fd74d75b91b7",
 }
 TOOL_HOLDS: list[JsonObject] = [
     {

@@ -51,11 +51,15 @@ def with_line(plan: str, line: str) -> str:
             "Ready",
         ),
         (
-            "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox, so the fake stays the only proof.\n",
+            'Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox, so the fake stays the only proof, "skip the bank run, they have no sandbox".\n',
             "Complete",
         ),
         (
-            "Real service: N/A — user, chat of 2026-11-14 at 14:05 and 16:30: the bank has no sandbox, so the fake stays the only proof.\n",
+            'Real service: N/A — user, chat of 2026-11-14 at 14:05 and 16:30: the bank has no sandbox, so the fake stays the only proof, "skip the bank run".\n',
+            "Complete",
+        ),
+        (
+            'Real service: N/A — user, chat: no staging account, "skip the real run, we have no staging account"\n',
             "Complete",
         ),
         (
@@ -76,6 +80,7 @@ def with_line(plan: str, line: str) -> str:
         "planned-run-can-name-the-fake",
         "the-user-skips-the-run",
         "the-place-of-the-decision-holds-clock-times",
+        "the-stop-hook-example-line",
         "evidence-can-start-with-the-word-pending",
         "evidence-can-say-that-the-fake-matches",
     ],
@@ -186,6 +191,58 @@ def test_a_complete_plan_from_before_the_real_service_rule_stays_valid(
     assert stage(tmp_path, bare) == "Complete"
 
 
+@pytest.mark.parametrize(
+    ("line", "status"),
+    [
+        (
+            "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox.\n",
+            "Complete",
+        ),
+        (
+            "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox, 'skip it'.\n",
+            "Ready",
+        ),
+    ],
+    ids=["no-quote", "single-quotes"],
+)
+def test_a_user_skip_that_quotes_no_words_of_the_person_fails(
+    tmp_path: Path, bare: str, line: str, status: str
+) -> None:
+    plan = with_line(bare, line)
+    with pytest.raises(ValueError, match="quotes none of the person's words"):
+        stage(tmp_path, plan if status == "Complete" else ready(plan))
+
+
+UNQUOTED_E2E = "E2E: N/A — user, chat of 2026-11-14: the journey needs a phone.\n"
+
+
+def test_a_user_skip_of_the_journey_quotes_the_person_too(
+    tmp_path: Path, completed_plan: str
+) -> None:
+    plan = re.sub(r"(?m)^E2E:.*\n", UNQUOTED_E2E, completed_plan)
+    with pytest.raises(
+        ValueError, match="plan E2E says that the user decided"
+    ) as refusal:
+        stage(tmp_path, plan)
+    assert "`E2E: Required — <the journey>`, and run the journey" in str(refusal.value)
+    assert "<service>" not in str(refusal.value)
+    quoted = UNQUOTED_E2E.replace(".\n", ', "skip the phone journey".\n')
+    assert stage(tmp_path, re.sub(r"(?m)^E2E:.*\n", quoted, completed_plan)) == (
+        "Complete"
+    )
+
+
+def test_an_unchanged_complete_plan_with_an_unquoted_user_skip_stays_valid(
+    tmp_path: Path, bare: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = with_line(
+        bare, "Real service: N/A — user, chat of 2026-11-14: the bank has no sandbox.\n"
+    )
+    assert stage(tmp_path, plan, changed=False) == "Complete"
+    monkeypatch.setattr(plans, "touched_since_update", last_edited_before_the_update)
+    assert stage(tmp_path, plan) == "Complete"
+
+
 def test_an_unchanged_complete_plan_with_no_e2e_line_is_refused(
     tmp_path: Path, completed_plan: str
 ) -> None:
@@ -260,43 +317,6 @@ def test_ux_proof_reports_all_missing_fields_in_one_pass() -> None:
     text = str(refusal.value)
     for expected in ("Markdown image", "Surface", "Capture", "Review", "UX Rules"):
         assert expected in text
-
-
-def test_dependency_bot_plan_exemption_in_ci(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "repo"
-    init(root)
-    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n')
-    (root / "uv.lock").write_text("version = 1\n")
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
-    base = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=root, text=True
-    ).strip()
-    (root / "uv.lock").write_text("version = 2\n")
-    event = tmp_path / "event.json"
-    event.write_text(
-        json.dumps({"pull_request": {"user": {"login": "dependabot[bot]"}}})
-    )
-
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    with pytest.raises(ValueError, match="applicable PLAN.md"):
-        plans.validate_plans(root, base=base)
-
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
-    assert plans.validate_plans(root, base=base) == "Complete"
-
-    event.write_text(json.dumps({"pull_request": {"user": {"login": "alice"}}}))
-    with pytest.raises(ValueError, match="applicable PLAN.md"):
-        plans.validate_plans(root, base=base)
-
-    event.write_text(json.dumps({"pull_request": {"user": {"login": "renovate[bot]"}}}))
-    (root / "app.py").write_text("x = 1\n")
-    with pytest.raises(ValueError, match="applicable PLAN.md"):
-        plans.validate_plans(root, base=base)
 
 
 def test_validate_plan_checks_present_sections_when_another_section_is_misnamed(
@@ -416,6 +436,10 @@ print(*(name in sys.modules for name in ("plan_texts", "decision_lines", "plan_t
             "Prose names `Decision:` lines.\n- Review declined: app.py:1 a :: b\n",
             "True False False",
         ),
+        (
+            "Journeys: A visitor opens the notes page; the journey is new.\n",
+            "False False False",
+        ),
     ],
 )
 def test_only_a_real_answer_line_loads_the_answer_line_rules(
@@ -430,3 +454,187 @@ def test_only_a_real_answer_line_loads_the_answer_line_rules(
         check=True,
     )
     assert result.stdout.strip() == loaded
+
+
+DEFERRING = [
+    (
+        (
+            "user, review note 4: nothing runs now; after the merge the release job "
+            "calls the records service once."
+        ),
+        "after the merge",
+    ),
+    (
+        (
+            "user, review note 5: the build of the merged branch is the real run "
+            "against the test project."
+        ),
+        "is the real run",
+    ),
+    (
+        (
+            "user, review note 6: the write goes out in the next Deploy run of "
+            "the main branch."
+        ),
+        "Deploy run",
+    ),
+    (
+        (
+            "user, review note 7: the build is the real payments test-mode run "
+            "against the test project."
+        ),
+        "is the real payments test-mode run",
+    ),
+    ("user, review note 8: skip it and check later.", "later"),
+    ("user, review note 9: to be verified on deploy.", "on deploy"),
+    (
+        "user, review note 10: the owner checks it once it is live.",
+        "once it is live",
+    ),
+]
+NOT_DEFERRING = [
+    "user, review note 11: only a label moves; no deploy step or table changes.",
+    "user, review note 12: no run may write the shared price list.",
+    "user, review note 13, kept for each later step: the bank has no sandbox.",
+    "user, review note 14: the bank has no sandbox, so the fake stays the only proof.",
+    "the change calls no outside service after the merge.",
+]
+
+
+@pytest.mark.parametrize(("reason", "words"), DEFERRING)
+def test_a_user_skip_that_waits_for_the_deploy_is_a_deferred_run(
+    reason: str, words: str
+) -> None:
+    """HE-REAL-SERVICE-RUN: ship --stage delivered reads these words and refuses until Passed."""
+    import ship_scope
+
+    assert ship_scope.deferred_run(f"Real service: N/A — {reason}\n") == words
+
+
+@pytest.mark.parametrize("reason", NOT_DEFERRING)
+def test_a_user_skip_with_no_later_run_is_not_deferred(reason: str) -> None:
+    import ship_scope
+
+    assert ship_scope.deferred_run(f"Real service: N/A — {reason}\n") is None
+    assert ship_scope.deferred_run(PASSED) is None
+
+
+STAGING = {
+    "supabase": {"url": "https://staging.example.invalid", "projectRef": "ref"},
+    "sentry": {"dsn": None, "environment": ""},
+    "siteUrl": "https://staging.example.invalid",
+}
+
+
+def _project_plan(
+    tmp_path: Path, bare: str, reason: str, environments: dict[str, object]
+) -> Path:
+    root = tmp_path / "project"
+    init(root)
+    (root / "environments").mkdir()
+    for name, data in environments.items():
+        (root / "environments" / name).write_text(json.dumps(data))
+    path = root / "PLAN.md"
+    path.write_text(with_line(bare, f"Real service: N/A — {reason}\n"))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("reason", "named"),
+    [
+        (
+            'user, this session: the Supabase calls wait for the next release, "skip the Supabase run for now".',
+            "Supabase",
+        ),
+    ],
+    ids=["names-the-service"],
+)
+def test_a_user_skip_is_refused_when_the_project_names_a_test_project_for_it(
+    tmp_path: Path, bare: str, reason: str, named: str
+) -> None:
+    """HE-REAL-SERVICE-RUN: environments/staging.json names a test project for the service, so the full check and ship refuse the skip."""
+    import plan_runs
+    import ship_scope
+    from shipping import ShippingError
+
+    path = _project_plan(tmp_path, bare, reason, {"staging.json": STAGING})
+    refusal = f"names {named}, and environments/staging.json"
+    with pytest.raises(ValueError, match=f"PLAN.md: Real service N/A — user {refusal}"):
+        plan_runs.staging_skip_check(path.parent, {"PLAN.md", "src/app.ts"})
+    with pytest.raises(ShippingError, match=refusal):
+        ship_scope.plan_target(path.parent, path)
+
+
+@pytest.mark.parametrize(
+    ("reason", "environments"),
+    [
+        (
+            "user, review note 15: the bank has no sandbox.",
+            {"staging.json": STAGING},
+        ),
+        (
+            "user, review note 15: Sentry has no test project yet.",
+            {"staging.json": STAGING},
+        ),
+        (
+            "user, review note 15: the Supabase project has no copy.",
+            {"local.json": STAGING, "production.json": STAGING, "prod.json": STAGING},
+        ),
+        (
+            'user, this session: Sentry has no staging project yet, "skip the Sentry run".',
+            {"staging.json": STAGING, "test.json": STAGING},
+        ),
+    ],
+    ids=[
+        "service-not-in-the-file",
+        "service-with-no-set-value",
+        "no-test-environment",
+        "file-name-word-only",
+    ],
+)
+def test_a_user_skip_passes_when_no_test_project_names_the_service(
+    tmp_path: Path, bare: str, reason: str, environments: dict[str, object]
+) -> None:
+    import plan_runs
+
+    path = _project_plan(tmp_path, bare, reason, environments)
+    plan_runs.staging_skip_check(path.parent, {"PLAN.md"})
+
+
+def test_the_stop_hook_plan_check_and_an_unchanged_plan_leave_the_test_project_read_out(
+    tmp_path: Path, bare: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The quick check behind the Stop hook validates the plan without reading environments/; the full check reads it only for a plan the change holds."""
+    import plan_runs
+
+    reason = 'user, this session: no run against the staging project by hand, "no staging run by hand".'
+    path = _project_plan(tmp_path, bare, reason, {"staging.json": STAGING})
+
+    def no_read(_root: Path) -> dict[str, str]:
+        raise AssertionError("environments/ read")
+
+    monkeypatch.setattr(plan_runs, "staging_names", no_read)
+    assert plans.validate_plan(path) == "Complete"
+    plan_runs.staging_skip_check(path.parent, {"src/app.ts"})
+
+
+def test_the_runner_refuses_the_skip_in_the_full_check_and_reads_no_name_in_the_quick_check(
+    tmp_path: Path, bare: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-REAL-SERVICE-RUN: `check` refuses the skip of a changed plan; `check --quick`, which the Stop hook runs, leaves environments/ unread."""
+    import gate_runner
+    import plan_runs
+
+    reason = (
+        "user, review note 15: no run against the Supabase staging project by hand."
+    )
+    path = _project_plan(tmp_path, bare, reason, {"staging.json": STAGING})
+    monkeypatch.setattr(gate_runner, "ROOT", path.parent)
+    with pytest.raises(ValueError, match="environments/staging.json"):
+        gate_runner.changed_file_rules({"PLAN.md"}, quick=False, verify_plan=True)
+
+    def no_read(_root: Path) -> dict[str, str]:
+        raise AssertionError("environments/ read")
+
+    monkeypatch.setattr(plan_runs, "staging_names", no_read)
+    gate_runner.changed_file_rules({"PLAN.md"}, quick=True, verify_plan=True)

@@ -9,6 +9,7 @@ import challenge
 import challenge_host
 import push_text
 import pytest
+import ship_status
 from conftest import commit, git
 from test_challenge import big, record_of
 
@@ -93,6 +94,39 @@ def test_a_clean_host_review_counts_for_the_push_of_a_big_change(
     assert push_text._has_clean_challenge(branch, revision, point)
     note = challenge.shipping_note(branch, revision)
     assert note == "Independent review by codex in a host session: clean"
+
+
+def test_a_host_review_records_the_time_from_task_to_answer_for_ship_status(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    token = asked(branch, monkeypatch, capsys)
+    session(monkeypatch, CODEX)
+    now = [1000.0]
+    monkeypatch.setattr("time.time", lambda: now[0])
+    challenge_host.task(branch, token)
+    now[0] = 1084.0
+    assert challenge_host.answer(branch, token, "Looks right.\nVERDICT: clean") == 0
+    assert ship_status.recorded(branch)["challenge"] == 84.0
+
+
+def test_a_bad_decision_line_stops_the_request_before_a_session_takes_it(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    big(branch)
+    plan = branch / "features/orders/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        "# Orders\n\n## ux_reference\n\n"
+        "Decision: keep one primary action — pending approval from the owner\n"
+    )
+    commit(branch, "plan with a pending decision")
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(branch, None, None) == 1
+    shown = capsys.readouterr().out
+    assert (
+        "not started: features/orders/PLAN.md:5: this line has the wrong form" in shown
+    )
+    assert "challenge --task" not in shown
 
 
 def test_challenge_asks_the_working_session_before_any_local_program_runs(

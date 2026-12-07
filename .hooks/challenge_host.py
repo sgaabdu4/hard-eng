@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import shlex
+import time
 from typing import TYPE_CHECKING
 
 from challenge import (
@@ -148,7 +149,7 @@ def not_ready(
         return (
             f"--base {base} has no completed independent review; run it without --base"
         )
-    if (start or default_branch_point(root)) is None:
+    if (start := start or default_branch_point(root)) is None:
         return "the branch point with the default branch cannot be found; pass --base"
     if git_text(root, "status", "--porcelain", "--untracked-files=all"):
         return (
@@ -156,7 +157,46 @@ def not_ready(
             "checkout that stays as it is; commit them, remove them or have Git ignore "
             f"them first, or run `{COMMAND} --local`"
         )
-    return ""
+    from plan_texts import changed_plan_texts, decided_in
+
+    try:
+        decided_in(changed_plan_texts(root, start, "HEAD"))
+    except ValueError as error:
+        return str(error)
+    return look_first(root, base)
+
+
+def look_first(root: Path, base: str | None) -> str:
+    """Why a new review waits on `look`: the branch changes what a screen shows and no clean look record backs HEAD. Look runs first, so a fix for a look item cannot make the review out of date."""
+    from local_ui_proof import local_visible_context
+
+    context = local_visible_context(root, base)
+    if context is None:
+        return ""
+    import look
+    from look_records import records_for
+    from plans import usability_rules
+    from ui_proof import look_base_problem
+
+    head, visible = context[0], context[4]
+    design = look.design_state(root)
+    wanted = [name for name, _ in usability_rules()]
+    if any(
+        look_base_problem(record, head, design, wanted) is None
+        for record in records_for(root, head)
+    ):
+        return ""
+    return (
+        f"this branch changes screens ({', '.join(visible[:3])}), and `look` has no "
+        f"clean record for this commit ({head[:12]}). Capture After screenshots of every "
+        "screen that shows a change of this branch, including each screen that "
+        "uses a changed component, with `python3 .hooks/hard-eng.py browser "
+        "capture`, run `python3 "
+        ".hooks/hard-eng.py look <those screenshot files>`, and for each item that it reports, do what `look` says. "
+        "Commit the fixes, capture all of those screens again, "
+        "and run `look` on the new screenshots. Repeat until `look` is clean for the newest commit. Then run "
+        f"`{COMMAND}` again"
+    )
 
 
 def own_requests(root: Path) -> list[tuple[Path, dict[str, object]]]:
@@ -335,7 +375,9 @@ def task(root: Path, token: str) -> int:
     point = (start if isinstance(start, str) else None) or branch
     if point is None:
         raise refusal("the branch point cannot be found")
-    taken = json.dumps({**asked, "reviewer": mine, "snapshot": snapshot(root)})
+    taken = json.dumps(
+        {**asked, "reviewer": mine, "snapshot": snapshot(root), "taken": time.time()}
+    )
     try:
         path.write_text(taken)
     except OSError as error:
@@ -380,7 +422,7 @@ def answer(root: Path, token: str, text: str) -> int:
     theirs = asked["asker"] if isinstance(asked["asker"], dict) else {}
     reviewer = reviewer_of(mine, theirs)
     covers = asked["covers"] if isinstance(asked["covers"], str) else None
-    return save(
+    code = save(
         root,
         (str(asked["revision"]), covers),
         reviewer,
@@ -388,6 +430,11 @@ def answer(root: Path, token: str, text: str) -> int:
         SAME_AGENT if reviewer == asked["host"] else "",
         VIA,
     )
+    if isinstance(taken := asked.get("taken"), float):
+        from ship_status import record_step
+
+        record_step(root, "challenge", time.time() - taken)
+    return code
 
 
 def host_review(
@@ -409,5 +456,8 @@ def host_review(
             path.unlink()
         if at_branch_point(root, base) and shown(root, revision):
             return 0
+        if problem := look_first(root, base):
+            print(f"Independent review at {revision}: not started: {problem}")
+            return 1
         return challenge(root, base, host)
     return ask(root, base, host)

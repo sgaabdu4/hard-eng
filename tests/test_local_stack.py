@@ -1,0 +1,459 @@
+"""Tests for the local stack rule of HE-ENV-CONFIG: a hosted app with a backend starts it locally and CI smoke-tests it."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+import env_config
+
+SUPABASE_SCRIPT = """#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+supabase() { mise exec aqua:supabase/cli@3.5.0 -- supabase "$@"; }
+if [ "${1:-}" = stop ]; then supabase stop; exit 0; fi
+supabase start
+supabase migration up
+if [ "${1:-}" = e2e ]; then
+  python3 .hooks/hard-eng.py local-stack smoke
+  APP_ENVIRONMENT_FILE=environments/local.json exec bun run test:e2e
+fi
+APP_ENVIRONMENT_FILE=environments/local.json exec bun run dev
+"""
+APPWRITE_SCRIPT = """#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ "${1:-}" = stop ]; then docker compose -f appwrite/docker-compose.yml down; exit 0; fi
+docker compose -f appwrite/docker-compose.yml up -d --wait
+bun x appwrite-cli@28.19.0 push all --all --force
+if [ "${1:-}" = e2e ]; then
+  python3 .hooks/hard-eng.py local-stack smoke
+  APP_ENVIRONMENT_FILE=environments/local.json exec bun run test:e2e
+fi
+APP_ENVIRONMENT_FILE=environments/local.json exec bun run dev
+"""
+COMPOSE = """services:
+  appwrite:
+    image: appwrite/appwrite:2.7.5
+  redis:
+    image: redis:7.4.2-alpine
+"""
+WORKFLOW = """name: Hard Eng
+on:
+  pull_request:
+jobs:
+  local-stack:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sh scripts/local-stack.sh e2e
+      - if: always()
+        run: sh scripts/local-stack.sh stop
+"""
+README = (
+    "# App\n\n## Run\n\n`sh scripts/local-stack.sh` starts the backend and the app.\n"
+)
+
+
+def _write(root: Path, rel: str, content: str) -> None:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+def _hosted_app(root: Path, backend: dict[str, str]) -> Path:
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    _write(root, ".gitignore", ".env.local\n.env.*.local\n")
+    _write(
+        root,
+        "hard-eng.gates.json",
+        json.dumps({"shipping": {"base": "main", "environments": ["local"]}}),
+    )
+    _write(
+        root, "environments/local.json", json.dumps({"apiUrl": "http://127.0.0.1:1"})
+    )
+    for rel, text in backend.items():
+        _write(root, rel, text)
+    return root
+
+
+def _findings(root: Path) -> list[str]:
+    return [
+        hit
+        for hit in env_config.env_config_findings(root)
+        if "local-stack" in hit
+        or "README" in hit
+        or "CI job" in hit
+        or "E2E suite" in hit
+        or "docker-compose" in hit
+    ]
+
+
+PACKAGE = '{"scripts": {"dev": "vite", "test:e2e": "playwright test"}}\n'
+
+
+def _complete(root: Path, script: str, extra: dict[str, str] | None = None) -> None:
+    _write(root, "package.json", PACKAGE)
+    _write(root, "scripts/local-stack.sh", script)
+    _write(root, "README.md", README)
+    _write(root, ".github/workflows/hard-eng.yml", WORKFLOW)
+    for rel, text in (extra or {}).items():
+        _write(root, rel, text)
+
+
+def test_a_supabase_app_without_a_start_command_fails_naming_it(tmp_path: Path) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
+    found = _findings(root)
+    assert any(
+        hit.startswith("scripts/local-stack.sh:1 is missing")
+        and "`sh scripts/local-stack.sh`" in hit
+        and "Supabase" in hit
+        for hit in found
+    ), found
+    assert any("README.md:1" in hit for hit in found)
+    assert any("no CI job runs `sh scripts/local-stack.sh e2e`" in hit for hit in found)
+    assert any(hit.startswith("no E2E suite found") for hit in found)
+
+
+def test_the_edit_hook_leaves_the_local_stack_rules_to_the_full_check(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
+    edited = "environments/local.json"
+    env_config.env_config_quick_check(root, {edited: [(1, "{")]}, {edited})
+    assert any(hit.startswith("scripts/local-stack.sh:1") for hit in _findings(root))
+
+
+def test_a_supabase_app_with_its_start_command_readme_and_ci_job_passes(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.jsonc": "{}\n"})
+    _complete(root, SUPABASE_SCRIPT)
+    assert env_config.env_config_findings(root) == []
+
+
+def test_a_supabase_pin_in_mise_passes_and_an_unpinned_cli_fails(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
+    unpinned = SUPABASE_SCRIPT.replace("aqua:supabase/cli@3.5.0", "aqua:supabase/cli")
+    _complete(root, unpinned, {"mise.toml": '[tools]\n"aqua:supabase/cli" = "3.5.0"\n'})
+    assert env_config.env_config_findings(root) == []
+    _write(root, "mise.toml", '[tools]\n"aqua:supabase/cli" = "latest"\n')
+    assert any("without a pinned version" in hit for hit in _findings(root))
+
+
+def test_a_supabase_script_that_misses_a_step_fails_naming_the_step(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
+    _complete(
+        root,
+        SUPABASE_SCRIPT.replace("supabase migration up\n", "# supabase migration up\n"),
+    )
+    found = _findings(root)
+    assert found == [
+        "scripts/local-stack.sh:1 does not run `supabase migration up`, which applies new migrations to a database that already exists"
+    ]
+
+
+def test_a_commented_ci_line_or_a_readme_without_the_command_fails(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
+    _complete(
+        root,
+        SUPABASE_SCRIPT,
+        {
+            ".github/workflows/hard-eng.yml": WORKFLOW.replace(
+                "- run: sh", "# - run: sh"
+            ),
+            "README.md": "# App\n\nRun `bun run dev`.\n",
+        },
+    )
+    found = _findings(root)
+    assert len(found) == 2, found
+    assert found[0].startswith("README.md:1 does not name `sh scripts/local-stack.sh`")
+    assert found[1].startswith("no CI job runs `sh scripts/local-stack.sh e2e`")
+
+
+def test_a_gitlab_job_that_runs_the_e2e_mode_counts(tmp_path: Path) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
+    _write(root, "package.json", PACKAGE)
+    _write(root, "scripts/local-stack.sh", SUPABASE_SCRIPT)
+    _write(root, "README.md", README)
+    _write(
+        root,
+        ".gitlab-ci.yml",
+        "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n",
+    )
+    assert _findings(root) == [
+        "no CI step runs `sh scripts/local-stack.sh stop` after the E2E run; run it in an `if: always()` step so the job removes its stack"
+    ]
+    _write(
+        root,
+        ".gitlab-ci.yml",
+        "local-stack:\n  script:\n    - sh scripts/local-stack.sh e2e\n"
+        "  after_script:\n    - sh scripts/local-stack.sh stop\n",
+    )
+    assert env_config.env_config_findings(root) == []
+
+
+def test_an_appwrite_app_without_a_start_command_fails_naming_it(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"appwrite.config.json": '{"projectId": "app"}\n'})
+    found = _findings(root)
+    assert any(
+        hit.startswith("scripts/local-stack.sh:1 is missing") and "Appwrite" in hit
+        for hit in found
+    ), found
+
+
+def test_an_appwrite_app_with_a_pinned_compose_file_and_ci_job_passes(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"appwrite.config.json": '{"projectId": "app"}\n'})
+    _complete(root, APPWRITE_SCRIPT, {"appwrite/docker-compose.yml": COMPOSE})
+    assert env_config.env_config_findings(root) == []
+
+
+def test_an_appwrite_compose_file_with_a_floating_image_fails(tmp_path: Path) -> None:
+    root = _hosted_app(tmp_path, {"appwrite.config.json": '{"projectId": "app"}\n'})
+    floating = COMPOSE.replace("redis:7.4.2-alpine", "redis:latest")
+    _complete(root, APPWRITE_SCRIPT, {"appwrite/docker-compose.yml": floating})
+    assert _findings(root) == [
+        "scripts/local-stack.sh:1 starts appwrite/docker-compose.yml, whose image redis:latest has no pinned version"
+    ]
+    installer_form = COMPOSE.replace(
+        "appwrite/appwrite:2.7.5",
+        "${_APP_IMAGE:-appwrite/appwrite}:${_APP_VERSION:-latest}",
+    )
+    _write(root, "appwrite/docker-compose.yml", installer_form)
+    assert _findings(root) == [
+        "scripts/local-stack.sh:1 starts appwrite/docker-compose.yml, whose image ${_APP_IMAGE:-appwrite/appwrite}:${_APP_VERSION:-latest} has no pinned version"
+    ]
+    _write(root, "appwrite/docker-compose.yml", COMPOSE)
+    _write(
+        root,
+        "scripts/local-stack.sh",
+        APPWRITE_SCRIPT.replace("-f appwrite/docker-compose.yml ", ""),
+    )
+    assert any("pinned self-hosted compose file" in hit for hit in _findings(root))
+
+
+def test_a_project_with_no_backend_or_no_environments_is_not_affected(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(
+        tmp_path, {"tests/fixtures/supabase/config.toml": "project_id = 'x'\n"}
+    )
+    assert env_config.env_config_findings(root) == []
+    other = tmp_path / "plain"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=other, check=True)
+    _write(other, "supabase/config.toml", "project_id = 'app'\n")
+    _write(other, "appwrite.config.json", "{}\n")
+    assert env_config.env_config_findings(other) == []
+
+
+def test_the_e2e_mode_must_run_the_project_suite(tmp_path: Path) -> None:
+    root = _hosted_app(tmp_path, {"supabase/config.toml": "project_id = 'app'\n"})
+    _complete(
+        root, SUPABASE_SCRIPT.replace("exec bun run test:e2e", "exec bun run dev")
+    )
+    assert _findings(root) == [
+        "scripts/local-stack.sh:1 does not run the E2E suite (`bun run test:e2e`) when called as `sh scripts/local-stack.sh e2e`"
+    ]
+    _write(root, "package.json", '{"scripts": {"dev": "vite"}}\n')
+    _write(root, "pubspec.yaml", "name: app\n")
+    _write(root, "integration_test/app_test.dart", "void main() {}\n")
+    flutter = SUPABASE_SCRIPT.replace(
+        "exec bun run test:e2e", "exec flutter test integration_test"
+    )
+    _write(root, "scripts/local-stack.sh", flutter)
+    assert _findings(root) == []
+    (root / "integration_test/app_test.dart").unlink()
+    assert _findings(root) == [
+        "no E2E suite found: add a `test:e2e` script to package.json or Flutter tests in integration_test/; the local stack runs it against environments/local.json"
+    ]
+
+
+def _local_values(root: Path, values: object) -> list[str]:
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    _write(root, "supabase/config.toml", "project_id = 'app'\n")
+    _write(root, "environments/local.json", json.dumps(values))
+    return ["supabase/config.toml", "environments/local.json"]
+
+
+RUNNING = {
+    "API_URL": "http://127.0.0.1:56321",
+    "PUBLISHABLE_KEY": "sb_publishable_local",
+}
+GOOD = {
+    "supabase": {"url": "http://127.0.0.1:56321", "publishable": "sb_publishable_local"}
+}
+
+
+def _answers(table: dict[str, int]) -> Callable[[str, dict[str, str]], int]:
+    def fetch(url: str, headers: dict[str, str]) -> int:
+        return table.get(url, 0)
+
+    return fetch
+
+
+def test_the_smoke_journey_passes_on_the_running_stack_and_names_each_wrong_value(
+    tmp_path: Path,
+) -> None:
+    import local_stack_smoke
+
+    rest = {"http://127.0.0.1:56321/rest/v1/": 200}
+    names = _local_values(tmp_path, GOOD)
+    status = json.dumps(RUNNING)
+    assert (
+        local_stack_smoke.smoke_failures(tmp_path, names, status, _answers(rest)) == []
+    )
+    wrong_port = {"supabase": {**GOOD["supabase"], "url": "http://127.0.0.1:56399"}}
+    _local_values(tmp_path, wrong_port)
+    assert local_stack_smoke.smoke_failures(
+        tmp_path, names, status, _answers(rest)
+    ) == [
+        "environments/local.json supabase.url is http://127.0.0.1:56399, but the local stack serves http://127.0.0.1:56321",
+        "environments/local.json supabase.url: GET http://127.0.0.1:56399/rest/v1/ answered nothing, not 200",
+    ]
+    wrong_key = {
+        "supabase": {**GOOD["supabase"], "publishable": "sb_publishable_other"}
+    }
+    _local_values(tmp_path, wrong_key)
+    assert local_stack_smoke.smoke_failures(
+        tmp_path, names, status, _answers(rest)
+    ) == [
+        "environments/local.json supabase.publishable is not the local stack's publishable key"
+    ]
+    hosted = {"supabase": {**GOOD["supabase"], "url": "https://ref.supabase.co"}}
+    _local_values(tmp_path, hosted)
+    assert local_stack_smoke.smoke_failures(
+        tmp_path,
+        names,
+        json.dumps({**RUNNING, "API_URL": "https://ref.supabase.co"}),
+        _answers(rest),
+    ) == [
+        "environments/local.json supabase.url is https://ref.supabase.co, not an http URL on this machine; point it at the local stack"
+    ]
+    assert local_stack_smoke.smoke_failures(tmp_path, names, None, _answers(rest)) == [
+        "pass the output of `supabase status -o json` with --supabase-status"
+    ]
+
+
+def test_the_appwrite_smoke_journey_fails_on_a_wrong_project_id(tmp_path: Path) -> None:
+    import local_stack_smoke
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    _write(tmp_path, "appwrite.config.json", "{}\n")
+    endpoint = "http://localhost:58080/v1"
+    values = {
+        "appwrite": {
+            "endpoint": endpoint,
+            "projectName": "App",
+            "projectId": "app-local",
+        }
+    }
+    _write(tmp_path, "environments/local.json", json.dumps(values))
+    answers = {f"{endpoint}/health/version": 200}
+
+    def fetch(url: str, headers: dict[str, str]) -> int:
+        if url == f"{endpoint}/locale/codes":
+            return 200 if headers.get("X-Appwrite-Project") == "app-local" else 404
+        return answers.get(url, 0)
+
+    names = ["appwrite.config.json", "environments/local.json"]
+    assert local_stack_smoke.smoke_failures(tmp_path, names, None, fetch) == []
+    values["appwrite"]["projectId"] = "app-other"
+    _write(tmp_path, "environments/local.json", json.dumps(values))
+    assert local_stack_smoke.smoke_failures(tmp_path, names, None, fetch) == [
+        f"environments/local.json appwrite.projectId: GET {endpoint}/locale/codes answered 404, not 200"
+    ]
+
+
+def _suite(files: dict[str, str]) -> tuple[object, str]:
+    import local_stack
+
+    return local_stack.e2e_suite(sorted(files), files)
+
+
+def test_a_suite_in_a_nested_package_or_flutter_folder_is_found() -> None:
+    import local_stack
+
+    nested = {
+        "package.json": '{"workspaces": ["web"]}',
+        "web/package.json": '{"scripts": {"test:e2e": "playwright test"}}',
+    }
+    assert _suite(nested) == (local_stack.Suite("bun run test:e2e", "web", "bun"), "")
+    flutter = {
+        "pubspec.yaml": "",
+        "integration_test/app_test.dart": "",
+        "test/integration_test/login_test.dart": "",
+    }
+    assert _suite(flutter) == (
+        local_stack.Suite(
+            "flutter test integration_test test/integration_test", "", "flutter"
+        ),
+        "",
+    )
+    drive = {
+        "pubspec.yaml": "",
+        "test_driver/app.dart": "",
+        "test_driver/app_test.dart": "",
+    }
+    assert _suite(drive) == (local_stack.Suite("flutter drive", "", "drive"), "")
+    app = {"app/pubspec.yaml": "", "app/integration_test/app_test.dart": ""}
+    assert _suite(app) == (
+        local_stack.Suite("flutter test integration_test", "app", "flutter"),
+        "",
+    )
+
+
+def test_a_project_with_e2e_tests_but_no_runnable_suite_names_what_it_has() -> None:
+    variants = {
+        "package.json": "{}",
+        "site/package.json": '{"scripts": {"test:e2e:checkout": "x", "test:e2e:prod-login": "y"}}',
+    }
+    assert _suite(variants) == (
+        None,
+        "site/package.json has E2E scripts (test:e2e:checkout, test:e2e:prod-login) but none named `test:e2e`; add `test:e2e` that runs the ones that work against environments/local.json",
+    )
+    folder = {
+        "package.json": '{"scripts": {"test:site": "playwright test"}}',
+        "tests/e2e/login.spec.ts": "",
+    }
+    assert _suite(folder) == (
+        None,
+        "tests/e2e holds E2E tests, but no package script named `test:e2e` runs them; add one that runs them against environments/local.json",
+    )
+    several = {
+        "a/package.json": '{"scripts": {"test:e2e": "x"}}',
+        "b/package.json": '{"scripts": {"e2e": "y"}}',
+    }
+    assert (
+        "several packages have an E2E script (a/package.json, b/package.json)"
+        in _suite(several)[1]
+    )
+
+
+def test_fixed_compose_names_and_a_script_without_stop_fail(tmp_path: Path) -> None:
+    root = _hosted_app(tmp_path, {"appwrite.config.json": '{"projectId": "app"}\n'})
+    named = COMPOSE + "networks:\n  gateway:\n    name: gateway\n"
+    _complete(root, APPWRITE_SCRIPT, {"appwrite/docker-compose.yml": named})
+    assert _findings(root) == [
+        "appwrite/docker-compose.yml:1 fixes a container, network or volume name; remove `container_name:` and fixed `name:` lines so each checkout's stack gets its own names"
+    ]
+    _write(root, "appwrite/docker-compose.yml", COMPOSE + "networks:\n  gateway:\n")
+    assert _findings(root) == []
+    no_stop = APPWRITE_SCRIPT.replace(
+        'if [ "${1:-}" = stop ]', 'if [ "${1:-}" = halt ]'
+    )
+    _write(root, "scripts/local-stack.sh", no_stop)
+    assert _findings(root) == [
+        "scripts/local-stack.sh:1 does not stop the stack when called as `sh scripts/local-stack.sh stop`"
+    ]

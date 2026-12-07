@@ -575,13 +575,14 @@ def _look_rules_problem(
 
 
 def look_base_problem(
-    record: dict[str, object], head: str, expected_design: str, wanted: list[str]
+    record: dict[str, object], head: str, design: tuple[str, bool], wanted: list[str]
 ) -> str | None:
+    expected_design, judged = design
     if record.get("outcome") != "clean":
         return f"Look review: the record for {head[:12]} is {record.get('outcome')}; fix the screen and run `look` again"
     if expected_design and record.get("design_doc") != expected_design:
         return "Look review: the record did not judge against the current DESIGN.md; run `look` again"
-    return _look_rules_problem(record, wanted, require_design=bool(expected_design))
+    return _look_rules_problem(record, wanted, require_design=judged)
 
 
 def look_record_problem(
@@ -599,9 +600,9 @@ def look_record_problem(
 
     if problem := _plan_mismatch(record, plan_rel, plan_digest):
         return problem
-    expected = look.design_hash(root, head) if root is not None else ""
+    design = look.design_state(root, head) if root is not None else ("", False)
     if problem := look_base_problem(
-        record, head, expected, [name for name, _ in usability_rules()]
+        record, head, design, [name for name, _ in usability_rules()]
     ):
         return problem
     images = cast(list[dict[str, object]], record.get("images", []))

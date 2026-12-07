@@ -609,7 +609,8 @@ def _committed_update(
 
 
 def _checks_left(target: Path, base: str) -> list[str]:
-    from gate_config import Group, without_freshness_for_update
+    from gate_config import Group
+    from update_gates import without_freshness_for_update
 
     stale: Group = {
         "path": ".",

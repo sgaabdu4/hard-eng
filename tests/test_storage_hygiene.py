@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -48,7 +47,7 @@ def test_local_checkouts_share_one_tool_store_and_prune_legacy_copies(
     old_tool = installs / "npm-biomejs-biome"
     for minutes, version in enumerate(("1.1.0", "1.0.0", "0.9.0", BIOME)):
         (old_tool / version).mkdir(parents=True)
-        stamp = time.time() - minutes * 60
+        stamp = OLD - minutes * 60
         os.utime(old_tool / version, (stamp, stamp))
     (old_tool / "latest").symlink_to("0.9.0")
     (installs / "node/20.1.0").mkdir(parents=True)
@@ -153,16 +152,13 @@ def test_snapshot_dart_analyze_uses_temporary_cache(
 
 
 def test_missing_locked_push_worktree_is_unlocked_and_pruned(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, own_temporary: Path
 ) -> None:
     root = tmp_path / "repo"
     init(root)
     (root / "README.md").write_text("x\n")
     commit(root, "start")
-    scratch = tmp_path / "tmp"
-    scratch.mkdir()
-    monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(scratch))
-    push = scratch / "hard-eng-push-abcd1234/project"
+    push = own_temporary / "hard-eng-push-abcd1234/project"
     git(root, "worktree", "add", "--lock", "--detach", str(push), "HEAD")
     shutil.rmtree(push.parent)
     assert "hard-eng-push-abcd1234/project" in git(root, "worktree", "list")
@@ -191,23 +187,18 @@ def _push_copy(root: Path, folder: Path, name: str, revision: str) -> Path:
     return copy
 
 
-def _push_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, str, Path]:
+def _push_project(tmp_path: Path, scratch: Path) -> tuple[Path, str, Path]:
     root = tmp_path / "project"
     init(root)
     (root / "README.md").write_text("x\n")
     revision = commit(root, "start")
-    scratch = tmp_path / "tmp"
-    scratch.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     return root, revision, scratch
 
 
 def test_new_push_copy_removes_copies_whose_owner_process_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, own_temporary: Path
 ) -> None:
-    root, revision, scratch = _push_project(tmp_path, monkeypatch)
+    root, revision, scratch = _push_project(tmp_path, own_temporary)
     folder = tidy_guards.push_copies(scratch)
     folder.mkdir()
     locker = (
@@ -282,7 +273,7 @@ def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
     ):
         path.mkdir(parents=True)
     (dart_pm / "symlink").symlink_to(link_target)
-    eight_days = time.time() - 8 * 86400
+    eight_days = OLD
     for folder in (stale_plugin, open_plugin):
         marker = folder / "plugin.aot"
         marker.write_bytes(b"bin")
@@ -660,9 +651,9 @@ def test_persistent_tool_folder_precedence_and_consumers(
 
 
 def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, own_temporary: Path
 ) -> None:
-    root, revision, scratch = _push_project(tmp_path, monkeypatch)
+    root, revision, scratch = _push_project(tmp_path, own_temporary)
     folder = tidy_guards.push_copies(scratch)
     folder.mkdir()
     live = _push_copy(root, folder, "hard-eng-push-livelock", revision)
@@ -683,9 +674,9 @@ def test_update_sweeps_keep_an_old_push_copy_whose_owner_lock_is_held(
 
 
 def test_a_push_copy_folder_that_another_account_owns_does_not_stop_this_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, own_temporary: Path
 ) -> None:
-    root, revision, scratch = _push_project(tmp_path, monkeypatch)
+    root, revision, scratch = _push_project(tmp_path, own_temporary)
     other = scratch / "hard-eng-pushes"
     other.mkdir()
     other.chmod(0o555)

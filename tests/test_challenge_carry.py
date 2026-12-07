@@ -81,7 +81,7 @@ def carries(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> bool:
     code, shown = asked(branch, monkeypatch, capsys)
-    assert (code == 0) is ("--task" not in shown)
+    assert (code == 0) is ("--task" not in shown and "not started:" not in shown)
     return code == 0
 
 

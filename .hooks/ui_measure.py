@@ -857,7 +857,8 @@ for (const el of rounded) {
   if (fact && !seenRadii.has(key)) { seenRadii.add(key); radii.push(fact); }
 }
 GEOMETRY_JS
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, empty_share: emptyShare, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+TELLS_JSFN
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, empty_share: emptyShare, tells, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
@@ -875,8 +876,10 @@ def measure_script(
     from browser import HIDE_JS
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
     from ui_rows import chosen_row_script
+    from ui_tells import TELLS_JS
 
     script = script.replace("HIDE_JSFN", HIDE_JS)
+    script = script.replace("TELLS_JSFN", TELLS_JS)
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
     script = script.replace("CHOSEN_ROW_JS", chosen_row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)

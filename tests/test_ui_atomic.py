@@ -1,0 +1,250 @@
+"""Issue 911: screens hold no styling, library variants not copies, atomic layers, Flutter/SwiftUI screen styling."""
+
+from pathlib import Path
+
+from conftest import init
+from test_ui_single_source import build, refusal, reindex
+from ui_library import expected_index, index_findings, index_text, write_index
+from whole_project import validate_whole_project
+
+
+def test_screen_with_css_import_utility_classes_and_style_prop_fails_three_times(
+    tmp_path: Path,
+) -> None:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/screens/Orders.tsx").write_text(
+        'import styles from "./orders.module.css";\n'
+        "export function Orders() {\n"
+        '  return <div className="p-4 flex gap-2"><span style={{ opacity: 0.8 }}>{styles.title}</span></div>;\n'
+        "}\n"
+    )
+    (root / "src/screens/orders.module.css").write_text(".title { display: block; }\n")
+    msg = refusal(root)
+    assert "Orders.tsx:1:" in msg and "stylesheet" in msg.lower()
+    assert "Orders.tsx:3:" in msg and "utility class" in msg.lower()
+    assert "Orders.tsx:3:" in msg and "style prop" in msg.lower()
+
+
+def test_screen_built_only_from_library_parts_and_exposed_layout_classes_passes(
+    tmp_path: Path,
+) -> None:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/ui/PageFrame.tsx").write_text(
+        'export const PageFrame = ({ children }: { children: unknown }) => <main className="he-stack">{children}</main>;\n'
+    )
+    (root / "src/ui/layout.css").write_text(".he-stack { display: grid; }\n")
+    (root / "src/ui/Button.tsx").write_text(
+        'export type ButtonProps = { variant?: "primary" | "secondary" };\n'
+        'export const Button = ({ variant = "primary" }: ButtonProps) => <button data-v={variant} />;\n'
+    )
+    (root / "src/screens/Profile.tsx").write_text(
+        'import { PageFrame } from "../ui/PageFrame";\n'
+        'import { Button } from "../ui/Button";\n'
+        "export function Profile() {\n"
+        '  return <PageFrame><div className="he-stack"><Button variant="primary" /></div></PageFrame>;\n'
+        "}\n"
+    )
+    reindex(root)
+    validate_whole_project(root)
+
+
+def test_library_near_copy_parts_fail_and_single_part_with_variant_passes(
+    tmp_path: Path,
+) -> None:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/screens/Profile.tsx").write_text(
+        'import { Button } from "../ui/Button";\n'
+        "export function Profile() { return <Button />; }\n"
+    )
+    (root / "src/ui/Button.tsx").write_text(
+        'export const Button = () => <button className="inline-flex items-center px-4 py-2 rounded-md font-medium bg-brand" />;\n'
+    )
+    (root / "src/ui/PrimaryButton.tsx").write_text(
+        'export const PrimaryButton = () => <button className="inline-flex items-center px-4 py-2 rounded-md font-medium bg-surface" />;\n'
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert "make one part with a variant" in msg
+    assert "Button" in msg and "PrimaryButton" in msg
+
+    (root / "src/ui/PrimaryButton.tsx").unlink()
+    (root / "src/ui/Button.tsx").write_text(
+        'export type ButtonProps = { variant?: "primary" | "secondary" };\n'
+        'export const Button = ({ variant = "primary" }: ButtonProps) => '
+        '<button className="inline-flex items-center px-4 py-2 rounded-md font-medium bg-brand" data-v={variant} />;\n'
+    )
+    reindex(root)
+    validate_whole_project(root)
+    index_md = (root / "UI-LIBRARY.md").read_text()
+    assert "primary" in index_md and "secondary" in index_md
+
+
+def test_atomic_layer_lower_importing_higher_fails_and_higher_importing_lower_passes(
+    tmp_path: Path,
+) -> None:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/screens/Profile.tsx").write_text(
+        'import { SearchField } from "../ui/SearchField";\n'
+        "export function Profile() { return <SearchField />; }\n"
+    )
+    (root / "src/ui/SearchField.tsx").write_text(
+        "export const SearchField = () => <input />;\n"
+    )
+    (root / "src/ui/Badge.tsx").write_text(
+        'import { SearchField } from "./SearchField";\n'
+        "export const Badge = () => <span><SearchField /></span>;\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert "Badge.tsx" in msg and "SearchField" in msg
+    assert "layer" in msg.lower()
+
+    (root / "src/ui/Badge.tsx").write_text("export const Badge = () => <span />;\n")
+    (root / "src/ui/SearchField.tsx").write_text(
+        'import { Badge } from "./Badge";\n'
+        "export const SearchField = () => <div><input /><Badge /></div>;\n"
+    )
+    reindex(root)
+    validate_whole_project(root)
+
+
+def test_ui_library_index_assigns_atomic_layers_including_layout_roles() -> None:
+    texts = {
+        "src/ui/Button.tsx": 'export type P = { variant?: "primary" | "ghost" };\nexport const Button = (p: P) => <button />;\n',
+        "src/ui/SearchField.tsx": "export const SearchField = () => <input />;\n",
+        "src/ui/Card.tsx": "export const Card = () => <section />;\n",
+        "src/ui/PageFrame.tsx": "export const PageFrame = () => <main />;\n",
+    }
+    library = ["src/ui/*"]
+    uses = {
+        entry: dict.fromkeys(parts, "a part")
+        for entry, parts in expected_index(texts, library).items()
+    }
+    md = index_text(texts, library, uses)
+    assert "### atom" in md
+    assert "### molecule" in md
+    assert "### organism" in md
+    assert "### template" in md
+    assert "variants: primary, ghost" in md
+    assert index_findings({**texts, "UI-LIBRARY.md": md}, library) == []
+
+
+def test_ui_library_write_lists_variants_from_typed_props_only(tmp_path: Path) -> None:
+    root = build(tmp_path, "web-fixed", index=False)
+    button = root / "src/ui/Button.tsx"
+    button.write_text(
+        'export type P = { variant?: "primary" | "ghost"; size: "sm" | "lg" };\n'
+        "export const Button = (p: P) => <button />;\n"
+    )
+    (root / "src/ui/Chip.tsx").write_text(
+        'const chip = cva("chip", { variants: { intent: { info: "a", warn: "b" } } });\n'
+        "export const Chip = () => <span className={chip()} />;\n"
+    )
+    (root / "src/ui/Tag.tsx").write_text(
+        "export type P = { variant: string };\nexport const Tag = (p: P) => <span />;\n"
+    )
+    write_index(root)
+    index = root / "UI-LIBRARY.md"
+    rows = index.read_text()
+    assert "- `Button` —  (variants: primary, ghost, sm, lg)\n" in rows
+    assert "- `Chip` —  (variants: info, warn)\n" in rows
+    assert "- `Tag` — \n" in rows
+    index.write_text(rows.replace("- `Button` — ", "- `Button` — a plain button"))
+    button.write_text(button.read_text().replace('"ghost"', '"ghost" | "danger"'))
+    write_index(root)
+    assert (
+        "- `Button` — a plain button (variants: primary, ghost, danger, sm, lg)\n"
+        in index.read_text()
+    )
+
+
+def test_flutter_and_swiftui_screen_styling_outside_library_fails_and_library_passes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "native"
+    init(root)
+    (root / "README.md").write_text("native app, see UI-LIBRARY.md\n")
+    (root / "DESIGN.md").write_text(
+        "---\n"
+        "colors:\n  brand: '#123456'\n"
+        "spacing:\n  md: 12px\n"
+        "rounded:\n  none: 0px\n"
+        "layout:\n  content_max: 1200px\n  list: card\n  detail: dialog\n  form: beside\n"
+        "---\n\n# Native\n"
+    )
+    (root / "app/lib/core/theme.dart").parent.mkdir(parents=True)
+    (root / "app/lib/core/theme.dart").write_text(
+        "class AppColors {\n  static const brand = Color(0xFF123456);\n  static const double md = 12;\n}\n"
+    )
+    (root / "app/lib/ui/app_card.dart").parent.mkdir(parents=True)
+    (root / "app/lib/ui/app_card.dart").write_text(
+        "class AppCard extends StatelessWidget {\n"
+        "  Widget build(c) => Padding(padding: EdgeInsets.all(12), child: Container(decoration: BoxDecoration()));\n"
+        "}\n"
+    )
+    (root / "app/lib/screens/home.dart").parent.mkdir(parents=True)
+    (root / "app/lib/screens/home.dart").write_text(
+        "class HomeScreen extends StatelessWidget {\n"
+        "  Widget build(c) => Padding(padding: EdgeInsets.all(12), child: Container(decoration: BoxDecoration()));\n"
+        "}\n"
+    )
+    (root / "app/ios/Runner/HomeView.swift").parent.mkdir(parents=True)
+    (root / "app/ios/Runner/HomeView.swift").write_text(
+        "struct HomeView: View {\n"
+        '  var body: some View { Text("Hi").padding(12).cornerRadius(8) }\n'
+        "}\n"
+    )
+    (root / "hard-eng.gates.json").write_text(
+        '{"shipping": {"base": "main", "checks": ["hard-eng"], '
+        '"ui_paths": ["app/lib/core/**", "app/lib/ui/**", "app/lib/screens/**", "app/ios/**"], '
+        '"ui_library": ["app/lib/ui/*"], "ci_seconds": 180, "pre_push_seconds": 180, "delivery": []}}'
+    )
+    (root / "UI-LIBRARY.md").write_text(
+        "# UI library\n\n## `app/lib/ui/*`\n\n### organism\n- `AppCard` — surface card\n"
+    )
+    msg = refusal(root)
+    assert "home.dart:2:" in msg and "Padding(" in msg
+    assert "home.dart:2:" in msg and "BoxDecoration(" in msg
+    assert "HomeView.swift:2:" in msg and ".padding(" in msg
+
+    (root / "app/lib/screens/home.dart").write_text(
+        "class HomeScreen extends StatelessWidget {\n"
+        "  Widget build(c) => AppCard();\n"
+        "}\n"
+    )
+    (root / "app/ios/Runner/HomeView.swift").write_text(
+        "struct HomeView: View {\n  var body: some View { AppCardView() }\n}\n"
+    )
+    validate_whole_project(root)
+
+
+SHADCN_BUTTON = """import { cva } from "class-variance-authority";
+
+const buttonVariants = cva("inline-flex hover:bg-accent focus-visible:ring-2", {
+  variants: {
+    variant: {
+      default: "bg-primary hover:bg-primary/90",
+      destructive: "bg-destructive dark:bg-destructive/60",
+    },
+    size: { sm: "h-8 md:h-9", lg: "h-10", icon: "size-9" },
+    status: { idle: "", busy: "opacity-50" },
+  },
+  defaultVariants: { variant: "default", size: "sm" },
+});
+
+export const Button = () => <button className={buttonVariants()} />;
+"""
+
+
+def test_cva_variants_list_every_axis_value_and_no_class_prefix() -> None:
+    from ui_atomic import part_variants
+
+    assert part_variants(SHADCN_BUTTON) == [
+        "default",
+        "destructive",
+        "sm",
+        "lg",
+        "icon",
+        "idle",
+        "busy",
+    ]

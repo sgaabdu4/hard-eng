@@ -820,12 +820,26 @@ def unchanged_notice(root: Path, notice: str) -> JsonObject:
 
 @keeping("listings")
 def completion(root: Path, payload: JsonObject, agent: str | None = None) -> JsonObject:
-    from plans import planning_feedback, planning_only
-    from project_files import background
-    from settings_merge import paused_turn, planning_clear, planning_hold
+    from settings_merge import paused_turn
+    from turn_text import with_turn_problems
 
     if (paused := paused_turn(payload)) is not None:
         return paused
+    seen: list[tuple[str, list[str]]] = []
+    output = checked_session(root, payload, agent, seen)
+    return with_turn_problems(payload, output, root, seen[0] if seen else None)
+
+
+def checked_session(
+    root: Path,
+    payload: JsonObject,
+    agent: str | None,
+    seen: list[tuple[str, list[str]]],
+) -> JsonObject:
+    from plans import planning_feedback, planning_only
+    from project_files import background
+    from settings_merge import planning_clear, planning_hold
+
     state = session_state(root, payload)
     recorded = state is not None and state.exists()
     base, before = saved_session(state)
@@ -845,6 +859,7 @@ def completion(root: Path, payload: JsonObject, agent: str | None = None) -> Jso
             for name, digest in current.items()
             if before.get(name) != digest
         )
+        seen.append((base, changed.splitlines()))
         notice, unfinished = planning_feedback(root, set(changed.splitlines()))
         if unfinished:
             only = planning_only(root, set(changed.splitlines()))
@@ -879,16 +894,11 @@ def checked_changes(
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
     from plans import QUICK_PASS, SMALL_SIZE, build_in_progress
     from process_group import covering_minutes, lock_and_pass, passed_note
+    from turn_text import last_message
 
     base, current, changed, notice, tip = scope
-    claim = str(
-        payload.get(
-            "last_assistant_message",
-            payload.get("lastAssistantMessage", payload.get("finalModelOutput")),
-        )
-    )
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
-    building = not SHIP_CLAIM.search(claim) and build_in_progress(
+    building = not SHIP_CLAIM.search(last_message(payload)) and build_in_progress(
         root, set(changed.splitlines())
     )
     verified: JsonObject = {

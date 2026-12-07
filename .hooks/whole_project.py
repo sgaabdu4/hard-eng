@@ -1,5 +1,6 @@
 """The full check judges every tracked file and every new file that Git does not ignore, with the patterns of the changed-file checks, old code included."""
 
+import os
 import re
 import subprocess
 import tomllib
@@ -487,6 +488,39 @@ def workflow_secret_upload_hits(texts: dict[str, str], skipped: set[str]) -> lis
     ]
 
 
+def workflow_e2e_cleanup_hits(root: Path, texts: dict[str, str]) -> list[str]:
+    if not any(
+        name.startswith(".github/workflows/")
+        and name.endswith((".yml", ".yaml"))
+        and any(word in text.lower() for word in ("playwright", "cypress", "e2e"))
+        for name, text in texts.items()
+    ):
+        return []
+    from e2e_cleanup import e2e_cleanup_hits
+
+    return e2e_cleanup_hits(root, texts)
+
+
+def workflow_kinds(
+    root: Path, texts: dict[str, str], skipped: set[str]
+) -> list[tuple[str, list[str]]]:
+    """The workflow findings, each kind under its header; a kind with no finding loads nothing."""
+    kinds: list[tuple[str, list[str]]] = []
+    if mise_hits := workflow_mise_token_hits(texts, skipped):
+        from ci_cache import MISE_TOKEN_HEADER
+
+        kinds.append((MISE_TOKEN_HEADER, mise_hits))
+    if upload_hits := workflow_secret_upload_hits(texts, skipped):
+        from ci_secret_upload import SECRET_UPLOAD_HEADER
+
+        kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
+    if cleanup_hits := workflow_e2e_cleanup_hits(root, texts):
+        from e2e_cleanup import E2E_CLEANUP_HEADER
+
+        kinds.append((E2E_CLEANUP_HEADER, cleanup_hits))
+    return kinds
+
+
 def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
     from doc_checks import DOC_HEADER, doc_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
@@ -530,14 +564,7 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
         (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
         (ENV_CONFIG_HEADER, env_config_findings(root, names, texts)),
     ]
-    if mise_hits := workflow_mise_token_hits(texts, skipped):
-        from ci_cache import MISE_TOKEN_HEADER
-
-        kinds.append((MISE_TOKEN_HEADER, mise_hits))
-    if upload_hits := workflow_secret_upload_hits(texts, skipped):
-        from ci_secret_upload import SECRET_UPLOAD_HEADER
-
-        kinds.append((SECRET_UPLOAD_HEADER, upload_hits))
+    kinds += workflow_kinds(root, texts, skipped)
     ai_candidates = [
         name
         for name in sources
@@ -555,6 +582,20 @@ def validate_whole_project(root: Path, changed: set[str] | None = None) -> None:
 
         if retry_hits := ai_retry_hits(texts, ai_candidates):
             kinds.append((AI_RETRY_HEADER, retry_hits))
+    from forge import is_ci_env
+    from source_scan import reply_candidates
+
+    whole = changed is None or is_ci_env() or bool(os.environ.get("CI"))
+    scanned = (
+        sources if whole else [name for name in sorted(changed) if name not in skipped]
+    )
+    if own := reply_candidates(root, scanned, UNOWNED, texts):
+        from changed_scans import scan_kinds
+
+        kinds += scan_kinds(root, own, texts)
+    from real_clock import real_clock_kinds
+
+    kinds.extend(real_clock_kinds(texts, sources))
     if any(name.startswith(".agents/plugins/") for name in texts):
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
 

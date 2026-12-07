@@ -22,7 +22,7 @@ import gate_schedule
 import gate_times
 import plans
 import pytest
-from ci_setup import migrate_impact_token
+from ci_jobs import migrate_impact_token
 from conftest import (
     SOURCE,
     WORKFLOW_TEMPLATE,

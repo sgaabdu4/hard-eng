@@ -1,4 +1,4 @@
-"""`look` sends the design documents whole or refuses; it never cuts them."""
+"""`look` reads the design documents whole or refuses; it never cuts DESIGN.md."""
 
 import hashlib
 from pathlib import Path

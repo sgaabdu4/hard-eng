@@ -494,3 +494,113 @@ def test_check_report_script_passes_strict_ruff_subprocess_rules() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_guide_steps_without_links_logins_or_test_cards_are_refused(
+    tmp_path: Path,
+) -> None:
+    template = write(tmp_path, "template.html")
+    missing_link = write(
+        tmp_path,
+        "missing_link.html",
+        body="<ol><li>Open the Imams page and check the list.</li></ol>",
+    )
+    found_link = problems(missing_link, template)
+    assert any("link" in line.lower() for line in found_link), found_link
+
+    missing_login = write(
+        tmp_path,
+        "missing_login.html",
+        body="<ol><li>Sign in as staff to review requests.</li></ol>",
+    )
+    found_login = problems(missing_login, template)
+    assert any("login" in line.lower() for line in found_login), found_login
+
+    missing_card = write(
+        tmp_path,
+        "missing_card.html",
+        body="<ol><li>Pay for the donation at checkout.</li></ol>",
+    )
+    found_card = problems(missing_card, template)
+    assert any("test card" in line.lower() for line in found_card), found_card
+
+
+def test_guide_steps_with_inline_details_or_links_and_logins_table_and_near_misses_pass(
+    tmp_path: Path,
+) -> None:
+    template = write(tmp_path, "template.html")
+    inline = write(
+        tmp_path,
+        "inline.html",
+        body=(
+            "<ol>"
+            '<li>Open the Imams page at <a href="https://staging.example.test/imams">Imams</a>.</li>'
+            "<li>Sign in as staff@example.test with the test password.</li>"
+            "<li>Pay using test card 4242 4242 4242 4242.</li>"
+            "</ol>"
+        ),
+    )
+    assert problems(inline, template) == []
+
+    table = write(
+        tmp_path,
+        "table.html",
+        body=(
+            "<h2>Links and logins</h2>"
+            "<table>"
+            "<tr><th>Item</th><th>Value</th></tr>"
+            '<tr><td>Imams page</td><td><a href="https://staging.example.test/imams">https://staging.example.test/imams</a></td></tr>'
+            "<tr><td>Staff login</td><td>staff@example.test / DemoPass1!</td></tr>"
+            "<tr><td>Test card</td><td>4242 4242 4242 4242</td></tr>"
+            "</table>"
+            "<ol>"
+            "<li>Open the Imams page (see Links and logins).</li>"
+            "<li>Sign in as staff (see Links and logins).</li>"
+            "<li>Pay the balance (see Links and logins).</li>"
+            "</ol>"
+        ),
+    )
+    assert problems(table, template) == []
+
+    near_miss = write(
+        tmp_path,
+        "near_miss.html",
+        body=(
+            "<p>Three open questions remain for the client.</p>"
+            "<p>Sign-in was checked on staging.</p>"
+            "<p>Payment receipts are live.</p>"
+        ),
+    )
+    assert problems(near_miss, template) == []
+
+
+def test_plain_bullets_and_nested_guide_items_are_not_refused(tmp_path: Path) -> None:
+    template = write(tmp_path, "template.html")
+    bullets = write(
+        tmp_path,
+        "bullets.html",
+        body=(
+            "<h2>How it was checked</h2>"
+            "<ul>"
+            "<li>Open orders now sort by date.</li>"
+            "<li>Added Apple Pay support.</li>"
+            "<li>Sign in button works on mobile.</li>"
+            "</ul>"
+            "<ol>"
+            '<li>Open the Orders page at <a href="https://staging.example.test/orders">Orders</a>.'
+            "<ul><li>Check that the newest order is first.</li></ul>"
+            "</li>"
+            "</ol>"
+            '<div class="box"><h3>What is needed before each next stage</h3>'
+            "<p><strong>Stage: launch.</strong> Needed before it starts:</p>"
+            "<ol><li>Pay the hosting bill before launch.</li>"
+            "<li>Sign in to the domain registrar and point the domain at the new host.</li></ol></div>"
+        ),
+    )
+    assert problems(bullets, template) == []
+    unlinked = write(
+        tmp_path,
+        "unlinked.html",
+        body="<ol><li>Open the Orders page.<ul><li>Check the totals.</li></ul></li></ol>",
+    )
+    assert any("link" in line for line in problems(unlinked, template))

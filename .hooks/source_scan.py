@@ -12,6 +12,8 @@ JAVASCRIPT = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
 SLASH = {".dart", ".rs", ".swift", *JAVASCRIPT}
 CHARACTER = re.compile(r"'(\\.[^']{0,8}|[^'\\\n])'")
 NESTED_BLOCKS = {".dart", ".rs", ".swift"}
+REPLY_SUFFIXES = frozenset({*JAVASCRIPT, ".dart", ".py"})
+REPLY_MARKS = ("Query.", ".from(", ".ok", ".status")
 NOT_NEWLINE = re.compile(r"[^\n]")
 NOT_LINE_BREAK = re.compile(r"[^\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 RAW = {".rs": re.compile(r'b?r(#*)"'), ".dart": re.compile(r"r('''|\"\"\"|'|\")")}
@@ -245,12 +247,25 @@ def outside(
     yield start, close
 
 
-def python_literal_spans(text: str) -> list[tuple[int, int]]:
+PYTHON_LITERALS = frozenset(
+    {
+        tokenize.STRING,
+        tokenize.FSTRING_MIDDLE,
+        getattr(tokenize, "TSTRING_MIDDLE", tokenize.STRING),
+    }
+)
+
+
+def line_starts(text: str) -> list[int]:
+    """The offset where each line starts, for turning a token's (row, column) into an offset."""
     starts = [0]
     for line in text.split("\n"):
         starts.append(starts[-1] + len(line) + 1)
-    template = getattr(tokenize, "TSTRING_MIDDLE", tokenize.STRING)
-    kinds = {tokenize.STRING, tokenize.FSTRING_MIDDLE, template}
+    return starts
+
+
+def python_literal_spans(text: str) -> list[tuple[int, int]]:
+    starts = line_starts(text)
     try:
         return [
             (
@@ -258,7 +273,7 @@ def python_literal_spans(text: str) -> list[tuple[int, int]]:
                 starts[token.end[0] - 1] + token.end[1],
             )
             for token in tokenize.generate_tokens(io.StringIO(text).readline)
-            if token.type in kinds
+            if token.type in PYTHON_LITERALS
         ]
     except (tokenize.TokenError, SyntaxError):
         return []
@@ -394,3 +409,25 @@ def newline_offsets(text: str) -> list[int]:
         offsets.append(pos)
         pos = text.find("\n", pos + 1)
     return offsets
+
+
+def reply_candidates(
+    root: Path,
+    names: Iterable[str],
+    skip: tuple[str, ...],
+    texts: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """The sources among `names` that hold a backend query or a reply check, each read once: from `texts` when the caller holds every file, else from disk."""
+    found: dict[str, str] = {}
+    for name in names:
+        if PurePosixPath(name).suffix not in REPLY_SUFFIXES or name.startswith(skip):
+            continue
+        if texts is not None:
+            text = texts.get(name)
+        elif (path := root / name).is_file() and not path.is_symlink():
+            text = path.read_text(errors="replace")
+        else:
+            text = None
+        if text is not None and any(mark in text for mark in REPLY_MARKS):
+            found[name] = text
+    return found

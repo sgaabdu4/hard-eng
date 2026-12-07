@@ -32,6 +32,7 @@ GITLAB_GLOBAL_KEYS = frozenset(
     )
 )
 SAFE_FALSE = {False, "false", "False"}
+GATE_RECORD = "  cache:\n    key: hard-eng-gates-$CI_COMMIT_REF_SLUG\n    fallback_keys:\n      - hard-eng-gates-$CI_DEFAULT_BRANCH\n    paths:\n      - .git/hard-eng/gate-cache\n"
 ZERO_SHA = "0" * 40
 FIX = (
     "the Hard Eng GitLab CI job must be blocking and run on every merge request; "
@@ -118,16 +119,6 @@ def _budget_minutes(ci_seconds: float) -> int:
     return max(5, math.ceil(ci_seconds * 2 / 60))
 
 
-def _shard_count(config: GateConfig) -> int:
-    counts = [
-        gate["shards"]
-        for group in config.get("packages", [])
-        for gate in group.get("checks", [])
-        if isinstance(gate.get("shards"), int)
-    ]
-    return max(counts, default=0)
-
-
 def _runner_block(config: GateConfig) -> str:
     from ci_jobs import has_swift
 
@@ -165,11 +156,12 @@ def render_gitlab_ci(
 ) -> str:
     """Render a blocking .gitlab-ci.yml matching Hard Eng's policy and shards."""
     from ci_setup import workflow_extra_tools, workflow_tools
+    from shards import shard_count
 
     timeout = _budget_minutes(ci_seconds)
     default_tools = " ".join(workflow_tools(root, config))
     extra_tools = " ".join(workflow_extra_tools(root, config))
-    shards = _shard_count(config)
+    shards = shard_count(config)
     runner = _runner_block(config)
     stages = "  - verify\n  - merge\n" if shards else "  - verify\n"
     header = (
@@ -209,6 +201,7 @@ def render_gitlab_ci(
             "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
             "  interruptible: true\n"
             + _script_block("", default_tools, extra_tools)
+            + GATE_RECORD
             + fallow
             + "\n"
         )
@@ -218,6 +211,7 @@ def render_gitlab_ci(
         "  stage: verify\n" + runner + f"  timeout: {timeout}m\n"
         "  interruptible: true\n"
         + _script_block("rest", default_tools, extra_tools)
+        + GATE_RECORD
         + fallow
         + "\n"
     )

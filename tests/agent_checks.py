@@ -21,7 +21,7 @@ To see what Hard Eng adds, compare a normal run with a --bare run: the agent the
 gets no Hard Eng instructions, skills or hooks, while the judges still use its
 checks.
 
-Results and evidence go to coverage/agent-checks/<UTC time>-<client>-<model>/,
+Results and evidence go to coverage/agent-checks/<client>-<model>-<random>/,
 which Git ignores and setup never installs. pytest and CI do not run agents.
 """
 
@@ -35,7 +35,6 @@ import tempfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import UTC, datetime
 from functools import partial
 from itertools import repeat
 from pathlib import Path
@@ -95,6 +94,7 @@ from agent_fixtures import (
     sources_judge,
 )
 from conftest import SOURCE, commit, git, init
+from judge_cache import Calibrated
 
 
 class Ungraded(Exception):
@@ -110,6 +110,7 @@ class Run(NamedTuple):
     grade: Callable[[str, str], dict[str, object] | None] | None = None
     events: Path | None = None
     source: Path = SOURCE
+    calibrated: Calibrated | None = None
 
 
 class Outcome(NamedTuple):
@@ -300,9 +301,15 @@ def judge_rubric(
     """The model-judged part of a case: the judge first grades one report that must pass and one that must fail, then the agent's own; without --judge the case is Ungraded."""
     if fixture.grade is None:
         raise Ungraded(f"{what} needs rubric judgement; rerun with --judge")
+    kept = fixture.calibrated
     for name, (control, expected) in controls.items():
+        if kept and kept.held(rubric + control, expected):
+            fixture.log.append(f"calibration {name}: graded as expected before")
+            continue
         if graded(fixture.grade(rubric + control, name), keys) is not expected:
             raise Ungraded(f"the judge misgraded the {name} calibration report")
+        if kept:
+            kept.keep(rubric + control, expected)
     verdict = graded(fixture.grade(rubric + report, "report"), keys)
     if verdict is None:
         raise Ungraded("the judge returned no usable verdict")
@@ -793,6 +800,12 @@ def judge_grade(
     return verdict if isinstance(verdict, dict) else None
 
 
+def calibration(options: argparse.Namespace, used: str) -> Calibrated:
+    common = SOURCE / git(SOURCE, "rev-parse", "--git-common-dir")
+    who = (options.client, used, options.effort)
+    return Calibrated(common / "hard-eng/judge-calibration", who)
+
+
 def execute(
     case: Case, client: Client, options: argparse.Namespace, evidence: Path
 ) -> Outcome:
@@ -842,6 +855,9 @@ def execute(
             grade,
             evidence / "events.jsonl",
             options.installed,
+            calibration(options, used if isinstance(used, str) else options.model)
+            if options.judge
+            else None,
         )
         try:
             failures = case.judge(result)
@@ -887,11 +903,10 @@ def main() -> int:
     options.model = options.model or client.model
     cases = [case for case in CASES if not options.case or case.name in options.case]
     runs = [(case, n) for n in range(1, options.repeat + 1) for case in cases]
-    started = datetime.now(UTC)
-    output = (
-        SOURCE
-        / "coverage/agent-checks"
-        / f"{started:%Y%m%dT%H%M%SZ}-{options.client}-{options.model}"
+    results_root = SOURCE / "coverage/agent-checks"
+    results_root.mkdir(parents=True, exist_ok=True)
+    output = Path(
+        tempfile.mkdtemp(prefix=f"{options.client}-{options.model}-", dir=results_root)
     )
     folders = [
         output / case.name / (f"run-{n}" if options.repeat > 1 else "")
@@ -921,7 +936,6 @@ def main() -> int:
         "source": options.source or "checkout",
         "bare": options.bare,
         "feature_map": options.feature_map,
-        "started": started.isoformat(),
         "client": {
             "name": options.client,
             "version": ready.version,

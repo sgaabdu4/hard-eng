@@ -12,11 +12,11 @@ from local_ui_proof import (
     _dirty_ui_mtime_ns,
     _local_browser_proof,
     _local_look_problem,
-    _local_visible_context,
     _opened_sets_problem,
     _unchanged_plans_problem,
     _unchanged_routes,
     evidence_root,
+    local_visible_context,
 )
 from ui_plan_owner import plans_reference_problem
 from ui_proof import (
@@ -261,4 +261,4 @@ def needs_problem(root: Path, base: str | None, context: VisibleContext) -> str 
 
 def head_evidence(root: Path) -> UiEvidence | str | None:
     """What the change still needs at HEAD against the base branch, for `look prepare`."""
-    return ui_evidence(root, None, _local_visible_context(root, None))
+    return ui_evidence(root, None, local_visible_context(root, None))

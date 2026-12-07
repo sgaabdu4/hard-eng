@@ -96,6 +96,7 @@ GateConfig = TypedDict(
         "scan_git_history": NotRequired[bool],
         "shipping": NotRequired[JsonObject],
         "browser": NotRequired[JsonObject],
+        "e2e": NotRequired[JsonObject],
         "file_size_exceptions": NotRequired[dict[str, dict[str, str]]],
     },
 )
@@ -198,6 +199,11 @@ def performance_suites(command: list[str]) -> list[str]:
 
 
 SKIPPED_FOLDERS = TEST_FOLDERS | {"node_modules", "vendor"}
+CACHED_ROLES = frozenset({"security", "freshness"})
+
+
+def cached_role(gate: Gate) -> bool:
+    return gate.get("role") in CACHED_ROLES
 
 
 def nonproduction_source(relative: Path) -> bool:
@@ -565,36 +571,6 @@ def affected_groups(
     return selected_services(root, packages, selected) + [groups[-1]]
 
 
-def without_freshness_for_update(
-    root: Path, base: str | None, groups: list[Group]
-) -> list[Group]:
-    """The Hard Eng update branch, judged from the default branch as CI does, skips freshness."""
-    if base is None or not any(
-        g.get("role") == "freshness" for x in groups for g in x["checks"]
-    ):
-        return groups
-    from plans import default_branch_point
-    from update import installed_update_paths
-
-    point = default_branch_point(root)
-    judged = base
-    installed = installed_update_paths(root, base)
-    if not installed and point is not None and point != base:
-        judged = point
-        installed = installed_update_paths(root, point)
-    if not installed:
-        return groups
-    names = changed_files(root, judged)
-    manifests = set(LANGUAGES) | {name for v in LOCKFILES.values() for name in v}
-    if names is None or any(Path(name).name in manifests for name in names - installed):
-        return groups
-    print("Hard Eng update matches its verified release; skipping freshness.")
-    return [
-        {**x, "checks": [g for g in x["checks"] if g.get("role") != "freshness"]}
-        for x in groups
-    ]
-
-
 def selected_services(
     root: Path, packages: list[Group], selected: set[str]
 ) -> list[Group]:
@@ -784,7 +760,7 @@ def validate_required_checks(
     from dependency_graph import require_shared_roles
     from swift_setup import require_swift_groups
 
-    require_swift_groups(root, config, files, relative if listed else None)
+    require_swift_groups(root, config, files, relative if listed else None, manifests)
     # Session start keeps its speed: `check` alone judges what this round added.
     require_listed_sources(root, config["packages"], files, python_only=starting)
     basic = not config["packages"] and not manifests
@@ -992,4 +968,12 @@ def checked_groups(
     selected = affected_groups(
         root, groups, base, prove_update=True, dependents=dependents
     )
+    if base is None or not any(
+        gate.get("role") == "freshness"
+        for group in selected
+        for gate in group["checks"]
+    ):
+        return selected
+    from update_gates import without_freshness_for_update
+
     return without_freshness_for_update(root, base, selected)

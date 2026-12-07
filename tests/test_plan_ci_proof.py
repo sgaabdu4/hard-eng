@@ -8,6 +8,7 @@ import plans
 import pytest
 import shipping
 from conftest import commit, git, plan_document
+from local_stack import E2E_STEP
 
 RUN = "https://github.com/acme/widget/actions/runs/777"
 POLICY: dict[str, object] = {
@@ -41,14 +42,24 @@ class Ci:
             "completed_at": "2026-12-05T10:05:00Z",
         }
         self.calls: list[str] = []
+        self.checks: list[dict[str, object]] = []
+        self.steps: dict[str, object] = {"name": E2E_STEP, "conclusion": "success"}
+        self.job: dict[str, object] = {
+            "name": "local-stack",
+            "conclusion": "success",
+            "steps": [self.steps],
+        }
 
     def gh(self, _root: Path, *args: str) -> str:
         endpoint = args[-1]
         self.calls.append(endpoint)
         if endpoint == "repos/acme/widget/actions/runs/777":
             return json.dumps(self.run)
+        if endpoint == "repos/acme/widget/actions/runs/777/jobs?per_page=100":
+            return json.dumps([{"jobs": [self.job], "total_count": 1}])
         if "/check-runs" in endpoint:
-            return json.dumps([{"check_runs": [self.check], "total_count": 1}])
+            checks = self.checks or [self.check]
+            return json.dumps([{"check_runs": checks, "total_count": len(checks)}])
         raise shipping.ShippingError(f"unexpected {endpoint}")
 
 
@@ -243,3 +254,75 @@ def test_inside_ci_a_cited_run_is_not_asked_about(
     path = write_plan(project, line(sha))
     assert plans.validate_plan(path) == "Complete"
     assert ci.calls == []
+
+
+@pytest.fixture
+def stacked(project: Path) -> Path:
+    (project / ".github/workflows").mkdir(parents=True)
+    (project / ".github/workflows/ci.yml").write_text(
+        f"jobs:\n  local-stack:\n    steps:\n      - name: {E2E_STEP}\n"
+    )
+    commit(project, "local stack job")
+    return project
+
+
+@pytest.mark.parametrize(
+    ("job", "step", "reason"),
+    [
+        ({"conclusion": "skipped", "steps": []}, None, "`local-stack` job did not run"),
+        ({}, {"conclusion": "skipped"}, "skipped its step"),
+        ({"name": "build"}, None, "has no `local-stack` job"),
+    ],
+    ids=["job-skipped", "impact-proven-step-skipped", "no-job"],
+)
+def test_a_run_whose_local_stack_e2e_step_did_not_run_is_refused(
+    stacked: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    job: dict[str, object],
+    step: dict[str, object] | None,
+    reason: str,
+) -> None:
+    sha = head(stacked)
+    ci = served(monkeypatch, sha)
+    ci.job |= job
+    ci.steps |= step or {}
+    errors = plan_ci_run.ci_run_errors(stacked, line(sha))
+    assert len(errors) == 1
+    assert reason in errors[0]
+    assert "local-stack" in errors[0]
+
+
+def test_a_required_local_stack_check_with_a_renamed_step_is_refused(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy = {**POLICY, "checks": ["hard-eng", "local-stack"]}
+    (project / "hard-eng.gates.json").write_text(json.dumps({"shipping": policy}))
+    commit(project, "require the local stack job")
+    sha = head(project)
+    ci = served(monkeypatch, sha)
+    ci.check["name"] = "local-stack"
+    ci.checks = [dict(ci.check, name="hard-eng"), ci.check]
+    ci.steps["name"] = "Run the tests"
+    errors = plan_ci_run.ci_run_errors(project, line(sha))
+    assert len(errors) == 1
+    assert "has no step" in errors[0]
+
+
+def test_a_run_whose_local_stack_e2e_step_passed_is_accepted(
+    stacked: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = head(stacked)
+    ci = served(monkeypatch, sha)
+    assert plan_ci_run.ci_run_errors(stacked, line(sha)) == []
+    assert "repos/acme/widget/actions/runs/777/jobs?per_page=100" in ci.calls
+
+
+def test_a_pass_kept_before_the_e2e_step_was_checked_is_asked_again(
+    stacked: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sha = head(stacked)
+    ci = served(monkeypatch, sha)
+    cache = stacked / ".git/hard-eng-cited-runs"
+    cache.write_text(f"acme/widget 777 {sha} {sha}\n")
+    ci.steps["conclusion"] = "skipped"
+    assert plan_ci_run.ci_run_errors(stacked, line(sha)) != []

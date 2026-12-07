@@ -1,5 +1,6 @@
 """Every tool Hard Eng starts runs one exact version from one table."""
 
+import hashlib
 import json
 import re
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 from types import ModuleType
 from urllib.parse import quote
 
+import browser_engine
 import ci_jobs
 import freshness
 import https_open
@@ -20,7 +22,14 @@ from conftest import SOURCE, WORKFLOW_TEMPLATE
 from gate_config import Group, JsonObject
 from test_apple_jobs import flutter_app, generated, migrate
 from test_swift import generated_workflow
-from tool_setup import MANAGED_PYTHON_SCANNERS, PACKAGES, TOOL_HOLDS, TOOL_VERSIONS
+from tool_setup import (
+    MANAGED_PYTHON_SCANNERS,
+    PACKAGES,
+    SHELL_SHA256,
+    SHELL_VERSION,
+    TOOL_HOLDS,
+    TOOL_VERSIONS,
+)
 
 type Flags = dict[str, bool]
 type Releases = dict[str, tuple[float, Flags]]
@@ -49,8 +58,8 @@ def release_source(tool: str) -> tuple[str, str]:
     if tool in RELEASE_PAGES or spec.startswith("aqua:"):
         page = RELEASE_PAGES.get(tool) or spec.removeprefix("aqua:")
         return "github", f"https://api.github.com/repos/{page}/releases?per_page=30"
-    if tool == "mise" or spec.startswith("npm:"):
-        name = "@jdxcode/mise" if tool == "mise" else spec.removeprefix("npm:")
+    if tool in tool_pins.NPM_TOOLS or spec.startswith("npm:"):
+        name = tool_pins.NPM_TOOLS.get(tool) or spec.removeprefix("npm:")
         return "npm", f"https://registry.npmjs.org/{quote(name, safe='@')}"
     return "pypi", f"https://pypi.org/pypi/{tool}/json"
 
@@ -87,15 +96,33 @@ def record(tool: str, releases: Releases) -> object:
     ]
 
 
-def replies(extra: dict[str, Releases] | None = None) -> Callable[[str], object]:
-    """Every table tool sits on its pin, 30 days old, plus the extra releases named."""
+def replies(
+    extra: dict[str, Releases] | None = None,
+    shell: tuple[str, float | None] = (SHELL_VERSION, 30),
+) -> Callable[[str], object]:
+    """Every table tool sits on its pin, 30 days old, plus the extra releases named; the shell's Stable channel names its version, shipped that many days ago (None: not in Chrome's release list)."""
     extra = extra or {}
-    by_url = {
+    by_url: dict[str, object] = {
         release_source(tool)[1]: record(
             tool, {TOOL_VERSIONS[tool]: (30, PLAIN), **extra.get(tool, {})}
         )
         for tool in TOOL_VERSIONS
     }
+    version, age = shell
+    by_url[tool_pins.SHELL_CHANNEL] = {"channels": {"Stable": {"version": version}}}
+    by_url[tool_pins.SHELL_DATES] = [
+        {"version": "1.0.0.1", "time": 0},
+        *(
+            [
+                {
+                    "version": version,
+                    "time": (NOW - timedelta(days=age)).timestamp() * 1000,
+                }
+            ]
+            if age is not None
+            else []
+        ),
+    ]
 
     def fetch(url: str) -> object:
         return by_url[url]
@@ -104,7 +131,11 @@ def replies(extra: dict[str, Releases] | None = None) -> Callable[[str], object]
 
 
 def test_the_table_names_every_started_tool() -> None:
-    started = set(PACKAGES) | MANAGED_PYTHON_SCANNERS | {"skylos", "mise", "bun"}
+    started = (
+        set(PACKAGES)
+        | MANAGED_PYTHON_SCANNERS
+        | {"skylos", "mise", "bun", "supabase", "appwrite-cli", "mcp-server-appwrite"}
+    )
     assert started <= set(TOOL_VERSIONS)
     assert set(TOOL_VERSIONS) <= started
     assert all(
@@ -178,11 +209,11 @@ def test_no_started_tool_takes_a_floating_version(
     def collect(batch: list[str], *_: object, **__: object) -> None:
         batches.append(batch)
 
-    def missing(_: str) -> None:
+    def missing() -> None:
         return None
 
     monkeypatch.setattr(tool_setup, "provision_batch", collect)
-    monkeypatch.setattr(browser.shutil, "which", missing)
+    monkeypatch.setattr(browser_engine, "agent_browser", missing)
     with pytest.raises(ValueError, match="not on PATH"):
         browser.ensure_tool()
     assert batches == [[tool_setup.package_spec("agent-browser")]]
@@ -225,7 +256,7 @@ def test_a_check_makes_no_release_lookup(
     def lookup_free(*_: object, **__: object) -> None:
         return None
 
-    def no_tool(_: str) -> None:
+    def no_tool() -> None:
         return None
 
     assert not hasattr(ci_jobs, "bun_releases")
@@ -241,7 +272,7 @@ def test_a_check_makes_no_release_lookup(
     started_installs(monkeypatch, tmp_path, [*PYTHON_TOOLS, *sorted(PACKAGES)])
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
     monkeypatch.setattr(tool_setup, "provision_batch", lookup_free)
-    monkeypatch.setattr(browser.shutil, "which", no_tool)
+    monkeypatch.setattr(browser_engine, "agent_browser", no_tool)
     with pytest.raises(ValueError, match="not on PATH"):
         browser.ensure_tool()
     assert not list((tmp_path / "runner").rglob("scanner-versions.json"))
@@ -285,6 +316,21 @@ def test_a_trailing_pin_fails_unless_held(
     assert tool_pins.pin_check(replies({tool: stable}), NOW, [hold]) == 0
     both: Releases = {**stable, later: (3.0, PLAIN)}
     assert tool_pins.pin_check(replies({tool: both}), NOW, [hold]) == 1
+
+
+def test_a_trailing_shell_pin_fails_once_its_stable_release_is_old_enough(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    newer = bumped(SHELL_VERSION)
+    assert tool_pins.pin_check(replies(), NOW, []) == 0
+    assert tool_pins.pin_check(replies(shell=(newer, 3.0)), NOW, []) == 1
+    out = capsys.readouterr().out
+    assert f"chrome-headless-shell: pinned {SHELL_VERSION}" in out and newer in out
+    assert "SHELL_SHA256" in out
+    assert tool_pins.pin_check(replies(shell=(newer, 1.0)), NOW, []) == 0
+    assert tool_pins.pin_check(replies(shell=(newer, None)), NOW, []) == 0
+    older = "158.0.8127.91"
+    assert tool_pins.pin_check(replies(shell=(older, 3.0)), NOW, []) == 0
 
 
 def test_a_preview_pin_trails_only_a_stable_release() -> None:
@@ -378,3 +424,125 @@ def test_a_project_tool_version_is_kept(tmp_path: Path) -> None:
     assert ci_jobs.migrate_tool_pins(floating) == own_check.replace(
         "uv@0.11.28", f"uv@{TOOL_VERSIONS['uv']}"
     )
+
+
+def pin_repository(tmp_path: Path) -> Path:
+    """A copy of this repository's pin table and workflows."""
+    root = tmp_path / "repo"
+    for source in [
+        SOURCE / tool_pins.PIN_TABLE,
+        *sorted(SOURCE.glob(".github/**/*.yml")),
+    ]:
+        target = root / source.relative_to(SOURCE)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source.read_text())
+    return root
+
+
+def changed_lines(before: str, after: str) -> list[tuple[str, str]]:
+    return [
+        (old, new)
+        for old, new in zip(before.splitlines(), after.splitlines(), strict=True)
+        if old != new
+    ]
+
+
+def unused_archive(url: str) -> str:
+    raise AssertionError(f"no shell archive is due: {url}")
+
+
+def test_the_bump_moves_each_trailing_pin_in_the_table_and_the_workflows(
+    tmp_path: Path,
+) -> None:
+    root = pin_repository(tmp_path)
+    before = {path: path.read_text() for path in root.rglob("*") if path.is_file()}
+    mise, skylos = TOOL_VERSIONS["mise"], TOOL_VERSIONS["skylos"]
+    due: dict[str, Releases] = {
+        "mise": {bumped(mise): (3.0, PLAIN)},
+        "skylos": {bumped(skylos): (3.0, PLAIN)},
+    }
+    rows, failed = tool_pins.stale_pins(replies(due), NOW, [])
+    assert failed == []
+    moved = tool_pins.move_pins(root, rows, unused_archive)
+    assert moved == [
+        f"{tool_pins.PIN_TABLE}: mise {mise} -> {bumped(mise)}",
+        f"{tool_pins.PIN_TABLE}: skylos {skylos} -> {bumped(skylos)}",
+    ]
+    table = root / tool_pins.PIN_TABLE
+    assert changed_lines(before[table], table.read_text()) == [
+        (f'    "mise": "{mise}",', f'    "mise": "{bumped(mise)}",'),
+        (f'    "skylos": "{skylos}",', f'    "skylos": "{bumped(skylos)}",'),
+    ]
+    workflows = [path for path in before if path.suffix == ".yml"]
+    assert workflows
+    for path in workflows:
+        text = path.read_text()
+        launcher = re.findall(r"\[:lower:\]'\)@([\w.+-]+)", before[path])
+        assert re.findall(r"\[:lower:\]'\)@([\w.+-]+)", text) == [bumped(mise)] * len(
+            launcher
+        )
+        assert all(mise not in new for _, new in changed_lines(before[path], text))
+
+
+def test_the_bump_moves_the_shell_pin_with_the_hash_of_each_platform_archive(
+    tmp_path: Path,
+) -> None:
+    root = pin_repository(tmp_path)
+    table = root / tool_pins.PIN_TABLE
+    before = table.read_text()
+    newer = bumped(SHELL_VERSION)
+    rows, _ = tool_pins.stale_pins(replies(shell=(newer, 3.0)), NOW, [])
+    asked: list[str] = []
+
+    def archive(url: str) -> str:
+        asked.append(url)
+        return hashlib.sha256(url.encode()).hexdigest()
+
+    assert tool_pins.move_pins(root, rows, archive) == [
+        f"{tool_pins.PIN_TABLE}: chrome-headless-shell {SHELL_VERSION} -> {newer}"
+    ]
+    assert len(asked) == len(SHELL_SHA256) and all(newer in url for url in asked)
+    after = table.read_text()
+    assert len(changed_lines(before, after)) == 1 + len(SHELL_SHA256)
+    assert f'SHELL_VERSION = "{newer}"' in after
+    for url in asked:
+        assert f'": "{hashlib.sha256(url.encode()).hexdigest()}",' in after
+
+
+def test_a_missing_platform_archive_moves_no_pin(tmp_path: Path) -> None:
+    root = pin_repository(tmp_path)
+    before = {path: path.read_text() for path in root.rglob("*") if path.is_file()}
+    due: dict[str, Releases] = {"mise": {bumped(TOOL_VERSIONS["mise"]): (3.0, PLAIN)}}
+    rows = tool_pins.stale_pins(
+        replies(due, shell=(bumped(SHELL_VERSION), 3.0)), NOW, []
+    )[0]
+
+    def archive(url: str) -> str:
+        if "mac-x64" in url:
+            raise OSError("404 Not Found")
+        return "0" * 64
+
+    with pytest.raises(OSError, match="404"):
+        tool_pins.move_pins(root, rows, archive)
+    assert {path: path.read_text() for path in before} == before
+
+
+def test_a_held_pin_moves_nothing_and_a_failed_lookup_is_named(tmp_path: Path) -> None:
+    pinned = TOOL_VERSIONS["skylos"]
+    due: dict[str, Releases] = {"skylos": {bumped(pinned): (3.0, PLAIN)}}
+    hold: JsonObject = {
+        "package": "skylos",
+        "version": bumped(pinned),
+        "reason": "test",
+        "until": "2026-12-12",
+    }
+    assert tool_pins.stale_pins(replies(due), NOW, [hold]) == ([], [])
+    answers = replies()
+
+    def broken(url: str) -> object:
+        if "skylos" in url:
+            raise OSError("no network")
+        return answers(url)
+
+    rows, failed = tool_pins.stale_pins(broken, NOW, [])
+    assert rows == [] and len(failed) == 1 and failed[0].startswith("skylos: ")

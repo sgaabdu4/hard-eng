@@ -1,0 +1,182 @@
+"""The embedded official skill folders match what their recorded upstream commit gives."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+from conftest import SOURCE, commit, git, seed_repo
+
+import official_skills
+
+
+def unformatted(_: Path) -> None:
+    """Tests run offline; the shipped-format gate proves the real folders."""
+
+
+def tree(folder: Path) -> dict[str, str]:
+    return {
+        path.relative_to(folder).as_posix(): path.read_text()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
+
+
+def upstream(tmp_path: Path) -> tuple[str, str, str]:
+    """Two commits, so a run can tell the recorded commit from the head."""
+    root = seed_repo(
+        tmp_path,
+        {
+            "LICENSE": "license one\n",
+            "README.md": "repository readme\n",
+            "skills/demo/SKILL.md": "---\nname: demo\nmetadata:\n  a: b\n---\n\n# Demo\n",
+            "skills/demo/references/long.md": "---\ntitle: kept\n---\n"
+            + "".join(f"## Part {n}\n{'x' * 9000}\n" for n in range(5)),
+            "skills/demo/CHANGELOG.md": "# Changes\n",
+            "skills/demo/references/rule.md": "rule one\n",
+            "skills/demo/references/_template.md": "template\n",
+            "skills/other/SKILL.md": "# Other\n",
+        },
+        name="upstream",
+    )
+    git(root, "config", "uploadpack.allowAnySHA1InWant", "true")
+    first = git(root, "rev-parse", "HEAD")
+    (root / "LICENSE").write_text("license two\n")
+    (root / "skills/demo/references/rule.md").write_text("rule two\n")
+    second = commit(root, "change")
+    return root.as_uri(), first, second
+
+
+def record(folder: Path, commit: str) -> str:
+    folder.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(
+        {"repo": "owner/name", "path": "skills/demo", "commit": commit}, indent=2
+    )
+    (folder / "SOURCE.json").write_text(text + "\n")
+    return text + "\n"
+
+
+def test_sync_rebuilds_the_folder_exactly_from_the_recorded_commit(
+    tmp_path: Path,
+) -> None:
+    url, first, _ = upstream(tmp_path)
+    folder = tmp_path / "official/demo"
+    recorded = record(folder, first)
+    (folder / "stray.md").write_text("left over\n")
+    (folder / "references").mkdir()
+    (folder / "references/rule.md").write_text("edited by hand\n")
+
+    official_skills.sync(folder, url=url, formatter=unformatted)
+
+    assert tree(folder) == {
+        "LICENSE": "license one\n",
+        "SOURCE.json": recorded,
+        "guide.md": "# Demo\n",
+        "references/long.md": "---\ntitle: kept\n---\n"
+        + "".join(f"## Part {n}\n{'x' * 9000}\n" for n in range(3))
+        + "\nContinued in [long-2.md](long-2.md).\n",
+        "references/long-2.md": "".join(
+            f"## Part {n}\n{'x' * 9000}\n" for n in range(3, 5)
+        ),
+        "references/rule.md": "rule one\n",
+    }
+
+
+def test_bump_moves_the_recorded_commit_to_the_upstream_head(tmp_path: Path) -> None:
+    url, first, second = upstream(tmp_path)
+    folder = tmp_path / "official/demo"
+    record(folder, first)
+
+    official_skills.sync(folder, url=url, bump=True, formatter=unformatted)
+
+    assert json.loads((folder / "SOURCE.json").read_text())["commit"] == second
+    assert (folder / "LICENSE").read_text() == "license two\n"
+    assert (folder / "references/rule.md").read_text() == "rule two\n"
+
+
+def test_an_oversized_reference_splits_at_headings_the_same_way_every_time() -> None:
+    limit = official_skills.REFERENCE_BYTES
+    fenced = "```bash\n## a shell comment, not a heading\n```\n"
+    text = (
+        "# Title\n"
+        + "## One\n"
+        + "a" * (limit // 2)
+        + "\n"
+        + fenced
+        + "## Two\n"
+        + "b" * (limit // 2)
+        + "\n## Three\nc\n"
+    )
+
+    parts = official_skills.split("references/big.md", text)
+
+    assert parts == official_skills.split("references/big.md", text)
+    assert list(parts) == ["references/big.md", "references/big-2.md"]
+    assert parts["references/big.md"].endswith(
+        "\n\nContinued in [big-2.md](big-2.md).\n"
+    )
+    assert parts["references/big-2.md"].startswith("## Two\n")
+    assert fenced in parts["references/big.md"]
+    assert all(len(part.encode()) <= limit for part in parts.values())
+    small = "# Title\n## One\nshort\n"
+    assert official_skills.split("a.md", small) == {"a.md": small}
+
+
+def test_one_section_over_the_limit_stops_the_sync() -> None:
+    with pytest.raises(ValueError, match="one section is over"):
+        official_skills.split(
+            "big.md", "## One\n" + "a" * official_skills.REFERENCE_BYTES
+        )
+
+
+def test_a_linked_skill_syncs_in_its_own_repository(tmp_path: Path) -> None:
+    skills = tmp_path / ".agents/skills"
+    record(skills / "local/references/official/demo", "0" * 40)
+    record(tmp_path / "submodule/linked/references/official/demo", "0" * 40)
+    (skills / "linked").symlink_to(tmp_path / "submodule/linked")
+
+    assert official_skills.folders(tmp_path) == [
+        skills / "local/references/official/demo"
+    ]
+
+
+def test_each_embedded_folder_records_its_source_and_license() -> None:
+    found = official_skills.folders(SOURCE)
+    assert [folder.name for folder in found] == [
+        "supabase",
+        "supabase-postgres-best-practices",
+    ]
+    for folder in found:
+        source = json.loads((folder / "SOURCE.json").read_text())
+        assert list(source) == ["repo", "path", "commit"]
+        assert source["path"] == f"skills/{folder.name}"
+        assert re.fullmatch(r"[0-9a-f]{40}", source["commit"])
+        assert (folder / "LICENSE").is_file()
+        assert not list(folder.rglob("SKILL.md"))
+
+
+def routed(text: str) -> set[str]:
+    return {
+        "/".join(target.split("/")[:3])
+        for target in re.findall(r"\]\((references/official/[^)#\s]+)[^)]*\)", text)
+    }
+
+
+def test_each_official_row_names_its_folder_and_the_differences_ours_keeps() -> None:
+    skill = SOURCE / ".agents/skills/supabase-backend"
+    text = (skill / "SKILL.md").read_text()
+    route = text.split("## Route", 1)[1].split("\n## ", 1)[0]
+    embedded = {
+        folder.relative_to(skill).as_posix()
+        for folder in official_skills.folders(SOURCE)
+        if skill in folder.parents
+    }
+    assert routed(route) == embedded
+    official_rows = [row for row in route.splitlines() if routed(row)]
+    assert all("; ours: " in row for row in official_rows), official_rows
+    assert "wins on conflict" not in route
+    assert "](references/official-differences.md)" in route
+    assert routed("[x](references/official/demo/guide.md#part)") == {
+        "references/official/demo"
+    }
+    assert routed("[x](references/demo.md)") == set()

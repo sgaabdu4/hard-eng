@@ -345,15 +345,16 @@ def test_a_dispute_that_cites_nothing_real_is_refused(
 def found_hint(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, fail: str
 ) -> list[Path]:
-    """One head whose Hint text is under the size floor, so code adds a size Fail to the reviewer's `fail`."""
+    """One head whose Hint text is under the size floor, so code adds a size Fail to the reviewer's `fail`; a second image with a measure finding gives the measured owner line and never reaches the reviewer."""
     monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
     write_files(project, {"src/form.ts": FORM, "DESIGN.md": DESIGN})
     commit(project, "sources")
-    images = make_images(project, 1)
+    images = make_images(project, 2)
     finding: dict[str, object] = {"rule": "text-size", "at": "Hint", "px": 9}
     measured = values(texts=[text_fact("Hint", 10.5, under=True)])
+    ui_measure.write_record(project, images[0], 1280, [], "/kpi", measured=measured)
     ui_measure.write_record(
-        project, images[0], 1280, [finding], "/kpi", measured=measured
+        project, images[1], 1280, [finding], "/kpi", measured=measured
     )
     install_agent(tmp_path, "claude", 1, answer_with(fail))
     run_look(project, "codex", images)

@@ -15,8 +15,9 @@ import tempfile
 import time
 from collections.abc import Buffer, Callable, Generator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from types import FrameType, ModuleType
+from types import FrameType, ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, override
 from unittest import mock
 
@@ -51,6 +52,7 @@ CODEBASE_MEMORY = {
     ],
 }
 
+import gate_config
 import process_group
 import source_trees
 import stale_updates
@@ -60,6 +62,9 @@ import update_runner
 
 stop_listed_brokers = process_group.stop_idle_codex_brokers
 stale_updates.prune_shared_caches = lambda *_args, **_kwargs: None
+CACHED_ROLES = gate_config.CACHED_ROLES
+# Each gate run in a test runs; only the cache's own tests turn the cache on.
+gate_config.CACHED_ROLES = frozenset()
 
 
 def below(
@@ -98,17 +103,42 @@ def share_session_tools(temporary: Path) -> None:
     )
 
 
-def isolate_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Update cleanup sweeps the temporary directory; keep it off this machine's.
+@pytest.fixture
+def own_browsers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Ship cleanup removes old browser copies; a test's copies live in its own folder, never this machine's."""
+    import browser_engine
 
-    A Mac reaches its temporary folder through a link, so each test does too.
-    """
-    directory = tmp_path / "tmp-real"
-    directory.mkdir()
-    share_session_tools(directory)
-    (tmp_path / "tmp").symlink_to(directory, target_is_directory=True)
-    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
+    folder = tmp_path / "browsers"
+    monkeypatch.setattr(browser_engine, "browsers_folder", lambda: folder)
+    monkeypatch.setattr(browser_engine, "agent_browser", lambda: None)
+    monkeypatch.delenv("RUNNER_TEMP", raising=False)
+    return folder
+
+
+def pytest_sessionfinish() -> None:
+    """The capture tests share one browser per worker; it closes when the worker's tests end."""
+    if capture := sys.modules.get("ui_capture"):
+        capture.close_shared()
+
+
+@pytest.fixture(autouse=True)
+def own_temporary(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """Each test gets its own temporary folder beside its tmp_path, so an update sweep never reaches this machine's or another test's; tmp_path starts first, so pytest removes it only after the test's patches are undone."""
+    return isolate_temporary(tmp_path_factory.mktemp("temporary"), monkeypatch)
+
+
+def isolate_temporary(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A Mac reaches its temporary folder through a link, so each test does too."""
+    (folder / "real").mkdir()
+    share_session_tools(folder / "real")
+    (folder / "tmp").symlink_to(folder / "real", target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(folder / "tmp"))
     monkeypatch.setattr(tempfile, "tempdir", None)
+    return Path(tempfile.gettempdir())
 
 
 def spawner(pid_file: Path) -> list[str]:
@@ -294,7 +324,6 @@ def installer() -> ModuleType:
 
 @pytest.fixture
 def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    isolate_temporary(tmp_path, monkeypatch)
     root = tmp_path / "repository"
     init(root)
     git(root, "commit", "--allow-empty", "-qm", "baseline")
@@ -593,7 +622,6 @@ def release(
     monkeypatch: pytest.MonkeyPatch,
     release_template: tuple[Path, str],
 ) -> Generator[tuple[Path, Path, str]]:
-    isolate_temporary(tmp_path, monkeypatch)
     template, old = release_template
     source, target = tmp_path / "source", tmp_path / "target"
     for name in ("source", "target"):
@@ -698,8 +726,18 @@ def browser(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return load_browser(monkeypatch)
 
 
-OLD = int(time.time()) - 3 * 86400
+OLD = int(datetime(2020, 1, 1, tzinfo=UTC).timestamp())
+FUTURE = int(datetime(2100, 1, 1, tzinfo=UTC).timestamp())
+PASSED_AT = datetime(2030, 1, 15, 12, tzinfo=UTC).timestamp()
 GITIGNORE = "__pycache__/\nnode_modules/\n.hard-eng/\n.venv/\n.env\ntarget/\nbuild/\n"
+
+
+def passed_at() -> float:
+    return PASSED_AT
+
+
+def freeze_pass_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_group, "time", SimpleNamespace(time=passed_at))
 
 
 def old_log(log: Path) -> None:

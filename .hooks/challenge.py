@@ -384,16 +384,21 @@ def command(reviewer: str, prompt: str, root: Path) -> list[str]:
 
 
 def without_host_markers() -> dict[str, str]:
-    """The host's environment without the markers that would make a nested agent think it is the host."""
+    """The environment of a reviewer that Hard Eng starts: the host's markers that would make it think it is the host are left out, and the reviewer mark is added, so its Stop hook does not judge its report as a turn for the person."""
+    from turn_text import REVIEWER
+
     return {
-        name: value
-        for name, value in os.environ.items()
-        if name != "CLAUDECODE"
-        and (name == "CODEX_HOME" or not name.startswith("CODEX_"))
-        and (
-            name == "AGY_CLI_DISABLE_AUTO_UPDATE"
-            or not name.startswith(("ANTIGRAVITY_", "AGY_"))
-        )
+        REVIEWER: "1",
+        **{
+            name: value
+            for name, value in os.environ.items()
+            if name != "CLAUDECODE"
+            and (name == "CODEX_HOME" or not name.startswith("CODEX_"))
+            and (
+                name == "AGY_CLI_DISABLE_AUTO_UPDATE"
+                or not name.startswith(("ANTIGRAVITY_", "AGY_"))
+            )
+        },
     }
 
 
@@ -744,6 +749,7 @@ def unavailable(outcome: str, reviewer: str) -> bool:
 
 
 def challenge(root: Path, base: str | None, host: str | None) -> int:
+    started = time.monotonic()
     common = common_dir(root)
     current = host_for(host)
     candidates = (*reviewers_for(current, root, common), current)
@@ -772,9 +778,14 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
         else:
             reviewer = candidates[0]
             outcome = "not done: " + "; ".join(reasons)
-    return save(
+    code = save(
         root, (revision, covers), reviewer, (outcome, output), fresh, common=common
     )
+    if not outcome.startswith("not done"):
+        from ship_status import record_step
+
+        record_step(root, "challenge", time.monotonic() - started, common)
+    return code
 
 
 def save(

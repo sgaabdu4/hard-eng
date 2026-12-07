@@ -780,6 +780,19 @@ def test_prepare_refuses_tracked_bundle_when_git_literal_pathspecs_set(
     assert (fixture / "Info.plist").read_text() == "tracked-fixture"
 
 
+def test_a_one_path_lstat_fake_is_undone_before_tmp_path_is_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    real_lstat = os.lstat
+    (tmp_path / "left").mkdir()
+
+    def _one_path(target: str) -> os.stat_result:
+        return real_lstat(target)
+
+    monkeypatch.setattr(os, "lstat", _one_path)
+    assert os.lstat(str(tmp_path)).st_ino == real_lstat(tmp_path).st_ino
+
+
 def test_prepare_refuses_unicode_alias_of_git_tracked_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -888,19 +901,29 @@ def test_prepare_refuses_tracked_file_even_with_untracked_hardlink_sibling(
         with real_scandir(os.fsdecode(path)) as entries:
             yield sorted(entries, key=lambda entry: entry.name)
 
-    monkeypatch.setattr(os, "scandir", _alias_first_scandir)
-    for target in (
-        "Tests/Fixtures/Single.xcresult",
-        "Tests/Fixtures/single.xcresult",
-        "Tests/Fixtures/000-alias.xcresult",
-    ):
-        with pytest.raises(ValueError, match="refusing to delete git-tracked bundle"):
-            performance_reports.prepare_performance_gate(
-                "performance-xcode",
-                ["xcodebuild", "test", "-scheme", "Perf", "-resultBundlePath", target],
-                repo,
-                "swift",
-                suite_filters.reject_test_filters,
-            )
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", _alias_first_scandir)
+        for target in (
+            "Tests/Fixtures/Single.xcresult",
+            "Tests/Fixtures/single.xcresult",
+            "Tests/Fixtures/000-alias.xcresult",
+        ):
+            with pytest.raises(
+                ValueError, match="refusing to delete git-tracked bundle"
+            ):
+                performance_reports.prepare_performance_gate(
+                    "performance-xcode",
+                    [
+                        "xcodebuild",
+                        "test",
+                        "-scheme",
+                        "Perf",
+                        "-resultBundlePath",
+                        target,
+                    ],
+                    repo,
+                    "swift",
+                    suite_filters.reject_test_filters,
+                )
     assert tracked_file.read_text() == "tracked-file"
     assert early_alias.read_text() == "tracked-file"

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -17,6 +18,11 @@ from test_shipping import (
     _patch_gh,
     _pull,
 )
+
+
+@pytest.fixture(autouse=True)
+def own_browsers(own_browsers: Path) -> Path:
+    return own_browsers
 
 
 @pytest.fixture(
@@ -268,3 +274,84 @@ def test_cleanup_reads_a_policy_that_a_newer_release_gave_more_keys(
     assert shipment.root.exists()
     ship_actions.run(root, None, shipment.pr_url, "cleanup", str(shipment.root), None)
     assert not shipment.root.exists()
+
+
+def _with_stack(shipped: tuple[Path, Path, Shipment]) -> tuple[Path, Path, Shipment]:
+    root, task, shipment = shipped
+    (task / "scripts").mkdir()
+    (task / "scripts/local-stack.sh").write_text("#!/bin/sh\nsupabase start\n")
+    with (task / ".gitignore").open("a") as ignore:
+        ignore.write(".local-stack/\n")
+    (task / "supabase").mkdir()
+    (task / "supabase/.gitignore").write_text(".branches\n.temp\n")
+    head = commit(task, "local stack")
+    git(task, "push", "-q", "origin", "feature/ship")
+    for folder, name in (
+        (task / ".local-stack", "lsab12cd34"),
+        (task / "supabase/.temp", ""),
+    ):
+        folder.mkdir()
+        (folder / ("name" if name else "cli-latest")).write_text(name)
+    return root, task, dataclasses.replace(shipment, head_sha=head)
+
+
+def test_cleanup_removes_the_task_stack_with_its_worktree(
+    shipped: tuple[Path, Path, Shipment], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import worktree_cleanup
+    from test_worktree_cleanup import FakeDocker
+
+    root, task, shipment = _with_stack(shipped)
+    docker = FakeDocker()
+    docker.stack("lsab12cd34", task)
+    monkeypatch.setattr(worktree_cleanup, "run_command", docker.run)
+    docker.down = True
+    with pytest.raises(ValueError, match="Docker did not answer"):
+        ship_actions.cleanup(root, shipment)
+    assert task.exists()
+    docker.down = False
+    ship_actions.cleanup(root, shipment)
+    assert not task.exists()
+    assert docker.objects == {"container": {}, "volume": {}, "network": {}}
+
+
+def test_cleanup_hands_the_task_pins_to_the_image_step(
+    shipped: tuple[Path, Path, Shipment], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import worktree_cleanup
+    from test_worktree_cleanup import FakeDocker
+
+    root, task, shipment = shipped
+    (task / "scripts").mkdir()
+    (task / "scripts/local-stack.sh").write_text(
+        "#!/bin/sh\ndocker compose -f appwrite/docker-compose.yml up -d\n"
+    )
+    with (task / ".gitignore").open("a") as ignore:
+        ignore.write(".local-stack/\n")
+    (task / "appwrite").mkdir()
+    for tag in ("1.0.0", "2.0.0"):
+        (task / "appwrite/docker-compose.yml").write_text(
+            f"services:\n  server:\n    image: zzfake/server:{tag}\n"
+        )
+        commit(task, f"server {tag}")
+    git(task, "push", "-q", "origin", "feature/ship")
+    git(root, "merge", "-q", "--ff-only", "feature/ship")
+    (task / ".local-stack").mkdir()
+    (task / ".local-stack/name").write_text("lsab12cd34")
+    docker = FakeDocker()
+    docker.stack("lsab12cd34", task, "com.docker.compose.project")
+    docker.images = [
+        ("zzfake/server", tag, "<none>", f"i{number}")
+        for number, tag in enumerate(("0.9.0", "1.0.0", "2.0.0"))
+    ]
+    monkeypatch.setattr(worktree_cleanup, "run_command", docker.run)
+    ship_actions.cleanup(
+        root,
+        dataclasses.replace(
+            shipment,
+            head_sha=git(task, "rev-parse", "HEAD").strip(),
+            merged_sha=git(root, "rev-parse", "HEAD").strip(),
+        ),
+    )
+    assert not task.exists()
+    assert sorted(image[1] for image in docker.images) == ["0.9.0", "2.0.0"]

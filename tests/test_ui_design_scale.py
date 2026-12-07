@@ -11,6 +11,9 @@ TEMPLATES = SOURCE / ".agents/skills/he/templates"
 COLOURS = "colors:\n  brand: '#123456'\n"
 SPACING = "spacing:\n  md: 12px\n"
 SQUARE = "rounded:\n  none: 0px\n"
+LAYOUT = (
+    "layout:\n  content_max: 1200px\n  list: card\n  detail: dialog\n  form: beside\n"
+)
 
 
 def scale_project(tmp_path: Path, front: str) -> Path:
@@ -43,7 +46,7 @@ def test_a_project_without_ui_paths_needs_no_scale(tmp_path: Path) -> None:
 
 
 def test_a_square_design_with_rounded_none_passes(tmp_path: Path) -> None:
-    validate_whole_project(scale_project(tmp_path, COLOURS + SPACING + SQUARE))
+    validate_whole_project(scale_project(tmp_path, COLOURS + SPACING + SQUARE + LAYOUT))
 
 
 def test_a_component_padding_off_the_scale_fails(tmp_path: Path) -> None:
@@ -51,7 +54,9 @@ def test_a_component_padding_off_the_scale_fails(tmp_path: Path) -> None:
         "components:\n  button-primary:\n    rounded: '{rounded.none}'\n    padding: 14px\n"
         "  card:\n    padding:\n      x: 18px\n"
     )
-    message = refusal(scale_project(tmp_path, COLOURS + SPACING + SQUARE + components))
+    message = refusal(
+        scale_project(tmp_path, COLOURS + SPACING + SQUARE + LAYOUT + components)
+    )
     assert (
         "the DESIGN.md component button-primary padding 14px is off the spacing scale"
         in message
@@ -67,7 +72,7 @@ def test_a_component_with_token_references_passes(tmp_path: Path) -> None:
         "  card:\n    padding: 12px\n"
     )
     validate_whole_project(
-        scale_project(tmp_path, COLOURS + SPACING + SQUARE + components)
+        scale_project(tmp_path, COLOURS + SPACING + SQUARE + LAYOUT + components)
     )
 
 

@@ -34,6 +34,7 @@ GENERATED_LINES = [
         r'mise_command=\(bun x --package="\$MISE_PACKAGE" mise\)',
         LAUNCHER.pattern,
         rf"{TOOLS} --no-config install (?:[\w@.-]+ |\"\$\{{tools\[@\]\}}\" )+&&",
+        r'python3 \.hooks/hard-eng\.py local-stack changed --base "\$BASE_SHA" >> "\$GITHUB_OUTPUT"',
     )
 ]
 STEP_IF = re.compile(

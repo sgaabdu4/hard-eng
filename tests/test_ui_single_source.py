@@ -18,10 +18,7 @@ from conftest import commit, gate, init, product_docs
 from ui_exempt import exemption
 from ui_library import expected_index, index_text
 from ui_tokens import token_facts, token_findings
-from ui_whole import (
-    native_findings,
-    token_file,
-)
+from ui_whole import native_findings, token_file
 from whole_project import text_files, validate_whole_project
 
 FIXTURES = Path(__file__).parent / "fixtures/ui_single_source"
@@ -52,13 +49,14 @@ def write_design(texts: dict[str, str], root: Path) -> None:
     typography = {
         f"t{i}": {"fontFamily": value} for i, value in enumerate(sorted(facts.families))
     }
-    data = {
-        "colors": colours,
-        "spacing": spacing or {"none": "0px"},
-        "rounded": {"none": "0px"},
-        "typography": typography,
-    }
-    (root / "DESIGN.md").write_text(f"---\n{yaml.safe_dump(data)}---\n\n# Fixture\n")
+    body = front(
+        {
+            "colors": colours,
+            "spacing": spacing or {"none": "0px"},
+            "typography": typography,
+        }
+    )
+    (root / "DESIGN.md").write_text(f"{body}\n# Fixture\n")
 
 
 def reindex(root: Path) -> None:
@@ -817,7 +815,10 @@ def test_only_style_and_script_files_are_token_files(tmp_path: Path) -> None:
 
 
 def front(data: dict[str, object]) -> str:
-    scales = {"spacing": {"none": "0px"}, "rounded": {"none": "0px"}}
+    layout = json.loads(
+        '{"content_max":"1200px","list":"card","detail":"dialog","form":"beside"}'
+    )
+    scales = {"spacing": {"none": "0px"}, "rounded": {"none": "0px"}, "layout": layout}
     return f"---\n{yaml.safe_dump(scales | data)}---\n"
 
 

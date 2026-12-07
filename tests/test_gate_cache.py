@@ -1,0 +1,549 @@
+"""A gate whose exact inputs already passed does not run again: its key names the command, the rules, the tool, the environment and every input file, and any change or earlier failure runs it."""
+
+import json
+import threading
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import IO
+
+import gate_config
+import gate_times
+import pytest
+from conftest import CACHED_ROLES
+from gate_config import Gate, Group, JsonObject, JsonValue
+from test_semgrep_rescan import report
+
+SCAN = [
+    "semgrep",
+    "scan",
+    "--config",
+    "p/python",
+    "--config",
+    "rules.yml",
+    "--jobs",
+    "2",
+    "--error",
+    "--time",
+    "--json",
+    "--output",
+    "coverage/semgrep.json",
+    ".",
+]
+SECURITY: Gate = {
+    "name": "security",
+    "role": "security",
+    "command": SCAN,
+    "report": {"type": "semgrep", "path": "coverage/semgrep.json"},
+}
+SOURCES = {"a.py": "A = 1\n", "b.py": "B = 22\n", "c.py": "C = 333333\n"}
+
+
+class Semgrep:
+    """A stand-in for Semgrep, its rule packs and its tool: each scan reports every source file that no exclude names."""
+
+    def __init__(self, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+        import gate_cache
+
+        monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
+        self.root: Path = runner.ROOT
+        self.scans: list[list[str]] = []
+        self.findings: list[JsonValue] = []
+        self.errors: list[JsonValue] = []
+        self.packs = {"p/python": b"rules one"}
+        self.tool = "tool one"
+        self.fetched = 0
+        self.sources = SOURCES
+        self.peak: int | None = None
+        for name, text in SOURCES.items():
+            (self.root / name).write_text(text)
+        (self.root / "rules.yml").write_text("rules: []\n")
+        monkeypatch.setattr(runner, "run_projects", self.scan)
+        monkeypatch.setattr(gate_cache, "semgrep_tool", self.identity)
+        monkeypatch.setattr(gate_cache, "registry_pack", self.pack)
+
+    def identity(self, _launcher: list[str], _directory: Path) -> str:
+        return self.tool
+
+    def pack(self, name: str, _version: str) -> bytes:
+        self.fetched += 1
+        return self.packs[name]
+
+    def scan(
+        self,
+        _group: Group,
+        _gate: Gate,
+        command: list[str],
+        directory: Path,
+        _timeout: float,
+        _stdout: object,
+        log: IO[str],
+    ) -> object:
+        self.scans.append(command)
+        left_out = {
+            part.removeprefix("--exclude=/")
+            for part in command
+            if part.startswith("--exclude=/")
+        }
+        scanned = [name for name in self.sources if name not in left_out]
+        document = report(
+            scanned, results=self.findings, errors=self.errors, directory=directory
+        )
+        if self.peak:
+            gate_times.MEASURED["./security"] = self.peak
+        path = directory / command[command.index("--output") + 1]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(document))
+        log.write("Scan Status\nScan Summary\n")
+        return SimpleNamespace(returncode=1 if self.findings else 0)
+
+    def run(self, runner: ModuleType) -> bool:
+        group: Group = {"path": ".", "checks": [SECURITY]}
+        return runner.run_gate(group, SECURITY, 60, threading.Lock(), [group], None)
+
+    def excluded(self) -> list[str]:
+        return [part for part in self.scans[-1] if part.startswith("--exclude=/")]
+
+
+def store(root: Path) -> Path:
+    return root / ".git/hard-eng/gate-cache"
+
+
+@pytest.fixture
+def semgrep(runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> Semgrep:
+    for name in list(__import__("os").environ):
+        if name.startswith("SEMGREP_"):
+            monkeypatch.delenv(name)
+    return Semgrep(runner, monkeypatch)
+
+
+def test_an_unchanged_tree_skips_the_scan_and_prints_the_gate_and_its_key(
+    runner: ModuleType, semgrep: Semgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert not semgrep.run(runner)
+    assert not semgrep.run(runner)
+    printed = capsys.readouterr().out
+    assert len(semgrep.scans) == 1
+    line = next(row for row in printed.splitlines() if "cache key" in row)
+    key = line.split("cache key ")[1].split(";")[0]
+    assert line.startswith("PASS security (inputs unchanged since a passing run")
+    assert (store(runner.ROOT) / f"{key}.json").is_file()
+
+
+def test_a_changed_file_is_scanned_and_each_unchanged_file_but_the_smallest_is_left_out(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    assert not semgrep.run(runner)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == ["--exclude=/c.py"]
+
+
+def test_a_scan_that_leaves_files_out_keeps_the_time_and_memory_record_of_full_scans(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    semgrep.peak = 10_000
+    assert not semgrep.run(runner)
+    record = gate_times.gate_times(runner.ROOT)
+    before = json.loads(record.read_text())
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    assert semgrep.excluded()
+    assert json.loads(record.read_text()) == before
+
+
+def test_a_file_that_changes_a_finding_fails_after_a_cached_pass(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    assert not semgrep.run(runner)
+    (runner.ROOT / "a.py").write_text("eval(input())\n")
+    semgrep.findings = [
+        {
+            "check_id": "rule",
+            "path": "a.py",
+            "start": {"line": 1},
+            "extra": {"message": "No eval"},
+        }
+    ]
+    assert semgrep.run(runner)
+    assert semgrep.excluded() == ["--exclude=/c.py"]
+    semgrep.findings = []
+    (runner.ROOT / "a.py").write_text("A = 3\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 3
+    assert semgrep.excluded() == ["--exclude=/c.py"]
+
+
+def test_a_file_put_back_as_it_was_skips_the_gate(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    assert not semgrep.run(runner)
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    assert not semgrep.run(runner)
+    (runner.ROOT / "a.py").write_text(SOURCES["a.py"])
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+
+
+def test_a_changed_hook_module_scans_every_file(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import gate_cache
+
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for name in ("gate_cache.py", "semgrep_report.py", "reports.py"):
+        (hooks / name).write_text(f"NAME = {name!r}\n")
+    monkeypatch.setattr(gate_cache, "HOOKS", hooks)
+    monkeypatch.setattr(gate_cache, "VERDICTS", {})
+    assert not semgrep.run(runner)
+    (hooks / "reports.py").write_text("NAME = 'stricter'\n")
+    gate_cache.VERDICTS.clear()
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_changed_tool_bytes_scan_every_file(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    assert not semgrep.run(runner)
+    semgrep.tool = "tool two"
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+@pytest.mark.parametrize("change", ["registry pack", "rules file"])
+def test_a_changed_rule_set_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, change: str
+) -> None:
+    assert not semgrep.run(runner)
+    if change == "registry pack":
+        semgrep.packs["p/python"] = b"rules two"
+    else:
+        (runner.ROOT / "rules.yml").write_text("rules: [one]\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_a_changed_semgrep_variable_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert not semgrep.run(runner)
+    monkeypatch.setenv("SEMGREP_RULES_SOURCE", "mirror")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_a_failed_run_records_nothing_so_the_next_run_scans_every_file(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    semgrep.findings = [
+        {
+            "check_id": "rule",
+            "path": "a.py",
+            "start": {"line": 1},
+            "extra": {"message": "No eval"},
+        }
+    ]
+    assert semgrep.run(runner)
+    assert not store(runner.ROOT).exists() or not any(store(runner.ROOT).iterdir())
+    semgrep.findings = []
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_a_corrupt_or_foreign_entry_is_ignored(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    assert not semgrep.run(runner)
+    for entry in store(runner.ROOT).iterdir():
+        text = entry.read_text()
+        entry.write_text(
+            text[:7]
+            if entry.name.startswith("files-")
+            else text.replace('"key": "', '"key": "0')
+        )
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_rules_that_change_during_the_scan_record_nothing(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def moving(name: str, _version: str) -> bytes:
+        semgrep.fetched += 1
+        return semgrep.packs[name] + str(semgrep.fetched).encode()
+
+    import gate_cache
+
+    monkeypatch.setattr(gate_cache, "registry_pack", moving)
+    assert not semgrep.run(runner)
+    assert not store(runner.ROOT).exists() or not any(store(runner.ROOT).iterdir())
+
+
+def test_a_partly_parsed_file_is_never_left_out_and_never_skips_the_gate(
+    runner: ModuleType, semgrep: Semgrep, capsys: pytest.CaptureFixture[str]
+) -> None:
+    span: JsonObject = {
+        "path": "c.py",
+        "start": {"line": 1, "col": 1},
+        "end": {"line": 1, "col": 2},
+    }
+    semgrep.errors = [{"type": ["PartialParsing", [span]]}]
+    for _ in range(2):
+        assert not semgrep.run(runner)
+        assert "Semgrep partly scanned c.py:1" in capsys.readouterr().out
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == ["--exclude=/b.py"]
+
+
+def test_a_debt_record_or_a_login_token_runs_the_whole_scan(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert not semgrep.run(runner)
+    monkeypatch.setenv("SEMGREP_APP_TOKEN", "token")
+    assert not semgrep.run(runner)
+    assert semgrep.excluded() == []
+    assert len(semgrep.scans) == 2
+
+
+def test_the_tool_identity_changes_with_any_package_record(tmp_path: Path) -> None:
+    import gate_cache
+
+    for name in ("semgrep-1.187.0", "rich-14.0.0"):
+        (tmp_path / f"{name}.dist-info").mkdir()
+        (tmp_path / f"{name}.dist-info/RECORD").write_text(f"{name}/x.py,sha256=a,1\n")
+    first = gate_cache.environment_identity(tmp_path, "3.15.2")
+    assert first == gate_cache.environment_identity(tmp_path, "3.15.2")
+    (tmp_path / "rich-14.0.0.dist-info/RECORD").write_text("rich/x.py,sha256=b,1\n")
+    assert gate_cache.environment_identity(tmp_path, "3.15.2") != first
+    assert gate_cache.environment_identity(tmp_path / "missing", "3.15.2") is None
+
+
+FRESHNESS: Gate = {
+    "name": "freshness",
+    "role": "freshness",
+    "command": ["uv", "tree", "--frozen", "--outdated", "--depth", "1"],
+    "report": {"type": "freshness", "path": "coverage/freshness.txt", "stdout": True},
+}
+
+
+class Freshness:
+    """A stand-in for `uv tree --outdated` that lists no outdated package."""
+
+    def __init__(self, runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+        import gate_cache
+
+        monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
+        self.runs = 0
+        self.day = "2026-12-06"
+        (runner.ROOT / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+        (runner.ROOT / "uv.lock").write_text("version = 1\n")
+        monkeypatch.setattr(runner, "run_projects", self.tree)
+        monkeypatch.setattr(gate_cache, "today", lambda: self.day)
+
+    def tree(self, *arguments: object) -> object:
+        self.runs += 1
+        output = arguments[5]
+        assert hasattr(output, "write")
+        output.write("x v0.1.0\n")
+        return SimpleNamespace(returncode=0)
+
+    def run(self, runner: ModuleType, path: str = ".") -> bool:
+        group: Group = {"path": path, "checks": [FRESHNESS]}
+        return runner.run_gate(group, FRESHNESS, 60, threading.Lock(), [group], None)
+
+
+@pytest.mark.parametrize("change", ["none", "lockfile", "day", "index"])
+def test_freshness_runs_again_on_a_new_day_or_a_changed_lockfile_or_index(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    monkeypatch.delenv("UV_INDEX_URL", raising=False)
+    tree = Freshness(runner, monkeypatch)
+    assert not tree.run(runner)
+    if change == "lockfile":
+        (runner.ROOT / "uv.lock").write_text("version = 2\n")
+    elif change == "day":
+        tree.day = "2026-12-07"
+    elif change == "index":
+        monkeypatch.setenv("UV_INDEX_URL", "https://mirror.example.invalid/simple")
+    assert not tree.run(runner)
+    assert tree.runs == (1 if change == "none" else 2)
+
+
+@pytest.mark.parametrize("role", ["secrets-files", "secrets-history", "lint"])
+def test_a_role_outside_the_cached_set_always_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    import gate_cache
+
+    monkeypatch.setattr(gate_config, "CACHED_ROLES", CACHED_ROLES)
+
+    def planned(*_arguments: object) -> None:
+        pytest.fail("a role outside the cached set was planned")
+
+    monkeypatch.setattr(gate_cache, "plan", planned)
+    gate: Gate = {"name": role, "role": role, "command": ["tool", "."]}
+    group: Group = {"path": ".", "checks": [gate]}
+    for _ in range(2):
+        command = gate_cache.cached_command(
+            tmp_path, (group, gate), ["tool", "."], (tmp_path, None), False, 0.0
+        )
+        assert command == ["tool", "."]
+    assert gate_cache.DECISION.record is None
+
+
+PROBE = """
+import sys, threading
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import gate_runner
+loaded = ["gate_cache" in sys.modules]
+gate_runner.ROOT = Path(sys.argv[2])
+gate = {"name": "probe", "role": "format", "command": ["ruff", "format", "--check", "."]}
+group = {"path": ".", "checks": [gate]}
+gate_runner.run_gate(group, gate, 60, threading.Lock(), [group], None)
+loaded.append("gate_cache" in sys.modules)
+print(loaded)
+"""
+
+
+def test_a_hook_that_runs_no_cached_gate_never_loads_the_cache(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    hooks = Path(__file__).resolve().parents[1] / ".hooks"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    loaded = subprocess.run(
+        [sys.executable, "-c", PROBE, str(hooks), str(tmp_path)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()[-1]
+    assert loaded == "[False, False]"
+
+
+def test_a_change_behind_a_listed_link_runs_the_gate(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    hidden = runner.ROOT / "hidden"
+    hidden.mkdir()
+    (runner.ROOT / ".gitignore").write_text("hidden/\n")
+    (hidden / "real.py").write_text("R = 1\n")
+    (runner.ROOT / "d.py").symlink_to("hidden/real.py")
+    assert not semgrep.run(runner)
+    (hidden / "real.py").write_text("R = 2\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+
+
+def test_an_unchanged_scanned_link_skips_the_gate(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    (runner.ROOT / "d.py").symlink_to("a.py")
+    semgrep.sources = {**SOURCES, "d.py": SOURCES["a.py"]}
+    assert not semgrep.run(runner)
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 1
+
+
+def test_a_root_ignore_change_scans_a_sub_package_again(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    package = runner.ROOT / "pkg"
+    package.mkdir()
+    for name, text in SOURCES.items():
+        (package / name).write_text(text)
+    (package / "rules.yml").write_text("rules: []\n")
+    (runner.ROOT / ".semgrepignore").write_text("pkg/c.py\n")
+    group: Group = {"path": "pkg", "checks": [SECURITY]}
+
+    def run() -> bool:
+        return runner.run_gate(group, SECURITY, 60, threading.Lock(), [group], None)
+
+    assert not run()
+    assert not run()
+    assert len(semgrep.scans) == 1
+    (runner.ROOT / ".semgrepignore").write_text("")
+    assert not run()
+    assert len(semgrep.scans) == 2
+    assert semgrep.excluded() == []
+
+
+def test_a_docs_change_keeps_a_file_with_content_in_the_scan(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    (runner.ROOT / "__init__.py").write_text("")
+    semgrep.sources = {**SOURCES, "__init__.py": ""}
+    assert not semgrep.run(runner)
+    (runner.ROOT / "README.md").write_text("Notes\n")
+    assert not semgrep.run(runner)
+    assert len(semgrep.scans) == 2
+    assert sorted(semgrep.excluded()) == [
+        "--exclude=/__init__.py",
+        "--exclude=/b.py",
+        "--exclude=/c.py",
+    ]
+
+
+def test_freshness_of_a_workspace_member_runs_again_when_the_workspace_lockfile_changes(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = Freshness(runner, monkeypatch)
+    member = runner.ROOT / "member"
+    member.mkdir()
+    (member / "pyproject.toml").write_text("[project]\nname = 'member'\n")
+    assert not tree.run(runner, "member")
+    (runner.ROOT / "uv.lock").write_text("version = 2\n")
+    assert not tree.run(runner, "member")
+    assert tree.runs == 2
+
+
+@pytest.mark.parametrize(
+    "option", ["--baseline-commit=main", "--pro", "--project-root=sub"]
+)
+def test_a_scan_whose_result_reads_more_than_the_named_inputs_is_not_cached(
+    tmp_path: Path, option: str
+) -> None:
+    import gate_cache
+
+    with pytest.raises(ValueError, match="cannot name"):
+        gate_cache.rule_material([option, "--json"], tmp_path, "1.187.0")
+
+
+def test_a_skip_belongs_to_the_gate_run_that_decided_it(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    import gate_cache
+
+    assert not semgrep.run(runner)
+    (runner.ROOT / "coverage/semgrep.json").unlink()
+    group: Group = {"path": ".", "checks": [SECURITY]}
+    decided: list[bool] = []
+
+    def decide() -> None:
+        command = gate_cache.cached_command(
+            runner.ROOT,
+            (group, SECURITY),
+            list(semgrep.scans[0]),
+            (runner.ROOT, None),
+            False,
+            0.0,
+        )
+        decided.append(command is None)
+
+    other = threading.Thread(target=decide)
+    other.start()
+    other.join()
+    assert decided == [True]
+    assert not gate_cache.skipped()

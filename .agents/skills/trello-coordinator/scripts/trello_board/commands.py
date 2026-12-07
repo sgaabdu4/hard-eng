@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import board, claim, report, state
+from . import board, claim, health, report, state
 from .api import Client, Secrets, TokenRefused, TrelloError, redact
 from .config import (
     OPTIONAL_LISTS,
@@ -17,7 +17,14 @@ from .config import (
     refuse_wall,
     resolve_lists,
 )
-from .secrets import NAMES, Place, load_secrets, locate, save_secret
+from .secrets import (
+    SAVED_NAMES,
+    Place,
+    load_secrets,
+    locate,
+    save_secret,
+    tracker_token,
+)
 from .shapes import Json, Obj, obj, objs, parse_time, stamp, text
 
 WRITE_COMMANDS = (
@@ -224,6 +231,16 @@ def check(session: Session, args: argparse.Namespace) -> Obj:
     )
     result: Obj = {field: list(items) for field, items in report.build(context).items()}
     result["runId"] = session.run_id
+    result |= health.health_report(
+        session.config,
+        snapshot,
+        started,
+        session.place.root,
+        lambda card: [
+            n for _, n, done in checklist_items(session, card) if done != "complete"
+        ],
+        tracker_token(session.place.main),
+    )
     state.save_state(
         directory,
         {
@@ -726,7 +743,7 @@ def build_parser() -> tuple[
         subs[name] = commands.add_parser(name)
     subs["finish"].add_argument("run_id")
     subs["save-secret"] = commands.add_parser("save-secret")
-    subs["save-secret"].add_argument("name", choices=NAMES)
+    subs["save-secret"].add_argument("name", choices=SAVED_NAMES)
     subs["save-secret"].add_argument("file")
     for name in (
         "comment",
@@ -821,6 +838,7 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         if args.command in WRITE_COMMANDS and not args.dry_run:
             claim.require(place)
         return refusal_aware(args, place, secrets, config, "")
+    health.refuse_stale_checkout(place)
     run_id = state.take_lease(place.state, config.every_minutes)
     if run_id is None:
         return {"skipped": True}

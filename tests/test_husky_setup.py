@@ -281,14 +281,17 @@ def test_own_launchers_alone_need_no_shell_gate(
 
 
 def test_husky_update_succeeds_when_the_temporary_directory_is_a_symlink(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    own_temporary: Path,
 ) -> None:
     _, target, _ = release
     husky_project(target)
     add_origin(target)
     monkeypatch.setattr(update_runner.signal, "signal", Mock())
     symlinked = tmp_path / "symlinked-tmp"
-    symlinked.symlink_to(tmp_path / "tmp")
+    symlinked.symlink_to(own_temporary)
     monkeypatch.setenv("TMPDIR", str(symlinked))
     monkeypatch.setattr(tempfile, "tempdir", None)
     monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))

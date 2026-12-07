@@ -18,13 +18,27 @@ def base_element_hits(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     ]
 
 
-FIXED_ROLES = {
+CONTROL_ROLES = {
     "password field": ("PasswordField", "PasswordInput"),
     "search field": ("SearchField", "SearchBar", "SearchInput"),
     "empty state": ("EmptyState",),
     "error message": ("ErrorMessage", "FieldError"),
     "destructive confirm": ("ConfirmDialog", "ConfirmationDialog"),
 }
+LAYOUT_ROLES = {
+    "page frame": ("PageFrame", "PageShell", "PageLayout", "Page"),
+    "card": ("Card",),
+    "list card": ("ListCard",),
+    "form card": ("FormCard",),
+    "list with side panel": (
+        "SplitView",
+        "SidePanel",
+        "MasterDetail",
+        "ListWithSidePanel",
+    ),
+    "detail dialog": ("DetailDialog", "DetailModal"),
+}
+FIXED_ROLES = {**CONTROL_ROLES, **LAYOUT_ROLES}
 COMPONENT_EXPORT = re.compile(
     r"^export\s+(?:default\s+)?(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)",
     re.MULTILINE,
@@ -51,9 +65,18 @@ def library_parts(name: str, text: str) -> list[str]:
     return []
 
 
+def _layout_role_of(part: str) -> str | None:
+    best: tuple[int, str] | None = None
+    for role, words in LAYOUT_ROLES.items():
+        for word in words:
+            if part.endswith(word) and (best is None or len(word) > best[0]):
+                best = (len(word), role)
+    return best[1] if best else None
+
+
 def role_findings(parts: list[str]) -> list[str]:
     found = []
-    for role, words in FIXED_ROLES.items():
+    for role, words in CONTROL_ROLES.items():
         holders = sorted(
             {part for part in parts if any(word in part for word in words)}
         )
@@ -61,13 +84,25 @@ def role_findings(parts: list[str]) -> list[str]:
             found.append(
                 f"{role}: {len(holders)} library parts ({', '.join(holders)}). Keep one part for this control"
             )
+    by_layout: dict[str, set[str]] = {}
+    for part in parts:
+        if role := _layout_role_of(part):
+            by_layout.setdefault(role, set()).add(part)
+    for role in LAYOUT_ROLES:
+        holders = sorted(by_layout.get(role, ()))
+        if len(holders) > 1:
+            found.append(
+                f"{role}: {len(holders)} library parts ({', '.join(holders)}). Keep one part for this layout role"
+            )
     return found
 
 
 INDEX_NAME = "UI-LIBRARY.md"
-INDEX_HEAD = "# UI library\n\nOne section for each library entry of `ui_library`; one row for each part. Written by `python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by hand.\n"
+INDEX_HEAD = "# UI library\n\nOne section for each library entry of `ui_library`, grouped by atomic layer (`atom`, `molecule`, `organism`, `template`); one row for each part. Written by `python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by hand.\n"
 INDEX_ROW = re.compile(r"^- `([^`]+)` — ?(.*)$")
 INDEX_SECTION = re.compile(r"^## (.+)$")
+INDEX_LAYER = re.compile(r"^### (atom|molecule|organism|template)$")
+VARIANTS_TAG = re.compile(r"\s*\(variants: [^)]*\)$")
 
 
 def expected_index(texts: dict[str, str], library: list[str]) -> dict[str, list[str]]:
@@ -92,19 +127,64 @@ def read_index(text: str) -> dict[str, dict[str, str]]:
             section = heading[1].strip("`")
             found[section] = {}
         elif (row := INDEX_ROW.match(line)) and section:
-            found[section][row[1]] = row[2].strip()
+            found[section][row[1]] = VARIANTS_TAG.sub("", row[2].strip()).strip()
     return found
 
 
+def read_index_layers(text: str) -> dict[str, str]:
+    layers: dict[str, str] = {}
+    layer = ""
+    for line in text.splitlines():
+        if INDEX_SECTION.match(line):
+            layer = ""
+        elif heading := INDEX_LAYER.match(line):
+            layer = heading[1]
+        elif (row := INDEX_ROW.match(line)) and layer:
+            layers[row[1]] = layer
+    return layers
+
+
+def _part_meta(
+    texts: dict[str, str], entry: str, old_layers: dict[str, str]
+) -> dict[str, tuple[str, list[str]]]:
+    from ui_atomic import part_layer, part_variants
+
+    meta: dict[str, tuple[str, list[str]]] = {}
+    for name, text in sorted(texts.items()):
+        if not fnmatchcase(name, entry):
+            continue
+        variants = part_variants(text)
+        for part in library_parts(name, text):
+            if part not in meta:
+                layer = old_layers.get(part) or part_layer(name, part, text)
+                meta[part] = (layer, variants)
+    return meta
+
+
 def index_text(
-    texts: dict[str, str], library: list[str], old: dict[str, dict[str, str]]
+    texts: dict[str, str],
+    library: list[str],
+    old: dict[str, dict[str, str]],
+    old_layers: dict[str, str] | None = None,
 ) -> str:
+    from ui_atomic import LAYERS
+
     blocks = [INDEX_HEAD]
+    prior_layers = old_layers or {}
     for entry, parts in expected_index(texts, library).items():
-        rows = "".join(
-            f"- `{part}` — {old.get(entry, {}).get(part, '')}\n" for part in parts
-        )
-        blocks.append(f"## `{entry}`\n\n{rows}")
+        meta = _part_meta(texts, entry, prior_layers)
+        grouped: dict[str, list[str]] = {layer: [] for layer in LAYERS}
+        for part in parts:
+            layer, variants = meta.get(part, ("atom", []))
+            use = old.get(entry, {}).get(part, "")
+            suffix = f" (variants: {', '.join(variants)})" if variants else ""
+            grouped[layer].append(f"- `{part}` — {use}{suffix}\n")
+        sections = [
+            f"### {layer}\n{''.join(grouped[layer])}"
+            for layer in LAYERS
+            if grouped[layer]
+        ]
+        blocks.append(f"## `{entry}`\n\n" + "\n".join(sections))
     return "\n".join(blocks)
 
 
@@ -142,8 +222,22 @@ def write_index(root: Path) -> int:
 
     policy = load_policy(root)
     texts = owned_texts(root, text_files(root))
-    old = read_index(texts.get(INDEX_NAME, ""))
+    raw_index = texts.get(INDEX_NAME, "")
+    old = read_index(raw_index)
+    old_layers = read_index_layers(raw_index)
     (root / INDEX_NAME).write_text(
-        index_text(texts, policy["ui_library"] if policy else [], old)
+        index_text(texts, policy["ui_library"] if policy else [], old, old_layers)
     )
     return 0
+
+
+def box_findings(
+    texts: dict[str, str],
+    judged: list[str],
+    library: list[str],
+    token_files: set[str],
+    exempt_files: set[str],
+) -> list[str]:
+    from ui_atomic import box_findings as _box_findings
+
+    return _box_findings(texts, judged, library, token_files, exempt_files)

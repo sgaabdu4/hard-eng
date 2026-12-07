@@ -19,6 +19,7 @@ import ship_actions
 import ship_evidence
 import shipping
 import update_pr
+from conftest import plan_document
 
 VALID_BODY = """## Summary
 - Add GitLab shipping support.
@@ -801,3 +802,71 @@ def test_gitlab_local_body_file_and_mr_multi_error_reporting(
         ship_evidence.after_attachment_count(dup_after, ("gitlab.com", "acme/sub/app"))
         == 1
     )
+
+
+_GITLAB_DEFERRED = "N/A — user, review note 15: the calls are checked after the deploy."
+
+
+@pytest.mark.parametrize(
+    ("line", "stage", "whole", "refused"),
+    [
+        (_GITLAB_DEFERRED, "delivered", True, True),
+        (
+            "Passed — records service: one test row was read back.",
+            "delivered",
+            True,
+            False,
+        ),
+        (_GITLAB_DEFERRED, "ready", True, False),
+        (_GITLAB_DEFERRED, "delivered", False, False),
+    ],
+    ids=[
+        "deferred-run",
+        "passed-on-the-base-branch",
+        "ready-stage",
+        "base-plan-with-missing-sections",
+    ],
+)
+def test_gitlab_delivered_refuses_while_the_base_branch_plan_puts_the_real_run_off(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    line: str,
+    stage: str,
+    whole: bool,
+    refused: bool,
+) -> None:
+    """HE-REAL-SERVICE-RUN: the GitLab delivered stage reads the plan on the fetched base branch."""
+    repo, _, _, _ = gitlab_merge_world(tmp_path, monkeypatch)
+    plan = repo / "features" / "task" / "PLAN.md"
+    plan.parent.mkdir(parents=True)
+    old = "Real service: N/A — the fixture command calls no outside service."
+    text = plan_document() if whole else f"# Task\n## Verification\n{old}\n"
+    plan.write_text(text.replace(old, f"Real service: {line}"))
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "plan")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    pull, _ = gitlab_ship.fetch_gitlab_pull(
+        repo, "git.corp.example", "org/sub/repo", 19
+    )
+    policy = shipping.load_policy(repo, required=True)
+    assert policy is not None
+
+    def verify() -> None:
+        gitlab_ship._verify_gitlab_files(
+            repo,
+            pull,
+            policy,
+            plan,
+            stage,
+            "git.corp.example",
+            "org/sub/repo",
+            19,
+            [],
+            None,
+        )
+
+    if refused:
+        with pytest.raises(shipping.ShippingError, match="puts the real run off"):
+            verify()
+    else:
+        verify()

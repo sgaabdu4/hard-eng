@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from gate_config import JsonObject, JsonValue, json_file, repository_files
-from project_files import parse_project_text, read_project_file
+from local_stack_layout import local_appwrite_server
+from project_files import MCP_FILES, parse_project_text, read_project_file
 
 PATH_SEPARATOR = r"""(?:[/\\]+|['"]\s*/\s*['"])"""
 RETIRED_APPWRITE_REFERENCE = re.compile(
@@ -153,13 +154,7 @@ def existing_servers(root: Path, service: str) -> list[JsonObject]:
     from agy_plugins import plugin_mcp_files
 
     existing: list[JsonObject] = []
-    for name in (
-        ".mcp.json",
-        ".github/mcp.json",
-        ".codex/config.toml",
-        ".agents/mcp_config.json",
-        *plugin_mcp_files(root),
-    ):
+    for name in (*MCP_FILES, *plugin_mcp_files(root)):
         path = root / name
         if not path.exists():
             continue
@@ -187,10 +182,33 @@ def service_value(existing: list[JsonObject], variable: str) -> str | None:
     return values.pop() if values else None
 
 
+def known_value(
+    root: Path,
+    existing: list[JsonObject],
+    variable: str,
+    launcher: str,
+    *options: set[str],
+) -> str | None:
+    """The value an entry or the variable gives; with neither and no repository launcher, the deployed environment's file, then staging's, fills the gap."""
+    from env_config_values import deployed_url
+
+    value = service_value(existing, variable)
+    if value is not None or existing or repository_launcher(root, launcher):
+        return value
+    return deployed_url(root, *options)
+
+
 def appwrite_server(root: Path) -> JsonObject | None:
     """Reuse a known target; never default Cloud projects to API-key auth."""
     existing = existing_servers(root, "appwrite")
-    endpoint_value = service_value(existing, "APPWRITE_ENDPOINT")
+    endpoint_value = known_value(
+        root,
+        existing,
+        "APPWRITE_ENDPOINT",
+        "./scripts/appwrite-mcp",
+        {"appwrite", "endpoint"},
+        {"appwrite", "url"},
+    )
     launchers = {
         launcher
         for server in existing
@@ -365,12 +383,15 @@ def detected_servers(
         )
     if "Appwrite" in active:
         optional["Appwrite"] = appwrite_server(root)
+        optional["Appwrite-local"] = local_appwrite_server(root)
     if "Sentry" in active:
         optional["Sentry"] = sentry_server(root)
     if "Supabase" in active:
-        from supabase_setup import supabase_server
+        from supabase_setup import local_supabase_server, supabase_server
 
         optional["Supabase"] = supabase_server(root)
+        optional["Supabase-local"] = local_supabase_server(root)
+    active += [f"{service}-local" for service in ("Appwrite", "Supabase")]
     return {
         service.lower(): settings
         for service in active

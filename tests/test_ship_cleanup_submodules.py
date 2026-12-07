@@ -9,6 +9,11 @@ import ship_actions
 from shipping import Shipment, git
 
 
+@pytest.fixture(autouse=True)
+def own_browsers(own_browsers: Path) -> Path:
+    return own_browsers
+
+
 def _with_submodule(shipment: Shipment, tmp_path: Path) -> Shipment:
     module = tmp_path / "module"
     git(tmp_path, "init", "-q", str(module))

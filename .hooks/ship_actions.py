@@ -710,6 +710,23 @@ def unchanged_checkout(shipment: Shipment) -> None:
     index_lock = Path(git(target, "rev-parse", "--git-path", "index.lock").strip())
     if (target / index_lock).exists():
         raise ValueError("Cleanup preserves a task with an active Git index lock")
+    if kept := checkout_work(target):
+        raise ValueError(
+            "Cleanup preserves modified, untracked or ignored work: "
+            + ", ".join(kept_groups(kept))
+            + ". In that worktree, `git status --ignored --untracked-files=all` lists "
+            "each file under those paths. Delete the generated files that nobody "
+            "needs and move the others out of the worktree. Copy an edited tracked file "
+            "out, then undo its edit. Then run cleanup again."
+        )
+    if git(target, "rev-parse", "HEAD").strip() != shipment.head_sha:
+        raise ValueError("Cleanup preserves commits added after the verified PR")
+
+
+def checkout_work(target: Path) -> list[str]:
+    """Each changed, untracked or ignored path that is not a file Hard Eng or the local stack placed."""
+    from worktree_cleanup import STACK_STATE
+
     main = Path(worktrees(target)[0]["worktree"])
     own = placed_by_hard_eng(main, target)
     status = git(
@@ -724,24 +741,14 @@ def unchanged_checkout(shipment: Shipment) -> None:
     kept = [
         line[3:]
         for line in status.splitlines()
-        if line not in own | {COMPILED_HOOKS, PROOF_FOLDER}
+        if line not in own | STACK_STATE | {COMPILED_HOOKS, PROOF_FOLDER}
         and not line.startswith(folders)
     ]
     if PROOF_FOLDER in status.splitlines():
         kept += other_proof_files(target)
     for folder in folders:
         kept += changed_copies(main, target, folder[3:])
-    if kept:
-        raise ValueError(
-            "Cleanup preserves modified, untracked or ignored work: "
-            + ", ".join(kept_groups(kept))
-            + ". In that worktree, `git status --ignored --untracked-files=all` lists "
-            "each file under those paths. Delete the generated files that nobody "
-            "needs and move the others out of the worktree. Copy an edited tracked file "
-            "out, then undo its edit. Then run cleanup again."
-        )
-    if git(target, "rev-parse", "HEAD").strip() != shipment.head_sha:
-        raise ValueError("Cleanup preserves commits added after the verified PR")
+    return kept
 
 
 SUBMODULE_STATUS = re.compile(r"^(.)[0-9a-f]+ (.+?)(?: \(.*\))?$")
@@ -849,6 +856,9 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
     if tracking in references.splitlines():
         git(coordinator, "update-ref", "-d", tracking, shipment.head_sha)
     cleanup_guard(coordinator, shipment)
+    from worktree_cleanup import stop_stack, tidy
+
+    used = stop_stack(shipment.root, coordinator)
     # Git refuses any worktree with a submodule gitlink; the guard proved it clean.
     git(coordinator, "worktree", "remove", "--force", str(shipment.root))
     print(f"Removed task worktree {shipment.root}", flush=True)
@@ -860,6 +870,7 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
         shipment.head_sha,
     )
     print(f"Removed local task branch {shipment.branch}", flush=True)
+    tidy(coordinator, shipment.merged_sha or shipment.base, used)
 
 
 def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> Shipment:

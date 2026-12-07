@@ -12,13 +12,7 @@ from typing import NamedTuple, cast
 
 import look
 from challenge import git_text
-from decision_lines import (
-    DECISION,
-    DECISION_ROUTE,
-    folded,
-    has_real_day,
-    quoted_names,
-)
+from decision_lines import DECISION_ROUTE, folded, quoted_names, read_line
 from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
@@ -449,13 +443,13 @@ def owners(decisions: list[tuple[str, str]]) -> list[Owner]:
     """Each cited Decision line as its place, the exact names and routes of its choice, and whether its approval part holds a real date."""
     found: list[Owner] = []
     for place, line in decisions:
-        if match := DECISION.fullmatch(line):
+        if decision := read_line(line):
             found.append(
                 Owner(
                     place,
-                    quoted_names(match[1]),
-                    DECISION_ROUTE.findall(match[1]),
-                    has_real_day(match[2]),
+                    quoted_names(decision.choice),
+                    DECISION_ROUTE.findall(decision.choice),
+                    decision.dated,
                 )
             )
     return found

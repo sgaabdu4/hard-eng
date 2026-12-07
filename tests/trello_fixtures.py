@@ -1,18 +1,37 @@
 import dataclasses
 import importlib
 import json
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from conftest import add_origin, commit, git, init
-from trello_fakes import CONFIG, KEY, SCRIPTS, TOKEN, FakeTrello, Mods, Project
+from trello_fakes import CONFIG, KEY, NOW, SCRIPTS, TOKEN, FakeTrello, Mods, Project
 
 CLAIM_REF = "refs/trello-coordinator/claim"
 
 
 def load_claim() -> ModuleType:
     return importlib.import_module("trello_board.claim")
+
+
+def fixed_now() -> datetime:
+    return NOW
+
+
+def serve_pulls(
+    pulls: list[dict[str, object]],
+) -> Callable[[Path], list[dict[str, object]]]:
+    def read(_root: Path) -> list[dict[str, object]]:
+        return pulls
+
+    return read
+
+
+def load_health() -> ModuleType:
+    return importlib.import_module("trello_board.health")
 
 
 def origin_of(project: Project) -> Path:
@@ -67,6 +86,8 @@ def make_project(
     (main / ".env.trello.local").write_text(f"TRELLO_KEY={KEY}\nTRELLO_TOKEN={TOKEN}\n")
     commit(main, "fixture")
     add_origin(main)
+    monkeypatch.setattr(mods.state, "utc_now", fixed_now)
+    monkeypatch.setattr(load_claim(), "utc_now", fixed_now)
     place = importlib.import_module("trello_board.secrets").locate(main)
     assert load_claim().hold(place, mods.api.Secrets(KEY, TOKEN)) is None
     fake = FakeTrello(mods.api)
@@ -75,4 +96,5 @@ def make_project(
     monkeypatch.chdir(main)
     monkeypatch.setattr(mods.api, "transport", fake)
     monkeypatch.setattr(mods.api, "pause", waits.append)
+    monkeypatch.setattr(load_health(), "merged_pulls", serve_pulls([]))
     return Project(main, fake, mods, capsys, waits, real)

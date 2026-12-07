@@ -38,7 +38,7 @@ def _prove(root: Path, repository: str, run_id: int, sha: str) -> None:
     cache = Path(git(root, "rev-parse", "--git-path", "hard-eng-cited-runs").strip())
     if not cache.is_absolute():
         cache = root / cache
-    key = f"{repository} {run_id} {sha} {head}"
+    key = f"e2e {repository} {run_id} {sha} {head}"
     if cache.is_file() and key in cache.read_text().splitlines():
         return
     _ask_github(root, repository, run_id, sha)
@@ -94,3 +94,48 @@ def _ask_github(root: Path, repository: str, run_id: int, sha: str) -> None:
     policy = load_policy(root)
     assert policy is not None
     _checks(root, repository, sha, policy, False)
+    if _has_local_stack_job(root, policy["checks"]):
+        _e2e_ran(root, repository, run_id)
+
+
+def _has_local_stack_job(root: Path, checks: list[str]) -> bool:
+    from local_stack import E2E_STEP, JOB
+
+    step = f"name: {E2E_STEP}"
+    return JOB in checks or any(
+        step in path.read_text(errors="replace")
+        for path in (root / ".github/workflows").glob("*.y*ml")
+    )
+
+
+def _e2e_ran(root: Path, repository: str, run_id: int) -> None:
+    """The `local-stack` job skips its E2E step when nothing it covers changed, so a run counts only when that step passed."""
+    from local_stack import E2E_STEP, JOB
+    from shipping import ShippingError, _api_items
+
+    endpoint = f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100"
+    jobs = [
+        job
+        for job in _api_items(root, endpoint, "jobs", "jobs query")
+        if job.get("name") == JOB
+    ]
+    if not jobs:
+        raise ShippingError(f"the run has no `{JOB}` job, so its E2E suite never ran")
+    if jobs[0].get("conclusion") != "success":
+        raise ShippingError(
+            f"the `{JOB}` job did not run or did not pass, so its E2E suite is not proof"
+        )
+    steps = jobs[0].get("steps")
+    found = [
+        step
+        for step in (steps if isinstance(steps, list) else [])
+        if isinstance(step, dict) and step.get("name") == E2E_STEP
+    ]
+    if not found:
+        raise ShippingError(
+            f"the `{JOB}` job has no step `{E2E_STEP}`; keep that step name so the check can find the E2E run"
+        )
+    if found[0].get("conclusion") != "success":
+        raise ShippingError(
+            f"the `{JOB}` job skipped its step `{E2E_STEP}`; cite a run where the E2E suite ran"
+        )

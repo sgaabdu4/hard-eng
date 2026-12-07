@@ -16,24 +16,26 @@ Load matching owners before acting. Unlisted detail = read the owner, never infe
 | Deno 2 Edge Functions, `_shared/`, webhooks (`verify_jwt = false`), untrusted JSON parsing, cron/idempotency, `deno test` coverage | [edge-functions](references/edge-functions.md) |
 | Schema migrations, expand/contract drops, Supabase CLI v3, pgTAP tests, `supabase gen types typescript` | [migrations-and-testing](references/migrations-and-testing.md) |
 | Supabase MCP wiring (Cloud OAuth or self-hosted), optional SOPS + age secrets, GitHub Environments deploy, account handover | [deploy-and-mcp](references/deploy-and-mcp.md) |
+| Other Supabase product or debugging | [official](references/official/supabase/guide.md); ours: (safety) agent live work only via MCP, no agent production writes, CI deploys; [all differences](references/official-differences.md) |
+| Postgres locks, connections, types, partitions, monitoring | [official](references/official/supabase-postgres-best-practices/guide.md); ours: named columns, `(SELECT auth.uid())`, staged drops, (safety) no agent production changes; [all differences](references/official-differences.md) |
 
 ## Invariants
 
-1. **Indexed lookups + constant DB calls** — every hot lookup, filter, join, and RLS predicate uses an index (`O(log N)` B-tree; prove with `EXPLAIN (ANALYZE, BUFFERS)`), and each request collapses reads/writes into `O(1)` DB round trips (embedded selects, CTEs, or `SECURITY INVOKER` RPCs). See [query-optimization](references/query-optimization.md).
-2. **Explicit columns + keyset pagination** — name exact columns (`HE-HOT-PATH` refuses `SELECT *`, `.select()`, and `.select('*')`) and page growing lists with keyset cursors, never deep `OFFSET`.
+1. **Indexed lookups + constant DB calls** — every hot lookup, filter, join, RLS predicate uses an index (`O(log N)` B-tree), and each request collapses reads/writes into `O(1)` DB round trips (embedded selects, CTEs, or `SECURITY INVOKER` RPCs).
+2. **Explicit columns + keyset pagination** — name exact columns (`HE-HOT-PATH` refuses `SELECT *`, `.select()`, `.select('*')`) and page growing lists with keyset cursors, never deep `OFFSET`.
 3. **Preserve write intent + batch atomically** — batch bulk inserts/updates and use atomic SQL for concurrent counters; never route update-only writes through `upsert`.
-4. **RLS + InitPlan caching + invoker views** — enable RLS in the table's creation migration, bind explicit roles and privileges, wrap auth calls in `(SELECT ...)` (`uncached-rls-auth-sql`), and create Postgres views with `WITH (security_invoker = true)`. See [rls-and-auth](references/rls-and-auth.md).
-5. **Server-verified auth + modern keys** — keep `sb_secret_` server-only, base roles on indexed memberships or `app_metadata` (never `user_metadata`), and verify callers server-side via `getClaims`/`getUser`, never `getSession()`. See [rls-and-auth](references/rls-and-auth.md).
-6. **Deno 2 Edge Functions under strict gates** — use a Deno 2 workspace (`supabase/functions/deno.json` + `_shared/`) with committed `deno.lock` and validated untrusted JSON (`HE-UNTRUSTED-JSON`). See [edge-functions](references/edge-functions.md).
-7. **Expand/contract migrations + generated types** — put every DDL change in `supabase/migrations/`, stage drops/renames as expand/backfill/switch/contract, and mark generated types `linguist-generated=true` in `.gitattributes`. See [migrations-and-testing](references/migrations-and-testing.md).
-8. **Scoped MCP + CI-only deploys** — wire Cloud OAuth (`read_only=true`) or self-hosted `./scripts/supabase-mcp` with zero tracked secrets, and deploy only from CI. See [deploy-and-mcp](references/deploy-and-mcp.md).
+4. **RLS + InitPlan caching + invoker views** — enable RLS in the table's creation migration, bind explicit roles and privileges, wrap auth calls in `(SELECT ...)` (`uncached-rls-auth-sql`), and create Postgres views with `WITH (security_invoker = true)`.
+5. **Server-verified auth + modern keys** — keep `sb_secret_` server-only, base roles on indexed memberships or `app_metadata` (never `user_metadata`), and verify callers server-side via `getClaims`/`getUser`, never `getSession()`.
+6. **Deno 2 Edge Functions under strict gates** — use one Deno 2 workspace with committed `deno.lock` and validated untrusted JSON (`HE-UNTRUSTED-JSON`).
+7. **Expand/contract migrations + generated types** — put every DDL change in `supabase/migrations/`, stage drops/renames as expand/backfill/switch/contract, and mark generated types `linguist-generated=true` in `.gitattributes`.
+8. **Scoped MCP + CI-only deploys** — wire Cloud OAuth (`read_only=true`) or self-hosted `./scripts/supabase-mcp` with no tracked secrets, and deploy only from CI.
 
 ## SDK Routing
 
 | Runtime | Package | Notes |
 | --- | --- | --- |
 | Web JS/TS/React (SPA) | `@supabase/supabase-js` | `sb_publishable_` key only; relies on RLS. |
-| Next.js / SSR | `@supabase/ssr` + `@supabase/supabase-js` | Per-request cookie client; verify with `auth.getClaims()` / `auth.getUser()`. |
-| Edge Functions (Deno 2) | `npm:@supabase/supabase-js` in `deno.json` | Per-request user client (`Authorization` header) or dedicated `sb_secret_` client for webhooks/cron. |
-| Flutter / Dart | `supabase_flutter` | Initialize once; explicit `.select('cols')` + RLS. |
-| Python server / workers | `supabase` | Explicit column selects; use `sb_publishable_` + user JWT for user-scoped RLS calls, and `sb_secret_` only for trusted background/webhook jobs. |
+| Next.js / SSR | `@supabase/ssr` + `@supabase/supabase-js` | Per-request cookie client; verify per Invariant 5. |
+| Edge Functions (Deno 2) | `npm:@supabase/supabase-js` in `deno.json` | Per-request user client, or dedicated `sb_secret_` client for webhooks/cron. |
+| Flutter / Dart | `supabase_flutter` | Initialize once; relies on RLS. |
+| Python server / workers | `supabase` | Use `sb_publishable_` + user JWT for user-scoped RLS calls; `sb_secret_` only for trusted background/webhook jobs. |

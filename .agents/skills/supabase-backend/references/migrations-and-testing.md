@@ -19,7 +19,7 @@ Track every schema change in Git so staging, production, and fresh clones reprod
 
 - Pin the Supabase CLI version in CI (`supabase/setup-cli` with SHA-pinned action + explicit `version`).
 - CLI v3 flags and config:
-  - Pass `--remote="$SUPABASE_PROJECT_REF" --yes` directly (for example `supabase db push --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase functions deploy --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase secrets set --remote="$SUPABASE_PROJECT_REF" --env-file ... --yes`) — CLI v3 defaults `db push` to local without `--remote`, deprecates `--project-ref`, and requires `--yes` in non-interactive / agent runs. Prefer project-scoped access tokens over legacy account-wide tokens.
+  - Pass `--remote="$SUPABASE_PROJECT_REF" --yes` directly (for example `supabase db push --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase functions deploy --remote="$SUPABASE_PROJECT_REF" --yes`, `supabase secrets set --remote="$SUPABASE_PROJECT_REF" --env-file ... --yes`) — CLI v3 defaults `db push` to local without `--remote`, deprecates `--project-ref`, and requires `--yes` in non-interactive CI runs. Prefer project-scoped access tokens over legacy account-wide tokens.
   - `supabase/config.jsonc` (alongside `supabase/config.toml`) is detected by Hard Eng for conditional Supabase support.
   - Seed buckets and `[db.vault]` entries belong in declarative project config rather than manual dashboard clicks; never commit plaintext secrets in `config.toml` / `config.jsonc` (reference `env(VAR_NAME)` instead).
 
@@ -29,6 +29,7 @@ Prove RLS policies, triggers, unique constraints, and RPCs directly in Postgres 
 
 - Test **both** allow and deny cases for every role (`anon`, authenticated owner, authenticated non-owner, admin) using `set_config('request.jwt.claims', ...)` and `SET LOCAL ROLE authenticated`.
 - Run `supabase test db` in a **dedicated CI job** (after `supabase start`) rather than inside Hard Eng's local `pre-push` worktree hook, because `supabase start` binds fixed Docker ports that collide across concurrent local worktrees.
+- The app's local stack is `scripts/local-stack.sh` ([local stack](../../he/references/env-config.md#local-stack)): `supabase start`, then `supabase migration up`, because a second `supabase start` does not apply new migrations to an existing database. Its CI job runs it with the argument `e2e`, which runs the app's E2E suite against this stack; it never runs in `pre-push`.
 - Keep Edge Function unit tests fast and self-contained in `deno test` (pure handlers + injected fakes) so Hard Eng's pre-push and Stop checks stay quick; verify real Postgres/PostgREST/Auth contracts once against staging per `HE-REAL-SERVICE-RUN`.
 
 ## Generated database types

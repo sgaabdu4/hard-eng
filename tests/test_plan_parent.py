@@ -32,6 +32,12 @@ def check(root: Path) -> str:
     return validate_plans(root, base="HEAD", stage="Complete")
 
 
+def full_check(root: Path, stage: str = "Complete") -> str:
+    from change_size import judged_stage
+
+    return judged_stage(root, "HEAD", stage, quick=False)
+
+
 def test_a_complete_step_passes_while_its_parent_is_ready(
     repository: Path, completed_plan: str
 ) -> None:
@@ -457,3 +463,77 @@ def test_a_parent_that_waits_only_on_its_design_proof_holds_no_turn_once_a_step_
     )
     notice, unfinished = planning_feedback(repository, {PARENT})
     assert unfinished and "need not wait" in notice
+
+
+PROVEN = "- [x] The app works → `tests/test_app.py::test_works`"
+LATER = "- [ ] The app exports → `tests/test_app.py::test_exports`"
+FIXTURE_ROW = "- [x] Observe the configured command exit → N/A — fixture plan has no product test."
+
+
+def progress_branch(root: Path, completed_plan: str, parent_rows: str) -> None:
+    write(root, "tests/test_app.py", "def test_works():\n    pass\n")
+    parent = ready_plan(completed_plan).replace(
+        FIXTURE_ROW.replace("[x]", "[ ]"), parent_rows
+    )
+    step_branch(root, completed_plan, parent)
+    write(root, CHILD, with_parent(completed_plan.replace(FIXTURE_ROW, PROVEN)))
+
+
+def test_a_complete_step_with_its_parent_row_unticked_fails(
+    repository: Path, completed_plan: str
+) -> None:
+    progress_branch(
+        repository, completed_plan, f"{PROVEN.replace('[x]', '[ ]')}\n{LATER}"
+    )
+    with pytest.raises(
+        ValueError, match=f"Parent {PARENT} line .*proven by Complete steps; tick"
+    ):
+        full_check(repository)
+
+
+def test_the_quick_check_of_the_hooks_leaves_parent_progress_to_the_full_check(
+    repository: Path, completed_plan: str
+) -> None:
+    progress_branch(
+        repository, completed_plan, f"{PROVEN.replace('[x]', '[ ]')}\n{LATER}"
+    )
+    assert check(repository) == "Complete"
+
+
+def test_a_complete_step_with_its_parent_row_ticked_passes(
+    repository: Path, completed_plan: str
+) -> None:
+    progress_branch(repository, completed_plan, f"{PROVEN}\n{LATER}")
+    assert full_check(repository) == "Complete"
+
+
+def test_a_parent_row_that_only_an_open_step_names_stays_open(
+    repository: Path, completed_plan: str
+) -> None:
+    progress_branch(
+        repository, completed_plan, f"{PROVEN.replace('[x]', '[ ]')}\n{LATER}"
+    )
+    open_step = with_parent(ready_plan(completed_plan.replace(FIXTURE_ROW, PROVEN)))
+    write(repository, CHILD, open_step)
+    assert full_check(repository, "Ready") == "Ready"
+
+
+def test_a_ready_parent_judged_alone_fails_with_an_unticked_proven_row(
+    repository: Path, completed_plan: str
+) -> None:
+    progress_branch(repository, completed_plan, f"{PROVEN}\n{LATER}")
+    commit(repository, "step done, parent ticked")
+    stale = (
+        (repository / PARENT).read_text().replace(PROVEN, PROVEN.replace("[x]", "[ ]"))
+    )
+    write(repository, PARENT, stale)
+    with pytest.raises(ValueError, match="proven by Complete steps; tick"):
+        full_check(repository, "Ready")
+
+
+def test_a_parent_row_that_asks_for_more_than_the_step_proves_stays_open(
+    repository: Path, completed_plan: str
+) -> None:
+    staging = PROVEN.replace("[x]", "[ ]") + " run on the staging site"
+    progress_branch(repository, completed_plan, f"{staging}\n{LATER}")
+    assert full_check(repository) == "Complete"

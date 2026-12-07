@@ -89,6 +89,62 @@ ONE_TARGET = (
 )
 
 
+DEFERRED = re.compile(
+    r"(?i)\bafter\W+(?:\w+\W+){0,3}?(?:merg(?:e[sd]?|ing)|deploy\w*|releas(?:e[sd]?|ing)"
+    r"|launch\w*|go(?:es)?\s+live)\b"
+    r"|\b(?:on|at|during)\s+(?:the\s+)?(?:next\s+|first\s+)?deploy(?:ment)?\b"
+    r"|\bdeploy\s+(?:run|job|workflow|pipeline)\b"
+    r"|\bpost-(?:deploy|merge|release)\w*"
+    r"|\bonce\s+(?:it\s+is\s+|it's\s+)?(?:deployed|merged|released|live)\b"
+    r"|\bis\s+the\s+real\s+(?:[\w-]+\s+){0,3}?run\b"
+    r"|\blater\b(?!\s+(?:steps?|stages?|plans?|changes?|tasks?|PRs?|work|versions?)\b)"
+)
+
+
+def deferred_run(verification: str) -> str | None:
+    """The words of a `N/A — user` reason that put the real run off until a merge, deploy or later time."""
+    from plan_runs import REAL, USER_SKIP, run_line
+
+    try:
+        kind, text = run_line(verification, REAL, "Complete")
+    except ValueError:
+        return None
+    if kind != "N/A" or not USER_SKIP.match(text):
+        return None
+    found = DEFERRED.search(text)
+    return found[0] if found else None
+
+
+def deferred_problem(root: Path, plan: Path | None, base: str) -> str | None:
+    """Why delivery is not proven: the plan on the fetched base branch still puts the real run off."""
+    if plan is None:
+        return None
+    from plans import plan_sections
+    from shipping import git
+
+    name = plan.resolve().relative_to(root.resolve()).as_posix()
+    try:
+        text = git(root, "show", f"refs/remotes/origin/{base}:{name}")
+    except ShippingError:
+        return None
+    try:
+        verification = plan_sections(text).get("Verification", "")
+    except ValueError:
+        return None
+    words = deferred_run(verification)
+    if words is None:
+        return None
+    return (
+        f"the plan on {base} puts the real run off ('{words}'); run the changed "
+        "calls now in an approved test project, never production; change the "
+        "line to `Real service: "
+        "Passed — <service>: <what ran and what it returned>`, merge that plan "
+        f"change into {base} through a PR, then run ship again for this PR: "
+        "--stage delivered if --stage merge refused, else the stage that refused "
+        "(HE-REAL-SERVICE-RUN)"
+    )
+
+
 def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
     resolved_root = root.resolve()
     resolved_plan = plan.resolve()
@@ -104,10 +160,11 @@ def plan_target(root: Path, plan: Path) -> tuple[Path, str]:
         if validate_plan(resolved_plan) != "Complete":
             raise ShippingError("shipping requires a Complete plan")
         from plan_controls import plan_root, tracked_problem
+        from plan_runs import staging_skip_problem
 
         if problem := tracked_problem(
             resolved_plan.read_text(), plan_root(resolved_plan)
-        ):
+        ) or staging_skip_problem(resolved_plan):
             raise ShippingError(problem)
         sections = plan_sections(resolved_plan.read_text())
     except ShippingError:
@@ -294,6 +351,10 @@ def verify_stage_files_and_checks(
     """Verify delivered files and UI evidence before reading required CI checks; a release shows no screens, because each came in through a PR into the base that showed them."""
     from ship_record import route
 
+    if stage == "delivered" and (
+        problem := deferred_problem(root, plan, pull.base_ref)
+    ):
+        raise ShippingError(problem)
     files = delivered_files(root, pull, identity, policy, plan, stage)
     if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":
         _ui_evidence(root, pull, files, policy, plan, merged_sha)

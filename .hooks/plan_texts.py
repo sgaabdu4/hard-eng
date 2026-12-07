@@ -142,19 +142,18 @@ def answer_line_errors(content: str) -> list[str]:
 
 
 def decided_in(texts: list[tuple[str, str]]) -> list[str]:
-    """Each valid `Decision:` line in these plan texts as `<plan>:<line> owner decision :: <line>`, the form that the reviewer reads beside the declined findings."""
-    from decision_lines import scan_decisions
+    """Each `Decision:` line in these plan texts as `<plan>:<line> owner decision :: <line>`, the form that the reviewer reads beside the declined findings; raises on a line that look would refuse."""
+    from decision_lines import plan_decisions
 
     return [
-        f"{name}:{number} owner decision :: {line}"
+        f"{place} owner decision :: {line}"
         for name, text in texts
-        for number, line, match in scan_decisions(text)
-        if match
+        for place, line, _ in plan_decisions(name, text)
     ]
 
 
 def decided_places(texts: list[tuple[str, str]]) -> list[str]:
-    """The `file:line` of each valid `Decision:` line in these plan texts: a finding answers only by citing the line itself."""
+    """The `file:line` of each dated `Decision:` line in these plan texts: a finding answers only by citing the line itself, and only a line that look also applies answers it; a line that look refuses answers nothing here, and a new review refuses it."""
     if not texts:
         return []
     from decision_lines import scan_decisions
@@ -162,6 +161,6 @@ def decided_places(texts: list[tuple[str, str]]) -> list[str]:
     return [
         f"{name}:{number}"
         for name, text in texts
-        for number, _, match in scan_decisions(text)
-        if match
+        for number, _, decision in scan_decisions(text)
+        if decision and decision.dated
     ]

@@ -8,6 +8,8 @@ from .api import Secrets, TrelloError
 ENV_NAME = ".env.trello.local"
 STATE_FOLDER = "trello-coordinator"
 NAMES = ("TRELLO_KEY", "TRELLO_TOKEN")
+TRACKER_TOKEN = "SENTRY_ACCESS_TOKEN"
+SAVED_NAMES = (*NAMES, TRACKER_TOKEN)
 
 
 @dataclass(frozen=True)
@@ -114,3 +116,8 @@ def load_secrets(main: Path) -> Secrets:
     if missing:
         raise TrelloError(f"{ENV_NAME} does not set {', '.join(missing)}")
     return Secrets(values["TRELLO_KEY"], values["TRELLO_TOKEN"])
+
+
+def tracker_token(main: Path) -> str:
+    path = main / ENV_NAME
+    return parse_env(path.read_text()).get(TRACKER_TOKEN, "") if path.is_file() else ""

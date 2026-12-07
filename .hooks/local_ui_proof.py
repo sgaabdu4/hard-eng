@@ -258,13 +258,13 @@ def _single_local_look_problem(
     record: dict[str, object],
     path: Path,
     head: str,
-    expected_design: str,
+    design: tuple[str, bool],
     wanted: list[str],
     route_hashes: list[set[str]],
     native: bool,
     min_mtime_ns: int,
 ) -> tuple[str | None, set[str]]:
-    if problem := look_base_problem(record, head, expected_design, wanted):
+    if problem := look_base_problem(record, head, design, wanted):
         return problem, set()
     images = cast(list[dict[str, object]], record.get("images", []))
     opened = {str(item["sha256"]) for item in images if item.get("read") is True}
@@ -323,7 +323,7 @@ def _local_look_problem(
     files = record_files(root, head, evidence)
     if not files:
         return f"Look review: no record for {head[:12]}; run `python3 .hooks/hard-eng.py look <After images>`"
-    expected_design = look.design_hash(root)
+    design = look.design_state(root)
     wanted = [name for name, _ in usability_rules()]
     clean: list[tuple[int, set[str]]] = []
     stray: list[tuple[int, set[str]]] = []
@@ -333,7 +333,7 @@ def _local_look_problem(
             record,
             path,
             head,
-            expected_design,
+            design,
             wanted,
             route_hashes,
             native,
@@ -388,9 +388,10 @@ def _unchanged_routes(plan_text: str, reference: str) -> list[str]:
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
 
 
-def _local_visible_context(
+def local_visible_context(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> VisibleContext | None:
+    """Outside CI, the head, the base branch, the screen patterns, the changed files, the visible screen files and the candidates of a branch that changes screens; None when it changes none."""
     if in_ci():
         return None
     policy = _shipping_ui(root)
@@ -462,7 +463,7 @@ def local_ui_proof_problem(
     root: Path, base: str | None, changed_names: set[str] | None = None
 ) -> str | None:
     """Fast local check (zero extra git calls on the non-UI fast path) for visible UI changes at Complete; what the change still needs is read only past that path."""
-    context = _local_visible_context(root, base, changed_names)
+    context = local_visible_context(root, base, changed_names)
     if context is None:
         return None
     from ui_needs import needs_problem

@@ -1,0 +1,426 @@
+"""The rules of the end of a turn, loaded only when the last message or a changed plan holds a word that a rule needs; see `turn_text`."""
+
+import re
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from turn_text import HANDS, OFFERS
+
+SKIPS = (
+    ("waive", re.compile(r"\bwaiv(?:e|ing)\b"), re.compile(r"\bwaiv"), '"waive"'),
+    (
+        "N/A — user",
+        re.compile(
+            r"\bn/a\s*[—–-]+\s*user\b(?!\s+(?:request|story|stories|flow|data|input)\b)"
+        ),
+        re.compile(r"\bn/a\b|\bnot applicable\b"),
+        '"N/A" or "not applicable"',
+    ),
+    (
+        "excluded by the user",
+        re.compile(r"\bexcluded by the user"),
+        re.compile(r"\bexclud"),
+        '"exclude"',
+    ),
+)
+PARAGRAPH = re.compile(r"\n\s*\n")
+QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|`[^`\n]*`|^[ \t]*>[^\n]*$", re.MULTILINE)
+FIX = (
+    "Hard Eng: the last message of this turn hands work back to the person. Do "
+    "the work that it hands back, then end the turn again with a report. Ask the person "
+    "only for a secret, a sign-in, a payment, the approval of a step that is hard "
+    "to undo, a product choice that is the person's to make, or a fact that "
+    "changes the work and that you cannot find yourself. "
+    "Ask at most one question that needs a decision or a fact from the person, "
+    "even when several points below each need one: ask the one that matters most, "
+    "and the next one after the person answers."
+)
+DRAFT_INTRO = re.compile(
+    r"^[^\n]*\b(?:reply|respond)\b[^\n]*:[ \t]*\n(?:[ \t]*\n)*",
+    re.IGNORECASE | re.MULTILINE,
+)
+OTHER_HANDS = re.compile(r"\b(?:click|tap|merge)", re.IGNORECASE)
+FENCE_CLOSE = {
+    "```": re.compile(r"^[ \t]*```[^\n]*$", re.MULTILINE),
+    "~~~": re.compile(r"^[ \t]*~~~[^\n]*$", re.MULTILINE),
+}
+BLOCK_QUOTE = re.compile(r"(?:^[ \t]*>[^\n]*(?:\n|\Z))+", re.MULTILINE)
+SENTENCE_END = re.compile(r"[.!?](?:[\s\"”]|\Z)")
+CHECK_IN = re.compile(
+    r"(?:how\s+)?(?:are|were)\s+you\b|how\s+(?:do|did|have)\s+you\b"
+    r"|(?:how\s+)?is\s+everything\b",
+    re.IGNORECASE,
+)
+THING = re.compile(
+    r"\b(?:the|a|an|this|that|these|those|it|its|your|my|our|their|his|her|or|to)\b"
+    r"|\d",
+    re.IGNORECASE,
+)
+
+LEAD = r"(?:^|(?<!\d)[.!?:;]\s+|\n)\s*"
+THEN = r"(?:(?:then|now|just|first|next)\s+)?"
+STARTED = re.compile(LEAD + THEN + r"\Z")
+LISTED = re.compile(LEAD + r"(?:[-*+]|\d+[.)])\s+" + THEN + r"\Z")
+POLITE = re.compile(
+    r"(?:\b(?:please|kindly|can you|could you)|(?:^|[.!?:;,]\s+|\n\s*|\b(?:and|so|then"
+    r"|now)\s+)you(?:'ll| will| can| could| should| must| need to| have to)(?: (?:need "
+    r"to|have to|just|now|then|also|first))?)\s+\Z",
+    re.IGNORECASE,
+)
+WAITED = re.compile(r"\b(?:once|after|when|if) you(?:'ve| have)?\s+\Z", re.IGNORECASE)
+VERB = re.compile(
+    r"\b(?:click|tap|reply|respond|merge|clicked|tapped|replied|responded|merged)\b",
+    re.IGNORECASE,
+)
+MERGED = re.compile(
+    r"\s+(?:it|this|that|(?:the|this|that|your)\s+(?:pr|pull request|branch|change)|pr\b|pull request|#\d)",
+    re.IGNORECASE,
+)
+NOUNS = {
+    "click": {
+        "handler",
+        "handlers",
+        "event",
+        "events",
+        "target",
+        "targets",
+        "area",
+        "areas",
+        "through",
+        "tracking",
+        "listener",
+        "listeners",
+    },
+    "tap": {
+        "target",
+        "targets",
+        "area",
+        "areas",
+        "event",
+        "events",
+        "handler",
+        "handlers",
+        "bounds",
+    },
+    "reply": {"all", "text", "length", "for", "from", "draft"},
+    "respond": set(),
+}
+WORD = re.compile(r"[a-z0-9'-]+")
+KEPT_WORDS = frozenset(
+    [
+        "password",
+        "passwords",
+        "passcode",
+        "passcodes",
+        "passkey",
+        "passkeys",
+        "secret",
+        "secrets",
+        "keys",
+        "token",
+        "credential",
+        "credentials",
+        "2fa",
+        "mfa",
+        "otp",
+        "pin",
+        "login",
+        "oauth",
+        "captcha",
+        "payment",
+        "payments",
+        "pay",
+        "billing",
+        "invoice",
+        "purchase",
+        "subscription",
+        "delete",
+        "deletes",
+        "deleted",
+        "deleting",
+        "deletion",
+        "wipe",
+        "destroy",
+        "irreversible",
+        "permanent",
+        "permanently",
+        "revoke",
+    ]
+)
+KEPT_PHRASES = (
+    "api key",
+    "api-key",
+    "secret key",
+    "private key",
+    "access key",
+    "signing key",
+    "ssh key",
+    "license key",
+    "access token",
+    "auth token",
+    "api token",
+    "bearer token",
+    "one-time code",
+    "one-time password",
+    "verification code",
+    "pairing code",
+    "sign in",
+    "sign-in",
+    "signed in",
+    "signing in",
+    "log in",
+    "log-in",
+    "logged in",
+    "logging in",
+    "credit card",
+    "card details",
+    "be undone",
+    "force push",
+    "force-push",
+    "transfer ownership",
+    "drop the table",
+    "drop table",
+    "drop the database",
+    "drop database",
+)
+PATTERNS = {
+    "prose": re.compile(
+        r"^[ \t]*(```|~~~)[^\n]*\n.*?^[ \t]*\1[^\n]*$|^[ \t]*(?:>|#{1,6}\s)[^\n]*$"
+        r"|\*\*[^*\n]*\?\*\*(?=[ \t]*[^\s])|`[^`\n]*`|\"[^\"\n]*\"|“[^”\n]*”"
+        r"|\bhttps?://\S+",
+        re.MULTILINE | re.DOTALL,
+    ),
+    "sentence": re.compile(r"[^.!?\n]+[.!?]*"),
+    "user_skip": re.compile(
+        r"\bN/A\s*[—–-]+\s*user\s*,|\bexcluded by the user\b", re.IGNORECASE
+    ),
+    "offer": re.compile(
+        r"\b(?:(?:do you )?want me to|would you like me to|should (?:i|we)|"
+        r"shall (?:i|we)|do you want (?:me|us) to|ok(?:ay)? (?:if i|to)|"
+        r"can i go ahead)\b",
+        re.IGNORECASE,
+    ),
+    "offer_said": re.compile(
+        r"\blet me know if you(?:'d| would)? (?:want|like) me to\b", re.IGNORECASE
+    ),
+}
+
+
+def draft_end(message: str, at: int) -> int | None:
+    """The end of the quoted, fenced or block-quoted text that starts at `at`, or None when no such text starts there."""
+    lead = message[at:].lstrip(" \t")
+    start = len(message) - len(lead)
+    if lead[:3] in FENCE_CLOSE:
+        closing = FENCE_CLOSE[lead[:3]].search(message, message.find("\n", start) + 1)
+        return closing.end() if closing and message.find("\n", start) != -1 else None
+    if lead[:1] in ('"', "“"):
+        close = message.find('"' if lead[0] == '"' else "”", start + 1)
+        return close + 1 if close != -1 else None
+    if block := BLOCK_QUOTE.match(message, start):
+        return block.end()
+    return None
+
+
+def without_drafts(message: str) -> str:
+    """The message without each reply draft for someone else: a line that names a reply and ends with a colon, then a quoted, fenced or block-quoted text of at least eight words with a sentence end. A short fixed word, and a line that also asks for a click or a merge, stay."""
+    parts: list[str] = []
+    at = 0
+    for intro in DRAFT_INTRO.finditer(message):
+        if intro.start() < at or OTHER_HANDS.search(intro[0]):
+            continue
+        end = draft_end(message, intro.end())
+        if end is None:
+            continue
+        draft = message[intro.end() : end]
+        if len(WORD.findall(draft.lower())) < 8 or not SENTENCE_END.search(draft):
+            continue
+        parts += [message[at : intro.start()], "\n\n"]
+        at = end
+    return "".join([*parts, message[at:]])
+
+
+def check_in(sentence: str) -> bool:
+    """A short question about how the person is (`How are you holding up?`), which asks for no decision: it starts with `are you`, `how do you` or `is everything`, has at most eight words, and names no thing, choice or step."""
+    lowered = sentence.strip(" \t*_-#>").lower()
+    return (
+        CHECK_IN.match(lowered) is not None
+        and len(WORD.findall(lowered)) <= 8
+        and THING.search(lowered) is None
+    )
+
+
+def prose(message: str) -> str:
+    """The message without code, quotes, block quotes and links: words the turn says itself."""
+    return PATTERNS["prose"].sub(" ", message)
+
+
+def kept(paragraph: str) -> bool:
+    """A paragraph that names a secret, a sign-in, a payment or a step that is hard to undo may ask the person."""
+    lowered = paragraph.lower()
+    return not KEPT_WORDS.isdisjoint(WORD.findall(lowered)) or any(
+        phrase in lowered for phrase in KEPT_PHRASES
+    )
+
+
+def hands_back(part: str) -> bool:
+    """True when the paragraph asks the person to click, tap, reply or merge: the verb starts a sentence or a list item, follows `please` or `you can`, or follows `once you`; a past form counts only after `once you`."""
+    for found in VERB.finditer(part):
+        verb, at, end = found[0].lower(), found.start(), found.end()
+        reach = max(0, at - 80)
+        if WAITED.search(part, reach, at):
+            return True
+        if verb.endswith("ed"):
+            continue
+        if verb == "merge":
+            if MERGED.match(part, end) and (
+                STARTED.search(part, reach, at) or POLITE.search(part, reach, at)
+            ):
+                return True
+            continue
+        following = part[end : end + 30].split()
+        if following and following[0].lower().strip(".,;:") in NOUNS[verb]:
+            continue
+        if any(lead.search(part, reach, at) for lead in (STARTED, LISTED, POLITE)):
+            return True
+    return False
+
+
+def turn_problems(
+    message: str,
+    person: Callable[[], str | None] = lambda: None,
+    refused: Callable[[], bool] = lambda: False,
+) -> list[str]:
+    """The problems of the last message; `person` gives the person's words, read only when the message offers a skip; `refused` says whether Hard Eng refused a merge of the agent in this session, read only when a paragraph asks the person to merge."""
+    message = without_drafts(message)
+    lowered = message.lower()
+    found = PATTERNS
+    text = prose(message)
+    paragraphs = PARAGRAPH.split(text)
+    problems: list[str] = []
+    handing = [
+        part
+        for part in paragraphs
+        if any(word in part.lower() for word in HANDS)
+        and hands_back(part)
+        and not kept(part)
+    ]
+    if handing and (
+        not all("merge" in part.lower() for part in handing) or not refused()
+    ):
+        problems.append(
+            "The last message asks the person to click a control, to merge, or to "
+            "reply with a fixed word such as `go`. First find the step that the "
+            "click, the merge or the reply starts.\n"
+            "  - A step that is hard to undo, such as a merge or a deploy: take it "
+            "yourself only when a message from the person in this session names "
+            "that step and approves it (`merge it when checks pass`), or when a "
+            "project rule lets you take that kind of step without asking. When "
+            "neither is true, end your report with one question that names the "
+            "step, such as `Do you approve the merge of PR 12?`. Do not ask for a "
+            "fixed reply word.\n"
+            "  - Any other step: take it yourself now, with a command, or with the "
+            "browser or device tools for a click.\n"
+            "  - A step that you are allowed to take, but no tool you have can click its "
+            "control: say in your report which control it is and what stops you. Do not ask the person to "
+            "click it, unless it is a sign-in, a secret or a payment."
+        )
+    questions = [
+        sentence
+        for sentence in found["sentence"].findall(text)
+        if sentence.rstrip(" \t*_)]").endswith("?")
+        and not sentence.lstrip(" \t-*").lower().startswith("or ")
+        and not check_in(sentence)
+    ]
+    if (count := len(questions)) > 1:
+        problems.append(
+            f"The last message asks {count} questions that need a decision or a "
+            "fact from the person. Find each answer that you can find yourself. "
+            "Of the questions left, ask only the one that matters most. Ask the "
+            "next one after the person answers. A short question about how the "
+            "person is, such as `How are you holding up?`, is not counted."
+        )
+    offers = [
+        sentence
+        for part in paragraphs
+        if any(word in part.lower() for word in (*OFFERS, "let me know"))
+        and not kept(part)
+        for sentence in found["sentence"].findall(part)
+        if (found["offer"].search(sentence) and sentence.rstrip().endswith("?"))
+        or found["offer_said"].search(sentence)
+    ]
+    if offers:
+        problems.append(
+            "The last message offers a step instead of doing it: "
+            f'"{" ".join(offers[0].split())}" When the step is part of what the '
+            "person asked for and is not hard to undo, do it now; it needs no new "
+            "approval. When it is part of the request and hard to undo, do it only "
+            "when the person approved it in this session or a project rule allows "
+            "it. Else end your report with one question that asks for approval. "
+            "When it is not part of the request, name it in your report as a "
+            "suggestion, without a question."
+        )
+    plain = QUOTED.sub(" ", lowered)
+    offered = [name for name, said, _, _ in SKIPS if said.search(plain)]
+    words = person() if offered else None
+    if words is not None and (
+        unsaid := [
+            f'uses the word "{name}", and no message from the person in this '
+            f"session holds {own}"
+            for name, _, first, own in SKIPS
+            if name in offered and not first.search(words)
+        ]
+    ):
+        problems.append(
+            "The last message offers a skip that the person did not ask for: it "
+            + "; ".join(unsaid)
+            + ". Do not offer the skip in other words either. Do the work, or "
+            "report what blocks it."
+        )
+    return problems
+
+
+def plan_problems(
+    root: Path, base: str, names: list[str], person: Callable[[], str | None]
+) -> list[str]:
+    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words."""
+    from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
+    from plans import is_plan_path
+
+    skips = PATTERNS["user_skip"]
+    added: list[tuple[str, str]] = []
+    for name in names:
+        path = root / name
+        if not is_plan_path(Path(name)) or not path.is_file():
+            continue
+        text = path.read_text(errors="replace")
+        if not skips.search(text):
+            continue
+        blob = f"{base}:{name}"
+        shown = subprocess.run(
+            ["git", "show", blob],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        before = set(shown.stdout.splitlines()) if shown.returncode == 0 else set()
+        added += [
+            (name, line.strip())
+            for line in text.splitlines()
+            if skips.search(line) and line not in before
+        ]
+    if not added or (words := person()) is None:
+        return []
+    return [
+        f"{name}: the line `{line[:80]}` says that the person decided a skip, "
+        "but no words in double quotes in it come from the person's messages in "
+        "this session. This check reads only this session."
+        + skip_cases(skip_kind(line))
+        for name, line in added
+        if not any(
+            " ".join((a or b).split()).lower() in words
+            for a, b in PERSON_QUOTE.findall(line)
+        )
+    ]

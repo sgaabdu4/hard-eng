@@ -68,6 +68,12 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "ui-library", help="Write UI-LIBRARY.md from the ui_library folders"
     ).add_argument("--write", action="store_true", required=True)
+    e2e_cleanup = add_parser(
+        "e2e-cleanup", help="Check that no tagged E2E leftovers remain"
+    )
+    e2e_cleanup.add_argument("--run-id", default=None)
+    e2e_tag = add_parser("e2e-tag", help="Print a run-scoped tag for E2E-created rows")
+    e2e_tag.add_argument("--run-id", default=None)
     pr_text = add_parser("pr-text", help="Run the CI PR text check on a PR or file")
     pr_text.add_argument("--pr", help="PR URL or number")
     pr_text.add_argument(
@@ -101,6 +107,15 @@ def add_text_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser(
         "env-config",
         help="Check modular per-environment config, secret hygiene, and config owners (HE-ENV-CONFIG)",
+    )
+    stack = add_parser(
+        "local-stack",
+        help="Check the running local backend against environments/local.json, tell CI whether a change needs it, or write the missing start script and CI job (HE-ENV-CONFIG)",
+    )
+    stack.add_argument("action", choices=["smoke", "changed", "write"])
+    stack.add_argument("--base", help="Git base for `changed`")
+    stack.add_argument(
+        "--supabase-status", help="Output of `supabase status -o json`; - reads stdin"
     )
 
 
@@ -263,6 +278,7 @@ IMPACT_BASE = (
     "          BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha"
     " || github.event.before }}\n"
 )
+IMPACT_TOKEN = "          GH_TOKEN: ${{ github.token }}\n"
 OLD_OUTPUT = "      runner: ${{ steps.impact.outputs.runner }}\n"
 OLD_FALLBACK = '|| echo runner=ubuntu-latest >> "$GITHUB_OUTPUT"'
 FALLBACK = "|| printf 'runner=ubuntu-latest\\napple=true\\n' >> \"$GITHUB_OUTPUT\""
@@ -274,7 +290,7 @@ RUNNER_JOB = (
     + "      apple: ${{ steps.impact.outputs.apple }}\n    steps:\n%s"
     + "      - name: Choose the runner\n        id: impact\n        env:\n"
     + IMPACT_BASE
-    + "          GH_TOKEN: ${{ github.token }}\n"
+    + IMPACT_TOKEN
     + '        run: python3 .hooks/hard-eng.py impact --base "$BASE_SHA" >> "$GITHUB_OUTPUT" '
     + FALLBACK
     + "\n\n"
@@ -793,3 +809,32 @@ def called_gap(loaded: dict[str, object], name: str) -> str | None:
         else:
             return ""
     return found
+
+
+def migrate_impact_token(content: str) -> str:
+    """Give the impact step the token it needs to find an already-proven change."""
+    start = content.find("        id: impact\n")
+    if start < 0:
+        return content
+    end = content.find("      - ", start)
+    end = len(content) if end < 0 else end
+    step = content[start:end]
+    if IMPACT_TOKEN in step or IMPACT_BASE not in step:
+        return content
+    step = step.replace(IMPACT_BASE, IMPACT_BASE + IMPACT_TOKEN, 1)
+    return content[:start] + step + content[end:]
+
+
+DOCS_SCAN = "      - name: Run the secret scan for docs-only changes\n"
+MISE_TOKEN = "          GITHUB_TOKEN: ${{ github.token }}\n"
+
+
+def migrate_docs_token(content: str) -> str:
+    """mise reads GITHUB_TOKEN, not GH_TOKEN; without it runners hit the anonymous limit."""
+    start = content.find(DOCS_SCAN)
+    end = content.find("      - ", start + 1)
+    step = content[start:end]
+    if start < 0 or end < 0 or "GITHUB_TOKEN:" in step or IMPACT_TOKEN not in step:
+        return content
+    step = step.replace(IMPACT_TOKEN, IMPACT_TOKEN + MISE_TOKEN, 1)
+    return content[:start] + step + content[end:]

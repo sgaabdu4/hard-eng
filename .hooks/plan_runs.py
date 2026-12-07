@@ -1,6 +1,7 @@
 """The E2E and Real service lines of a plan's Verification section; the form proves no truth."""
 
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,10 +12,67 @@ NO_EVIDENCE = re.compile(r"(?i)^(pending|none|blocked|n/a)\b")
 DEPLOY_TARGET = re.compile(r"(?im)^\s*(?:[-*+]\s+)?Delivery target:\s*Deploy\s*$")
 SERVICE_FIRST = re.compile(r"[^:]*\S: \S")
 USER_SKIP = re.compile(r"(?i)user, (?:[^:]|:(?=\S))*?\S: \S")
+PERSON_QUOTE = re.compile(r"\"([^\"\n]{3,})\"|“([^”\n]{3,})”")
+E2E_LINE = re.compile(r"(?:[\W_]|\[[ x]\])*e2e\b", re.IGNORECASE)
+SKIPS = {
+    "Real service": (
+        "the line",
+        "Real service: N/A — user, this session: <reason>, ",
+        (
+            "Set the line to `Real service: Required — <service>: <the calls that "
+            "will run>`, and do the run with a test account that the person "
+            "approved. With no such account, ask the person for one."
+        ),
+    ),
+    "E2E": (
+        "the line",
+        "E2E: N/A — user, this session: <reason>, ",
+        "Set the line to `E2E: Required — <the journey>`, and run the journey.",
+    ),
+    "source": (
+        "the entry",
+        "<the source>, <the part> not read, excluded by the user, ",
+        (
+            "Read the excluded part in full, and change the entry to "
+            "`<the source>, read in full`."
+        ),
+    ),
+}
+
+
+def skip_kind(line: str) -> str:
+    """Which skip a plan line holds: `source` for an excluded source, else the E2E or Real service line."""
+    if "excluded by the user" in line.lower():
+        return "source"
+    return "E2E" if E2E_LINE.match(line) else "Real service"
+
+
+def skip_cases(kind: str) -> str:
+    """What to do with a skip that quotes none of the person's words; `kind` is `Real service`, `E2E` or `source`."""
+    thing, start, work = SKIPS[kind]
+    return (
+        "\n  - The person decided the skip in this session: write "
+        f'{thing} as `{start}"<the person\'s words>"`. For a short answer such as '
+        f'`yes`, write `{start}asked "<your question>", the user said "yes"`. Copy '
+        "the person's words and your question exactly as they were written."
+        "\n  - The person decided it in another place, such as an earlier chat, "
+        f"or you cannot tell: do not change {thing} before the person answers. Ask "
+        "the person to confirm the skip. Use one question for all the skips and "
+        f"exclusions of the plan that need this. After a yes, write {thing} as "
+        "above. After a no, do the work."
+        f"\n  - The person did not decide it: do the work. {work}"
+        "\n  Never give words as the person's that the person did not write."
+    )
+
+
 ONLY_PLACEHOLDER = re.compile(r"(?i)(?:pending|none|blocked|n/a)\W*")
 NOT_REAL = re.compile(
     r"(?i)\b(?:fakes?|faked|mocks?|mocked|stubs?|stubbed|test doubles?|in-memory)\b"
 )
+TEST_ENVIRONMENTS = "environments"
+NOT_TEST_PROJECTS = frozenset({"local", "production", "prod", "live", "schema"})
+HOOK_COMMANDS = frozenset({"stop", "session", "pre-push"})
+HOOK_FLAGS = frozenset({"--quick", "--commit-secrets"})
 E2E = "E2E"
 REAL = "Real service"
 REAL_HELP = (
@@ -22,8 +80,9 @@ REAL_HELP = (
     "calls that will run>`, `Real service: Passed — <service>: <what ran and what "
     "the service returned>` or `Real service: N/A — <reason that the change calls "
     "no outside service>`. With no approved test account, keep Required, set the "
-    "plan to Draft and ask the user. If the user decides to skip the run, write "
-    "`Real service: N/A — user, <place of the decision>: <reason>`"
+    "plan to Draft and ask the user for one. If the user decides to skip the run, write "
+    "`Real service: N/A — user, this session: <reason>, \"<the person's "
+    'own sentence from this session that decides the skip>"`'
 )
 FORMS = {
     E2E: (
@@ -34,7 +93,7 @@ FORMS = {
     ),
     REAL: (
         ("Required", "Passed", "N/A"),
-        "the real run, or the reason that the change calls no outside service",
+        "see the forms below",
         "run the changed calls one time against the real service and record Passed evidence",
         "what ran against the real service and what it returned",
     ),
@@ -46,7 +105,7 @@ def run_line(verification: str, name: str, status: str) -> tuple[str, str]:
     match = RUN_LINE.fullmatch(plans.field(verification, name))
     if match is None or match[1] not in kinds:
         raise ValueError(
-            f"plan {name} needs {', '.join(kinds[:-1])} or {kinds[-1]} — {needs}"
+            f"plan {name} needs {', '.join(kinds[:-1])} or {kinds[-1]}: {needs}"
         )
     if status == "Complete" and match[1] == "Required":
         raise ValueError(f"complete plan {name} is still Required; {run}")
@@ -57,6 +116,79 @@ def run_line(verification: str, name: str, status: str) -> tuple[str, str]:
             f"delivery {name} requires Delivery target: Deploy and configured delivery checks"
         )
     return match[1], match[2]
+
+
+def staging_names(root: Path) -> dict[str, str]:
+    """Each service key of a test or staging environment file, mapped to that file: a service key holds an object with a set value."""
+    import json
+
+    named: dict[str, str] = {}
+    folder = root / TEST_ENVIRONMENTS
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+        if path.stem in NOT_TEST_PROJECTS or path.stem.endswith(".schema"):
+            continue
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, UnicodeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        file = f"{TEST_ENVIRONMENTS}/{path.name}"
+        for key, value in data.items():
+            if isinstance(value, dict) and any(
+                v not in (None, "") for v in value.values()
+            ):
+                named.setdefault(key.lower(), file)
+    return named
+
+
+def _skipped_test_project(text: str, plan: Path) -> tuple[str, str] | None:
+    from plan_controls import plan_root
+
+    root = plan_root(plan)
+    named = staging_names(root) if root is not None else {}
+    words = "".join(c if c.isalnum() or c in "_-" else " " for c in text).split()
+    for word in words:
+        if (file := named.get(word.lower())) is not None:
+            return word, file
+    return None
+
+
+def staging_skip_problem(plan: Path) -> str | None:
+    """Why a user skip of the real-service run is refused: a file in environments/ names a test project for that service."""
+    from plans import plan_sections
+
+    try:
+        verification = plan_sections(plan.read_text()).get("Verification", "")
+        kind, text = run_line(verification, REAL, "Complete")
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if kind != "N/A" or not USER_SKIP.match(text):
+        return None
+    if (hit := _skipped_test_project(text, plan)) is None:
+        return None
+    return (
+        f"{REAL} N/A — user names {hit[0]}, and {hit[1]} names a test "
+        "project for it; run the changed calls there and write Passed. If that file "
+        "points at production, move it into production.json and update each "
+        "reader of the old file name. While a test project "
+        "for this service exists, a user skip of the service is refused "
+        "(HE-REAL-SERVICE-RUN)"
+    )
+
+
+def staging_skip_check(root: Path, changed: set[str]) -> None:
+    """The full check refuses each changed plan whose user skip names a service with a test project; the quick check behind the Stop hook leaves it out."""
+    from plans import is_plan_path
+
+    problems = [
+        f"{name}: {problem}"
+        for name in sorted(changed)
+        if is_plan_path(Path(name)) and (root / name).is_file()
+        if (problem := staging_skip_problem(root / name)) is not None
+    ]
+    if problems:
+        raise ValueError("\n".join(problems))
 
 
 def real_service(verification: str, status: str) -> None:
@@ -71,6 +203,20 @@ def real_service(verification: str, status: str) -> None:
         raise ValueError(f"plan {REAL} {kind} needs the name of the service first")
     if kind == "Passed" and ONLY_PLACEHOLDER.fullmatch(text.partition(": ")[2]):
         raise ValueError(f"plan {REAL} Passed needs {FORMS[REAL][3]}")
+
+
+def unquoted_skip(verification: str, name: str) -> bool:
+    """True when the line is a skip that the user decided and quotes none of the person's words."""
+    try:
+        match = RUN_LINE.fullmatch(plans.field(verification, name))
+    except ValueError:
+        return False
+    return bool(
+        match
+        and match[1] == "N/A"
+        and USER_SKIP.match(match[2])
+        and not PERSON_QUOTE.search(match[2])
+    )
 
 
 def run_errors(
@@ -88,6 +234,16 @@ def run_errors(
     except ValueError as error:
         if age is None or age():
             errors.append(f"Verification: {error}; {REAL_HELP} (HE-REAL-SERVICE-RUN)")
+    skipped: list[str] = (
+        [] if legacy else [n for n in (E2E, REAL) if unquoted_skip(verification, n)]
+    )
+    if skipped and (age is None or age()):
+        errors.append(
+            f"Verification: plan {skipped[0]} says that the user decided the skip, "
+            "but it quotes none of the person's words:"
+            f"{skip_cases(skipped[0])}"
+            + (" (HE-REAL-SERVICE-RUN)" if skipped[0] == REAL else "")
+        )
     return errors
 
 
@@ -208,6 +364,7 @@ def active_plan_errors(
         plans.newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
     errors.extend(_answer_errors(content, changed, soft))
+    errors.extend(_journey_errors(path, content, changed, soft))
     if status == "Complete":
         if any(
             marker.lower() != "x" for marker in plans.CHECKBOX_LABEL.findall(content)
@@ -243,3 +400,23 @@ def cited_run_errors(path: Path, verification: str) -> list[str]:
             f"Verification: plan E2E cites a CI run, and the plan is in no checkout: {error}"
         ]
     return [f"Verification: {error}" for error in ci_run_errors(root, text)]
+
+
+def _journey_errors(
+    path: Path, content: str, changed: bool, soft: Callable[[], bool] | None
+) -> list[str]:
+    if not (changed and "\nJourneys:" in content and plan_rules_run()):
+        return []
+    from local_stack_layout import plan_stack_root
+
+    if plan_stack_root(path) is None:
+        return []
+    from plan_e2e import journey_row_errors
+
+    return journey_row_errors(path, content, soft)
+
+
+def plan_rules_run() -> bool:
+    """The stack plan rules read files, so only a full check runs them, never a hook process (Stop, session, pre-push) or a `--quick` or `--commit-secrets` check; the hooks already load this module."""
+    command = {Path(sys.argv[0]).name, *sys.argv[1:2]}
+    return not (HOOK_COMMANDS & command or HOOK_FLAGS & set(sys.argv))

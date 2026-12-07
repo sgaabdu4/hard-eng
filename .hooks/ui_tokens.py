@@ -80,6 +80,12 @@ GROUP_KINDS = ("c", "s", "r", "t")
 NOT_ALNUM = re.compile(r"[^a-z0-9]")
 DESIGN_NAME = "DESIGN.md"
 SCALE_GROUPS = ("spacing", "rounded")
+LAYOUT_CHOICES = {
+    "list": ("card", "bare"),
+    "detail": ("dialog", "page"),
+    "form": ("beside", "above"),
+}
+LAYOUT_KEYS = ("content_max", "list", "detail", "form")
 MIN_SCALE_STEPS = 4
 COMPONENT_SCALES = {"rounded": "rounded", "padding": "spacing"}
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
@@ -317,7 +323,7 @@ def other_group_lengths(groups: dict[str, dict[object, object]]) -> set[float]:
     return {
         length
         for group, members in groups.items()
-        if group not in ("colors", "spacing", "rounded", "typography")
+        if group not in ("colors", "spacing", "rounded", "typography", "layout")
         for value in members.values()
         if (length := length_px(str(value))) is not None
     }
@@ -354,7 +360,7 @@ def design_facts(data: dict[str, object]) -> Facts:
     lengths |= {
         length
         for group, members in groups.items()
-        if group != "colors"
+        if group not in ("colors", "layout")
         for length in unit_lengths(members)
     }
     typography_facts(
@@ -398,10 +404,14 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
         f"the {DESIGN_NAME} length {length_label(value, [front[1]])} is missing from the token files"
         for value in sorted(doc.lengths - code.lengths)
     ]
+    layout_lengths = unit_lengths(values.get("layout"))
     found += [
         f"a token length {length_label(value, token_texts)} is missing from {DESIGN_NAME}"
         for value in sorted(
-            code.lengths - doc.lengths - (bare - css_lengths(token_texts))
+            code.lengths
+            - doc.lengths
+            - layout_lengths
+            - (bare - css_lengths(token_texts))
         )
     ]
     found += [
@@ -417,7 +427,7 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
             found.append(
                 f"the token {key[1]} is {describe(min(code.named[key]))} but {DESIGN_NAME} says {describe(min(doc.named[key]))}"
             )
-    return found + scale_findings(values, token_texts)
+    return found + scale_findings(values, token_texts) + layout_findings(values)
 
 
 def scale_lengths(group: object) -> set[float]:
@@ -540,3 +550,44 @@ def describe(value: str) -> str:
         digits = value[1:]
         return "#" + digits[:6] + (digits[6:] if digits[6:] != "ff" else "")
     return f"{value[1:]}px"
+
+
+def _positive_px(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    hit = CSS_LENGTH.fullmatch(str(value).strip().strip("\"'"))
+    if not hit or hit[2] != "px":
+        return None
+    px = float(hit[1])
+    return px if px > 0 else None
+
+
+def layout_findings(data: dict[str, object]) -> list[str]:
+    group = data.get("layout")
+    if not isinstance(group, dict):
+        return [
+            (
+                f"{DESIGN_NAME} has no `layout` group; add it with content_max (px), "
+                "list (card or bare), detail (dialog or page), and form (beside or above)"
+            )
+        ]
+    missing = [key for key in LAYOUT_KEYS if key not in group or group[key] is None]
+    found: list[str] = []
+    if missing:
+        found.append(f"{DESIGN_NAME} `layout` group is missing: {', '.join(missing)}")
+    if (
+        "content_max" in group
+        and group["content_max"] is not None
+        and _positive_px(group["content_max"]) is None
+    ):
+        found.append(
+            f"{DESIGN_NAME} layout.content_max must be a positive px length (for example 1200px)"
+        )
+    for key, allowed in LAYOUT_CHOICES.items():
+        if (
+            key in group
+            and group[key] is not None
+            and str(group[key]).strip().lower() not in allowed
+        ):
+            found.append(f"{DESIGN_NAME} layout.{key} must be {' or '.join(allowed)}")
+    return found

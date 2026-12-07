@@ -14,6 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, TextIO
 
+import gate_config
 import gate_times
 import swift_setup
 from browser import add_browser_command
@@ -282,16 +283,34 @@ def run_gate(
     OUTPUTS.pop(name, None)
     gate_times.STOPPED_AT_LIMIT.discard(key)
     files = CHANGED_DART.get(name)
-    if files is not None and changed_dart_pass(group, gate, files, limit, groups):
-        return False
+    if files is not None:
+        from dart_changed import changed_pass
+
+        if changed_pass(
+            gate,
+            files,
+            group["path"],
+            partial(passes_alone, group, timeout=limit, groups=groups),
+        ):
+            return False
     started = time.monotonic()
     with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
         failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
+    if gate_config.cached_role(gate):
+        from gate_cache import skipped
+
+        if skipped():
+            gate_times.MEASURED.pop(key, None)
+            return False
     if not RECORDING.is_set():
         from debt import judge
 
         failed = judge(ROOT, group, gate, failed, OUTPUTS.get(name, ""))
     failed = gate_times.settle_gate_time(ROOT, key, failed, time.monotonic() - started)
+    if gate_config.cached_role(gate):
+        from gate_cache import settle
+
+        settle(failed)
     note_install(install_key(group), gate.get("role"), failed)
     if failed:
         FAILED_GATES.append(key)
@@ -301,45 +320,15 @@ def run_gate(
     return failed
 
 
-def changed_dart_pass(
-    group: Group,
-    gate: Gate,
-    files: list[str],
-    timeout: float,
-    groups: list[Group] | None,
+def passes_alone(
+    group: Group, gate: Gate, timeout: float, groups: list[Group] | None
 ) -> bool:
-    """A quick check passes the Dart analysis on its changed files alone; a finding there leaves the verdict, and each record, to the package run."""
-    from dart_changed import DART_ANALYSIS
-
-    if gate["command"] not in DART_ANALYSIS:
-        return False
-    started = time.monotonic()
-    first: Gate = {**gate, "command": [*DART_ANALYSIS[0], *files]}
-    try:
-        command = prepare_command(group, first, timeout, groups)
-        with tempfile.TemporaryFile(mode="w+") as log:
-            passed = (
-                not files
-                or not run_projects(
-                    group, first, command, ROOT / group["path"], timeout, log, log
-                ).returncode
-            )
-    except (ImportError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        passed = False
-    if not passed:
-        print(
-            f"Dart analysis of the changed files @ {group['path']} did not pass; "
-            "the package analysis decides.",
-            flush=True,
+    command = prepare_command(group, gate, timeout, groups)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        ran = run_projects(
+            group, gate, command, ROOT / group["path"], timeout, log, log
         )
-        return False
-    print(
-        f"PASS {gate['name']} (changed Dart files only: {len(files)}; elapsed "
-        f"{time.monotonic() - started:.3f}s) @ {group['path']}; "
-        "the full check analyses the package.",
-        flush=True,
-    )
-    return True
+    return not ran.returncode
 
 
 def run_projects(
@@ -514,6 +503,7 @@ def run_limited_gate(
         from reports import (
             SCANNERS,
             emit_dart_test_failure,
+            judge_test_reports,
             related_command,
             scanner_result,
         )
@@ -539,6 +529,20 @@ def run_limited_gate(
         command, coverage_path = shard_command(
             group, gate, command, coverage_path, timeout
         )
+        if gate_config.cached_role(gate):
+            from gate_cache import cached_command
+
+            if (
+                command := cached_command(
+                    ROOT,
+                    (group, gate),
+                    command,
+                    (directory, report_path),
+                    bool(related_base) or RECORDING.is_set(),
+                    started,
+                )
+            ) is None:
+                return False
         capture = (tests and kind == "dart-tests" and report.get("stdout", True)) or (
             scanner and report.get("stdout") is True
         )
@@ -574,18 +578,11 @@ def run_limited_gate(
             report_args = (gate, report_path, command, directory, timeout)
             unfixed = scanner_result(result.returncode, scanner, *report_args)
         from process_group import parallel_hint, stopped_note
-        from reports import check_coverage, completed_tests
 
-        if (
-            result.returncode == 0
-            and tests
-            and coverage_path is not None
-            and report_path is not None
-            and not completed_tests(report_path, kind)
-        ):
-            raise ValueError("No tests actually ran (empty or entirely skipped report)")
         if result.returncode == 0 and coverage_path is not None:
-            check_coverage(coverage_path, kind, directory, expected_sources)
+            judge_test_reports(
+                (report_path, coverage_path), kind, tests, directory, expected_sources
+            )
         stop = stopped_note(result.returncode)
         print(
             f"{'PASS' if result.returncode == 0 or unfixed else 'FAIL'} {gate['name']} "
@@ -755,8 +752,14 @@ def check(
         from comments import validate_rules
 
         if verify_plan:
-            plan_stage = change_size.judged_stage(ROOT, base, plan_stage)
-        validate_rules(ROOT, base, shard != "merge", full=not quick, stage=plan_stage)
+            plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
+        changed_file_rules(
+            validate_rules(
+                ROOT, base, shard != "merge", full=not quick, stage=plan_stage
+            ),
+            quick,
+            verify_plan,
+        )
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
         stop_keeping("listings")
@@ -778,6 +781,22 @@ def check(
 
             mark_shard(ROOT, shard, False)
         return int(failed)
+
+
+def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
+    """The quick check scans the changed sources for backend query names and dropped replies, which the full check scans in the whole-project pass; only the full check reads the test projects of the changed plans."""
+    if quick:
+        from comments import UNOWNED
+        from source_scan import reply_candidates
+
+        if own := reply_candidates(ROOT, sorted(changed), UNOWNED):
+            from changed_scans import scan_refusal
+
+            scan_refusal(ROOT, own)
+    elif verify_plan:
+        from plan_runs import staging_skip_check
+
+        staging_skip_check(ROOT, changed)
 
 
 def judge_settings(groups: list[Group], timeout: float, config: GateConfig) -> None:
@@ -936,15 +955,19 @@ DELIVER_COMMANDS = frozenset(
         "bug-audit",
         "challenge",
         "env-config",
+        "local-stack",
         "ship",
         "gap-issue",
         "ci-usage",
         "hot-paths",
+        "live-change",
         "tool-pins",
         "shard-times",
         "pr-text",
         "text-walls",
         "ui-library",
+        "e2e-cleanup",
+        "e2e-tag",
     }
 )
 

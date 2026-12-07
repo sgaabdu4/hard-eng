@@ -221,3 +221,58 @@ def test_delivered_fetch_gets_its_own_longer_limit(
     assert limits["fetch"] == 120.0
     assert limits["ls-remote"] == 30.0
     assert limits["remote"] == 30.0
+
+
+_DEFERRED = (
+    "Real service: N/A — user, this session: the records calls are "
+    'verified after the deploy, "check the records after the deploy".\n'
+)
+_PASSED = (
+    "Real service: Passed — records service: one test row was written "
+    "after the deploy and read back.\n"
+)
+_NO_LATER_RUN = 'Real service: N/A — user, this session: the bank has no sandbox, "skip the bank run".\n'
+
+
+def _real_service_line(fixture: Fixture, line: str) -> None:
+    text = fixture.plan.read_text()
+    old = next(row for row in text.splitlines() if row.startswith("Real service:"))
+    fixture.plan.write_text(text.replace(old + "\n", line))
+    _native(fixture.root, "commit", "-qam", "real service line")
+
+
+@pytest.mark.parametrize(
+    ("on_base", "local", "refused"),
+    [
+        (_DEFERRED, _DEFERRED, True),
+        (_DEFERRED, _PASSED, True),
+        (_PASSED, _DEFERRED, False),
+        (_NO_LATER_RUN, _NO_LATER_RUN, False),
+    ],
+    ids=[
+        "deferred-run",
+        "passed-only-in-the-local-checkout",
+        "passed-on-the-base-branch",
+        "skip-with-no-later-run",
+    ],
+)
+def test_delivered_refuses_until_the_base_branch_plan_records_the_deferred_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on_base: str,
+    local: str,
+    refused: bool,
+) -> None:
+    """HE-REAL-SERVICE-RUN: a skip that waits for the deploy is owed until the plan on the base branch says Passed."""
+    fixture = _delivered_fake(
+        tmp_path, monkeypatch, [_run_of(_PUSH_SUITE, 1, "success")]
+    )
+    _real_service_line(fixture, on_base)
+    _native(fixture.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    if local != on_base:
+        _real_service_line(fixture, local)
+    if refused:
+        with pytest.raises(shipping.ShippingError, match="puts the real run off"):
+            _verify(fixture)
+    else:
+        assert _verify(fixture).merged_sha == fixture.head

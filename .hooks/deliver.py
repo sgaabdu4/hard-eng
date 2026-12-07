@@ -1,5 +1,6 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, ci-usage, hot-paths, live-change, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
+import time
 from argparse import ArgumentParser, Namespace
 from collections.abc import Callable
 from pathlib import Path
@@ -78,6 +79,21 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         metavar="TOKEN",
         help="In the reviewing session: hand in the review on standard input",
     )
+    changing = add_parser(
+        "live-change",
+        help="Change listed live rows: a dry run, then with --yes apply and compare snapshots; fail and print the undo when a row outside the list changed",
+    )
+    changing.add_argument(
+        "--ids", required=True, help="File with one row ID on each line"
+    )
+    changing.add_argument(
+        "--snapshot", required=True, help="Command that prints the rows as JSON"
+    )
+    changing.add_argument(
+        "--apply", required=True, help="Command that makes the change"
+    )
+    changing.add_argument("--key", help="Row ID field; defaults to $id, else id")
+    changing.add_argument("--yes", action="store_true", help="Apply after the dry run")
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
@@ -87,7 +103,13 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     shipping.add_argument(
         "--plan", help="Task plan; optional only when `check` reports Size: small"
     )
-    shipping.add_argument("--pr", required=True)
+    asked = shipping.add_mutually_exclusive_group(required=True)
+    asked.add_argument("--pr")
+    asked.add_argument(
+        "--status",
+        action="store_true",
+        help="Print the steps not yet done for this commit, up to and including the merge, and how long the last timed run of each step took",
+    )
     shipping.add_argument(
         "--stage", choices=("ready", "merge", "delivered", "cleanup"), default="ready"
     )
@@ -135,15 +157,33 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
     return None
 
 
+def _deliver_service(root: Path, args: Namespace) -> int | None:
+    if args.command == "live-change":
+        from live_change import live_change_command
+
+        return live_change_command(args)
+    if args.command == "local-stack":
+        from local_stack_setup import local_stack_command
+
+        return local_stack_command(root, args.action, args.base, args.supabase_status)
+    return None
+
+
 def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
     if args.command == "adopt":
         return adopt()
+    if args.command in ("e2e-cleanup", "e2e-tag"):
+        from e2e_cleanup import run_cli
+
+        return run_cli(root, tag_only=args.command == "e2e-tag", run_id=args.run_id)
     if (code := _deliver_audit(root, args)) is not None:
         return code
     if args.command == "pr-text":
         from pr_text import pr_text_command
 
         return pr_text_command(root, args.pr, args.body_file, args.base)
+    if (code := _deliver_service(root, args)) is not None:
+        return code
     if args.command == "gap-issue":
         from gap_issue import file_gap
 
@@ -153,8 +193,18 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[], int]) -> int:
 
         step = (args.local, args.task or "", args.answer or "")
         return host_review(root, args.base, args.host, step)
+    import ship_status
+
+    if args.status:
+        return ship_status.status(root)
     from ship_actions import run
     from tool_setup import ensure_python_runtime
 
     ensure_python_runtime()
-    return run(root, args.plan, args.pr, args.stage, args.worktree, args.merge_method)
+    started = time.monotonic()
+    code = run(root, args.plan, args.pr, args.stage, args.worktree, args.merge_method)
+    if code == 0 and args.stage in ("ready", "merge"):
+        ship_status.record_step(
+            root, f"ship --stage {args.stage}", time.monotonic() - started
+        )
+    return code

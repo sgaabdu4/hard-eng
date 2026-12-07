@@ -15,6 +15,11 @@ from conftest import commit, git
 from shipping import Shipment
 
 
+@pytest.fixture(autouse=True)
+def own_browsers(own_browsers: Path) -> Path:
+    return own_browsers
+
+
 class Reached(Exception):
     pass
 

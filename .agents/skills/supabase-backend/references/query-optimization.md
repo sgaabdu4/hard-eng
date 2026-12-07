@@ -52,5 +52,6 @@ Keyset pagination stays `O(log N + page_size)` at page 10,000; `OFFSET` scans an
 
 - **Supavisor transaction mode (port 6543)**: use for serverless/Edge Functions and high-concurrency clients; disable client-side prepared statements when connecting directly over Postgres drivers.
 - **Session mode (port 5432)**: use only for migrations, `pg_dump`, or workflows requiring session-level state.
+- **Server settings**: never run `ALTER SYSTEM` from an agent session, and do not put it in a migration: it changes the whole server, so it is a project setting. Set role timeouts in a migration with `ALTER ROLE <role> SET statement_timeout = ...`; the user changes connection limits in the project settings.
 - **PostgREST (`supabase-js`)**: pools automatically over HTTP; minimize calls per request rather than adding in-process caches (`HE-HOT-PATH` refuses in-process caches).
 - **Prove hot queries**: run `EXPLAIN (ANALYZE, BUFFERS)` on realistic row counts; confirm `Index Scan` / `Index Only Scan`, bounded `Buffers: shared hit`, and zero unexpected `Seq Scan` or `SubPlan` loops.
