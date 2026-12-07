@@ -98,7 +98,7 @@ const addItem = (c, item) => { if (!itemsIn.has(c)) itemsIn.set(c, []); itemsIn.
 const widthOf = (c) => (info.get(c) || { b: { width: innerWidth } }).b.width;
 const inFront = (el, first) => [...el.querySelectorAll("*")].some((d) => {
   const at = info.get(d);
-  return !!at && at.b.width > 0 && at.b.left < first.left - 1 && !d.contains(first.el);
+  return !!at && at.b.width > 0 && at.b.left < first.left - 1 && (box.has(d) || !d.contains(first.el));
 });
 const inButton = new Set();
 for (const el of els) {
