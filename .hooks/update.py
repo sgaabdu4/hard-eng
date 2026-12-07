@@ -931,17 +931,25 @@ def check_scaffold_update(
     root: Path, base: str, *, sources: bool = True, rules_proven: bool = True
 ) -> bool:
     found = update_in_diff(root, base)
-    if found is None or not all(maybe_installed(name) for name in found[2]):
+    if found is None:
         return False
     if not rules_proven and found[2] & RULE_FILES:
         return False
     revision, previous, names = found
-    if not verified_revision(revision):
-        raise ValueError(
-            "Scaffold update does not identify a successful upstream hard-eng check"
-        )
+    installed = {name for name in names if maybe_installed(name)}
+    rest = names - installed
     try:
-        if not release_installed(root, base, names, revision, previous):
+        if rest:
+            from ci_setup import setup_written
+
+            sources_pair = shared_sources(revision, previous)
+            if rest - setup_written(root, base, rest, sources_pair):
+                return False
+        if not verified_revision(revision):
+            raise ValueError(
+                "Scaffold update does not identify a successful upstream hard-eng check"
+            )
+        if not release_installed(root, base, installed, revision, previous):
             return False
     except (subprocess.CalledProcessError, StaleRelease):
         return False
