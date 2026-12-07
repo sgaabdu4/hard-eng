@@ -125,6 +125,26 @@ def test_framed_screens_in_two_work_items_are_not_one_stack(
     assert card_pairs(tmp_path, site, browser, inner) == []
 
 
+BAND = '<div style="border:{border}px solid #ccc;border-radius:12px"><div style="height:80px;margin-right:{gap}px;background:#eee">Band</div><div style="margin:16px;padding:12px;border:1px solid #ccc;border-radius:12px;height:100px">Inner card</div></div>'
+
+
+@pytest.mark.parametrize(
+    ("border", "gap", "pairs"),
+    [(1, 0, []), (2, 0, []), (1, 24, [("Inner card", "Band")])],
+    ids=["1px-border", "2px-border", "band-24px-short"],
+)
+def test_a_band_across_a_bordered_card_is_not_stacked_with_the_card_below_it(
+    border: int,
+    gap: int,
+    pairs: list[tuple[str, str]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    inner = BAND.format(border=border, gap=gap)
+    assert card_pairs(tmp_path, site, browser, inner) == pairs
+
+
 def edges_of(
     tmp_path: Path, site: str, browser: ModuleType, inner: str
 ) -> list[object]:
@@ -392,9 +412,9 @@ TILE = (
 WRAPPED = f'<span style="display:flex">{PHONE}</span>'
 
 
-def dialog(inner: str, pad: int = 23, tile: str = TILE) -> str:
+def dialog(inner: str, pad: int = 23, tile: str = TILE, border: int = 0) -> str:
     return (
-        '<div role="dialog" aria-label="Detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border-radius:16px">'
+        f'<div role="dialog" aria-label="Detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border:{border}px solid #ccc;border-radius:16px">'
         f'<header style="position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:16px {pad}px;background:#f6f1ea;border-bottom:1px solid #ddd">'
         f'{tile}<div><h2 style="font-size:20px">Person name</h2><p>Status</p></div></header>'
         f'<div style="padding:16px 23px">{inner}</div></div>'
@@ -435,6 +455,11 @@ SMALL_TILE = TILE.replace("44px", "36px")
         (dialog(QUESTION, tile=SMALL_TILE), 390, []),
         (dialog(QUESTION, tile=SMALL_TILE), 768, []),
         (dialog(PICKER, pad=30), 390, [[39, 46]]),
+        (dialog(PICKER, border=1), 390, []),
+        (dialog(PICKER, border=2), 768, []),
+        (dialog(QUESTION, tile=SMALL_TILE, border=2), 390, []),
+        (dialog(QUESTION, tile=SMALL_TILE, border=1), 768, []),
+        (dialog(PICKER, pad=30, border=1), 390, [[39, 46]]),
     ],
     ids=[
         "select-and-buttons-390",
@@ -442,6 +467,11 @@ SMALL_TILE = TILE.replace("44px", "36px")
         "question-and-buttons-390",
         "question-and-buttons-768",
         "tile-7px-off-the-box-edge",
+        "select-and-buttons-390-1px-border",
+        "select-and-buttons-768-2px-border",
+        "question-and-buttons-390-2px-border",
+        "question-and-buttons-768-1px-border",
+        "tile-7px-off-the-box-edge-1px-border",
     ],
 )
 def test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes(
