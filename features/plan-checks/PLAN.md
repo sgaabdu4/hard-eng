@@ -95,6 +95,8 @@ Execution: one builder; plan first and mock first, then parent progress and new 
 - The new-feature check cannot see screens in a `screens/` folder with no Screen suffix unless the router imports them.
 - Recovery: revert the commits; the quick check never runs these rules.
 
+Rule text checks before review: recorded once for all rule text of this branch in `features/agent-turns/PLAN.md` (Risks + recovery).
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.

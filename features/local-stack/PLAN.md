@@ -134,6 +134,8 @@ Execution: one builder in three rounds: check, CI job, setup writer and plan row
 - `appwrite-cli push` rewrites a 2-space `appwrite.config.json` with 4 spaces (seen, not changed here; the join owns that fix).
 - Recovery: revert the commits; a project removes `scripts/local-stack.sh` and the job.
 
+Rule text checks before review: recorded once for all rule text of this branch in `features/agent-turns/PLAN.md` (Risks + recovery).
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.

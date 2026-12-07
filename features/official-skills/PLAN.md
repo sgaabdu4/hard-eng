@@ -66,6 +66,8 @@ Execution: one builder; the embed, sync script and tests first, then the route r
 - A later Biome pin change can reformat vendor text and needs a resync.
 - Recovery: revert the commits; the embedded folders are plain reference files.
 
+Rule text checks before review: recorded once for all rule text of this branch in `features/agent-turns/PLAN.md` (Risks + recovery).
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.
