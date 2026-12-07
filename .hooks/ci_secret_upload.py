@@ -367,13 +367,8 @@ def variable_reads(scripts: Iterable[str], set_here: Iterable[str] = ()) -> list
     return sorted(reads)
 
 
-def _line_of(text: str, needle: str) -> int:
-    at = text.find(needle) if needle else -1
-    return text.count("\n", 0, at) + 1 if at >= 0 else 1
-
-
 def _github_upload_hits(name: str, text: str) -> list[str]:
-    from ci_cache import workflow_parts
+    from ci_cache import step_line, workflow_parts
 
     data, jobs = workflow_parts(text)
     hits: list[str] = []
@@ -396,7 +391,7 @@ def _github_upload_hits(name: str, text: str) -> list[str]:
                 continue
             label = step.get("name") or f"#{index}"
             hits.append(
-                f"{name}:{_line_of(text, first)} job {job_name} step {label!r} uploads "
+                f"{name}:{step_line(text, job_name, index, (first,))} job {job_name} step {label!r} uploads "
                 f"{first} when the job fails or always runs, and the job reads "
                 f"{', '.join(secrets)}"
             )
@@ -418,6 +413,7 @@ def _effective(
 
 
 def _gitlab_upload_hits(name: str, text: str) -> list[str]:
+    from ci_cache import step_line
     from gitlab_ci import gitlab_pipeline, gitlab_script
 
     pipeline = gitlab_pipeline(text)
@@ -453,7 +449,7 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
         first = browser_output(gitlab_script(artifacts.get("paths")))
         if first and reads:
             hits.append(
-                f"{name}:{_line_of(text, job_name + ':')} job {job_name} keeps {first} "
+                f"{name}:{step_line(text, job_name, 0, (job_name + ':',))} job {job_name} keeps {first} "
                 f"when it fails or always runs, and its scripts read "
                 f"{', '.join('$' + read for read in reads)}"
             )
