@@ -4,7 +4,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from measure_pages import REPRO_SCALE, found, measure_page_text, repro_page
+from measure_pages import REPRO_SCALE, found, measure_page_text, repro_near, repro_page
 
 FACT_LIST = (
     '<dl style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0">'
@@ -123,6 +123,31 @@ def test_framed_screens_in_two_work_items_are_not_one_stack(
         text="Second item", inset=250, h=216, dot=DOT
     )
     assert card_pairs(tmp_path, site, browser, inner) == []
+
+
+BAND = '<div style="border:{border}px solid #ccc;border-radius:12px"><div style="height:80px;margin-right:{gap}px;background:#eee">Band</div><div style="margin:16px;padding:12px;border:1px solid #ccc;border-radius:12px;height:100px">Inner card</div></div>'
+
+
+@pytest.mark.parametrize(
+    ("border", "gap", "pairs"),
+    [
+        (1, 0, []),
+        (2, 0, []),
+        (1, 24, [("Inner card", "Band")]),
+        (1, 3, [("Inner card", "Band")]),
+    ],
+    ids=["1px-border", "2px-border", "band-24px-short", "band-3px-short"],
+)
+def test_a_band_across_a_bordered_card_is_not_stacked_with_the_card_below_it(
+    border: int,
+    gap: int,
+    pairs: list[tuple[str, str]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    inner = BAND.format(border=border, gap=gap)
+    assert card_pairs(tmp_path, site, browser, inner) == pairs
 
 
 def edges_of(
@@ -381,3 +406,165 @@ def test_a_lower_edge_past_many_far_lines_is_still_found(
     far = tuple((3000 + 40 * n, 21) for n in range(24))
     inner = lines_in_sections((0, 20), (100, 28), *far)
     assert edges_of(tmp_path, site, browser, inner) == [[20, 28]]
+
+
+PHONE = '<svg width="20" height="20" aria-hidden="true"><path d="M4 2h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 2 4a2 2 0 0 1 2-2" fill="none" stroke="#333"/></svg>'
+TILE = (
+    '<span style="display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#ede3d3">'
+    + PHONE
+    + "</span>"
+)
+WRAPPED = f'<span style="display:flex">{PHONE}</span>'
+
+
+def dialog(inner: str, pad: int = 23, tile: str = TILE, border: int = 0) -> str:
+    return (
+        f'<div role="dialog" aria-label="Detail" style="position:fixed;top:68px;left:0;right:0;margin:0 auto;width:min(100% - 32px,448px);max-height:760px;overflow:auto;background:#f6f1ea;border:{border}px solid #ccc;border-radius:16px">'
+        f'<header style="position:sticky;top:0;display:flex;gap:12px;align-items:center;padding:16px {pad}px;background:#f6f1ea;border-bottom:1px solid #ddd">'
+        f'{tile}<div><h2 style="font-size:20px">Person name</h2><p>Status</p></div></header>'
+        f'<div style="padding:16px 23px">{inner}</div></div>'
+    )
+
+
+DIALOG = dialog(
+    '<h3 style="margin:0 0 12px">History</h3>'
+    '<ul style="list-style:none;margin:0;padding:12px 17px;border:1px solid #ccc;border-radius:12px">'
+    f'<li style="display:flex;gap:11px">{WRAPPED}'
+    "<div><p><b>First caller</b>, Monday</p><p>Second line</p></div></li></ul>"
+)
+
+
+@pytest.mark.parametrize("width", [390, 768])
+def test_text_after_lead_icons_of_unequal_width_in_a_header_and_a_card_is_not_paired(
+    width: int, tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    assert repro_near(tmp_path, site, browser, DIALOG, width=width) == []
+
+
+OUTCOME = '<button style="display:block;width:100%;margin-top:8px;padding:12px;border:1px solid #ccc;border-radius:12px;background:none;font:inherit;text-align:left">{text}</button>'
+OUTCOMES = "".join(OUTCOME.format(text=text) for text in ("First", "Second", "Third"))
+PICKER = (
+    '<label style="display:block;margin-bottom:8px">Owner</label>'
+    '<select style="display:block;width:100%;height:44px;padding:0 12px;border:1px solid #888;border-radius:12px;background:#fff;font:inherit"><option>First person</option></select>'
+    + OUTCOMES
+)
+QUESTION = '<h3 style="margin:0 0 4px">What happened?</h3>' + OUTCOMES
+SMALL_TILE = TILE.replace("44px", "36px")
+
+
+@pytest.mark.parametrize(
+    ("body", "width", "edges"),
+    [
+        (dialog(PICKER), 390, []),
+        (dialog(PICKER), 768, []),
+        (dialog(QUESTION, tile=SMALL_TILE), 390, []),
+        (dialog(QUESTION, tile=SMALL_TILE), 768, []),
+        (dialog(PICKER, pad=30), 390, [[39, 46]]),
+        (dialog(PICKER, border=1), 390, []),
+        (dialog(PICKER, border=2), 768, []),
+        (dialog(QUESTION, tile=SMALL_TILE, border=2), 390, []),
+        (dialog(QUESTION, tile=SMALL_TILE, border=1), 768, []),
+        (dialog(PICKER, pad=30, border=1), 390, [[39, 46]]),
+        (dialog(PICKER + SPACER.format(h=1200), border=1), 390, []),
+    ],
+    ids=[
+        "select-and-buttons-390",
+        "select-and-buttons-768",
+        "question-and-buttons-390",
+        "question-and-buttons-768",
+        "tile-7px-off-the-box-edge",
+        "select-and-buttons-390-1px-border",
+        "select-and-buttons-768-2px-border",
+        "question-and-buttons-390-2px-border",
+        "question-and-buttons-768-1px-border",
+        "tile-7px-off-the-box-edge-1px-border",
+        "scrolling-dialog-390-1px-border",
+    ],
+)
+def test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes(
+    body: str,
+    width: int,
+    edges: list[list[int]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    assert repro_near(tmp_path, site, browser, body, width=width) == edges
+
+
+CARD = '<li style="display:flex;gap:{gap}px;align-items:{align};margin-bottom:12px;padding:12px {pad}px;border:1px solid #ccc;border-radius:12px">{lead}<div><p>{text}</p>{more}</div></li>'
+SLOT = '<span style="flex:none;width:20px;height:20px"></span>'
+
+
+def card(
+    gap: int, pad: int, lead: str, text: str, lines: int = 2, align: str = "center"
+) -> str:
+    more = "".join(f"<p>Line {n}</p>" for n in range(2, lines + 1))
+    return CARD.format(gap=gap, pad=pad, lead=lead, text=text, more=more, align=align)
+
+
+WIDE = '<img alt="" width="120" height="80" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'
+
+
+@pytest.mark.parametrize(
+    ("cards", "edges"),
+    [
+        (
+            card(11, 16, WRAPPED, "Icon card") + card(12, 23, TILE, "Tile card"),
+            [[33, 40]],
+        ),
+        (
+            card(12, 16, WIDE, "Image card") + card(0, 155, "", "Plain card"),
+            [[165, 172]],
+        ),
+        (
+            card(11, 16, WRAPPED, "Icon card", lines=4)
+            + card(12, 23, TILE, "Tile card", lines=4),
+            [[33, 40]],
+        ),
+        (
+            card(11, 16, WRAPPED, "Icon card", lines=5, align="stretch")
+            + card(12, 23, TILE, "Tile card"),
+            [[33, 40]],
+        ),
+        (
+            card(11, 16, SLOT, "Slot card") + card(0, 54, "", "Plain card"),
+            [[64, 71]],
+        ),
+        (card(11, 12, WRAPPED, "One") + card(11, 12, WRAPPED, "Two"), []),
+        (card(11, 12, WRAPPED, "Icon card") + card(0, 12, "", "Plain card"), []),
+        (
+            card(11, 12, WRAPPED, "Icon card") + card(0, 19, "", "Plain card"),
+            [[29, 36]],
+        ),
+    ],
+    ids=[
+        "leads-7px-apart",
+        "wide-image-is-no-lead",
+        "leads-centred-beside-four-lines",
+        "wrapped-icon-in-a-tall-stretched-row",
+        "empty-slot-is-no-lead",
+        "icon-cards-at-one-box-edge",
+        "icon-card-beside-plain-card",
+        "plain-text-7px-off-the-icon",
+    ],
+)
+def test_like_cards_are_judged_by_their_leads(
+    cards: str,
+    edges: list[list[int]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+) -> None:
+    body = f'<main style="padding:16px"><ul style="list-style:none;margin:0;padding:0">{cards}</ul></main>'
+    assert repro_near(tmp_path, site, browser, body) == edges
+
+
+def test_two_plain_labels_7px_apart_in_one_list_are_still_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rows = "".join(
+        f'<li style="padding-left:{left}px">Label at {left}</li>' for left in (0, 7)
+    )
+    body = f'<main style="padding:16px"><ul style="list-style:none;margin:0;padding:0">{rows}</ul></main>'
+    assert repro_near(tmp_path, site, browser, body) == [[16, 23]]

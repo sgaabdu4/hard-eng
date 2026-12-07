@@ -79,13 +79,17 @@ const textStart = (el, s, b) => {
   return { left, right: b.right - (parseFloat(s.borderRightWidth) || 0) - (parseFloat(s.paddingRight) || 0), top, bottom: top + Math.min(lineHeightOf(s), b.height) };
 };
 const ICONS = "svg,img,picture,canvas,[role=img]";
-const labelStart = (box, t) => {
-  let left = t.left;
-  for (let h = t.el, depth = 0; h && depth < 2; h = h === box ? null : h.parentElement, depth++) {
+const leadPart = memo((el) => (el.matches(ICONS) || box.has(el) ? el : (kids.get(el) || NONE).reduce((got, k) => got || leadPart(k), null)));
+const labelStart = (owner, t) => {
+  let left = t.left, block = t;
+  for (let h = t.el; h; h = h === owner ? null : h.parentElement) {
     for (const k of kids.get(h) || NONE) {
-      const kb = info.get(k).b;
-      if (kb.right <= t.left + 1 && kb.bottom > t.top && kb.top < t.bottom && k.matches(ICONS)) left = Math.min(left, kb.left);
+      const part = (k.matches(ICONS) || !firstTextOf(k)) && !/absolute|fixed/.test(info.get(k).s.position) ? leadPart(k) : null;
+      if (!part) continue;
+      const pb = info.get(part).b;
+      if (pb.right <= t.left + 1 && pb.bottom > block.top && pb.top < block.bottom && pb.width <= AL.lead_max && pb.height <= AL.lead_max) left = Math.min(left, pb.left);
     }
+    if (info.has(h)) block = info.get(h).b;
   }
   return left;
 };
@@ -214,7 +218,8 @@ for (const items of itemsIn.values()) {
     }
     if (!it.bleed && !it.textLed) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
     const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? labelStart(it.el, it.first) : null;
-    if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
+    if (v !== null && it.bleed && it.field === null && v < it.first.left) lefts.push({ v, el: it.el, top: it.top, bottom: it.bottom });
+    else if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
   }
   edgePairs(lefts, "box");
   edgePairs(inners, "text");
