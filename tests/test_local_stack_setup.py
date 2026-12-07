@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -596,12 +597,10 @@ def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
     backend: str,
     suite: str,
 ) -> None:
-    import shutil
-
     import gate_runner
     import local_stack_setup
     from local_stack_layout import SCRIPT
-    from tool_setup import package_spec
+    from tool_setup import TOOL_VERSIONS, package_spec, provision_batch
 
     _git(tmp_path, "init", "-q")
     files = {"environments/local.json": "{}\n", **BACKENDS[backend], **SUITES[suite]}
@@ -618,8 +617,12 @@ def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
     monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
     command = gate_runner.prepare_command(group, gate, 60.0, [group])
     assert SCRIPT in command
-    if shutil.which(command[0]) is None:
-        command = ["mise", "exec", package_spec("shellcheck"), "--", *command]
+    monkeypatch.setenv("PATH", os.environ["PATH"])
+    provision_batch([package_spec("shellcheck")], 900)
+    version = subprocess.run(
+        ["shellcheck", "--version"], capture_output=True, text=True, check=True
+    ).stdout
+    assert f"version: {TOOL_VERSIONS['shellcheck']}" in version
     ran = subprocess.run(
         command, cwd=tmp_path, capture_output=True, text=True, check=False
     )
