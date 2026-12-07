@@ -510,11 +510,23 @@ def configure_workflows(root: Path, config: GateConfig) -> None:
 
 
 def configure_shellcheck(
-    root: Path, config: GateConfig, retired: tuple[str, ...] = ()
+    root: Path,
+    config: GateConfig,
+    retired: tuple[str, ...] = (),
+    changes: dict[str, str] | None = None,
 ) -> None:
+    import project_setup
     from gate_config import repository_files
-    from project_setup import project_shell_scripts, unlisted_shell_scripts
 
+    planned = [
+        name
+        for name, text in sorted((changes or {}).items())
+        if (
+            project_setup.is_shell_script(Path(name))
+            if Path(name).suffix
+            else project_setup.SHELL_SHEBANG.match(text.encode()[:4096])
+        )
+    ]
     existing = [
         gate
         for gate in config["shared"]
@@ -530,14 +542,21 @@ def configure_shellcheck(
         gate["command"] = command
     kept = [gate for gate in existing if gate in config["shared"]]
     if kept:
-        unlisted = unlisted_shell_scripts(root, repository_files(root), kept)
-        kept[0]["command"].extend(name for name in unlisted if name not in retired)
+        files = repository_files(root)
+        unlisted = project_setup.unlisted_shell_scripts(root, files, kept)
+        listed = {part for gate in kept for part in gate["command"]}
+        if all(
+            Path(gate["command"][0]).name == "shellcheck" and "--" in gate["command"]
+            for gate in kept
+        ):
+            unlisted += [name for name in planned if name not in listed]
+        kept[0]["command"].extend(
+            name for name in dict.fromkeys(unlisted) if name not in retired
+        )
         return
-    scripts = [
-        str(path.relative_to(root))
-        for path in project_shell_scripts(root, repository_files(root))
-        if str(path.relative_to(root)) not in retired
-    ]
+    found = project_setup.project_shell_scripts(root, repository_files(root))
+    scripts = [str(path.relative_to(root)) for path in found]
+    scripts = [name for name in dict.fromkeys(scripts + planned) if name not in retired]
     if scripts:
         config["shared"].append(
             {
@@ -827,7 +846,7 @@ def plan_install(
 
     configure_github_ci(root, SOURCE, config, changes)
     configure_workflows(root, config)
-    configure_shellcheck(root, config, tuple(retired))
+    configure_shellcheck(root, config, tuple(retired), changes)
     configure_deployment(root, config)
     if "hard-eng.gates.json" in changes or config != json.loads(
         (root / "hard-eng.gates.json").read_text()
