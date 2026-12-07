@@ -209,6 +209,20 @@ def test_antigravity_decides_a_dispute_when_it_is_the_one_reviewer_left(
     assert (held[0]["verdict"], held[0]["reviewer"]) == ("stands", "agy")
 
 
+def test_a_dispute_never_sends_antigravity_a_prompt_that_it_would_cut(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import models
+
+    images = found(tmp_path, project, monkeypatch, [WARNING])
+    (tmp_path / "bin/claude").unlink()
+    log = install_agy(tmp_path, 1, STANDS)
+    monkeypatch.setattr(models, "INPUT_BYTES", {"agy": 100})
+    with pytest.raises(ValueError, match=r"agy reads at most 100 bytes of a prompt"):
+        dispute(project, images, WARNING, ["src/form.ts:1-3"])
+    assert not log.exists()
+
+
 def test_a_dispute_refuses_an_antigravity_answer_that_opened_no_image(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
