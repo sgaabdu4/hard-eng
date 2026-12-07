@@ -261,9 +261,12 @@ def changed_parents(root: Path, changed: set[str]) -> set[str]:
     names = [name for name in changed if is_plan_path(Path(name))]
     if len(names) < 2:
         return set()
-    return named_parents(
-        {name: (root / name).read_text() for name in names if (root / name).is_file()}
-    )
+    texts = {
+        name: (root / name).read_text() for name in names if (root / name).is_file()
+    }
+    if not any("\nParent:" in text for text in texts.values()):
+        return set()
+    return named_parents(texts)
 
 
 def close_problem(root: Path, path: Path) -> None:
