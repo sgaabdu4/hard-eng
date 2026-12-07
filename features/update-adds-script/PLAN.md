@@ -1,8 +1,8 @@
 # An update that writes the start script stays an update
 
-Status: Complete
+Status: Ready
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #969
-Follow-up: None — the cause, setup steps that judge only the files on disk while setup itself plans the start script, is fixed at its owners; the same-cause search over every reader of the start script path found no other place; the update-level test is the prevention. A second writer of the start script, `local-stack write`, is outside the update path and is reported to the task owner. Setup writes the gates file with two-space indents when the project has no root Biome config, while Biome itself then wants tabs; that layout fault has another cause and owner and is reported to the task owner.
+Follow-up: None — the cause, setup steps that judge only the files on disk while setup itself plans the start script, is fixed at its owners; the same-cause search over every reader of the start script path found no other place; the update-level test is the prevention. A second writer of the start script, `local-stack write`, is outside the update path and is reported to the task owner. Setup writes the gates file with two-space indents when the project has no root Biome config; no gate reads it, since the runner gives Biome only JavaScript and TypeScript files, so the update re-indents the file as diff noise and no check fails.
 
 ## Outcome + scope
 
@@ -11,7 +11,8 @@ Journeys: N/A — no product user journey; this is setup and the update check.
 
 ## Sources + coverage
 
-Sources: hard-eng issue #969, read in full; the task owner's brief for this hotfix, read in full; the installed project's update branch (read only, three commits), read in full
+Sources: hard-eng issue #969, read in full; the task owner's brief for this hotfix, read in full; the task owner's round 2 brief, read in full; the installed project's update branch (read only, three commits), read in full
+Reviewer: Pending
 Deliverables: None
 
 - #969 an update that writes a shell script fails "missing mandatory checks: shell": In scope — An update that writes the start script also writes its shell gate and local MCP server and stays update-only
