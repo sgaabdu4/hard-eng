@@ -752,9 +752,9 @@ def _pending_supabase(self_hosted: bool) -> None:
 def local_supabase_server(root: Path) -> JsonObject | None:
     """With a local stack, the MCP of the Supabase API that environments/local.json names; it is local, so it needs no key."""
     from env_config_values import find_leaf, flatten_json
-    from local_stack_layout import LOCAL_FILE, SCRIPT
+    from local_stack_layout import LOCAL_FILE, start_script_text
 
-    if not (root / SCRIPT).is_file():
+    if start_script_text(root) is None:
         return None
     try:
         data = json.loads((root / LOCAL_FILE).read_text())

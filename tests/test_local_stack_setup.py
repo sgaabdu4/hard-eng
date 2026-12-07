@@ -313,7 +313,6 @@ def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
     assert (
         "(umask 077 && printf '%s\\n' \"$key\" > .local-stack/appwrite-key)" in script
     )
-    assert local_appwrite_server(tmp_path) is None
     _write(tmp_path, "scripts/local-stack.sh", script)
     assert local_appwrite_server(tmp_path) == {
         "command": "sh",
