@@ -94,8 +94,6 @@ SETUP_WRITABLE_NAMES = frozenset(
         "tsconfig.json",
         ".semgrepignore",
         "pre-push",
-        "pre-push.project",
-        "pyrefly.toml",
         ".dart-decimaterc.json",
     }
 )
