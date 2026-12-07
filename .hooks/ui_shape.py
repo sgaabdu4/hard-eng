@@ -43,7 +43,7 @@ const gist = (el) => {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let n = walker.nextNode();
   for (let i = 0; n && i < 20; i++, n = walker.nextNode()) {
-    const t = n.nodeValue.trim();
+    const t = framed.has(n.parentElement) ? "" : n.nodeValue.trim();
     if (t) return hide(t.replace(/\s+/g, " ")).slice(0, 30);
   }
   return el.tagName.toLowerCase();
@@ -73,7 +73,7 @@ for (const el of els) {
   const parent = el.parentElement;
   const up = parent && (box.has(parent) ? parent : anc.get(parent));
   if (up) anc.set(el, up);
-  if (!painted(el, s)) continue;
+  if (!painted(el, s) && !frameTops.has(el)) continue;
   const c = cornerPx(s, b);
   box.set(el, { b, c });
   const key = `${Math.round(b.width)}x${Math.round(b.height)}:${c.map((k) => k.px)}`;
