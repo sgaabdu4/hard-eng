@@ -15,7 +15,7 @@ from challenge import (
     reviewers_for,
     without_host_markers,
 )
-from models import cli_flags, trusted_base_ref
+from models import cli_flags, too_long, trusted_base_ref
 from process_group import run_in_group
 
 TIMEOUT_SECONDS = 1800
@@ -212,6 +212,8 @@ def failure_message(stream: str) -> str:
 def run_reviewer(
     reviewer: str, folder: Path, prompt: str, root: Path | None = None
 ) -> tuple[subprocess.CompletedProcess[str] | None, str, bool]:
+    if problem := too_long(reviewer, prompt):
+        return None, problem, True
     try:
         result = run_in_group(
             command(reviewer, folder, root),
