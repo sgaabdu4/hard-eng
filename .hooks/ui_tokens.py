@@ -369,7 +369,9 @@ def design_facts(data: dict[str, object]) -> Facts:
     return Facts(colours, lengths, families, named)
 
 
-def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
+def token_findings(
+    design: str | None, token_texts: list[str], *, compared: bool = True
+) -> list[str]:
     import yaml
 
     if design is None:
@@ -386,6 +388,13 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
     except yaml.YAMLError:
         return [f"{DESIGN_NAME} front matter is not valid YAML; fix its syntax"]
     values = data if isinstance(data, dict) else {}
+    found = compare_findings(values, front[1], token_texts) if compared else []
+    return found + scale_findings(values, token_texts) + layout_findings(values)
+
+
+def compare_findings(
+    values: dict[str, object], front: str, token_texts: list[str]
+) -> list[str]:
     doc = design_facts(values)
     bare = other_group_lengths(
         {key: value for key, value in values.items() if isinstance(value, dict)}
@@ -401,7 +410,7 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
         for value in sorted(doc.colours - code.colours)
     ]
     found += [
-        f"the {DESIGN_NAME} length {length_label(value, [front[1]])} is missing from the token files"
+        f"the {DESIGN_NAME} length {length_label(value, [front])} is missing from the token files"
         for value in sorted(doc.lengths - code.lengths)
     ]
     layout_lengths = unit_lengths(values.get("layout"))
@@ -427,7 +436,7 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
             found.append(
                 f"the token {key[1]} is {describe(min(code.named[key]))} but {DESIGN_NAME} says {describe(min(doc.named[key]))}"
             )
-    return found + scale_findings(values, token_texts) + layout_findings(values)
+    return found
 
 
 def scale_lengths(group: object) -> set[float]:
