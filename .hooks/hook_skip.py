@@ -4,7 +4,12 @@ import os
 from collections.abc import Callable
 from functools import partial
 
-from command_guard import CONFIG_SECTION_REMOVALS, CONFIG_UNSETS, GIT_VALUE_OPTIONS
+from command_guard import (
+    CONFIG_SECTION_REMOVALS,
+    CONFIG_UNSETS,
+    GIT_VALUE_OPTIONS,
+    shell_segments,
+)
 from merge_guard import (
     SHELLS,
     _code_end,
@@ -50,6 +55,7 @@ CONFIG_STEP = (
     "reports. Urgency is not a waiver of a gate."
 )
 KEEPING_FLAGS = frozenset(("--local", "--worktree"))
+SHELL_MARKS = frozenset("$#~'\"\\`")
 MOVES = frozenset(("cd", "pushd", "popd"))
 
 
@@ -156,10 +162,10 @@ def flattened(command: str) -> str:
     return "".join(kept)
 
 
-def _unfolded(text: str, number: int, segment: list[str], size: int) -> list[str]:
-    """The last `size` words of segment `number` with their case kept, or none when the two reads do not line up."""
+def _exact_words(text: str, number: int, segment: list[str], size: int) -> list[str]:
+    """The last `size` words of segment `number` exactly as bash reads them, or none when the two reads do not line up."""
     try:
-        segments = command_segments(text, fold=False)
+        segments = shell_segments(text.replace("\\\n", ""))
     except ValueError:
         return []
     if number >= len(segments) or len(segments[number]) != len(segment):
@@ -190,21 +196,31 @@ def _checkout_top(folder: str) -> str | None:
 def _keeps_hard_eng(options: list[str], value: str, cwd: str) -> bool:
     """Whether a saved core.hooksPath names a folder in the command's checkout whose pre-push is one Hard Eng's setup chains."""
     folders = options[1::2]
-    if not value or "$" in value or options[::2] != ["-C"] * len(folders):
+    if (
+        not value
+        or not SHELL_MARKS.isdisjoint(value)
+        or os.path.isabs(value)
+        or ".." in value.split("/")
+        or options[::2] != ["-C"] * len(folders)
+    ):
         return False
-    from hook_launchers import is_own, project_hook
-
     directory = cwd
     if not any("$" in folder for folder in folders):
-        directory = os.path.join(cwd, *map(os.path.expanduser, folders))
+        if any(not SHELL_MARKS.isdisjoint(folder) for folder in folders):
+            return False
+        directory = os.path.join(cwd, *folders)
+    from hook_launchers import is_own, project_hook
+
     try:
-        top = _checkout_top(os.path.realpath(directory))
-        if top is None or not os.path.isdir(directory):
+        if not os.path.isdir(directory):
             return False
-        folder = os.path.realpath(os.path.join(top, os.path.expanduser(value)))
-        if os.path.commonpath((top, folder)) != top:
-            return False
-        return is_own(top, project_hook(top, top, os.path.join(folder, "pre-push")))
+        top = _checkout_top(os.path.realpath(directory, strict=True))
+        hook = os.path.join(top or "", value, "pre-push")
+        return (
+            top is not None
+            and os.access(hook, os.X_OK)
+            and is_own(top, project_hook(top, top, hook))
+        )
     except (OSError, ValueError):
         return False
 
@@ -270,7 +286,7 @@ def segment_problem(
         if subcommand == "config" and (
             problem := _config_problem(
                 arguments,
-                partial(_unfolded, text, number, segment, len(rest)),
+                partial(_exact_words, text, number, segment, len(rest)),
                 cwd if len(rest) == len(segment) else None,
                 segments,
             )
