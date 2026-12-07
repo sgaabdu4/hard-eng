@@ -39,13 +39,13 @@ Authority: Autonomous — "feel free to use opsu 5.5 as subagents etc and then l
 
 ## Acceptance + steps
 
-- [x] A plain merge with `-R <repo>` and the recorded method passes, and `-r` still reads as rebase → `tests/test_merge_refusal.py::test_an_upper_case_repo_flag_is_not_read_as_a_rebase`: failed before the fix, passes after.
+- [x] A plain merge with `-R <repo>` and the recorded method passes, and `-r` still reads as rebase → `tests/test_merge_refusal.py::test_an_upper_case_repo_flag_is_not_read_as_a_rebase`: failed before the fix, passes after; a comment after a plain merge is not read as its flags → `test_a_comment_after_a_plain_merge_is_not_read_as_its_flags` (open quote, flags in a comment): both failed before the round 1 fix, pass after.
 - [x] A ready plain merge into a repository with no Hard Eng passes the guard → `tests/test_merge_refusal.py::test_a_ready_plain_merge_in_a_repo_with_no_hard_eng_passes_the_guard` (6 method flags).
 - [x] A plain merge into a repository with no Hard Eng is refused with its reason → `tests/test_merge_refusal.py::test_a_plain_merge_in_a_repo_with_no_hard_eng_is_refused_with_its_reason` (failed check, behind, method not allowed, moved head, no checks) and `test_a_base_with_required_checks_judges_only_those_checks`.
 - [x] A plain merge into a repository with Hard Eng still needs ship → `tests/test_merge_refusal.py::test_a_plain_merge_in_a_repo_with_hard_eng_still_needs_ship`.
 - [x] Commands that are not a plain merge load no new module → `tests/test_merge_refusal.py::test_any_other_merge_form_keeps_the_ship_rule_and_reads_nothing` (13 forms) and hook timing within ±0.4 ms.
 - [x] Measure does not crash when a landmark parent is not measured → `tests/test_ui_alignment_browser.py::test_a_landmark_the_measure_leaves_out_is_not_a_container` (display contents, zero height, hidden parent, modal panel in main, placed modal in header): all 5 crashed with the `fullBleed` error before the fix; after it each gives one 12 px edge finding inside its dialog.
-- [x] Text in a transparent full-width row button is judged by its text start → `tests/test_ui_alignment_browser.py::test_text_in_a_transparent_row_button_lines_up_with_the_field_text` (6 cases): the plain and wrapped rows failed at 322 and 335 before the fix and pass after; near misses still found: a bordered row at 335 against the select box at 322, and row text at 330 against select text at 335.
+- [x] Text in a transparent full-width row button is judged by its text start → `tests/test_ui_alignment_browser.py::test_text_in_a_transparent_row_button_lines_up_with_the_field_text` (6 cases): the plain and wrapped rows failed at 322 and 335 before the fix and pass after; near misses still found: a bordered row at 335 against the select box at 322, and row text at 330 against select text at 335. Round 1 cases: a `display: contents` wrapper inside the row failed before and passes after; an icon-led row in a flex wrapper is still judged by its icon (`[322, 335]`); a label at the select edge above the rows gives no finding (`test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding`).
 - [x] A form's own submit button below an icon search box is no search text button → `tests/test_ui_variants.py::test_real_patterns_that_look_like_faults_are_not_findings[icon-search-in-a-form-with-its-own-save]`: failed at 390 before the fix, passes after; the true fault still found: `test_real_variants_of_each_field_and_text_fault_are_found[icon-search-with-a-text-button]`.
 - [x] Tests with their own temporary folder install the browser tools once per worker → `tests/test_browser.py::test_tests_with_their_own_temporary_folder_install_the_tools_once`: two installs before the fix, one after; a measured run of all browser files kept the pytest folder at 212 MB peak, against 1.65 GB for 19 tests before.
 
@@ -57,7 +57,9 @@ Execution: One builder for #916, one for the measure faults, one for #927, each 
 
 ## Risks + recovery
 
-A GitHub read in the guard can be slow: a read over 3 s refuses and points to ship. Recovery: revert the commits; there is no non-Git step.
+A GitHub read in the guard can be slow: a read over 3 s refuses and points to ship.
+Review round 1 declined: (a) reading `refUpdateRule` for a collaborator who is not an admin: GitHub enforces required checks on the server, and with no readable rule the guard judges every head check, which is stricter; stated limit. (b) Pairing text-led row buttons with plain text: it brings back the false `[322, 335]` finding for a label at the select edge above the rows (`test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding` failed with it); a row button's text is judged only against field and box text.
+Stated limits of the plain merge form: real bash agrees with the guard's word reading on 13 of 14 inputs; the difference is a `#` inside the head SHA, which both refuse. Real gh 2.106.1 agrees on 4 of 10 inputs; for the other 6 (`--squash=false`, `--rebase=true`, `--repo=`, `--match-head-commit=`, `-sR`, no method flag) gh reads the flags and the guard refuses them and points to ship; the guard never passes a form gh refuses. Recovery: revert the commits; there is no non-Git step.
 
 ## ux_reference
 
