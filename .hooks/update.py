@@ -972,7 +972,11 @@ def update_wrote(
         return set()
 
     def setup_wrote() -> set[str]:
-        return setup_written(root, base, rest, shared_sources(*found))
+        try:
+            return setup_written(root, base, rest, shared_sources(*found))
+        except (ValueError, TypeError) as error:
+            source_trees.tell_unproven(error)
+            return set()
 
     try:
         if not keep(
