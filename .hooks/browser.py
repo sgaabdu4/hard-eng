@@ -95,20 +95,22 @@ PAGE_SCRIPT = (
   const text = hide(node.nodeValue);
   if (text !== node.nodeValue) node.nodeValue = text;
 };
-const replaceFrame = (frame) => {
+const replaceFrame = (frame, opaque = false) => {
   if (!frame.isConnected) return;
   const box = frame.getBoundingClientRect();
+  const shown = box.width && box.height && frame.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   const holder = frame.ownerDocument.createElement("div");
   for (const name of ["id", "class", "style"]) {
     const value = frame.getAttribute(name);
     if (value !== null) holder.setAttribute(name, value);
   }
-  holder.setAttribute("data-hard-eng-frame", "");
+  holder.setAttribute("data-hard-eng-frame", opaque ? "opaque" : "");
   holder.append(Object.assign(frame.ownerDocument.createElement("span"), { textContent: "[frame hidden]" }));
   Object.assign(holder.style, {
     boxSizing: "border-box", overflow: "hidden", background: "#888", color: "#fff", font: "12px sans-serif",
   });
-  if (box.width && box.height) Object.assign(holder.style, { width: box.width + "px", height: box.height + "px" });
+  if (shown) Object.assign(holder.style, { width: box.width + "px", height: box.height + "px" });
+  else holder.style.setProperty("display", "none", "important");
   frame.replaceWith(holder);
 };
 const observer = new MutationObserver((changes) => {
@@ -139,7 +141,7 @@ wrap(window);
 const watchFrame = (frame) => {
   let inner = null;
   try { inner = frame.contentDocument; } catch (error) { inner = null; }
-  if (!inner?.body || !READABLE.includes(inner.contentType) || (inner.URL === "about:blank" && frame.getAttribute("src"))) return replaceFrame(frame);
+  if (!inner?.body || !READABLE.includes(inner.contentType) || (inner.URL === "about:blank" && frame.getAttribute("src"))) return replaceFrame(frame, !inner);
   frame.dataset.hardEngRead = "";
   wrap(inner.defaultView);
   if (!frame.hardEngWatched) {

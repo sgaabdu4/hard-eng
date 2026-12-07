@@ -127,14 +127,18 @@ const isOpen = (el) => alive(el) && (drawn(el) || (holds(el) && [...el.querySele
 const modals = [...document.querySelectorAll("dialog,[aria-modal=true]")].filter((el) => (el.matches("[aria-modal=true]") || el.matches(":modal")) && isOpen(el));
 const modal = modals.length ? modals[modals.length - 1] : null;
 OPAQUE_FRAME_JS
-const frameBox = (el) => el.matches("[data-hard-eng-frame]") || opaqueFrame(el);
-const frameTops = new Set(), framed = new Set();
+const frameBox = (el) => el.matches('[data-hard-eng-frame="opaque"]') || opaqueFrame(el);
+const frameTops = new Set(), framed = new Set(), frameParts = new Set();
 const holdsOnly = (parent, kid) => [...parent.childNodes].every((n) => n === kid || (n.nodeType === 3 ? !n.nodeValue.trim() : n.nodeType !== 1 || !(drawn(n) || [...n.querySelectorAll("*")].some(drawn))));
-for (const frame of document.querySelectorAll("iframe,frame,[data-hard-eng-frame]")) {
+for (const el of document.querySelectorAll("[data-hard-eng-frame] *")) { framed.add(el); frameParts.add(el); }
+for (const frame of document.querySelectorAll('iframe,frame,[data-hard-eng-frame="opaque"]')) {
   if (!frameBox(frame)) continue;
   let top = frame;
   if (drawn(frame)) {
-    while (top.parentElement && top.parentElement !== document.body && holdsOnly(top.parentElement, top)) top = top.parentElement;
+    while (top.parentElement && top.parentElement !== document.body && holdsOnly(top.parentElement, top)) {
+      if (top !== frame) for (const el of [top, ...top.querySelectorAll("*")]) if (el !== frame) frameParts.add(el);
+      top = top.parentElement;
+    }
     frameTops.add(top);
   }
   for (const el of top.querySelectorAll("*")) framed.add(el);
@@ -850,7 +854,7 @@ def decoration_script(selectors: list[str]) -> str:
 def behind_script(selectors: list[str]) -> str:
     return (
         f"(() => {{ {SHOWN_JS}return JSON.stringify({json.dumps(selectors)}.map((s) => {{ try {{ "
-        "const el = document.querySelector(s); return Boolean(el && (el.closest('[inert]') || framed.has(el) || (modal && !modal.contains(el)))); "
+        "const el = document.querySelector(s); return Boolean(el && (el.closest('[inert]') || frameParts.has(el) || (modal && !modal.contains(el)))); "
         "} catch { return false; } })); })()"
     )
 
