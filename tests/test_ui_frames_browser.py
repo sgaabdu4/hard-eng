@@ -397,6 +397,19 @@ def test_capture_shows_no_holder_for_a_frame_the_page_hides(
     assert json.loads(json.loads(shown)) == [True, False, False, False]
 
 
+def test_text_beside_a_frame_keeps_its_name_and_facts_after_capture(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    page = plain_page(
+        "<div style='font-size:10px'>Billing card<iframe title='Billing card'"
+        f" style='display:block;border:0;width:320px;height:44px' src='{cross_site(provider)}'></iframe></div>"
+    )
+    records, _ = two_states(tmp_path, site, browser, page)
+    small = {"rule": "text-size", "at": "Billing card", "px": 10}
+    assert [findings(record) for record in records] == [[small], [small]]
+    assert records[0]["measured"] == records[1]["measured"]
+
+
 MAP = (
     "<div class=map style='aspect-ratio:16/9'><div style='height:100%;transition:height .35s'>"
     "<iframe title='Map' src='URL' style='display:block;width:100%;height:100%;border:0'></iframe></div></div>"
