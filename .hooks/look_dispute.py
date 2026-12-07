@@ -292,9 +292,11 @@ def ask(
         folder = Path(temporary).resolve()
         for image, frame, _ in shown:
             shutil.copyfile(image, folder / frame)
-        reviewer, _, result, why, _ = run_first_reviewer(host, folder, prompt, root)
+        reviewer, _, result, why, skipped = run_first_reviewer(
+            host, folder, prompt, root
+        )
         if result is None:
-            raise ValueError(f"look: dispute {why}")
+            raise ValueError(f"look: dispute {'; '.join([*skipped, why])}")
         seen, session, answer = folder_proof(reviewer, result.stdout, folder)
     unopened = [frame for _, frame, _ in shown if frame not in seen]
     if unopened:
