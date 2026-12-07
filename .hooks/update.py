@@ -930,12 +930,16 @@ def release_installed(
 def check_scaffold_update(
     root: Path, base: str, *, sources: bool = True, rules_proven: bool = True
 ) -> bool:
+    from local_edits import setup_may_write
+
     found = update_in_diff(root, base)
     if found is None:
         return False
     if not rules_proven and found[2] & RULE_FILES:
         return False
     revision, previous, names = found
+    if not all(map(setup_may_write, names)):
+        return False
     installed = {name for name in names if maybe_installed(name)}
     rest = names - installed
     try:
@@ -951,7 +955,8 @@ def check_scaffold_update(
             )
         if not release_installed(root, base, installed, revision, previous):
             return False
-    except (subprocess.CalledProcessError, StaleRelease):
+    except (OSError, subprocess.SubprocessError, StaleRelease) as error:
+        source_trees.tell_unproven(error)
         return False
     if sources:
         load_groups(root)

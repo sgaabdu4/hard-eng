@@ -310,9 +310,10 @@ def update_written(
 
 def update_only(root: Path, base: str, changed: set[str]) -> bool:
     """Whether a clean tree holds only files a verified Hard Eng update wrote."""
+    from local_edits import setup_may_write
     from update import maybe_installed, update_since
 
-    if not any(maybe_installed(name) for name in changed):
+    if not any(map(maybe_installed, changed)) or not all(map(setup_may_write, changed)):
         return False
     if (found := update_since(root, base)) is None:
         return False
