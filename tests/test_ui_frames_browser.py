@@ -10,7 +10,7 @@ from typing import cast
 
 import pytest
 from measure_pages import SCALE, found, measure_page_text
-from test_browser import session, stay_quiet
+from test_browser import plain_step, session, stay_quiet
 
 STYLE = "body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1d1d1f;background:#fff}main{padding:24px}h1,p{margin:0 0 16px}"
 FAULTS_CSS = (
@@ -29,6 +29,25 @@ RESIZE = (
     "const frame = document.querySelector('iframe');"
     "frame.style.setProperty('transition', 'height 1s ease-out', 'important');"
     "requestAnimationFrame(() => frame.style.setProperty('height', '200px', 'important'));"
+)
+CARD_LIBRARY = (
+    "const make = (tag, style, props) => { const el = Object.assign(document.createElement(tag), props);"
+    " el.setAttribute('style', style); return el; };"
+    "const wrap = make('div', 'margin:-4px!important;padding:0!important;border:none!important;"
+    "display:block!important;background:transparent!important;position:relative!important;"
+    "transition:height .35s!important', { className: '__PrivateStripeElement' });"
+    "const input = make('input', 'border:none!important;display:block!important;position:absolute!important;"
+    "height:1px!important;top:-1px!important;left:0!important;margin:0!important;width:100%!important;"
+    "opacity:0!important;pointer-events:none!important', { className: '__PrivateStripeElement-input' });"
+    "input.setAttribute('aria-hidden', 'true');"
+    "wrap.append(make('iframe', 'border:none!important;margin:0!important;padding:0!important;width:100%;"
+    "display:block!important;height:44px;opacity:1;transition:height .35s ease,opacity .4s ease .1s',"
+    " { title: 'Secure card input', src: 'FRAME_URL' }), input);"
+    "document.getElementById('card').append(wrap);"
+    "const hidden = make('iframe', 'border:none!important;width:1px!important;min-width:100%!important;"
+    "display:block!important;visibility:hidden!important;position:fixed!important;height:1px!important',"
+    " { src: 'FRAME_URL', tabIndex: -1 });"
+    "hidden.setAttribute('aria-hidden', 'true'); document.body.append(hidden);"
 )
 
 
@@ -93,8 +112,73 @@ def host_page(frame_url: str, script: str = RESIZE) -> str:
     )
 
 
+def card_form(frame_url: str, mount: str = "", field: str = "") -> str:
+    """A checkout page whose card library mounts a wrapper 4 px outside the project's mount div, with the frame and a hidden input in it, and a hidden frame at the page end."""
+    return (
+        f"<!doctype html><html lang=en><title>Checkout</title><style>{STYLE}"
+        f".mount{{margin:0 0 16px;{mount}}}</style><body><main><h1>Checkout</h1>"
+        f"<p>Pay for your order below.</p><p>Card details</p><div id=card class=mount></div>{field}"
+        "<p>Your card is charged once.</p></main>"
+        f"<script>{CARD_LIBRARY.replace('FRAME_URL', frame_url)}</script></body></html>"
+    )
+
+
+def cross_site(provider: str) -> str:
+    return f"{provider.replace('127.0.0.1', 'localhost')}/form.html"
+
+
 def findings(record: dict[str, object]) -> list[dict[str, object]]:
     return cast(list[dict[str, object]], record["findings"])
+
+
+def measure_twice(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    page: str,
+    holders: int,
+    width: int = 1280,
+) -> list[list[dict[str, object]]]:
+    """The findings of two measures in one session; the first one's capture leaves a holder in place of each frame the page cannot read."""
+    (tmp_path / "pages/checkout.html").write_text(page)
+    (tmp_path / "DESIGN.md").write_text(SCALE)
+    tab = session()
+    plain_step(tmp_path, tab, "set", "viewport", str(width), "900")
+    plain_step(tmp_path, tab, "open", f"{site}/checkout.html")
+    counts = []
+    try:
+        for name in ("first", "second"):
+            counts.append(
+                plain_step(
+                    tmp_path,
+                    tab,
+                    "eval",
+                    "document.querySelectorAll('[data-hard-eng-frame]').length",
+                )
+            )
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", tab, "--name", name]
+                )
+                == 0
+            )
+    finally:
+        plain_step(tmp_path, tab, "close")
+    assert [json.loads(count) for count in counts] == [0, holders]
+    return [
+        findings(
+            json.loads(
+                (tmp_path / f".hard-eng/browser/{name}-{width}.json").read_text()
+            )
+        )
+        for name in ("first", "second")
+    ]
+
+
+def rule_items(
+    states: list[list[dict[str, object]]], rule: str
+) -> list[list[dict[str, object]]]:
+    return [[item for item in state if item["rule"] == rule] for state in states]
 
 
 def test_measure_reports_nothing_from_a_cross_origin_frame_or_its_own_resize(
@@ -139,6 +223,63 @@ def test_a_same_origin_frame_keeps_its_resize_and_axe_findings(
     assert [item["check"] for item in found(record, "contrast")] == ["color-contrast"]
 
 
+@pytest.mark.parametrize("width", [390, 768, 1280])
+def test_the_card_form_gives_no_frame_finding_in_either_page_state(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str, width: int
+) -> None:
+    page = card_form(cross_site(provider))
+    assert measure_twice(tmp_path, site, browser, page, 2, width) == [[], []]
+
+
+def test_a_project_transition_on_the_frame_mount_is_found(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    page = card_form(cross_site(provider), mount="transition:height .3s")
+    mount = {"rule": "motion-limits", "at": "div", "why": "height", "ms": 300}
+    states = measure_twice(tmp_path, site, browser, page, 2)
+    assert rule_items(states, "motion-limits") == [[mount], [mount]]
+    assert rule_items(states, "motion-guard") == [[{"rule": "motion-guard"}]] * 2
+
+
+def test_a_frame_mount_off_the_text_edge_is_found(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    page = card_form(cross_site(provider), mount="margin-left:4px")
+    edge = {"rule": "near-edge", "group": "box", "edges": [24, 28], "at": "div"}
+    assert measure_twice(tmp_path, site, browser, page, 2) == [[edge], [edge]]
+
+
+def test_a_frame_holder_beside_project_text_leaves_its_parent_judged(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    field = (
+        "<div style='transition:height .3s'>Billing card<iframe title='Billing card'"
+        " style='display:block;border:0;width:320px;height:44px;transition:height .35s'"
+        f" src='{cross_site(provider)}'></iframe></div>"
+    )
+    page = card_form(cross_site(provider), field=field)
+    parent = {"rule": "motion-limits", "at": "Billing card", "why": "height", "ms": 300}
+    states = measure_twice(tmp_path, site, browser, page, 3)
+    assert rule_items(states, "motion-limits") == [[parent], [parent]]
+    assert [sorted(str(item["rule"]) for item in state) for state in states] == [
+        ["motion-guard", "motion-limits"]
+    ] * 2
+
+
+def test_a_same_origin_frame_in_the_same_wrapper_keeps_its_findings(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    (tmp_path / "pages/own.html").write_text(
+        f"<!doctype html><html lang=en><title>Own</title><style>{STYLE}</style>"
+        "<body><p>Own card form</p></body></html>"
+    )
+    states = measure_twice(tmp_path, site, browser, card_form("/own.html"), 0)
+    assert [
+        sorted(str(item["at"]) for item in state)
+        for state in rule_items(states, "motion-limits")
+    ] == [["div", "iframe"]] * 2
+
+
 def capture(
     tmp_path: Path, site: str, browser: ModuleType, page: str, *rings: str
 ) -> int:
@@ -158,6 +299,14 @@ def test_capture_finishes_while_a_cross_origin_frame_holds_a_connection_open(
     assert len(records) == 3
     for record in records:
         assert json.loads(record.read_text())["findings"] == []
+
+
+def test_capture_of_the_card_form_gives_no_frame_finding(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    assert capture(tmp_path, site, browser, card_form(cross_site(provider))) == 0
+    records = sorted((tmp_path / ".hard-eng/browser").glob("capture-*.json"))
+    assert [findings(json.loads(record.read_text())) for record in records] == [[]] * 3
 
 
 def test_capture_waits_for_content_the_page_fetches_after_load(
