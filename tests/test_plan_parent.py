@@ -683,31 +683,23 @@ def test_the_ci_check_passes_a_parent_committed_with_only_its_required_ticks(
         judged_stage(repository, base, None, quick=False)
 
 
-def test_the_real_service_skip_rule_judges_a_committed_parent_against_the_runs_base(
+def test_the_real_service_skip_rule_judges_a_committed_parent_with_one_more_edit_on_a_base_branch_pipeline(
     repository: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import gate_runner
 
     ticked = staging_effort(repository, completed_plan)
-    base = git(repository, "rev-parse", "HEAD")
     write(repository, PARENT, ticked.replace(LATER, f"{LATER} as a file"))
     commit(repository, "step done, parent ticked and edited")
     monkeypatch.setattr(gate_runner, "ROOT", repository)
     with pytest.raises(ValueError, match="names a test project"):
-        gate_runner.changed_file_rules(
-            {PARENT, CHILD}, quick=False, verify_plan=True, base=base
-        )
-    write(repository, PARENT, ticked)
-    commit(repository, "parent back to its ticks only")
-    gate_runner.changed_file_rules(
-        {PARENT, CHILD}, quick=False, verify_plan=True, base=base
-    )
+        gate_runner.changed_file_rules({PARENT, CHILD}, quick=False, verify_plan=True)
 
 
 ROOT_PLAN = "PLAN.md"
 ROOT_STEP = "features/first-step/PLAN.md"
 GROUNDWORK = "features/groundwork/PLAN.md"
-GROUNDWORK_STEP = "features/groundwork/local/PLAN.md"
+GROUNDWORK_STEP = "features/groundwork/stack/PLAN.md"
 STACK_ROW = "- [x] The local stack starts → `tests/test_app.py::test_starts`"
 
 
@@ -768,6 +760,16 @@ def test_the_clients_root_plan_with_only_its_ticks_and_a_reworded_parent_below_i
     commit(repository, "steps done, root ticked, groundwork ticked and reworded")
     monkeypatch.setenv("CI", "true")
     monkeypatch.setenv("GITLAB_CI", "true")
+    from change_size import judged_plans
+    from gate_config import changed_files
+    from plans import plan_stage
+
+    changed, _, judged = judged_plans(
+        repository, base, changed_files(repository, base) or set()
+    )
+    assert ROOT_PLAN not in changed
+    assert repository / GROUNDWORK in judged
+    assert plan_stage(repository, repository / GROUNDWORK, changed, base) == "Ready"
     assert judged_stage(repository, base, None, quick=False) == "Complete"
     assert validate_plans(repository, base) == "Complete"
     write(
