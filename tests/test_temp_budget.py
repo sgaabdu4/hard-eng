@@ -1,5 +1,6 @@
 """HE-TEST-SETUP-ONCE: a tests gate whose tests each make their own copy of a costly setup fails with the copies named; one shared copy passes; old test folders go only when no run holds them."""
 
+import getpass
 import os
 import subprocess
 import sys
@@ -140,7 +141,7 @@ def test_a_command_that_names_its_own_base_folder_is_left_as_it_is(
 def test_cleanup_removes_only_test_folders_that_no_run_holds(tmp_path: Path) -> None:
     import temp_budget
 
-    runs = tmp_path / f"pytest-of-{os.environ.get('USER', '')}"
+    runs = tmp_path / f"pytest-of-{getpass.getuser()}"
     dead = subprocess.Popen(["true"])
     dead.wait()
     for name, lock in [
@@ -165,8 +166,6 @@ def test_cleanup_removes_only_test_folders_that_no_run_holds(tmp_path: Path) -> 
 def test_cleanup_removes_a_read_only_test_folder_and_reports_only_what_went(
     tmp_path: Path,
 ) -> None:
-    import getpass
-
     import temp_budget
 
     runs = tmp_path / f"pytest-of-{getpass.getuser()}"
@@ -187,3 +186,31 @@ def test_cleanup_removes_a_read_only_test_folder_and_reports_only_what_went(
         assert runs.stat().st_mode & 0o777 == 0o555
     finally:
         runs.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("names", "folder"),
+    [
+        ({"LOGNAME": "runner"}, "pytest-of-runner"),
+        ({"LOGNAME": "runner", "USER": "other"}, "pytest-of-runner"),
+        ({}, "pytest-of-unknown"),
+    ],
+)
+def test_cleanup_looks_where_pytest_names_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: dict[str, str], folder: str
+) -> None:
+    import temp_budget
+
+    for name in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in names.items():
+        monkeypatch.setenv(name, value)
+    if not names:
+
+        def no_account() -> str:
+            raise OSError
+
+        monkeypatch.setattr(getpass, "getuser", no_account)
+    run = tmp_path / folder / "pytest-1"
+    run.mkdir(parents=True)
+    assert temp_budget.old_test_folders(tmp_path) == [run]
