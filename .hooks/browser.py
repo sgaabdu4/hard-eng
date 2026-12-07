@@ -462,7 +462,7 @@ def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
 def hold_script_file() -> str | None:
     """The file of the script that makes every request of a page wait the same time; it sits in the shared tool folder, named by its text, so no checkout changes."""
     from tool_setup import shared_tool_folder
-    from ui_measure import hold_script
+    from ui_requests import hold_script
 
     text = hold_script()
     path = (
