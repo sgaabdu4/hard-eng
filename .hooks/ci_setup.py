@@ -731,7 +731,9 @@ def base_plan(
             timeout=120,
         )
         try:
-            return update_plan(tree, *sources, own_hooks_env(tree), replace=True)[0]
+            return update_plan(
+                tree, *sources, own_hooks_env(tree), replace=True, chained=True
+            )[0]
         finally:
             subprocess.run(
                 [*git, "remove", "--force", str(tree)],
