@@ -272,14 +272,21 @@ def test_a_filled_selected_row_with_its_text_off_the_other_rows_is_still_found(
 
 
 BAR = '<div style="background:#eee;padding:12px 20px"><a href="#b" style="display:flex;gap:8px;align-items:center"><svg width="16" height="16" aria-hidden="true"><path d="M12 2 4 8l8 6" stroke="#333" fill="none"/></svg>Back label</a></div>'
-NOTE = '<div style="margin:16px 0 0 20px;background:#eee;padding:12px {pad}px">Card text</div>'
+NOTE = '<div style="margin:16px 0 0 {left}px;background:#eee;padding:12px {pad}px">Card text</div>'
 
 
-@pytest.mark.parametrize(("pad", "edges"), [(21, []), (8, [[36, 44]])])
+@pytest.mark.parametrize(
+    ("left", "pad", "edges"), [(20, 21, []), (20, 8, []), (27, 21, [[36, 43]])]
+)
 def test_a_label_after_an_icon_is_judged_from_its_icon(
-    pad: int, edges: list[list[int]], tmp_path: Path, site: str, browser: ModuleType
+    left: int,
+    pad: int,
+    edges: list[list[int]],
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
 ) -> None:
-    inner = f'<div style="padding:16px">{BAR}{NOTE.format(pad=pad)}</div>'
+    inner = f'<div style="padding:16px">{BAR}{NOTE.format(left=left, pad=pad)}</div>'
     assert edges_of(tmp_path, site, browser, inner) == edges
 
 
