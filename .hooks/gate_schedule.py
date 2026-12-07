@@ -4,6 +4,7 @@ import os
 import posixpath
 import re
 import sys
+import threading
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
@@ -55,6 +56,7 @@ QUICK_ROLES = frozenset(
     }
 )
 CI_OWNED_ROLES = frozenset({"tests", "security", "performance"})
+CI_LEAVES = threading.Event()
 STATIC_ROLES = frozenset(
     {
         "complexity",
@@ -259,6 +261,10 @@ def reads_coverage(gate: Gate) -> bool:
 def left_to_ci(gate: Gate) -> bool:
     """A heavy gate, or a gate that reads the coverage the tests gate writes."""
     return gate.get("role") in CI_OWNED_ROLES or reads_coverage(gate)
+
+
+def runs_here(gate: Gate) -> bool:
+    return not (CI_LEAVES.is_set() and left_to_ci(gate))
 
 
 def waits(earlier: Check, later: Check, reach: dict[str, set[str]]) -> bool:
