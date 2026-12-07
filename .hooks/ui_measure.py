@@ -109,70 +109,6 @@ DECORATED_JS = (
     "|| (parseFloat(s.borderTopWidth) >= 1 && s.borderTopStyle !== 'none' && apart(s.borderTopColor, e)); }; "
     "for (let n = el; n; n = n.parentElement) { if (boxed(n)) return true; if (n === root) return false; } return false; })"
 )
-PREFETCH_SIGNS = {
-    "next-router-prefetch": "",
-    "purpose": "prefetch",
-    "sec-purpose": "prefetch",
-}
-HOLD_SCRIPT = """(() => {
-if (window.__heHold) return;
-const HOLD = HOLD_MS;
-const SIGNS = SIGNS_JSON;
-const log = [];
-Object.defineProperty(window, "__heHold", { value: HOLD });
-Object.defineProperty(window, "__heRequests", { value: log });
-FRAME_LOG_JS
-const prefetching = (headers) => [...headers].some(([name, value]) => name in SIGNS && value.toLowerCase().includes(SIGNS[name]));
-let serial = 0;
-const alone = () => JSON.stringify(["alone", ++serial]);
-const keyOf = (method, url, body) => {
-  try {
-    const text = typeof body === "string" ? body : body instanceof URLSearchParams ? body.toString() : body === undefined || body === null ? null : undefined;
-    return text === undefined ? alone() : JSON.stringify(["same", String(method).toUpperCase(), new URL(String(url), location.href).href, text]);
-  } catch { return alone(); }
-};
-const fetchKey = (input, init) => {
-  try {
-    const request = input instanceof Request ? input : null;
-    const body = init && init.body !== undefined ? init.body : request && request.body ? {} : null;
-    return keyOf((init && init.method) || (request && request.method) || "GET", request ? request.url : input, body);
-  } catch { return alone(); }
-};
-const realFetch = window.fetch;
-window.fetch = (input, init) => {
-  const headers = new Headers(input instanceof Request ? input.headers : undefined);
-  new Headers(init && init.headers).forEach((value, name) => headers.set(name, value));
-  const entry = { start: performance.now(), end: 0, prefetch: prefetching(headers), key: fetchKey(input, init) };
-  log.push(entry);
-  return new Promise((resolve, reject) => setTimeout(() => {
-    realFetch(input, init).then(
-      (reply) => { entry.end = performance.now(); resolve(reply); },
-      (error) => { entry.end = performance.now(); reject(error); },
-    );
-  }, HOLD));
-};
-const states = new WeakMap();
-const proto = XMLHttpRequest.prototype;
-const realOpen = proto.open, realSend = proto.send, realSet = proto.setRequestHeader;
-proto.open = function (method, url, async = true, ...rest) {
-  const state = { sync: async === false, headers: new Headers(), entry: null, method, url };
-  states.set(this, state);
-  this.addEventListener("readystatechange", () => { if (this.readyState === 4 && state.entry) state.entry.end = performance.now(); });
-  return realOpen.call(this, method, url, async, ...rest);
-};
-proto.setRequestHeader = function (name, value) {
-  realSet.call(this, name, value);
-  const state = states.get(this);
-  if (state) state.headers.set(name, value);
-};
-proto.send = function (body) {
-  const state = states.get(this);
-  if (!state || state.sync) return realSend.call(this, body);
-  state.entry = { start: performance.now(), end: 0, prefetch: prefetching(state.headers), key: keyOf(state.method, state.url, body) };
-  log.push(state.entry);
-  setTimeout(() => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } }, HOLD);
-};
-})()"""
 SHOWN_JS = """const alive = (el) => {
   const s = getComputedStyle(el);
   return s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0 && !el.closest("[inert]") && (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, checkOpacity: true }));
@@ -885,18 +821,6 @@ def measure_script(
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
     script = script.replace("GEOMETRY_JS", geometry_script(scale or {}))
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
-
-
-def hold_script() -> str:
-    """The script that every page of a session runs first: each fetch and XHR waits the same time before it is sent, and its own start and end are logged."""
-    script = HOLD_SCRIPT.replace("HOLD_MS", str(LIMITS["request_hold_ms"]))
-    from ui_flash import frame_log
-
-    script = script.replace(
-        "FRAME_LOG_JS",
-        frame_log(LIMITS["remount_window_ms"], LIMITS["revisit_text_share"]),
-    )
-    return script.replace("SIGNS_JSON", json.dumps(PREFETCH_SIGNS))
 
 
 def decoration_script(selectors: list[str]) -> str:
