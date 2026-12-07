@@ -57,6 +57,7 @@ WEB_SUFFIXES = (
     ".ts",
 )
 NATIVE_SUFFIXES = (".dart", ".swift")
+TOKEN_LANGUAGES = (*WEB_SUFFIXES, ".dart")
 NAMED_DART_COLOUR = re.compile(r"Colors\.\w+")
 DART_RAW = re.compile(DART_COLOUR.pattern + r"|\bColor(?:\.new)?\(\s*0[xX]")
 SYSTEM_COLOURS = "red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|black|white"
@@ -410,7 +411,14 @@ def compared_token_file(name: str, text: str, ui_paths: list[str]) -> bool:
     return (
         inside(name, ui_paths)
         and not is_test_path(PurePosixPath(name))
-        and ((name.endswith(".dart") and is_theme_path(name)) or token_file(name, text))
+        and (
+            (
+                name.endswith(NATIVE_SUFFIXES)
+                and name.endswith(TOKEN_LANGUAGES)
+                and is_theme_path(name)
+            )
+            or token_file(name, text)
+        )
     )
 
 
@@ -431,8 +439,13 @@ def ui_findings_whole(
         if inside(name, library)
         for part in library_parts(name, text)
     ]
-    gaps = token_findings(texts.get(DESIGN_NAME), token_texts)
     judged = judged_names(root, texts, ui_paths)
+    gaps = token_findings(
+        texts.get(DESIGN_NAME),
+        token_texts,
+        compared=bool(token_texts)
+        or any(name.endswith(TOKEN_LANGUAGES) for name in judged),
+    )
     web_judged = [name for name in judged if not name.endswith(NATIVE_SUFFIXES)]
     native_judged = [name for name in judged if name.endswith(NATIVE_SUFFIXES)]
     token_set = {name for name in web_judged if token_file(name, texts[name])}
