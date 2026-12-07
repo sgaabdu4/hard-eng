@@ -805,6 +805,30 @@ def test_stacked_char_cases_are_read_at_once(tmp_path: Path) -> None:
     assert time.process_time() - started < 1
 
 
+GROUPED = 'describe("calls", () => {\n  it("saves a note", () => {});\n});\n'
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "found"),
+    [
+        (GROUPED, "calls > saves a note", True),
+        (GROUPED, "calls › saves a note", True),
+        (GROUPED, "saves a note", True),
+        (GROUPED, "visits > saves a note", False),
+        (GROUPED, "saves a note > calls", False),
+        ('it("calls > saves a note", () => {});\n', "calls > saves a note", True),
+    ],
+    ids=["arrow", "chevron", "plain", "other-group", "wrong-order", "one-string"],
+)
+def test_a_runner_group_path_names_a_js_test(
+    tmp_path: Path, source: str, name: str, found: bool
+) -> None:
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/calls.test.ts").write_text(source)
+    missing = missing_tests(tmp_path, [("web/calls.test.ts", name)])
+    assert missing == ([] if found else [f"web/calls.test.ts::{name}"])
+
+
 @pytest.mark.parametrize("source", RUST_TESTS, ids=range(len(RUST_TESTS)))
 def test_each_rust_test_form_counts(tmp_path: Path, source: str) -> None:
     (tmp_path / "tests").mkdir()
