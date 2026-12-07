@@ -203,7 +203,7 @@ def _keeps_hard_eng(options: list[str], value: str, cwd: str) -> bool:
 def _moves_checkout(segments: list[list[str]]) -> bool:
     """Whether the command changes folder or names another Git folder, so its own folder may not be the checkout Git writes to."""
     return any(
-        effective_command(segment, "git")[0] in MOVES
+        not MOVES.isdisjoint(segment)
         or any(word.startswith("git_") and "=" in word for word in segment)
         for segment in segments
     )
