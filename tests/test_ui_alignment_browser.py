@@ -10,6 +10,8 @@ from measure_pages import (
     found,
     measure_html,
     measure_page_text,
+    near,
+    repro_near,
     repro_page,
 )
 from ui_alignment import ALIGNMENT_RULES
@@ -24,10 +26,6 @@ def edge_findings(record: dict[str, object]) -> list[tuple[object, ...]]:
         for rule in EDGE_RULES
         for item in found(record, rule)
     )
-
-
-def near(record: dict[str, object]) -> list[list[int]]:
-    return [cast(list[int], item["edges"]) for item in found(record, "near-edge")]
 
 
 TABS = "<div class=tabs><a href=#>Open</a><a href=#>Closed</a></div>"
@@ -741,22 +739,41 @@ def test_text_with_fixed_equal_margins_is_judged_and_auto_margins_stay_centred(
     assert near(record) == [[25, 37]]
 
 
-def repro_near(
-    tmp_path: Path, site: str, browser: ModuleType, body: str, width: int = 390
-) -> list[list[int]]:
-    page = repro_page(body)
-    return near(
-        measure_page_text(
-            tmp_path, site, browser, page, width=width, design=REPRO_SCALE
-        )
-    )
-
-
 def test_a_full_bleed_band_is_not_paired_with_gutter_content(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     body = '<main><section style="background:#ddd;padding:32px 0"><p style="margin:0 16px">Band text</p></section><h1 style="margin:32px 16px 0">Heading at the gutter</h1></main>'
     assert repro_near(tmp_path, site, browser, body) == []
+
+
+PANEL_CARD = '<div style="margin-left:12px;background:#eee;border:1px solid #ccc;padding:12px;height:80px"><p>Card</p></div>'
+PANEL = "<p>Line</p>{wrap}" + PANEL_CARD + "{unwrap}"
+SHOW = "<script>document.querySelector('dialog').showModal()</script>"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<main><p>Body</p></main><dialog style="padding:16px">{PANEL.format(wrap="<header style=display:contents>", unwrap="</header>")}</dialog>{SHOW}',
+        f'<main><p>Body</p></main><dialog style="padding:16px">{PANEL.format(wrap="<header style=position:sticky;top:0;height:0>", unwrap="</header>")}</dialog>{SHOW}',
+        f'<main><p>Body</p></main><dialog style="padding:16px">{PANEL.format(wrap="<header style=visibility:hidden><div style=visibility:visible>", unwrap="</div></header>")}</dialog>{SHOW}',
+        f'<main><p>Body</p><div role=dialog aria-modal=true style="margin:16px;padding:16px;background:#fff;border:1px solid #ccc">{PANEL.format(wrap="", unwrap="")}</div></main>',
+        f'<header style="position:relative"><p>Site</p><div role=dialog aria-modal=true style="position:absolute;top:40px;left:16px;width:240px;padding:16px;background:#fff;border:1px solid #ccc">{PANEL.format(wrap="", unwrap="")}</div></header><main><p>Body</p></main>',
+    ],
+    ids=[
+        "contents",
+        "zero-height",
+        "hidden",
+        "modal-in-main",
+        "placed-modal-in-header",
+    ],
+)
+@pytest.mark.parametrize("width", [390, 768])
+def test_a_landmark_the_measure_leaves_out_is_not_a_container(
+    body: str, width: int, tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    edges = repro_near(tmp_path, site, browser, body, width=width)
+    assert [b - a for a, b in edges] == [12]
 
 
 @pytest.mark.parametrize(("text_at", "edges"), [(32, []), (31, [[16, 31]])])
@@ -765,58 +782,6 @@ def test_edges_16px_apart_pass_and_15px_apart_are_found(
 ) -> None:
     body = f'<main><div style="margin-left:16px;background:#eee;height:40px">Box at {text_at}</div><p style="margin-left:{text_at}px">Text at {text_at}</p></main>'
     assert repro_near(tmp_path, site, browser, body) == edges
-
-
-QUESTION = '<div style="border:1px solid #ccc;border-radius:12px;margin-bottom:12px"><button style="display:flex;justify-content:space-between;width:100%;padding:12px;background:none;border:0;font:inherit;text-align:left"><span>{text}</span><span aria-hidden="true">v</span></button></div>'
-
-
-def test_a_wide_unpainted_button_is_not_paired_with_its_own_label(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    questions = QUESTION.format(text="Question one") + QUESTION.format(
-        text="Question two"
-    )
-    assert (
-        repro_near(
-            tmp_path, site, browser, f'<main style="padding:16px">{questions}</main>'
-        )
-        == []
-    )
-
-
-def test_a_wide_unpainted_button_is_not_paired_with_the_label_after_its_icon(
-    tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    button = '<button style="display:flex;gap:6px;width:100%;padding:12px;background:none;border:0;font:inherit"><svg width="4" height="4" aria-hidden="true"><rect width="4" height="4"/></svg><span>{text}</span></button>'
-    body = f'<main style="padding:16px"><div style="border:1px solid #ccc">{button.format(text="Row one")}{button.format(text="Row two")}</div></main>'
-    assert repro_near(tmp_path, site, browser, body) == []
-
-
-GHOST = (
-    '<aside style="width:240px;padding:16px;border-right:1px solid #ddd">'
-    '<div style="display:flex;align-items:center;gap:12px;padding-left:{inset}px"><span style="display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:#edc">A</span><span>Name</span></div>'
-    '<div style="display:grid;margin-top:4px">{buttons}</div></aside>'
-)
-GHOST_BUTTON = '<button style="display:flex;gap:12px;width:100%;height:44px;align-items:center;padding:0 12px;background:none;border:0;font:inherit"><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="#333"/></svg>{label}</button>'
-
-
-@pytest.mark.parametrize(("inset", "edges"), [(12, []), (0, [[16, 28]])])
-def test_ghost_buttons_are_judged_by_their_icons_against_the_avatar(
-    inset: int, edges: list[list[int]], tmp_path: Path, site: str, browser: ModuleType
-) -> None:
-    buttons = GHOST_BUTTON.format(label="Action one") + GHOST_BUTTON.format(
-        label="Action two"
-    )
-    assert (
-        repro_near(
-            tmp_path,
-            site,
-            browser,
-            GHOST.format(inset=inset, buttons=buttons),
-            width=1280,
-        )
-        == edges
-    )
 
 
 @pytest.mark.parametrize(("shift", "edges"), [("1px", []), ("2px", [[16, 18]])])

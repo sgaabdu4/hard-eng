@@ -78,29 +78,6 @@ const textStart = (el, s, b) => {
   const left = b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.textIndent) || 0);
   return { left, right: b.right - (parseFloat(s.borderRightWidth) || 0) - (parseFloat(s.paddingRight) || 0), top, bottom: top + Math.min(lineHeightOf(s), b.height) };
 };
-const itemsIn = new Map();
-const addItem = (c, item) => { if (!itemsIn.has(c)) itemsIn.set(c, []); itemsIn.get(c).push(item); };
-const widthOf = (c) => (info.get(c) || { b: { width: innerWidth } }).b.width;
-for (const el of els) {
-  const { s, b } = info.get(el);
-  if (s.position === "absolute" || s.position === "fixed") continue;
-  const c = cont.get(el);
-  const blockButton = !box.has(el) && (el.tagName === "BUTTON" || el.getAttribute("role") === "button") && b.width >= widthOf(c) / 2;
-  const isBox = box.has(el) || blockButton;
-  const t = !isBox && hasText(el) && !cutAlign(s) ? textStart(el, s, b) : null;
-  if (!isBox && !t) continue;
-  if (nested(el)) continue;
-  if (t) {
-    if (!startsItsBlock(el)) continue;
-    addItem(c, { el, kind: "text", left: t.left, right: t.right, top: t.top, bottom: t.bottom });
-    continue;
-  }
-  const field = FIELDS.has(el.tagName) ? b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0) : null;
-  const first = field === null ? firstTextOf(el) : null;
-  const lead = blockButton ? kids.get(el).find((k) => info.get(k).b.width > 0) : null;
-  const left = blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
-  addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, bleed: !blockButton && fullBleed(el) });
-}
 const ICONS = "svg,img,picture,canvas,[role=img]";
 const labelStart = (box, t) => {
   let left = t.left;
@@ -112,6 +89,37 @@ const labelStart = (box, t) => {
   }
   return left;
 };
+const itemsIn = new Map();
+const addItem = (c, item) => { if (!itemsIn.has(c)) itemsIn.set(c, []); itemsIn.get(c).push(item); };
+const widthOf = (c) => (info.get(c) || { b: { width: innerWidth } }).b.width;
+const inFront = (el, first) => [...el.querySelectorAll("*")].some((d) => {
+  const at = info.get(d);
+  return !!at && at.b.width > 0 && at.b.left < first.left - 1 && !d.contains(first.el);
+});
+const inButton = new Set();
+for (const el of els) {
+  const { s, b } = info.get(el);
+  const c = cont.get(el);
+  const blockButton = !box.has(el) && (el.tagName === "BUTTON" || el.getAttribute("role") === "button") && b.width >= widthOf(c) / 2;
+  const under = inButton.has(shownUp.get(el));
+  if (under || blockButton) inButton.add(el);
+  if (s.position === "absolute" || s.position === "fixed") continue;
+  const isBox = box.has(el) || blockButton;
+  const t = !isBox && hasText(el) && !cutAlign(s) ? textStart(el, s, b) : null;
+  if (!isBox && !t) continue;
+  if (nested(el)) continue;
+  if (t) {
+    if (under || !startsItsBlock(el)) continue;
+    addItem(c, { el, kind: "text", left: t.left, right: t.right, top: t.top, bottom: t.bottom });
+    continue;
+  }
+  const field = FIELDS.has(el.tagName) ? b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0) : null;
+  const first = field === null ? firstTextOf(el) : null;
+  const lead = blockButton ? kids.get(el).find((k) => info.get(k).b.width > 0) : null;
+  const textLed = blockButton && !!first && !inFront(el, first);
+  const left = textLed ? first.left : blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
+  addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, textLed, bleed: !blockButton && fullBleed(el) });
+}
 const lookOf = memo((el) => { const s = info.get(el).s; return el.tagName + "|" + s.borderLeft + "|" + s.borderTopLeftRadius + "|" + s.boxShadow; });
 const SCREEN_PX = innerHeight;
 const sectionOf = memo((el) => el.parentElement && el.parentElement.closest("section,article,[role=region]"));
@@ -204,7 +212,7 @@ for (const items of itemsIn.values()) {
       if (!centredText(it.el)) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
       continue;
     }
-    if (!it.bleed) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
+    if (!it.bleed && !it.textLed) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
     const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? labelStart(it.el, it.first) : null;
     if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
   }

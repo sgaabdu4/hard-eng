@@ -12,6 +12,7 @@ META = "color:#55565c;font-size:14px;margin:0"
 WRAP = "position:relative;width:320px"
 OVERLAY = "position:absolute;right:0;top:0;min-width:44px;height:44px;border:0;background:none"
 PLAIN_BUTTON = "min-width:44px;min-height:44px;font-size:16px"
+ICON = "<svg aria-hidden=true width=20 height=20><circle cx=10 cy=10 r=5 /></svg>"
 BADGE = (
     "display:inline-block;background:#e6f4ea;color:#0b5d1e;border-radius:12px;"
     "padding:2px 10px;font-size:14px"
@@ -70,6 +71,10 @@ REAL_FAULTS = {
         f"<section><h2>Feature</h2><p style='{META}'>{LONG_LINE}</p></section>",
         "extra-text",
     ),
+    "icon-search-with-a-text-button": (
+        f"<form><div style='display:flex;gap:8px'><div style='{WRAP}'><input type=search aria-label=Find style='{INPUT}'><button type=button aria-label='Find the address' style='{OVERLAY}'>{ICON}</button></div><button type=submit style='{PLAIN_BUTTON}'>Go</button></div></form>",
+        "field-control",
+    ),
     "centred-line-pushed-button": (
         f"<div style='padding:16px'><p style='text-align:center'>Centred line</p><div style='display:flex;justify-content:flex-end'><button style='{PLAIN_BUTTON}'>Go</button></div></div>",
         "shared-edge",
@@ -101,6 +106,8 @@ REAL_PATTERNS = {
     "list-items-in-a-card": f"<section><h2>Open</h2><ul style='{META};padding:0;list-style:none'>{STEPS}</ul></section>",
     "footer-lines": f"<footer><h2>Contact</h2><p style='{META}'>Copyright Example Limited</p><p style='{META}'>All rights reserved</p></footer>",
     "separator-dot": f"<section><h2>Open source</h2><p style='{META}'>A short description</p><span style='{META}'>&middot;</span></section>",
+    "icon-search-in-a-form-with-its-own-save": f"<form><div style='{WRAP}'><input type=search aria-label=Find style='{INPUT}'><button type=button aria-label='Find the address' style='{OVERLAY}'>{ICON}</button></div><input aria-label=Name style='{INPUT};margin-top:16px'><button type=submit style='{PLAIN_BUTTON};margin-top:16px'>Save</button></form>",
+    "icon-search-with-save-on-its-row": f"<form style='display:flex;gap:8px'><div style='{WRAP}'><input type=search aria-label=Find style='{INPUT}'><button type=button aria-label='Find the address' style='{OVERLAY}'>{ICON}</button></div><input aria-label=Name style='height:44px;font-size:16px;width:160px'><button type=submit style='{PLAIN_BUTTON}'>Save</button></form>",
     "pill-toggle": f"<div style='padding:16px'><p style='margin:0'>Show</p><div style='display:inline-flex;padding:6px;background:#eee;border-radius:30px'><button style='{PLAIN_BUTTON}'>Day</button><button style='{PLAIN_BUTTON}'>Week</button></div></div>",
 }
 

@@ -1,4 +1,4 @@
-"""Refuse a merge that skips ship: a `gh` command that merges, or that the guard cannot read, passes only as one plain `gh pr merge` with a passed ship record."""
+"""Refuse a merge that skips ship: a `gh` command that merges, or that the guard cannot read, passes only as one plain `gh pr merge` with a passed ship record, or as the exact typed merge of a ready PR in a repo with no Hard Eng."""
 
 import json
 import re
@@ -77,6 +77,20 @@ def pr_flags(arguments: list[str]) -> tuple[str | None, set[str], str | None]:
 
 
 def pr_merge_problem(arguments: list[str], cwd: str) -> str | None:
+    """The ship record rule; a refused merge of the exact form `<n> -R <owner/name> <method> --match-head-commit <sha>` also passes when that repo has no Hard Eng and the PR is ready."""
+    problem = ship_record_problem(arguments, cwd)
+    if (
+        problem is None
+        or "--match-head-commit" not in arguments
+        or ("-R" not in arguments and "--repo" not in arguments)
+    ):
+        return problem
+    from plain_repo_merge import plain_repo_problem
+
+    return plain_repo_problem(arguments, cwd, problem)
+
+
+def ship_record_problem(arguments: list[str], cwd: str) -> str | None:
     selector, methods, head = pr_flags(arguments)
     if "rebase" in methods:
         return REBASE_STEP
@@ -552,7 +566,7 @@ def segment_problem(segment: list[str], later: list[str]) -> tuple[str | None, b
 
 
 def merge_problem(command: str, cwd: str) -> str | None:
-    """The reason a command with a `gh` word is refused, or None when it is not a merge and holds nothing the guard cannot read, or is one plain `gh pr merge` with a passed record."""
+    """The reason a command with a `gh` word is refused, or None when it is not a merge and holds nothing the guard cannot read, or is one plain `gh pr merge` that `pr_merge_problem` passes."""
     try:
         segments = command_segments(command)
     except ValueError:
@@ -561,7 +575,7 @@ def merge_problem(command: str, cwd: str) -> str | None:
     if plain and not SHELL_MARKS.search(command):
         if REFUSED_FLAGS & set(segments[0]):
             return f"`gh pr merge` with --admin or --auto skips ship. {STEP}"
-        return pr_merge_problem(segments[0][3:], cwd)
+        return pr_merge_problem(shlex.split(bash_view(command))[3:], cwd)
     reads_stdin = False
     for index, segment in enumerate(segments):
         problem, stdin = segment_problem(
