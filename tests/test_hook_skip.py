@@ -202,6 +202,31 @@ def test_a_command_that_keeps_git_hooks_passes(command: str) -> None:
     assert decide(command) == ""
 
 
+def loaded_after(command: str, cwd: Path, names: set[str]) -> list[str]:
+    """Which of `names` the Bash hook loads to decide on `command`."""
+    code = (
+        "import json, sys; sys.path.insert(0, sys.argv[1]); import polling; "
+        "polling.decision(json.loads(sys.argv[2])); "
+        "print(json.dumps(sorted(set(json.loads(sys.argv[3])) & set(sys.modules))))"
+    )
+    payload = {"tool_name": "Bash", "cwd": str(cwd), "tool_input": {"command": command}}
+    return json.loads(
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                code,
+                str(SOURCE / ".hooks"),
+                json.dumps(payload),
+                json.dumps(sorted(names)),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    )
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -225,22 +250,7 @@ def test_a_command_that_keeps_git_hooks_passes(command: str) -> None:
     ],
 )
 def test_a_command_with_no_hook_skip_sign_loads_no_guard_module(command: str) -> None:
-    code = (
-        "import json, sys; sys.path.insert(0, sys.argv[1]); import polling; "
-        "polling.decision(json.loads(sys.argv[2])); print('hook_skip' in sys.modules)"
-    )
-    payload = {
-        "tool_name": "Bash",
-        "cwd": str(SOURCE),
-        "tool_input": {"command": command},
-    }
-    loaded = subprocess.run(
-        [sys.executable, "-c", code, str(SOURCE / ".hooks"), json.dumps(payload)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    assert loaded == "False"
+    assert loaded_after(command, SOURCE, {"hook_skip"}) == []
 
 
 SPELLINGS: dict[str, Callable[[str], str]] = {
@@ -351,23 +361,9 @@ def test_a_hooks_path_set_in_a_linked_worktree_is_allowed(
 def test_a_hooks_path_set_loads_no_git_process_or_hook_install_module(
     chained: Path, value: str
 ) -> None:
-    code = (
-        "import json, sys; sys.path.insert(0, sys.argv[1]); import polling; "
-        "polling.decision(json.loads(sys.argv[2])); "
-        "print(sorted({'subprocess', 'shutil', 'pathlib', 'hook_chain', 'agent_hooks'} & set(sys.modules)))"
-    )
-    payload = {
-        "tool_name": "Bash",
-        "cwd": str(chained),
-        "tool_input": {"command": f"git config core.hooksPath {value}"},
-    }
-    loaded = subprocess.run(
-        [sys.executable, "-c", code, str(SOURCE / ".hooks"), json.dumps(payload)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    assert loaded == "[]"
+    names = {"subprocess", "shutil", "pathlib", "hook_chain", "agent_hooks"}
+    command = f"git config core.hooksPath {value}"
+    assert loaded_after(command, chained, names) == []
 
 
 @pytest.mark.parametrize(
