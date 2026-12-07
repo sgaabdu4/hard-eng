@@ -350,6 +350,7 @@
   "tests/test_ui_tap_links.py": 65929,
   "tests/test_ui_tells_browser.py": 12850,
   "tests/test_ui_text_rows.py": 10,
+  "tests/test_ui_token_languages.py": 1062,
   "tests/test_ui_token_literal_forms.py": 9,
   "tests/test_ui_token_sources.py": 305,
   "tests/test_ui_token_stylesheet.py": 6,
