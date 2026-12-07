@@ -107,13 +107,13 @@ for (const el of els) {
   const blockButton = !box.has(el) && (el.tagName === "BUTTON" || el.getAttribute("role") === "button") && b.width >= widthOf(c) / 2;
   const under = inButton.has(shownUp.get(el));
   if (under || blockButton) inButton.add(el);
-  if (s.position === "absolute" || s.position === "fixed") continue;
+  if (under || s.position === "absolute" || s.position === "fixed") continue;
   const isBox = box.has(el) || blockButton;
   const t = !isBox && hasText(el) && !cutAlign(s) ? textStart(el, s, b) : null;
   if (!isBox && !t) continue;
   if (nested(el)) continue;
   if (t) {
-    if (under || !startsItsBlock(el)) continue;
+    if (!startsItsBlock(el)) continue;
     addItem(c, { el, kind: "text", left: t.left, right: t.right, top: t.top, bottom: t.bottom });
     continue;
   }
