@@ -2,6 +2,7 @@
 
 import fnmatch
 import json
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -21,31 +22,73 @@ def values_of(part: Mapping[str, object], name: str) -> list[float | None]:
     return cast(list[float | None], value if isinstance(value, list) else [value])
 
 
+Slots = dict[tuple[str, int], set[float]]
+
+
+def slot_values(parts: Sequence[Mapping[str, object]]) -> Slots:
+    slots: Slots = {}
+    for part in parts:
+        for name in PROPERTIES:
+            for index, value in enumerate(values_of(part, name)):
+                if value is not None:
+                    slots.setdefault((name, index), set()).add(value)
+    return slots
+
+
+def lone_value(own: set[float], other: set[float]) -> tuple[float, float] | None:
+    """The first value of `own` more than 1px from every value of `other`, with the nearest value of `other`."""
+    ordered = sorted(other)
+    for value in sorted(own):
+        at = bisect_left(ordered, value)
+        near = min(ordered[max(at - 1, 0) : at + 1], key=lambda y: abs(value - y))
+        if abs(value - near) > TOLERANCE_PX:
+            return value, near
+    return None
+
+
+def slot_drift(own: Slots, other: Slots) -> tuple[str, int, float, float] | None:
+    """The first slot where neither picture's values lie within the other's, with a value of `own` that `other` lacks and its nearest value there; a slot that one picture does not hold is not compared."""
+    for (name, index), values in own.items():
+        theirs = other.get((name, index))
+        if (
+            theirs
+            and (hit := lone_value(values, theirs))
+            and lone_value(theirs, values)
+        ):
+            return name, index, *hit
+    return None
+
+
+def part_at(
+    parts: Sequence[Mapping[str, object]], name: str, index: int, value: float
+) -> object:
+    return next(
+        part.get("at")
+        for part in parts
+        if values_of(part, name)[index : index + 1] == [value]
+    )
+
+
 def drift_problem(records: Sequence[Mapping[str, object]]) -> str | None:
-    """The first part that two records at one width draw with a length more than 1px apart, naming both images; parts match when region, tag and role, list container, lead size, line count and control count match."""
-    seen: dict[tuple[object, str], list[tuple[str, Mapping[str, object]]]] = {}
+    """The first part that two records at one width draw with lengths where neither record's set lies within 1px of the other's, naming both images; parts match when region, tag and role, list container, lead size, line count and control count match, and siblings that differ inside one record or a list with fewer cells are not drift."""
+    seen: dict[tuple[object, str], dict[str, list[Mapping[str, object]]]] = {}
     for record in records:
         for part in measured_parts(record):
             key = (record.get("width"), json.dumps(part.get("key")))
-            seen.setdefault(key, []).append((str(record["image"]), part))
-    for (width, _), entries in sorted(seen.items(), key=lambda item: str(item[0])):
-        for index, (first, a) in enumerate(entries):
-            for second, b in entries[index + 1 :]:
-                if first == second:
+            seen.setdefault(key, {}).setdefault(str(record["image"]), []).append(part)
+    for (width, _), pictures in sorted(seen.items(), key=lambda item: str(item[0])):
+        images = list(pictures)
+        slots = {image: slot_values(pictures[image]) for image in images}
+        for index, first in enumerate(images):
+            for second in images[index + 1 :]:
+                if not (hit := slot_drift(slots[first], slots[second])):
                     continue
-                for name in PROPERTIES:
-                    for x, y in zip(
-                        values_of(a, name), values_of(b, name), strict=False
-                    ):
-                        if (
-                            x is not None
-                            and y is not None
-                            and abs(x - y) > TOLERANCE_PX
-                        ):
-                            return (
-                                f"{first} and {second} draw the same part ({a.get('at')}) with {name} {x:g} against {y:g} at {width} px; "
-                                "use one part on both screens, or give one of them a different region or structure"
-                            )
+                name, side, x, y = hit
+                at = part_at(pictures[first], name, side, x)
+                return (
+                    f"{first} and {second} draw the same part ({at}) with {name} {x:g} against {y:g} at {width} px; "
+                    "use one part on both screens, or give one of them a different region or structure"
+                )
     return None
 
 

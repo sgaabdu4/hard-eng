@@ -348,6 +348,11 @@ def run_projects(
     projects: list[list[str]] = [[]]
     if gate.get("role") == "types" and group.get("language") == "javascript":
         projects = typescript_projects(ROOT, command, directory)
+    space = None
+    if gate.get("role") == "tests":
+        from temp_budget import budget_bytes
+
+        space = budget_bytes(gate)
     results = [
         run_gate_command(
             gate.get("role"),
@@ -356,6 +361,7 @@ def run_projects(
             timeout,
             stdout,
             stderr,
+            space,
         )
         for project in projects
     ]
@@ -837,8 +843,10 @@ def impact(
 
 
 def pre_push() -> int:
+    from process_group import drop_git_location
     from ship_actions import pre_push as verify_push
 
+    drop_git_location()
     return verify_push(ROOT)
 
 
@@ -869,7 +877,7 @@ def adopt() -> int:
 
 
 def check_command(args: "Namespace") -> int:
-    from process_group import exit_when_stopped
+    from process_group import drop_git_location, exit_when_stopped
     from tool_setup import ensure_python_runtime
 
     if not merging_in_workflow(args.shard):
@@ -879,6 +887,7 @@ def check_command(args: "Namespace") -> int:
         from push_text import commit_secrets_check
 
         return commit_secrets_check(ROOT, args.base)
+    drop_git_location()
     return check(
         base=args.base,
         plan_stage=args.plan_stage,

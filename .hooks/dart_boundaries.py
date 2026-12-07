@@ -746,6 +746,7 @@ def judged_once(
     root: Path, source: "Group", groups: "list[Group]", timeout: float
 ) -> bool:
     from gate_config import dart_scan_includes_boundaries
+    from gate_schedule import runs_here
     from resolved_settings import validate_resolved
     from tool_setup import managed_command, quick_mode
 
@@ -773,7 +774,7 @@ def judged_once(
             None,
             nested_package_patterns(source, groups),
         )
-        if not quick_mode():
+        if not quick_mode() and runs_here(scans[0]):
             validate_dart_boundaries(
                 managed_command(scans[0]["command"], directory), directory, timeout
             )

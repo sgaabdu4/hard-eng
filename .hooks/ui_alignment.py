@@ -98,7 +98,11 @@ const addItem = (c, item) => { if (!itemsIn.has(c)) itemsIn.set(c, []); itemsIn.
 const widthOf = (c) => (info.get(c) || { b: { width: innerWidth } }).b.width;
 const inFront = (el, first) => [...el.querySelectorAll("*")].some((d) => {
   const at = info.get(d);
-  return !!at && at.b.width > 0 && at.b.left < first.left - 1 && !d.contains(first.el);
+  return !!at && at.b.width > 0 && at.b.left < first.left - 1 && (box.has(d) || !d.contains(first.el));
+});
+const lineLead = (el, first) => [...el.querySelectorAll("*")].find((d) => {
+  const at = info.get(d);
+  return !!at && (box.has(d) || d.matches(ICONS)) && at.b.width > 0 && at.b.left < first.left - 1 && at.b.top < first.bottom && at.b.bottom > first.top && !/absolute|fixed/.test(at.s.position);
 });
 const inButton = new Set();
 for (const el of els) {
@@ -107,19 +111,19 @@ for (const el of els) {
   const blockButton = !box.has(el) && (el.tagName === "BUTTON" || el.getAttribute("role") === "button") && b.width >= widthOf(c) / 2;
   const under = inButton.has(shownUp.get(el));
   if (under || blockButton) inButton.add(el);
-  if (s.position === "absolute" || s.position === "fixed") continue;
+  if (under || s.position === "absolute" || s.position === "fixed") continue;
   const isBox = box.has(el) || blockButton;
   const t = !isBox && hasText(el) && !cutAlign(s) ? textStart(el, s, b) : null;
   if (!isBox && !t) continue;
   if (nested(el)) continue;
   if (t) {
-    if (under || !startsItsBlock(el)) continue;
+    if (!startsItsBlock(el)) continue;
     addItem(c, { el, kind: "text", left: t.left, right: t.right, top: t.top, bottom: t.bottom });
     continue;
   }
   const field = FIELDS.has(el.tagName) ? b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0) : null;
   const first = field === null ? firstTextOf(el) : null;
-  const lead = blockButton ? kids.get(el).find((k) => info.get(k).b.width > 0) : null;
+  const lead = blockButton ? (first && lineLead(el, first)) || kids.get(el).find((k) => info.get(k).b.width > 0) : null;
   const textLed = blockButton && !!first && !inFront(el, first);
   const left = textLed ? first.left : blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
   addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, textLed, bleed: !blockButton && fullBleed(el) });

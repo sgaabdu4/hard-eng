@@ -18,6 +18,7 @@ from models import (
     cli_flags,
     reviewer_setup,
     role_config,
+    too_long,
     trusted_base_ref,
 )
 from plan_texts import changed_plan_texts, decided_in, decided_places, declined_in
@@ -672,6 +673,9 @@ def review(
             "",
         )
     prompt = prompt_for(root, point, revision, common, branch)
+    argv = command(reviewer, prompt, root)
+    if problem := too_long(reviewer, max(argv, key=len)):
+        return problem, ""
     workspace_context = (
         tempfile.TemporaryDirectory(prefix="hard-eng-challenge-")
         if reviewer == "agy"
@@ -680,7 +684,7 @@ def review(
     try:
         with workspace_context as workspace:
             result = run_in_group(
-                command(reviewer, prompt, root),
+                argv,
                 cwd=Path(workspace),
                 env=without_host_markers(),
                 stdin=subprocess.DEVNULL,
@@ -744,6 +748,7 @@ def unavailable(outcome: str, reviewer: str) -> bool:
             f"not done: {reviewer} timed out",
             f"not done: {reviewer} exited ",
             f"not done: {reviewer} gave no exact VERDICT line",
+            f"not done: {reviewer} reads at most ",
         )
     )
 

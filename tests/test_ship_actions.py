@@ -1,5 +1,6 @@
 """Exercise guarded cleanup against actual refs and linked Git worktrees."""
 
+import getpass
 import json
 import os
 import plistlib
@@ -43,6 +44,25 @@ def test_cleanup_removes_only_squash_merged_task(
     assert (
         ship_actions.remote_branch(root, shipment.remote, "main") == shipment.merged_sha
     )
+
+
+def test_cleanup_removes_old_test_folders_that_no_run_holds(
+    delivered_worktree: tuple[Path, Shipment],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """HE-TEST-SETUP-ONCE: task cleanup also removes the test folders of finished runs."""
+    import tempfile
+
+    root, shipment = delivered_worktree
+    temporary = tmp_path / "machine-temp"
+    old = temporary / f"pytest-of-{getpass.getuser()}" / "pytest-7"
+    old.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    ship_actions.cleanup(root, shipment)
+    assert not old.exists()
+    assert "Removed 1 old test folders" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("path", ["change.txt", "untracked.txt", "notes.private"])

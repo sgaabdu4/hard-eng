@@ -12,6 +12,7 @@ from pathlib import Path
 
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
+from hook_launchers import project_hook
 from project_files import GIT_LISTING, keeping
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
@@ -181,16 +182,7 @@ def project_pre_push(root: Path, hook: Path) -> Path:
                     + (f" (core.hooksPath set in {origin})" if origin else "")
                 )
             owner, hook = common.parent, directory / hook.name
-    shim = '#!/usr/bin/env sh\n. "$(dirname "$0")/h"'
-    if (
-        hook == owner / ".husky/_" / hook.name
-        and not hook.is_symlink()
-        and hook.is_file()
-        and hook.read_text().rstrip("\n") == shim
-        and (hook.parent / "h").is_file()
-    ):
-        return root / ".husky" / hook.name
-    return hook
+    return Path(project_hook(root, owner, hook))
 
 
 def hook_events(agent: str) -> dict[str, str]:
@@ -303,24 +295,6 @@ def remove_routine_hooks(current: JsonObject, agent: str, command: str) -> None:
 
 
 CODEX_RULES_FILE = ".codex/rules/hard-eng.rules"
-CODEX_MERGE_GH = "gh|env gh|command gh|xargs gh|exec gh|/opt/homebrew/bin/gh|/usr/local/bin/gh|/usr/bin/gh"
-CODEX_MERGE_PATTERNS = [
-    [*word.split(), "pr", "merge"] for word in CODEX_MERGE_GH.split("|")
-]
-CODEX_MERGE_RULE = "".join(
-    f"prefix_rule(\n    pattern = {json.dumps(pattern)},\n"
-    '    decision = "forbidden",\n'
-    '    justification = "Merge through python3 .hooks/hard-eng.py ship --pr <PR URL> --stage merge",\n)\n'
-    for pattern in CODEX_MERGE_PATTERNS
-)
-
-
-def codex_rule_change(root: Path) -> dict[str, str]:
-    from gitlab_merge import codex_rule_change as _codex_rule_change
-
-    return _codex_rule_change(root, CODEX_RULES_FILE, CODEX_MERGE_RULE)
-
-
 HOOK_FILES = {
     "claude": ".claude/settings.json",
     "codex": ".codex/hooks.json",

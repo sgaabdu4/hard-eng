@@ -44,6 +44,9 @@ os.environ["PATH"] = f"{SEAL}{os.pathsep}{os.environ.get('PATH', '')}"
 os.environ["XDG_CONFIG_HOME"] = str(SEAL / "config")
 os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
 sys.path[:0] = [str(SOURCE / ".hooks"), str(SOURCE)]
+from process_group import drop_git_location
+
+drop_git_location()
 CODEBASE_MEMORY = {
     "command": "sh",
     "args": [

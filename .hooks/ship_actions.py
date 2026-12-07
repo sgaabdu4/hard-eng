@@ -871,6 +871,10 @@ def cleanup(coordinator: Path, shipment: Shipment) -> None:
     )
     print(f"Removed local task branch {shipment.branch}", flush=True)
     tidy(coordinator, shipment.merged_sha or shipment.base, used)
+    from temp_budget import remove_old_test_folders
+
+    if note := remove_old_test_folders():
+        print(note, flush=True)
 
 
 def merge(target: Path, plan: Path | None, shipment: Shipment, method: str) -> Shipment:

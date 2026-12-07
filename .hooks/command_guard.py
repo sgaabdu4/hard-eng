@@ -1,0 +1,385 @@
+"""The checks of the PreToolUse command hook (Claude Code and Antigravity): refuse a merge that skips ship, a command that skips a Git hook, a PR body that breaks the PR text rules, and foreground polling (HE-NO-FOREGROUND-POLL)."""
+
+import json
+import sys
+from collections.abc import Callable
+
+REASON = (
+    "HE-NO-FOREGROUND-POLL: this command waits in the foreground with sleep. "
+    "Start the long job once with run_in_background: true; "
+    "the harness tells you when it exits. Read its output file after that notice."
+)
+AGY_REASON = (
+    "HE-NO-FOREGROUND-POLL: this command waits in the foreground with sleep. "
+    "Do not poll with sleep; start the long job directly with a short WaitMsBeforeAsync "
+    "(or use the schedule tool for a timer), and wait for the harness exit notice."
+)
+
+
+UNQUOTE = str.maketrans("", "", "'\"\\")
+NONWORD = str.maketrans({c: " " for c in "!\"#$%&'()*+,-.:;<=>?@[\\]^`{|}~"})
+
+
+WATCHED_MARKS = ("$", "`", "{", "<(")
+WATCHED_WORDS = frozenset(
+    ("merge", "merges", "mergebranch", "mergepullrequest", "enqueuepullrequest")
+    + ("enablepullrequestautomerge", "alias")
+)
+SPLIT = str.maketrans({c: " " for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"})
+API_WRITES = ("--method", "--input", "--field", "--raw-field")
+PR_TOOLS = ("pull_request_create", "pull_request_update")
+BREAKS = frozenset(" \t\r;&|()\n")
+SHELL_RUNNERS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "eval"))
+GIT_VALUE_OPTIONS = frozenset(
+    ("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix")
+    + ("--config-env", "--attr-source", "--list-cmds")
+)
+HOOK_SUBCOMMANDS = frozenset(("push", "commit", "$"))
+HIDDEN = frozenset("$'\"\\")
+CONFIG_UNSETS = frozenset(("--unset", "--unset-all", "unset"))
+CONFIG_SECTION_REMOVALS = frozenset(
+    ("--remove-section", "remove-section", "--rename-section", "rename-section")
+)
+
+
+def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
+    """The index after the first wanted word from `start`, with only flags and one value after each flag before it; 0 when another word comes first."""
+    value_allowed = False
+    for index in range(start, len(words)):
+        if wanted(words[index]):
+            return index + 1
+        if words[index].startswith("-"):
+            value_allowed = True
+        elif value_allowed:
+            value_allowed = False
+        else:
+            return 0
+    return 0
+
+
+def _word_edge(letter: str) -> bool:
+    return not (letter.isalnum() or letter == "_")
+
+
+def _ends_in_gh(word: str) -> bool:
+    return word.endswith("gh") and _word_edge(word[-3:-2])
+
+
+def _starts_a_write(word: str) -> bool:
+    return any(
+        word.startswith(name) and _word_edge(word[len(name) : len(name) + 1])
+        for name in ("create", "edit")
+    )
+
+
+def pr_write_words(bare: str) -> bool:
+    """Whether the command has a word ending in `gh`, then `pr`, then a word starting with `create` or `edit`, with only flags between."""
+    words = bare.split()
+    for index, word in enumerate(words):
+        if _ends_in_gh(word):
+            after = _after_flags(words, index + 1, "pr".__eq__)
+            if after and _after_flags(words, after, _starts_a_write):
+                return True
+    return False
+
+
+def writes_api(words: list[str]) -> bool:
+    """Whether a `gh api` call has a method flag, a field or `--input`: anything but a plain read."""
+    return "api" in words and any(
+        word.startswith(API_WRITES)
+        or (word.startswith(("-f", "-x")) and not word.startswith("--"))
+        for word in words
+    )
+
+
+def watched_gh(command: str) -> bool:
+    """Whether the command, with its quotes removed, has a word that is `gh` or a path to it, in any letter case, and a word, mark or api write the merge guard must read; or an ANSI-C quote, which can spell any word."""
+    bare = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    return "$'" in command or (
+        "gh" in bare
+        and (
+            any(mark in bare for mark in WATCHED_MARKS)
+            or not WATCHED_WORDS.isdisjoint(bare.translate(SPLIT).split())
+            or writes_api(bare.split())
+        )
+        and any(
+            word.rsplit("/", 1)[-1] == "gh" for word in bare.translate(NONWORD).split()
+        )
+    )
+
+
+def deny(reason: str, agy: bool = False) -> dict[str, object]:
+    if agy:
+        return {"decision": "deny", "reason": reason}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | None:
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        args = tool_call.get("args")
+        if (
+            tool_call.get("name") != "run_command"
+            or not isinstance(args, dict)
+            or not isinstance(command := args.get("CommandLine"), str)
+        ):
+            return None
+        skip_poll = bool(payload.get("parentConversationId")) or (
+            args.get("IsDaemon") is True
+        )
+        cwd = str(payload.get("cwd") or args.get("Cwd") or ".")
+        return command, True, skip_poll, cwd
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if payload.get("tool_name") != "Bash" or not isinstance(command, str):
+        return None
+    skip_poll = bool(payload.get("agent_id")) or (
+        isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
+    )
+    return command, False, skip_poll, str(payload.get("cwd") or ".")
+
+
+def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
+    """A host tool call that opens or updates a PR with a body that breaks the PR text rules."""
+    tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(tool_input, dict):
+        return None
+    from pathlib import Path
+
+    from pr_create_check import pr_tool_problem
+
+    problem = pr_tool_problem(tool, tool_input, Path(__file__).resolve().parents[1])
+    return deny(f"PR text refused: {problem}") if problem else None
+
+
+def pr_write_refusal(
+    command: str, bare: str, cwd: str, agy: bool
+) -> dict[str, object] | None:
+    """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules. An ANSI-C quote can spell any word, so a command with one is always read."""
+    if "$'" not in command and (
+        "gh" not in bare
+        or not ("create" in bare or "edit" in bare)
+        or not pr_write_words(bare)
+    ):
+        return None
+    from pathlib import Path
+
+    from pr_create_check import pr_write_problem
+
+    problem = pr_write_problem(command, cwd, Path(__file__).resolve().parents[1])
+    return deny(f"PR text refused: {problem}", agy) if problem else None
+
+
+def hides(word: str) -> bool:
+    return not HIDDEN.isdisjoint(word)
+
+
+class _ShellWords:
+    """One pass over a command that keeps each simple command's words as bash reads them; `quoted` says whether the word in progress holds a quote, and `target` that the next word is a redirect's file."""
+
+    def __init__(self, text: str) -> None:
+        self.text, self.at = text, 0
+        self.segments: list[list[str]] = []
+        self.current: list[str] = []
+        self.word: list[str] | None = None
+        self.quoted = self.target = False
+
+    def read(self) -> list[list[str]]:
+        text = self.text
+        while self.at < len(text):
+            letter = text[self.at]
+            self.at += 1
+            if letter == "\\":
+                self.add(text[self.at : self.at + 1])
+                self.at += 1
+            elif letter in "'\"":
+                self.quote(letter)
+            elif letter in "<>" or text[self.at - 1 : self.at + 1] == "&>":
+                self.redirect()
+            elif letter in BREAKS:
+                self.end_word()
+                if letter not in " \t\r":
+                    self.end_segment()
+            else:
+                self.add(letter)
+        self.end_word()
+        self.end_segment()
+        return self.segments
+
+    def add(self, letters: str) -> None:
+        if self.word is None:
+            self.word = []
+        self.word.append(letters)
+
+    def quote(self, mark: str) -> None:
+        self.add("")
+        self.quoted = True
+        while self.at < len(self.text):
+            letter = self.text[self.at]
+            self.at += 1
+            if letter == mark:
+                return
+            if (
+                mark == '"'
+                and letter == "\\"
+                and self.at < len(self.text)
+                and self.text[self.at] in '$`"\\\n'
+            ):
+                letter = self.text[self.at]
+                self.at += 1
+            self.add(letter)
+        raise ValueError("an open quote")
+
+    def redirect(self) -> None:
+        start = self.at - 1
+        if self.word is not None and not self.quoted and "".join(self.word).isdigit():
+            self.word = None
+        self.end_word()
+        while self.at < len(self.text) and self.text[self.at] in "<>&":
+            self.at += 1
+        self.target = self.text[start : self.at] != "<<<"
+
+    def end_word(self) -> None:
+        if self.word is None:
+            return
+        if self.target:
+            self.target = False
+        else:
+            self.current.append("".join(self.word))
+        self.word, self.quoted = None, False
+
+    def end_segment(self) -> None:
+        if self.current:
+            self.segments.append(self.current)
+        self.current, self.target = list[str](), False
+
+
+def shell_segments(text: str) -> list[list[str]]:
+    """The words of each simple command as bash splits them: quotes and escapes removed, a redirect dropped with its file and with a file number written against it, a here-string kept as a word; raises ValueError on an open quote."""
+    return _ShellWords(text).read()
+
+
+def git_subcommands(words: list[str]) -> set[str]:
+    """The first word after each `git` word and its global options; `$` when a shell expansion hides it."""
+    found = set[str]()
+    for index, word in enumerate(words):
+        if word != "git" and not word.endswith("/git"):
+            continue
+        at = index + 1
+        while at < len(words) and words[at][:1] == "-" and not hides(words[at]):
+            at = min(at + (2 if words[at] in GIT_VALUE_OPTIONS else 1), len(words))
+            if hides(words[at - 1]):
+                at -= 1
+                break
+        if at < len(words):
+            found.add("$" if hides(words[at]) else words[at])
+    return found
+
+
+def may_skip_hooks(command: str, bare: str) -> bool:
+    """Whether a command may push, commit or change core.hooksPath with a Git hook skipped, so the hook skip guard must read it."""
+    if "git" not in bare:
+        return False
+    hooks_path, section = "hookspath" in bare, "section" in bare
+    no_verify, quoted = "no-veri" in bare, "$'" in command
+    short_n = "commit" in bare and any(
+        w[:1] == "-" and w[1:2] != "-" and "n" in w for w in bare.split()
+    )
+    if not (hooks_path or section or no_verify or quoted or short_n):
+        return False
+    try:
+        segments = shell_segments(command.replace("\\\n", "").lower())
+    except ValueError:
+        return True
+    if any(
+        word.rsplit("/", 1)[-1] in SHELL_RUNNERS for words in segments for word in words
+    ):
+        return True
+    subcommands = set[str]().union(*map(git_subcommands, segments))
+    if subcommands & HOOK_SUBCOMMANDS and (
+        hooks_path or no_verify or quoted or short_n
+    ):
+        return True
+    return (hooks_path or section) and (
+        "$" in subcommands
+        or any(
+            "config" in git_subcommands(words) and config_changes(words)
+            for words in segments
+        )
+    )
+
+
+def config_changes(words: list[str]) -> bool:
+    """Whether a `git config` segment may write or remove core.hooksPath: a word after the key, an unset of the key, or a removal of the core section; a read ends with the key."""
+    keys = [index for index, word in enumerate(words) if word.endswith("hookspath")]
+    return (
+        any(index + 1 < len(words) for index in keys)
+        or (bool(keys) and not CONFIG_UNSETS.isdisjoint(words))
+        or ("core" in words and not CONFIG_SECTION_REMOVALS.isdisjoint(words))
+    )
+
+
+def gate_skip_refusal(
+    command: str, bare_lower: str, cwd: str, agy: bool
+) -> dict[str, object] | None:
+    """A push or commit that skips a Git hook, or a merge that skips ship."""
+    if may_skip_hooks(command, bare_lower):
+        from hook_skip import hook_skip_problem
+
+        if problem := hook_skip_problem(command, cwd):
+            return deny(f"Hook skip refused: {problem}", agy)
+    if watched_gh(command):
+        from merge_guard import merge_problem
+
+        if problem := merge_problem(command, cwd):
+            return deny(f"Merge refused: {problem}", agy)
+    if "glab" in bare_lower or ("push" in bare_lower and "merge_request" in bare_lower):
+        from pathlib import Path
+
+        from forge import detect_forge, repo_root_for
+        from gitlab_merge import glab_merge_problem, watched_glab
+
+        if (
+            detect_forge(repo_root_for(Path(cwd))) == "gitlab"
+            and watched_glab(command)
+            and (problem := glab_merge_problem(command, cwd))
+        ):
+            return deny(f"Merge refused: {problem}", agy)
+    return None
+
+
+def decision(payload: object) -> dict[str, object] | None:
+    if not isinstance(payload, dict):
+        return None
+    tool = payload.get("tool_name")
+    if tool != "Bash" and isinstance(tool, str) and tool.endswith(PR_TOOLS):
+        return pr_text_refusal(payload)
+    if (parsed := _parse_command(payload)) is None:
+        return None
+    command, agy, skip_poll, cwd = parsed
+    bare_lower = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    if refusal := pr_write_refusal(command, bare_lower, cwd, agy):
+        return refusal
+    if refusal := gate_skip_refusal(command, bare_lower, cwd, agy):
+        return refusal
+    if skip_poll or ("sleep" not in command and "select(" not in command):
+        return None
+    from wait_text import polls
+
+    return deny(AGY_REASON if agy else REASON, agy) if polls(command) else None
+
+
+def respond(decide: Callable[[object], dict[str, object] | None]) -> int:
+    try:
+        output = decide(json.load(sys.stdin))
+    except ValueError:
+        return 0
+    if output is not None:
+        print(json.dumps(output))
+    return 0

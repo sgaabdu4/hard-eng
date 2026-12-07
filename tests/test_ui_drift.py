@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 import pytest
 import ui_drift
@@ -57,6 +58,82 @@ def test_the_same_screen_twice_passes(
     first = list_page(tmp_path, site, browser, "one", 12, "main")
     second = list_page(tmp_path, site, browser, "two", 12, "main")
     assert ui_drift.drift_problem([first, second]) is None
+
+
+FIGURES = (
+    ".figures{display:flex;border-top:1px solid #ddd}"
+    ".figures>figure{margin:0;padding:16px 24px;border-left:1px solid #ddd}"
+    ".figures>figure:first-child{border-left:0;padding-left:{first}px}"
+    ".figures>figure+figure{padding-left:{rest}px}"
+)
+FIGURE = "<figure><strong>{n}</strong><figcaption>Sold</figcaption></figure>"
+
+
+def figure_row(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, first: int, rest: int
+) -> dict[str, object]:
+    css = FIGURES.replace("{first}", str(first)).replace("{rest}", str(rest))
+    body = f"<div class=figures>{''.join(FIGURE.format(n=n) for n in range(3))}</div>"
+    return measure_html(tmp_path, site, browser, body, css, name=name)
+
+
+def test_a_figure_row_whose_first_cell_has_no_left_padding_passes_on_two_screens(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = figure_row(tmp_path, site, browser, "one", 0, 24)
+    second = figure_row(tmp_path, site, browser, "two", 0, 24)
+    lefts = {
+        cast(list[int], part["padding"])[3] for part in ui_drift.measured_parts(first)
+    }
+    assert lefts == {0, 24}
+    assert ui_drift.drift_problem([first, second]) is None
+
+
+def test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fails(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = figure_row(tmp_path, site, browser, "one", 0, 0)
+    second = figure_row(tmp_path, site, browser, "two", 24, 24)
+    problem = ui_drift.drift_problem([first, second])
+    assert problem is not None
+    assert "padding 0 against 24" in problem
+
+
+def drift_records(
+    first: tuple[int, ...], second: tuple[int, ...]
+) -> list[dict[str, object]]:
+    return [
+        {
+            "image": f"{name}-1280.png",
+            "width": 1280,
+            "measured": {"parts": [part(pad, "/") for pad in pads]},
+        }
+        for name, pads in (("one", first), ("two", second))
+    ]
+
+
+def test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails() -> None:
+    problem = ui_drift.drift_problem(drift_records((16,), (24,)))
+    assert problem is not None
+    assert "one-1280.png and two-1280.png" in problem
+    assert "padding 16 against 24" in problem
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [((0, 24), (24,)), ((0,), (0, 24))],
+    ids=["first-cell-on-one-screen-only", "one-cell-against-three"],
+)
+def test_a_screen_whose_paddings_all_appear_on_the_other_screen_passes(
+    first: tuple[int, ...], second: tuple[int, ...]
+) -> None:
+    assert ui_drift.drift_problem(drift_records(first, second)) is None
+
+
+def test_paddings_that_each_screen_alone_holds_fail() -> None:
+    problem = ui_drift.drift_problem(drift_records((16, 24), (0, 24)))
+    assert problem is not None
+    assert "padding 16 against 24" in problem
 
 
 def library_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ux: str) -> Path:

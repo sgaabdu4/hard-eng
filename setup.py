@@ -98,6 +98,7 @@ def add_package_groups(root: Path, config: GateConfig) -> None:
 
 def configure_hooks(root: Path, changes: dict[str, str]) -> list[str]:
     import agent_hooks
+    import codex_rules
     from gate_config import json_file
     from project_files import parse_project_text, read_project_file
     from settings_merge import configure_agent_hooks
@@ -126,7 +127,7 @@ def configure_hooks(root: Path, changes: dict[str, str]) -> list[str]:
         merged = configure_agent_hooks(agent, current, command)
         if merged != json.loads(text):
             changes[name] = json_file(root, merged)
-    changes.update(agent_hooks.codex_rule_change(root))
+    changes.update(codex_rules.rule_change(root))
     from mcp_setup import retire_copilot_hooks
 
     return retire_copilot_hooks(root, command)
@@ -455,6 +456,7 @@ def configure_javascript(
 
 def prepare_hook(root: Path) -> tuple[Path, str]:
     import hook_chain
+    import hook_launchers
 
     hook, target = hook_chain.locate(root)
     shell = target != hook
@@ -462,11 +464,15 @@ def prepare_hook(root: Path) -> tuple[Path, str]:
     chained = hook_chain.foreign_hook(root, target) or hook_chain.keeps_copy(target)
     if shell:
         launcher = (
-            hook_chain.HUSKY_CHAINED_LAUNCHER if chained else hook_chain.SHELL_LAUNCHER
+            hook_launchers.HUSKY_CHAINED_LAUNCHER
+            if chained
+            else hook_launchers.SHELL_LAUNCHER
         )
     else:
         launcher = (
-            hook_chain.CHAINED_LAUNCHER if chained else hook_chain.PYTHON_LAUNCHER
+            hook_launchers.CHAINED_LAUNCHER
+            if chained
+            else hook_launchers.PYTHON_LAUNCHER
         )
     return target, launcher
 
@@ -835,6 +841,7 @@ def plan_install(
 
 def install(root: Path, previous: Path | None = None) -> None:
     import hook_chain
+    import hook_launchers
     from update import (
         commit_install,
         install_planned_hook,
@@ -854,7 +861,10 @@ def install(root: Path, previous: Path | None = None) -> None:
             (
                 hook,
                 launcher
-                in {hook_chain.CHAINED_LAUNCHER, hook_chain.HUSKY_CHAINED_LAUNCHER},
+                in {
+                    hook_launchers.CHAINED_LAUNCHER,
+                    hook_launchers.HUSKY_CHAINED_LAUNCHER,
+                },
             ),
             *(
                 (

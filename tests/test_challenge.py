@@ -360,15 +360,46 @@ def test_challenge_falls_back_to_second_reviewer_when_first_fails(
     assert "fresh" not in record
 
 
+def test_challenge_never_sends_a_reviewer_more_than_it_reads(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import models
+
+    big(branch)
+    (tmp_path / "bin" / "codex").unlink()
+    monkeypatch.setenv(
+        "PATH", f"{tmp_path / 'bin'}{os.pathsep}{git_only_path(tmp_path)}"
+    )
+    monkeypatch.setattr(models, "INPUT_BYTES", {"agy": 1_000}, raising=False)
+    agy_log, host_log = challenge_beside_clean_agy_and_claude(
+        branch, tmp_path, monkeypatch
+    )
+    assert not agy_log.exists()
+    assert host_log.is_file()
+    record = record_of(branch)
+    assert (record["reviewer"], record["outcome"]) == ("claude", "clean")
+    assert "agy reads at most 1,000 bytes of a prompt" in record["fresh"]
+
+
+def challenge_beside_clean_agy_and_claude(
+    branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path]:
+    """Run challenge in a claude session with agy and claude both ready to answer clean; returns their logs."""
+    agy_log = fake_cli(tmp_path / "bin", "agy", "VERDICT: clean")
+    host_log = fake_cli(tmp_path / "bin", "claude", "VERDICT: clean")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert challenge.challenge(branch, None, None) == 0
+    return agy_log, host_log
+
+
 def test_findings_never_send_the_review_to_another_agent(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     big(branch)
     fake_cli(tmp_path / "bin", "codex", "src/a.py:3 breaks\nVERDICT: findings")
-    agy_log = fake_cli(tmp_path / "bin", "agy", "VERDICT: clean")
-    host_log = fake_cli(tmp_path / "bin", "claude", "VERDICT: clean")
-    monkeypatch.setenv("CLAUDECODE", "1")
-    assert challenge.challenge(branch, None, None) == 0
+    agy_log, host_log = challenge_beside_clean_agy_and_claude(
+        branch, tmp_path, monkeypatch
+    )
     assert not agy_log.exists()
     assert not host_log.exists()
     record = record_of(branch)

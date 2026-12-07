@@ -7,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -707,6 +708,30 @@ def test_a_quick_check_does_not_start_the_tool_to_judge_a_source(
     monkeypatch.setattr(dart_boundaries, "validate_dart_boundaries", started)
     monkeypatch.setattr(dart_boundaries, "same_on_disk", asked)
     monkeypatch.setattr("sys.argv", ["hard-eng.py", "check", "--quick"])
+    group = function_group()
+    assert dart_boundaries.judged_copies(
+        runner.ROOT, group, [group, full_source()], 60
+    ) == frozenset({"shared_copy"})
+
+
+def test_a_check_that_leaves_the_scan_to_ci_does_not_start_the_tool_to_judge_a_source(
+    tmp_path: Path, runner: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local check with pre_push_checks "ci" prepares no Dart Decimate, so the types gate must not start it (#926)."""
+    import dart_boundaries
+    import gate_schedule
+
+    build(tmp_path, runner, monkeypatch)
+
+    def started(*_arguments: object) -> None:
+        raise AssertionError("a check that leaves the scan to CI started Dart Decimate")
+
+    leaves = threading.Event()
+    leaves.set()
+    monkeypatch.setattr(gate_schedule, "CI_LEAVES", leaves)
+    monkeypatch.setattr(dart_boundaries, "validate_dart_boundaries", started)
+    monkeypatch.setattr("resolved_settings.validate_resolved", started)
+    monkeypatch.setattr("sys.argv", ["hard-eng.py", "check"])
     group = function_group()
     assert dart_boundaries.judged_copies(
         runner.ROOT, group, [group, full_source()], 60

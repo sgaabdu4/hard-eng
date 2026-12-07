@@ -9,6 +9,8 @@ from collections.abc import Callable, Mapping
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 
+from process_group import GIT_ENV_STRIP
+
 type Env = Mapping[str, str] | None
 type FilterGuard = Callable[[list[str], Path, str | None], None]
 
@@ -41,12 +43,6 @@ XCODE_SHELL_TOOLS = {
     **{name: name for name in XCODE_SYSTEM_BINARIES if name != "sh"},
     **{path: name for name, path in XCODE_SYSTEM_BINARIES.items() if name != "sh"},
 }
-GIT_ENV_STRIP = frozenset(
-    {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
-    | {"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
-    | {"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS"}
-    | {"GIT_ICASE_PATHSPECS"}
-)
 XCODE_TEST_ACTIONS = frozenset({"test", "test-without-building"})
 XCODE_NON_TEST_FLAGS = frozenset(
     {"-version", "-help", "-usage", "-list", "-showsdks", "-dry-run", "-n"}

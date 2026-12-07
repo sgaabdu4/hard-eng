@@ -462,7 +462,7 @@ def session_actions(folder: Path, session: str) -> list[tuple[int, str]]:
 def hold_script_file() -> str | None:
     """The file of the script that makes every request of a page wait the same time; it sits in the shared tool folder, named by its text, so no checkout changes."""
     from tool_setup import shared_tool_folder
-    from ui_measure import hold_script
+    from ui_requests import hold_script
 
     text = hold_script()
     path = (
@@ -662,14 +662,23 @@ def eval_flags(tool: str, folder: Path, session: str, script: str) -> list[bool]
 
 
 def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
-    """The axe violations on elements the page shows: none behind a modal and no contrast finding on decoration."""
-    from ui_axe import AXE_TAGS, axe_findings
+    """The axe violations on elements the page shows: none inside a frame the page cannot read, none behind a modal and no contrast finding on decoration."""
+    from ui_axe import AXE_TAGS, axe_findings, readable_frames_script
     from ui_measure import behind_script, decoration_script
 
     audit = require(
         run_tool(tool, folder, session, "a11y", "--tags", AXE_TAGS, "--json")
     )
     axe = axe_findings(audit)
+    if framed := [item for item in axe if "frames" in item]:
+        paths = [cast(list[str], item["frames"]) for item in framed]
+        readable = eval_flags(tool, folder, session, readable_frames_script(paths))
+        opaque = [item for item, flag in zip(framed, readable, strict=True) if not flag]
+        axe = [
+            {key: value for key, value in item.items() if key != "frames"}
+            for item in axe
+            if not any(item is gone for gone in opaque)
+        ]
     if axe:
         gone = eval_flags(
             tool, folder, session, behind_script([str(item["at"]) for item in axe])
@@ -805,15 +814,22 @@ def shoot_page(
 
 
 def capture_page(tool: str, root: Path, args: argparse.Namespace, width: int) -> Path:
+    """Open the page and wait for its load event and a still layout, not for network idle: a payment, chat or analytics frame keeps a connection open."""
+    from ui_requests import settle_script
+
     state = ["--state", args.state] if args.state and width == WIDTHS[0] else []
+    folder = output_folder(root)
     steps = [
         (*state, "set", "viewport", str(width), "900"),
         ("open", args.url),
-        ("wait", "--load", "networkidle"),
+        ("wait", "--load", "load"),
     ]
     for step in steps:
-        require(run_tool(tool, output_folder(root), args.session, *step))
-    pointer_file(output_folder(root), args.session).unlink(missing_ok=True)
+        require(run_tool(tool, folder, args.session, *step))
+    require(
+        run_tool(tool, folder, args.session, "eval", "--stdin", text=settle_script())
+    )
+    pointer_file(folder, args.session).unlink(missing_ok=True)
     return shoot_page(tool, root, args.session, args.ring, args.name, width)
 
 

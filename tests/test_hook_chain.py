@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import agent_hooks
 import hook_chain
+import hook_launchers
 import pytest
 import update
 from conftest import SOURCE, commit, git, init
@@ -62,10 +63,10 @@ def test_setup_keeps_a_project_pre_push_hook_and_runs_it_first(
     kept = hook_chain.project_copy(hook)
     assert kept.read_text() == PROJECT_HOOK
     assert kept.stat().st_mode & 0o111
-    assert hook.read_text() == hook_chain.CHAINED_LAUNCHER
+    assert hook.read_text() == hook_launchers.CHAINED_LAUNCHER
     installer.install(repository)
     assert kept.read_text() == PROJECT_HOOK
-    assert hook.read_text() == hook_chain.CHAINED_LAUNCHER
+    assert hook.read_text() == hook_launchers.CHAINED_LAUNCHER
     assert hook_chain.KEPT not in capsys.readouterr().out
     failed = push(repository, 3)
     assert failed.returncode == 3
@@ -104,7 +105,7 @@ def test_a_linked_project_hook_stays_chained_while_its_target_is_missing(
 ) -> None:
     real, _ = linked_hook(installer, repository, shipping_policy)
     real.unlink()
-    assert installer.prepare_hook(repository)[1] == hook_chain.CHAINED_LAUNCHER
+    assert installer.prepare_hook(repository)[1] == hook_launchers.CHAINED_LAUNCHER
 
 
 def test_a_linked_project_hook_stays_a_link(
@@ -139,7 +140,7 @@ def test_a_relinked_project_hook_replaces_the_frozen_copy(
     hook.symlink_to("../../tools/pre-push.sh")
     installer.install(repository)
     assert kept.is_symlink() and real.read_text() == PROJECT_HOOK
-    assert hook.read_text() == hook_chain.CHAINED_LAUNCHER
+    assert hook.read_text() == hook_launchers.CHAINED_LAUNCHER
 
 
 def test_setup_chains_a_husky_projects_own_pre_push_script(
@@ -166,10 +167,10 @@ def test_setup_chains_a_husky_projects_own_pre_push_script(
     assert hook_chain.KEPT in capsys.readouterr().out.splitlines()
     kept = repository / ".husky/pre-push.project"
     assert kept.read_bytes() == original
-    assert script.read_text() == hook_chain.HUSKY_CHAINED_LAUNCHER
+    assert script.read_text() == hook_launchers.HUSKY_CHAINED_LAUNCHER
     installer.install(repository)
     assert kept.read_bytes() == original
-    assert script.read_text() == hook_chain.HUSKY_CHAINED_LAUNCHER
+    assert script.read_text() == hook_launchers.HUSKY_CHAINED_LAUNCHER
     (repository / ".hooks/hard-eng.py").write_text(STUB)
     arguments = ["sh", str(shim), "origin", "https://example.test/r"]
     for code, expected, ran in ((3, 3, False), (0, 5, True)):
@@ -244,7 +245,7 @@ def test_a_hook_manager_reinstalling_its_own_hook_replaces_the_kept_copy(
     hook.chmod(0o755)
     installer.install(repository)
     assert hook_chain.project_copy(hook).read_text() == newer
-    assert hook.read_text() == hook_chain.CHAINED_LAUNCHER
+    assert hook.read_text() == hook_launchers.CHAINED_LAUNCHER
     hook.write_text("#!/bin/sh\nexit 0\n")
     with pytest.raises(ValueError, match="merge them into pre-push.project"):
         installer.prepare_hook(repository)

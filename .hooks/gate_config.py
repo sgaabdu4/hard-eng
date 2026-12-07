@@ -71,6 +71,7 @@ Gate = TypedDict(
         "report": NotRequired[Report],
         "holds": NotRequired[list[JsonObject]],
         "shards": NotRequired[int],
+        "temp_budget_mb": NotRequired[int],
         "part": NotRequired[str],
     },
 )
@@ -165,13 +166,16 @@ def fixture_manifest(root: Path, manifest: Path, manifests: list[Path]) -> bool:
     )
 
 
+FILE_TYPE_BITS = 0o170000
+
+
 def listed_names(root: Path) -> list[str]:
     return listed_with_blobs(root)
 
 
 def regular_file(path: Path) -> bool:
     try:
-        return stat.S_ISREG(os.lstat(path).st_mode)
+        return os.lstat(path).st_mode & FILE_TYPE_BITS == stat.S_IFREG
     except OSError:
         return False
 
@@ -280,6 +284,10 @@ def validate_shards(gate: Gate) -> None:
         gate.get("role") == "tests" and type(count) is int and 2 <= count <= 16
     ):
         raise ValueError(f"{gate['name']}: shards must be 2 to 16 on a tests gate")
+    if "temp_budget_mb" in gate:
+        from temp_budget import validate_budget
+
+        validate_budget(gate)
 
 
 def validate_gate(

@@ -67,6 +67,15 @@ def shipped(
     return root, task, shipment
 
 
+def test_cleanup_here_sweeps_only_the_tests_own_temporary_folder(
+    shipped: tuple[Path, Path, Shipment], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    import tempfile
+
+    session = tmp_path_factory.getbasetemp().resolve()
+    assert Path(tempfile.gettempdir()).resolve().is_relative_to(session)
+
+
 def test_cleanup_ignores_only_what_hard_eng_put_in_the_worktree(
     shipped: tuple[Path, Path, Shipment],
 ) -> None:

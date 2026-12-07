@@ -8,6 +8,7 @@ from measure_pages import repro_near
 
 FILTER = '<main><aside style="margin-left:322px;width:320px"><select style="display:block;width:200px;height:40px;padding:0 12px;border:1px solid #888;background:#fff;font:inherit"><option>All</option></select>{rows}</aside></main>'
 ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px solid transparent;background:none;font:inherit;text-align:left">{inner}</button>'
+TILE = '<div style="display:flex;gap:8px;align-items:center"><span style="width:22px;height:22px;background:#2a6"></span><span>{text}</span></div>'
 
 
 @pytest.mark.parametrize(
@@ -68,6 +69,25 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
             * 2,
             [],
         ),
+        (ROW.format(pad=12, inner=TILE.format(text="Row one")) * 2, [[322, 335]]),
+        (
+            ROW.format(
+                pad=0,
+                inner=TILE.format(text="Row one").replace(
+                    "center", "center;padding-left:12px", 1
+                ),
+            )
+            * 2,
+            [[322, 335]],
+        ),
+        (
+            ROW.format(
+                pad=0,
+                inner='<div style="display:flex;gap:8px;align-items:center;padding-left:12px"><span style="display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:#2a6">A</span><span>Row one</span></div>',
+            )
+            * 2,
+            [[322, 335]],
+        ),
     ],
     ids=[
         "transparent-row",
@@ -80,6 +100,9 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
         "icon-led-row",
         "icon-before-a-text-stack",
         "visible-border-row",
+        "tile-led-row",
+        "tile-in-a-padded-wrapper",
+        "initials-tile-in-a-padded-wrapper",
     ],
 )
 def test_text_in_a_transparent_row_button_lines_up_with_the_field_text(
@@ -103,6 +126,30 @@ def test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding(
     assert (
         repro_near(tmp_path, site, browser, FILTER.format(rows=rows), width=1280) == []
     )
+
+
+@pytest.mark.parametrize("width", [1280, 768, 390])
+def test_a_label_at_the_select_edge_above_rows_with_a_painted_square_on_the_second_line_is_no_finding(
+    width: int, tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rows = (
+        '<label style="display:block">Status</label>'
+        + ROW.format(pad=12, inner="<div>Row one</div>" + TILE.format(text="Meta")) * 2
+    )
+    assert (
+        repro_near(tmp_path, site, browser, FILTER.format(rows=rows), width=width) == []
+    )
+
+
+@pytest.mark.parametrize("width", [1280, 768, 390])
+def test_rows_led_by_an_initials_tile_are_judged_by_the_tile(
+    width: int, tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    tile = '<div style="display:flex;gap:8px;align-items:center"><span style="display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:#2a6">A</span><span>Row one</span></div>'
+    rows = ROW.format(pad=12, inner=tile) * 2
+    assert repro_near(
+        tmp_path, site, browser, FILTER.format(rows=rows), width=width
+    ) == [[322, 335]]
 
 
 QUESTION = '<div style="border:1px solid #ccc;border-radius:12px;margin-bottom:12px"><button style="display:flex;justify-content:space-between;width:100%;padding:12px;background:none;border:0;font:inherit;text-align:left"><span>{text}</span><span aria-hidden="true">v</span></button></div>'

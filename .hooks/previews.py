@@ -26,6 +26,6 @@ def decision(payload: object) -> dict[str, object] | None:
 
 
 if __name__ == "__main__":
-    from polling import respond
+    from command_guard import respond
 
     raise SystemExit(respond(decision))
