@@ -99,18 +99,40 @@ def test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fai
     assert "padding 0 against 24" in problem
 
 
-def test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails() -> None:
-    records = [
+def drift_records(
+    first: tuple[int, ...], second: tuple[int, ...]
+) -> list[dict[str, object]]:
+    return [
         {
             "image": f"{name}-1280.png",
             "width": 1280,
-            "measured": {"parts": [part(pad, "/")]},
+            "measured": {"parts": [part(pad, "/") for pad in pads]},
         }
-        for name, pad in (("one", 16), ("two", 24))
+        for name, pads in (("one", first), ("two", second))
     ]
-    problem = ui_drift.drift_problem(records)
+
+
+def test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails() -> None:
+    problem = ui_drift.drift_problem(drift_records((16,), (24,)))
     assert problem is not None
     assert "one-1280.png and two-1280.png" in problem
+    assert "padding 16 against 24" in problem
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [((0, 24), (24,)), ((0,), (0, 24))],
+    ids=["first-cell-on-one-screen-only", "one-cell-against-three"],
+)
+def test_a_screen_whose_paddings_all_appear_on_the_other_screen_passes(
+    first: tuple[int, ...], second: tuple[int, ...]
+) -> None:
+    assert ui_drift.drift_problem(drift_records(first, second)) is None
+
+
+def test_paddings_that_each_screen_alone_holds_fail() -> None:
+    problem = ui_drift.drift_problem(drift_records((16, 24), (0, 24)))
+    assert problem is not None
     assert "padding 16 against 24" in problem
 
 
