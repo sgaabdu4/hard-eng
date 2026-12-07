@@ -223,7 +223,7 @@ def test_two_threads_asking_for_one_kept_listing_make_it_one_time() -> None:
         made.append("listing")
         if len(made) == 2:
             both.set()
-        both.wait(1)
+        both.wait(0.2)
         return "listing"
 
     with project_files.keeping("listings"):
