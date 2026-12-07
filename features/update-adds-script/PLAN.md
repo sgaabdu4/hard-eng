@@ -11,7 +11,7 @@ Journeys: N/A — no product user journey; this is setup and the update check.
 
 ## Sources + coverage
 
-Sources: hard-eng issue #969, read in full; the task owner's brief for this hotfix, read in full; the task owner's round 2 brief, read in full; the installed project's update branch (read only, three commits), read in full
+Sources: hard-eng issue #969, read in full; the task owner's brief for this hotfix, read in full; the task owner's round 2 brief, read in full; the task owner's round 3 decision, read in full; the installed project's update branch (read only, three commits), read in full
 Reviewer: Pending
 Deliverables: None
 
@@ -28,7 +28,8 @@ Deliverables: None
 - Round 2 brief item 2, the local stack CI job for a GitLab project: Proposal — not built for this project: setup keeps a project's own GitLab CI file by design (`.hooks/gitlab_ci.py:265`), so the project adds the job by hand, and `.hooks/local_stack.py:335` asks for it whether or not the update writes the script; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - Round 2 brief item 2, a Hard Eng-managed GitLab CI file gets no local stack job, since `.hooks/gitlab_ci.py` has no local stack code: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - Round 2 brief item 3, judge the clock, UI source and README findings: Proposal — each is a true finding on the project's own code, none in a file the update wrote; the list is under Verification; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
-- Round 2 brief item 3, a verified update with setup-written files still runs the whole check: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the gate skip (`check_scaffold_update` in `.hooks/update.py`) refuses any changed name outside `maybe_installed`, while the plan rule (`update_only` in `.hooks/change_size.py`) accepts setup-written files; deciding when a project's gates may be skipped is a policy change
+- Round 2 brief item 3, a verified update with setup-written files still runs the whole check: In scope — A verified update that wrote setup files skips the project gates, and a project change beside it does not
+- Task owner's round 3 decision, the gate skip accepts exactly the files the plan rule accepts, from the same proof, no higher cost on a normal push: In scope — A verified update that wrote setup files skips the project gates, and a project change beside it does not
 - Round 2 brief item 4, drop the hotfix file limit if it blocks: Proposal — not needed: the change stays at 6 files; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - Round 2 brief item 5, the second reader and the static gates: In scope — The static gates of this repository pass on the change
 - Round 2 brief item 6, replay again and run the project's gates that read the changed files: In scope — Sealed replay of the real update passes the update check with no plan
@@ -53,6 +54,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] The local MCP servers count the start script that setup writes in the same pass → `tests/test_local_stack_setup.py::test_the_local_mcp_servers_count_the_start_script_that_setup_writes`; before: the Appwrite server was None with no script on disk.
 - [x] Every start script that setup can write passes shellcheck → `tests/test_local_stack_setup.py::test_a_flutter_suite_in_a_folder_quotes_the_settings_path_for_the_shell_check`; fix in `.hooks/local_stack_setup.py`. Real scripts from `start_script` for both backends and five suite forms (Flutter and drive in a folder, Flutter at the root, Bun in a folder and at the root), shellcheck 0.12.0 `--norc`: 10 of 10 pass; on the release code 4 of 10 fail with SC2086.
 - [x] Sealed replay of the real update passes the update check with no plan → N/A — a manual replay, not a test; results under Verification.
+- [ ] A verified update that wrote setup files skips the project gates, and a project change beside it does not → `tests/test_scaffold_replay.py::test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_an_update`; fix in `.hooks/update.py` (`check_scaffold_update` asks `update_written` in `.hooks/change_size.py`).
 - [x] The static gates of this repository pass on the change → N/A — gate commands, not a test; each command built by the runner's `prepare_command`: pyrefly, ruff lint, complexity and annotations, vulture, deptry and jscpd pass; jscpd first found a 6-line copy in `tests/test_scaffold_replay.py`, now one helper.
 
 ## Baseline + execution
