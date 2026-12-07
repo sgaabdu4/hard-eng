@@ -24,7 +24,7 @@ from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
 from gate_config import Gate, Group, JsonObject
-from gate_schedule import QUICK_ROLES, STATIC_ROLES, left_to_ci
+from gate_schedule import CI_LEAVES, QUICK_ROLES, STATIC_ROLES, left_to_ci
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
 from react_report import incomplete_reason
@@ -86,6 +86,7 @@ def quick_groups(
     static: bool = False,
     ci_owned: bool = False,
 ) -> list[Group]:
+    (CI_LEAVES.set if ci_owned else CI_LEAVES.clear)()
     if not quick:
         return leave_to_ci(groups) if ci_owned else groups
     from process_group import INSTALL_ROLES, install_key

@@ -202,3 +202,18 @@ def test_a_ci_owned_push_on_a_hook_python_without_pyyaml_does_not_crash(
     assert pushed.record().exists()
     monkeypatch.setitem(sys.modules, "yaml", None)
     assert pushed.push(monkeypatch, second, first) == 0
+
+
+@pytest.mark.parametrize(
+    ("quick", "left"), [(False, True), (False, False), (True, False)]
+)
+def test_the_run_that_leaves_gates_to_ci_is_marked_for_the_types_gate(
+    quick: bool, left: bool
+) -> None:
+    import gate_schedule
+    from reports import quick_groups
+
+    (gate_schedule.CI_LEAVES.clear if left else gate_schedule.CI_LEAVES.set)()
+    quick_groups([], quick, ci_owned=left)
+    assert gate_schedule.CI_LEAVES.is_set() == left
+    gate_schedule.CI_LEAVES.clear()
