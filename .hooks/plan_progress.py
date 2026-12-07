@@ -115,7 +115,7 @@ def _ticked(text: str, found: tuple[set[str], set[str]]) -> str:
 
 
 def required_ticks_only(root: Path, base: str | None, parents: set[str]) -> set[str]:
-    """The Ready parents whose change only ticks rows that their Complete steps prove: the tick rule asks for that edit, so the plan rules judge them as unchanged. The text at the base and at the branch point must match once those rows are ticked on both sides."""
+    """The Ready parents whose change only ticks rows that their Complete steps prove: the tick rule asks for that edit, so the plan rules judge them as unchanged. The text at the base and at the branch point must match once those rows are ticked on both sides; when both hold the current text, the run's real base is neither, so the parent counts as changed."""
     from change_size import held_text
     from plans import default_branch_point, header_status
 
@@ -130,11 +130,13 @@ def required_ticks_only(root: Path, base: str | None, parents: set[str]) -> set[
         proofs = _proofs(root, root / name)
         if not any(row.ticked for row in _proven_rows(current, proofs)):
             continue
+        befores = [held_text(root, reference, name) for reference in references]
+        if all(before == current for before in befores):
+            continue
         after = _ticked(current, proofs)
         if all(
-            (before := held_text(root, reference, name)) is not None
-            and _ticked(before, proofs) == after
-            for reference in references
+            before is not None and _ticked(before, proofs) == after
+            for before in befores
         ):
             found.add(name)
     return found
