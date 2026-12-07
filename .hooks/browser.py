@@ -95,6 +95,8 @@ PAGE_SCRIPT = (
   const text = hide(node.nodeValue);
   if (text !== node.nodeValue) node.nodeValue = text;
 };
+const away = (frame) => { if (frame.matches("[sandbox]:not([sandbox~=allow-same-origin])")) return true; const src = frame.getAttribute("src");
+  try { const url = new URL(src, frame.baseURI); return !!src && !frame.hasAttribute("srcdoc") && !/^(about|javascript):$/.test(url.protocol) && url.origin !== frame.ownerDocument.defaultView.location.origin; } catch (error) { return false; } };
 const replaceFrame = (frame, opaque = false) => {
   if (!frame.isConnected) return;
   const box = frame.getBoundingClientRect();
@@ -104,7 +106,7 @@ const replaceFrame = (frame, opaque = false) => {
     const value = frame.getAttribute(name);
     if (value !== null) holder.setAttribute(name, value);
   }
-  holder.setAttribute("data-hard-eng-frame", opaque ? "opaque" : "");
+  holder.setAttribute("data-hard-eng-frame", opaque || (frame.matches("iframe,frame") && away(frame)) ? "opaque" : "");
   holder.append(Object.assign(frame.ownerDocument.createElement("span"), { textContent: "[frame hidden]" }));
   Object.assign(holder.style, {
     boxSizing: "border-box", overflow: "hidden", background: "#888", color: "#fff", font: "12px sans-serif",
