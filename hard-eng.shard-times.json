@@ -307,6 +307,7 @@
   "tests/test_ui_quality.py": 95598,
   "tests/test_ui_raw_forms.py": 104,
   "tests/test_ui_request_keys.py": 43787,
+  "tests/test_ui_row_buttons_browser.py": 7529,
   "tests/test_ui_rules.py": 11984,
   "tests/test_ui_shape_browser.py": 5493,
   "tests/test_ui_single_source.py": 5368,
