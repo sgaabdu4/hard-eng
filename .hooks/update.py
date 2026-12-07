@@ -806,6 +806,9 @@ INSTALLED_FILES = {
     agent_hooks.CODEX_RULES_FILE,
 }
 
+UNVERIFIED = "Scaffold update does not identify a successful upstream hard-eng check"
+UNPROVEN = (OSError, subprocess.SubprocessError, StaleRelease)
+
 
 def maybe_installed(name: str) -> bool:
     """A path a Hard Eng update can write, checked before any network proof."""
@@ -930,33 +933,10 @@ def release_installed(
 def check_scaffold_update(
     root: Path, base: str, *, sources: bool = True, rules_proven: bool = True
 ) -> bool:
-    from local_edits import setup_may_write
-
     found = update_in_diff(root, base)
-    if found is None:
+    if found is None or (not rules_proven and found[2] & RULE_FILES):
         return False
-    if not rules_proven and found[2] & RULE_FILES:
-        return False
-    revision, previous, names = found
-    if not all(map(setup_may_write, names)):
-        return False
-    installed = {name for name in names if maybe_installed(name)}
-    rest = names - installed
-    try:
-        if rest:
-            from ci_setup import setup_written
-
-            sources_pair = shared_sources(revision, previous)
-            if rest - setup_written(root, base, rest, sources_pair):
-                return False
-        if not verified_revision(revision):
-            raise ValueError(
-                "Scaffold update does not identify a successful upstream hard-eng check"
-            )
-        if not release_installed(root, base, installed, revision, previous):
-            return False
-    except (OSError, subprocess.SubprocessError, StaleRelease) as error:
-        source_trees.tell_unproven(error)
+    if update_wrote(root, base, found[2], found[:2], whole=True) != found[2]:
         return False
     if sources:
         load_groups(root)
@@ -969,11 +949,9 @@ def check_scaffold_update(
 
 def installed_update_paths(root: Path, base: str) -> set[str]:
     """Changed paths a verified update installed exactly; they add no package scope."""
-    found = update_in_diff(root, base)
-    if found is None:
+    if (found := update_in_diff(root, base)) is None:
         return set()
-    revision, previous, names = found
-    return proven_installed(root, base, names, revision, previous)
+    return proven_installed(root, base, found[2], *found[:2])
 
 
 def proven_installed(
@@ -981,11 +959,41 @@ def proven_installed(
 ) -> set[str]:
     """The installed paths among these names, when the verified release installs them exactly."""
     installed = {name for name in names if maybe_installed(name)}
+    return update_wrote(root, base, installed, (revision, previous))
+
+
+def update_wrote(
+    root: Path,
+    base: str,
+    names: set[str],
+    found: tuple[str, str],
+    *,
+    whole: bool = False,
+) -> set[str]:
+    """The names the verified update wrote, release files and setup edits; whole: all or none, and a refusal raises."""
+    from ci_setup import setup_written
+    from local_edits import setup_may_write
+
+    installed = {name for name in names if maybe_installed(name)}
+    rest = names - installed
+    if not installed or (whole and not all(map(setup_may_write, rest))):
+        return set()
+
+    def setup_wrote() -> set[str]:
+        return setup_written(root, base, rest, shared_sources(*found))
+
     try:
-        proven = keep(
-            "references", ("verified", revision), lambda: verified_revision(revision)
-        ) and release_installed(root, base, installed, revision, previous)
+        if whole and rest and setup_wrote() != rest:
+            return set()
+        if not keep(
+            "references", ("verified", found[0]), lambda: verified_revision(found[0])
+        ):
+            raise ValueError(UNVERIFIED)
+        if not release_installed(root, base, installed, *found):
+            return set()
+        return names if whole or not rest else installed | setup_wrote()
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
+        if whole and not isinstance(error, UNPROVEN):
+            raise
         source_trees.tell_unproven(error)
         return set()
-    return installed if proven else set()
