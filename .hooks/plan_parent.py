@@ -255,18 +255,27 @@ def named_parents(texts: Mapping[str, str]) -> set[str]:
 
 
 def changed_parents(root: Path, changed: set[str]) -> set[str]:
-    """The changed plans that another changed plan names as its parent: only a changed step makes the tick rule ask its parent for ticks. A change with fewer than two changed plans reads no plan text."""
+    """The changed plans that another changed plan names as its parent: only a changed step makes the tick rule ask its parent for ticks. A step sits below its parent's folder, so a change with no changed plan below another's folder reads no plan text."""
     from plans import is_plan_path
 
-    names = [name for name in changed if is_plan_path(Path(name))]
-    if len(names) < 2:
-        return set()
-    texts = {
-        name: (root / name).read_text() for name in names if (root / name).is_file()
-    }
-    if not any("\nParent:" in text for text in texts.values()):
-        return set()
-    return named_parents(texts)
+    names = [
+        name
+        for name in changed
+        if name[-7:].lower() == "plan.md" and is_plan_path(Path(name))
+    ]
+    folders = {name.rpartition("/")[0] for name in names}
+    for folder in folders:
+        while folder:
+            folder = folder.rpartition("/")[0]
+            if folder in folders:
+                return named_parents(
+                    {
+                        name: (root / name).read_text()
+                        for name in names
+                        if (root / name).is_file()
+                    }
+                )
+    return set()
 
 
 def close_problem(root: Path, path: Path) -> None:
