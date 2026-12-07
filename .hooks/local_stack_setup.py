@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from gate_config import GateConfig
+from gate_config import GateConfig, JsonObject
 from local_stack import (
     CI_RUN,
     CI_STOP,
@@ -22,6 +22,7 @@ from local_stack import (
 from local_stack_layout import SCRIPT
 
 JOB_NAME = f"  {JOB}:\n"
+MCP_MODE = '[ "${1:-}" = mcp ]'
 TOOL_STEPS = re.compile(
     r"(?ms)^    env:\n      EXTRA_SDK_TOOLS:.*?^          bun-version: [^\n]*\n"
 )
@@ -551,3 +552,20 @@ def local_stack_command(
     from local_stack_smoke import smoke_command
 
     return smoke_command(root, status_file)
+
+
+def start_script_text(root: Path) -> str | None:
+    """The start script the project has, else the one setup writes for it in the same pass."""
+    script = root / SCRIPT
+    if script.exists():
+        return script.read_text() if script.is_file() else None
+    backends = local_stack_backends(root)
+    return start_script(root, backends)[0] if backends else None
+
+
+def local_appwrite_server(root: Path) -> JsonObject | None:
+    """The start script's `mcp` mode, which reads the key from the owner-only `.local-stack/appwrite-key`, so no key reaches the MCP config."""
+    text = start_script_text(root)
+    if text is None or MCP_MODE not in text:
+        return None
+    return {"command": "sh", "args": [SCRIPT, "mcp"]}
