@@ -1,6 +1,6 @@
 # UI drift compares like with like across two pictures
 
-Status: Draft
+Status: Complete
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #966
 Follow-up: None — the cause, a check that pairs each part of one picture with each part of the same key in the other picture, is fixed at its one owner, `ui_drift.drift_problem`; the same-cause search found no other place; the failing tests are the prevention.
 
@@ -39,16 +39,16 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] A figure row whose first cell has no left padding gives no drift on two screens drawn the same → `tests/test_ui_drift.py::test_a_figure_row_whose_first_cell_has_no_left_padding_passes_on_two_screens`: a real page measured twice; the first cell's left padding is 0 and the others 24, under one key; the finding before the fix, none after. The fix is in `.hooks/ui_drift.py`.
-- [ ] A part at 16 on one screen and 24 on the other still fails → `tests/test_ui_drift.py::test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails`
-- [ ] A figure row with every cell at 0 on one screen and at 24 on the other still fails → `tests/test_ui_drift.py::test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fails`
-- [ ] Every drift test still passes → `tests/test_ui_drift.py` and `tests/test_look_prepare.py`, the test files that name `ui_drift` or `drift_problem`.
-- [ ] Logic: drift_problem is no slower on large records → N/A — timed, not a test: compiled, before and after in turns, on 300 parts under one key with no drift and on many records of 60 parts with mostly different keys.
+- [x] A figure row whose first cell has no left padding gives no drift on two screens drawn the same → `tests/test_ui_drift.py::test_a_figure_row_whose_first_cell_has_no_left_padding_passes_on_two_screens`: a real page measured twice gives two parts under one key, `["main", "figure", "div", 0, 2, 0]`, with padding `[16, 24, 16, 0]` and `[16, 24, 16, 24]`. Before the fix: "one-1280.png and two-1280.png draw the same part (0) with padding 0 against 24 at 1280 px"; after: none. The fix is in `.hooks/ui_drift.py`.
+- [x] A part at 16 on one screen and 24 on the other still fails → `tests/test_ui_drift.py::test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails`: "padding 16 against 24" before and after the fix.
+- [x] A figure row with every cell at 0 on one screen and at 24 on the other still fails → `tests/test_ui_drift.py::test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fails`: "padding 0 against 24" before and after the fix.
+- [x] Every drift test still passes → `tests/test_ui_drift.py` and `tests/test_look_prepare.py`, the test files that name `ui_drift` or `drift_problem`: 22 passed.
+- [x] Logic: drift_problem is no slower on large records → N/A — timed, not a test: compiled modules, develop `7e62e58ec` and the fix in turns, 5 rounds, best of 3 runs of 20 calls, two whole runs. Two records of 300 parts under one key, no drift: develop 308 and 291 ms, fix 1.6 and 1.8 ms. Eight records of 60 parts (the measure's cap) under 50 keys, no drift: develop 6.1 and 9.4 ms, fix 5.7 and 9.0 ms. The fix compares sets of distinct values per key, not pairs of parts.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `7e62e58ec`.
+Result: Passed
+Evidence: Base develop `7e62e58ec`. The failing test came first in its own commit and failed on it with the #966 finding; the two near misses passed on it and still pass.
 Execution: one builder; plan, then the failing tests, then the fix.
 
 ## Risks + recovery
@@ -61,12 +61,12 @@ N/A — no screen changes; the check changes only what it reports.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: `tests/test_ui_drift.py` and `tests/test_look_prepare.py`, 22 passed in one run. `ruff format` and `ruff check` on the 2 changed files and Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_drift.py` passed. Not checked: the independent review and a real project page (the task owner runs both).
 E2E: N/A — agent tool command with no user journey; the drift tests measure real pages in a real browser.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: The drift tests drew every row with one padding, so no test held siblings that differ inside one picture, and the check paired a first cell with a later cell. This escaped bug is now caught by `tests/test_ui_drift.py::test_a_figure_row_whose_first_cell_has_no_left_padding_passes_on_two_screens`. A check across pictures compares a key's values as sets, never part with part.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
