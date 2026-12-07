@@ -74,16 +74,17 @@ def user_facing(name: str, ui_paths: list[str]) -> bool:
 
 
 def journey_line_problem(root: Path, plan: Path, changed: set[str]) -> None:
-    """With a local stack, an edited Ready or Complete plan of a change that touches screens, routes or backend files has a `Journeys:` line (N/A with a reason is allowed)."""
+    """With a local stack, an edited Ready or Complete plan of a change that touches screens, routes or backend files has a `Journeys:` line (N/A with a reason is allowed); a Complete plan counts only when edited after the last update."""
     from local_stack_layout import plan_stack_root
 
     if str(plan.relative_to(root)) not in changed or plan_stack_root(plan) is None:
         return
     from capture_fresh import ui_patterns
-    from plans import header_status
+    from plans import header_status, touched_since_update
 
     content = plan.read_text()
-    if header_status(content) not in {"Ready", "Complete"}:
+    status = header_status(content)
+    if status not in {"Ready", "Complete"}:
         return
     journeys = JOURNEYS.findall(content)
     if journeys and all(
@@ -93,7 +94,7 @@ def journey_line_problem(root: Path, plan: Path, changed: set[str]) -> None:
         return
     patterns = ui_patterns(root)
     reached = sorted(name for name in changed if user_facing(name, patterns))
-    if reached:
+    if reached and (status == "Ready" or touched_since_update(plan)):
         raise ValueError(
             f"plan needs a `Journeys:` line (or `Journeys: N/A — <reason>`): this app has a local stack and the change touches {', '.join(reached[:3])}"
         )
