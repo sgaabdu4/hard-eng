@@ -302,9 +302,8 @@ def setting_findings(
     root: Path, texts: dict[str, str], ui_paths: list[str], library: list[str]
 ) -> list[str]:
     if not library:
-        names = list(texts)
-        named = indexed_library(root, names, ui_paths, texts.get(INDEX_NAME, ""))
-        value = named or guessed_library(root, names, ui_paths) or ["<folder>/*"]
+        named = sorted(read_index(texts.get(INDEX_NAME, "")))
+        value = named or guessed_library(root, list(texts), ui_paths) or ["<folder>/*"]
         known = f"{INDEX_NAME} already names {', '.join(named)}. " if named else ""
         return [
             f'hard-eng.gates.json: ui_library is missing or empty. {known}Add shipping "ui_library": {json.dumps(value)}, the folder of the shared parts; screens stay outside it'
