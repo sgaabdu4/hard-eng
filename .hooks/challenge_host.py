@@ -149,7 +149,7 @@ def not_ready(
         return (
             f"--base {base} has no completed independent review; run it without --base"
         )
-    if (start or default_branch_point(root)) is None:
+    if (start := start or default_branch_point(root)) is None:
         return "the branch point with the default branch cannot be found; pass --base"
     if git_text(root, "status", "--porcelain", "--untracked-files=all"):
         return (
@@ -157,6 +157,12 @@ def not_ready(
             "checkout that stays as it is; commit them, remove them or have Git ignore "
             f"them first, or run `{COMMAND} --local`"
         )
+    from plan_texts import changed_plan_texts, decided_in
+
+    try:
+        decided_in(changed_plan_texts(root, start, "HEAD"))
+    except ValueError as error:
+        return str(error)
     return look_first(root, base)
 
 

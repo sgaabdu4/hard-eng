@@ -109,6 +109,26 @@ def test_a_host_review_records_the_time_from_task_to_answer_for_ship_status(
     assert ship_status.recorded(branch)["challenge"] == 84.0
 
 
+def test_a_bad_decision_line_stops_the_request_before_a_session_takes_it(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    big(branch)
+    plan = branch / "features/orders/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        "# Orders\n\n## ux_reference\n\n"
+        "Decision: keep one primary action — pending approval from the owner\n"
+    )
+    commit(branch, "plan with a pending decision")
+    session(monkeypatch, ASKER)
+    assert challenge_host.ask(branch, None, None) == 1
+    shown = capsys.readouterr().out
+    assert (
+        "not started: features/orders/PLAN.md:5: this line has the wrong form" in shown
+    )
+    assert "challenge --task" not in shown
+
+
 def test_challenge_asks_the_working_session_before_any_local_program_runs(
     branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
