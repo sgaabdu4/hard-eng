@@ -46,7 +46,7 @@ const gist = (el) => {
     const t = framed.has(n.parentElement) ? "" : n.nodeValue.trim();
     if (t) return hide(t.replace(/\s+/g, " ")).slice(0, 30);
   }
-  return frameBox(el) ? "iframe" : el.tagName.toLowerCase();
+  return frameTops.has(el) && frameBox(el) ? "iframe" : el.tagName.toLowerCase();
 };
 const near = (list, v) => list.some((x) => Math.abs(x - v) <= LIMITS.scale_px);
 const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => s["border" + side + "Width"] !== "0px" && s["border" + side + "Style"] !== "none" && parseFloat(s["border" + side + "Width"]) >= 1 && opaque(s["border" + side + "Color"]));
