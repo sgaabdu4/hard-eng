@@ -99,6 +99,14 @@ SETUP_WRITABLE_NAMES = frozenset(
         ".dart-decimaterc.json",
     }
 )
+OLD_GENERATION = (
+    ".hard-eng/bootstrap.sh",
+    ".hard-eng/hook.sh",
+    "AGENTS.override.md",
+    ".github/instructions/hard-eng.instructions.md",
+)
+COPILOT_HOOKS = ".github/hooks"
+CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
 SETUP_ROOT_FILES = frozenset(
     {
         ".gitignore",
@@ -166,6 +174,9 @@ def _exact_setup_written(name: str) -> bool:
     return (
         maybe_installed(name)
         or name in SETUP_ROOT_FILES
+        or name in OLD_GENERATION
+        or path.name in CLAUDE_WRAPPERS
+        or (path.parent.as_posix() == COPILOT_HOOKS and path.suffix == ".json")
         or (name.startswith(".agents/plugins/") and name.endswith("/mcp_config.json"))
         or name.startswith(
             (".codex/", ".cursor/", ".husky/", ".context-mode/", ".codebase-memory/")

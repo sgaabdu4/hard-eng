@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from gate_config import JsonObject, JsonValue, json_file, repository_files
+from local_edits import COPILOT_HOOKS
 from project_files import MCP_FILES, parse_project_text, read_project_file
 
 PATH_SEPARATOR = r"""(?:[/\\]+|['"]\s*/\s*['"])"""
@@ -577,7 +578,7 @@ def retire_copilot_hooks(root: Path, command: str) -> list[str]:
     from update import contained
 
     retired: list[str] = []
-    for target in root.glob(".github/hooks/*.json"):
+    for target in root.glob(f"{COPILOT_HOOKS}/*.json"):
         name = str(target.relative_to(root))
         current: JsonObject = json.loads(target.read_text())
         wiring = current.get("hooks")
