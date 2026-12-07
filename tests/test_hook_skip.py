@@ -326,6 +326,50 @@ def test_a_hooks_path_named_by_its_full_path_or_from_another_folder_is_allowed(
     assert decide(f"git -C {chained} config core.hooksPath .husky/_") == ""
 
 
+def test_a_hooks_path_set_in_a_linked_worktree_is_allowed(
+    chained: Path, tmp_path: Path
+) -> None:
+    from conftest import commit
+
+    commit(chained, "hooks")
+    linked = tmp_path / "linked"
+    subprocess.run(
+        ["git", "-C", str(chained), "worktree", "add", "-q", str(linked)], check=True
+    )
+    assert (linked / ".git").is_file()
+    assert decide("git config core.hooksPath .githooks", cwd=linked) == ""
+    assert (
+        decide(
+            'git -C "$worktree_path" config --worktree core.hooksPath .husky/_',
+            cwd=linked,
+        )
+        == ""
+    )
+
+
+@pytest.mark.parametrize("value", [".githooks", ".husky/_", "/dev/null"])
+def test_a_hooks_path_set_loads_no_git_process_or_hook_install_module(
+    chained: Path, value: str
+) -> None:
+    code = (
+        "import json, sys; sys.path.insert(0, sys.argv[1]); import polling; "
+        "polling.decision(json.loads(sys.argv[2])); "
+        "print(sorted({'subprocess', 'shutil', 'pathlib', 'hook_chain', 'agent_hooks'} & set(sys.modules)))"
+    )
+    payload = {
+        "tool_name": "Bash",
+        "cwd": str(chained),
+        "tool_input": {"command": f"git config core.hooksPath {value}"},
+    }
+    loaded = subprocess.run(
+        [sys.executable, "-c", code, str(SOURCE / ".hooks"), json.dumps(payload)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert loaded == "[]"
+
+
 @pytest.mark.parametrize(
     "command",
     [
