@@ -554,3 +554,20 @@ def test_an_untracked_kept_copy_of_the_owner_stops_the_update_that_would_replace
     with pytest.raises(ValueError, match="replace local files that Git does not track"):
         update_runner.prepare_update(project)
     assert update_runner.update_branch_tip(project) == ""
+
+
+def test_an_update_that_chains_a_tracked_worktree_hook_stays_update_only(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_scaffold_replay import release_now
+
+    project = tracked_hooks_project(release, monkeypatch)
+    owner_post_checkout(project)
+    base = git(project, "rev-parse", "HEAD")
+    release_now(release[0], monkeypatch, "a newer release")
+    update.update(project)
+    names = set(git(project, "diff", "--name-only", base).splitlines())
+    assert {LAUNCHER, KEPT_COPY} <= names
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    assert change_size.update_only(project, base, names)
+    assert update.check_scaffold_update(project, base)
