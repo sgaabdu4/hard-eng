@@ -94,12 +94,10 @@ WRITE_SITES = [
     "web/.semgrepignore",
     "deno.json",
     "api/pyproject.toml",
-    "api/pyrefly.toml",
     "app/analysis_options.yaml",
     "app/test/support/shared_test_options.yaml",
     "app/.dart-decimaterc.json",
     ".githooks/pre-push",
-    ".githooks/pre-push.project",
     ".hard-eng/bootstrap.sh",
     ".hard-eng/hook.sh",
     ".github/instructions/hard-eng.instructions.md",
@@ -126,6 +124,8 @@ def test_every_name_setup_can_write_passes_the_cheap_exit(name: str) -> None:
         ".hard-eng/notes.txt",
         ".github/instructions/project.instructions.md",
         ".github/hooks/notes.md",
+        "api/pyrefly.toml",
+        ".githooks/pre-push.project",
     ],
 )
 def test_a_project_file_fails_the_cheap_exit(name: str) -> None:
