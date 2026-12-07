@@ -348,7 +348,7 @@ def e2e_line(root: Path) -> tuple[str | None, str]:
         if suite.package
         else ""
     )
-    defined = "APP_ENVIRONMENT_FILE=$file" if suite.package else FILE_VARIABLE
+    defined = 'APP_ENVIRONMENT_FILE="$file"' if suite.package else FILE_VARIABLE
     if suite.kind == "drive":
         pairs = _drive_pairs(names, suite.package)
         if not pairs:
