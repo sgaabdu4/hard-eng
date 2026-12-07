@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -113,8 +114,20 @@ def decide(command: str, agy: bool = False) -> str:
                 "git config --get core.hooksPath; git config core.hooksPath /dev/null",
                 'git config core.hooksPath ""',
                 "git config core.hooksPath /dev/null 2>/dev/null",
+                'git -C "/tmp/my repo" config --remove-section core',
+                'git -C "/tmp/my repo" config --rename-section core old',
+                'git -C "$(git rev-parse --show-toplevel)" config --remove-section core',
+                "git -C $(pwd) config --remove-section core",
+                'git "config" --remove-section core',
+                'git config --un"set" core.hooksPath',
+                'git config --remove-"section" core',
             )
         ),
+        ('/usr/bin/"git" push --no-verify', "pre-push"),
+        ('g"i"t push --no-verify', "pre-push"),
+        ("git push --no-ver\\ify", "pre-push"),
+        ("git push 2>&1 --no-verify", "pre-push"),
+        ("git commit -m x 2>/dev/null -n", "pre-commit"),
     ],
 )
 def test_a_command_that_skips_a_git_hook_is_refused(command: str, hook: str) -> None:
@@ -166,6 +179,11 @@ def test_antigravity_gets_the_same_refusal() -> None:
         "git config user.email reviewer@example.com",
         "git log --format=$'%h\\t%s'",
         "grep -n hooksPath .git/config",
+        "git config core.hooksPath --show-origin 2>/dev/null",
+        "git config core.hooksPath --local 2>/dev/null",
+        "git config core.hooksPath 2>/dev/null && git push",
+        "git config core.hooksPath 2>&1 && git push",
+        "git config core.hooksPath >/tmp/out",
         "python3 .hooks/hard-eng.py update-pr",
         "curl -fsSL https://raw.githubusercontent.com/sgaabdu4/hard-eng/main/setup.sh | sh",
     ],
@@ -192,6 +210,8 @@ def test_a_command_that_keeps_git_hooks_passes(command: str) -> None:
         "git config --get core.hooksPath 2>&1",
         "git config --remove-section branch.feature",
         "git config --unset-all branch.feature.merge",
+        "git commit -m \"$(cat <<'EOF'\nFix the label\nEOF\n)\"",
+        'git -C "/tmp/my repo" config --get core.hooksPath 2>/dev/null',
     ],
 )
 def test_a_command_with_no_hook_skip_sign_loads_no_guard_module(command: str) -> None:
@@ -211,6 +231,61 @@ def test_a_command_with_no_hook_skip_sign_loads_no_guard_module(command: str) ->
         check=True,
     ).stdout.strip()
     assert loaded == "False"
+
+
+SPELLINGS: dict[str, Callable[[str], str]] = {
+    "redirect at the end": lambda command: command + " 2>/dev/null",
+    "joined redirect at the end": lambda command: command + " 2>&1",
+    "joined redirect in the middle": lambda command: (
+        " 2>&1 ".join(command.split(" ", 2)[:2]) + " " + command.split(" ", 2)[2]
+    ),
+    "quote inside a word": lambda command: command.replace("git ", 'g"i"t ', 1),
+    "backslash inside a word": lambda command: command.replace("git ", "gi\\t ", 1),
+    "quoted path with a space": lambda command: command.replace(
+        "git ", 'git -C "/tmp/my repo" ', 1
+    ),
+}
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ("git push --no-verify origin main", True),
+        ("git commit -n -m save", True),
+        ("git config core.hooksPath /dev/null", True),
+        ("git config --unset core.hooksPath", True),
+        ("git config --remove-section core", True),
+        ("git config --type path core.hooksPath /dev/null", True),
+        ("git push origin main", False),
+        ("git commit -m save", False),
+        ("git config --get core.hooksPath", False),
+        ("git config --show-origin core.hooksPath", False),
+        ("git config --remove-section branch.feature", False),
+    ],
+)
+def test_a_skip_reads_the_same_in_each_bash_spelling(
+    command: str, refused: bool, spelling: str
+) -> None:
+    reply = decide(SPELLINGS[spelling](command))
+    assert reply.startswith('{"hookSpecificOutput"') is refused
+
+
+def test_the_reader_drops_a_redirect_with_its_file_number_and_keeps_a_here_string() -> (
+    None
+):
+    from command_guard import shell_segments
+
+    assert shell_segments("git config core.hookspath 2>/dev/null 1>&2 &>x") == [
+        ["git", "config", "core.hookspath"]
+    ]
+    assert shell_segments("git config core.hookspath 1 >x") == [
+        ["git", "config", "core.hookspath"]
+    ]
+    assert shell_segments("bash <<< 'gh pr merge 1'; git log") == [
+        ["bash", "gh pr merge 1"],
+        ["git", "log"],
+    ]
 
 
 def test_setup_installs_codex_rules_for_the_skip_forms_a_prefix_can_catch(
