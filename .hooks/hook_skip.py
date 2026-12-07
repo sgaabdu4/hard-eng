@@ -1,5 +1,6 @@
 """Refuse an agent command that skips a Git hook: `--no-verify` or `commit -n` on a push or commit, a `core.hooksPath` override on one, or a saved `core.hooksPath` change."""
 
+from command_guard import CONFIG_SECTION_REMOVALS, CONFIG_UNSETS, GIT_VALUE_OPTIONS
 from merge_guard import (
     SHELLS,
     _code_end,
@@ -10,10 +11,6 @@ from merge_guard import (
 
 HOOKS_PATH = "core.hookspath"
 NO_VERIFY = "--no-verify"
-GLOBAL_VALUES = frozenset(
-    ("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix")
-    + ("--config-env", "--attr-source", "--list-cmds")
-)
 LONG_VALUES = {
     "push": frozenset(("--repo", "--receive-pack", "--exec", "--push-option")),
     "commit": frozenset(
@@ -54,7 +51,7 @@ def _subcommand(arguments: list[str]) -> tuple[str, list[str], bool]:
     index, overridden = 0, False
     while index < len(arguments):
         word = arguments[index]
-        if word in GLOBAL_VALUES and index + 1 < len(arguments):
+        if word in GIT_VALUE_OPTIONS and index + 1 < len(arguments):
             overridden = overridden or _overrides(arguments[index + 1])
             index += 2
         elif word.startswith("--config-env="):
@@ -111,15 +108,15 @@ def _config_changes_hooks(arguments: list[str]) -> bool:
             positionals.append(word)
         index += 1
     action, key = positionals[:1], positionals[1:2]
-    if action in (["set"], ["unset"]):
+    if action == ["set"] or not CONFIG_UNSETS.isdisjoint(action):
         return key == [HOOKS_PATH]
-    if action in (["remove-section"], ["rename-section"]):
+    if not CONFIG_SECTION_REMOVALS.isdisjoint(action):
         return key == ["core"]
     if action in (["get"], ["list"]) or flags & CONFIG_READS:
         return False
-    if flags & {"--remove-section", "--rename-section"}:
+    if flags & CONFIG_SECTION_REMOVALS:
         return action == ["core"]
-    if flags & {"--unset", "--unset-all"}:
+    if flags & CONFIG_UNSETS:
         return action == [HOOKS_PATH]
     return action == [HOOKS_PATH] and len(positionals) > 1
 

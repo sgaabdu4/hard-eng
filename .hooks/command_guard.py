@@ -34,9 +34,10 @@ GIT_VALUE_OPTIONS = frozenset(
     + ("--config-env", "--attr-source", "--list-cmds")
 )
 HOOK_SUBCOMMANDS = frozenset(("push", "commit", "$"))
-CONFIG_REMOVALS = frozenset(
-    ("--unset", "--unset-all", "unset", "--remove-section", "remove-section")
-    + ("--rename-section", "rename-section")
+HIDDEN = frozenset("$'\"\\")
+CONFIG_UNSETS = frozenset(("--unset", "--unset-all", "unset"))
+CONFIG_SECTION_REMOVALS = frozenset(
+    ("--remove-section", "remove-section", "--rename-section", "rename-section")
 )
 
 
@@ -174,20 +175,25 @@ def pr_write_refusal(
     return deny(f"PR text refused: {problem}", agy) if problem else None
 
 
+def hides(word: str) -> bool:
+    return not HIDDEN.isdisjoint(word)
+
+
 def git_subcommands(words: list[str]) -> set[str]:
-    """The first word after each `git` word and its global options; `$` when a shell expansion hides it."""
+    """The first word after each `git` word and its global options; `$` when a quote, escape or shell expansion hides it."""
     found = set[str]()
     for index, word in enumerate(words):
-        if word != "git" and not word.endswith("/git"):
+        name = word.strip("'\"\\")
+        if name != "git" and not name.endswith("/git"):
             continue
         at = index + 1
-        while at < len(words) and words[at][:1] == "-" and "$" not in words[at]:
+        while at < len(words) and words[at][:1] == "-" and not hides(words[at]):
             at = min(at + (2 if words[at] in GIT_VALUE_OPTIONS else 1), len(words))
-            if "$" in words[at - 1]:
+            if hides(words[at - 1]):
                 at -= 1
                 break
         if at < len(words):
-            found.add("$" if "$" in words[at] else words[at])
+            found.add("$" if hides(words[at]) else words[at])
     return found
 
 
@@ -199,12 +205,13 @@ def may_skip_hooks(command: str, bare: str) -> bool:
     no_verify, quoted = "no-veri" in bare, "$'" in command
     if not (hooks_path or section or no_verify or quoted or "commit" in bare):
         return False
-    segments = [piece.split() for piece in bare.translate(SHELL_BREAKS).split("\n")]
+    text = command.replace("\\\n", "").lower().translate(SHELL_BREAKS)
+    segments = [piece.split() for piece in text.split("\n")]
     if set[str]().union(*map(git_subcommands, segments)) & HOOK_SUBCOMMANDS and (
         hooks_path
         or no_verify
         or quoted
-        or any(w[:1] == "-" and w[1:2] != "-" and "n" in w for s in segments for w in s)
+        or any(w[:1] == "-" and w[1:2] != "-" and "n" in w for w in bare.split())
     ):
         return True
     return (hooks_path or section) and any(
@@ -214,11 +221,18 @@ def may_skip_hooks(command: str, bare: str) -> bool:
 
 
 def config_changes(words: list[str]) -> bool:
-    """Whether a `git config` segment may write or remove core.hooksPath: a word after the key, or a removal; a read ends with the key."""
-    return any(
-        (word.endswith("hookspath") and index + 1 < len(words))
-        or word in CONFIG_REMOVALS
-        for index, word in enumerate(words)
+    """Whether a `git config` segment may write or remove core.hooksPath: a word after the key, an unset of the key, or a removal of the core section; a read ends with the key, and a redirect is not a word."""
+    kept, redirect = list[str](), False
+    for word in words:
+        if redirect or "<" in word or ">" in word:
+            redirect = not redirect and word.endswith(("<", ">"))
+            continue
+        kept.append(word.strip("'\""))
+    keys = [index for index, word in enumerate(kept) if word.endswith("hookspath")]
+    return (
+        any(index + 1 < len(kept) for index in keys)
+        or (bool(keys) and not CONFIG_UNSETS.isdisjoint(kept))
+        or ("core" in kept and not CONFIG_SECTION_REMOVALS.isdisjoint(kept))
     )
 
 
