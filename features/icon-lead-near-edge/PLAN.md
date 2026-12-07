@@ -55,7 +55,7 @@ N/A — no screen changes; measure rules change only what they report.
 ## Verification
 
 Result: Passed
-Evidence: the tests in the 20 files of the third acceptance line passed; `ruff format`, `ruff check` and the Semgrep performance and python rules on the changed files passed; `check --base origin/develop --plan-stage Complete` passed 16 gates, with performance, tests and security left to CI. Not checked: the independent review (the task owner runs it), the real page (its scratch clone is gone) and the measure's run time on a large page.
+Evidence: the tests in the 20 files of the third acceptance line passed; `ruff format`, `ruff check` and the Semgrep performance and python rules on the changed files passed; `check --base origin/develop --plan-stage Complete` passed 18 gates, with performance, tests and security left to CI. Not checked: the independent review (the task owner runs it), the real page (its scratch clone is gone) and the measure's run time on a large page.
 E2E: N/A — agent tool command with no user journey; the measure tests drive the real hook and a real browser.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
