@@ -53,6 +53,22 @@ def test_an_environment_error_in_the_update_proof_runs_every_gate(
     assert fetch.call_count == 1
 
 
+def test_an_unverified_revision_refuses_before_any_upstream_setup_plan(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ci_setup
+    from test_scaffold_replay import start_script_update
+
+    target, base, _ = start_script_update(release, monkeypatch)
+    upstream = Mock(side_effect=AssertionError("ran an unverified setup plan"))
+    monkeypatch.setattr(update, "fetch_sources", upstream)
+    monkeypatch.setattr(ci_setup, "base_plan", upstream)
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=False))
+    with pytest.raises(ValueError, match="successful upstream"):
+        update.check_scaffold_update(target, base)
+    assert upstream.call_count == 0
+
+
 WRITE_SITES = [
     "scripts/local-stack.sh",
     "hard-eng.gates.json",
