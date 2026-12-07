@@ -768,10 +768,12 @@ SHOW = "<script>document.querySelector('dialog').showModal()</script>"
         "placed-modal-in-header",
     ],
 )
+@pytest.mark.parametrize("width", [390, 768])
 def test_a_landmark_the_measure_leaves_out_is_not_a_container(
-    body: str, tmp_path: Path, site: str, browser: ModuleType
+    body: str, width: int, tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    assert [b - a for a, b in repro_near(tmp_path, site, browser, body)] == [12]
+    edges = repro_near(tmp_path, site, browser, body, width=width)
+    assert [b - a for a, b in edges] == [12]
 
 
 @pytest.mark.parametrize(("text_at", "edges"), [(32, []), (31, [[16, 31]])])

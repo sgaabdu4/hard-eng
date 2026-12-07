@@ -107,6 +107,7 @@ REAL_PATTERNS = {
     "footer-lines": f"<footer><h2>Contact</h2><p style='{META}'>Copyright Example Limited</p><p style='{META}'>All rights reserved</p></footer>",
     "separator-dot": f"<section><h2>Open source</h2><p style='{META}'>A short description</p><span style='{META}'>&middot;</span></section>",
     "icon-search-in-a-form-with-its-own-save": f"<form><div style='{WRAP}'><input type=search aria-label=Find style='{INPUT}'><button type=button aria-label='Find the address' style='{OVERLAY}'>{ICON}</button></div><input aria-label=Name style='{INPUT};margin-top:16px'><button type=submit style='{PLAIN_BUTTON};margin-top:16px'>Save</button></form>",
+    "icon-search-with-save-on-its-row": f"<form style='display:flex;gap:8px'><div style='{WRAP}'><input type=search aria-label=Find style='{INPUT}'><button type=button aria-label='Find the address' style='{OVERLAY}'>{ICON}</button></div><input aria-label=Name style='height:44px;font-size:16px;width:160px'><button type=submit style='{PLAIN_BUTTON}'>Save</button></form>",
     "pill-toggle": f"<div style='padding:16px'><p style='margin:0'>Show</p><div style='display:inline-flex;padding:6px;background:#eee;border-radius:30px'><button style='{PLAIN_BUTTON}'>Day</button><button style='{PLAIN_BUTTON}'>Week</button></div></div>",
 }
 

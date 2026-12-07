@@ -61,6 +61,13 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
             * 2,
             [[322, 335]],
         ),
+        (
+            ROW.replace("transparent", "#ccc").format(
+                pad=12, inner="<span>Row one</span>"
+            )
+            * 2,
+            [],
+        ),
     ],
     ids=[
         "transparent-row",
@@ -72,6 +79,7 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
         "contents-wrapped-row",
         "icon-led-row",
         "icon-before-a-text-stack",
+        "visible-border-row",
     ],
 )
 def test_text_in_a_transparent_row_button_lines_up_with_the_field_text(
