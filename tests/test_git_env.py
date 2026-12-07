@@ -1,0 +1,48 @@
+"""A test run started with the caller's repository in GIT_DIR or another repo-locating variable never touches that repository (#930)."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from conftest import SOURCE, git
+from performance_reports import GIT_ENV_STRIP
+
+CONFIG_ONLY = {"GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+BARE_INIT = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import conftest
+from pathlib import Path
+work = Path(sys.argv[2])
+conftest.init(work / "repo")
+(work / "remote.git").mkdir()
+conftest.git(work / "remote.git", "init", "-q", "--bare")
+"""
+
+
+def test_a_test_with_an_inherited_git_dir_builds_its_own_repositories(
+    tmp_path: Path,
+) -> None:
+    sentinel = tmp_path / "sentinel"
+    git(tmp_path, "init", "-q", str(sentinel))
+    work = tmp_path / "work"
+    work.mkdir()
+    subprocess.run(
+        [sys.executable, "-c", BARE_INIT, str(SOURCE / "tests"), str(work)],
+        env=os.environ | {"GIT_DIR": str(sentinel / ".git")},
+        check=False,
+    )
+    assert git(sentinel, "config", "core.bare") == "false"
+    assert (work / "repo/.git/config").is_file()
+    assert (work / "remote.git/HEAD").is_file()
+
+
+def test_the_cleared_names_cover_every_repo_locating_variable_git_lists() -> None:
+    listed = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert set(listed) - CONFIG_ONLY <= GIT_ENV_STRIP

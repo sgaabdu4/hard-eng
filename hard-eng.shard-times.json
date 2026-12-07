@@ -110,6 +110,7 @@
   "tests/test_gate_runner_ci_owned.py": 55226,
   "tests/test_gate_speed.py": 11793,
   "tests/test_gate_tools.py": 4038,
+  "tests/test_git_env.py": 1899,
   "tests/test_gitlab_ci.py": 9470,
   "tests/test_gitlab_merge_guard.py": 301,
   "tests/test_gitlab_ship.py": 798,
