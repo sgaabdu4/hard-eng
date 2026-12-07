@@ -12,7 +12,7 @@ Journeys: N/A — no product user journey; this is a plan check rule.
 ## Sources + coverage
 
 Sources: hard-eng issue #941, read in full; the task owner's brief for the Journeys line age fix, read in full
-Reviewer: Pending
+Reviewer: A second reader, a separate agent, on 2026-12-07, read issue #941 and the brief, then this plan and its diff. It found a proof that did not prove acceptance row 2 (now a test through the real plan_runs path, failing with the age check removed), rows that claimed all of #941 fix 1 (now scoped to the Journeys line rule, with the rest in the Later row), no Complete check result (now in Verification), and git-date cases that make an edited plan count as old (a Risks line and issue #973). It confirmed the code change and the out-of-scope part 2.
 Deliverables: None
 
 - #941 problem, new plan rules fire on old Complete plans that a branch did not touch (this hotfix covers the Journeys line rule only; the brief chose "last edited before the last update" as the condition): In scope — A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do
