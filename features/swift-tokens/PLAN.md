@@ -19,7 +19,7 @@ Deliverables: None
 - Report: with those groups added (spacing, rounded and a layout with content_max), each DESIGN.md length fails "missing from the token files": In scope — A native macOS project with a Swift theme passes the whole-project UI check
 - Report ask, read Swift theme files (`static let <name>: CGFloat = N` and enum or struct constants): Proposal — not built; the compare is skipped for every UI language with no reader instead; yes — user, "We support dart and CSS, can we not ignore others, or we might have to do for every single language, which is crazy" (this session, 2026-12-07)
 - Report ask, or skip the token-file length compare when the theme is native Swift: In scope — A native macOS project with a Swift theme passes the whole-project UI check
-- Report ask, ship a release and tell the client thread when it is on main: Later — user, the task owner ships the release and sends the notice (brief: "Do not push")
+- Report ask, ship a release and tell the client thread when it is on main: Later — coordinator — Authority: "Do not push." (the task owner's brief, 2026-12-07); the task owner ships the release and sends the notice
 - Report ask, keep public text generic with no app names: In scope — Logic: no client name in code, tests, plan or commits
 - User decision 1, compare Dart and CSS only and skip other languages: In scope — A native macOS project with a Swift theme passes the whole-project UI check
 - User decision 2, "no in the future Imight want to add more ygm": In scope — A reader language added to the one list ends the skip with no other edit
@@ -37,30 +37,30 @@ Single source: the languages with a token reader are one tuple in `.hooks/ui_who
 ## Decisions + authorization
 
 Blockers: None
-Decision: the skip reads the languages of the UI files under `ui_paths` and the compared token files, not the DESIGN.md `theme:` key: 1 of 18 installed local projects has a `theme:` key; every project has UI files.
+Decision: the skip reads the languages of the UI files under `ui_paths` and the compared token files, not the DESIGN.md `theme:` key: 1 of 18 installed local projects has a `theme:` key, while the UI file languages are known for every project with `ui_paths`.
 Handoff: Approval
 Authority: Autonomous — the user, "We support dart and CSS, can we not ignore others, or we might have to do for every single language, which is crazy" and "no in the future Imight want to add more ygm" (this session, 2026-12-07)
 
 ## Acceptance + steps
 
-- [ ] A native macOS project with a Swift theme passes the whole-project UI check → `tests/test_ui_token_languages.py::test_a_native_macos_project_with_a_swift_theme_passes_the_whole_project_ui_check`: the four length lines before the fix, no finding after.
-- [ ] A Swift project with no spacing group still fails on that group, and a Kotlin-only one is not compared → `tests/test_ui_token_languages.py::test_a_ui_language_with_no_token_reader_skips_only_the_compare`: the group line stays; no "missing from the token files" line after the fix.
-- [ ] A web project with no token file still fails the compare, and a Flutter app with Swift files is still compared → `tests/test_ui_token_languages.py::test_a_web_project_with_no_token_file_still_fails_the_compare` and `tests/test_ui_single_source.py::test_flutter_red_then_fixed` (its fixture holds a Swift file and a token colour finding).
-- [ ] A reader language added to the one list ends the skip with no other edit → `tests/test_ui_token_languages.py::test_a_reader_language_added_to_the_one_list_ends_the_skip`: with `.swift` added to the list, the Swift project gives the length lines again.
-- [ ] The HE-UI-SOURCE rule text says the compare covers Dart and web UI code only → `.agents/skills/he/references/requirements.md`, `tests/test_skill_links.py` and the test files that name that file.
-- [ ] Logic: no client name in code, tests, plan or commits → N/A — a search of the diff and commit text for the client names.
+- [x] A native macOS project with a Swift theme passes the whole-project UI check → `tests/test_ui_token_languages.py::test_a_native_macos_project_with_a_swift_theme_passes_the_whole_project_ui_check`: before the fix exactly four lines, "the DESIGN.md length 2px (4px, 6px, 8px) is missing from the token files"; after it, no finding.
+- [x] A Swift project with no spacing group still fails on that group, and a Kotlin-only one is not compared → `tests/test_ui_token_languages.py::test_a_ui_language_with_no_token_reader_skips_only_the_compare` `[swift]` and `[kotlin]`: before the fix each also gave the 4px and 8px length lines of its rounded group; after it, the spacing group line stays and no "missing from the token files" line is left.
+- [x] A web project with no token file still fails the compare, and a Flutter app with Swift files is still compared → `tests/test_ui_token_languages.py::test_a_web_project_with_no_token_file_still_fails_the_compare`: the four length lines on both sides; `tests/test_ui_single_source.py::test_flutter_red_then_fixed` (its fixture holds `app/ios/Runner/Banner.swift` and still gives "a token colour #abcdef is missing from DESIGN.md") passes after the fix.
+- [x] A reader language added to the one list ends the skip with no other edit → `tests/test_ui_token_languages.py::test_a_reader_language_added_to_the_one_list_ends_the_skip`: before the fix the list did not exist (AttributeError); after it, with `.swift` added to `TOKEN_LANGUAGES`, the Swift project gives the four length lines again.
+- [x] The HE-UI-SOURCE rule text says the compare covers Dart and web UI code only → `.agents/skills/he/references/requirements.md` ("or, for Dart or web UI only, differing from token-file colours, lengths and font families"); the Reader quoted that the first wording, at the end of the parenthesis, could also limit the group rules, so the limit moved in front of the compare. `tests/test_skill_links.py` and the 9 test files that name the file pass; Biome `shipped-format` passes on 232 files.
+- [x] Logic: no client name in code, tests, plan or commits → N/A — a search of the diff and the commit text from `e2daffa2e` for the client's app, folder, thread and PR names found 0 hits.
 - [ ] Logic: the whole-project UI check takes no more time on a Dart and a CSS project → N/A — timed, not a test.
-- [ ] Logic: real projects give the same whole-project UI lines on both sides, except new passes for a Swift theme → N/A — a run on sealed copies, not a test.
+- [x] Logic: real projects give the same whole-project UI lines on both sides, except new passes for a Swift theme → N/A — a run on sealed copies, not a test: the same lines on all 18 projects; the Swift project with the DESIGN.md groups added goes from 9 length lines to none (Verification).
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `e2daffa2e`.
-Execution: one builder; plan, failing tests, the fix, the rule text.
+Result: Passed
+Evidence: Base develop `e2daffa2e`. The failing tests came first in their own commit (`5e01de6e3`) and failed on the base code: 4 failed, 1 passed (the web near miss, which passes on both sides). The Swift project gave exactly the four length lines and nothing else.
+Execution: one builder; plan, failing tests, the fix, the rule text, the Reader. The first design (a Swift reader) was dropped by the user's decision before any code.
 
 ## Risks + recovery
 
-A project whose UI is only in a language with no reader gets no DESIGN.md compare; its DESIGN.md group rules still run. Recovery: revert the commits; there is no non-Git step.
+A project whose UI is only in a language with no reader gets no DESIGN.md compare; its DESIGN.md group rules still run. A project whose `ui_paths` match no Dart or web file also gets no compare; such a project already fails on each component file outside `ui_paths`, and the compare comes back once the setting matches its files (one real project has this setting; it gives the same lines on both sides). Recovery: revert the commits; there is no non-Git step.
 
 ## ux_reference
 
@@ -68,12 +68,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: the 11 files that name `ui_whole` or `ui_tokens`, `tests/test_ui_token_languages.py` among them, 336 passed; the 9 files that name `requirements.md` plus `tests/test_skill_links.py`, 1,080 passed on the first rule wording and 1,080 passed on the final one. `ruff format` and `ruff check` on the 3 changed Python files and Semgrep `performance.yaml` and `python.yaml` on the 2 changed hook files passed; Biome `shipped-format` passed on 232 files. Real projects: the whole-project UI check (`ui_hits`, as `check` runs it) on sealed copies of the 18 installed local projects with a DESIGN.md, one fixed order, develop `e2daffa2e` against head; the same lines on both sides on all 18. The client copy with the three DESIGN.md groups added (p11g): develop 9 lines, each "the DESIGN.md length Npx is missing from the token files" (2, 4, 5, 6, 7, 8, 10, 12 and 14), head no line. At head the compare still runs on 15 of the 17 projects with `ui_paths`; it is skipped on the Swift-only project and on one Flutter project whose `ui_paths` match no file and whose DESIGN.md has no front matter (39 lines on both sides). Time (load average 140 to 330 from other sessions, so wall time swung up to 70 % on the same code): CPU time of the whole-project UI check, median of 5 warm calls per process, sides in turns, on a Dart project: develop 523.4 ms (513.6 to 555.8), head 528.5 ms (515.3 to 541.1), 6 processes each; the CSS project run was stopped by the task owner after one process. Added work: the skip test stops at the first Dart or web file (0.20 to 0.24 µs); a full scan, only on a skipped project, takes 15 to 79 µs; `compared_token_file` over every owned file costs the same on both sides within noise (Dart project 7.7 and 7.0 ms on develop, 7.6 and 7.5 ms on head). Claude agent case `routine-ui-edit-skips-research --judge` (a web app with DESIGN.md and a token stylesheet) at `402999c54`: PASS; its 13 actions never opened the HE-UI-SOURCE paragraph. Not checked: an agent run that reads the changed rule text (no case reads it); the Codex case (usage limit until 10 Dec 08:44); the update replay and `update-pr` check path on the real projects (the brief asks for the whole-project UI check only); the independent review and the second reader (the task owner starts both).
 E2E: N/A — check rule with no user journey; the tests drive the real whole-project UI check.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: Escaped bug: the DESIGN.md compare asked for token files in every UI language, but the token reader reads only Dart and web forms, so a Swift-only project could not pass. The gate that should have caught it is the HE-UI-SOURCE tests: they held Dart, CSS and a Flutter app with a Swift file, but no project whose UI language has no reader. `tests/test_ui_token_languages.py` now holds a Swift-only and a Kotlin-only project and fails on `e2daffa2e`; its add-a-language test pins the one reader list that both the theme-file test and the skip read.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
