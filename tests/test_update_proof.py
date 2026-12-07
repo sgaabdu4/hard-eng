@@ -51,3 +51,51 @@ def test_an_environment_error_in_the_update_proof_runs_every_gate(
     monkeypatch.setattr(update, "fetch_sources", fetch)
     assert update.check_scaffold_update(target, base) is False
     assert fetch.call_count == 1
+
+
+WRITE_SITES = [
+    "scripts/local-stack.sh",
+    "hard-eng.gates.json",
+    ".gitignore",
+    ".gitattributes",
+    ".mcp.json",
+    ".codex/config.toml",
+    ".claude/settings.json",
+    ".agents/hooks.json",
+    ".agents/mcp_config.json",
+    ".agents/plugins/app/mcp_config.json",
+    ".github/workflows/deploy.yml",
+    ".github/workflows/pr-text.yml",
+    ".gitlab-ci.yml",
+    "AGENTS.md",
+    ".hooks/update.py",
+    ".claude/skills/he/SKILL.md",
+    "web/package.json",
+    "web/tsconfig.json",
+    "web/tsconfig.app.json",
+    "web/biome.jsonc",
+    "web/.fallowrc.json",
+    "web/.semgrepignore",
+    "deno.json",
+    "api/pyproject.toml",
+    "api/pyrefly.toml",
+    "app/analysis_options.yaml",
+    "app/test/support/shared_test_options.yaml",
+    "app/.dart-decimaterc.json",
+    ".githooks/pre-push",
+    ".githooks/pre-push.project",
+]
+
+
+@pytest.mark.parametrize("name", WRITE_SITES)
+def test_every_name_setup_can_write_passes_the_cheap_exit(name: str) -> None:
+    from local_edits import setup_may_write
+
+    assert setup_may_write(name)
+
+
+@pytest.mark.parametrize("name", ["src/app.py", "project.txt", "README.md"])
+def test_a_project_file_fails_the_cheap_exit(name: str) -> None:
+    from local_edits import setup_may_write
+
+    assert not setup_may_write(name)
