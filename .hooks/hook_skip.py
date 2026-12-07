@@ -31,7 +31,11 @@ STEP = (
     "urgency is not a waiver of a gate."
 )
 CONFIG_VALUES = frozenset(
-    ("-f", "--file", "--blob", "--type", "--default", "--comment", "--value")
+    ("-f", "--file", "--blob", "-t", "--type", "--default", "--comment", "--value")
+    + ("--url",)
+)
+CONFIG_ACTIONS = frozenset(
+    ("set", "get", "unset", "list", "edit", "rename-section", "remove-section")
 )
 CONFIG_READS = frozenset(
     ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list")
@@ -96,16 +100,19 @@ def _skips(subcommand: str, arguments: list[str]) -> bool:
 
 
 def _config_changes_hooks(arguments: list[str]) -> bool:
-    """Whether a `git config` call sets, adds, replaces or removes core.hooksPath, or removes or renames the core section; a read passes."""
-    flags, positionals, index = set[str](), list[str](), 0
+    """Whether a `git config` call sets, adds, replaces or removes core.hooksPath, or removes or renames the core section; a read passes. As in git, options end at `--` or at the first word that is not one, except after a subcommand such as `set`."""
+    flags, positionals, index, options = set[str](), list[str](), 0, True
     while index < len(arguments):
         word = arguments[index]
-        if word in CONFIG_VALUES:
+        if options and word == "--":
+            options = False
+        elif options and word in CONFIG_VALUES:
             index += 1
-        elif word[:1] == "-":
+        elif options and word[:1] == "-" and word != "-":
             flags.add(word)
         else:
             positionals.append(word)
+            options = positionals == [word] and word in CONFIG_ACTIONS
         index += 1
     action, key = positionals[:1], positionals[1:2]
     if action == ["set"] or not CONFIG_UNSETS.isdisjoint(action):
