@@ -186,7 +186,11 @@ def test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none(
         or kept(log)
         == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
     )
-    refusal = str((record.get("skipped") or [""])[0] if other else record["outcome"])
+    refusal = (
+        cast(list[str], record.get("skipped") or [""])[0]
+        if other
+        else str(record["outcome"])
+    )
     assert refusal.startswith("not done: agy reads at most ")
     assert (record["reviewer"], record["outcome"] == "clean") == (
         ("claude", True) if other else ("agy", False)
