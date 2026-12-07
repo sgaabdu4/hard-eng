@@ -575,7 +575,7 @@ def merge_problem(command: str, cwd: str) -> str | None:
     if plain and not SHELL_MARKS.search(command):
         if REFUSED_FLAGS & set(segments[0]):
             return f"`gh pr merge` with --admin or --auto skips ship. {STEP}"
-        return pr_merge_problem(shlex.split(command)[3:], cwd)
+        return pr_merge_problem(shlex.split(bash_view(command))[3:], cwd)
     reads_stdin = False
     for index, segment in enumerate(segments):
         problem, stdin = segment_problem(

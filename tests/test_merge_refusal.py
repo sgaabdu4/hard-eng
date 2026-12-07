@@ -377,6 +377,20 @@ def test_an_upper_case_repo_flag_is_not_read_as_a_rebase(
     assert "A typed rebase merge" in hook(bash(repo, typed))
 
 
+@pytest.mark.parametrize(
+    "comment",
+    ["# '", f"# --squash --match-head-commit {HEAD}"],
+    ids=["open-quote", "flags-in-comment"],
+)
+def test_a_comment_after_a_plain_merge_is_not_read_as_its_flags(
+    repo: Path, comment: str
+) -> None:
+    record_ship(repo, 7, HEAD, "squash")
+    assert denied(hook(bash(repo, f"gh pr merge 7 {comment}")))
+    named = f"gh pr merge 7 --squash --match-head-commit {HEAD} {comment}"
+    assert not denied(hook(bash(repo, named)))
+
+
 def test_ship_ready_records_a_rebase_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
