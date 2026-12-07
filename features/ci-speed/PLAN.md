@@ -57,7 +57,7 @@ Authority: "feel free to use opsu 5.5 as subagents etc and then let's get this a
 - [x] The agent-browser pin and the 5-minute idle limit were already on the base: agent-browser 0.45.0 in `TOOL_VERSIONS`, and `AGENT_BROWSER_IDLE_TIMEOUT_MS` 300000 in `checkout_space` → N/A — no code added for them
 - [x] Every tool path shares one shell install, and an old copy goes after the install (fault "no wiring" fails it); parallel first runs install the shell once → `tests/test_browser.py::test_every_tool_path_shares_one_shell_install` + `tests/test_browser.py::test_parallel_first_runs_install_the_shell_once`
 - [x] Every step runs the pinned shell, whatever browser the environment names (fault "variable dropped" fails it) → `tests/test_browser.py::test_every_step_runs_the_pinned_shell_whatever_browser_the_environment_names`
-- [x] The sandbox refusal checks the profile text, not only that the file exists → `tests/test_browser.py::test_refuses_switching_off_the_sandbox`
+- [x] The sandbox refusal checks the profile text, not only that the file exists → `tests/test_browser_sandbox.py::test_refuses_switching_off_the_sandbox`
 - [x] A PDF page has nothing to show in the shell, and the open is refused → `tests/test_browser_documents.py::test_a_session_cannot_open_a_pdf_to_measure`
 - [x] A capture retaken on a new browser engine is read as a new picture; an unchanged image is not sent again → `tests/test_look_carry.py::test_a_capture_retaken_on_a_new_browser_engine_is_read_as_a_new_picture`
 - [x] A trailing shell pin fails once its stable release is old enough (newer stable 3 days: fail; 1 day: pass; not in the dated list, older or current: pass) → `tests/test_tool_pins.py::test_a_trailing_shell_pin_fails_once_its_stable_release_is_old_enough`

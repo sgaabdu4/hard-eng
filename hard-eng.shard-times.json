@@ -25,6 +25,7 @@
   "tests/test_browser_engine.py": 700,
   "tests/test_browser_hover.py": 49752,
   "tests/test_browser_init_scripts.py": 58,
+  "tests/test_browser_sandbox.py": 3150,
   "tests/test_bug_audit.py": 2206,
   "tests/test_bun_workflow_migration.py": 194,
   "tests/test_canary_installed_release.py": 414,
