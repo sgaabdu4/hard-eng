@@ -691,3 +691,107 @@ def test_the_local_mcp_servers_count_the_start_script_that_setup_writes(
     assert local_supabase_server(supabase) == {"url": "http://127.0.0.1:54321/mcp"}
     _write(supabase, "package.json", "{}\n")
     assert local_supabase_server(supabase) is None
+
+
+def _gitlab_project(root: Path, backend: str | None, shards: int = 0) -> GateConfig:
+    config = _project(root, backend)
+    if shards:
+        config["shared"] = [
+            {"name": "tests", "role": "tests", "command": ["pytest"], "shards": shards}
+        ]
+    (root / ".github/workflows/hard-eng.yml").unlink()
+    _git(root, "remote", "add", "origin", "https://gitlab.com/team/app.git")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "gitlab")
+    return config
+
+
+def _gitlab_setup(root: Path, config: GateConfig) -> dict[str, str]:
+    import ci_setup
+
+    changes: dict[str, str] = {"scripts/local-stack.sh": "#!/bin/sh\n"}
+    ci_setup.configure_github_ci(root, SOURCE, config, changes)
+    return changes
+
+
+@pytest.mark.parametrize("shards", [0, 3])
+def test_a_managed_gitlab_file_gets_the_job_and_keeps_it_on_the_next_run(
+    tmp_path: Path, shards: int
+) -> None:
+    import gitlab_ci
+    import local_stack
+
+    config = _gitlab_project(tmp_path, "supabase/config.toml", shards)
+    pipeline = _gitlab_setup(tmp_path, config)[".gitlab-ci.yml"]
+    job = yaml.safe_load(pipeline)["local-stack"]
+    (script,) = job["script"]
+    assert script.splitlines()[-1].endswith(" -- sh scripts/local-stack.sh e2e")
+    assert "local-stack changed --base" in script
+    (stop,) = job["after_script"]
+    assert stop.splitlines()[-1].endswith(" -- sh scripts/local-stack.sh stop")
+    assert job["variables"]["LOCAL_STACK_NAME"] == "ls-$CI_PIPELINE_ID-$CI_JOB_ID"
+    assert job["timeout"] == "20m"
+    assert job["stage"] == "verify"
+    assert "rules" not in job
+    assert "allow_failure" not in job
+    assert gitlab_ci.gitlab_workflow_hits(".gitlab-ci.yml", pipeline) == []
+    assert _checks(config) == ["hard-eng", "local-stack"]
+    texts = {".gitlab-ci.yml": pipeline}
+    assert local_stack.runs_local_e2e(list(texts), texts)
+    assert local_stack.runs_local_e2e(list(texts), texts, local_stack.CI_STOP)
+    (tmp_path / ".gitlab-ci.yml").write_text(pipeline)
+    assert ".gitlab-ci.yml" not in _gitlab_setup(tmp_path, config)
+    assert _checks(config) == ["hard-eng", "local-stack"]
+
+
+def test_a_project_gitlab_file_stays_and_a_managed_one_needs_a_backend_and_script(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import ci_setup
+
+    own = tmp_path / "own"
+    own.mkdir()
+    config = _gitlab_project(own, "supabase/config.toml")
+    _write(own, ".gitlab-ci.yml", "build:\n  script: [echo ok]\n")
+    assert ".gitlab-ci.yml" not in _gitlab_setup(own, config)
+    assert _checks(config) == ["hard-eng"]
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    config = _gitlab_project(plain, None)
+    assert "local-stack" not in _gitlab_setup(plain, config)[".gitlab-ci.yml"]
+    assert _checks(config) == ["hard-eng"]
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    config = _gitlab_project(missing, "supabase/config.toml")
+    changes: dict[str, str] = {}
+    ci_setup.configure_github_ci(missing, SOURCE, config, changes)
+    assert "local-stack" not in changes[".gitlab-ci.yml"]
+    assert "scripts/local-stack.sh is missing" in capsys.readouterr().err
+
+
+def test_the_write_command_adds_the_job_to_a_managed_gitlab_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import env_config
+    import gitlab_ci
+    import local_stack_setup
+
+    config = _gitlab_project(tmp_path, "supabase/config.toml")
+    _write(tmp_path, "package.json", PACKAGE)
+    _write(tmp_path, "README.md", "# App\n\nRun `sh scripts/local-stack.sh`.\n")
+    _write(tmp_path, ".gitignore", ".env.local\n.env.*.local\n")
+    managed: dict[str, str] = {}
+    gitlab_ci.configure_gitlab_ci(tmp_path, config, managed)
+    _write(tmp_path, ".gitlab-ci.yml", managed[".gitlab-ci.yml"])
+    assert local_stack_setup.write_command(tmp_path) == 0
+    said = capsys.readouterr().out
+    assert "Local stack: wrote .gitlab-ci.yml." in said
+    assert "only the GitHub workflow" not in said
+    assert env_config.env_config_findings(tmp_path) == []
+    gates = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    assert gates["shipping"]["checks"] == ["hard-eng", "local-stack"]
+    _write(tmp_path, ".gitlab-ci.yml", "build:\n  script: [echo ok]\n")
+    assert local_stack_setup.write_command(tmp_path) == 0
+    assert "add a CI job that runs `sh scripts/local-stack.sh e2e`" in (
+        capsys.readouterr().out
+    )
