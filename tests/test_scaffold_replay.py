@@ -632,9 +632,10 @@ def test_the_runner_takes_an_update_as_proof_unless_it_changes_the_rules_file(
     assert not runner.proven_elsewhere(later)
 
 
-def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_an_update(
+def start_script_update(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[Path, str, set[str]]:
+    """A Supabase project with an E2E suite, updated to a release that writes its start script."""
     source, target, _ = release
     manifest = json.loads((target / "package.json").read_text())
     manifest["scripts"] |= {"dev": "vite", "test:e2e": "bun test e2e"}
@@ -646,7 +647,36 @@ def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_a
         '{"supabase": {"url": "http://127.0.0.1:54321"}}'
     )
     base = commit(target, "a Supabase project with an E2E suite")
-    changed = verified_update(source, target, monkeypatch, base)
+    return target, base, verified_update(source, target, monkeypatch, base)
+
+
+def test_a_setup_plan_timeout_leaves_the_update_unproven_and_names_why(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import ci_setup
+    import source_trees
+    from agent_hooks import HOOK_FILES
+
+    target, base, changed = start_script_update(release, monkeypatch)
+    owned = {".github/workflows/hard-eng.yml", ".gitlab-ci.yml", *HOOK_FILES.values()}
+    names = changed - owned
+    source_trees.forget_all()
+    timeout = Mock(side_effect=subprocess.TimeoutExpired("git worktree", 120))
+    monkeypatch.setattr(ci_setup, "base_plan", timeout)
+    assert change_size.update_written(target, base, names) == set()
+    assert not change_size.update_only(target, base, changed)
+    assert not update.check_scaffold_update(target, base, rules_proven=False)
+    assert timeout.called
+    assert "could not prove the update" in capsys.readouterr().err
+    source_trees.forget_all()
+
+
+def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_an_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base, changed = start_script_update(release, monkeypatch)
     setup_files = {
         "scripts/local-stack.sh",
         "hard-eng.gates.json",
