@@ -225,17 +225,20 @@ def test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line(
 
     monkeypatch.setattr(plans, "touched_since_update", touched_since_update)
     touched = {"features/notes/PLAN.md", "web/notes.tsx"}
-    if not fails:
-        journey_line_problem(tmp_path, path, touched)
-        return
-    with pytest.raises(ValueError, match="plan needs a `Journeys:` line"):
+    if fails:
+        with pytest.raises(ValueError, match="plan needs a `Journeys:` line"):
+            journey_line_problem(tmp_path, path, touched)
+    else:
         journey_line_problem(tmp_path, path, touched)
     path.write_text(
         path.read_text().replace(f"Status: {status}\n", f"Status: {status}\n{JOURNEY}")
     )
     journey_line_problem(tmp_path, path, touched)
-    with pytest.raises(ValueError, match="names no E2E test"):
-        _validate(path)
+    if fails:
+        with pytest.raises(ValueError, match="names no E2E test"):
+            _validate(path)
+    else:
+        assert _validate(path) == "Complete"
 
 
 def test_the_plan_stage_runs_the_journeys_line_rule(tmp_path: Path) -> None:
