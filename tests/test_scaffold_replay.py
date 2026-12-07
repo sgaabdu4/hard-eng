@@ -657,8 +657,17 @@ def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_a
     assert servers["supabase-local"]["url"] == "http://127.0.0.1:54321/mcp"
     assert gate_config.load_groups(target)
     assert change_size.update_only(target, base, changed)
+    assert update.check_scaffold_update(target, base, rules_proven=False)
+    gates = target / "hard-eng.gates.json"
+    written = gates.read_text()
+    gates.write_text(written.replace('"parallel": true', '"parallel": false', 1))
+    commit(target, "hand edit to the gates file")
+    assert not update.check_scaffold_update(target, base, rules_proven=False)
+    gates.write_text(written)
+    commit(target, "undo the hand edit")
     (target / "project.txt").write_text("a project edit beside the update\n")
     commit(target, "project edit")
     assert not change_size.update_only(
         target, base, set(git(target, "diff", "--name-only", base).splitlines())
     )
+    assert not update.check_scaffold_update(target, base, rules_proven=False)
