@@ -410,6 +410,9 @@ def test_a_hooks_path_set_loads_no_git_process_or_hook_install_module(
         "# a b .git/hooks\ngit config core.hooksPath /dev/null",
         "cat <<EOF >/dev/null\na b c .git/hooks\nEOF\ngit config core.hooksPath /dev/null",
         "git config core.hooksPath '.git/\\\nhooks'",
+        "echo '$(' `true` ; git config core.hooksPath /dev/null ; true b c .git/hooks",
+        "cd x && git config core.hooksPath .githooks",
+        "git config core.hooksPath .githooks; true",
     ],
 )
 def test_a_hooks_path_that_drops_hard_engs_pre_push_is_refused(
