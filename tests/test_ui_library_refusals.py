@@ -291,3 +291,12 @@ def test_the_empty_library_hint_gives_the_pattern_that_ui_library_md_names(
     guess = _without_library(missing)
     assert 'shipping "ui_library": ["src/ui/*"]' in guess
     assert "UI-LIBRARY.md already names" not in guess
+
+
+def test_the_hint_gives_the_index_pattern_even_when_it_fails_the_library_rules(
+    tmp_path: Path,
+) -> None:
+    """#954 round 2: the index names `src/**`, which holds every screen; the hint still gives that exact pattern and says the index names it, so no new index section is asked for."""
+    named = _without_library(build(tmp_path, "web-fixed", ui_library=["src/**"]))
+    assert 'shipping "ui_library": ["src/**"]' in named
+    assert "UI-LIBRARY.md already names src/**" in named
