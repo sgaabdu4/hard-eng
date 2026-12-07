@@ -70,7 +70,7 @@ def test_one_check_plans_each_tree_and_tells_each_note_one_time(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """While a check keeps its listings, each proof reuses the setup plan of the checkout and of the base tree."""
+    """While a check keeps its listings, each proof reuses the setup plan of the checkout, and none plans the base tree for an update that wrote no setup file."""
     workflow = release[1] / ".github/workflows/deploy.yml"
     workflow.parent.mkdir(parents=True, exist_ok=True)
     workflow.write_text(NOTED)
@@ -86,10 +86,10 @@ def test_one_check_plans_each_tree_and_tells_each_note_one_time(
         installed = update.installed_update_paths(target, base)
         assert change_size.update_written(target, base, found[2]) >= installed
     replaced = [call.kwargs.get("replace", False) for call in plans.call_args_list]
-    assert replaced == [False, True]
+    assert replaced == [False]
     assert capfd.readouterr().err.count("CI tool directories") == 1
     assert update.check_scaffold_update(target, base)
-    assert len(plans.call_args_list) == 3
+    assert len(plans.call_args_list) == 2
 
 
 def test_a_tree_a_round_changed_is_fetched_again(

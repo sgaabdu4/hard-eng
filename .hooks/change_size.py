@@ -243,8 +243,7 @@ def _revision_update_written(
 ) -> set[str]:
     import tempfile
 
-    from ci_setup import setup_written
-    from update import proven_installed, shared_sources
+    from update import update_wrote
 
     with tempfile.TemporaryDirectory(prefix="hard-eng-rev-update-") as temporary:
         tree = Path(temporary) / "rev"
@@ -260,11 +259,7 @@ def _revision_update_written(
         except (subprocess.CalledProcessError, OSError):
             return set()
         try:
-            installed = proven_installed(tree, point, names, *found)
-            if not installed:
-                return set()
-            sources = shared_sources(*found)
-            return installed | setup_written(tree, point, names - installed, sources)
+            return update_wrote(tree, point, names, found)
         finally:
             subprocess.run(
                 [*worktree, "remove", "--force", str(tree)],
@@ -284,13 +279,7 @@ def update_written(
     revision: str | None = None,
 ) -> set[str]:
     """Paths a verified Hard Eng update in this branch wrote, scaffold and setup edits alike."""
-    from ci_setup import setup_written
-    from update import (
-        maybe_installed,
-        proven_installed,
-        shared_sources,
-        update_since,
-    )
+    from update import maybe_installed, update_since, update_wrote
 
     if not any(maybe_installed(name) for name in names):
         return set()
@@ -301,25 +290,25 @@ def update_written(
         return _revision_update_written(root, point, names, found, revision)
     if (found := found or update_since(root, point)) is None:
         return set()
-    installed = proven_installed(root, point, names, *found)
-    if not installed:
-        return set()
-    sources = shared_sources(*found)
-    return installed | setup_written(root, point, names - installed, sources)
+    return update_wrote(root, point, names, found)
 
 
 def update_only(root: Path, base: str, changed: set[str]) -> bool:
     """Whether a clean tree holds only files a verified Hard Eng update wrote."""
-    from local_edits import setup_may_write
-    from update import maybe_installed, update_since
+    from source_trees import tell_unproven
+    from update import maybe_installed, update_since, update_wrote
 
-    if not any(map(maybe_installed, changed)) or not all(map(setup_may_write, changed)):
+    if not any(map(maybe_installed, changed)):
         return False
     if (found := update_since(root, base)) is None:
         return False
     if _git_output(root, "status", "--porcelain"):
         return False
-    return not changed - update_written(root, base, changed, found)
+    try:
+        return update_wrote(root, base, changed, found, whole=True) == changed
+    except (ValueError, TypeError) as error:
+        tell_unproven(error)
+        return False
 
 
 def update_needs_no_plan(
