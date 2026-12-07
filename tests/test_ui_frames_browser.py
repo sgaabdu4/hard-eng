@@ -402,10 +402,10 @@ def test_text_beside_a_frame_keeps_its_name_and_facts_after_capture(
 ) -> None:
     page = plain_page(
         "<div style='font-size:10px'>Billing card<iframe title='Billing card'"
-        f" style='display:block;border:0;width:320px;height:44px' src='{cross_site(provider)}'></iframe></div>"
+        f" style='display:block;border:0;width:320px;height:44px' src='{cross_site(provider)}'></iframe>Saved</div>"
     )
     records, _ = two_states(tmp_path, site, browser, page)
-    small = {"rule": "text-size", "at": "Billing card", "px": 10}
+    small = {"rule": "text-size", "at": "Billing card\nSaved", "px": 10}
     assert [findings(record) for record in records] == [[small], [small]]
     assert records[0]["measured"] == records[1]["measured"]
 
