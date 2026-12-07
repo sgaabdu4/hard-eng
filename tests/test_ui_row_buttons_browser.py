@@ -78,7 +78,15 @@ TILE = '<div style="display:flex;gap:8px;align-items:center"><span style="width:
                 ),
             )
             * 2,
-            [],
+            [[322, 335]],
+        ),
+        (
+            ROW.format(
+                pad=0,
+                inner='<div style="display:flex;gap:8px;align-items:center;padding-left:12px"><span style="display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:#2a6">A</span><span>Row one</span></div>',
+            )
+            * 2,
+            [[322, 335]],
         ),
     ],
     ids=[
@@ -94,6 +102,7 @@ TILE = '<div style="display:flex;gap:8px;align-items:center"><span style="width:
         "visible-border-row",
         "tile-led-row",
         "tile-in-a-padded-wrapper",
+        "initials-tile-in-a-padded-wrapper",
     ],
 )
 def test_text_in_a_transparent_row_button_lines_up_with_the_field_text(
