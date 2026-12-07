@@ -34,16 +34,25 @@ def slot_values(parts: Sequence[Mapping[str, object]]) -> Slots:
     return slots
 
 
-def lone_value(own: Slots, other: Slots) -> tuple[str, int, float, float] | None:
-    """A value of `own` more than 1px from every value of the same slot in `other`, with the nearest value of `other`; a slot that `other` does not hold is not compared."""
+def lone_value(own: set[float], other: set[float]) -> tuple[float, float] | None:
+    """The first value of `own` more than 1px from every value of `other`, with the nearest value of `other`."""
+    for value in sorted(own):
+        near = min(other, key=lambda y: abs(value - y))
+        if abs(value - near) > TOLERANCE_PX:
+            return value, near
+    return None
+
+
+def slot_drift(own: Slots, other: Slots) -> tuple[str, int, float, float] | None:
+    """The first slot where neither picture's values lie within the other's, with a value of `own` that `other` lacks and its nearest value there; a slot that one picture does not hold is not compared."""
     for (name, index), values in own.items():
         theirs = other.get((name, index))
-        if not theirs:
-            continue
-        for value in sorted(values):
-            near = min(theirs, key=lambda y: abs(value - y))
-            if abs(value - near) > TOLERANCE_PX:
-                return name, index, value, near
+        if (
+            theirs
+            and (hit := lone_value(values, theirs))
+            and lone_value(theirs, values)
+        ):
+            return name, index, *hit
     return None
 
 
@@ -58,7 +67,7 @@ def part_at(
 
 
 def drift_problem(records: Sequence[Mapping[str, object]]) -> str | None:
-    """The first part that two records at one width draw with a length more than 1px from every length of the same part in the other record, naming both images; parts match when region, tag and role, list container, lead size, line count and control count match, and siblings that differ inside one record are not drift."""
+    """The first part that two records at one width draw with lengths where neither record's set lies within 1px of the other's, naming both images; parts match when region, tag and role, list container, lead size, line count and control count match, and siblings that differ inside one record or a list with fewer cells are not drift."""
     seen: dict[tuple[object, str], dict[str, list[Mapping[str, object]]]] = {}
     for record in records:
         for part in measured_parts(record):
@@ -69,14 +78,10 @@ def drift_problem(records: Sequence[Mapping[str, object]]) -> str | None:
         slots = {image: slot_values(pictures[image]) for image in images}
         for index, first in enumerate(images):
             for second in images[index + 1 :]:
-                if hit := lone_value(slots[first], slots[second]):
-                    name, side, x, y = hit
-                    at = part_at(pictures[first], name, side, x)
-                elif hit := lone_value(slots[second], slots[first]):
-                    name, side, y, x = hit
-                    at = part_at(pictures[second], name, side, y)
-                else:
+                if not (hit := slot_drift(slots[first], slots[second])):
                     continue
+                name, side, x, y = hit
+                at = part_at(pictures[first], name, side, x)
                 return (
                     f"{first} and {second} draw the same part ({at}) with {name} {x:g} against {y:g} at {width} px; "
                     "use one part on both screens, or give one of them a different region or structure"
