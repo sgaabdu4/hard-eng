@@ -361,6 +361,7 @@
   "tests/test_update_pr.py": 368657,
   "tests/test_update_pr_checks.py": 9,
   "tests/test_update_pr_refusal.py": 105455,
+  "tests/test_update_pr_rerun.py": 2693,
   "tests/test_update_push_skip.py": 22404,
   "tests/test_update_race.py": 15442,
   "tests/test_update_runner.py": 147212,
