@@ -12,6 +12,7 @@ from pathlib import Path
 
 from claude_files import claude_files
 from gate_config import JsonObject, JsonValue, nonproduction_source, repository_files
+from hook_launchers import is_husky_shim
 from project_files import GIT_LISTING, keeping
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
@@ -181,14 +182,7 @@ def project_pre_push(root: Path, hook: Path) -> Path:
                     + (f" (core.hooksPath set in {origin})" if origin else "")
                 )
             owner, hook = common.parent, directory / hook.name
-    shim = '#!/usr/bin/env sh\n. "$(dirname "$0")/h"'
-    if (
-        hook == owner / ".husky/_" / hook.name
-        and not hook.is_symlink()
-        and hook.is_file()
-        and hook.read_text().rstrip("\n") == shim
-        and (hook.parent / "h").is_file()
-    ):
+    if is_husky_shim(owner, hook):
         return root / ".husky" / hook.name
     return hook
 

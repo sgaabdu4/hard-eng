@@ -284,14 +284,14 @@ def test_a_skip_reads_the_same_in_each_bash_spelling(
 @pytest.fixture
 def chained(tmp_path: Path) -> Path:
     """A checkout whose `.githooks` and Husky folders hold the pre-push Hard Eng's setup chains, beside a folder whose pre-push is the project's own and a folder with none."""
-    import hook_chain
+    import hook_launchers
 
     root = tmp_path / "project"
     init(root)
     for folder in (".githooks", ".husky/_", ".plain", ".empty"):
         (root / folder).mkdir(parents=True)
-    (root / ".githooks/pre-push").write_text(hook_chain.CHAINED_LAUNCHER)
-    (root / ".husky/pre-push").write_text(hook_chain.HUSKY_CHAINED_LAUNCHER)
+    (root / ".githooks/pre-push").write_text(hook_launchers.CHAINED_LAUNCHER)
+    (root / ".husky/pre-push").write_text(hook_launchers.HUSKY_CHAINED_LAUNCHER)
     (root / ".husky/_/pre-push").write_text(
         '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n'
     )

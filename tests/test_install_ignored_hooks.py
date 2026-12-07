@@ -4,6 +4,7 @@ from pathlib import Path
 from types import ModuleType
 
 import hook_chain
+import hook_launchers
 import pytest
 from conftest import commit, git
 
@@ -58,7 +59,7 @@ def test_a_first_install_commits_its_files_when_the_hooks_folder_is_ignored(
     assert ".hooks/hard-eng.py" in tracked(repository)
     assert git(repository, "status", "--porcelain") == ""
     hook = repository / HOOKS / "pre-push"
-    assert hook.read_text() == hook_chain.CHAINED_LAUNCHER
+    assert hook.read_text() == hook_launchers.CHAINED_LAUNCHER
     assert (repository / HOOKS / "pre-push.project").read_text() == OWNER_PRE_PUSH
     assert not [name for name in tracked(repository) if name.startswith(HOOKS)]
 
@@ -73,7 +74,7 @@ def test_a_hooks_folder_that_is_not_ignored_still_commits_its_hook(
     assert "Committed the installed files locally without pushing." in output
     assert git(repository, "status", "--porcelain") == ""
     assert git(repository, "show", f"HEAD:{HOOKS}/pre-push") == (
-        hook_chain.CHAINED_LAUNCHER.strip()
+        hook_launchers.CHAINED_LAUNCHER.strip()
     )
     assert git(repository, "show", f"HEAD:{HOOKS}/pre-push.project") == (
         OWNER_PRE_PUSH.strip()

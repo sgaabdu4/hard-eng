@@ -456,6 +456,7 @@ def configure_javascript(
 
 def prepare_hook(root: Path) -> tuple[Path, str]:
     import hook_chain
+    import hook_launchers
 
     hook, target = hook_chain.locate(root)
     shell = target != hook
@@ -463,11 +464,15 @@ def prepare_hook(root: Path) -> tuple[Path, str]:
     chained = hook_chain.foreign_hook(root, target) or hook_chain.keeps_copy(target)
     if shell:
         launcher = (
-            hook_chain.HUSKY_CHAINED_LAUNCHER if chained else hook_chain.SHELL_LAUNCHER
+            hook_launchers.HUSKY_CHAINED_LAUNCHER
+            if chained
+            else hook_launchers.SHELL_LAUNCHER
         )
     else:
         launcher = (
-            hook_chain.CHAINED_LAUNCHER if chained else hook_chain.PYTHON_LAUNCHER
+            hook_launchers.CHAINED_LAUNCHER
+            if chained
+            else hook_launchers.PYTHON_LAUNCHER
         )
     return target, launcher
 
@@ -836,6 +841,7 @@ def plan_install(
 
 def install(root: Path, previous: Path | None = None) -> None:
     import hook_chain
+    import hook_launchers
     from update import (
         commit_install,
         install_planned_hook,
@@ -855,7 +861,10 @@ def install(root: Path, previous: Path | None = None) -> None:
             (
                 hook,
                 launcher
-                in {hook_chain.CHAINED_LAUNCHER, hook_chain.HUSKY_CHAINED_LAUNCHER},
+                in {
+                    hook_launchers.CHAINED_LAUNCHER,
+                    hook_launchers.HUSKY_CHAINED_LAUNCHER,
+                },
             ),
             *(
                 (
