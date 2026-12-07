@@ -55,7 +55,8 @@ CONFIG_STEP = (
     "reports. Urgency is not a waiver of a gate."
 )
 KEEPING_FLAGS = frozenset(("--local", "--worktree"))
-SHELL_MARKS = frozenset("$#~'\"\\`")
+SHELL_MARKS = frozenset("$~'\"`")
+MULTI_LINE_MARKS = ("\n", "#", "<<", "\\")
 MOVES = frozenset(("cd", "pushd", "popd"))
 
 
@@ -165,7 +166,7 @@ def flattened(command: str) -> str:
 def _exact_words(text: str, number: int, segment: list[str], size: int) -> list[str]:
     """The last `size` words of segment `number` exactly as bash reads them, or none when the two reads do not line up."""
     try:
-        segments = shell_segments(text.replace("\\\n", ""))
+        segments = shell_segments(text)
     except ValueError:
         return []
     if number >= len(segments) or len(segments[number]) != len(segment):
@@ -305,7 +306,9 @@ def segment_problem(
 
 
 def hook_skip_problem(command: str, cwd: str | None) -> str | None:
-    """The reason a command skips a Git hook, or None; each command is read as bash splits it and again with its command substitutions as single words. With no folder, as for code a shell runs, no saved core.hooksPath change passes."""
+    """The reason a command skips a Git hook, or None; each command is read as bash splits it and again with its command substitutions as single words. With no folder, as for code a shell runs, or when the command is more than one plain line, no saved core.hooksPath change passes."""
+    if cwd is not None and any(mark in command for mark in MULTI_LINE_MARKS):
+        cwd = None
     views = list[tuple[str, list[list[str]]]]()
     for view in (lambda: command, lambda: flattened(command)):
         try:
