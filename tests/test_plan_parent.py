@@ -566,10 +566,10 @@ def stack_effort(
     return (root / PARENT).read_text().replace(PROVEN.replace("[x]", "[ ]"), PROVEN)
 
 
-def done_step() -> str:
+def done_step(row: str = PROVEN, parent: str = PARENT) -> str:
     from conftest import plan_document
 
-    step = with_parent(plan_document().replace(FIXTURE_ROW, PROVEN))
+    step = with_parent(plan_document().replace(FIXTURE_ROW, row), parent)
     return step.replace("Status: Complete\n", f"Status: Complete\n{STEP_JOURNEYS}", 1)
 
 
@@ -626,18 +626,15 @@ def test_a_parent_that_ticks_and_adds_a_reasoned_n_a_journeys_line_gets_every_ru
     assert "names no E2E test" not in str(error.value)
 
 
-def test_the_real_service_skip_rule_skips_a_parent_changed_only_by_its_required_ticks(
-    repository: Path, completed_plan: str
-) -> None:
-    from plan_runs import staging_skip_check
-
+def staging_effort(root: Path, completed_plan: str) -> str:
+    """A Ready parent whose Real service line is a user skip of a service with a test project; the branch makes its step Complete. Returns the parent with its proven row ticked."""
     skip = 'Real service: N/A — user, this session: supabase is not needed, "skip supabase"'
     plan = completed_plan.replace(
         "Real service: N/A — the fixture command calls no outside service.", skip
     )
-    write(repository, "tests/test_app.py", "def test_works():\n    pass\n")
+    write(root, "tests/test_app.py", "def test_works():\n    pass\n")
     write(
-        repository,
+        root,
         "environments/staging.json",
         '{"supabase": {"url": "https://staging.example.test"}}',
     )
@@ -645,9 +642,17 @@ def test_the_real_service_skip_rule_skips_a_parent_changed_only_by_its_required_
     parent = ready_plan(plan).replace(
         FIXTURE_ROW.replace("[x]", "[ ]"), f"{unticked}\n{LATER}"
     )
-    step_branch(repository, completed_plan, parent)
-    write(repository, CHILD, with_parent(completed_plan.replace(FIXTURE_ROW, PROVEN)))
-    ticked = parent.replace(unticked, PROVEN)
+    step_branch(root, completed_plan, parent)
+    write(root, CHILD, with_parent(completed_plan.replace(FIXTURE_ROW, PROVEN)))
+    return parent.replace(unticked, PROVEN)
+
+
+def test_the_real_service_skip_rule_skips_a_parent_changed_only_by_its_required_ticks(
+    repository: Path, completed_plan: str
+) -> None:
+    from plan_runs import staging_skip_check
+
+    ticked = staging_effort(repository, completed_plan)
     write(repository, PARENT, ticked)
     staging_skip_check(repository, {PARENT, CHILD})
     write(repository, PARENT, ticked.replace(LATER, f"{LATER} as a file"))
@@ -672,3 +677,104 @@ def test_the_ci_check_passes_a_parent_committed_with_only_its_required_ticks(
     monkeypatch.setenv("GITLAB_CI", "true")
     assert judged_stage(repository, base, None, quick=False) == "Complete"
     assert validate_plans(repository, base) == "Complete"
+    write(repository, PARENT, ticked.replace(LATER, f"{LATER} as a file"))
+    commit(repository, "one more parent edit")
+    with pytest.raises(ValueError, match="no line: Craft"):
+        judged_stage(repository, base, None, quick=False)
+
+
+def test_the_real_service_skip_rule_judges_a_committed_parent_against_the_runs_base(
+    repository: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+
+    ticked = staging_effort(repository, completed_plan)
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PARENT, ticked.replace(LATER, f"{LATER} as a file"))
+    commit(repository, "step done, parent ticked and edited")
+    monkeypatch.setattr(gate_runner, "ROOT", repository)
+    with pytest.raises(ValueError, match="names a test project"):
+        gate_runner.changed_file_rules(
+            {PARENT, CHILD}, quick=False, verify_plan=True, base=base
+        )
+    write(repository, PARENT, ticked)
+    commit(repository, "parent back to its ticks only")
+    gate_runner.changed_file_rules(
+        {PARENT, CHILD}, quick=False, verify_plan=True, base=base
+    )
+
+
+ROOT_PLAN = "PLAN.md"
+ROOT_STEP = "features/first-step/PLAN.md"
+GROUNDWORK = "features/groundwork/PLAN.md"
+GROUNDWORK_STEP = "features/groundwork/local/PLAN.md"
+STACK_ROW = "- [x] The local stack starts → `tests/test_app.py::test_starts`"
+
+
+def test_the_clients_root_plan_with_only_its_ticks_and_a_reworded_parent_below_it_pass_the_ci_check(
+    repository: Path,
+    visual_plan: str,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from change_size import judged_stage
+    from conftest import install_ux_reference
+
+    install_ux_reference(repository)
+    write(repository, "scripts/local-stack.sh", "#!/bin/sh\n")
+    write(repository, "hard-eng.gates.json", '{"shipping": {"ui_paths": ["web/**"]}}')
+    write(
+        repository,
+        "tests/test_app.py",
+        "def test_works():\n    pass\n\n\ndef test_starts():\n    pass\n",
+    )
+    write(repository, MIGRATION, "create table notes ();\n")
+    open_row = FIXTURE_ROW.replace("[x]", "[ ]")
+    unticked, stack = PROVEN.replace("[x]", "[ ]"), STACK_ROW.replace("[x]", "[ ]")
+    old_design = re.sub(r"(?m)^- Craft:.*\n", "", visual_plan)
+    root_plan = ready_plan(old_design).replace(
+        open_row, f"{unticked}\n{LATER}\n{DB_ROW}"
+    )
+    groundwork = (
+        ready_plan(completed_plan)
+        .replace(open_row, f"{stack}\n{DB_ROW}")
+        .replace(
+            "N/A — fixture commands have no visual interface.",
+            "N/A — no screen changes",
+        )
+    )
+    write(repository, ROOT_PLAN, root_plan)
+    write(repository, GROUNDWORK, groundwork)
+    write(repository, ROOT_STEP, ready_plan(done_step(PROVEN, ROOT_PLAN)))
+    write(repository, GROUNDWORK_STEP, ready_plan(done_step(STACK_ROW, GROUNDWORK)))
+    base = commit(repository, "root plan, groundwork plan and their open steps")
+    write(repository, ROOT_STEP, done_step(PROVEN, ROOT_PLAN))
+    write(repository, GROUNDWORK_STEP, done_step(STACK_ROW, GROUNDWORK))
+    write(repository, MIGRATION, "create table notes (id int);\n")
+    write(repository, ROOT_PLAN, root_plan.replace(unticked, PROVEN))
+    reworded = (
+        groundwork.replace(stack, STACK_ROW)
+        .replace(
+            "Single source: N/A — fixture command owns no rule.",
+            "Single source: N/A — the local stack owns no rule.",
+        )
+        .replace(
+            "Status: Ready\n",
+            "Status: Ready\nJourneys: N/A — the groundwork adds no user journey.\n",
+            1,
+        )
+    )
+    write(repository, GROUNDWORK, reworded)
+    commit(repository, "steps done, root ticked, groundwork ticked and reworded")
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("GITLAB_CI", "true")
+    assert judged_stage(repository, base, None, quick=False) == "Complete"
+    assert validate_plans(repository, base) == "Complete"
+    write(
+        repository,
+        ROOT_PLAN,
+        root_plan.replace(unticked, PROVEN).replace(LATER, f"{LATER} as a file"),
+    )
+    commit(repository, "one more root plan edit")
+    with pytest.raises(ValueError, match="no line: Craft"):
+        judged_stage(repository, base, None, quick=False)
