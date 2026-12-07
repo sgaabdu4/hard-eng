@@ -113,12 +113,12 @@ def host_page(frame_url: str, script: str = RESIZE) -> str:
 
 
 def card_form(frame_url: str, mount: str = "", field: str = "") -> str:
-    """A checkout page whose card library mounts a wrapper 4 px outside the project's mount div, with the frame and a hidden input in it, and a hidden frame at the page end."""
+    """A checkout page whose card library mounts a wrapper 4 px outside the project's mount div, with the frame and a hidden input in it, and two hidden frames at the page end."""
     return (
         f"<!doctype html><html lang=en><title>Checkout</title><style>{STYLE}"
         f".mount{{margin:0 0 16px;{mount}}}</style><body><main><h1>Checkout</h1>"
         f"<p>Pay for your order below.</p><p>Card details</p><div id=card class=mount></div>{field}"
-        "<p>Your card is charged once.</p></main>"
+        f"<p>Your card is charged once.</p></main><iframe hidden title='Payment controller' src='{frame_url}'></iframe>"
         f"<script>{CARD_LIBRARY.replace('FRAME_URL', frame_url)}</script></body></html>"
     )
 
@@ -228,7 +228,7 @@ def test_the_card_form_gives_no_frame_finding_in_either_page_state(
     tmp_path: Path, site: str, browser: ModuleType, provider: str, width: int
 ) -> None:
     page = card_form(cross_site(provider))
-    assert measure_twice(tmp_path, site, browser, page, 2, width) == [[], []]
+    assert measure_twice(tmp_path, site, browser, page, 3, width) == [[], []]
 
 
 def test_a_project_transition_on_the_frame_mount_is_found(
@@ -236,7 +236,7 @@ def test_a_project_transition_on_the_frame_mount_is_found(
 ) -> None:
     page = card_form(cross_site(provider), mount="transition:height .3s")
     mount = {"rule": "motion-limits", "at": "div", "why": "height", "ms": 300}
-    states = measure_twice(tmp_path, site, browser, page, 2)
+    states = measure_twice(tmp_path, site, browser, page, 3)
     assert rule_items(states, "motion-limits") == [[mount], [mount]]
     assert rule_items(states, "motion-guard") == [[{"rule": "motion-guard"}]] * 2
 
@@ -246,7 +246,7 @@ def test_a_frame_mount_off_the_text_edge_is_found(
 ) -> None:
     page = card_form(cross_site(provider), mount="margin-left:4px")
     edge = {"rule": "near-edge", "group": "box", "edges": [24, 28], "at": "div"}
-    assert measure_twice(tmp_path, site, browser, page, 2) == [[edge], [edge]]
+    assert measure_twice(tmp_path, site, browser, page, 3) == [[edge], [edge]]
 
 
 def test_a_frame_holder_beside_project_text_leaves_its_parent_judged(
@@ -259,7 +259,7 @@ def test_a_frame_holder_beside_project_text_leaves_its_parent_judged(
     )
     page = card_form(cross_site(provider), field=field)
     parent = {"rule": "motion-limits", "at": "Billing card", "why": "height", "ms": 300}
-    states = measure_twice(tmp_path, site, browser, page, 3)
+    states = measure_twice(tmp_path, site, browser, page, 4)
     assert rule_items(states, "motion-limits") == [[parent], [parent]]
     assert [sorted(str(item["rule"]) for item in state) for state in states] == [
         ["motion-guard", "motion-limits"]
