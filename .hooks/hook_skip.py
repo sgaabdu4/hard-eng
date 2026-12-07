@@ -1,14 +1,12 @@
 """Refuse an agent command that skips a Git hook: `--no-verify` or `commit -n` on a push or commit, a `core.hooksPath` override on one, or a saved `core.hooksPath` change, unless that change names a folder in the checkout whose pre-push runs Hard Eng's."""
 
 import os
-from collections.abc import Callable
-from functools import partial
+import shlex
 
 from command_guard import (
     CONFIG_SECTION_REMOVALS,
     CONFIG_UNSETS,
     GIT_VALUE_OPTIONS,
-    shell_segments,
 )
 from merge_guard import (
     SHELLS,
@@ -54,10 +52,9 @@ CONFIG_STEP = (
     "leave any other core.hooksPath change to Hard Eng's setup and fix the finding the hook "
     "reports. Urgency is not a waiver of a gate."
 )
-KEEPING_FLAGS = frozenset(("--local", "--worktree"))
 SHELL_MARKS = frozenset("$~'\"`")
-MULTI_LINE_MARKS = ("\n", "#", "<<", "\\")
-MOVES = frozenset(("cd", "pushd", "popd"))
+COMPOUND_MARKS = frozenset(";&|`()<>#\\\n")
+CONFIG_SCOPES = (["--local"], ["--worktree"])
 
 
 def _overrides(setting: str) -> bool:
@@ -163,17 +160,6 @@ def flattened(command: str) -> str:
     return "".join(kept)
 
 
-def _exact_words(text: str, number: int, segment: list[str], size: int) -> list[str]:
-    """The last `size` words of segment `number` exactly as bash reads them, or none when the two reads do not line up."""
-    try:
-        segments = shell_segments(text)
-    except ValueError:
-        return []
-    if number >= len(segments) or len(segments[number]) != len(segment):
-        return []
-    return segments[number][len(segment) - size :]
-
-
 def _checkout_top(folder: str) -> str | None:
     """The work tree top Git finds from `folder`: the nearest folder that holds `.git`, a repository folder or a file whose `gitdir:` line names one."""
     while True:
@@ -194,22 +180,39 @@ def _checkout_top(folder: str) -> str | None:
         folder = parent
 
 
-def _keeps_hard_eng(options: list[str], value: str, cwd: str) -> bool:
-    """Whether a saved core.hooksPath names a folder in the command's checkout whose pre-push is one Hard Eng's setup chains."""
-    folders = options[1::2]
+def _plain_set(command: str) -> tuple[str | None, str] | None:
+    """The `-C` folder and the value when the whole command is one `git [-C <dir>] config [--local|--worktree] [set] core.hooksPath <value>`; a `$` may stand only as a whole `-C` folder that names one variable."""
+    if not COMPOUND_MARKS.isdisjoint(command):
+        return None
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    folder = None
+    if words[:2] == ["git", "-C"] and len(words) > 2:
+        folder, words = words[2], words[:1] + words[3:]
+    rest = words[2:]
+    rest = rest[1:] if rest[:1] in CONFIG_SCOPES else rest
+    rest = rest[1:] if rest[:1] == ["set"] else rest
+    if words[:2] != ["git", "config"] or len(rest) != 2:
+        return None
+    variable = folder is not None and folder[:1] == "$" and folder[1:].isidentifier()
+    if rest[0].lower() != HOOKS_PATH or "$" in (folder or "")[variable:]:
+        return None
+    return (None if variable else folder), rest[1]
+
+
+def _keeps_hard_eng(folder: str | None, value: str, cwd: str) -> bool:
+    """Whether a saved core.hooksPath names a folder in the command's checkout whose pre-push is one Hard Eng's setup chains; a `-C` variable is judged in the command's own folder."""
     if (
         not value
         or not SHELL_MARKS.isdisjoint(value)
         or os.path.isabs(value)
         or ".." in value.split("/")
-        or options[::2] != ["-C"] * len(folders)
+        or not SHELL_MARKS.isdisjoint(folder or "")
     ):
         return False
-    directory = cwd
-    if not any("$" in folder for folder in folders):
-        if any(not SHELL_MARKS.isdisjoint(folder) for folder in folders):
-            return False
-        directory = os.path.join(cwd, *folders)
+    directory = cwd if folder is None else os.path.join(cwd, folder)
     from hook_launchers import is_own, project_hook
 
     try:
@@ -226,37 +229,11 @@ def _keeps_hard_eng(options: list[str], value: str, cwd: str) -> bool:
         return False
 
 
-def _moves_checkout(segments: list[list[str]]) -> bool:
-    """Whether the command changes folder or names another Git folder, so its own folder may not be the checkout Git writes to."""
-    return any(
-        not MOVES.isdisjoint(segment)
-        or any(word.startswith("git_") and "=" in word for word in segment)
-        for segment in segments
-    )
-
-
-def _config_problem(
-    arguments: list[str],
-    unfolded: Callable[[], list[str]],
-    cwd: str | None,
-    segments: list[list[str]],
-) -> str | None:
+def _config_problem(arguments: list[str], text: str, cwd: str | None) -> str | None:
     flags, positions = _config_words(arguments)
-    words = [arguments[at] for at in positions]
-    if not _config_changes_hooks(flags, words):
+    if not _config_changes_hooks(flags, [arguments[at] for at in positions]):
         return None
-    if (
-        cwd is not None
-        and flags <= KEEPING_FLAGS
-        and words[:-1] in ([HOOKS_PATH], ["set", HOOKS_PATH])
-        and not _moves_checkout(segments)
-        and (raw := unfolded())
-        and _keeps_hard_eng(
-            raw[1 : len(raw) - len(arguments) - 1],
-            raw[len(raw) - len(arguments) + positions[-1]],
-            cwd,
-        )
-    ):
+    if cwd is not None and (plain := _plain_set(text)) and _keeps_hard_eng(*plain, cwd):
         return None
     return (
         "a saved core.hooksPath change moves where Git looks for hooks, "
@@ -272,7 +249,7 @@ def segment_problem(
         for segment in segments
         for word in segment
     )
-    for number, segment in enumerate(segments):
+    for segment in segments:
         name, rest = effective_command(segment, "git")
         if name in SHELLS:
             for code in rest[1:]:
@@ -285,12 +262,7 @@ def segment_problem(
             continue
         subcommand, arguments, overridden = _subcommand(rest[1:])
         if subcommand == "config" and (
-            problem := _config_problem(
-                arguments,
-                partial(_exact_words, text, number, segment, len(rest)),
-                cwd if len(rest) == len(segment) else None,
-                segments,
-            )
+            problem := _config_problem(arguments, text, cwd)
         ):
             return problem
         if subcommand not in SKIPPED:
@@ -306,9 +278,7 @@ def segment_problem(
 
 
 def hook_skip_problem(command: str, cwd: str | None) -> str | None:
-    """The reason a command skips a Git hook, or None; each command is read as bash splits it and again with its command substitutions as single words. With no folder, as for code a shell runs, or when the command is more than one plain line, no saved core.hooksPath change passes."""
-    if cwd is not None and any(mark in command for mark in MULTI_LINE_MARKS):
-        cwd = None
+    """The reason a command skips a Git hook, or None; each command is read as bash splits it and again with its command substitutions as single words. With no folder, as for code a shell runs, no saved core.hooksPath change passes."""
     views = list[tuple[str, list[list[str]]]]()
     for view in (lambda: command, lambda: flattened(command)):
         try:
