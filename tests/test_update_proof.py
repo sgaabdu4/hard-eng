@@ -100,6 +100,13 @@ WRITE_SITES = [
     "app/.dart-decimaterc.json",
     ".githooks/pre-push",
     ".githooks/pre-push.project",
+    ".hard-eng/bootstrap.sh",
+    ".hard-eng/hook.sh",
+    ".github/instructions/hard-eng.instructions.md",
+    ".github/hooks/hard-eng.json",
+    ".claude/CLAUDE.md",
+    "CLAUDE.local.md",
+    "app/CLAUDE.md",
 ]
 
 
@@ -110,8 +117,35 @@ def test_every_name_setup_can_write_passes_the_cheap_exit(name: str) -> None:
     assert setup_may_write(name)
 
 
-@pytest.mark.parametrize("name", ["src/app.py", "project.txt", "README.md"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "src/app.py",
+        "project.txt",
+        "README.md",
+        ".hard-eng/notes.txt",
+        ".github/instructions/project.instructions.md",
+        ".github/hooks/notes.md",
+    ],
+)
 def test_a_project_file_fails_the_cheap_exit(name: str) -> None:
     from local_edits import setup_may_write
 
     assert not setup_may_write(name)
+
+
+def test_an_update_that_retires_a_claude_wrapper_stays_update_only(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import change_size
+
+    source, target, _ = release
+    (target / ".claude/CLAUDE.md").write_text("@AGENTS.md\n")
+    base = commit(target, "a Claude wrapper that imports AGENTS.md")
+    select_release(source, monkeypatch)
+    update.update(target)
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    names = set(git(target, "diff", "--name-only", base).splitlines())
+    assert ".claude/CLAUDE.md" in names
+    assert change_size.update_only(target, base, names)
+    assert update.check_scaffold_update(target, base)
