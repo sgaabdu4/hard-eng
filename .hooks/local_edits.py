@@ -103,8 +103,6 @@ OLD_GENERATION = (
     "AGENTS.override.md",
     ".github/instructions/hard-eng.instructions.md",
 )
-COPILOT_HOOKS = ".github/hooks"
-CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
 SETUP_ROOT_FILES = frozenset(
     {
         ".gitignore",
@@ -166,6 +164,8 @@ def matched_setup_yaml(
 
 
 def _exact_setup_written(name: str) -> bool:
+    from agent_hooks import CLAUDE_WRAPPERS
+    from mcp_setup import COPILOT_HOOKS
     from update import maybe_installed
 
     path = PurePosixPath(name)
