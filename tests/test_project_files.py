@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -212,6 +213,25 @@ def test_a_line_is_told_one_time_while_a_check_keeps_its_listings(
         project_files.tell_once("note\nother\n")
     project_files.tell_once("note\nnote\n")
     assert capsys.readouterr().err == "note\nmore\nother\nnote\nnote\n"
+
+
+def test_two_threads_asking_for_one_kept_listing_make_it_one_time() -> None:
+    both = threading.Event()
+    made: list[str] = []
+
+    def make() -> str:
+        made.append("listing")
+        if len(made) == 2:
+            both.set()
+        both.wait(1)
+        return "listing"
+
+    with project_files.keeping("listings"):
+        answers = project_files.parallel_map(
+            lambda _: project_files.keep("listings", ("files",), make), [1, 2]
+        )
+    assert answers == ["listing", "listing"]
+    assert made == ["listing"]
 
 
 def test_refuse_ignored_locks_batches_git_check_ignore_into_one_subprocess(
