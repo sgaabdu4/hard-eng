@@ -85,7 +85,7 @@ const labelStart = (box, t) => {
     for (const k of kids.get(h) || NONE) {
       const { s: ks, b: kb } = info.get(k);
       if (kb.width <= 0 || kb.right > t.left + 1 || kb.bottom <= t.top || kb.top >= t.bottom) continue;
-      const lead = k.matches(ICONS) || (!firstTextOf(k) && !/absolute|fixed/.test(ks.position) && kb.width <= AL.lead_max && kb.height <= AL.lead_max);
+      const lead = (k.matches(ICONS) || !firstTextOf(k)) && !/absolute|fixed/.test(ks.position) && kb.width <= AL.lead_max && kb.height <= AL.lead_max;
       if (lead) left = Math.min(left, kb.left);
     }
   }
