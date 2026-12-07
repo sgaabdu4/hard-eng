@@ -841,6 +841,16 @@ def behind_script(selectors: list[str]) -> str:
     )
 
 
+def readable_frames_script(paths: list[list[str]]) -> str:
+    """For each frame path, whether the page can read every frame on it; a cross-origin frame is one opaque box."""
+    return (
+        f"JSON.stringify({json.dumps(paths)}.map((path) => {{ let doc = document; "
+        "for (const selector of path) { let inner = null; "
+        "try { inner = doc.querySelector(selector)?.contentDocument; } catch { inner = null; } "
+        "if (!inner) return false; doc = inner; } return true; }))"
+    )
+
+
 def same_element_script(axe_selectors: list[str], paths: list[str]) -> str:
     """For each path, whether one of the axe selectors reaches the same element."""
     return (
