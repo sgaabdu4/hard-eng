@@ -173,7 +173,7 @@ def look_first(root: Path, base: str | None) -> str:
     from ui_proof import look_base_problem
 
     head, visible = context[0], context[4]
-    design = look.design_hash(root)
+    design = look.design_state(root)
     wanted = [name for name, _ in usability_rules()]
     if any(
         look_base_problem(record, head, design, wanted) is None
