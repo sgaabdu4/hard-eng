@@ -159,10 +159,11 @@ const centredText = (el) => {
   return false;
 };
 const LANDMARKS = "main,nav,aside,header,footer,[role=main],[role=navigation],[role=region]";
-const cont = new Map();
+const cont = new Map(), shownUp = new Map();
 for (const el of els) {
   let p = el.parentElement;
   while (p && p !== document.body && !info.has(p)) p = p.parentElement;
+  shownUp.set(el, p);
   cont.set(el, !p || p === document.body ? document.body : box.has(p) || p.matches(LANDMARKS) ? p : cont.get(p));
 }
 const spans = (b, c) => b.left <= c.left + LIMITS.edge_min && b.right >= c.right - LIMITS.edge_min;

@@ -818,6 +818,22 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
             ROW.format(pad=0, inner='<div style="padding-left:7px">Row one</div>') * 2,
             [[330, 335]],
         ),
+        (
+            ROW.format(
+                pad=12,
+                inner='<span style="display:contents"><span>Row one</span></span>',
+            )
+            * 2,
+            [],
+        ),
+        (
+            ROW.format(
+                pad=12,
+                inner='<div style="display:flex;gap:8px"><svg width="12" height="12" aria-hidden="true"><rect width="12" height="12"/></svg><span>Row one</span></div>',
+            )
+            * 2,
+            [[322, 335]],
+        ),
     ],
     ids=[
         "transparent-row",
@@ -826,6 +842,8 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
         "trailing-icon",
         "text-at-330",
         "wrapper-text-at-330",
+        "contents-wrapped-row",
+        "icon-led-row",
     ],
 )
 def test_text_in_a_transparent_row_button_lines_up_with_the_field_text(
@@ -837,6 +855,15 @@ def test_text_in_a_transparent_row_button_lines_up_with_the_field_text(
 ) -> None:
     body = FILTER.format(rows=rows)
     assert repro_near(tmp_path, site, browser, body, width=1280) == edges
+
+
+def test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    rows = '<label style="display:block">Status</label>' + ROW.format(
+        pad=12, inner="<span>Row one</span>"
+    ) * 2
+    assert repro_near(tmp_path, site, browser, FILTER.format(rows=rows), width=1280) == []
 
 
 @pytest.mark.parametrize(("text_at", "edges"), [(32, []), (31, [[16, 31]])])
