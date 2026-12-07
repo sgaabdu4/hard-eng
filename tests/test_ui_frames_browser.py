@@ -397,6 +397,57 @@ def test_capture_shows_no_holder_for_a_frame_the_page_hides(
     assert json.loads(json.loads(shown)) == [True, False, False, False]
 
 
+MAP = (
+    "<div class=map style='aspect-ratio:16/9'><div style='height:100%;transition:height .35s'>"
+    "<iframe title='Map' src='URL' style='display:block;width:100%;height:100%;border:0'></iframe></div></div>"
+)
+CLOSED = {
+    "details": (
+        "<details><summary>Where it is</summary>MAP</details>",
+        "document.querySelector('details').open = true",
+    ),
+    "dialog": ("<dialog>MAP</dialog>", "document.querySelector('dialog').show()"),
+    "tab panel": (
+        "<div role=tabpanel hidden>MAP</div>",
+        "document.querySelector('[role=tabpanel]').hidden = false",
+    ),
+}
+
+
+@pytest.mark.parametrize("closed", sorted(CLOSED))
+def test_a_frame_in_a_closed_part_shows_its_holder_when_a_later_step_opens_it(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str, closed: str
+) -> None:
+    body, opener = CLOSED[closed]
+    page = plain_page(body.replace("MAP", MAP.replace("URL", cross_site(provider))))
+    drawn = "[...document.querySelectorAll('[data-hard-eng-frame]')].map((h) => h.getBoundingClientRect().height > 1)"
+    records, seen = two_states(tmp_path, site, browser, page, opener, drawn)
+    assert seen[1:] == [[True], [True]]
+    assert findings(records[1]) == []
+
+
+def test_a_holder_follows_how_the_page_hides_its_frame(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    url = cross_site(provider)
+    shape = "display:block;width:320px;height:60px;border:0"
+    page = plain_page(
+        f"<iframe hidden title='A' src='{url}'></iframe>"
+        f"<iframe width=0 height=0 style='border:0' title='B' src='{url}'></iframe>"
+        f"<iframe style='visibility:hidden;{shape}' title='C' src='{url}'></iframe>"
+        f"<iframe style='opacity:0;{shape}' title='D' src='{url}'></iframe><p id=after>After</p>"
+    )
+    probe = (
+        "[[...document.querySelectorAll('[data-hard-eng-frame]')].map((h) => { const b = h.getBoundingClientRect();"
+        " return [h.getClientRects().length > 0, Math.round(b.width), Math.round(b.height)]; }),"
+        " document.getElementById('after').getBoundingClientRect().top]"
+    )
+    _, seen = two_states(tmp_path, site, browser, page, probe=probe)
+    holders, after = seen[1]
+    assert holders == [[False, 0, 0], [True, 0, 0], [True, 320, 60], [True, 320, 60]]
+    assert after == seen[0][1]
+
+
 def capture(
     tmp_path: Path, site: str, browser: ModuleType, page: str, *rings: str
 ) -> int:
