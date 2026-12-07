@@ -345,6 +345,7 @@ def test_a_hooks_path_named_by_its_full_path_or_from_another_folder_is_allowed(
         "git config core.hooksPath .githooks && git config core.hooksPath .plain",
         "GIT_DIR=/tmp/other git config core.hooksPath .githooks",
         "cd /tmp && git config core.hooksPath .githooks",
+        "builtin cd /tmp && git config core.hooksPath .githooks",
         "git --git-dir=/tmp/other config core.hooksPath .githooks",
         "git config --file other core.hooksPath .githooks",
         "bash -c 'git config core.hooksPath .githooks'",
