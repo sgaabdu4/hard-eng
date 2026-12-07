@@ -330,7 +330,7 @@ def test_capture_shows_no_holder_for_a_frame_the_page_hides(
     url = cross_site(provider)
     page = card_form(url).replace(
         "</main>",
-        f"</main><iframe width=0 height=0 title='Pixel' src='{url}'></iframe>",
+        f"</main><iframe width=0 height=0 style='border:0' title='Pixel' src='{url}'></iframe>",
     )
     (tmp_path / "pages/checkout.html").write_text(page)
     (tmp_path / "DESIGN.md").write_text(SCALE)
