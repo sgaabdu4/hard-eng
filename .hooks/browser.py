@@ -100,9 +100,8 @@ const away = (frame) => { if (frame.matches("[sandbox]:not([sandbox~=allow-same-
 const replaceFrame = (frame, opaque = false) => {
   if (!frame.isConnected) return;
   const box = frame.getBoundingClientRect();
-  const shown = box.width && box.height && frame.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   const holder = frame.ownerDocument.createElement("div");
-  for (const name of ["id", "class", "style"]) {
+  for (const name of ["id", "class", "style", "hidden"]) {
     const value = frame.getAttribute(name);
     if (value !== null) holder.setAttribute(name, value);
   }
@@ -111,8 +110,8 @@ const replaceFrame = (frame, opaque = false) => {
   Object.assign(holder.style, {
     boxSizing: "border-box", overflow: "hidden", background: "#888", color: "#fff", font: "12px sans-serif",
   });
-  if (shown) Object.assign(holder.style, { width: box.width + "px", height: box.height + "px" });
-  else holder.style.setProperty("display", "none", "important");
+  if (frame.getClientRects().length) Object.assign(holder.style, { width: box.width + "px", height: box.height + "px" });
+  if (getComputedStyle(frame).display === "inline") holder.style.display = "inline-block";
   frame.replaceWith(holder);
 };
 const observer = new MutationObserver((changes) => {
