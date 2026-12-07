@@ -15,9 +15,9 @@ Sources: hard-eng issue #941, read in full; the task owner's brief for the Journ
 Reviewer: Pending
 Deliverables: None
 
-- #941 problem, new plan rules fire on old Complete plans that a branch did not touch: In scope — A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do
-- #941 fix 1, a Complete plan the branch did not change is judged by the rules of its release: In scope — A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do
-- #941 fix 2, a renamed or deleted test changes its plan line in the same commit: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); issue #941 stays open for it
+- #941 problem, new plan rules fire on old Complete plans that a branch did not touch (this hotfix covers the Journeys line rule only; the brief chose "last edited before the last update" as the condition): In scope — A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do
+- #941 fix 1, a Complete plan the branch did not change is judged by the rules of its release (the Journeys line rule only, with the brief's condition "last edited before the last update"): In scope — A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do
+- #941 fix 2, a renamed or deleted test changes its plan line in the same commit; the problem's `ux_reference` blocks and repointed test names; the acceptance near miss of a test rename with its plan line updated: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); issue #941 stays open for it
 - #941 acceptance, a failing test first and near misses where a changed old plan meets the new rules: In scope — A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do
 - Task owner's brief, one owner for "this Complete plan is older than the rule", no second age rule: In scope — The Journeys line rule and the row rule read one age predicate
 - Task owner's brief, a Complete plan edited after the update has its rows judged: In scope — A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do
@@ -37,7 +37,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Acceptance + steps
 
 - [x] A Complete plan last edited before the last update needs no Journeys line; a Ready plan, and a Complete plan edited after the update, still do → `tests/test_plan_e2e.py::test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line`: `[complete-before-update]` was refused before the fix ("plan needs a `Journeys:` line") and passes after; `[ready]` and `[complete-after-update]` are refused, and with the line added their rows are judged ("names no E2E test"). The change is in `.hooks/plan_e2e.py`, and the test is in `tests/test_plan_e2e.py`.
-- [x] The Journeys line rule and the row rule read one age predicate → `tests/test_plan_e2e.py::test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line` replaces `plans.touched_since_update`, and both rules follow it. From the code: the predicate is asked only when a Complete plan would be refused, so a plan that passes today costs no added git call.
+- [x] The Journeys line rule and the row rule read one age predicate → `tests/test_plan_e2e.py::test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line` replaces `plans.touched_since_update`, and both rules follow it: `[complete-before-update]` with the line added passes `plans.validate_plan` through `plan_runs`, and with `None` passed to the row rule in `.hooks/plan_runs.py` `_journey_errors` it fails ("names no E2E test"; tried, then reverted). The line rule calls `plans.touched_since_update` directly, not the cached age function in `plan_runs.active_plan_errors`: to reach `journey_line_problem`, that function needs a new parameter through `validate_plan`, `plan_stage` and `scope_problem`. From the code: the predicate is asked only when a Complete plan would be refused, so a plan that passes today costs no added git call.
 
 ## Baseline + execution
 
@@ -47,7 +47,7 @@ Execution: one builder; failing test, then the fix.
 
 ## Risks + recovery
 
-A Complete plan with a missing Journeys line passes while no one edits it; the first edit after the update brings the rule back, as for the rows. Recovery: revert the commits; there is no non-Git step.
+A Complete plan with a missing Journeys line passes while no one edits it; the first edit after the update brings the rule back, as for the rows. The age check reads git dates, so an amended edit, a rebased branch that carries its own update commit, or a shallow clone can make an edited Complete plan count as old; the row rule already had this; issue #973. Recovery: revert the commits; there is no non-Git step.
 
 ## ux_reference
 
@@ -56,7 +56,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 ## Verification
 
 Result: Passed
-Evidence: Tests: `tests/test_plan_e2e.py` and `tests/test_plan_runs.py` (each test file that names `plan_e2e`, `plan_parent` or `plan_runs`), 93 passed. `ruff format` and `ruff check` passed; the check's types gate first refused the test's untyped stand-in, now a typed function; Semgrep `performance.yaml` and `python.yaml` on `.hooks/plan_e2e.py` passed.
+Evidence: Tests: `tests/test_plan_e2e.py` and `tests/test_plan_runs.py` (each test file that names `plan_e2e`, `plan_parent` or `plan_runs`), 93 passed. `ruff format` and `ruff check` passed; the check's types gate first refused the test's untyped stand-in, now a typed function; Semgrep `performance.yaml` and `python.yaml` on `.hooks/plan_e2e.py` passed. Complete check (`check --base origin/develop --plan-stage Complete`): exit 1 on the second-reader rule only; a working copy with a filled `Reviewer:` line, not committed, passed ("build checks passed").
 E2E: N/A — plan check rule with no user journey; the test drives the real rule on plan files.
 Real service: N/A — the rule calls no outside service.
 AI calls: N/A — the change adds no AI call.
