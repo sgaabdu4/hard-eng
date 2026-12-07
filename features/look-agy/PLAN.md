@@ -47,7 +47,7 @@ Authority: Autonomous: the maintainer asked in session for the open issue of thi
 - [x] A session on Antigravity reviews itself when Claude and Codex cannot run → `tests/test_look_agy.py::test_a_session_on_antigravity_reviews_itself_when_claude_and_codex_cannot_run`
 - [x] Antigravity reviews for a Claude session that has no Codex → `tests/test_look_agy.py::test_antigravity_is_the_other_agent_of_a_claude_session_that_has_no_codex`
 - [x] An Antigravity read counts only when it finished on the image itself → `tests/test_look_agy.py::test_an_antigravity_read_counts_only_when_it_finished_on_the_image_itself`
-- [x] A prompt over the argument limit reaches Antigravity whole → `tests/test_look_agy.py::test_a_prompt_over_the_argument_limit_reaches_antigravity_whole_through_stdin`
+- [x] A prompt over the argument limit reaches Antigravity whole → `tests/test_look_agy.py::test_antigravity_gets_a_prompt_over_the_argument_limit_whole_and_never_one_it_would_cut` (since `features/look-prompt-limit/PLAN.md`, a prompt that agy would cut is not sent)
 - [x] Antigravity decides a dispute when it is the one reviewer left → `tests/test_look_agy.py::test_antigravity_decides_a_dispute_when_it_is_the_one_reviewer_left`
 - [x] A dispute refuses an Antigravity answer that opened no image → `tests/test_look_agy.py::test_a_dispute_refuses_an_antigravity_answer_that_opened_no_image`
 

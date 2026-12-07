@@ -1,6 +1,6 @@
 # Never send a reviewer more than it reads
 
-Status: Ready
+Status: Complete
 Hotfix: "ship the guard and its tests on this branch as the hotfix" — task owner's round 2 brief for #937, 2026-12-07
 Follow-up: features/look-prompt-shrink/PLAN.md
 
@@ -45,11 +45,11 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] A prompt over agy's limit is never sent to agy; look moves to the next reviewer, or ends not done with the prompt and limit sizes → `tests/test_look_agy.py::test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none`: 40 images whose measured values make a prompt agy cuts; `[False]` (agy alone, a first look with no earlier findings) came back clean on the cut text before the fix and is "not done: agy reads at most 180,000 bytes of a prompt, and this one is ..." after; `[True]` (agy, then a fresh claude session) gave agy the cut text before and gives claude the whole prompt after, with the agy reason under `skipped`. The fake agy keeps 191,586 bytes, the cut measured on look's route.
-- [ ] agy gets a prompt over the argument limit whole, and never one it would cut → `tests/test_look_agy.py::test_antigravity_gets_a_prompt_over_the_argument_limit_whole_and_never_one_it_would_cut` replaces the test that said the whole prompt reaches agy; a 191,605-byte prompt started agy before the fix and is refused after, with both sizes.
-- [ ] Challenge never sends a reviewer more than it reads, and moves to the next reviewer → `tests/test_challenge.py::test_challenge_never_sends_a_reviewer_more_than_it_reads` (limit set to 1,000 bytes): agy ran before the fix; after it, agy does not start and the fresh claude session reviews, with the agy reason in `fresh`. The limit lives only in `models.INPUT_BYTES`: a search of `.hooks/` for `180_000` and `191,586` finds only `.hooks/models.py`, and the test sets the limit there, so challenge reads the same owner as look. The changed files are `.hooks/models.py`, `.hooks/look_reviewer.py`, `.hooks/challenge.py`, `tests/test_look_agy.py` and `tests/test_challenge.py`.
-- [ ] Logic: the size check adds no prompt building time → N/A — timed, not a test: `prompt_for` and the challenge prompt did not change; `too_long` takes 160.5 µs on a 221,222-byte prompt and 2.6 µs on challenge's 118,000-byte argument; `challenge.command` took 201,672 µs before and 132,296 µs after (git reads; noise).
-- [ ] Real agy runs on a 63-image fixture with a 12,000-byte design document and 9 earlier findings → N/A — real model runs, not a test; the table is under Verification.
+- [x] A prompt over agy's limit is never sent to agy; look moves to the next reviewer, or ends not done with the prompt and limit sizes → `tests/test_look_agy.py::test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none`: 40 images whose measured values make a prompt agy cuts; `[False]` (agy alone, a first look with no earlier findings) came back clean on the cut text before the fix and is "not done: agy reads at most 180,000 bytes of a prompt, and this one is ..." after; `[True]` (agy, then a fresh claude session) gave agy the cut text before and gives claude the whole prompt after, with the agy reason under `skipped`. The fake agy keeps 191,586 bytes, the cut measured on look's route.
+- [x] agy gets a prompt over the argument limit whole, and never one it would cut → `tests/test_look_agy.py::test_antigravity_gets_a_prompt_over_the_argument_limit_whole_and_never_one_it_would_cut` replaces the test that said the whole prompt reaches agy; a 191,605-byte prompt started agy before the fix and is refused after, with both sizes.
+- [x] Challenge never sends a reviewer more than it reads, and moves to the next reviewer → `tests/test_challenge.py::test_challenge_never_sends_a_reviewer_more_than_it_reads` (limit set to 1,000 bytes): agy ran before the fix; after it, agy does not start and the fresh claude session reviews, with the agy reason in `fresh`. The limit lives only in `models.INPUT_BYTES`: a search of `.hooks/` for `180_000` and `191,586` finds only `.hooks/models.py`, and the test sets the limit there, so challenge reads the same owner as look. The changed files are `.hooks/models.py`, `.hooks/look_reviewer.py`, `.hooks/challenge.py`, `tests/test_look_agy.py` and `tests/test_challenge.py`.
+- [x] Logic: the size check adds no prompt building time → N/A — timed, not a test: `prompt_for` and the challenge prompt did not change; `too_long` takes 160.5 µs on a 221,222-byte prompt and 2.6 µs on challenge's 118,000-byte argument; `challenge.command` took 201,672 µs before and 132,296 µs after (git reads; noise).
+- [x] Real agy runs on a 63-image fixture with a 12,000-byte design document and 9 earlier findings → N/A — real model runs, not a test; the table is under Verification.
 
 ## Baseline + execution
 
@@ -67,12 +67,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: 17 files that import `models`, `challenge` or `look_reviewer`, 375 passed; 44 look test files, 793 passed. `ruff format` and `ruff check` passed; Semgrep `performance.yaml` and `python.yaml` on the 3 changed hook files passed. Time: `too_long` takes 160.5 µs on a 221,222-byte prompt and 2.6 µs on challenge's 118,000-byte argument; prompt building did not change. Tool against code, agy 1.5.25 repeat-back probes as one stream-json message on stdin (look's route): 191,324 bytes, not cut, refused (over 180,000: the margin is the one stated difference); 192,809 bytes, cut after 191,585, refused; 209,060 and 297,255 bytes, cut after 191,586, refused. The same text as the `--print=` argument (297,238 bytes): cut after 191,586. Plain text on stdin with a bare `--print`: agy exits 2 and prints its help. A file in the work folder: one read call returns at most 46,080 bytes; the model read all 3,000 lines in 8 calls and gave the last line. claude read 297,255 bytes whole on look's route (the prompt on stdin), so claude has no entry.
 E2E: N/A — agent tool command with no user journey; the tests drive the real `look` and `challenge` commands with fake reviewer binaries.
-Real service: Required — agy: a closing look on a 63-image fixture with a design document, before and after.
+Real service: Passed — agy 1.5.25, gemini-4-neon xhigh, the command look builds, 63 generated images, a 12,000-byte design document, 9 earlier findings. Before (develop `eb12abff0`, 221,222 bytes): 543 s, 63 images opened, 0 Recheck lines, "not done: the reviewer skipped Recheck R1". After, same fixture: agy not started, "not done: agy reads at most 180,000 bytes of a prompt, and this one is 221,222 bytes". After, 170,065 bytes (10 rows per image): 376 s, 63 images opened, 9 Recheck lines R1 to R9, outcome clean. Round 1, no design document: 208,544 and 208,801 bytes gave 0 Recheck lines ("skipped Recheck R1"); 178,792 and 179,049 bytes gave all 9.
 AI calls: N/A — the change adds no AI call; it only refuses to start one that would get a cut prompt.
-Retro: Pending
+Retro: The fake agy took the whole prompt, so `tests/test_look_agy.py` said a prompt over the argument limit reaches agy whole; the real tool cuts at 191,586 bytes. This escaped bug is now caught by `tests/test_look_agy.py::test_antigravity_gets_a_prompt_over_the_argument_limit_whole_and_never_one_it_would_cut`, whose fake keeps only what the real tool keeps. A fake for a reviewer binary starts from what the real binary keeps.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

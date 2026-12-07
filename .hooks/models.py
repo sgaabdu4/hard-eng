@@ -449,6 +449,17 @@ def cli_flags(
     return ["--model", model, "--effort", effort]
 
 
+INPUT_BYTES = {"agy": 180_000}
+
+
+def too_long(host: str, prompt: str) -> str:
+    """Why a prompt cannot go to the host binary: it holds more UTF-8 bytes than the binary reads. agy 1.5.25 keeps the first 191,586 bytes of a message and drops the rest; a reviewer of a cut prompt judges without its end."""
+    limit, size = INPUT_BYTES.get(host), len(prompt.encode())
+    if limit is None or size <= limit:
+        return ""
+    return f"not done: {host} reads at most {limit:,} bytes of a prompt, and this one is {size:,} bytes"
+
+
 def session_note(root: Path, agent: str) -> str:
     """Surface model-role config to hosts that do not auto-load .claude/rules/."""
     if agent in {"codex", "agy"} and (root / MODELS_FILE).is_file():
