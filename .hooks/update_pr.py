@@ -499,11 +499,7 @@ def publish(root: Path, merge: bool = True) -> int:
             or _has_open_update(root, base)
         )
     )
-    if (
-        revision is None
-        or (revision == current and not repair)
-        or (repair and git_lines(root, "diff", "--quiet", tip, branch) is not None)
-    ):
+    if revision is None or (revision == current and not repair):
         print(
             f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
         )
