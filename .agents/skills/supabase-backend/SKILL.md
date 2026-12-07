@@ -16,8 +16,8 @@ Load matching owners before acting. Unlisted detail = read the owner, never infe
 | Deno 2 Edge Functions, `_shared/`, webhooks (`verify_jwt = false`), untrusted JSON parsing, cron/idempotency, `deno test` coverage | [edge-functions](references/edge-functions.md) |
 | Schema migrations, expand/contract drops, Supabase CLI v3, pgTAP tests, `supabase gen types typescript` | [migrations-and-testing](references/migrations-and-testing.md) |
 | Supabase MCP wiring (Cloud OAuth or self-hosted), optional SOPS + age secrets, GitHub Environments deploy, account handover | [deploy-and-mcp](references/deploy-and-mcp.md) |
-| Other Supabase product or debugging | [official](references/official/supabase/guide.md); ours: agent live work only via MCP, no production writes, CI deploys (safety); [all differences](references/official-differences.md) |
-| Postgres locks, connections, types, partitions, monitoring | [official](references/official/supabase-postgres-best-practices/guide.md); ours: named columns, `(SELECT auth.uid())`, staged drops, no agent production changes (safety); [all differences](references/official-differences.md) |
+| Other Supabase product or debugging | [official](references/official/supabase/guide.md); ours: (safety) agent live work only via MCP, no agent production writes, CI deploys; [all differences](references/official-differences.md) |
+| Postgres locks, connections, types, partitions, monitoring | [official](references/official/supabase-postgres-best-practices/guide.md); ours: named columns, `(SELECT auth.uid())`, staged drops, (safety) no agent production changes; [all differences](references/official-differences.md) |
 
 ## Invariants
 
@@ -28,7 +28,7 @@ Load matching owners before acting. Unlisted detail = read the owner, never infe
 5. **Server-verified auth + modern keys** — keep `sb_secret_` server-only, base roles on indexed memberships or `app_metadata` (never `user_metadata`), and verify callers server-side via `getClaims`/`getUser`, never `getSession()`.
 6. **Deno 2 Edge Functions under strict gates** — use one Deno 2 workspace with committed `deno.lock` and validated untrusted JSON (`HE-UNTRUSTED-JSON`).
 7. **Expand/contract migrations + generated types** — put every DDL change in `supabase/migrations/`, stage drops/renames as expand/backfill/switch/contract, and mark generated types `linguist-generated=true` in `.gitattributes`.
-8. **Scoped MCP + CI-only deploys** — wire Cloud OAuth (`read_only=true`) or self-hosted `./scripts/supabase-mcp` with zero tracked secrets, and deploy only from CI.
+8. **Scoped MCP + CI-only deploys** — wire Cloud OAuth (`read_only=true`) or self-hosted `./scripts/supabase-mcp` with no tracked secrets, and deploy only from CI.
 
 ## SDK Routing
 
@@ -38,4 +38,4 @@ Load matching owners before acting. Unlisted detail = read the owner, never infe
 | Next.js / SSR | `@supabase/ssr` + `@supabase/supabase-js` | Per-request cookie client; verify per Invariant 5. |
 | Edge Functions (Deno 2) | `npm:@supabase/supabase-js` in `deno.json` | Per-request user client, or dedicated `sb_secret_` client for webhooks/cron. |
 | Flutter / Dart | `supabase_flutter` | Initialize once; relies on RLS. |
-| Python server / workers | `supabase` | Use `sb_publishable_` + user JWT for user-scoped RLS calls, and `sb_secret_` only for trusted background/webhook jobs. |
+| Python server / workers | `supabase` | Use `sb_publishable_` + user JWT for user-scoped RLS calls; `sb_secret_` only for trusted background/webhook jobs. |
