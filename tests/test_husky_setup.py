@@ -8,7 +8,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import Mock
 
-import hook_chain
+import hook_launchers
 import pytest
 import update
 import update_runner
@@ -67,11 +67,11 @@ def test_husky_update_preserves_shim_and_runs_shell_launcher(
     target.write_text("#!/bin/sh\necho custom\n")
     assert installer.prepare_hook(tmp_path) == (
         target,
-        hook_chain.HUSKY_CHAINED_LAUNCHER,
+        hook_launchers.HUSKY_CHAINED_LAUNCHER,
     )
     target.unlink()
     shim.write_text("#!/bin/sh\necho custom shim\n")
-    assert installer.prepare_hook(tmp_path) == (shim, hook_chain.CHAINED_LAUNCHER)
+    assert installer.prepare_hook(tmp_path) == (shim, hook_launchers.CHAINED_LAUNCHER)
 
 
 def write_own_workflow(target: Path) -> None:
