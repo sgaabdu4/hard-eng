@@ -11,7 +11,9 @@ from gate_config import GateConfig, JsonObject
 from local_stack import (
     CI_RUN,
     CI_STOP,
+    CLI_PINS,
     E2E_STEP,
+    EXACT,
     JOB,
     Suite,
     code_lines,
@@ -468,7 +470,9 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
         )
     if backends == ["Supabase"]:
         return (
-            SUPABASE_START.format(cli=TOOL_VERSIONS["supabase"], serve=serve, e2e=e2e),
+            SUPABASE_START.format(
+                cli=cli_version(root, "Supabase"), serve=serve, e2e=e2e
+            ),
             "",
         )
     if backends != ["Appwrite"]:
@@ -498,7 +502,7 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
             port=port[1] if port else "80",
             config=config,
             scopes=json.dumps(APPWRITE_SCOPES, separators=(",", ":")),
-            cli=TOOL_VERSIONS["appwrite-cli"],
+            cli=cli_version(root, "Appwrite"),
             mcp=TOOL_VERSIONS["mcp-server-appwrite"],
             serve=serve,
             e2e=e2e,
@@ -555,12 +559,31 @@ def with_ignores(text: str, patterns: tuple[str, ...]) -> str:
     )
 
 
+def cli_version(root: Path, backend: str) -> str:
+    """The backend CLI version the start script runs: the project's mise.toml pin, else Hard Eng's."""
+    from tool_setup import TOOL_VERSIONS
+
+    _, mise, package = CLI_PINS[backend]
+    path = root / "mise.toml"
+    found = mise.search(path.read_text()) if path.is_file() else None
+    return (found[1] or found[2]) if found else TOOL_VERSIONS[package]
+
+
 def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
-    """Add the start script for the detected backend when the project has none; never replace one."""
+    """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI pin to its owner."""
     import sys
 
     backends = local_stack_backends(root)
-    if not backends or SCRIPT in changes or (root / SCRIPT).exists():
+    if not backends or SCRIPT in changes:
+        return
+    if (script := root / SCRIPT).exists():
+        old = script.read_text() if script.is_file() else ""
+        new = old
+        for backend in backends:
+            calls = rf"(?<=bun x {CLI_PINS[backend][2]}@){EXACT}\b"
+            new = re.sub(calls, cli_version(root, backend), new)
+        if new != old:
+            changes[SCRIPT] = new
         return
     text, why = start_script(root, backends)
     if text is None:
