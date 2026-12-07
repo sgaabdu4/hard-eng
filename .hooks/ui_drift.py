@@ -2,6 +2,7 @@
 
 import fnmatch
 import json
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -36,8 +37,10 @@ def slot_values(parts: Sequence[Mapping[str, object]]) -> Slots:
 
 def lone_value(own: set[float], other: set[float]) -> tuple[float, float] | None:
     """The first value of `own` more than 1px from every value of `other`, with the nearest value of `other`."""
+    ordered = sorted(other)
     for value in sorted(own):
-        near = min(other, key=lambda y: abs(value - y))
+        at = bisect_left(ordered, value)
+        near = min(ordered[max(at - 1, 0) : at + 1], key=lambda y: abs(value - y))
         if abs(value - near) > TOLERANCE_PX:
             return value, near
     return None
