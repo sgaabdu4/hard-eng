@@ -1,5 +1,6 @@
 """HE-TEST-SETUP-ONCE: the pytest tests gate keeps its temporary folders in one folder it owns and measures it once, and task cleanup removes old test folders that no run holds."""
 
+import getpass
 import os
 import shutil
 import stat
@@ -122,16 +123,21 @@ def live(lock: Path) -> bool:
     return True
 
 
+def pytest_account() -> str:
+    """The account name pytest puts in its folder name: getpass.getuser(), or `unknown` when that fails."""
+    try:
+        return getpass.getuser() or "unknown"
+    except (OSError, KeyError):
+        return "unknown"
+
+
 def old_test_folders(temporary: Path | None = None) -> list[Path]:
-    """pytest's numbered run folders whose lock is gone or names a finished process; a folder with a live run stays."""
-    base = (
-        temporary or Path(tempfile.gettempdir())
-    ) / f"pytest-of-{os.environ.get('USER', '')}"
-    if not base.is_dir():
-        return []
+    """pytest's numbered run folders whose lock is gone or names a finished process; a folder with a live run stays. pytest falls back to `pytest-of-unknown` when it cannot make its own folder, so that folder is read too."""
+    top = temporary or Path(tempfile.gettempdir())
     return sorted(
         run
-        for run in base.glob("pytest-*")
+        for account in {pytest_account(), "unknown"}
+        for run in (top / f"pytest-of-{account}").glob("pytest-*")
         if not run.is_symlink() and run.is_dir() and not live(run / ".lock")
     )
 

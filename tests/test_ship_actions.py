@@ -1,5 +1,6 @@
 """Exercise guarded cleanup against actual refs and linked Git worktrees."""
 
+import getpass
 import json
 import os
 import plistlib
@@ -56,7 +57,7 @@ def test_cleanup_removes_old_test_folders_that_no_run_holds(
 
     root, shipment = delivered_worktree
     temporary = tmp_path / "machine-temp"
-    old = temporary / f"pytest-of-{os.environ.get('USER', '')}" / "pytest-7"
+    old = temporary / f"pytest-of-{getpass.getuser()}" / "pytest-7"
     old.mkdir(parents=True)
     monkeypatch.setattr(tempfile, "tempdir", str(temporary))
     ship_actions.cleanup(root, shipment)
