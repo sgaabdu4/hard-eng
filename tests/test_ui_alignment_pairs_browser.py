@@ -501,6 +501,12 @@ WIDE = '<img alt="" width="120" height="80" src="data:image/gif;base64,R0lGODlhA
             card(11, 16, SLOT, "Slot card") + card(0, 54, "", "Plain card"),
             [[64, 71]],
         ),
+        (card(11, 12, WRAPPED, "One") + card(11, 12, WRAPPED, "Two"), []),
+        (card(11, 12, WRAPPED, "Icon card") + card(0, 12, "", "Plain card"), []),
+        (
+            card(11, 12, WRAPPED, "Icon card") + card(0, 19, "", "Plain card"),
+            [[29, 36]],
+        ),
     ],
     ids=[
         "leads-7px-apart",
@@ -508,6 +514,9 @@ WIDE = '<img alt="" width="120" height="80" src="data:image/gif;base64,R0lGODlhA
         "leads-centred-beside-four-lines",
         "wrapped-icon-in-a-tall-stretched-row",
         "empty-slot-is-no-lead",
+        "icon-cards-at-one-box-edge",
+        "icon-card-beside-plain-card",
+        "plain-text-7px-off-the-icon",
     ],
 )
 def test_like_cards_are_judged_by_their_leads(
