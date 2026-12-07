@@ -234,11 +234,11 @@ def waited(job: dict[object, object]) -> list[object]:
     )
 
 
-def check_steps(job: dict[str, object]) -> list[dict[str, object]]:
+def check_steps(job: dict[str, object]) -> list[tuple[int, dict[str, object]]]:
     steps = job.get("steps")
     return [
-        step
-        for step in (steps if isinstance(steps, list) else [])
+        (index, step)
+        for index, step in enumerate(steps if isinstance(steps, list) else [], 1)
         if isinstance(step, dict) and ".hooks/hard-eng.py" in str(step.get("run", ""))
     ]
 
@@ -248,10 +248,7 @@ def step_findings(
 ) -> tuple[list[str], list[tuple[str, str, Place]]]:
     found: list[str] = []
     words: list[tuple[str, str, Place]] = []
-    checked = {id(step) for step in check_steps(job)}
-    for index, step in enumerate(job["steps"], 1):
-        if id(step) not in checked:
-            continue
+    for index, step in check_steps(job):
         first = next(iter(str(step["run"]).strip().splitlines()), "").strip()
         place = (job_id, index, first)
         words += [
@@ -292,7 +289,7 @@ def _github_workflow_hits(name: str, text: str) -> list[str]:
     for job_id, job in (jobs if isinstance(jobs, dict) else {}).items():
         if not isinstance(job, dict):
             continue
-        steps = check_steps(job)
+        steps = [step for _, step in check_steps(job)]
         if not steps:
             continue
         if job_id not in skipped:
