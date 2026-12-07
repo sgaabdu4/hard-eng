@@ -79,15 +79,17 @@ const textStart = (el, s, b) => {
   return { left, right: b.right - (parseFloat(s.borderRightWidth) || 0) - (parseFloat(s.paddingRight) || 0), top, bottom: top + Math.min(lineHeightOf(s), b.height) };
 };
 const ICONS = "svg,img,picture,canvas,[role=img]";
-const labelStart = (box, t) => {
-  let left = t.left;
-  for (let h = t.el; h; h = h === box ? null : h.parentElement) {
+const leadPart = memo((el) => (el.matches(ICONS) || box.has(el) ? el : (kids.get(el) || NONE).reduce((got, k) => got || leadPart(k), null)));
+const labelStart = (owner, t) => {
+  let left = t.left, block = t;
+  for (let h = t.el; h; h = h === owner ? null : h.parentElement) {
     for (const k of kids.get(h) || NONE) {
-      const { s: ks, b: kb } = info.get(k);
-      if (kb.width <= 0 || kb.right > t.left + 1 || kb.bottom <= t.top || kb.top >= t.bottom) continue;
-      const lead = (k.matches(ICONS) || !firstTextOf(k)) && !/absolute|fixed/.test(ks.position) && kb.width <= AL.lead_max && kb.height <= AL.lead_max;
-      if (lead) left = Math.min(left, kb.left);
+      const part = (k.matches(ICONS) || !firstTextOf(k)) && !/absolute|fixed/.test(info.get(k).s.position) ? leadPart(k) : null;
+      if (!part) continue;
+      const pb = info.get(part).b;
+      if (pb.right <= t.left + 1 && pb.bottom > block.top && pb.top < block.bottom && pb.width <= AL.lead_max && pb.height <= AL.lead_max) left = Math.min(left, pb.left);
     }
+    if (info.has(h)) block = info.get(h).b;
   }
   return left;
 };
