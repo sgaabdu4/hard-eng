@@ -983,12 +983,12 @@ def update_wrote(
         return setup_written(root, base, rest, shared_sources(*found))
 
     try:
-        if whole and rest and setup_wrote() != rest:
-            return set()
         if not keep(
             "references", ("verified", found[0]), lambda: verified_revision(found[0])
         ):
             raise ValueError(UNVERIFIED)
+        if whole and rest and setup_wrote() != rest:
+            return set()
         if not release_installed(root, base, installed, *found):
             return set()
         return names if whole or not rest else installed | setup_wrote()
