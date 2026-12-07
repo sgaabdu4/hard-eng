@@ -92,6 +92,10 @@ const labelStart = (box, t) => {
 const itemsIn = new Map();
 const addItem = (c, item) => { if (!itemsIn.has(c)) itemsIn.set(c, []); itemsIn.get(c).push(item); };
 const widthOf = (c) => (info.get(c) || { b: { width: innerWidth } }).b.width;
+const inFront = (el, first) => [...el.querySelectorAll("*")].some((d) => {
+  const at = info.get(d);
+  return !!at && at.b.width > 0 && at.b.left < first.left - 1 && !d.contains(first.el);
+});
 const inButton = new Set();
 for (const el of els) {
   const { s, b } = info.get(el);
@@ -112,7 +116,7 @@ for (const el of els) {
   const field = FIELDS.has(el.tagName) ? b.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0) : null;
   const first = field === null ? firstTextOf(el) : null;
   const lead = blockButton ? kids.get(el).find((k) => info.get(k).b.width > 0) : null;
-  const textLed = blockButton && !!first && (!lead || lead.contains(first.el) || info.get(lead).b.left >= first.left) && labelStart(el, first) >= first.left;
+  const textLed = blockButton && !!first && !inFront(el, first);
   const left = textLed ? first.left : blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
   addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, textLed, bleed: !blockButton && fullBleed(el) });
 }

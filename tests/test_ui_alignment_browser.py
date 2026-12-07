@@ -834,6 +834,14 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
             * 2,
             [[322, 335]],
         ),
+        (
+            ROW.format(
+                pad=12,
+                inner='<div style="display:flex;gap:8px"><span style="display:flex"><svg width="12" height="12" aria-hidden="true"><rect width="12" height="12"/></svg></span><div><div>Row one</div><div>Meta</div></div></div>',
+            )
+            * 2,
+            [[322, 335]],
+        ),
     ],
     ids=[
         "transparent-row",
@@ -844,6 +852,7 @@ ROW = '<button style="display:block;width:100%;padding:8px {pad}px;border:1px so
         "wrapper-text-at-330",
         "contents-wrapped-row",
         "icon-led-row",
+        "icon-before-a-text-stack",
     ],
 )
 def test_text_in_a_transparent_row_button_lines_up_with_the_field_text(
