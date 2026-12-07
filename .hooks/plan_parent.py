@@ -254,6 +254,18 @@ def named_parents(texts: Mapping[str, str]) -> set[str]:
     return found
 
 
+def changed_parents(root: Path, changed: set[str]) -> set[str]:
+    """The changed plans that another changed plan names as its parent: only a changed step makes the tick rule ask its parent for ticks. A change with fewer than two changed plans reads no plan text."""
+    from plans import is_plan_path
+
+    names = [name for name in changed if is_plan_path(Path(name))]
+    if len(names) < 2:
+        return set()
+    return named_parents(
+        {name: (root / name).read_text() for name in names if (root / name).is_file()}
+    )
+
+
 def close_problem(root: Path, path: Path) -> None:
     from plans import header_status
 

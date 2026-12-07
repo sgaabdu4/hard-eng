@@ -8,6 +8,7 @@ from typing import cast
 
 from dependency_graph import owner_language
 from gate_config import SOURCE_FILE, Group, changed_files, parse_config
+from plan_parent import changed_parents
 from plan_tests import (
     acceptance_rows,
     plan_text_unchanged,
@@ -850,6 +851,10 @@ def judged_plans(
     changed -= moved_plans(root, base, changed)
     skipped: set[str] = keep("references", ("reformatted", str(root)), set)
     changed -= skipped
+    if parents := changed_parents(root, changed):
+        from plan_progress import required_ticks_only
+
+        changed -= required_ticks_only(root, base, parents)
     paths = plan_files(root)
     applicable = [path for path in paths if str(path.relative_to(root)) in changed]
     return (
