@@ -506,9 +506,11 @@ def outside_fake(
 def test_a_ready_plain_merge_in_a_repo_with_no_hard_eng_passes_the_guard(
     monkeypatch: pytest.MonkeyPatch, repo: Path, flag: str
 ) -> None:
-    outside_fake(monkeypatch, repo)
+    fake = outside_fake(monkeypatch, repo)
     command = f"gh pr merge 12 --repo acme/widget {flag} --match-head-commit {HEAD}"
     assert merge_guard.merge_problem(command, str(repo)) is None
+    marker_reads = [c for c in fake.calls if any(".hooks/hard-eng.py" in a for a in c)]
+    assert len(marker_reads) == 1
 
 
 def test_a_plain_merge_in_a_repo_with_no_hard_eng_is_refused_with_its_reason(
