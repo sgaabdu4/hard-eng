@@ -190,7 +190,13 @@ const selectName = (el) => {
   const named = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map((id) => document.getElementById(id)).filter(Boolean);
   return (named.map(bare).join(" ") || el.getAttribute("aria-label") || [...(el.labels || [])].map(bare).join(" ")).replace(/\\s+/g, " ").trim();
 };
-const shownText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
+const frameText = [...framed].filter((el) => !framed.has(el.parentElement));
+const shownText = (el) => {
+  if (el.tagName === "SELECT") return selectName(el);
+  let text = el.innerText;
+  for (const part of frameText) if (el.contains(part)) text = text.replace(part.innerText, "");
+  return text;
+};
 const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^(["']).+\\1$/.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
