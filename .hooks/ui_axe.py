@@ -16,14 +16,25 @@ AXE_NAMES = {
 
 
 def axe_findings(output: str) -> list[dict[str, object]]:
-    """The violations of an axe run, one finding for each element."""
+    """The violations of an axe run, one finding for each element; an element inside a frame keeps the frame selectors as `frames`."""
     data = json.loads(output[output.index("{") :])["data"]
     return [
         {
             "rule": AXE_NAMES.get(item["id"], "axe"),
             "at": ", ".join(node["target"][-1:]),
             "check": item["id"],
+            **({"frames": node["target"][:-1]} if len(node["target"]) > 1 else {}),
         }
         for item in data["violations"]
         for node in item["nodes"]
     ]
+
+
+def readable_frames_script(paths: list[list[str]]) -> str:
+    """For each frame path, whether the page can read every frame on it; a cross-origin frame is one opaque box."""
+    return (
+        f"JSON.stringify({json.dumps(paths)}.map((path) => {{ let doc = document; "
+        "for (const selector of path) { let inner = null; "
+        "try { inner = doc.querySelector(selector)?.contentDocument; } catch { inner = null; } "
+        "if (!inner) return false; doc = inner; } return true; }))"
+    )

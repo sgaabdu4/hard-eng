@@ -1,4 +1,4 @@
-"""The page's own requests: the hold and log that every page of a session runs first."""
+"""The page's own requests: the hold and log that every page of a session runs first, and the capture wait that reads the log."""
 
 import json
 
@@ -68,6 +68,29 @@ proto.send = function (body) {
   setTimeout(() => { try { realSend.call(this, body); } catch { state.entry.end = performance.now(); } }, HOLD);
 };
 })()"""
+
+SETTLE_SCRIPT = """(async () => {
+const LIMITS = LIMITS_JSON;
+const shifts = [];
+let observer = null;
+try {
+  observer = new PerformanceObserver((list) => shifts.push(...list.getEntries()));
+  observer.observe({ type: "layout-shift", buffered: true });
+} catch { observer = null; }
+const log = window.__heRequests || [];
+const loaded = performance.getEntriesByType("navigation").map((n) => n.loadEventEnd);
+const files = () => performance.getEntriesByType("resource").map((r) => r.responseEnd);
+const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), ...shifts.map((s) => s.startTime));
+const busy = () => log.some((e) => !e.end) || performance.now() - last() < LIMITS.action_quiet_ms;
+const stopBy = performance.now() + LIMITS.settle_ms;
+while (busy() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
+if (observer) observer.disconnect();
+})()"""
+
+
+def settle_script() -> str:
+    """The wait after the load event: until the page's own fetches are done and no load event, file load, request or layout shift came for the quiet window, at most the settle time; a frame's own requests are not in the page's timeline."""
+    return SETTLE_SCRIPT.replace("LIMITS_JSON", json.dumps(LIMITS))
 
 
 def hold_script() -> str:

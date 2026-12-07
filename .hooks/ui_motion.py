@@ -1,4 +1,4 @@
-"""Page script text for the motion rules of `browser measure` and the share of empty space on the first screen. It reads the shared element pass of ui_shape."""
+"""Page script text for the motion rules of `browser measure` and the share of empty space on the first screen. It reads the shared element pass of ui_shape; a frame the page cannot read runs its own motion, so it is not judged."""
 
 import json
 
@@ -11,8 +11,10 @@ const ENTERS = "[role=dialog],[role=alertdialog],[role=menu],[role=tooltip],[rol
 const seconds = (v) => (v.endsWith("ms") ? parseFloat(v) : parseFloat(v) * 1000);
 const listOf = (v) => v.match(/[a-z-]+(?:\([^)]*\))?/g) || [];
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
+const opaqueFrame = (el) => { if (!el.matches("iframe,frame")) return false; try { return !el.contentDocument; } catch { return true; } };
 let moves = false;
 for (const el of els) {
+  if (opaqueFrame(el)) continue;
   const s = info.get(el).s;
   if (s.animationName !== "none") {
     const durations = s.animationDuration.split(",").map((d) => seconds(d.trim()));
