@@ -16,12 +16,12 @@ DESIGN = (
 LIBRARY = "# UI Library\n\n- `ActionButton` — Text action button.\n"
 
 
-def answer(design_line: str) -> str:
+def answer(design_line: str, verdict: str = "findings") -> str:
     rules = [
         design_line if name == "Design system" else f"- {name}: Pass — looked at it"
         for name, _ in usability_rules()
     ]
-    return "\n".join([*rules, "Image image-1.png: a card", "VERDICT: findings"])
+    return "\n".join([*rules, "Image image-1.png: a card", f"VERDICT: {verdict}"])
 
 
 def designed(project: Path) -> list[Path]:
@@ -56,11 +56,40 @@ def test_a_design_system_fail_that_quotes_the_front_matter_counts(
 
 def test_a_project_with_only_a_ui_library_gets_no_design_document_section() -> None:
     import look
+    import look_answer
 
-    library_only = look.prompt_for(["image-1.png"], look.LIBRARY_HEAD + LIBRARY)
+    library_only = look.prompt_for(["image-1.png"], look_answer.LIBRARY_HEAD + LIBRARY)
     both = look.prompt_for(
-        ["image-1.png"], f"### DESIGN.md\n{DESIGN}\n\n{look.LIBRARY_HEAD}{LIBRARY}"
+        ["image-1.png"],
+        f"### DESIGN.md\n{DESIGN}\n\n{look_answer.LIBRARY_HEAD}{LIBRARY}",
     )
     assert "Project design document" not in library_only
     assert "Project design document" in both
     assert "one filled button for each group" in both
+
+
+def test_a_project_with_only_a_ui_library_may_answer_design_system_n_a(
+    tmp_path: Path, project: Path
+) -> None:
+    import local_ui_proof
+    import look
+    import ui_proof
+
+    (project / "UI-LIBRARY.md").write_text(LIBRARY)
+    commit(project, "ui library index")
+    images = make_images(project, 1)
+    install_agent(
+        tmp_path, "claude", 1, answer("- Design system: N/A — no DESIGN.md", "clean")
+    )
+    record = run_look(project, "codex", images)
+    assert record["outcome"] == "clean"
+    head = str(record["head"])
+    after = [images[0].read_bytes()]
+    assert ui_proof.look_problem(project, head, look.block_text(record), after) is None
+    hashes = [{look.sha256(after[0])}]
+    assert (
+        local_ui_proof._local_look_problem(
+            project, project, head, hashes, False, 0, lambda _: None
+        )
+        is None
+    )

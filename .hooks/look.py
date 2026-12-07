@@ -17,6 +17,7 @@ from look_answer import (
     VERDICT_WORDS,
     clean_line,
     judge,
+    judged_design,
     judged_lines,
     judged_names,
     recheck_lines,
@@ -51,7 +52,6 @@ from ui_measure import ITEM_KINDS
 MAX_SCOPE_BYTES = 4000
 TRUNCATED_MARKER = "\n[truncated]"
 DESIGN_DOC_NAMES = ("DESIGN.md", "UI-LIBRARY.md")
-LIBRARY_HEAD = "### UI-LIBRARY.md\n"
 DESIGN_BYTE_LIMIT = 96_000
 PROMPT = (
     "Open every image in this folder with your image reader: {names}. Judge what you see "
@@ -469,11 +469,9 @@ def design_text(root: Path, revision: str = "") -> str:
     return joined
 
 
-def judged_design(design: str) -> str:
-    """The design text that the reviewer judges: DESIGN.md whole; the UI-LIBRARY.md part stays out, since the full check keeps screens on its parts."""
-    if design.startswith(LIBRARY_HEAD):
-        return ""
-    return design.partition(f"\n\n{LIBRARY_HEAD}")[0]
+def design_state(root: Path, revision: str = "") -> tuple[str, bool]:
+    """The design hash, and whether DESIGN.md exists, so the reviewer judges the `Design system` rule against it and may not answer N/A."""
+    return design_hash(root, revision), bool(_design_body(root, "DESIGN.md", revision))
 
 
 def design_hash(root: Path, revision: str = "") -> str:

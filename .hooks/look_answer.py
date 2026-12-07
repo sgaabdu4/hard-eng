@@ -8,6 +8,8 @@ from look_facts import GROUPED_KIND, claim_in, claim_word, decided_by_code
 from plans import split_rule_line, usability_lines, usability_rules
 from ui_measure import NO_REACH_CONTROLS
 
+LIBRARY_HEAD = "### UI-LIBRARY.md\n"
+
 WORD = re.compile(r"\w")
 FIX_PART = re.compile(r"(?i)\bfix:\s*\S")
 ITEM_START = re.compile(r"image-\d+\.png\s*:")
@@ -519,7 +521,7 @@ def judge(
         return problem, [], {}
     if not all(details.get(name) for name in names):
         return WRONG_FORM, [], {}
-    if design and ("Design system", "N/A") in {
+    if judged_design(design) and ("Design system", "N/A") in {
         split_rule_line(line)[:2] for line in own
     }:
         return (
@@ -583,3 +585,10 @@ def recheck_problem(
         if verdict == "still shown" and rule not in failed:
             return f"not done: Recheck R{number} says still shown, but {rule} is not a Fail"
     return None
+
+
+def judged_design(design: str) -> str:
+    """The design text that the reviewer judges: DESIGN.md whole; the UI-LIBRARY.md part stays out, since the full check keeps screens on its parts."""
+    if design.startswith(LIBRARY_HEAD):
+        return ""
+    return design.partition(f"\n\n{LIBRARY_HEAD}")[0]
