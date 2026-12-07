@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from conftest import SOURCE, git
-from performance_reports import GIT_ENV_STRIP
+from process_group import GIT_ENV_STRIP
 
 CONFIG_ONLY = {"GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 BARE_INIT = """
