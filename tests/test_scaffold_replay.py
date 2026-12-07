@@ -215,6 +215,16 @@ def release_now(source: Path, monkeypatch: pytest.MonkeyPatch, message: str) -> 
     return revision
 
 
+def verified_update(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch, base: str
+) -> set[str]:
+    """Update the target to a new verified release; the paths changed since base."""
+    release_now(source, monkeypatch, "release one")
+    update.update(target)
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    return set(git(target, "diff", "--name-only", base).splitlines())
+
+
 def edited_coordinator(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, Path]:
@@ -416,10 +426,7 @@ def test_an_update_branch_with_no_plan_of_its_own_names_no_unrelated_draft_plan(
     other.parent.mkdir(parents=True)
     other.write_text("# Other work\nStatus: Draft\n")
     base = commit(target, "an unrelated Draft plan")
-    release_now(source, monkeypatch, "release one")
-    update.update(target)
-    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    changed = set(git(target, "diff", "--name-only", base).splitlines())
+    changed = verified_update(source, target, monkeypatch, base)
     assert change_size.update_only(target, base, changed)
     capfd.readouterr()
     assert plans.validate_plans(target, base, "Complete") == "Complete"
@@ -620,3 +627,38 @@ def test_the_runner_takes_an_update_as_proof_unless_it_changes_the_rules_file(
     update.update(target)
     assert "AGENTS.md" in git(target, "diff", "--name-only", later).splitlines()
     assert not runner.proven_elsewhere(later)
+
+
+def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_an_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = release
+    manifest = json.loads((target / "package.json").read_text())
+    manifest["scripts"] |= {"dev": "vite", "test:e2e": "bun test e2e"}
+    (target / "package.json").write_text(json.dumps(manifest))
+    (target / "supabase").mkdir()
+    (target / "supabase/config.toml").write_text('project_id = "app"\n')
+    (target / "environments").mkdir()
+    (target / "environments/local.json").write_text(
+        '{"supabase": {"url": "http://127.0.0.1:54321"}}'
+    )
+    base = commit(target, "a Supabase project with an E2E suite")
+    changed = verified_update(source, target, monkeypatch, base)
+    assert {"scripts/local-stack.sh", "hard-eng.gates.json"} <= changed
+    shell = [
+        gate
+        for gate in json.loads((target / "hard-eng.gates.json").read_text())["shared"]
+        if gate.get("role") == "shell"
+    ]
+    assert [gate["command"] for gate in shell] == [
+        ["shellcheck", "--norc", "--", "scripts/local-stack.sh"]
+    ]
+    servers = json.loads((target / ".mcp.json").read_text())["mcpServers"]
+    assert servers["supabase-local"]["url"] == "http://127.0.0.1:54321/mcp"
+    assert gate_config.load_groups(target)
+    assert change_size.update_only(target, base, changed)
+    (target / "project.txt").write_text("a project edit beside the update\n")
+    commit(target, "project edit")
+    assert not change_size.update_only(
+        target, base, set(git(target, "diff", "--name-only", base).splitlines())
+    )

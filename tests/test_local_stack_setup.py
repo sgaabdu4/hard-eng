@@ -510,3 +510,77 @@ def test_nested_and_flutter_drive_suites_get_their_own_lines(tmp_path: Path) -> 
     assert (
         "move the tests to integration_test/" in local_stack_setup.e2e_line(tmp_path)[1]
     )
+
+
+def test_a_flutter_suite_in_a_folder_quotes_the_settings_path_for_the_shell_check(
+    tmp_path: Path,
+) -> None:
+    import local_stack_setup
+
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "app/pubspec.yaml", "name: app\n")
+    _write(tmp_path, "app/integration_test/smoke_test.dart", "")
+    _git(tmp_path, "add", "-A")
+    line = local_stack_setup.e2e_line(tmp_path)[0]
+    assert line is not None
+    assert line.endswith('--dart-define=APP_ENVIRONMENT_FILE="$file"')
+    _git(tmp_path, "rm", "-rqf", "app/integration_test")
+    _write(tmp_path, "app/test_driver/smoke.dart", "")
+    _write(tmp_path, "app/test_driver/smoke_test.dart", "")
+    _git(tmp_path, "add", "-A")
+    line = local_stack_setup.e2e_line(tmp_path)[0]
+    assert line is not None
+    assert '--dart-define=APP_ENVIRONMENT_FILE="$file"\n  exit 0' in line
+
+
+def test_a_planned_script_joins_the_listed_shell_check_and_a_custom_one_owns_its_inputs(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "own.sh", "echo own\n")
+    planned = {
+        "scripts/local-stack.sh": "#!/bin/sh\n",
+        "scripts/start": "#!/usr/bin/env bash\n",
+        "notes": "plain text\n",
+        "README.md": "# App\n",
+    }
+    listed = {"name": "shellcheck", "role": "shell", "command": ["shellcheck", "--"]}
+    config: GateConfig = {"packages": [], "shared": [listed]}
+    for _ in range(2):
+        installer.configure_shellcheck(tmp_path, config, (), planned)
+    assert listed["command"] == [
+        "shellcheck",
+        "--",
+        "own.sh",
+        "scripts/local-stack.sh",
+        "scripts/start",
+    ]
+    custom = {"name": "shell", "role": "shell", "command": ["custom"]}
+    config = {"packages": [], "shared": [custom]}
+    installer.configure_shellcheck(tmp_path, config, (), planned)
+    assert custom["command"] == ["custom"]
+
+
+def test_the_local_mcp_servers_count_the_start_script_that_setup_writes(
+    tmp_path: Path,
+) -> None:
+    from local_stack_layout import SCRIPT, local_appwrite_server
+    from supabase_setup import local_supabase_server
+
+    appwrite = tmp_path / "appwrite"
+    appwrite.mkdir()
+    _appwrite_start_script(appwrite, '{"projectId": "zzlocal"}\n')
+    assert not (appwrite / SCRIPT).exists()
+    assert local_appwrite_server(appwrite) == {"command": "sh", "args": [SCRIPT, "mcp"]}
+    supabase = tmp_path / "supabase"
+    supabase.mkdir()
+    _project(supabase, "supabase/config.toml")
+    _write(supabase, "package.json", PACKAGE)
+    _write(
+        supabase,
+        "environments/local.json",
+        '{"supabase": {"url": "http://127.0.0.1:54321"}}',
+    )
+    assert local_supabase_server(supabase) == {"url": "http://127.0.0.1:54321/mcp"}
+    _write(supabase, "package.json", "{}\n")
+    assert local_supabase_server(supabase) is None
