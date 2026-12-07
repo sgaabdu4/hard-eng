@@ -15,7 +15,7 @@ import agent_hooks
 import hook_chain
 import source_trees
 from gate_config import SOURCE_FILE, load_groups, repository_files
-from local_edits import refusal_reason
+from local_edits import OLD_GENERATION, refusal_reason
 from mcp_setup import retired_settings
 from project_files import keep, tell_once
 from project_files import replace_file as atomic_replace_file
@@ -397,14 +397,6 @@ def update_plan(
             raise ValueError(f"Local skill link differs: {name}")
     retired = [name for name, content in plan["files"].items() if content is None]
     return changes, links, hook, retired
-
-
-OLD_GENERATION = (
-    ".hard-eng/bootstrap.sh",
-    ".hard-eng/hook.sh",
-    "AGENTS.override.md",
-    ".github/instructions/hard-eng.instructions.md",
-)
 
 
 def old_generation_files(root: Path) -> list[str]:
