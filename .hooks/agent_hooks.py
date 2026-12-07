@@ -303,45 +303,6 @@ def remove_routine_hooks(current: JsonObject, agent: str, command: str) -> None:
 
 
 CODEX_RULES_FILE = ".codex/rules/hard-eng.rules"
-CODEX_MERGE_GH = "gh|env gh|command gh|xargs gh|exec gh|/opt/homebrew/bin/gh|/usr/local/bin/gh|/usr/bin/gh"
-CODEX_MERGE_PATTERNS = [
-    [*word.split(), "pr", "merge"] for word in CODEX_MERGE_GH.split("|")
-]
-CODEX_MERGE_RULE = "".join(
-    f"prefix_rule(\n    pattern = {json.dumps(pattern)},\n"
-    '    decision = "forbidden",\n'
-    '    justification = "Merge through python3 .hooks/hard-eng.py ship --pr <PR URL> --stage merge",\n)\n'
-    for pattern in CODEX_MERGE_PATTERNS
-)
-
-
-CODEX_HOOK_SKIP_PATTERNS = [
-    ["git", "push", "--no-verify"],
-    ["git", "commit", "--no-verify"],
-    ["git", "commit", "-n"],
-    ["git", "-c", "core.hooksPath=/dev/null"],
-    ["git", "-c", "core.hooksPath="],
-]
-CODEX_HOOK_SKIP_RULE = (
-    "# Codex matches only a command that starts with these exact words. A later\n"
-    "# --no-verify, a -nm group, another core.hooksPath value, GIT_CONFIG_* and\n"
-    "# git config core.hooksPath are not caught here.\n"
-) + "".join(
-    f"prefix_rule(\n    pattern = {json.dumps(pattern)},\n"
-    '    decision = "forbidden",\n'
-    '    justification = "This skips a Git hook. Run the command without it and fix the finding the hook reports.",\n)\n'
-    for pattern in CODEX_HOOK_SKIP_PATTERNS
-)
-
-
-def codex_rule_change(root: Path) -> dict[str, str]:
-    from gitlab_merge import codex_rule_change as _codex_rule_change
-
-    return _codex_rule_change(
-        root, CODEX_RULES_FILE, CODEX_MERGE_RULE + CODEX_HOOK_SKIP_RULE
-    )
-
-
 HOOK_FILES = {
     "claude": ".claude/settings.json",
     "codex": ".codex/hooks.json",
