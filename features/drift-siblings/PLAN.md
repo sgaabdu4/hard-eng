@@ -1,0 +1,72 @@
+# UI drift compares like with like across two pictures
+
+Status: Draft
+Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #966
+Follow-up: None — the cause, a check that pairs each part of one picture with each part of the same key in the other picture, is fixed at its one owner, `ui_drift.drift_problem`; the same-cause search found no other place; the failing tests are the prevention.
+
+## Outcome + scope
+
+`ui_drift.drift_problem` gave "A and B draw the same part (...) with padding 0 against 24 at 1280 px" for a row of figure cells whose first cell has no left padding by design and whose other cells have 24 px, drawn the same in both pictures (#966). The check paired the first cell of one picture with a later cell of the other. Now it compares a key's values in one picture with the same key's values in the other as sets. It reports drift only when a value in one picture is more than 1 px from every value of the same key in the other. Siblings that differ inside one picture are never drift. Non-goals: the in-page `part-drift` rule; other measure rules.
+Journeys: N/A — no product user journey; this is an agent tool command.
+
+## Sources + coverage
+
+Sources: hard-eng issue #966, read in full.
+Deliverables: None
+
+- #966 problem, the false finding "padding 0 against 24 at 1280 px" for a figure row whose first cell has no left padding, drawn the same in both pictures: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
+- #966 cause, every part of one picture compared with every part of the same key in the other: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
+- #966 an owner check finding, so `look --dispute` refuses it and the project is blocked: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same; the false finding goes, so no dispute is needed
+- #966 fix, compare a key's values as sets; drift only when a value in one picture is more than 1 px from every value of the same key in the other: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
+- #966 fix, "for the overlap of the two sets": In scope — read as the keys that both pictures hold at one width; a key in one picture only is not compared, as today. The rule runs in both directions.
+- #966 fix, siblings that differ by position inside one picture are never drift: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
+- #966 acceptance, a failing test first that gives the finding today and none after: In scope — A figure row whose first cell has no left padding gives no drift on two screens drawn the same
+- #966 acceptance, near miss, a part drawn with 16 in one picture and 24 in the other: In scope — A part at 16 on one screen and 24 on the other still fails
+- #966 acceptance, near miss, a row whose cells are all 0 in one picture and all 24 in the other: In scope — A figure row with every cell at 0 on one screen and at 24 on the other still fails
+- #966 acceptance, check time no worse: In scope — Logic: drift_problem is no slower on large records
+
+## Repository context
+
+Owners: `.hooks/ui_drift.py` (`drift_problem`, the one check that compares measured parts across pictures); `.hooks/ui_spacing.py` (builds each part: `key`, `at`, `padding` as top, right, bottom and left, `gap`, `radius`, `offset`; one part per distinct key and values in a picture, at most 60; read only).
+Same cause: a search of `.hooks` for readers of the measured `parts` found only `ui_drift.measured_parts`. The in-page `part-drift` rule in `.hooks/ui_spacing.py` works inside one picture and already splits row-edge parts; it is not this cause. `look` reads a record's measured values per image and does not compare pictures.
+Single source: the fix reuses `measured_parts`, `values_of`, `PROPERTIES` and `TOLERANCE_PX`; nothing is copied.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+
+## Acceptance + steps
+
+- [ ] A figure row whose first cell has no left padding gives no drift on two screens drawn the same → `tests/test_ui_drift.py::test_a_figure_row_whose_first_cell_has_no_left_padding_passes_on_two_screens`: a real page measured twice; the first cell's left padding is 0 and the others 24, under one key; the finding before the fix, none after. The fix is in `.hooks/ui_drift.py`.
+- [ ] A part at 16 on one screen and 24 on the other still fails → `tests/test_ui_drift.py::test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails`
+- [ ] A figure row with every cell at 0 on one screen and at 24 on the other still fails → `tests/test_ui_drift.py::test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fails`
+- [ ] Every drift test still passes → `tests/test_ui_drift.py` and `tests/test_look_prepare.py`, the test files that name `ui_drift` or `drift_problem`.
+- [ ] Logic: drift_problem is no slower on large records → N/A — timed, not a test: compiled, before and after in turns, on 300 parts under one key with no drift and on many records of 60 parts with mostly different keys.
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Base develop `7e62e58ec`.
+Execution: one builder; plan, then the failing tests, then the fix.
+
+## Risks + recovery
+
+A picture that holds a value the other picture does not hold at all still fails. For example, the first cell at 0 and the others at 24 in one picture, against only cells at 24 in the other, fails on the 0. This follows the issue's rule in both directions. Recovery: revert the commits; there is no non-Git step.
+
+## ux_reference
+
+N/A — no screen changes; the check changes only what it reports.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — agent tool command with no user journey; the drift tests measure real pages in a real browser.
+Real service: N/A — no outside service.
+AI calls: N/A — no AI call.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
