@@ -47,6 +47,8 @@ Execution: One builder, this session, in one checkout.
 
 The measure script does a little more work per capture (about 0.1 to 5 ms on a 1,244-element page). Revert a commit to undo its change.
 
+Rule text checks before review: recorded once for all rule text of this branch in `features/agent-turns/PLAN.md` (Risks + recovery).
+
 ## ux_reference
 
 N/A — no visible UI; hook and rule text only.

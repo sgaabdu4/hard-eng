@@ -93,6 +93,8 @@ Execution: one builder; the new tests first, then the module, the texts, the foc
 - Each new plan in each installed project needs the line after the update. An older Complete plan stays valid.
 - Recovery: revert the commits of the pull request, newest first; no data step.
 
+Rule text checks before review: recorded once for all rule text of this branch in `features/agent-turns/PLAN.md` (Risks + recovery).
+
 ## ux_reference
 
 N/A — no screen changes; the change is a plan line, a check and rule text.

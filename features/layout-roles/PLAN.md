@@ -98,6 +98,8 @@ Execution: one builder; one commit each for #909 part A, #910 and #911.
 - Installed projects get real findings on their next update. Web projects have 9 to 22 page-made boxes and no `layout` group. Two Flutter projects have 94 and 596 direct styling hits. They fix these when next worked on.
 - Recovery: revert the commits.
 
+Rule text checks before review: recorded once for all rule text of this branch in `features/agent-turns/PLAN.md` (Risks + recovery).
+
 ## ux_reference
 
 N/A — no screen changes; Hard Eng has no app UI.
