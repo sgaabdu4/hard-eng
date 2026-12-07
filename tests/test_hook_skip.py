@@ -407,6 +407,9 @@ def test_a_hooks_path_set_loads_no_git_process_or_hook_install_module(
         "git config core.hooksPath nonexistent/../.githooks",
         "git config core.hooksPath <root>/.githooks",
         "git config core.hooksPath .noexec",
+        "# a b .git/hooks\ngit config core.hooksPath /dev/null",
+        "cat <<EOF >/dev/null\na b c .git/hooks\nEOF\ngit config core.hooksPath /dev/null",
+        "git config core.hooksPath '.git/\\\nhooks'",
     ],
 )
 def test_a_hooks_path_that_drops_hard_engs_pre_push_is_refused(
