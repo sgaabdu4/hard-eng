@@ -131,6 +131,43 @@ def findings(record: dict[str, object]) -> list[dict[str, object]]:
     return cast(list[dict[str, object]], record["findings"])
 
 
+def two_states(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    page: str,
+    between: str = "",
+    probe: str = "null",
+    width: int = 1280,
+) -> tuple[list[dict[str, object]], list[object]]:
+    """Two measure records in one session, with the `between` script run after the first; the first one's capture leaves a holder in place of each frame. Also the JSON value of `probe` before each measure and after the second."""
+    (tmp_path / "pages/checkout.html").write_text(page)
+    (tmp_path / "DESIGN.md").write_text(SCALE)
+    tab = session()
+    plain_step(tmp_path, tab, "set", "viewport", str(width), "900")
+    plain_step(tmp_path, tab, "open", f"{site}/checkout.html")
+    seen = []
+    try:
+        for name in ("first", "second"):
+            seen.append(plain_step(tmp_path, tab, "eval", f"JSON.stringify({probe})"))
+            assert (
+                browser.browser_command(
+                    tmp_path, ["measure", "--session", tab, "--name", name]
+                )
+                == 0
+            )
+            if name == "first" and between:
+                plain_step(tmp_path, tab, "eval", between)
+        seen.append(plain_step(tmp_path, tab, "eval", f"JSON.stringify({probe})"))
+    finally:
+        plain_step(tmp_path, tab, "close")
+    records = [
+        json.loads((tmp_path / f".hard-eng/browser/{name}-{width}.json").read_text())
+        for name in ("first", "second")
+    ]
+    return records, [json.loads(json.loads(value)) for value in seen]
+
+
 def measure_twice(
     tmp_path: Path,
     site: str,
@@ -139,40 +176,11 @@ def measure_twice(
     holders: int,
     width: int = 1280,
 ) -> list[list[dict[str, object]]]:
-    """The findings of two measures in one session; the first one's capture leaves a holder in place of each frame the page cannot read."""
-    (tmp_path / "pages/checkout.html").write_text(page)
-    (tmp_path / "DESIGN.md").write_text(SCALE)
-    tab = session()
-    plain_step(tmp_path, tab, "set", "viewport", str(width), "900")
-    plain_step(tmp_path, tab, "open", f"{site}/checkout.html")
-    counts = []
-    try:
-        for name in ("first", "second"):
-            counts.append(
-                plain_step(
-                    tmp_path,
-                    tab,
-                    "eval",
-                    "document.querySelectorAll('[data-hard-eng-frame]').length",
-                )
-            )
-            assert (
-                browser.browser_command(
-                    tmp_path, ["measure", "--session", tab, "--name", name]
-                )
-                == 0
-            )
-    finally:
-        plain_step(tmp_path, tab, "close")
-    assert [json.loads(count) for count in counts] == [0, holders]
-    return [
-        findings(
-            json.loads(
-                (tmp_path / f".hard-eng/browser/{name}-{width}.json").read_text()
-            )
-        )
-        for name in ("first", "second")
-    ]
+    """The findings of two measures in one session, with `holders` holders before the second."""
+    count = "document.querySelectorAll('[data-hard-eng-frame]').length"
+    records, seen = two_states(tmp_path, site, browser, page, probe=count, width=width)
+    assert seen[:2] == [0, holders]
+    return [findings(record) for record in records]
 
 
 def rule_items(
@@ -278,6 +286,40 @@ def test_a_same_origin_frame_in_the_same_wrapper_keeps_its_findings(
         sorted(str(item["at"]) for item in state)
         for state in rule_items(states, "motion-limits")
     ] == [["div", "iframe"]] * 2
+
+
+MARKS = "[...document.querySelectorAll('[data-hard-eng-frame]')].map((h) => h.dataset.hardEngFrame)"
+
+
+def test_a_frame_that_comes_after_capture_and_points_to_another_site_is_a_frame_box(
+    tmp_path: Path, site: str, browser: ModuleType, provider: str
+) -> None:
+    url = cross_site(provider)
+    (tmp_path / "pages/own.html").write_text(
+        "<!doctype html><title>Own</title><p>Own</p>"
+    )
+    page = (
+        card_form(url)
+        .replace(
+            f"<script>{CARD_LIBRARY.replace('FRAME_URL', url)}</script>",
+            f"<script>window.mountCard = () => {{ {CARD_LIBRARY.replace('FRAME_URL', url)} }};</script>",
+        )
+        .replace(
+            "<p>Your card",
+            "<div class=video><div style='transition:height .35s'><iframe id=tour title='Tour'"
+            " style='display:block;width:320px;height:180px;border:0'></iframe></div></div><p>Your card",
+        )
+    )
+    later = (
+        f"window.mountCard(); document.getElementById('tour').src = '{url}';"
+        " for (const [key, value] of [['src', '/own.html'], ['srcdoc', '<p>Note</p>']]) {"
+        " const frame = Object.assign(document.createElement('iframe'), { title: 'Own', [key]: value });"
+        " frame.setAttribute('style', 'display:block;width:320px;height:80px;border:0');"
+        " document.querySelector('main').append(frame); }"
+    )
+    records, marks = two_states(tmp_path, site, browser, page, later, MARKS)
+    assert marks[1:] == [["opaque", "opaque", "", "opaque", "opaque"]] * 2
+    assert findings(records[1]) == []
 
 
 def plain_page(body: str) -> str:
