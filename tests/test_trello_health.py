@@ -186,22 +186,37 @@ def test_a_named_tracker_without_its_token_stops_check(project: Project) -> None
     assert "SENTRY_ACCESS_TOKEN" in str(result.payload["error"])
 
 
+def down(_url: str, _token: str) -> tuple[list[object], str]:
+    raise OSError("connection refused")
+
+
+def endless(url: str, _token: str) -> tuple[list[object], str]:
+    return [{"id": str(n)} for n in range(100)], f"{url}&cursor=next"
+
+
+@pytest.mark.parametrize(
+    ("fetch", "line"),
+    [
+        (down, "Error tracker: connection refused"),
+        (
+            endless,
+            "Error tracker: The error tracker has more than 10000 unresolved issues",
+        ),
+    ],
+    ids=["down", "past-the-page-limit"],
+)
 def test_an_unreadable_tracker_is_listed_and_never_healthy(
-    project: Project, monkeypatch: pytest.MonkeyPatch
+    project: Project, monkeypatch: pytest.MonkeyPatch, fetch: object, line: str
 ) -> None:
     project.configure(errorTracker=TRACKER)
     (project.main / ".env.trello.local").write_text(
         f"TRELLO_KEY={KEY}\nTRELLO_TOKEN={TOKEN}\nSENTRY_ACCESS_TOKEN=tracker-token\n"
     )
-
-    def down(_url: str, _token: str) -> tuple[list[object], str]:
-        raise OSError("connection refused")
-
-    monkeypatch.setattr(load_health(), "fetch_page", down)
+    monkeypatch.setattr(load_health(), "fetch_page", fetch)
     result = project.run("check")
     assert result.code == 0, result.text
     assert result.payload["healthy"] is False
-    assert result.payload["notChecked"] == ["Error tracker: connection refused"]
+    assert result.payload["notChecked"] == [line]
 
 
 def test_the_health_reference_names_every_health_field(project: Project) -> None:
