@@ -780,6 +780,19 @@ def test_prepare_refuses_tracked_bundle_when_git_literal_pathspecs_set(
     assert (fixture / "Info.plist").read_text() == "tracked-fixture"
 
 
+def test_a_one_path_lstat_fake_is_undone_before_tmp_path_is_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    real_lstat = os.lstat
+    (tmp_path / "left").mkdir()
+
+    def _one_path(target: str) -> os.stat_result:
+        return real_lstat(target)
+
+    monkeypatch.setattr(os, "lstat", _one_path)
+    assert os.lstat(str(tmp_path)).st_ino == real_lstat(tmp_path).st_ino
+
+
 def test_prepare_refuses_unicode_alias_of_git_tracked_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

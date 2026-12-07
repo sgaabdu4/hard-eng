@@ -123,9 +123,11 @@ def pytest_sessionfinish() -> None:
 
 @pytest.fixture(autouse=True)
 def own_temporary(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
-    """Each test gets its own temporary folder beside its tmp_path, so an update sweep never reaches this machine's or another test's."""
+    """Each test gets its own temporary folder beside its tmp_path, so an update sweep never reaches this machine's or another test's; tmp_path starts first, so pytest removes it only after the test's patches are undone."""
     return isolate_temporary(tmp_path_factory.mktemp("temporary"), monkeypatch)
 
 
