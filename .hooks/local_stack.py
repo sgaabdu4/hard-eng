@@ -28,14 +28,14 @@ CLI_PINS = {
     "Supabase": (
         re.compile(rf"aqua:supabase/cli@{EXACT}\b|(?<![\w/:-])supabase@{EXACT}\b"),
         re.compile(
-            rf'(?m)^\s*"?(?:aqua:supabase/cli|supabase)"?\s*=\s*(?:"{EXACT}"|{{[^}}\n]*version\s*=\s*"{EXACT}")'
+            rf'(?m)^\s*"?(?:aqua:supabase/cli|supabase)"?\s*=\s*(?:"({EXACT})"|{{[^}}\n]*version\s*=\s*"({EXACT})")'
         ),
         "supabase",
     ),
     "Appwrite": (
         re.compile(rf"appwrite-cli@{EXACT}\b"),
         re.compile(
-            rf'(?m)^\s*"?npm:appwrite-cli"?\s*=\s*(?:"{EXACT}"|{{[^}}\n]*version\s*=\s*"{EXACT}")'
+            rf'(?m)^\s*"?npm:appwrite-cli"?\s*=\s*(?:"({EXACT})"|{{[^}}\n]*version\s*=\s*"({EXACT})")'
         ),
         "appwrite-cli",
     ),
