@@ -807,6 +807,7 @@ def delivered_worktree(
 
     git = shipping.git
 
+    isolate_temporary(tmp_path, monkeypatch)
     monkeypatch.setattr(ship_actions, "shipping_note", mock.Mock(return_value=None))
     root, bare, task = (tmp_path / name for name in ("checkout", "origin.git", "task"))
     git(tmp_path, "init", "-q", "-b", "main", str(root))
