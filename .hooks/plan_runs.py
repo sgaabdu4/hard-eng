@@ -177,7 +177,7 @@ def staging_skip_problem(plan: Path) -> str | None:
     )
 
 
-def staging_skip_check(root: Path, changed: set[str]) -> None:
+def staging_skip_check(root: Path, changed: set[str], base: str | None = None) -> None:
     """The full check refuses each changed plan whose user skip names a service with a test project; the quick check behind the Stop hook leaves it out."""
     from plan_parent import changed_parents
     from plans import is_plan_path
@@ -185,7 +185,7 @@ def staging_skip_check(root: Path, changed: set[str]) -> None:
     if parents := changed_parents(root, changed):
         from plan_progress import required_ticks_only
 
-        changed = changed - required_ticks_only(root, None, parents)
+        changed = changed - required_ticks_only(root, base, parents)
     problems = [
         f"{name}: {problem}"
         for name in sorted(changed)
