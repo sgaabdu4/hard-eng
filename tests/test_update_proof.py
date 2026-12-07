@@ -149,3 +149,18 @@ def test_an_update_that_retires_a_claude_wrapper_stays_update_only(
     assert ".claude/CLAUDE.md" in names
     assert change_size.update_only(target, base, names)
     assert update.check_scaffold_update(target, base)
+
+
+def test_a_setup_refusal_on_the_base_runs_every_gate(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import change_size
+    import ci_setup
+    from test_scaffold_replay import start_script_update
+
+    target, base, changed = start_script_update(release, monkeypatch)
+    refused = Mock(side_effect=ValueError("setup refused the update: hooks = false"))
+    monkeypatch.setattr(ci_setup, "base_plan", refused)
+    assert update.check_scaffold_update(target, base) is False
+    assert not change_size.update_only(target, base, changed)
+    assert refused.called
