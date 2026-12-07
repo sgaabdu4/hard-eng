@@ -1,6 +1,6 @@
 # Near-edge: a painted square inside a row button is not its own box
 
-Status: Draft
+Status: Complete
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #949
 Follow-up: None — the cause, a painted shape inside a wide row button added as its own box item, is fixed in the one loop that builds near-edge items; the same-cause search found no other place; the failing tests are the prevention.
 
@@ -34,14 +34,14 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] A painted square on a row button's second line under a select gives no near-edge pair at 1280, 768 and 390 → `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_rows_with_a_painted_square_on_the_second_line_is_no_finding` `[1280]`, `[768]` and `[390]`: `[[322, 335]]` before the fix, `[]` after. Near miss `tests/test_ui_row_buttons_browser.py::test_text_in_a_transparent_row_button_lines_up_with_the_field_text[tile-led-row]`: a 22 px painted square before the first line's text still judges the row by the square, `[[322, 335]]` once; before the fix the square also paired on its own, two pairs. The fix is in `.hooks/ui_alignment.py`.
-- [ ] Every near-edge test file still passes → `tests/test_ui_row_buttons_browser.py`, `tests/test_ui_alignment_pairs_browser.py` (the #933 cases, including `test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes`), `tests/test_ui_alignment_browser.py` and each other test file that names `ui_alignment`.
-- [ ] Logic: the measure takes no more time on the new test page → N/A — timed, not a test: the time of the new test at three widths, before and after.
+- [x] A painted square on a row button's second line under a select gives no near-edge pair at 1280, 768 and 390 → `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_rows_with_a_painted_square_on_the_second_line_is_no_finding` `[1280]`, `[768]` and `[390]`: `[[322, 335]]` before the fix, `[]` after. Near miss `tests/test_ui_row_buttons_browser.py::test_text_in_a_transparent_row_button_lines_up_with_the_field_text[tile-led-row]`: a 22 px painted square before the first line's text still judges the row by the square, `[[322, 335]]` once; before the fix the square also paired on its own, two pairs. The fix is in `.hooks/ui_alignment.py`.
+- [x] Every near-edge test file still passes → `tests/test_ui_row_buttons_browser.py`, `tests/test_ui_alignment_pairs_browser.py` (the #933 cases, including `test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes`), `tests/test_ui_alignment_browser.py` and `tests/test_capture_freshness.py` (a search of `tests/` for `ui_alignment` found the last two): 212 passed.
+- [x] Logic: the measure takes no more time on the new test page → N/A — timed, not a test: the whole `browser measure` command on the new test page, median of 7 runs, two runs each side, at 1280, 768 and 390: before 968, 937, 1,014 ms and 850, 865, 1,063 ms; after 742, 660, 629 ms and 945, 907, 747 ms. The change only skips items, so the pair search gets fewer items.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `c5dd2c07c`.
+Result: Passed
+Evidence: Base develop `c5dd2c07c`. The failing tests came first in their own commit and failed on it: the three widths gave `[[322, 335]]` and `[tile-led-row]` gave `[[322, 335], [322, 335]]`.
 Execution: one builder; plan, then the failing tests, then the fix.
 
 ## Risks + recovery
@@ -54,12 +54,12 @@ N/A — no screen changes; measure rules change only what they report.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: the 4 files of the near-edge acceptance line, 212 passed in one run. `ruff format` and `ruff check` on the 2 changed files and Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_alignment.py` passed. `check --base origin/develop --plan-stage Complete` is reported by the task owner. Not checked: the independent review and the real page (the task owner runs both).
 E2E: N/A — agent tool command with no user journey; the measure tests drive the real hook and a real browser.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: N/A — a one-off gap in the item loop, fixed at its one owner; no repeat failure or lasting decision.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
