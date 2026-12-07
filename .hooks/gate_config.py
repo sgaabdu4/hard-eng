@@ -166,13 +166,16 @@ def fixture_manifest(root: Path, manifest: Path, manifests: list[Path]) -> bool:
     )
 
 
+FILE_TYPE_BITS = 0o170000
+
+
 def listed_names(root: Path) -> list[str]:
     return listed_with_blobs(root)
 
 
 def regular_file(path: Path) -> bool:
     try:
-        return stat.S_ISREG(os.lstat(path).st_mode)
+        return os.lstat(path).st_mode & FILE_TYPE_BITS == stat.S_IFREG
     except OSError:
         return False
 
