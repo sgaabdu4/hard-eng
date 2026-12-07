@@ -859,7 +859,7 @@ def readable_frames_script(paths: list[list[str]]) -> str:
     """For each frame path, whether the page can read every frame on it; a cross-origin frame is one opaque box."""
     return (
         f"(() => {{ {OPAQUE_FRAME_JS} return JSON.stringify({json.dumps(paths)}.map((path) => {{ let doc = document; "
-        "for (const selector of path) { const frame = doc.querySelector(selector); "
+        "for (const selector of path) { let frame = null; try { frame = doc.querySelector(selector); } catch { return false; } "
         "if (!frame?.matches('iframe,frame') || opaqueFrame(frame)) return false; doc = frame.contentDocument; } return true; })); })()"
     )
 
