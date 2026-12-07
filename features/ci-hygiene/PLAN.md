@@ -1,6 +1,6 @@
 # Real-clock tests, an hourly bump job, a stale Trello coordinator, and plan-free version bumps
 
-Status: Complete
+Status: Draft
 
 ## Outcome + scope
 
@@ -46,8 +46,8 @@ Single source: `line_starts` and `PYTHON_LITERALS` moved to `source_scan`; `MCP_
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: Real service (HE-REAL-SERVICE-RUN) — the person names a Sentry test account for the read-only unresolved issue count, and a test repository for the bump job's PR create and body edit; a run after the release is too late.
+Handoff: Clarification
 Authority: "feel free to use opsu 5.5 as subagents etc and then let's get this all done and fixed in parallel and released asap pls" (the person, this session)
 
 ## Acceptance + steps
