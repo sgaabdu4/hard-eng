@@ -203,7 +203,7 @@ Tests set up a costly thing once for the whole run and share it: a tool install,
 
 Hard Eng checks this on a tests gate whose command holds `pytest` as a word of its own. It adds `--basetemp` with a folder that the gate owns. A command that already names its own `--basetemp` folder keeps it, and that folder is not measured. After the tests pass, the gate measures its folder once. Over 2048 MB, the gate fails and names up to 5 large folders. It skips a folder when one child folder holds 90% or more of its size, so it names the copy itself, not only its parents. A tests gate may set a lower limit with the whole number `temp_budget_mb` (1 to 2048); check refuses the key on any other gate. Other test runners are not measured.
 
-`ship --stage cleanup` also removes old pytest run folders: each `pytest-of-<user>/pytest-*` folder in the system temporary folder whose `.lock` file is gone or names a finished process. A lock it cannot read counts as a live run.
+`ship --stage cleanup` also removes old pytest run folders: each `pytest-of-<account>/pytest-*` folder in the system temporary folder whose `.lock` file is gone or names a finished process. The account is the name pytest uses, or `unknown` when pytest cannot read one. A lock it cannot read counts as a live run. Cleanup makes a read-only part of an old folder writable to remove it, and reports only the folders that are gone.
 
 Proof: check
 
