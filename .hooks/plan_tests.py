@@ -93,9 +93,30 @@ RUST_TEST = (
 )
 
 
+RUNNER_GROUP_MARKS = (" > ", " › ")
+
+
 def names_tests(path: PurePosixPath) -> bool:
     """Whether a plan's `path::name` can name a test there; Rust unit tests live in src/."""
     return _is_test(path) or path.suffix == ".rs"
+
+
+def _quoted(name: str) -> str:
+    return rf"[\"'`]{re.escape(name)}[\"'`]"
+
+
+def _group_path_found(text: str, name: str) -> bool:
+    """A runner's `group > test` name: each part quoted in the file, in that order."""
+    if not any(mark in name for mark in RUNNER_GROUP_MARKS):
+        return False
+    at = 0
+    for part in name.replace(RUNNER_GROUP_MARKS[1], RUNNER_GROUP_MARKS[0]).split(
+        RUNNER_GROUP_MARKS[0]
+    ):
+        if not (found := re.compile(_quoted(part)).search(text, at)):
+            return False
+        at = found.end()
+    return True
 
 
 def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
@@ -103,7 +124,7 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
     texts: dict[Path, str] = {}
     for path, name in references:
         file = (root / path).resolve()
-        quoted = rf"[\"'`]{re.escape(name)}[\"'`]"
+        quoted = _quoted(name)
         definition = {
             ".py": rf"\bdef\s+{re.escape(name)}\s*\(",
             ".swift": rf"\bfunc\s+{re.escape(name)}\s*\(|{quoted}",
@@ -113,12 +134,14 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
             file.is_relative_to(root.resolve())
             and names_tests(PurePosixPath(path))
             and file.is_file()
-            and re.search(
-                definition,
-                texts[file]
-                if file in texts
-                else texts.setdefault(file, uncommented(file)),
-            )
+        ):
+            missing.append(f"{path}::{name}")
+            continue
+        text = (
+            texts[file] if file in texts else texts.setdefault(file, uncommented(file))
+        )
+        if not re.search(definition, text) and not (
+            definition is quoted and _group_path_found(text, name)
         ):
             missing.append(f"{path}::{name}")
     return missing
