@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import ship_actions
 import shipping
-from conftest import add_origin, commit, init, isolate_temporary
+from conftest import add_origin, commit, init
 from shipping import Shipment, git
 from test_shipping import (
     _PR_URL,
@@ -29,9 +29,8 @@ def own_browsers(own_browsers: Path) -> Path:
     params=[True, False], ids=["husky ignores itself", "project ignores it"]
 )
 def shipped(
-    tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, request: pytest.FixtureRequest
 ) -> tuple[Path, Path, Shipment]:
-    isolate_temporary(tmp_path, monkeypatch)
     husky_ignores_itself: bool = request.param
     root, task = tmp_path / "checkout", tmp_path / "task"
     init(root)
@@ -69,11 +68,12 @@ def shipped(
 
 
 def test_cleanup_here_sweeps_only_the_tests_own_temporary_folder(
-    shipped: tuple[Path, Path, Shipment], tmp_path: Path
+    shipped: tuple[Path, Path, Shipment], tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     import tempfile
 
-    assert Path(tempfile.gettempdir()).resolve().is_relative_to(tmp_path.resolve())
+    session = tmp_path_factory.getbasetemp().resolve()
+    assert Path(tempfile.gettempdir()).resolve().is_relative_to(session)
 
 
 def test_cleanup_ignores_only_what_hard_eng_put_in_the_worktree(
