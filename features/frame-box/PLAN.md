@@ -1,6 +1,6 @@
 # Judge a cross-site frame and the wrapper its library adds as one box, before and after capture hides it
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no product user journey; these are agent tool commands and mea
 ## Sources + coverage
 
 Sources: the task owner's frame-box brief (client report, cause found so far, fix design, tests and checks), read in full; the task owner's second-reader findings and rulings on `ca1453a95`, read in full
-Reviewer: Pending
+Reviewer: Second reader (a separate agent, 2026-12-07) read the brief and this plan at ca1453a95: 6 blocking points (holders of same-origin frames, object and embed counted as frame boxes; every axe rule dropped inside the group; no contrast near miss; Semgrep log without output; plan wording; real pages were embed markup). All fixed with failing tests first in 6cc61f6f1 and 21d120492, code in c7177af55.
 Deliverables: None
 
 - Brief report 1, contrast at the holder inside the frame wrapper and at a holder at the page end: In scope — The card form gives no frame finding in either page state
@@ -44,8 +44,8 @@ Single source: the holder mark (`data-hard-eng-frame`, with the value `opaque` w
 
 ## Decisions + authorization
 
-Blockers: the second reader has not run; the task owner starts it (builder brief), then this plan goes to Complete
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
