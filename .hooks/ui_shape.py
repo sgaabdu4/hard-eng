@@ -168,9 +168,13 @@ for (const el of els) {
 }
 const spans = (b, c) => b.left <= c.left + LIMITS.edge_min && b.right >= c.right - LIMITS.edge_min;
 const VIEWPORT = { left: 0, right: document.documentElement.clientWidth };
+const insideBorder = (el) => {
+  const { s, b } = info.get(el);
+  return { left: b.left + (parseFloat(s.borderLeftWidth) || 0), right: b.right - (parseFloat(s.borderRightWidth) || 0) };
+};
 const fullBleed = (el) => {
   const b = info.get(el).b, c = cont.get(el);
-  return spans(b, VIEWPORT) || (c !== document.body && spans(b, info.get(c).b));
+  return spans(b, VIEWPORT) || (c !== document.body && spans(b, insideBorder(c)));
 };
 const once = new Set();
 const report = (item) => {
