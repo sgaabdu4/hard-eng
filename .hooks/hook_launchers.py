@@ -85,13 +85,19 @@ def is_own(root: str | os.PathLike[str], hook: str | os.PathLike[str]) -> bool:
         return text.read() in LAUNCHERS
 
 
-def is_husky_shim(owner: str | os.PathLike[str], hook: str | os.PathLike[str]) -> bool:
-    """Husky's own `.husky/_` hook, which runs the project's hook of the same name in `.husky`."""
-    folder = os.path.dirname(hook)
+def project_hook(
+    root: str | os.PathLike[str],
+    owner: str | os.PathLike[str],
+    hook: str | os.PathLike[str],
+) -> str:
+    """The hook Git really runs: Husky's own `.husky/_` hook in `owner` runs the project's hook of the same name in `root`'s `.husky`."""
+    folder, name = os.path.split(hook)
     if folder != os.path.join(owner, ".husky", "_") or os.path.islink(hook):
-        return False
+        return os.fspath(hook)
     if not os.path.isfile(hook):
-        return False
+        return os.fspath(hook)
     with open(hook) as text:
         shim = text.read().rstrip("\n") == HUSKY_SHIM
-    return shim and os.path.isfile(os.path.join(folder, "h"))
+    if shim and os.path.isfile(os.path.join(folder, "h")):
+        return os.path.join(root, ".husky", name)
+    return os.fspath(hook)
