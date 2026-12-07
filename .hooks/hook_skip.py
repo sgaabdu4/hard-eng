@@ -1,4 +1,7 @@
-"""Refuse an agent command that skips a Git hook: `--no-verify` or `commit -n` on a push or commit, a `core.hooksPath` override on one, or a saved `core.hooksPath` change."""
+"""Refuse an agent command that skips a Git hook: `--no-verify` or `commit -n` on a push or commit, a `core.hooksPath` override on one, or a saved `core.hooksPath` change, unless that change names a folder in the checkout whose pre-push runs Hard Eng's."""
+
+from collections.abc import Callable
+from functools import partial
 
 from command_guard import CONFIG_SECTION_REMOVALS, CONFIG_UNSETS, GIT_VALUE_OPTIONS
 from merge_guard import (
@@ -41,9 +44,12 @@ CONFIG_READS = frozenset(
     ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list")
 )
 CONFIG_STEP = (
-    "Leave core.hooksPath to Hard Eng's setup and fix the finding the hook reports; "
-    "urgency is not a waiver of a gate."
+    "A hooks path may name only a folder in this checkout whose pre-push runs Hard Eng's; "
+    "leave any other core.hooksPath change to Hard Eng's setup and fix the finding the hook "
+    "reports. Urgency is not a waiver of a gate."
 )
+KEEPING_FLAGS = frozenset(("--local", "--worktree"))
+MOVES = frozenset(("cd", "pushd", "popd"))
 
 
 def _overrides(setting: str) -> bool:
@@ -99,21 +105,25 @@ def _skips(subcommand: str, arguments: list[str]) -> bool:
     return False
 
 
-def _config_changes_hooks(arguments: list[str]) -> bool:
-    """Whether a `git config` call sets, adds, replaces or removes core.hooksPath, or removes or renames the core section; a read passes. As in git, options end at `--` or at the first word that is not one, except after a subcommand such as `set`."""
-    flags, positionals, index, options = set[str](), list[str](), 0, True
+def _config_words(arguments: list[str]) -> tuple[set[str], list[int]]:
+    """The flags of a `git config` call and where its other words sit. As in git, options end at `--` or at the first word that is not one, except after a subcommand such as `set`."""
+    flags, positions, index, options = set[str](), list[int](), 0, True
     while index < len(arguments):
         word = arguments[index]
         if options and word == "--":
             options = False
-        elif options and word in CONFIG_VALUES:
-            index += 1
         elif options and word[:1] == "-" and word != "-":
             flags.add(word)
+            index += word in CONFIG_VALUES
         else:
-            positionals.append(word)
-            options = positionals == [word] and word in CONFIG_ACTIONS
+            positions.append(index)
+            options = len(positions) == 1 and word in CONFIG_ACTIONS
         index += 1
+    return flags, positions
+
+
+def _config_changes_hooks(flags: set[str], positionals: list[str]) -> bool:
+    """Whether a `git config` call sets, adds, replaces or removes core.hooksPath, or removes or renames the core section; a read passes."""
     action, key = positionals[:1], positionals[1:2]
     if action == ["set"] or not CONFIG_UNSETS.isdisjoint(action):
         return key == [HOOKS_PATH]
@@ -145,27 +155,118 @@ def flattened(command: str) -> str:
     return "".join(kept)
 
 
-def segment_problem(segments: list[list[str]]) -> str | None:
+def _unfolded(text: str, number: int, segment: list[str], size: int) -> list[str]:
+    """The last `size` words of segment `number` with their case kept, or none when the two reads do not line up."""
+    try:
+        segments = command_segments(text, fold=False)
+    except ValueError:
+        return []
+    if number >= len(segments) or len(segments[number]) != len(segment):
+        return []
+    return segments[number][len(segment) - size :]
+
+
+def _keeps_hard_eng(options: list[str], value: str, cwd: str) -> bool:
+    """Whether a saved core.hooksPath names a folder in the command's checkout whose pre-push is one Hard Eng's setup chains."""
+    folders = options[1::2]
+    if not value or "$" in value or options[::2] != ["-C"] * len(folders):
+        return False
+    import subprocess
+    from pathlib import Path
+
+    from agent_hooks import project_pre_push
+    from hook_chain import is_own
+
+    directory = Path(cwd)
+    if not any("$" in folder for folder in folders):
+        directory = directory.joinpath(
+            *(Path(folder).expanduser() for folder in folders)
+        )
+    try:
+        found = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        root = Path(found.stdout.strip()).resolve()
+        folder = (root / Path(value).expanduser()).resolve()
+        if found.returncode or not folder.is_relative_to(root):
+            return False
+        hook = project_pre_push(root, folder / "pre-push")
+        return is_own(root, hook)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _moves_checkout(segments: list[list[str]]) -> bool:
+    """Whether the command changes folder or names another Git folder, so its own folder may not be the checkout Git writes to."""
+    return any(
+        effective_command(segment, "git")[0] in MOVES
+        or any(word.startswith("git_") and "=" in word for word in segment)
+        for segment in segments
+    )
+
+
+def _config_problem(
+    arguments: list[str],
+    unfolded: Callable[[], list[str]],
+    cwd: str | None,
+    segments: list[list[str]],
+) -> str | None:
+    flags, positions = _config_words(arguments)
+    words = [arguments[at] for at in positions]
+    if not _config_changes_hooks(flags, words):
+        return None
+    if (
+        cwd is not None
+        and flags <= KEEPING_FLAGS
+        and words[:-1] in ([HOOKS_PATH], ["set", HOOKS_PATH])
+        and not _moves_checkout(segments)
+        and (raw := unfolded())
+        and _keeps_hard_eng(
+            raw[1 : len(raw) - len(arguments) - 1],
+            raw[len(raw) - len(arguments) + positions[-1]],
+            cwd,
+        )
+    ):
+        return None
+    return (
+        "a saved core.hooksPath change moves where Git looks for hooks, "
+        f"so it can skip the pre-push hook. {CONFIG_STEP}"
+    )
+
+
+def segment_problem(
+    segments: list[list[str]], text: str, cwd: str | None
+) -> str | None:
     from_environment = any(
         word.startswith("git_config_") and HOOKS_PATH in word
         for segment in segments
         for word in segment
     )
-    for segment in segments:
+    for number, segment in enumerate(segments):
         name, rest = effective_command(segment, "git")
         if name in SHELLS:
             for code in rest[1:]:
-                if not code.startswith("-") and (problem := hook_skip_problem(code)):
+                if not code.startswith("-") and (
+                    problem := hook_skip_problem(code, None)
+                ):
                     return problem
             continue
         if name != "git":
             continue
         subcommand, arguments, overridden = _subcommand(rest[1:])
-        if subcommand == "config" and _config_changes_hooks(arguments):
-            return (
-                "a saved core.hooksPath change moves where Git looks for hooks, "
-                f"so it can skip the pre-push hook. {CONFIG_STEP}"
+        if subcommand == "config" and (
+            problem := _config_problem(
+                arguments,
+                partial(_unfolded, text, number, segment, len(rest)),
+                cwd,
+                segments,
             )
+        ):
+            return problem
         if subcommand not in SKIPPED:
             continue
         if overridden or from_environment:
@@ -178,14 +279,20 @@ def segment_problem(segments: list[list[str]]) -> str | None:
     return None
 
 
-def hook_skip_problem(command: str) -> str | None:
-    """The reason a command skips a Git hook, or None; each command is read as bash splits it and again with its command substitutions as single words."""
-    views = list[list[list[str]]]()
+def hook_skip_problem(command: str, cwd: str | None) -> str | None:
+    """The reason a command skips a Git hook, or None; each command is read as bash splits it and again with its command substitutions as single words. With no folder, as for code a shell runs, no saved core.hooksPath change passes."""
+    views = list[tuple[str, list[list[str]]]]()
     for view in (lambda: command, lambda: flattened(command)):
         try:
-            views.append(command_segments(view()))
+            text = view()
+            views.append((text, command_segments(text)))
         except ValueError:
             continue
     return next(
-        (problem for segments in views if (problem := segment_problem(segments))), None
+        (
+            problem
+            for text, segments in views
+            if (problem := segment_problem(segments, text, cwd))
+        ),
+        None,
     )

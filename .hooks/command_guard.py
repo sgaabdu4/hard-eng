@@ -332,7 +332,7 @@ def gate_skip_refusal(
     if may_skip_hooks(command, bare_lower):
         from hook_skip import hook_skip_problem
 
-        if problem := hook_skip_problem(command):
+        if problem := hook_skip_problem(command, cwd):
             return deny(f"Hook skip refused: {problem}", agy)
     if watched_gh(command):
         from merge_guard import merge_problem

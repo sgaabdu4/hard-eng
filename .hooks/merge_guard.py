@@ -455,10 +455,10 @@ def _expanded(body: str) -> str:
     return "".join(words) + _single_quoted("".join(text))
 
 
-def command_segments(command: str) -> list[list[str]]:
+def command_segments(command: str, fold: bool = True) -> list[list[str]]:
     text = literal_dollars(bash_view(LOOKUP.sub("gh", command)).replace("\\\n", ""))
     text = text.replace("`", "$ ; ").replace("$(", "$ ; ( ").replace("<(", "$ ; ( ")
-    return shell_segments(text.lower())
+    return shell_segments(text.lower() if fold else text)
 
 
 def words_of(tokens: list[str]) -> set[str]:
