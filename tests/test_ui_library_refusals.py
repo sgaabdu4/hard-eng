@@ -1,5 +1,6 @@
 """The library refusals of the whole-project UI pass name the step that a project takes."""
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -269,3 +270,24 @@ def test_the_written_index_passes_the_shipped_markdown_formatter(
             check=False,
         )
         assert result.returncode == 0, (case, result.stderr)
+def _without_library(root: Path) -> str:
+    gates = json.loads((root / "hard-eng.gates.json").read_text())
+    gates["shipping"]["ui_library"] = []
+    (root / "hard-eng.gates.json").write_text(json.dumps(gates))
+    return next(row for row in refusal(root).splitlines() if "ui_library is" in row)
+
+
+def test_the_empty_library_hint_gives_the_pattern_that_ui_library_md_names(
+    tmp_path: Path,
+) -> None:
+    """#954: following the hint keeps the index as it is, so it gives the index's own pattern and says the file names it."""
+    named = _without_library(
+        build(tmp_path / "a", "web-fixed", ui_library=["src/ui/**"])
+    )
+    assert 'shipping "ui_library": ["src/ui/**"]' in named
+    assert "UI-LIBRARY.md already names src/ui/**" in named
+    missing = build(tmp_path / "b", "web-fixed", ui_library=["src/ui/**"])
+    (missing / "UI-LIBRARY.md").unlink()
+    guess = _without_library(missing)
+    assert 'shipping "ui_library": ["src/ui/*"]' in guess
+    assert "UI-LIBRARY.md already names" not in guess
