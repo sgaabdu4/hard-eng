@@ -136,6 +136,9 @@ def decide(command: str, agy: bool = False) -> str:
         ("git push --no-ver\\ify", "pre-push"),
         ("git push 2>&1 --no-verify", "pre-push"),
         ("git commit -m x 2>/dev/null -n", "pre-commit"),
+        ('git commit -m ">" --no-verify', "pre-commit"),
+        ('git push "&>" --no-verify', "pre-push"),
+        ("git commit -m 1 >/dev/null -n", "pre-commit"),
     ],
 )
 def test_a_command_that_skips_a_git_hook_is_refused(command: str, hook: str) -> None:
@@ -287,7 +290,10 @@ def test_the_reader_drops_a_redirect_with_its_file_number_and_keeps_a_here_strin
         ["git", "config", "core.hookspath"]
     ]
     assert shell_segments("git config core.hookspath 1 >x") == [
-        ["git", "config", "core.hookspath"]
+        ["git", "config", "core.hookspath", "1"]
+    ]
+    assert shell_segments('git commit -m ">" "2>x" -n') == [
+        ["git", "commit", "-m", ">", "2>x", "-n"]
     ]
     assert shell_segments("bash <<< 'gh pr merge 1'; git log") == [
         ["bash", "gh pr merge 1"],

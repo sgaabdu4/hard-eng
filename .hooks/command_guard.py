@@ -28,8 +28,7 @@ WATCHED_WORDS = frozenset(
 SPLIT = str.maketrans({c: " " for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"})
 API_WRITES = ("--method", "--input", "--field", "--raw-field")
 PR_TOOLS = ("pull_request_create", "pull_request_update")
-REDIRECT_MARKS = frozenset("<>&")
-BREAK_MARKS = frozenset(";&|()<>\n")
+BREAKS = frozenset(" \t\r;&|()\n")
 SHELL_RUNNERS = frozenset(("bash", "sh", "zsh", "dash", "ksh", "eval"))
 GIT_VALUE_OPTIONS = frozenset(
     ("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix")
@@ -181,30 +180,89 @@ def hides(word: str) -> bool:
     return not HIDDEN.isdisjoint(word)
 
 
-def shell_segments(text: str) -> list[list[str]]:
-    """The words of each simple command as bash splits them: quotes and escapes removed, a redirect with its target and its file number dropped, a here-string kept as a word; raises ValueError on an open quote."""
-    import shlex
+class _ShellWords:
+    """One pass over a command that keeps each simple command's words as bash reads them; `quoted` says whether the word in progress holds a quote, and `target` that the next word is a redirect's file."""
 
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
-    vars(lexer).update(whitespace=" \t\r", whitespace_split=True, commenters="")
-    segments, current, target = list[list[str]](), list[str](), False
-    for token in lexer:
-        marks = set(token)
-        if target:
-            target = False
-        elif token == "<<<":
-            continue
-        elif marks <= REDIRECT_MARKS and not marks.isdisjoint("<>"):
-            if current[-1:] and current[-1].isdigit():
-                current.pop()
-            target = True
-        elif marks and marks <= BREAK_MARKS:
-            if current:
-                segments.append(current)
-            current = list[str]()
+    def __init__(self, text: str) -> None:
+        self.text, self.at = text, 0
+        self.segments: list[list[str]] = []
+        self.current: list[str] = []
+        self.word: list[str] | None = None
+        self.quoted = self.target = False
+
+    def read(self) -> list[list[str]]:
+        text = self.text
+        while self.at < len(text):
+            letter = text[self.at]
+            self.at += 1
+            if letter == "\\":
+                self.add(text[self.at : self.at + 1])
+                self.at += 1
+            elif letter in "'\"":
+                self.quote(letter)
+            elif letter in "<>" or text[self.at - 1 : self.at + 1] == "&>":
+                self.redirect()
+            elif letter in BREAKS:
+                self.end_word()
+                if letter not in " \t\r":
+                    self.end_segment()
+            else:
+                self.add(letter)
+        self.end_word()
+        self.end_segment()
+        return self.segments
+
+    def add(self, letters: str) -> None:
+        if self.word is None:
+            self.word = []
+        self.word.append(letters)
+
+    def quote(self, mark: str) -> None:
+        self.add("")
+        self.quoted = True
+        while self.at < len(self.text):
+            letter = self.text[self.at]
+            self.at += 1
+            if letter == mark:
+                return
+            if (
+                mark == '"'
+                and letter == "\\"
+                and self.at < len(self.text)
+                and self.text[self.at] in '$`"\\\n'
+            ):
+                letter = self.text[self.at]
+                self.at += 1
+            self.add(letter)
+        raise ValueError("an open quote")
+
+    def redirect(self) -> None:
+        start = self.at - 1
+        if self.word is not None and not self.quoted and "".join(self.word).isdigit():
+            self.word = None
+        self.end_word()
+        while self.at < len(self.text) and self.text[self.at] in "<>&":
+            self.at += 1
+        self.target = self.text[start : self.at] != "<<<"
+
+    def end_word(self) -> None:
+        if self.word is None:
+            return
+        if self.target:
+            self.target = False
         else:
-            current.append(token)
-    return segments + ([current] if current else [])
+            self.current.append("".join(self.word))
+        self.word, self.quoted = None, False
+
+    def end_segment(self) -> None:
+        if self.current:
+            self.segments.append(self.current)
+        self.current, self.target = list[str](), False
+
+
+def shell_segments(text: str) -> list[list[str]]:
+    """The words of each simple command as bash splits them: quotes and escapes removed, a redirect dropped with its file and with a file number written against it, a here-string kept as a word; raises ValueError on an open quote."""
+    return _ShellWords(text).read()
 
 
 def git_subcommands(words: list[str]) -> set[str]:
