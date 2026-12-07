@@ -285,7 +285,8 @@ def hook_skip_problem(command: str, cwd: str | None) -> str | None:
     for view in (lambda: command, lambda: flattened(command)):
         try:
             text = view()
-            views.append((text, command_segments(text)))
+            if all(text != seen for seen, _ in views):
+                views.append((text, command_segments(text)))
         except ValueError:
             continue
     return next(
