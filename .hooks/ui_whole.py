@@ -458,6 +458,7 @@ def ui_findings_whole(
     kinds = {name: exemption(name, texts[name], pdf_names) for name in web_judged}
     exempt_set = {name for name, kind in kinds.items() if kind}
     from ui_atomic import (
+        disclosure_findings,
         layer_import_findings,
         native_screen_style_findings,
         near_copy_findings,
@@ -486,6 +487,7 @@ def ui_findings_whole(
         ]
         + box_findings(texts, web_judged, library, token_set, exempt_set)
         + screen_style_findings(texts, web_judged, library, token_set, exempt_set)
+        + disclosure_findings(texts, web_judged, library, token_set, exempt_set)
         + near_copy_findings(owned, library)
         + layer_import_findings(owned, library, index_layers)
         + native_screen_style_findings(texts, native_judged, library)

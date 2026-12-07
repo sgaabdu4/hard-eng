@@ -356,6 +356,77 @@ def native_screen_style_findings(
     return found
 
 
+DETAILS_TAG = re.compile(r"<details\b")
+EXPANDED = re.compile(r"\baria-expanded\b")
+TAG_START = re.compile(r"<([A-Za-z][\w.]*)")
+CHEVRON = re.compile(
+    r"chevron|caret|expand_?(?:more|less)|arrow-?down|angle-?down|[\u25be\u25bc\u2304]",
+    re.IGNORECASE,
+)
+POPUP = re.compile(r"\baria-haspopup\b|\brole\s*=\s*[{]?\s*['\"]combobox")
+
+
+def _toggle_span(text: str, at: int) -> tuple[str, str]:
+    """The opening tag that holds the attribute at `at`, and the element text up to its closing tag."""
+    start = text.rfind("<", 0, at)
+    tag = TAG_START.match(text, start) if start >= 0 else None
+    if not tag:
+        return "", ""
+    opened = text.find(">", at)
+    head = text[start : opened + 1 if opened >= 0 else len(text)]
+    if head.endswith("/>"):
+        return head, head
+    close = text.find(f"</{tag[1]}", at)
+    return head, text[start : close if close >= 0 else len(text)]
+
+
+def disclosure_hits(text: str) -> list[tuple[int, str]]:
+    """Each `<details>` element, and each `aria-expanded` toggle with a chevron icon that opens no popup, with its line."""
+    from ui_whole import BLOCK_COMMENT, LINE_COMMENT_START, blank_comment
+
+    code = "\n".join(
+        "" if LINE_COMMENT_START.match(line) else line
+        for line in BLOCK_COMMENT.sub(blank_comment, text).split("\n")
+    )
+    found = [(match.start(), "<details>") for match in DETAILS_TAG.finditer(code)]
+    for match in EXPANDED.finditer(code):
+        head, element = _toggle_span(code, match.start())
+        if CHEVRON.search(element) and not POPUP.search(head):
+            found.append((match.start(), "aria-expanded with a chevron"))
+    return [(code.count("\n", 0, at) + 1, what) for at, what in sorted(found)]
+
+
+def disclosure_findings(
+    texts: dict[str, str],
+    web_judged: list[str],
+    library: list[str],
+    token_files: set[str],
+    exempt_files: set[str],
+) -> list[str]:
+    """One shared disclosure part: a hand-made toggle outside the library fails, and so does a second library file that holds one."""
+    from ui_raw import STYLE_SUFFIXES
+    from ui_whole import inside
+
+    found: list[str] = []
+    holders: list[str] = []
+    for name in web_judged:
+        if name in token_files or name in exempt_files or name.endswith(STYLE_SUFFIXES):
+            continue
+        hits = disclosure_hits(texts[name])
+        if hits and inside(name, library):
+            holders.append(name)
+        elif hits:
+            found += [
+                f"{name}:{line}: a hand-made disclosure toggle ({what}) outside the shared disclosure part; use that library part"
+                for line, what in hits
+            ]
+    if len(holders) > 1:
+        found.append(
+            f"disclosure: {len(holders)} library files hold a disclosure toggle ({', '.join(sorted(holders))}). Keep one disclosure part"
+        )
+    return found
+
+
 type LookMap = dict[tuple[str, str, str, str], list[tuple[str, str]]]
 BOX_STEP = "make it a library part"
 ZERO_OR_NONE = frozenset(
