@@ -121,7 +121,7 @@ N/A — no screen changes; measure rules change only what they report.
 ## Verification
 
 Result: Passed
-Evidence: the 290 test files that name a changed file passed (10497) before the #927 commits; the 146 files that name the #927 owners passed (6607); the focused files after each review fix passed (test_temp_budget 12, test_gate_runner_ci_owned and test_proven_copy_judged_once 51, the update-pr files 15, the frame tests 8); 16 static gates and the Semgrep performance and python rules on the 24 changed hook files passed; the Complete check result is below.
+Evidence: on base `04746196d`, the 290 test files that name a changed file passed (10497) before the #927 commits, and the 146 files that name the #927 owners passed (6607); the focused files after each review fix passed (test_temp_budget 12, test_gate_runner_ci_owned and test_proven_copy_judged_once 51, the update-pr files 15, the frame tests 8); 16 static gates and the Semgrep performance and python rules on the 24 changed hook files passed before #923, and the two Semgrep rule files on `.hooks/plan_tests.py` after it. On base `1e4deea9e`, which changed full-width and border rules, the frame, alignment and capture files passed (144), and the 4 files that name `plan_tests` passed (274). `check --base origin/develop --plan-stage Complete` passed on the final code: 18 gates; it leaves the tests, performance and security gates to CI, which runs them on the PR.
 E2E: N/A — agent tool commands with no user journey; the hook, gate and measure tests drive the real hook, a real pytest run and a real browser.
 Real service: N/A — no outside service is written.
 AI calls: N/A — no AI call.
