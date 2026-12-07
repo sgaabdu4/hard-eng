@@ -673,6 +673,22 @@ def test_a_setup_plan_timeout_leaves_the_update_unproven_and_names_why(
     source_trees.forget_all()
 
 
+def test_one_check_plans_the_updated_and_the_base_tree_once_for_an_update_with_setup_files(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project_files import keeping
+
+    target, base, changed = start_script_update(release, monkeypatch)
+    plans = Mock(side_effect=update.update_plan)
+    monkeypatch.setattr(update, "update_plan", plans)
+    with keeping("references", "listings"):
+        assert update.check_scaffold_update(target, base, rules_proven=False)
+        assert change_size.update_only(target, base, changed)
+        assert change_size.update_written(target, base, changed) == changed
+    replaced = [call.kwargs.get("replace", False) for call in plans.call_args_list]
+    assert sorted(replaced) == [False, True]
+
+
 def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_an_update(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
