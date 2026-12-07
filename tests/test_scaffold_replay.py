@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import change_size
 import gate_config
+import local_edits
 import plans
 import pytest
 import shipping
@@ -222,7 +223,9 @@ def verified_update(
     release_now(source, monkeypatch, "release one")
     update.update(target)
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    return set(git(target, "diff", "--name-only", base).splitlines())
+    changed = set(git(target, "diff", "--name-only", base).splitlines())
+    assert all(map(local_edits.setup_may_write, changed))
+    return changed
 
 
 def edited_coordinator(
@@ -644,7 +647,17 @@ def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_a
     )
     base = commit(target, "a Supabase project with an E2E suite")
     changed = verified_update(source, target, monkeypatch, base)
-    assert {"scripts/local-stack.sh", "hard-eng.gates.json"} <= changed
+    setup_files = {
+        "scripts/local-stack.sh",
+        "hard-eng.gates.json",
+        ".gitignore",
+        ".agents/mcp_config.json",
+        ".codex/config.toml",
+        ".mcp.json",
+    }
+    assert setup_files <= changed
+    assert not any(update.maybe_installed(name) for name in setup_files)
+    assert setup_files <= change_size.update_written(target, base, changed)
     shell = [
         gate
         for gate in json.loads((target / "hard-eng.gates.json").read_text())["shared"]
