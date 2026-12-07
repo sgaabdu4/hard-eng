@@ -29,7 +29,7 @@ Authority: [TODO: Task mode + user's actual scope/approval; pending if absent]
 
 ## Acceptance + steps
 
-- [ ] [TODO: Observable behavior. If it is built on a rule, add the place in the sources that states the rule, or the item of its `Proposal` row. → `path::test name` or requirement ID + expected result, or N/A — why no test can prove it; repeat only for distinct requirements. With a [local stack](../../he/references/env-config.md#local-stack) and a `Journeys:` line that names a journey, a row that names tests names an E2E test (a path with a folder named `e2e` or `integration_test`), or starts with `Logic:` because its result has no screen, network call or stored state.]
+- [ ] [TODO: Observable behavior. If it is built on a rule, add the place in the sources that states the rule, or the item of its `Proposal` row. → `path::test name` or requirement ID + expected result, or N/A — why no test can prove it; repeat only for distinct requirements. With a [local stack](../../he/references/env-config.md#local-stack) and a `Journeys:` line that names a journey, a row that names tests names an E2E test (a path with a folder named `e2e`, `integration_test` or `test_driver`). A row whose result has no screen, network call or stored state starts with `Logic:` instead.]
 
 ## Baseline + execution
 
