@@ -128,6 +128,8 @@ def required_ticks_only(root: Path, base: str | None, parents: set[str]) -> set[
         if header_status(current) != "Ready":
             continue
         proofs = _proofs(root, root / name)
+        if not any(row.ticked for row in _proven_rows(current, proofs)):
+            continue
         after = _ticked(current, proofs)
         if all(
             (before := held_text(root, reference, name)) is not None
