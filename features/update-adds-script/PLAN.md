@@ -9,7 +9,7 @@ Journeys: N/A — no product user journey; this is setup and the update check.
 
 ## Sources + coverage
 
-Sources: hard-eng issue #969, read in full; the task owner's brief for this hotfix, read in full; the task owner's round 2 brief, read in full; the task owner's round 3 decision, read in full; the installed project's update branch (read only, three commits), read in full
+Sources: hard-eng issue #969, read in full; the task owner's brief for this hotfix, read in full; the task owner's round 2 brief, read in full; the task owner's round 3 decision, read in full; the task owner's round 4 rulings, read in full; the second reader's report, read in full; the installed project's update branch (read only, three commits), read in full
 Reviewer: Pending
 Deliverables: None
 
@@ -31,6 +31,11 @@ Deliverables: None
 - Round 2 brief item 4, drop the hotfix file limit if it blocks: Proposal — done in round 3: the gate skip fix is a 7th file, so the plan takes the normal form; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - Round 2 brief item 5, the second reader and the static gates: In scope — The static gates of this repository pass on the change
 - Round 2 brief item 6, replay again and run the project's gates that read the changed files: In scope — Sealed replay of the real update passes the update check with no plan
+- Round 4 ruling 1, one update proof for the plan rule and the gate skip: In scope — The plan rule and the gate skip ask one update proof
+- Round 4 ruling 2, no fetch or tree plan for a name setup cannot write, and an environment error runs every gate: In scope — An update beside a project file fetches nothing, and an environment error runs every gate
+- Round 4 ruling 3, the layout module and the start script owner do not import each other: In scope — The layout module loads no local stack owner
+- Round 4 ruling 4, every start script form through the gate's shellcheck: In scope — Every start script form passes the shellcheck the gate runs
+- Round 4 ruling 5, the round 3 test names the 4 setup files: In scope — A verified update that wrote setup files skips the project gates, and a project change beside it does not
 
 ## Repository context
 
@@ -53,6 +58,10 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] Every start script that setup can write passes shellcheck → `tests/test_local_stack_setup.py::test_a_flutter_suite_in_a_folder_quotes_the_settings_path_for_the_shell_check`; fix in `.hooks/local_stack_setup.py`. Real scripts from `start_script` for both backends and five suite forms (Flutter and drive in a folder, Flutter at the root, Bun in a folder and at the root), shellcheck 0.12.0 `--norc`: 10 of 10 pass; on the release code 4 of 10 fail with SC2086.
 - [x] Sealed replay of the real update passes the update check with no plan → N/A — a manual replay, not a test; results under Verification.
 - [x] A verified update that wrote setup files skips the project gates, and a project change beside it does not → `tests/test_scaffold_replay.py::test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_an_update`; fix in `.hooks/update.py` (`check_scaffold_update`). Before: the skip refused the update; after: it skips the gates, while a hand edit to the gates file or a project file beside the update runs every gate. The skip checks the setup-written names with `setup_written` and the Hard Eng files with `release_installed`, the two parts of `update_written`, each once and the first only when such names changed. A normal push takes the same early exit: 4 processes before and after, and the call times overlap under load (156 to 313 ms before, 163 to 335 ms after, 8 alternating turns each). A first version called `update_written` beside `release_installed`; 7 tests that count verify calls, tree plans and git commands failed on the extra work, and the final form passes them.
+- [ ] The plan rule and the gate skip ask one update proof → `tests/test_updates.py::test_committed_scaffold_exemption_preserves_application_boundary` and the counting tests in `tests/test_source_trees.py` and `tests/test_scaffold_replay.py`; fix in `.hooks/update.py` and `.hooks/change_size.py`.
+- [ ] An update beside a project file fetches nothing, and an environment error runs every gate → `tests/test_updates.py::test_an_update_beside_a_project_file_fetches_nothing_and_plans_no_tree` and `tests/test_updates.py::test_an_environment_error_in_the_update_proof_runs_every_gate`; fix in `.hooks/update.py` and `.hooks/local_edits.py`.
+- [ ] The layout module loads no local stack owner → `tests/test_local_stack_setup.py::test_the_layout_module_loads_no_local_stack_owner`; fix in `.hooks/local_stack_layout.py`, `.hooks/local_stack_setup.py`, `.hooks/mcp_setup.py` and `.hooks/supabase_setup.py`.
+- [ ] Every start script form passes the shellcheck the gate runs → `tests/test_local_stack_setup.py::test_every_start_script_form_passes_the_shellcheck_the_gate_runs`.
 - [x] The static gates of this repository pass on the change → N/A — gate commands, not a test; each command built by the runner's `prepare_command`: pyrefly, ruff lint, complexity and annotations, vulture, deptry and jscpd pass; jscpd first found a 6-line copy in `tests/test_scaffold_replay.py`, now one helper.
 
 ## Baseline + execution
