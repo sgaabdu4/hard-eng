@@ -18,7 +18,7 @@ Deliverables: None
 - #933 rerun every near-edge test file: In scope — Every test file that runs the measure script passes
 - Real-page run, a header lead tile paired with text inside a select or bordered buttons: In scope — The lead of a full-width box lines up with box edges, not with text inside padded boxes
 - Real-page run, a 6 px text offset after a mail icon beside checkbox rows whose leads line up at one x is no longer found: Proposal — accepted as the rule working, because the leads line up; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
-- Real-page run, like with like: In scope, narrowed — A full-width box's lead pairs with box edges and plain text starts; a padded card's lead still pairs with text inside boxes, because the wider form gave a false pair (see Risks)
+- Real-page run, like with like for every lead: Proposal — only a full-width box's lead moves to the box edges; a padded card's lead still pairs with text inside boxes, because the wider form gave a false `[[16, 29]]` for like icon cards (see Risks); yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - #933 unrelated blocks never paired: Proposal — deferred; this change judges text by its lead and adds no rule for unrelated blocks; a full-width header's lead still pairs with the box edges below it, as in the `[tile-7px-off-the-box-edge]` near miss; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Repository context
