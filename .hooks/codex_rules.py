@@ -1,6 +1,7 @@
 """Owns .codex/rules/hard-eng.rules: the command prefixes Codex refuses before any hook runs."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from agent_hooks import CODEX_RULES_FILE
@@ -9,16 +10,16 @@ WRAPPERS = ("env", "command", "xargs", "exec")
 HOMES = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
 MERGE_STEP = "Merge through python3 .hooks/hard-eng.py ship --pr <{}> --stage merge"
 HOOK_SKIPS = (
-    ["git", "push", "--no-verify"],
-    ["git", "commit", "--no-verify"],
-    ["git", "commit", "-n"],
-    ["git", "-c", "core.hooksPath=/dev/null"],
-    ["git", "-c", "core.hooksPath="],
+    ["push", "--no-verify"],
+    ["commit", "--no-verify"],
+    ["commit", "-n"],
+    ["-c", "core.hooksPath=/dev/null"],
+    ["-c", "core.hooksPath="],
 )
 HOOK_SKIP_NOTE = (
     "# Codex matches only a command that starts with these exact words. A later\n"
-    "# --no-verify, a -nm group, another core.hooksPath value, GIT_CONFIG_* and\n"
-    "# git config core.hooksPath are not caught here.\n"
+    "# --no-verify, a -nm group, another core.hooksPath value, GIT_CONFIG_*,\n"
+    "# git config core.hooksPath and other wrappers are not caught here.\n"
 )
 HOOK_SKIP_STEP = "This skips a Git hook. Run the command without it and fix the finding the hook reports."
 
@@ -31,7 +32,7 @@ def leads(tool: str) -> list[list[str]]:
     ]
 
 
-def forbidden(patterns: list[list[str]], justification: str) -> str:
+def forbidden(patterns: Sequence[Sequence[str | list[str]]], justification: str) -> str:
     return "".join(
         f"prefix_rule(\n    pattern = {json.dumps(pattern)},\n"
         '    decision = "forbidden",\n'
@@ -46,7 +47,13 @@ def rules(root: Path) -> str:
     text = forbidden(
         [[*lead, "pr", "merge"] for lead in leads("gh")], MERGE_STEP.format("PR URL")
     )
-    text += HOOK_SKIP_NOTE + forbidden(list(HOOK_SKIPS), HOOK_SKIP_STEP)
+    gits = ["git", *(f"{home}/git" for home in HOMES)]
+    skips: list[list[str | list[str]]] = [
+        pattern
+        for skip in HOOK_SKIPS
+        for pattern in ([gits, *skip], [list(WRAPPERS), gits, *skip])
+    ]
+    text += HOOK_SKIP_NOTE + forbidden(skips, HOOK_SKIP_STEP)
     if detect_forge(root) == "gitlab":
         text += forbidden(
             [

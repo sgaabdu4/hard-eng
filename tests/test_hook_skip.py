@@ -78,6 +78,10 @@ def decide(command: str, agy: bool = False) -> str:
             "pre-commit",
         ),
         ("cd app&&git commit -n -m x", "pre-commit"),
+        ('git -c user.name="A B" commit -n -m x', "pre-commit"),
+        ('git -C "/tmp/my repo" push --no-verify', "pre-push"),
+        ("git -C /tmp/my\\ repo push --no-verify", "pre-push"),
+        ('git "push" --no-verify', "pre-push"),
         ("(git push --no-verify)", "pre-push"),
         ('git -C "$(git rev-parse --show-toplevel)" push --no-verify', "pre-push"),
         (
@@ -107,6 +111,8 @@ def decide(command: str, agy: bool = False) -> str:
                 "git config remove-section core",
                 "cd app && git config core.hooksPath /dev/null && git push",
                 "git config --get core.hooksPath; git config core.hooksPath /dev/null",
+                'git config core.hooksPath ""',
+                "git config core.hooksPath /dev/null 2>/dev/null",
             )
         ),
     ],
@@ -181,6 +187,11 @@ def test_a_command_that_keeps_git_hooks_passes(command: str) -> None:
         "git -c core.hooksPath=/dev/null worktree add --detach /tmp/copy HEAD",
         "git config --get core.hooksPath",
         "git config core.hooksPath",
+        'git log --grep "commit" -n 5',
+        "git config --get core.hooksPath 2>/dev/null",
+        "git config --get core.hooksPath 2>&1",
+        "git config --remove-section branch.feature",
+        "git config --unset-all branch.feature.merge",
     ],
 )
 def test_a_command_with_no_hook_skip_sign_loads_no_guard_module(command: str) -> None:
@@ -215,15 +226,22 @@ def test_setup_installs_codex_rules_for_the_skip_forms_a_prefix_can_catch(
     skips = [
         json.loads(found)
         for found in re.findall(r"pattern = (\[.*\]),", rules)
-        if found.startswith('["git"')
+        if found.startswith("[[")
+    ]
+    gits = ["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"]
+    wrappers = ["env", "command", "xargs", "exec"]
+    tails = [
+        ["push", "--no-verify"],
+        ["commit", "--no-verify"],
+        ["commit", "-n"],
+        ["-c", "core.hooksPath=/dev/null"],
+        ["-c", "core.hooksPath="],
     ]
     assert skips == [
-        ["git", "push", "--no-verify"],
-        ["git", "commit", "--no-verify"],
-        ["git", "commit", "-n"],
-        ["git", "-c", "core.hooksPath=/dev/null"],
-        ["git", "-c", "core.hooksPath="],
+        pattern
+        for tail in tails
+        for pattern in ([gits, *tail], [wrappers, gits, *tail])
     ]
     assert rules.count("fix the finding the hook reports") == len(skips)
-    assert "git config core.hooksPath are not caught here" in rules
+    assert "git config core.hooksPath and other wrappers are not caught" in rules
     assert rules == (SOURCE / ".codex/rules/hard-eng.rules").read_text()
