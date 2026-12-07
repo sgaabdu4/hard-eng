@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 from itertools import chain
 from pathlib import Path
 from urllib.parse import unquote
 
 from forge import (
-    detect_forge,
     is_github_host,
     parse_gitlab_mr_url,
     parse_remote_url,
@@ -112,42 +110,6 @@ GLAB_PLAIN_REASON = (
     "a `glab` command that merges, or that cannot be read, must be exactly one "
     "plain `glab mr merge`."
 )
-CODEX_MERGE_GLAB = (
-    "glab|env glab|command glab|xargs glab|exec glab|"
-    "/opt/homebrew/bin/glab|/usr/local/bin/glab|/usr/bin/glab"
-)
-
-
-def codex_merge_rule(root: Path, base_rule: str) -> str:
-    """Return Codex merge rules, adding glab mr merge/accept only for GitLab repos."""
-    if detect_forge(root) != "gitlab":
-        return base_rule
-    patterns = [
-        [*word.split(), "mr", action]
-        for word in CODEX_MERGE_GLAB.split("|")
-        for action in ("merge", "accept")
-    ]
-    extra = "".join(
-        f"prefix_rule(\n    pattern = {json.dumps(pattern)},\n"
-        '    decision = "forbidden",\n'
-        '    justification = "Merge through python3 .hooks/hard-eng.py ship --pr <MR URL> --stage merge",\n)\n'
-        for pattern in patterns
-    )
-    return base_rule + extra
-
-
-def codex_rule_change(root: Path, rules_file: str, base_rule: str) -> dict[str, str]:
-    """Return updated Codex rules file dict when content differs, adding glab rules only on GitLab."""
-    rules = root / rules_file
-    expected = codex_merge_rule(root, base_rule)
-    if (
-        not rules.is_symlink()
-        and rules.is_file()
-        and rules.resolve() == root.resolve() / rules_file
-        and rules.read_text() == expected
-    ):
-        return {}
-    return {rules_file: expected}
 
 
 def _writes_glab_api(words: list[str]) -> bool:

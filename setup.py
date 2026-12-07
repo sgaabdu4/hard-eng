@@ -98,6 +98,7 @@ def add_package_groups(root: Path, config: GateConfig) -> None:
 
 def configure_hooks(root: Path, changes: dict[str, str]) -> list[str]:
     import agent_hooks
+    import codex_rules
     from gate_config import json_file
     from project_files import parse_project_text, read_project_file
     from settings_merge import configure_agent_hooks
@@ -126,7 +127,7 @@ def configure_hooks(root: Path, changes: dict[str, str]) -> list[str]:
         merged = configure_agent_hooks(agent, current, command)
         if merged != json.loads(text):
             changes[name] = json_file(root, merged)
-    changes.update(agent_hooks.codex_rule_change(root))
+    changes.update(codex_rules.rule_change(root))
     from mcp_setup import retire_copilot_hooks
 
     return retire_copilot_hooks(root, command)
