@@ -16,7 +16,7 @@ Deliverables: None
 - #933 false pair after leads of unequal width: In scope — Text after a lead icon or a painted tile is judged by its lead, so the header and card texts at 390 and 768 give no pair
 - #933 near miss, plain labels: In scope — Two plain left-aligned labels 7 px apart in one list are still found
 - #933 rerun every near-edge test file: In scope — Every test file that runs the measure script passes
-- #933 unrelated blocks never paired: Proposal — no block rule in this change; leads now decide, and two leads 7 px apart across a header and a card are still a real near miss; a block rule follows only if a real page shows a false pair with leads under 16 px apart; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- #933 unrelated blocks never paired: Proposal — deferred; this change judges text by its lead and adds no rule for unrelated blocks; a header and a card whose leads are under 16 px apart are still paired; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Repository context
 
@@ -32,9 +32,9 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [x] Text after a lead icon or a painted tile is judged by its lead, so the header and card texts at 390 and 768 give no pair → `tests/test_ui_alignment_pairs_browser.py::test_text_after_a_lead_icon_is_judged_by_its_lead` `[icons-of-unequal-width-390]` gave `[[88, 95]]` and `[icons-of-unequal-width-768]` gave `[[232, 239]]` before the fix, the same edges as the report; both give no pair after. Near miss `[leads-7px-apart]`: the card icon 7 px right of the header tile gave no pair before the fix and gives `[[39, 46]]` after.
+- [x] Text after a lead icon or a painted tile is judged by its lead, so the header and card texts at 390 and 768 give no pair → `tests/test_ui_alignment_pairs_browser.py::test_text_after_lead_icons_of_unequal_width_in_a_header_and_a_card_is_not_paired` `[390]` gave `[[88, 95]]` and `[768]` gave `[[232, 239]]` before the fix, the same edges as the report; both give no pair after. Near miss `tests/test_ui_alignment_pairs_browser.py::test_like_cards_are_judged_by_their_leads[leads-7px-apart]`: two like cards in one list, one after a wrapped icon and one after a painted tile, leads 7 px apart: no pair before the fix, `[[33, 40]]` after. Bound `[wide-image-is-no-lead]`: text after a 120 px image, 7 px off a plain card's text, gives `[[165, 172]]`; it failed with the first fix, which left icons unbounded, and passes with the bound.
 - [x] Two plain left-aligned labels 7 px apart in one list are still found → `tests/test_ui_alignment_pairs_browser.py::test_two_plain_labels_7px_apart_in_one_list_are_still_found` gives `[[16, 23]]` before and after the fix.
-- [x] Every test file that runs the measure script passes → the 20 files listed under Verification, including `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding` and `tests/test_ui_alignment_pairs_browser.py::test_a_label_after_an_icon_is_judged_from_its_icon`.
+- [x] Every test file that runs the measure script passes → `tests/test_browser.py`, `tests/test_browser_documents.py`, `tests/test_browser_hover.py`, `tests/test_capture_freshness.py`, `tests/test_capture_notes.py`, `tests/test_look_proof_kinds.py`, `tests/test_look_reach_browser.py`, `tests/test_tool_environment.py`, `tests/test_ui_alignment_browser.py`, `tests/test_ui_alignment_pairs_browser.py`, `tests/test_ui_audit_guards.py`, `tests/test_ui_chosen_row.py`, `tests/test_ui_drift.py`, `tests/test_ui_measure_repairs_browser.py`, `tests/test_ui_motion_browser.py`, `tests/test_ui_row_buttons_browser.py`, `tests/test_ui_shape_browser.py`, `tests/test_ui_spacing_browser.py`, `tests/test_ui_sprawl_browser.py` and `tests/test_ui_variants.py`, including `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding` and `tests/test_ui_alignment_pairs_browser.py::test_a_label_after_an_icon_is_judged_from_its_icon`.
 
 ## Baseline + execution
 
@@ -44,7 +44,7 @@ Execution: One builder in its own checkout from develop; the test commit comes f
 
 ## Risks + recovery
 
-A lead is bounded: it ends before the text, overlaps the first text line, has a size above zero, and is an icon or an in-flow kid with no text and at most 96 px wide and high. So an accent stripe beside a whole card, a badge with text or a wide image column does not move the card's value.
+A lead is bounded: it is an icon or a kid with no text; it ends before the text and overlaps the first text line; it is in flow, above zero size and at most 96 px wide and high. So a badge with text, a placed icon or a wide image column does not move the card's value. A thin in-flow stripe up to 96 px high beside the first line does count as a lead; not checked on a real page.
 Stated limit: the real shape passes by 2 px (leads at 39 and 57, limit 16). A header and a card whose leads are under 16 px apart are still paired; that is the near-edge contract.
 Recovery: revert the commits; there is no non-Git step.
 
@@ -55,7 +55,7 @@ N/A — no screen changes; measure rules change only what they report.
 ## Verification
 
 Result: Passed
-Evidence: 602 tests in the 20 files that run the measure script or name `ui_alignment` passed (4 workers, 494 s); `ruff format`, `ruff check` and the Semgrep performance and python rules on the changed files passed; the Complete check runs on the final commit; independent review not run yet, the task owner runs it; the real page was not measured again (its scratch clone is gone), not checked.
+Evidence: the tests in the 20 files of the third acceptance line passed; `ruff format`, `ruff check` and the Semgrep performance and python rules on the changed files passed; `check --base origin/develop --plan-stage Complete` passed 16 gates, with performance, tests and security left to CI. Not checked: the independent review (the task owner runs it), the real page (its scratch clone is gone) and the measure's run time on a large page.
 E2E: N/A — agent tool command with no user journey; the measure tests drive the real hook and a real browser.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
