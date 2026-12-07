@@ -12,6 +12,7 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 ## Sources + coverage
 
 Sources: hard-eng issue #949, read in full.
+Reviewer: N/A — one small source, issue #949 (about 250 words); each of its items has a row below.
 Deliverables: None
 
 - #949 false pair `[322, 335]` at 1280, 768 and 390 for rows whose second line starts with a 22 px painted square: In scope — A painted square on a row button's second line under a select gives no near-edge pair at 1280, 768 and 390
@@ -35,7 +36,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Acceptance + steps
 
 - [x] A painted square on a row button's second line under a select gives no near-edge pair at 1280, 768 and 390 → `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_rows_with_a_painted_square_on_the_second_line_is_no_finding` `[1280]`, `[768]` and `[390]`: `[[322, 335]]` before the fix, `[]` after. Near miss `tests/test_ui_row_buttons_browser.py::test_text_in_a_transparent_row_button_lines_up_with_the_field_text[tile-led-row]`: a 22 px painted square before the first line's text still judges the row by the square, `[[322, 335]]` once; before the fix the square also paired on its own, two pairs. The fix is in `.hooks/ui_alignment.py`.
-- [x] Every near-edge test file still passes → `tests/test_ui_row_buttons_browser.py`, `tests/test_ui_alignment_pairs_browser.py` (the #933 cases, including `test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes`), `tests/test_ui_alignment_browser.py` and `tests/test_capture_freshness.py` (a search of `tests/` for `ui_alignment` found the last two): 212 passed.
+- [x] Every near-edge test file still passes → `tests/test_ui_alignment_pairs_browser.py::test_a_lead_tile_lines_up_with_box_edges_not_with_text_inside_boxes` (the #933 cases: a full-width header's lead still pairs with box edges) and `tests/test_ui_row_buttons_browser.py::test_a_label_at_the_select_edge_above_text_led_rows_is_no_finding` pass, with every test in `tests/test_ui_row_buttons_browser.py`, `tests/test_ui_alignment_pairs_browser.py`, `tests/test_ui_alignment_browser.py` and `tests/test_capture_freshness.py` (a search of `tests/` for `ui_alignment` found the last two): 212 passed.
 - [x] Logic: the measure takes no more time on the new test page → N/A — timed, not a test: the whole `browser measure` command on the new test page, median of 7 runs, two runs each side, at 1280, 768 and 390: before 968, 937, 1,014 ms and 850, 865, 1,063 ms; after 742, 660, 629 ms and 945, 907, 747 ms. The change only skips items, so the pair search gets fewer items.
 
 ## Baseline + execution
