@@ -326,7 +326,7 @@
   "tests/test_ui_design_scale.py": 4714,
   "tests/test_ui_drift.py": 7063,
   "tests/test_ui_flash_guards.py": 83857,
-  "tests/test_ui_frames_browser.py": 9217,
+  "tests/test_ui_frames_browser.py": 18753,
   "tests/test_ui_gap_and_init_script.py": 25535,
   "tests/test_ui_label_masks.py": 14788,
   "tests/test_ui_layout_roles.py": 1500,
