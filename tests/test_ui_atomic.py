@@ -315,3 +315,82 @@ def test_a_layer_set_by_hand_under_the_first_of_two_overlapping_entries_drives_t
     assert (
         "src/ui/Badge.tsx (atom) imports src/ui/forms/Field.tsx (organism)" in found[0]
     )
+
+
+DISCLOSURE = (
+    "export function Disclosure({ title, children }: { title: string; children: unknown }) {\n"
+    '  return <details className="he-disclosure"><summary>{title}</summary>{children}</details>;\n'
+    "}\n"
+)
+
+
+def disclosure_root(tmp_path: Path) -> Path:
+    root = build(tmp_path, "web-fixed")
+    (root / "src/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    return root
+
+
+def test_a_screen_details_element_and_a_multi_line_chevron_toggle_fail(
+    tmp_path: Path,
+) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/screens/Faq.tsx").write_text(
+        'import { Button } from "../ui/Button";\n'
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function Faq({ open }: { open: boolean }) {\n"
+        "  return (\n"
+        "    <section>\n"
+        "      <details><summary>Refunds</summary>Within 30 days</details>\n"
+        "      <Button\n"
+        "        aria-expanded={open}\n"
+        '        aria-controls="more"\n'
+        "      >\n"
+        "        <ChevronDown />\n"
+        "      </Button>\n"
+        "    </section>\n"
+        "  );\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert "src/screens/Faq.tsx:6: a hand-made disclosure toggle (<details>)" in msg
+    assert (
+        "src/screens/Faq.tsx:8: a hand-made disclosure toggle (aria-expanded with a chevron)"
+        in msg
+    )
+
+
+def test_a_screen_that_uses_the_shared_disclosure_part_passes(tmp_path: Path) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/screens/Faq.tsx").write_text(
+        'import { Disclosure } from "../ui/Disclosure";\n'
+        'import { Button } from "../ui/Button";\n'
+        "export function Faq({ open }: { open: boolean }) {\n"
+        "  // a <details> note in a comment\n"
+        '  return <Disclosure title="Refunds"><Button aria-expanded={open}>Menu</Button></Disclosure>;\n'
+        "}\n"
+    )
+    (root / "src/ui/Select.tsx").write_text(
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function Select({ open }: { open: boolean }) {\n"
+        '  return <div role="combobox" aria-expanded={open} aria-haspopup="listbox"><ChevronDown /></div>;\n'
+        "}\n"
+    )
+    reindex(root)
+    validate_whole_project(root)
+
+
+def test_a_second_library_disclosure_part_fails(tmp_path: Path) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/ui/Accordion.tsx").write_text(
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function Accordion({ open }: { open: boolean }) {\n"
+        "  return <div aria-expanded={open}><ChevronDown /></div>;\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert (
+        "disclosure: 2 library files hold a disclosure toggle (src/ui/Accordion.tsx, src/ui/Disclosure.tsx). Keep one disclosure part"
+        in msg
+    )
