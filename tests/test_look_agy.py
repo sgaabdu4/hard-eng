@@ -10,6 +10,7 @@ import pytest
 from test_look import (
     FAKE_AGENT_START,
     good_answer,
+    install_agent,
     install_failing_agent,
     listed,
     look_project,
@@ -21,9 +22,12 @@ from test_look_dispute import STANDS, WARNING, dispute, found, stored
 project = pytest.fixture(look_project)
 
 ARGUMENT_LIMIT = 131_072
+AGY_KEEPS = 191_586
 AGY_SCRIPT = (
     FAKE_AGENT_START
-    + """chat = "c02ca2cb-d49c-4d50-bb77-adeec931f1e6"
+    + """sent = json.loads(json.loads(Path({log!r}).read_text())["stdin"])["message"]["content"]
+Path({log!r} + ".kept").write_bytes(sent.encode()[:{keeps}])
+chat = "c02ca2cb-d49c-4d50-bb77-adeec931f1e6"
 
 def step(state, path, **more):
     info = {{"name": "read_file", "parameters": {{"Path": path}}, **more}}
@@ -57,6 +61,7 @@ def install_agy(tmp_path: Path, reads: int, answer: str, **other: list[str]) -> 
             as_text=other.get("as_text", []),
             failed=other.get("failed", []),
             elsewhere=other.get("elsewhere", []),
+            keeps=AGY_KEEPS,
         )
     )
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -125,18 +130,67 @@ def test_an_antigravity_read_counts_only_when_it_finished_on_the_image_itself(
     assert [item["read"] for item in listed(record, "images")] == [True, False]
 
 
-def test_a_prompt_over_the_argument_limit_reaches_antigravity_whole_through_stdin(
+def kept(log: Path) -> str:
+    """What the fake agy kept of its message: like agy 1.5.25, the first 191,586 bytes."""
+    return Path(f"{log}.kept").read_bytes().decode()
+
+
+def test_antigravity_gets_a_prompt_over_the_argument_limit_whole_and_never_one_it_would_cut(
     tmp_path: Path, project: Path
 ) -> None:
-    prompt = "A" * (ARGUMENT_LIMIT + 5_000) + "\nEND-OF-THE-PROMPT\n"
     log = install_agy(tmp_path, 0, "answer")
     folder = tmp_path / "work"
     folder.mkdir()
+    prompt = "A" * (ARGUMENT_LIMIT + 5_000) + "\nEND-OF-THE-PROMPT\n"
     result, problem, _ = look_reviewer.run_reviewer("agy", folder, prompt, project)
     assert problem == "" and result is not None
-    seen = json.loads(log.read_text())
-    assert json.loads(seen["stdin"])["message"]["content"] == prompt
-    assert max(len(part) for part in seen["argv"]) < 1_000
+    assert kept(log) == prompt
+    assert max(len(part) for part in json.loads(log.read_text())["argv"]) < 1_000
+    log.unlink()
+    cut = "A" * AGY_KEEPS + "\nEND-OF-THE-PROMPT\n"
+    result, problem, failed = look_reviewer.run_reviewer("agy", folder, cut, project)
+    assert not log.exists() and result is None and failed
+    assert problem.startswith("not done: agy reads at most ")
+    assert f"this one is {len(cut):,} bytes" in problem
+
+
+def heavy_images(project: Path, count: int) -> list[Path]:
+    """Images whose measured values make a prompt that agy would cut, even after the shrink."""
+    import ui_measure
+
+    images = make_images(project, count)
+    for number, image in enumerate(images):
+        names = [
+            f"Settings row {row} for account {number} and region" for row in range(80)
+        ]
+        texts = [
+            {"at": name, "px": 14, "weight": 400, "under": False} for name in names
+        ]
+        ui_measure.write_record(
+            project, image, 1280, [], "/kpi", measured={"texts": texts}
+        )
+    return images
+
+
+@pytest.mark.parametrize("other", [False, True])
+def test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none(
+    tmp_path: Path, project: Path, other: bool
+) -> None:
+    images = heavy_images(project, 40)
+    log = install_agy(tmp_path, 40, good_answer(40))
+    if other:
+        install_agent(tmp_path, "claude", 40, good_answer(40))
+    record = run_look(project, "claude" if other else "agy", images)
+    assert (
+        not log.exists()
+        or kept(log)
+        == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
+    )
+    refusal = str((record.get("skipped") or [""])[0] if other else record["outcome"])
+    assert refusal.startswith("not done: agy reads at most ")
+    assert (record["reviewer"], record["outcome"] == "clean") == (
+        ("claude", True) if other else ("agy", False)
+    )
 
 
 def test_antigravity_decides_a_dispute_when_it_is_the_one_reviewer_left(
