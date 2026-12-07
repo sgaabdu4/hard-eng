@@ -306,7 +306,7 @@ def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
     import os
     import stat
 
-    from local_stack_layout import local_appwrite_server
+    from local_stack_setup import local_appwrite_server
     from tool_setup import TOOL_VERSIONS
 
     script = _appwrite_start_script(tmp_path, '{"projectId": "zzlocal"}\n')
@@ -657,7 +657,8 @@ def test_a_planned_script_joins_the_listed_shell_check_and_a_custom_one_owns_its
 def test_the_local_mcp_servers_count_the_start_script_that_setup_writes(
     tmp_path: Path,
 ) -> None:
-    from local_stack_layout import SCRIPT, local_appwrite_server
+    from local_stack_layout import SCRIPT
+    from local_stack_setup import local_appwrite_server
     from supabase_setup import local_supabase_server
 
     appwrite = tmp_path / "appwrite"
