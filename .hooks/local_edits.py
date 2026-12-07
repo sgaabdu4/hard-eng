@@ -94,7 +94,14 @@ SETUP_WRITABLE_NAMES = frozenset(
         "tsconfig.json",
         ".semgrepignore",
         "pre-push",
+        ".dart-decimaterc.json",
     }
+)
+OLD_GENERATION = (
+    ".hard-eng/bootstrap.sh",
+    ".hard-eng/hook.sh",
+    "AGENTS.override.md",
+    ".github/instructions/hard-eng.instructions.md",
 )
 SETUP_ROOT_FILES = frozenset(
     {
@@ -108,6 +115,7 @@ SETUP_ROOT_FILES = frozenset(
         ".github/mcp.json",
         ".agents/mcp_config.json",
         ".codex/config.toml",
+        "scripts/local-stack.sh",
     }
 )
 
@@ -156,12 +164,19 @@ def matched_setup_yaml(
 
 
 def _exact_setup_written(name: str) -> bool:
+    from agent_hooks import CLAUDE_WRAPPERS
+    from hook_chain import WORKTREE_HOOKS
+    from mcp_setup import COPILOT_HOOKS
     from update import maybe_installed
 
     path = PurePosixPath(name)
     return (
         maybe_installed(name)
         or name in SETUP_ROOT_FILES
+        or name in OLD_GENERATION
+        or path.name in CLAUDE_WRAPPERS
+        or path.name.removesuffix(".project") in WORKTREE_HOOKS
+        or (path.parent.as_posix() == COPILOT_HOOKS and path.suffix == ".json")
         or (name.startswith(".agents/plugins/") and name.endswith("/mcp_config.json"))
         or name.startswith(
             (".codex/", ".cursor/", ".husky/", ".context-mode/", ".codebase-memory/")
@@ -189,3 +204,8 @@ def maybe_setup_written(name: str, kind: str = "", *, has_dart: bool = False) ->
     return _exact_setup_written(name) or is_ambiguous_setup_yaml(
         name, kind, has_dart=has_dart
     )
+
+
+def setup_may_write(name: str) -> bool:
+    """Whether an update or setup pass can write `name` in any project, before any fetch or tree plan."""
+    return maybe_setup_written(name, "M", has_dart=True)

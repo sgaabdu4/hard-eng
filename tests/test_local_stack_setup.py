@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -306,14 +308,13 @@ def test_the_appwrite_mcp_mode_hands_the_owner_only_key_to_the_pinned_server(
     import os
     import stat
 
-    from local_stack_layout import local_appwrite_server
+    from local_stack_setup import local_appwrite_server
     from tool_setup import TOOL_VERSIONS
 
     script = _appwrite_start_script(tmp_path, '{"projectId": "zzlocal"}\n')
     assert (
         "(umask 077 && printf '%s\\n' \"$key\" > .local-stack/appwrite-key)" in script
     )
-    assert local_appwrite_server(tmp_path) is None
     _write(tmp_path, "scripts/local-stack.sh", script)
     assert local_appwrite_server(tmp_path) == {
         "command": "sh",
@@ -510,3 +511,183 @@ def test_nested_and_flutter_drive_suites_get_their_own_lines(tmp_path: Path) -> 
     assert (
         "move the tests to integration_test/" in local_stack_setup.e2e_line(tmp_path)[1]
     )
+
+
+def test_a_flutter_suite_in_a_folder_quotes_the_settings_path_for_the_shell_check(
+    tmp_path: Path,
+) -> None:
+    import local_stack_setup
+
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "app/pubspec.yaml", "name: app\n")
+    _write(tmp_path, "app/integration_test/smoke_test.dart", "")
+    _git(tmp_path, "add", "-A")
+    line = local_stack_setup.e2e_line(tmp_path)[0]
+    assert line is not None
+    assert line.endswith('--dart-define=APP_ENVIRONMENT_FILE="$file"')
+    _git(tmp_path, "rm", "-rqf", "app/integration_test")
+    _write(tmp_path, "app/test_driver/smoke.dart", "")
+    _write(tmp_path, "app/test_driver/smoke_test.dart", "")
+    _git(tmp_path, "add", "-A")
+    line = local_stack_setup.e2e_line(tmp_path)[0]
+    assert line is not None
+    assert '--dart-define=APP_ENVIRONMENT_FILE="$file"\n  exit 0' in line
+
+
+def test_the_layout_module_loads_no_local_stack_owner() -> None:
+    import ast
+
+    import local_stack_layout
+
+    tree = ast.parse(Path(local_stack_layout.__file__).read_text())
+    loaded = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert not loaded & {"local_stack", "local_stack_setup", "mcp_setup"}
+
+
+SUITES = {
+    "flutter-folder": {
+        "app/pubspec.yaml": "name: app\n",
+        "app/integration_test/a_test.dart": "",
+    },
+    "flutter-root": {"pubspec.yaml": "name: app\n", "integration_test/a_test.dart": ""},
+    "drive-folder": {
+        "app/pubspec.yaml": "name: app\n",
+        "app/test_driver/a.dart": "",
+        "app/test_driver/a_test.dart": "",
+    },
+    "drive-root": {
+        "pubspec.yaml": "name: app\n",
+        "test_driver/a.dart": "",
+        "test_driver/a_test.dart": "",
+    },
+    "bun-folder": {
+        "web/package.json": '{"scripts": {"dev": "vite", "test:e2e": "playwright test"},'
+        ' "devDependencies": {"@playwright/test": "1"}}'
+    },
+    "bun-root": {
+        "package.json": '{"scripts": {"dev": "vite", "test:e2e": "playwright test"},'
+        ' "devDependencies": {"@playwright/test": "1"}}'
+    },
+    "bun-folder-python-serve": {
+        "web/package.json": '{"scripts": {"test:e2e": "bun test e2e"}}',
+        "pyproject.toml": '[project]\nname = "app"\n',
+        "main.py": "print('app')\n",
+    },
+}
+BACKENDS = {
+    "Supabase": {"supabase/config.toml": 'project_id = "app"\n'},
+    "Appwrite": {
+        "appwrite.config.json": '{"projectId": "app"}\n',
+        "appwrite/docker-compose.yml": "services:\n  appwrite:\n    image: appwrite/appwrite:2.7.5\n",
+        "appwrite/.env.example": '_APP_HTTP_PORT="58080"\n',
+    },
+}
+
+
+@pytest.fixture(scope="module")
+def pinned_shellcheck() -> Iterator[str]:
+    from tool_setup import TOOL_VERSIONS, package_spec, provision_batch
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", os.environ["PATH"])
+        provision_batch([package_spec("shellcheck")], 900, offline=True)
+        version = subprocess.run(
+            ["shellcheck", "--version"], capture_output=True, text=True, check=True
+        ).stdout
+        assert f"version: {TOOL_VERSIONS['shellcheck']}" in version
+        yield os.environ["PATH"]
+
+
+@pytest.mark.parametrize("backend", sorted(BACKENDS))
+@pytest.mark.parametrize("suite", sorted(SUITES))
+def test_every_start_script_form_passes_the_shellcheck_the_gate_runs(
+    installer: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pinned_shellcheck: str,
+    backend: str,
+    suite: str,
+) -> None:
+    import gate_runner
+    import local_stack_setup
+    from local_stack_layout import SCRIPT
+
+    _git(tmp_path, "init", "-q")
+    files = {"environments/local.json": "{}\n", **BACKENDS[backend], **SUITES[suite]}
+    for name, text in files.items():
+        _write(tmp_path, name, text)
+    _git(tmp_path, "add", "-A")
+    text, reason = local_stack_setup.start_script(tmp_path, [backend])
+    assert text is not None, reason
+    _write(tmp_path, SCRIPT, text)
+    config: GateConfig = {"packages": [], "shared": []}
+    installer.configure_shellcheck(tmp_path, config)
+    group = {"path": ".", "language": "shared", "checks": config["shared"]}
+    (gate,) = config["shared"]
+    monkeypatch.setattr(gate_runner, "ROOT", tmp_path)
+    command = gate_runner.prepare_command(group, gate, 60.0, [group])
+    assert SCRIPT in command
+    monkeypatch.setenv("PATH", pinned_shellcheck)
+    ran = subprocess.run(
+        command, cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
+def test_a_planned_script_joins_the_listed_shell_check_and_a_custom_one_owns_its_inputs(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    _git(tmp_path, "init", "-q")
+    _write(tmp_path, "own.sh", "echo own\n")
+    planned = {
+        "scripts/local-stack.sh": "#!/bin/sh\n",
+        "scripts/start": "#!/usr/bin/env bash\n",
+        "notes": "plain text\n",
+        "README.md": "# App\n",
+    }
+    listed = {"name": "shellcheck", "role": "shell", "command": ["shellcheck", "--"]}
+    config: GateConfig = {"packages": [], "shared": [listed]}
+    for _ in range(2):
+        installer.configure_shellcheck(tmp_path, config, (), planned)
+    assert listed["command"] == [
+        "shellcheck",
+        "--",
+        "own.sh",
+        "scripts/local-stack.sh",
+        "scripts/start",
+    ]
+    custom = {"name": "shell", "role": "shell", "command": ["custom"]}
+    config = {"packages": [], "shared": [custom]}
+    installer.configure_shellcheck(tmp_path, config, (), planned)
+    assert custom["command"] == ["custom"]
+
+
+def test_the_local_mcp_servers_count_the_start_script_that_setup_writes(
+    tmp_path: Path,
+) -> None:
+    from local_stack_layout import SCRIPT
+    from local_stack_setup import local_appwrite_server
+    from supabase_setup import local_supabase_server
+
+    appwrite = tmp_path / "appwrite"
+    appwrite.mkdir()
+    _appwrite_start_script(appwrite, '{"projectId": "zzlocal"}\n')
+    assert not (appwrite / SCRIPT).exists()
+    assert local_appwrite_server(appwrite) == {"command": "sh", "args": [SCRIPT, "mcp"]}
+    supabase = tmp_path / "supabase"
+    supabase.mkdir()
+    _project(supabase, "supabase/config.toml")
+    _write(supabase, "package.json", PACKAGE)
+    _write(
+        supabase,
+        "environments/local.json",
+        '{"supabase": {"url": "http://127.0.0.1:54321"}}',
+    )
+    assert local_supabase_server(supabase) == {"url": "http://127.0.0.1:54321/mcp"}
+    _write(supabase, "package.json", "{}\n")
+    assert local_supabase_server(supabase) is None

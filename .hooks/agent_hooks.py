@@ -16,6 +16,7 @@ from hook_launchers import project_hook
 from project_files import GIT_LISTING, keeping
 
 HOOK_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,200}")
+CLAUDE_WRAPPERS = frozenset({"CLAUDE.md", "CLAUDE.local.md"})
 FAILED_COMMAND_LINE = re.compile(
     r"FAIL (\S+?)(?: \(exit \d+;|: [^\n]*; elapsed)(?:[^\n]*? @ (\S+))?"
 )
@@ -71,8 +72,7 @@ def configure_instructions(
     for name in sorted(
         name
         for name in {*listed, "CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"}
-        if Path(name).name in {"CLAUDE.md", "CLAUDE.local.md"}
-        and replaces_agents(root / name)
+        if Path(name).name in CLAUDE_WRAPPERS and replaces_agents(root / name)
     ):
         path = root / name
         linked = path.is_symlink() and path.resolve() in {

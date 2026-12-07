@@ -11,7 +11,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from gate_config import JsonObject, JsonValue, json_file, repository_files
-from local_stack_layout import local_appwrite_server
 from project_files import MCP_FILES, parse_project_text, read_project_file
 
 PATH_SEPARATOR = r"""(?:[/\\]+|['"]\s*/\s*['"])"""
@@ -36,6 +35,7 @@ RETIRED_INTEGRATIONS = re.compile(
     r"(?<![a-z0-9-])(?:context-mode|codebase-memory(?:-mcp)?)(?![a-z0-9-])",
     re.IGNORECASE,
 )
+COPILOT_HOOKS = ".github/hooks"
 COPILOT_HOOK_COMMAND = re.compile(
     r'(?:bash|sh) (?:"\$\((?:env -u GIT_DIR )?git rev-parse --show-toplevel\)/)?'
     r'\.hard-eng/(?:bootstrap|hook)\.sh"? copilot(?: [a-z]+)?'
@@ -382,6 +382,8 @@ def detected_servers(
             "Legacy Dart MCP entry: replace only its package command with dart mcp-server, preserving custom settings, then rerun setup"
         )
     if "Appwrite" in active:
+        from local_stack_setup import local_appwrite_server
+
         optional["Appwrite"] = appwrite_server(root)
         optional["Appwrite-local"] = local_appwrite_server(root)
     if "Sentry" in active:
@@ -576,7 +578,7 @@ def retire_copilot_hooks(root: Path, command: str) -> list[str]:
     from update import contained
 
     retired: list[str] = []
-    for target in root.glob(".github/hooks/*.json"):
+    for target in root.glob(f"{COPILOT_HOOKS}/*.json"):
         name = str(target.relative_to(root))
         current: JsonObject = json.loads(target.read_text())
         wiring = current.get("hooks")

@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from gate_config import JsonObject
 
 SCRIPT = "scripts/local-stack.sh"
 LOCAL_FILE = "environments/local.json"
 E2E_FOLDERS = frozenset({"e2e", "integration_test", "test_driver"})
-MCP_MODE = '[ "${1:-}" = mcp ]'
 
 
 def is_e2e_test(path: str) -> bool:
@@ -27,11 +22,3 @@ def plan_stack_root(plan: Path) -> Path | None:
         if (folder / ".git").exists():
             return None
     return None
-
-
-def local_appwrite_server(root: Path) -> JsonObject | None:
-    """The start script's `mcp` mode, which reads the key from the owner-only `.local-stack/appwrite-key`, so no key reaches the MCP config."""
-    script = root / SCRIPT
-    if not script.is_file() or MCP_MODE not in script.read_text():
-        return None
-    return {"command": "sh", "args": [SCRIPT, "mcp"]}

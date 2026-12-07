@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import change_size
 import gate_config
+import local_edits
 import plans
 import pytest
 import shipping
@@ -215,6 +216,18 @@ def release_now(source: Path, monkeypatch: pytest.MonkeyPatch, message: str) -> 
     return revision
 
 
+def verified_update(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch, base: str
+) -> set[str]:
+    """Update the target to a new verified release; the paths changed since base."""
+    release_now(source, monkeypatch, "release one")
+    update.update(target)
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+    changed = set(git(target, "diff", "--name-only", base).splitlines())
+    assert all(map(local_edits.setup_may_write, changed))
+    return changed
+
+
 def edited_coordinator(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, Path]:
@@ -416,10 +429,7 @@ def test_an_update_branch_with_no_plan_of_its_own_names_no_unrelated_draft_plan(
     other.parent.mkdir(parents=True)
     other.write_text("# Other work\nStatus: Draft\n")
     base = commit(target, "an unrelated Draft plan")
-    release_now(source, monkeypatch, "release one")
-    update.update(target)
-    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
-    changed = set(git(target, "diff", "--name-only", base).splitlines())
+    changed = verified_update(source, target, monkeypatch, base)
     assert change_size.update_only(target, base, changed)
     capfd.readouterr()
     assert plans.validate_plans(target, base, "Complete") == "Complete"
@@ -620,3 +630,103 @@ def test_the_runner_takes_an_update_as_proof_unless_it_changes_the_rules_file(
     update.update(target)
     assert "AGENTS.md" in git(target, "diff", "--name-only", later).splitlines()
     assert not runner.proven_elsewhere(later)
+
+
+def start_script_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, str, set[str]]:
+    """A Supabase project with an E2E suite, updated to a release that writes its start script."""
+    source, target, _ = release
+    manifest = json.loads((target / "package.json").read_text())
+    manifest["scripts"] |= {"dev": "vite", "test:e2e": "bun test e2e"}
+    (target / "package.json").write_text(json.dumps(manifest))
+    (target / "supabase").mkdir()
+    (target / "supabase/config.toml").write_text('project_id = "app"\n')
+    (target / "environments").mkdir()
+    (target / "environments/local.json").write_text(
+        '{"supabase": {"url": "http://127.0.0.1:54321"}}'
+    )
+    base = commit(target, "a Supabase project with an E2E suite")
+    return target, base, verified_update(source, target, monkeypatch, base)
+
+
+def test_a_setup_plan_timeout_leaves_the_update_unproven_and_names_why(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import ci_setup
+    import source_trees
+    from agent_hooks import HOOK_FILES
+
+    target, base, changed = start_script_update(release, monkeypatch)
+    owned = {".github/workflows/hard-eng.yml", ".gitlab-ci.yml", *HOOK_FILES.values()}
+    names = changed - owned
+    source_trees.forget_all()
+    timeout = Mock(side_effect=subprocess.TimeoutExpired("git worktree", 120))
+    monkeypatch.setattr(ci_setup, "base_plan", timeout)
+    assert change_size.update_written(target, base, names) == set()
+    assert not change_size.update_only(target, base, changed)
+    assert not update.check_scaffold_update(target, base, rules_proven=False)
+    assert timeout.called
+    assert "could not prove the update" in capsys.readouterr().err
+    source_trees.forget_all()
+
+
+def test_one_check_plans_the_updated_and_the_base_tree_once_for_an_update_with_setup_files(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project_files import keeping
+
+    target, base, changed = start_script_update(release, monkeypatch)
+    plans = Mock(side_effect=update.update_plan)
+    monkeypatch.setattr(update, "update_plan", plans)
+    with keeping("references", "listings"):
+        assert update.check_scaffold_update(target, base, rules_proven=False)
+        assert change_size.update_only(target, base, changed)
+        assert change_size.update_written(target, base, changed) == changed
+    replaced = [call.kwargs.get("replace", False) for call in plans.call_args_list]
+    assert sorted(replaced) == [False, True]
+
+
+def test_an_update_that_writes_the_start_script_adds_its_shell_check_and_stays_an_update(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base, changed = start_script_update(release, monkeypatch)
+    setup_files = {
+        "scripts/local-stack.sh",
+        "hard-eng.gates.json",
+        ".gitignore",
+        ".agents/mcp_config.json",
+        ".codex/config.toml",
+        ".mcp.json",
+    }
+    assert setup_files <= changed
+    assert not any(update.maybe_installed(name) for name in setup_files)
+    assert setup_files <= change_size.update_written(target, base, changed)
+    shell = [
+        gate
+        for gate in json.loads((target / "hard-eng.gates.json").read_text())["shared"]
+        if gate.get("role") == "shell"
+    ]
+    assert [gate["command"] for gate in shell] == [
+        ["shellcheck", "--norc", "--", "scripts/local-stack.sh"]
+    ]
+    servers = json.loads((target / ".mcp.json").read_text())["mcpServers"]
+    assert servers["supabase-local"]["url"] == "http://127.0.0.1:54321/mcp"
+    assert gate_config.load_groups(target)
+    assert change_size.update_only(target, base, changed)
+    assert update.check_scaffold_update(target, base, rules_proven=False)
+    gates = target / "hard-eng.gates.json"
+    written = gates.read_text()
+    gates.write_text(written.replace('"parallel": true', '"parallel": false', 1))
+    commit(target, "hand edit to the gates file")
+    assert not update.check_scaffold_update(target, base, rules_proven=False)
+    gates.write_text(written)
+    commit(target, "undo the hand edit")
+    (target / "project.txt").write_text("a project edit beside the update\n")
+    commit(target, "project edit")
+    assert not change_size.update_only(
+        target, base, set(git(target, "diff", "--name-only", base).splitlines())
+    )
+    assert not update.check_scaffold_update(target, base, rules_proven=False)

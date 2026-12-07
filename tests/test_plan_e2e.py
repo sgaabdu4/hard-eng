@@ -195,6 +195,52 @@ def test_a_change_that_touches_screens_routes_or_backend_needs_a_journeys_line(
     journey_line_problem(tmp_path, path, {changed})
 
 
+@pytest.mark.parametrize(
+    ("status", "edited", "fails"),
+    [("Complete", False, False), ("Ready", False, True), ("Complete", True, True)],
+    ids=["complete-before-update", "ready", "complete-after-update"],
+)
+def test_a_complete_plan_last_edited_before_the_update_needs_no_journeys_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    edited: bool,
+    fails: bool,
+) -> None:
+    import plans
+    from plan_e2e import journey_line_problem
+
+    path = _plan(tmp_path, UNIT_ROW, "")
+    (tmp_path / "hard-eng.gates.json").write_text(
+        '{"shipping": {"ui_paths": ["web/**"]}}'
+    )
+    path.write_text(
+        path.read_text()
+        .replace("Status: Ready", f"Status: {status}")
+        .replace("- [ ]", "- [x]" if status == "Complete" else "- [ ]")
+    )
+
+    def touched_since_update(_: Path) -> bool:
+        return edited
+
+    monkeypatch.setattr(plans, "touched_since_update", touched_since_update)
+    touched = {"features/notes/PLAN.md", "web/notes.tsx"}
+    if fails:
+        with pytest.raises(ValueError, match="plan needs a `Journeys:` line"):
+            journey_line_problem(tmp_path, path, touched)
+    else:
+        journey_line_problem(tmp_path, path, touched)
+    path.write_text(
+        path.read_text().replace(f"Status: {status}\n", f"Status: {status}\n{JOURNEY}")
+    )
+    journey_line_problem(tmp_path, path, touched)
+    if fails:
+        with pytest.raises(ValueError, match="names no E2E test"):
+            _validate(path)
+    else:
+        assert _validate(path) == "Complete"
+
+
 def test_the_plan_stage_runs_the_journeys_line_rule(tmp_path: Path) -> None:
     import plans
 
