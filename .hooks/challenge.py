@@ -438,23 +438,33 @@ def known(root: Path, commit: str) -> bool:
     )
 
 
+def branch_reflog(root: Path, ref: str = "") -> list[tuple[str, bool]]:
+    """Each commit that the branch `ref` (default: the checked-out branch) has pointed at, newest first, back to the entry that made it or last reset it, which comes last and is marked True; empty when git cannot read the reflog."""
+    try:
+        ref = ref or "refs/heads/" + git_text(
+            root, "symbolic-ref", "--short", "-q", "HEAD"
+        )
+        entries = git_text(root, "reflog", "--format=%H%x00%gs", ref).splitlines()
+    except subprocess.CalledProcessError:
+        return []
+    found: list[tuple[str, bool]] = []
+    for entry in entries:
+        commit, _, subject = entry.partition("\0")
+        found.append((commit, subject.startswith(RESETS)))
+        if found[-1][1]:
+            break
+    return found
+
+
 def earlier_reviews(
     root: Path, revision: str, common: Path | None = None
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
     common = common or common_dir(root)
-    try:
-        branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
-        entries = git_text(
-            root, "reflog", "--format=%H%x00%gs", f"refs/heads/{branch}"
-        ).splitlines()
-    except subprocess.CalledProcessError:
-        return []
     found: dict[str, tuple[str, str]] = {}
     seen: set[str] = set()
-    for entry in entries:
-        commit, _, subject = entry.partition("\0")
-        if subject.startswith(RESETS):
+    for commit, made in branch_reflog(root):
+        if made:
             break
         path = store(root, commit, common=common).with_suffix(".json")
         if (

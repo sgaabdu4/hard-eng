@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from challenge import FINDING_START, RESETS, git_text, store, unanswered_findings
+from challenge import FINDING_START, branch_reflog, git_text, store, unanswered_findings
 from change_size import _is_dependency_file, _is_protected, configured_packages
 from dependency_graph import impact_inputs, owner_language
 from plans import default_branch_point, is_documentation, is_plan_path
@@ -160,16 +160,8 @@ def reads_review(name: str, linked: set[str]) -> bool:
 
 def last_completed_review(root: Path, revision: str) -> tuple[str, dict[str, str]]:
     """The newest completed review of this branch since it was made, as its commit and record; empty when none exists."""
-    try:
-        branch = git_text(root, "symbolic-ref", "--short", "-q", "HEAD")
-        entries = git_text(
-            root, "reflog", "--format=%H%x00%gs", f"refs/heads/{branch}"
-        ).splitlines()
-    except subprocess.CalledProcessError:
-        return "", {}
-    for entry in entries:
-        commit, _, subject = entry.partition("\0")
-        if subject.startswith(RESETS):
+    for commit, made in branch_reflog(root):
+        if made:
             break
         done = store(root, commit).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
