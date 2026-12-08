@@ -92,9 +92,12 @@ def journey_line_problem(root: Path, plan: Path, changed: set[str]) -> None:
         for value in journeys
     ):
         return
-    patterns = ui_patterns(root)
+    from plan_parent import MissingJourneys
+    from project_files import keep
+
+    patterns = keep("references", ("ui_paths", str(root)), lambda: ui_patterns(root))
     reached = sorted(name for name in changed if user_facing(name, patterns))
     if reached and (status == "Ready" or touched_since_update(plan)):
-        raise ValueError(
+        raise MissingJourneys(
             f"plan needs a `Journeys:` line (or `Journeys: N/A — <reason>`): this app has a local stack and the change touches {', '.join(reached[:3])}"
         )
