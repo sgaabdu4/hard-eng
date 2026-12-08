@@ -412,8 +412,19 @@ def _effective(
     return default.get(key)
 
 
+def _key_line(text: str, key: str) -> int:
+    forms = (f"{key}:", f'"{key}":', f"'{key}':")
+    return next(
+        (
+            number
+            for number, line in enumerate(text.splitlines(), 1)
+            if line.startswith(forms)
+        ),
+        1,
+    )
+
+
 def _gitlab_upload_hits(name: str, text: str) -> list[str]:
-    from ci_cache import step_line
     from gitlab_ci import gitlab_pipeline, gitlab_script
 
     pipeline = gitlab_pipeline(text)
@@ -449,7 +460,7 @@ def _gitlab_upload_hits(name: str, text: str) -> list[str]:
         first = browser_output(gitlab_script(artifacts.get("paths")))
         if first and reads:
             hits.append(
-                f"{name}:{step_line(text, job_name, 0, (job_name + ':',))} job {job_name} keeps {first} "
+                f"{name}:{_key_line(text, job_name)} job {job_name} keeps {first} "
                 f"when it fails or always runs, and its scripts read "
                 f"{', '.join('$' + read for read in reads)}"
             )
