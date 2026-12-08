@@ -555,15 +555,21 @@ def migrate_tool_cache(source: Path, content: str) -> str:
 
 
 def migrate_gate_record(source: Path, content: str) -> str:
-    """Add the template's record of passed gates before the first check run of a generated workflow."""
-    from shards import RECORD_STEP
+    """Give the first check run of a generated workflow the template's record of passed gates: restored before it and saved after it, also after a failure. The old one-step record, which saved only after a pass, goes."""
+    from shards import RECORD_STEP, SAVE_STEP
 
     template = template_text(source)
     checks = "      - name: Run required checks\n"
     if RECORD_STEP in content or RECORD_STEP not in template or checks not in content:
         return content
-    step = template[template.index(RECORD_STEP) : template.index(checks)]
-    return content.replace(checks, step + checks, 1)
+    if (old := content.find("      - name: Keep the record of passed gates\n")) >= 0:
+        content = content[:old] + content[content.index("\n      - ", old) + 1 :]
+    restore = template[template.index(RECORD_STEP) : template.index(checks)]
+    save = template.index(SAVE_STEP)
+    save_step = template[save : template.index("\n      - ", save) + 1]
+    start = content.index(checks)
+    end = content.index("\n      - ", start) + 1
+    return content[:start] + restore + content[start:end] + save_step + content[end:]
 
 
 def drop_tool_cache(content: str) -> str:
