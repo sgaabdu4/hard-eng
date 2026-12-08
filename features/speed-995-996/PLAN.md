@@ -1,6 +1,6 @@
 # Review and look side by side; look records with findings and Markdown commits keep their captures
 
-Status: Ready
+Status: Draft
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #995 and #996
 Follow-up: None — each cause is fixed at its one owner (`challenge_host.not_ready` and the local start of `host_review`, `look_records.carried_record`, `capture_fresh.screen_neutral`); the failing tests are the prevention.
 
@@ -47,11 +47,11 @@ Single source: `DESIGN.md` feeds the capture measures (`ui_tokens.design_scale`)
 
 ## Decisions + authorization
 
-Blockers: None
+Blockers: The second reader has not run: under the builder rules the task owner starts it (`Reviewer: Pending`).
 Decision: the `[findings]` case of `tests/test_look_carry.py::test_a_look_record_does_not_carry_when_one_reviewer_input_changed` asserts the opposite of #996 and is replaced. What it protected, that a findings record never backs a head as clean, is held by the ship and pre-push refusal tests.
 Decision: a dispute that a carried record holds stays this head's decision for its element: `look --dispute` refuses a second dispute of an item whose dispute stood, as at the earlier head; a new dispute needs a new `look` run, as on develop. So a commit that changes no screen buys no new reviewer ask.
 Decision: the README cases of `tests/test_capture_freshness.py` (dirty flag and build input) assert the opposite of #996 and move to the new Markdown tests; a Markdown file inside a `ui_paths` root takes their place.
-Handoff: Approval
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
@@ -63,15 +63,15 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [ ] A findings record does not carry when its capture does not count at the new head → `tests/test_look_carry.py::test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head`: a measured capture carries across README.md and not across a `ui_paths` file.
 - [ ] A screen-changing branch with no clean look record starts its review and prints that look must still pass → `tests/test_challenge_look_order.py::test_a_branch_that_changes_screens_starts_its_review_and_says_look_must_still_pass` (the local start, with no record and with a findings record) and `::test_the_asking_session_gets_the_review_line_and_the_look_notice` (the host session start).
 - [ ] Ship and the pre-push check still refuse a head with no clean look record → `tests/test_challenge_look_order.py::test_ship_still_refuses_the_head_whose_review_started_before_a_clean_look`: after the review starts, `ui_proof.look_problem` and `local_ui_proof._local_look_problem` refuse with no record and with a findings record, and the look step stays open in `ship status`.
-- [ ] The challenge and he-ship rule lines state the new order and carry rules
+- [ ] The challenge and he-ship rule lines state the new order and carry rules → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_needs_its_changed_rule_sentence_and_no_edit` and `::test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge` (the `challenge-look-order` and `readme-look-carry` cases of `tests/agent_checks.py`, with old-rule controls that must fail); the Writing Great Skills Reader read both changed lines in 6 rounds (rounds 4 and 6 found nothing).
 - [ ] A fold keeps the reads of unchanged pictures and a branch reset keeps none → `tests/test_look_full_read.py::test_a_fold_keeps_the_reads_of_unchanged_pictures_and_a_branch_reset_does_not`: retaken captures; after an amend, a fixup with autosquash and a soft reset fold only the changed picture goes to the reviewer; after a branch reset all three go. A guard: it passes on develop.
 - [ ] A pass from the base at or before the branch point still holds nothing back → `tests/test_look_full_read.py::test_a_pass_at_the_branch_point_does_not_hold_an_image_back` (unchanged guard).
 - [ ] Logic: the Stop hook and the pre-push carry take the same time on paths that did not change
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `38e253f67`.
+Result: Passed
+Evidence: Base develop `38e253f67`. Each fix has its failing test in an earlier commit: the Markdown tests failed 4 of 63 on the old `screen_neutral` (README dirty, and README.md, docs/guide.md and packages/api/README.md refused); the carry and challenge tests failed 9 of 51 on the old code (no carried findings record, "no findings record at this head", and `host_review` returned "not started"); the capture-count case with README.md failed alone while its `src/form.ts` case passed. The fold guards passed on the old code, as guards.
 Execution: one builder; plan, then for each fix a failing test commit and the fix commit: `screen_neutral`, then `carried_record` and the dispute read, then the challenge start; then the rule text, its Reader and its agent case.
 
 ## Risks + recovery
