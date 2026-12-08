@@ -52,6 +52,8 @@ class Semgrep:
         self.errors: list[JsonValue] = []
         self.late: set[str] = set()
         self.unnamed = False
+        self.log = "Scan Status\nScan Summary\n"
+        self.code = 0
         self.packs = {"p/python": b"rules one"}
         self.tool = "tool one"
         self.fetched = 0
@@ -112,8 +114,8 @@ class Semgrep:
         path = directory / command[command.index("--output") + 1]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(document))
-        log.write("Scan Status\nScan Summary\n")
-        return SimpleNamespace(returncode=1 if self.findings else 0)
+        log.write(self.log)
+        return SimpleNamespace(returncode=1 if self.findings else self.code)
 
     def run(self, runner: ModuleType) -> bool:
         group: Group = {"path": ".", "checks": [SECURITY]}
@@ -659,5 +661,19 @@ def test_a_run_with_a_time_out_that_names_no_file_records_nothing(
     semgrep.unnamed = True
     assert semgrep.run(runner)
     semgrep.unnamed = False
+    assert not semgrep.run(runner)
+    assert semgrep.excluded() == []
+
+
+@pytest.mark.parametrize("fault", ["refused log", "non-zero exit"])
+def test_a_run_that_failed_with_a_clean_report_for_another_reason_records_nothing(
+    runner: ModuleType, semgrep: Semgrep, fault: str
+) -> None:
+    if fault == "refused log":
+        semgrep.log = "Scan Status\nScan Summary\nsemgrep-core rule validation failed\n"
+    else:
+        semgrep.code = 2
+    assert semgrep.run(runner)
+    semgrep.log, semgrep.code = "Scan Status\nScan Summary\n", 0
     assert not semgrep.run(runner)
     assert semgrep.excluded() == []
