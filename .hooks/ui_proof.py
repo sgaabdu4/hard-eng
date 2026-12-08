@@ -404,7 +404,7 @@ def off_surface(captured: str, routes: Sequence[str]) -> bool:
     return bool(routes) and not any(on_route(captured, route) for route in routes)
 
 
-def _stem(record: dict[str, object]) -> str:
+def _stem(record: Mapping[str, object]) -> str:
     name = CAPTURE_NAME.fullmatch(str(record["image"]))
     return name[1] if name else str(record["image"])
 
