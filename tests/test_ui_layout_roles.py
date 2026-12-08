@@ -403,7 +403,26 @@ def test_two_frames_of_one_language_that_do_not_render_each_other_keep_the_role_
             ("AppPage", "WidePage"),
         ),
         ("dart one file", {f"{DART}pages.dart": pages}, ("AppPage", "WidePage")),
+        (
+            "two entries",
+            {
+                f"{WEB}PageFrame.tsx": WEB_FRAME,
+                "web/components/admin/AdminPage.tsx": "export function AdminPage() {\n  return <main />\n}\n",
+            },
+            ("AdminPage", "PageFrame"),
+        ),
     ):
         found = frame_lines(tmp_path / case.replace(" ", "-"), files)
         assert len(found) == 1, (case, found)
         assert all(part in found[0] for part in parts), (case, found)
+
+
+def test_a_static_call_on_the_frame_reads_as_a_render(tmp_path: Path) -> None:
+    """HE-UI-SOURCE (#991) limit: without types, a Dart named constructor and a static call look the same, so a page that only calls `AppPage.of(` counts as built on the frame and no role finding shows."""
+    files = {
+        f"{DART}app_page.dart": APP_PAGE,
+        f"{DART}wide_page.dart": dart_page(
+            "WidePage", "Text(AppPage.of(context).title)"
+        ),
+    }
+    assert frame_lines(tmp_path / "static-call", files) == []
