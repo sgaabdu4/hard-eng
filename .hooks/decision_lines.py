@@ -12,7 +12,8 @@ NOT_GIVEN = re.compile(
     re.IGNORECASE,
 )
 SEGMENT = r"[\w\-\[\]%]+(?:\.[\w\-\[\]%]+)*"
-DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])(/(?:{SEGMENT}(?:/{SEGMENT})*)?)")
+ROUTE_PATH = rf"/(?:{SEGMENT}(?:/{SEGMENT})*)?"
+DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])({ROUTE_PATH}(?:#{ROUTE_PATH})?)")
 
 
 QUOTED = re.compile(r"`([^`]+)`|\"([^\"]+)\"|“([^”]+)”")
