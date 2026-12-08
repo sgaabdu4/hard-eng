@@ -84,6 +84,30 @@ def test_update_pr_refuses_an_update_branch_with_project_commits_under_its_updat
     assert gh.calls == []
 
 
+def test_update_pr_no_merge_from_a_detached_base_checkout_names_the_project_commits_on_origin(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target, named = feature_based_update(feature, monkeypatch)
+    git(target, "push", "-q", "--no-verify", "origin", BRANCH)
+    pushed = remote_branch(feature[2])
+    git(target, "switch", "-q", "--detach", "origin/main")
+    git(target, "branch", "-D", BRANCH)
+    capsys.readouterr()
+    assert publish(target, monkeypatch, merge=False) == 1
+    printed = capsys.readouterr().out
+    assert f"origin/{BRANCH} holds commits under its update commit" in printed
+    for line in named:
+        assert f"\n  {line}\n" in printed
+    *commands, last = STEP.findall(printed)
+    assert last == update_runner.UPDATE_COMMAND
+    assert commands[-1] == f"git push origin --delete {BRANCH}"
+    assert remote_branch(feature[2]) == pushed
+    assert gh.calls == []
+
+
 def fix_on_a_moved_base(target: Path, remote: Path) -> None:
     fix_update_branch(target)
     other = other_checkout(target, remote)
