@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import ui_tokens
 import ui_whole
 from conftest import init
 from ui_library import expected_index, index_text
@@ -21,8 +22,9 @@ THEME = (
     "    static let roundedSm: CGFloat = 4\n    static let roundedMd: CGFloat = 8\n"
     "    static let contentMax: CGFloat = 384\n}\n"
 )
+THEME_NAME = "Sources/App/Theme.swift"
 NATIVE = {
-    "Sources/App/Theme.swift": THEME,
+    THEME_NAME: THEME,
     "Sources/App/Card.swift": "import AppKit\n\nfinal class Card: NSView {}\n",
     "Sources/App/Menu.swift": "import AppKit\n\nfinal class Menu: NSMenu {}\n",
 }
@@ -88,13 +90,17 @@ def test_a_ui_language_with_no_token_reader_skips_only_the_compare(
     assert not [line for line in found if "missing from the token files" in line]
 
 
+@pytest.mark.parametrize(
+    "stylesheet", [{}, {"src/App.css": ".app {\n  display: grid;\n}\n"}]
+)
 def test_a_web_project_with_no_token_file_still_fails_the_compare(
-    tmp_path: Path,
+    tmp_path: Path, stylesheet: dict[str, str]
 ) -> None:
     files = {
         "DESIGN.md": DESIGN,
         "src/ui/Card.tsx": "export function Card() { return null; }\n",
         "src/App.tsx": "export function App() { return null; }\n",
+        **stylesheet,
     }
     found = findings(tmp_path, files, ["src/**"], ["src/ui/*"])
     assert [line for line in found if "missing from the token files" in line] == (
@@ -102,10 +108,27 @@ def test_a_web_project_with_no_token_file_still_fails_the_compare(
     )
 
 
-def test_a_reader_language_added_to_the_one_list_ends_the_skip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+READ_FORM = (
+    "enum Theme {\n"
+    '    static let spacingXs = "2px"\n    static let spacingSm = "4px"\n'
+    '    static let spacingMd = "6px"\n    static let spacingLg = "8px"\n}\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("Sources/App/Theme.swift", []), ("Sources/App/Spacing.swift", LENGTH_LINES)],
+)
+def test_a_reader_language_added_to_the_one_list_ends_the_skip_and_reads_only_the_theme_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, expected: list[str]
 ) -> None:
+    """With `.swift` in the reader list, the skip ends and only a theme file joins the compare, so neither caller can keep its own list."""
     monkeypatch.setattr(
-        ui_whole, "TOKEN_LANGUAGES", (*ui_whole.TOKEN_LANGUAGES, ".swift")
+        ui_tokens,
+        "TOKEN_READER_SUFFIXES",
+        (*ui_tokens.TOKEN_READER_SUFFIXES, ".swift"),
     )
-    assert native(tmp_path) == LENGTH_LINES
+    files = {key: text for key, text in NATIVE.items() if key != THEME_NAME}
+    files |= {name: READ_FORM, "DESIGN.md": DESIGN}
+    found = findings(tmp_path, files, ["Sources/App/*"], ["Sources/App/Card.swift"])
+    assert found == expected
