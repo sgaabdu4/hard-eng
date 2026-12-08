@@ -293,7 +293,7 @@ def next_step(root: Path) -> str:
         where = f"The Hard Eng update PR {pull.get('url')} is failing, and origin/{UPDATE_BRANCH}"
         remote = f"refs/remotes/origin/{UPDATE_BRANCH}"
         if fetch_update_branch(root) and (
-            note := project_commit_note(root, tip, remote, where)
+            note := project_commit_note(root, branch_commits(root, tip, remote), where)
         ):
             return note
         return f"The Hard Eng update PR {pull.get('url')} is failing: fix it first. {fix_steps(root)}"
@@ -379,22 +379,31 @@ def generated(subject: str, files: list[str]) -> bool:
     return SOURCE_FILE in files or subject == REPAIR_SUBJECT
 
 
-def project_commits(root: Path, tip: str, branch: str) -> list[str]:
-    """The branch's commits under its oldest generated update commit, newest first, as `short subject`; the update's own fixes sit above that commit."""
+def branch_commits(
+    root: Path, tip: str, branch: str, *marks: str
+) -> list[tuple[str, str, list[str]]]:
+    """The commits on `branch` and not on `tip`, oldest first, as (`<mark><short> <subject>`, subject, files); with `--cherry-mark`, `=` marks one whose patch `tip` holds."""
     listing = git_lines(
         root,
         "log",
         "--reverse",
         "--topo-order",
-        "--format=%x01%h %s%x1f%s",
+        "--right-only",
+        *marks,
+        "--format=%x01%m%h %s%x1f%s",
         "--name-only",
-        f"{tip}..{branch}",
+        f"{tip}...{branch}",
     )
+    return listed_commits(listing or [])
+
+
+def project_commits(commits: list[tuple[str, str, list[str]]]) -> list[str]:
+    """The commits under the oldest generated update commit, newest first, as `short subject`; the update's own fixes sit above that commit."""
     under: list[str] = []
-    for line, subject, files in listed_commits(listing or []):
+    for line, subject, files in commits:
         if generated(subject, files):
             break
-        under.insert(0, line)
+        under.insert(0, line[1:])
     return under
 
 
@@ -408,10 +417,13 @@ def fetch_update_branch(root: Path) -> bool:
 
 
 def project_commit_note(
-    root: Path, tip: str, branch: str, where: str, fetch: bool = False
+    root: Path,
+    listed: list[tuple[str, str, list[str]]],
+    where: str,
+    fetch: bool = False,
 ) -> str | None:
-    """Name the project commits under the update commit of `branch`, and the steps that keep them and build the update from the base again; `fetch` first reads whether origin holds them."""
-    commits = project_commits(root, tip, branch)
+    """Name the project commits under the update commit in a `branch_commits` listing, and the steps that keep them and build the update from the base again; `fetch` first reads whether origin holds them."""
+    commits = project_commits(listed)
     if not commits:
         return None
     newest = commits[0].split(" ", 1)[0]
@@ -492,10 +504,9 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
             return tip[0]
         strays = on_no_other_branch(root, strays)
     if strays:
+        listed = branch_commits(root, f"origin/{base}", remote)
         print(
-            project_commit_note(
-                root, f"origin/{base}", remote, f"origin/{UPDATE_BRANCH}"
-            )
+            project_commit_note(root, listed, f"origin/{UPDATE_BRANCH}")
             or refusal(strays)
         )
         return None
@@ -736,13 +747,12 @@ def publish(root: Path, merge: bool = True) -> int:
         ):
             revision = None
     branch = f"refs/heads/{UPDATE_BRANCH}"
-    subjects = git_lines(
-        root, "log", "--format=%s", "--right-only", "--cherry-pick", f"{tip}...{branch}"
-    )
+    listed = branch_commits(root, tip, branch, "--cherry-mark")
+    subjects = [subject for line, subject, _ in listed if not line.startswith("=")]
     # A merged repair is neither built on the current base nor still open.
     repair = (
         revision == current
-        and REPAIR_SUBJECT in (subjects or [])
+        and REPAIR_SUBJECT in subjects
         and not landed(root, tip, branch)
         and (
             git_lines(root, "merge-base", "--is-ancestor", tip, branch) is not None
@@ -754,7 +764,7 @@ def publish(root: Path, merge: bool = True) -> int:
             f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
         )
         return 0
-    if note := project_commit_note(root, tip, branch, UPDATE_BRANCH, fetch=True):
+    if note := project_commit_note(root, listed, UPDATE_BRANCH, fetch=True):
         print(note)
         return 1
     lease, fetched = push_lease(root, base, revision != current)
