@@ -2,6 +2,7 @@
 
 import posixpath
 import re
+from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
 LAYERS = ("atom", "molecule", "organism", "template")
@@ -281,21 +282,19 @@ def near_copy_findings(texts: dict[str, str], library: list[str]) -> list[str]:
 def layer_import_findings(
     texts: dict[str, str],
     library: list[str],
-    index_layers: dict[str, str],
+    index_layers: dict[tuple[str, str], str],
 ) -> list[str]:
     """Fail when a lower atomic layer in `ui_library` imports a higher atomic layer."""
     from ui_library import library_parts
-    from ui_whole import inside
 
     known = set(texts)
     file_layer: dict[str, str] = {}
     for name, text in texts.items():
-        if not inside(name, library):
+        entry = next((item for item in library if fnmatchcase(name, item)), None)
+        parts = library_parts(name, text) if entry is not None else []
+        if entry is None or not parts:
             continue
-        parts = library_parts(name, text)
-        if not parts:
-            continue
-        layer = index_layers.get(parts[0]) or part_layer(name, parts[0], text)
+        layer = index_layers.get((entry, parts[0])) or part_layer(name, parts[0], text)
         if layer in LAYER_ORDER:
             file_layer[name] = layer
     found: list[str] = []
