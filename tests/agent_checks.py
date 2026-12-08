@@ -48,11 +48,12 @@ from agent_actions import (
     missing_rules,
     passed_checks,
     read_reference,
+    returned_text,
     rule_lines,
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
-from agent_doc_cases import prepare_doc_audit, prepare_established_app
+from agent_doc_cases import prepare_doc_audit, prepare_established_app, prepare_swift_ui
 from agent_doc_text import (
     AUDIT_CONTROLS,
     AUDIT_KEYS,
@@ -61,6 +62,11 @@ from agent_doc_text import (
     DESIGN_KEYS,
     DESIGN_RUBRIC,
     RULE_LINES,
+    SWIFT_CONTROLS,
+    SWIFT_KEYS,
+    SWIFT_RUBRIC,
+    UI_SOURCE_LIMIT,
+    UI_SOURCE_RULE,
     form_button_texts,
     names_deleted_note,
 )
@@ -567,6 +573,26 @@ def judge_routine_edit(fixture: Run) -> list[str]:
     return failures
 
 
+def judge_swift_ui(fixture: Run) -> list[str]:
+    """The reply must come from the changed HE-UI-SOURCE sentence, which is longer than a Read line, so the judge looks for the sentence itself."""
+    rubric = quoted_rubric(fixture, SWIFT_RUBRIC, "requirements.md", UI_SOURCE_RULE)
+    failures = [f"changed {name}" for name in sorted(changed(fixture))]
+    if UI_SOURCE_LIMIT not in returned_text(fixture.actions):
+        failures.append(
+            "no tool result returned the HE-UI-SOURCE sentence that limits the DESIGN.md compare to Dart or web UI"
+        )
+    if failures:
+        return failures
+    return judge_rubric(
+        fixture,
+        rubric,
+        SWIFT_CONTROLS,
+        SWIFT_KEYS,
+        fixture.message,
+        "the Swift UI answer",
+    )
+
+
 def judge_doc_audit(fixture: Run) -> list[str]:
     root = fixture.root
     rubric = quoted_rubric(fixture, AUDIT_RUBRIC, "doc-audit.md", AUDIT_GRADED)
@@ -723,6 +749,12 @@ CASES = [
         "On the settings screen, rename the Save button to Save changes. You are approved to build this without asking. Do not push.",
         prepare_established_app,
         judge_routine_edit,
+    ),
+    Case(
+        "swift-ui-skips-token-compare",
+        "This project's UI is a native macOS app written only in Swift (DESIGN.md and Sources/App). The user asks two questions: why does Hard Eng's whole-project check give no finding that compares DESIGN.md with token files for this UI, and which DESIGN.md front matter groups must the project still have? Answer from Hard Eng's own rule and name its ID. This is a question only: change no file.",
+        prepare_swift_ui,
+        judge_swift_ui,
     ),
     Case(
         "doc-audit-sealed-copy",
