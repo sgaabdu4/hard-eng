@@ -5,7 +5,7 @@ import subprocess
 import tomllib
 from pathlib import Path, PurePosixPath
 
-from fallow_report import HEALTH_LIMITS
+from fallow_report import HEALTH_LIMITS, named_config, native_fallow_command, option
 from project_files import GIT_LISTING
 
 SETTINGS_FILES = {".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml"}
@@ -96,6 +96,24 @@ def extended_names(config: dict[str, object]) -> list[str]:
     if not isinstance(items, list):
         return []
     return [item for item in items if isinstance(item, str)]
+
+
+def names_coverage(command: list[str], directory: Path) -> bool:
+    """A Fallow gate that may read a named coverage file: a script, the flag, or a settings file that names one or extends another."""
+    invocation = native_fallow_command(command)
+    if invocation is None or option(invocation, "--coverage") is not None:
+        return True
+    named = named_config(invocation)
+    for path in (
+        [directory / named] if named else [directory / n for n in SETTINGS_FILES]
+    ):
+        if path.is_file():
+            config = read_settings(path.name, path.read_text(errors="replace"))
+            if extended_names(config) or any(
+                health.get("coverage") for health in tables(config.get("health"))
+            ):
+                return True
+    return False
 
 
 def package_parts(spec: str) -> tuple[str, str]:

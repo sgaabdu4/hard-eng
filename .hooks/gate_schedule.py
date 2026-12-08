@@ -250,10 +250,7 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     return any(path.is_relative_to(folder) for path in touched for folder in dirs)
 
 
-COVERAGE_READERS: dict[str, str | None] = {
-    "fallow": "--coverage",
-    "dart-decimate": None,
-}
+COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
 
 
 def reads_coverage(gate: Gate) -> bool:
@@ -261,12 +258,13 @@ def reads_coverage(gate: Gate) -> bool:
     return gate.get("report", {}).get("type") in COVERAGE_READERS
 
 
-def needs_coverage(gate: Gate) -> bool:
-    """A coverage reader that cannot estimate coverage, or whose command names the file."""
-    flag = COVERAGE_READERS.get(gate.get("report", {}).get("type", ""), "")
-    return flag is None or (
-        bool(flag) and any(word.partition("=")[0] == flag for word in gate["command"])
-    )
+def needs_coverage(gate: Gate, directory: Path) -> bool:
+    """A coverage reader that cannot run without the file the tests gate writes: Fallow estimates coverage unless it names one."""
+    if gate.get("report", {}).get("type") == "fallow":
+        from fallow_settings import names_coverage
+
+        return names_coverage(gate["command"], directory)
+    return reads_coverage(gate)
 
 
 def left_to_ci(gate: Gate) -> bool:

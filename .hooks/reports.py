@@ -119,7 +119,9 @@ def quick_groups(
     ]
     if not static:
         return chosen
-    kept, left = leave_out(chosen, needs_coverage)
+    kept, left = leave_out(
+        chosen, lambda group, gate: needs_coverage(gate, root / group["path"])
+    )
     if left:
         print(
             "Hard Eng: --static left out "
@@ -132,22 +134,25 @@ def quick_groups(
 
 
 def leave_out(
-    groups: list[Group], leaves: Callable[[Gate], bool]
+    groups: list[Group], leaves: Callable[[Group, Gate], bool]
 ) -> tuple[list[Group], list[tuple[Group, Gate]]]:
     """The groups without the gates that `leaves` matches, and those gates."""
-    left = [
-        (group, gate) for group in groups for gate in group["checks"] if leaves(gate)
-    ]
-    kept: list[Group] = [
-        {**group, "checks": [gate for gate in group["checks"] if not leaves(gate)]}
-        for group in groups
-    ]
+    left: list[tuple[Group, Gate]] = []
+    kept: list[Group] = []
+    for group in groups:
+        stays = []
+        for gate in group["checks"]:
+            if leaves(group, gate):
+                left.append((group, gate))
+            else:
+                stays.append(gate)
+        kept.append({**group, "checks": stays})
     return kept, left
 
 
 def leave_to_ci(groups: list[Group]) -> list[Group]:
     """The groups without the gates that CI runs; one printed line names those gates."""
-    kept, left = leave_out(groups, left_to_ci)
+    kept, left = leave_out(groups, lambda _, gate: left_to_ci(gate))
     if left:
         print(
             "Hard Eng: the full check is left to CI. These gates did not run here: "
