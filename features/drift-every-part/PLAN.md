@@ -23,7 +23,7 @@ Deliverables: None
 - #1034 N clashes cost N rounds; a part whose padding and gap both drift holds two clashes: In scope — A part whose padding and gap both drift gives one line that names both lengths
 - #1034 a third screen that draws the same part with a third value: Proposal — not built: the line names the first two screens that differ, so the third value shows after that clash is fixed; one line for each pair would print up to 121 lines for one part at one width when 22 screens split 11 against 11; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - Brief, a rule sentence that says the check names "the first" part: In scope — Rule text: no sentence to change
-- Brief, no real-project run, no push, no PR: Proposal — the builder runs none of them; the task owner runs the real-project run for the release group and ships the hotfix; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- Brief, no real-project run, no push, no PR: In scope — The builder runs no real-project run, push or PR
 
 ## Repository context
 
@@ -51,6 +51,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] The local UI proof gives every line and stops once → `tests/test_ui_drift.py::test_ship_refuses_drift_between_two_captured_screens`: it runs the needs path (`local_ui_proof_problem` to `needs_problem`, through `screens_problem`), not ship, with two drifted parts; before the fix it named only part A. Ship's `evidence_problem` (`.hooks/ui_proof.py:677`) returns the same `screens_problem` text, so it has no case of its own.
 - [x] The look record's measured verdict names every drifted part on one line → `tests/test_ui_drift.py::test_the_measured_verdict_fails_on_drift_and_names_both_images` (`.hooks/ui_proof.py`), with two drifted parts and no line break; before the fix it named only part A.
 - [x] Rule text: no sentence to change → N/A — a search of `.agents/skills` and `docs` for "first part", "same part" and "drift" found no sentence that says the check names the first part; `part-drift` in craft.md is the in-page rule.
+- [x] The builder runs no real-project run, push or PR → N/A — a stated limit of the brief ("No real-project run. No push, no PR: the task owner ships it."); the builder ran none of them.
 - [x] Logic: no drift takes the same time → N/A — timed, not a test: `drift_problem` on 66 records (22 screens at 3 widths, 40 parts each, 120 part groups), median of 5 calls, sides in turns under `nice -n 15`. No drift, round 1: develop 964 and 1,065 ms, head 943 and 820 ms; round 2: develop 693 and 104 ms, head 203 and 871 ms; the loops are the same, and the spread between runs of one side is machine noise. One drifted part in the last group in sort order: develop 789 and 926 ms, head 652 and 484 ms. One drifted part in the first group: develop 3.6 and 3.8 ms, because it stops there; head 791 and 667 ms, because it reads every group to name every drift. So a check with drift now costs what a check with no drift costs; the no-drift time is the upper limit. `hot-paths` on `.hooks/ui_drift.py` and `.hooks/ui_proof.py`: 0 findings.
 
 ## Baseline + execution
