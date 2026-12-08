@@ -650,8 +650,6 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
 
 def change_asks(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     """Write captures of 3 known commits that are not on the branch, and record each git command that capture_fresh runs from now on."""
-    import capture_fresh
-
     folder = root / ".hard-eng/browser"
     tree = git(root, "rev-parse", "HEAD~1^{tree}").strip()
     model = json.loads(next(folder.glob("*.json")).read_text())
@@ -659,6 +657,13 @@ def change_asks(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         made = git(root, "commit-tree", tree, "-m", f"side {index}").strip()
         record = model | {"image": f"side{index}.png", "sha256": f"{index:064x}"}
         (folder / f"side{index}.json").write_text(json.dumps(record | {"commit": made}))
+    return git_asks(monkeypatch)
+
+
+def git_asks(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Record the first two words of each git command that capture_fresh runs from now on."""
+    import capture_fresh
+
     asked: list[list[str]] = []
     real_run = subprocess.run
 
@@ -709,3 +714,44 @@ def test_the_pre_push_check_asks_git_once_for_the_changes_of_its_known_capture_c
     asked = change_asks(root, monkeypatch)
     assert push_check(gate_runner, root, monkeypatch) == 0
     assert asked.count(["git", "diff"]) + asked.count(["git", "diff-tree"]) == 1
+
+
+@pytest.mark.parametrize("changed", ["src/App.tsx", "widgets", "features/c/shot.png"])
+def test_a_batched_change_query_counts_only_the_captures_whose_screen_files_did_not_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    import capture_fresh
+    from test_capture_freshness import ui_repo, write_capture
+    from ui_proof import browser_record_files
+
+    root = ui_repo(tmp_path)
+    (root / ".gitmodules").write_text(
+        '[submodule "widgets"]\n\tpath = widgets\n\turl = ./w\n\tignore = all\n'
+    )
+    (root / "features/c").mkdir(parents=True)
+    (root / "features/c/PLAN.md").symlink_to("../a/PLAN.md")
+    git(root, "add", ".gitmodules", "features/c/PLAN.md")
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},widgets")
+    git(root, "commit", "-qm", "pin")
+    first = git(root, "rev-parse", "HEAD").strip()
+    write_capture(root, "first")
+    if changed == "widgets":
+        git(root, "update-index", "--cacheinfo", f"160000,{'2' * 40},widgets")
+    else:
+        (root / changed).write_text("changed\n")
+        git(root, "add", changed)
+    git(root, "commit", "-qm", "a screen change")
+    second = git(root, "rev-parse", "HEAD").strip()
+    write_capture(root, "second", image=lambda width: f"second-{width}".encode())
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests/test_app.py").write_text("def test_n() -> None: ...\n")
+    git(root, "add", "tests/test_app.py")
+    git(root, "commit", "-qm", "a test")
+    head = git(root, "rev-parse", "HEAD").strip()
+    asked = git_asks(monkeypatch)
+    current = ui_drift.current_records(root, head, root)
+    stale = next(r for _, r in browser_record_files(root) if r["commit"] == first)
+    assert [record["commit"] for record in current] == [second] * 3
+    assert changed in capture_fresh.not_current_reason(root, stale, head)
+    assert asked.count(["git", "diff"]) == 0
+    assert asked.count(["git", "diff-tree"]) == 1
