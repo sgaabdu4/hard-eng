@@ -183,7 +183,7 @@ def locate(
 
 def measured_lines(root: Path, digest: str, key: str) -> list[str]:
     """The decided facts of the measured element, one line for each kind, as the facts list shows them."""
-    values = look.recorded_measured(root, digest)
+    values = look.measured_of(look.capture_records(root), digest)
     return [
         f"- {kind}: {fact.why}"
         for kind, build in FACTS.items()
