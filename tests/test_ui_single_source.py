@@ -542,8 +542,8 @@ def test_one_library_part_per_fixed_control(tmp_path: Path) -> None:
         "export const ErrorMessage = () => null;\n"
     )
     message = refusal(root)
-    assert "empty state: 2 library parts (EmptyState, TileEmptyState)" in message
-    assert "error message: 2 library parts (ErrorMessage, FieldError)" in message
+    assert "empty state: 2 web library parts (EmptyState, TileEmptyState)" in message
+    assert "error message: 2 web library parts (ErrorMessage, FieldError)" in message
     assert "password field" not in message
 
 
@@ -698,7 +698,7 @@ def test_flutter_red_then_fixed(tmp_path: Path) -> None:
     )
     for line in (
         "a token colour #abcdef is missing from DESIGN.md",
-        "empty state: 2 library parts (EmptyState, TileEmptyState)",
+        "empty state: 2 Dart library parts (EmptyState, TileEmptyState)",
         "app/lib/other/hidden.dart: a component file outside ui_paths",
         "UI-LIBRARY.md lists Ghost, which no library file holds",
     ):

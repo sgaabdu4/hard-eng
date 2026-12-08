@@ -52,17 +52,25 @@ DART_PART = re.compile(
 FILE_PARTS = (".vue", ".svelte", ".astro")
 
 
-def library_parts(name: str, text: str) -> list[str]:
-    stem = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-    if name.endswith(FILE_PARTS):
-        return [stem]
+JSX_TAG = re.compile(r"<([A-Z]\w*)")
+CALL = re.compile(r"(?<![\w$.])([A-Z]\w*)\s*\(")
+
+
+def _declarations(name: str) -> re.Pattern[str] | None:
     if name.endswith((".tsx", ".jsx")):
-        return COMPONENT_EXPORT.findall(text)
+        return COMPONENT_EXPORT
     if name.endswith((".js", ".ts")):
-        return SCRIPT_EXPORT.findall(text)
+        return SCRIPT_EXPORT
     if name.endswith(".dart"):
-        return DART_PART.findall(text)
-    return []
+        return DART_PART
+    return None
+
+
+def library_parts(name: str, text: str) -> list[str]:
+    if name.endswith(FILE_PARTS):
+        return [name.rsplit("/", 1)[-1].rsplit(".", 1)[0]]
+    pattern = _declarations(name)
+    return pattern.findall(text) if pattern else []
 
 
 LANGUAGES = {".dart": "Dart", ".swift": "native", ".kt": "native"}
@@ -79,12 +87,15 @@ def parts_by_language(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
 
 def part_findings(files: dict[str, str]) -> list[str]:
     by_language = parts_by_language(files)
-    return [
+    found = [
         f"UI library: {len(names)} library files hold a part named {part} ({', '.join(names)}). Merge them into one part or rename one"
         for language in sorted(by_language)
         for part, names in sorted(by_language[language].items())
         if len(names) > 1
-    ] + role_findings([part for parts in by_language.values() for part in parts])
+    ]
+    for language, parts in sorted(by_language.items()):
+        found += _role_findings(language, parts, files)
+    return found
 
 
 def _layout_role_of(part: str) -> str | None:
@@ -96,25 +107,60 @@ def _layout_role_of(part: str) -> str | None:
     return best[1] if best else None
 
 
-def role_findings(parts: list[str]) -> list[str]:
-    found = []
-    for role, words in CONTROL_ROLES.items():
-        holders = sorted(
-            {part for part in parts if any(word in part for word in words)}
-        )
-        if len(holders) > 1:
-            found.append(
-                f"{role}: {len(holders)} library parts ({', '.join(holders)}). Keep one part for this control"
-            )
-    by_layout: dict[str, set[str]] = {}
+def _role_holders(parts: dict[str, list[str]]) -> list[tuple[str, str, list[str]]]:
+    by_layout: dict[str, list[str]] = {}
     for part in parts:
         if role := _layout_role_of(part):
-            by_layout.setdefault(role, set()).add(part)
-    for role in LAYOUT_ROLES:
-        holders = sorted(by_layout.get(role, ()))
-        if len(holders) > 1:
+            by_layout.setdefault(role, []).append(part)
+    return [
+        (role, "control", sorted(p for p in parts if any(w in p for w in words)))
+        for role, words in CONTROL_ROLES.items()
+    ] + [
+        (role, "layout role", sorted(by_layout.get(role, []))) for role in LAYOUT_ROLES
+    ]
+
+
+def _file_renders(name: str, text: str, render: re.Pattern[str]) -> dict[str, set[str]]:
+    from ui_exempt import COMMENT
+
+    code = COMMENT.sub(lambda hit: '""' if hit["string"] else "", text)
+    pattern = _declarations(name)
+    hits = list(pattern.finditer(code)) if pattern else []
+    if len(hits) < 2:
+        names = set(render.findall(code))
+        return {part: names for part in library_parts(name, text)}
+    cuts = [0, *(hit.start() for hit in hits[1:]), len(code)]
+    found: dict[str, set[str]] = {}
+    for index, hit in enumerate(hits):
+        found.setdefault(hit[1], set()).update(
+            render.findall(code, cuts[index], cuts[index + 1])
+        )
+    return found
+
+
+def _role_findings(
+    language: str, parts: dict[str, list[str]], files: dict[str, str]
+) -> list[str]:
+    render = JSX_TAG if language == "web" else CALL
+    file_renders: dict[str, dict[str, set[str]]] = {}
+
+    def builds_on(part: str, holders: set[str]) -> bool:
+        for name in parts[part]:
+            if name not in file_renders:
+                file_renders[name] = _file_renders(name, files[name], render)
+            if (file_renders[name].get(part, set()) & holders) - {part}:
+                return True
+        return False
+
+    found = []
+    for role, kind, holders in _role_holders(parts):
+        if len(holders) < 2:
+            continue
+        holder_set = set(holders)
+        kept = [part for part in holders if not builds_on(part, holder_set)]
+        if len(kept) > 1:
             found.append(
-                f"{role}: {len(holders)} library parts ({', '.join(holders)}). Keep one part for this layout role"
+                f"{role}: {len(kept)} {language} library parts ({', '.join(kept)}). Keep one part for this {kind}"
             )
     return found
 
