@@ -293,3 +293,25 @@ def test_a_layer_set_by_hand_on_a_row_that_names_its_file_drives_the_layer_impor
     found = layer_import_findings(texts, library, read_index_layers(moved))
     assert len(found) == 1
     assert "src/ui/Badge.tsx (atom) imports src/ui/a/Chip.tsx (organism)" in found[0]
+
+
+def test_a_layer_set_by_hand_under_the_first_of_two_overlapping_entries_drives_the_layer_import_check() -> (
+    None
+):
+    """HE-UI-SOURCE: a file under two overlapping entries is listed under the first, and its hand-set layer there drives the layer import check."""
+    from ui_atomic import layer_import_findings
+
+    texts = {
+        "src/ui/Badge.tsx": "import { Field } from './forms/Field'\nexport function Badge() { return <Field /> }\n",
+        "src/ui/forms/Field.tsx": "export function Field() { return <span /> }\n",
+    }
+    library = ["src/ui/**", "src/ui/forms/*"]
+    index = index_text(texts, library, {})
+    assert layer_import_findings(texts, library, read_index_layers(index)) == []
+    moved = index.replace("- `Field` — \n", "\n### organism\n- `Field` — \n")
+    assert moved != index
+    found = layer_import_findings(texts, library, read_index_layers(moved))
+    assert len(found) == 1
+    assert (
+        "src/ui/Badge.tsx (atom) imports src/ui/forms/Field.tsx (organism)" in found[0]
+    )
