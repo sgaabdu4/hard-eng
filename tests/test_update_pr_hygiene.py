@@ -308,7 +308,9 @@ def test_the_update_push_worktree_is_prepared_once_with_no_post_checkout_run(
     assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
 
 
-@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative-untracked"])
+@pytest.mark.parametrize(
+    "relative", [False, True], ids=["absolute", "relative-untracked"]
+)
 def test_a_hook_that_only_the_caller_finds_judges_the_update_push_with_the_updates_own_code(
     feature: tuple[Path, Path, Path],
     gh: FakeGh,

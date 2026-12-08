@@ -435,7 +435,10 @@ def project_commit_note(
     remote = f"refs/remotes/origin/{UPDATE_BRANCH}"
     local = holds(root, newest, UPDATE_REF)
     pushed = (not fetch or fetch_update_branch(root)) and holds(root, newest, remote)
-    held = [(UPDATE_BRANCH, UPDATE_REF, local), (f"origin/{UPDATE_BRANCH}", remote, pushed)]
+    held = [
+        (UPDATE_BRANCH, UPDATE_REF, local),
+        (f"origin/{UPDATE_BRANCH}", remote, pushed),
+    ]
     tips = [
         (name, (git_lines(root, "rev-parse", "--short", ref) or [ref])[0])
         for name, ref, deleted in held
@@ -468,7 +471,11 @@ def project_commit_note(
     )
     names = "".join(f"\n  {line}" for line in commits)
     fixes = "".join(f"\n  {line}" for line in reversed(above))
-    also = f"\nIt also holds these commits above its update commit:{fixes}" * bool(above)
+    also = (
+        f"\nIt also holds these commits above its update commit:{fixes}"
+        if above
+        else ""
+    )
     numbered = "".join(f"\n{number}. {step}." for number, step in enumerate(steps, 1))
     return (
         f"{where} holds commits under its update commit that are not part of the update:{names}\n"
