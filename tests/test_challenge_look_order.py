@@ -16,6 +16,7 @@ from test_challenge_host import ASKER, PLAIN, session
 from test_look import look_project as make_look_project
 
 SCREEN = "app/page.tsx"
+HOLD = "commit its fixes only after this review ends"
 look_project = pytest.fixture(make_look_project)
 
 
@@ -59,6 +60,10 @@ def look_notices(shown: str) -> list[str]:
     return [line for line in shown.splitlines() if "`look` has no clean record" in line]
 
 
+def holds_fix_commits(notice: str) -> bool:
+    return 0 <= notice.find(HOLD) < notice.find("Commit the fixes")
+
+
 @pytest.mark.parametrize("record", [None, "findings"])
 def test_a_branch_that_changes_screens_starts_its_review_and_says_look_must_still_pass(
     branch: Path,
@@ -79,6 +84,7 @@ def test_a_branch_that_changes_screens_starts_its_review_and_says_look_must_stil
     [notice] = look_notices(shown)
     assert SCREEN in notice
     assert "still has to pass" in notice
+    assert holds_fix_commits(notice)
 
 
 def test_the_asking_session_gets_the_review_line_and_the_look_notice(
@@ -95,6 +101,7 @@ def test_the_asking_session_gets_the_review_line_and_the_look_notice(
     assert "challenge --task" in shown
     [notice] = look_notices(shown)
     assert "still has to pass" in notice
+    assert holds_fix_commits(notice)
 
 
 def test_ship_still_refuses_the_head_whose_review_started_before_a_clean_look(
