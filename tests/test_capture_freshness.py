@@ -12,14 +12,29 @@ from types import FrameType, ModuleType
 
 import capture_fresh
 import local_ui_proof
+import look
 import pytest
 import ui_measure
 import ui_proof
 from conftest import SOURCE, commit, git, init
 from test_browser import session
-from test_local_ui_proof import clear_ci, pre_push_snapshot, web_change_repo
+from test_local_ui_proof import (
+    clear_ci,
+    pre_push_snapshot,
+    web_change_repo,
+    write_clean_browser,
+)
 from test_look import good_answer, install_agent, look_project, run_look
-from test_ui_quality import REAL_UX, UNCHANGED_UX, write_look
+from test_look_carry import capture_reads
+from test_push_text_checks import push_check
+from test_ui_quality import (
+    REAL_UX,
+    UNCHANGED_UX,
+    full_ship,
+    look_record,
+    ready,
+    write_look,
+)
 from tool_setup import TOOL_OWNER
 from ui_capture import capture
 
@@ -675,6 +690,15 @@ def test_each_changed_file_of_a_pair_of_commits_is_judged_once_for_all_its_captu
     write_capture(root, "first")
     write_capture(root, "second")
     head = change(root, {"README.md": "# App, with usage\n", "tests/test_page.py": ""})
+    judged = judgements(monkeypatch)
+    records = [record for _, record in ui_proof.browser_record_files(root)]
+    assert len(records) == 6
+    assert all(capture_fresh.capture_current(root, record, head) for record in records)
+    assert sorted(judged) == ["README.md", "tests/test_page.py"]
+
+
+def judgements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each changed file that capture_fresh judges, in order."""
     judged: list[str] = []
     real = capture_fresh.screen_neutral
 
@@ -683,7 +707,63 @@ def test_each_changed_file_of_a_pair_of_commits_is_judged_once_for_all_its_captu
         return real(name, patterns, folders)
 
     monkeypatch.setattr(capture_fresh, "screen_neutral", counted)
-    records = [record for _, record in ui_proof.browser_record_files(root)]
-    assert len(records) == 6
-    assert all(capture_fresh.capture_current(root, record, head) for record in records)
-    assert sorted(judged) == ["README.md", "tests/test_page.py"]
+    return judged
+
+
+def other_records(root: Path, earlier: str) -> list[Path]:
+    """Capture sets of other images, half at `earlier` and half at commits git does not know, and three look records of `earlier` whose images each need a carry check; returns every record file."""
+    folder = root / ".hard-eng/browser"
+    model = json.loads(next(folder.glob("*.json")).read_text())
+    for index in range(10):
+        commit_id = earlier if index % 2 else f"{index:040x}"
+        for width in WIDTHS:
+            name = f"old{index}-{width}"
+            digest = f"{index:032x}{width:032x}"
+            (folder / f"{name}.json").write_text(
+                json.dumps(
+                    model
+                    | {"image": f"{name}.png", "sha256": digest, "commit": commit_id}
+                )
+            )
+    for index in range(3):
+        digests = [f"{index:032x}{width:032x}" for width in WIDTHS]
+        images = [
+            {"name": f"image-{n}.png", "sha256": d, "read": True, "inputs": "old"}
+            for n, d in enumerate(digests, 1)
+        ]
+        path = look.record_path(root, earlier, digests)
+        path.write_text(json.dumps(look_record(earlier, b"") | {"images": images}))
+    looks = look.record_path(root, earlier, []).parent
+    return [*folder.glob("*.json"), *looks.glob("*.json")]
+
+
+def test_a_ready_check_reads_each_record_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = full_ship(tmp_path, monkeypatch)
+    files = other_records(
+        fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip()
+    )
+    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    judged = judgements(monkeypatch)
+    ready(fixture.root, fixture)
+    assert reads == dict.fromkeys(map(str, files), 1)
+    assert judged and len(judged) == len(set(judged))
+
+
+def test_the_pre_push_check_reads_each_record_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy primary.\n")
+    head = git(root, "rev-parse", "HEAD").strip()
+    after = write_clean_browser(root, route="/account")
+    write_look(root, head, after, design_doc=look.design_hash(root))
+    files = other_records(root, git(root, "rev-parse", "HEAD~1").strip())
+    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    judged = judgements(monkeypatch)
+    assert push_check(gate_runner, root, monkeypatch) == 0
+    assert reads == dict.fromkeys(map(str, files), 1)
+    assert judged and len(judged) == len(set(judged))
