@@ -167,9 +167,12 @@ def not_ready(
 
 
 def look_notice(root: Path, base: str | None) -> None:
-    """Say, as the review starts, that `look` still has to pass for HEAD; the review does not wait for it, and a look fix gets a review of its own commits."""
+    """Say, as the review starts, that `look` still has to pass for HEAD; the review does not wait for it, a commit during the review voids it, and a look fix gets a review of its own commits."""
     if problem := look_first(root, base):
-        print(f"Look still has to pass, at the same time as this review: {problem}.")
+        print(
+            "Look still has to pass, at the same time as this review; commit its fixes "
+            f"only after this review ends, since a commit voids a running review: {problem}."
+        )
 
 
 def look_first(root: Path, base: str | None) -> str:
