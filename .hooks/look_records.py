@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from challenge import RESETS, git_text, store
+from challenge import branch_reflog, git_text, store
 from decision_lines import DECISION_ROUTE
 from look_answer import (
     KIND_TAG,
@@ -199,19 +199,7 @@ def carried_record(
 
 def branch_heads(root: Path, head: str, ref: str = "") -> set[str]:
     """The commits that the branch `ref` (default: the checked-out branch) has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
-    try:
-        ref = ref or "refs/heads/" + git_text(
-            root, "symbolic-ref", "--short", "-q", "HEAD"
-        )
-        entries = git_text(root, "reflog", "--format=%H%x00%gs", ref).splitlines()
-    except subprocess.CalledProcessError:
-        return set()
-    heads: set[str] = set()
-    for entry in entries:
-        commit, _, subject = entry.partition("\0")
-        heads.add(commit)
-        if subject.startswith(RESETS):
-            break
+    heads = {commit for commit, _ in branch_reflog(root, ref)}
     return heads if head in heads else set()
 
 
