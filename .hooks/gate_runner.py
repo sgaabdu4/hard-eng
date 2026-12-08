@@ -699,6 +699,7 @@ def check(
 ) -> int:
     import plans
     from ci_setup import push_base, require_ci_base
+    from gate_choice import quick_groups
     from gate_config import load_groups, parse_config
     from gate_times import gate_budget
     from process_group import (
@@ -709,7 +710,6 @@ def check(
         record_pass,
         save_installed,
     )
-    from reports import quick_groups
 
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)
@@ -744,12 +744,7 @@ def check(
             workflow_checked=merging_in_workflow(shard),
         )
         groups = quick_groups(
-            language_groups(every, languages),
-            quick,
-            installed,
-            static,
-            ci_owned,
-            root=ROOT,
+            ROOT, language_groups(every, languages), quick, installed, static, ci_owned
         )
         if shard:
             from shards import shard_groups

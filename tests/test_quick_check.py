@@ -9,8 +9,8 @@ from typing import IO, cast
 import process_group
 import pytest
 from conftest import SOURCE, configure, gate
+from gate_choice import quick_groups
 from gate_config import Gate, Group
-from reports import quick_groups
 
 QUICK_ROLES = ("format", "lint", "types")
 SLOW_ROLES = ("complexity", "dead-code", "custom")
@@ -19,7 +19,7 @@ SLOW_ROLES = ("complexity", "dead-code", "custom")
 def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
     """A skill text that the formatter would change fails the quick check, and not first in CI."""
     shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
-    kept = quick_groups([cast("Group", {"checks": shared})], root=SOURCE)[0]["checks"]
+    kept = quick_groups(SOURCE, [cast("Group", {"checks": shared})])[0]["checks"]
     assert "shipped-format" in {check["name"] for check in kept}
 
 
@@ -45,7 +45,7 @@ def test_quick_set_leaves_out_slow_and_unlabelled_gates(runner: ModuleType) -> N
         + [{"name": "unlabelled", "command": ["x"]}],
     }
     marked = frozenset({process_group.install_key(group)})
-    assert quick_groups([group], installed=marked, root=SOURCE)[0]["checks"] == []
+    assert quick_groups(SOURCE, [group], installed=marked)[0]["checks"] == []
 
 
 @pytest.mark.parametrize(
@@ -149,7 +149,7 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
     groups.append({"path": "site", "checks": [named]})
     kept = [
         (group["path"], check.get("report", {}).get("type"))
-        for group in quick_groups(groups, static=True, root=tmp_path)
+        for group in quick_groups(tmp_path, groups, static=True)
         for check in group["checks"]
     ]
     assert ("mobile", "dart-decimate") not in kept
@@ -164,8 +164,8 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
         )
     ]
 
-    quick_groups(web, static=True, root=tmp_path)
-    quick_groups(groups, quick=True, root=tmp_path)
+    quick_groups(tmp_path, web, static=True)
+    quick_groups(tmp_path, groups, quick=True)
     assert capsys.readouterr().out == ""
 
 
@@ -199,7 +199,7 @@ def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
         (tmp_path / "web" / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "web" / name).write_text(text)
     group: Group = {"path": "web", "checks": [{**FALLOW, "command": command}]}
-    kept = quick_groups([group], static=True, root=tmp_path)[0]["checks"]
+    kept = quick_groups(tmp_path, [group], static=True)[0]["checks"]
     assert (kept == []) is left
 
 
@@ -297,7 +297,7 @@ def test_an_install_marks_only_its_own_group_in_a_shared_folder(
         assert runner.run_gate(python, install, 300, threading.Lock()) is False
         process_group.save_installed(lock, before, tmp_path)
         installed = process_group.read_installed(lock, tmp_path)
-    kept = quick_groups([python, web], installed=installed, root=SOURCE)
+    kept = quick_groups(SOURCE, [python, web], installed=installed)
     assert [len(group["checks"]) for group in kept] == [0, 1]
 
 

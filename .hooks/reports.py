@@ -24,13 +24,6 @@ from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
 from gate_config import Gate, Group, JsonObject
-from gate_schedule import (
-    CI_LEAVES,
-    QUICK_ROLES,
-    STATIC_ROLES,
-    left_to_ci,
-    needs_coverage,
-)
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
 from react_report import incomplete_reason
@@ -84,83 +77,6 @@ def emit_dart_test_failure(
 ) -> None:
     if summary := dart_test_failure(result, tests, kind, path):
         print(summary)
-
-
-def quick_groups(
-    groups: list[Group],
-    quick: bool = True,
-    installed: frozenset[str] = frozenset(),
-    static: bool = False,
-    ci_owned: bool = False,
-    *,
-    root: Path,
-) -> list[Group]:
-    (CI_LEAVES.set if ci_owned else CI_LEAVES.clear)()
-    if not quick:
-        return leave_to_ci(groups) if ci_owned else groups
-    from process_group import INSTALL_ROLES, install_key
-
-    roles = STATIC_ROLES if static else QUICK_ROLES
-
-    chosen: list[Group] = [
-        {
-            **group,
-            "checks": [
-                gate
-                for gate in group["checks"]
-                if gate.get("role") in roles
-                or (
-                    gate.get("role") in INSTALL_ROLES
-                    and install_key(group) not in installed
-                )
-            ],
-        }
-        for group in groups
-    ]
-    if not static:
-        return chosen
-    kept, left = leave_out(
-        chosen, lambda group, gate: needs_coverage(gate, root / group["path"])
-    )
-    if left:
-        print(
-            "Hard Eng: --static left out "
-            + ", ".join(f"{group['path']}/{gate['name']}" for group, gate in left)
-            + ": each needs the coverage that the tests gate writes. "
-            "Run `check --full` to run them.",
-            flush=True,
-        )
-    return kept
-
-
-def leave_out(
-    groups: list[Group], leaves: Callable[[Group, Gate], bool]
-) -> tuple[list[Group], list[tuple[Group, Gate]]]:
-    """The groups without the gates that `leaves` matches, and those gates."""
-    left: list[tuple[Group, Gate]] = []
-    kept: list[Group] = []
-    for group in groups:
-        stays = []
-        for gate in group["checks"]:
-            if leaves(group, gate):
-                left.append((group, gate))
-            else:
-                stays.append(gate)
-        kept.append({**group, "checks": stays})
-    return kept, left
-
-
-def leave_to_ci(groups: list[Group]) -> list[Group]:
-    """The groups without the gates that CI runs; one printed line names those gates."""
-    kept, left = leave_out(groups, lambda _, gate: left_to_ci(gate))
-    if left:
-        print(
-            "Hard Eng: the full check is left to CI. These gates did not run here: "
-            f"{', '.join(dict.fromkeys(gate['name'] for _, gate in left))}. CI runs them on the PR. "
-            "Use --full to run them here.",
-            flush=True,
-        )
-    return kept
 
 
 def related_test_flags(

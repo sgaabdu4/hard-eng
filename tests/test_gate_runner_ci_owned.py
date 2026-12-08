@@ -171,8 +171,8 @@ def test_a_gate_that_reads_coverage_is_left_to_ci_with_the_tests(
     language: str, reader: str, kept_role: str
 ) -> None:
     from conftest import SOURCE
+    from gate_choice import leave_to_ci
     from gate_config import Group, parse_config
-    from reports import leave_to_ci
 
     template = SOURCE / f".agents/skills/he/templates/hard-eng.{language}.json"
     config = parse_config(template.read_text())
@@ -212,9 +212,9 @@ def test_the_run_that_leaves_gates_to_ci_is_marked_for_the_types_gate(
 ) -> None:
     import gate_schedule
     from conftest import SOURCE
-    from reports import quick_groups
+    from gate_choice import quick_groups
 
     (gate_schedule.CI_LEAVES.clear if left else gate_schedule.CI_LEAVES.set)()
-    quick_groups([], quick, ci_owned=left, root=SOURCE)
+    quick_groups(SOURCE, [], quick, ci_owned=left)
     assert gate_schedule.CI_LEAVES.is_set() == left
     gate_schedule.CI_LEAVES.clear()
