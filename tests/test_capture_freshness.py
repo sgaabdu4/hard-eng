@@ -666,3 +666,24 @@ def test_a_real_capture_carries_across_a_test_commit_and_not_across_a_ui_commit(
     assert problem is not None and "browser capture" in problem
     shipped = ui_proof.measured_problem(root, head, [image], ["/account"])
     assert shipped is not None and "src/App.tsx" in shipped
+
+
+def test_each_changed_file_of_a_pair_of_commits_is_judged_once_for_all_its_captures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root, "first")
+    write_capture(root, "second")
+    head = change(root, {"README.md": "# App, with usage\n", "tests/test_page.py": ""})
+    judged: list[str] = []
+    real = capture_fresh.screen_neutral
+
+    def counted(name: str, patterns: list[str], folders: set[Path]) -> bool:
+        judged.append(name)
+        return real(name, patterns, folders)
+
+    monkeypatch.setattr(capture_fresh, "screen_neutral", counted)
+    records = [record for _, record in ui_proof.browser_record_files(root)]
+    assert len(records) == 6
+    assert all(capture_fresh.capture_current(root, record, head) for record in records)
+    assert sorted(judged) == ["README.md", "tests/test_page.py"]
