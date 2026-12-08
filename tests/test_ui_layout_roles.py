@@ -5,7 +5,7 @@ from pathlib import Path
 
 from conftest import SOURCE, init
 from test_ui_single_source import POLICY, build, refusal
-from ui_library import role_findings
+from ui_library import part_findings
 from whole_project import validate_whole_project
 
 COLOURS = "colors:\n  brand: '#123456'\n"
@@ -14,6 +14,12 @@ SQUARE = "rounded:\n  none: 0px\n"
 LAYOUT = (
     "layout:\n  content_max: 1200px\n  list: card\n  detail: dialog\n  form: beside\n"
 )
+
+
+def role_findings(parts: list[str]) -> list[str]:
+    return part_findings(
+        {f"src/ui/{part}.tsx": f"export function {part}() {{}}\n" for part in parts}
+    )
 
 
 def layout_project(tmp_path: Path, front: str) -> Path:
