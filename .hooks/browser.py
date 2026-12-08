@@ -778,7 +778,7 @@ def shoot_page(
                         folder,
                         session,
                         "eval",
-                        "JSON.stringify([location.pathname, innerHeight, performance.timeOrigin])",
+                        "JSON.stringify([location.pathname + location.search + location.hash, innerHeight, performance.timeOrigin])",
                     )
                 )
             )
