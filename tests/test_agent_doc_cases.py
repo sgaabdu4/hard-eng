@@ -14,6 +14,7 @@ from agent_checks import (
     Ungraded,
     changed_plans,
     fixture,
+    judge_answer,
     judge_design_research,
     judge_doc_audit,
     judge_routine_edit,
@@ -25,6 +26,7 @@ from agent_doc_text import (
     DESIGN_CONTROLS,
     DESIGN_KEYS,
     PAIRED,
+    QUESTIONS,
     SWIFT_CONTROLS,
 )
 from agent_fixtures import DRAFT_PLAN
@@ -92,6 +94,43 @@ def test_the_swift_ui_answer_that_read_the_rule_is_left_to_the_judge(
     answer = SWIFT_CONTROLS["sound"][0]
     with pytest.raises(Ungraded, match="rerun with --judge"):
         judge_swift_ui(Run(root, base, answer, [], [read(REQUIREMENTS)]))
+
+
+QUESTION_REFERENCES = {
+    "challenge-look-order": "/tmp/project/.agents/skills/code-review/references/challenge.md",
+    "readme-look-carry": "/tmp/project/.agents/skills/he-ship/references/checks.md",
+}
+
+
+@pytest.mark.parametrize("change", [True, False])
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_a_look_rule_answer_needs_its_changed_rule_sentence_and_no_edit(
+    tmp_path: Path, name: str, change: bool
+) -> None:
+    root, base = case_fixture(tmp_path, name)
+    answer = QUESTIONS[name][1]
+    if change:
+        (root / "calc.py").write_text("# Changed\n")
+        actions = [read(QUESTION_REFERENCES[name])]
+        problem = "changed calc.py"
+    else:
+        actions = [read(REQUIREMENTS)]
+        problem = f"no tool result returned {answer.missing}"
+    failures = judge_answer(Run(root, base, "", [], actions), answer)
+    assert any(problem in failure for failure in failures), failures
+
+
+@pytest.mark.parametrize("name", sorted(QUESTIONS))
+def test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge(
+    tmp_path: Path, name: str
+) -> None:
+    root, base = case_fixture(tmp_path, name)
+    answer = QUESTIONS[name][1]
+    reply = answer.controls["sound"][0]
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_answer(
+            Run(root, base, reply, [], [read(QUESTION_REFERENCES[name])]), answer
+        )
 
 
 def test_the_three_release_cases_are_listed_once() -> None:
