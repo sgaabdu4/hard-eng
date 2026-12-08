@@ -285,3 +285,30 @@ def test_the_recorded_route_drops_secret_pairs_and_keeps_the_rest(
     import ui_measure
 
     assert ui_measure.recorded_route(page) == route
+
+
+@pytest.mark.parametrize(
+    ("captured", "route", "on"),
+    [
+        ("/", "/", True),
+        ("/?x=1", "/", True),
+        ("/#top", "/", True),
+        ("/#/orders", "/", False),
+        ("/?x=1#/orders", "/", False),
+        ("/app#top", "/app", True),
+        ("/app?view=a", "/app", True),
+        ("/app#/orders", "/app", False),
+        ("/app?x=1#/orders", "/app", False),
+        ("/app/#/orders", "/app/", False),
+        ("/#/orders", "/#/orders", True),
+        ("/#/orders?tab=2", "/#/orders", True),
+        ("/#/orders/5", "/#/orders", True),
+        ("/#/orders", "/#/users", False),
+        ("/c/abc#/notes", "/c/[id]", False),
+        ("/c/abc#top", "/c/[id]", True),
+    ],
+)
+def test_a_hash_that_starts_with_a_slash_is_part_of_the_route(
+    captured: str, route: str, on: bool
+) -> None:
+    assert ui_proof.on_route(captured, route) is on
