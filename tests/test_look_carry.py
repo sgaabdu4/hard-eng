@@ -75,16 +75,18 @@ def disputed_then_readme(
     monkeypatch: pytest.MonkeyPatch,
     item: str = GONE,
     answer: str = "",
+    changed: str = "README.md",
 ) -> tuple[list[Path], dict[str, object], str]:
-    """A findings record with two Fail items and a settled dispute of one of them (disproved by default), then a commit that changes only README.md; returns the images, the record and the new head."""
+    """A findings record with two Fail items and a settled dispute of one of them (disproved by default), then a commit that changes only README.md (or `changed`); returns the images, the record and the new head."""
     from test_look_dispute import DISPROVED, dispute, found, stored
 
     images = found(tmp_path, project, monkeypatch, [GONE, KEPT])
     install_agent(tmp_path, "claude", 1, answer or DISPROVED)
     assert dispute(project, images, item, ["src/form.ts:2-2"]) == 1
     record = stored(project, images)
-    (project / "README.md").write_text("project, with a usage line\n")
-    return images, record, commit(project, "README only")
+    (project / changed).parent.mkdir(parents=True, exist_ok=True)
+    (project / changed).write_text("project, with a usage line\n")
+    return images, record, commit(project, f"{changed} only")
 
 
 def test_a_findings_record_and_its_settled_dispute_carry_across_a_readme_commit(
@@ -111,12 +113,15 @@ def test_a_findings_record_and_its_settled_dispute_carry_across_a_readme_commit(
     assert problem is not None and "is findings" in problem
 
 
+@pytest.mark.parametrize("changed", ["README.md", "tests/test_form.py"])
 def test_a_dispute_at_the_new_head_reads_the_carried_findings_record(
-    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, changed: str
 ) -> None:
     from test_look_dispute import DISPROVED, dispute, stored
 
-    images, _, new = disputed_then_readme(tmp_path, project, monkeypatch)
+    images, _, new = disputed_then_readme(
+        tmp_path, project, monkeypatch, changed=changed
+    )
     install_agent(tmp_path, "claude", 1, DISPROVED)
     assert dispute(project, images, KEPT, ["src/form.ts:2-2"]) == 0
     record = stored(project, images)
@@ -140,17 +145,10 @@ def test_an_item_whose_dispute_stood_is_not_disputed_again_after_a_readme_commit
     assert not record_file(project, images).exists()
 
 
-@pytest.mark.parametrize(
-    ("name", "carries"), [("README.md", True), ("src/form.ts", False)]
-)
-def test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head(
-    tmp_path: Path,
-    project: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-    carries: bool,
-) -> None:
-    import look_records
+def measured_findings_then(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> tuple[list[Path], str]:
+    """A findings record of one measured capture under `ui_paths`, then a commit that changes only `name`; returns the images and the new head."""
     import ui_measure
     from test_look_dispute import FORM, full_answer, write_files
 
@@ -169,8 +167,55 @@ def test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head
     ui_measure.write_record(project, images[0], 1280, [], "/form")
     install_agent(tmp_path, "claude", 1, full_answer(f"{KEPT} Fix: change it."))
     assert run_look(project, "codex", images)["outcome"] == "findings"
+    (project / name).parent.mkdir(parents=True, exist_ok=True)
     (project / name).write_text("changed\n")
-    new = commit(project, f"{name} only")
+    return images, commit(project, f"{name} only")
+
+
+def test_the_pre_push_look_check_opens_no_capture_file_for_a_findings_record(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+
+    images, new = measured_findings_then(
+        tmp_path, project, monkeypatch, "tests/test_form.py"
+    )
+    folder = project / ".hard-eng/browser"
+    opened: list[str] = []
+    real = Path.read_text
+
+    def counted(
+        path: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        if path.parent == folder:
+            opened.append(path.name)
+        return real(path, encoding, errors, newline)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    digests = {hashlib.sha256(image.read_bytes()).hexdigest() for image in images}
+    problem = local_ui_proof._local_look_problem(
+        project, project, new, [digests], False, 0, lambda _: None
+    )
+    assert opened == []
+    assert problem is not None and "no record" in problem
+
+
+@pytest.mark.parametrize(
+    ("name", "carries"), [("README.md", True), ("src/form.ts", False)]
+)
+def test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    carries: bool,
+) -> None:
+    import look_records
+
+    _, new = measured_findings_then(tmp_path, project, monkeypatch, name)
     found = look_records.records_for(project, new)
     assert [record["outcome"] for record in found] == (["findings"] if carries else [])
 
