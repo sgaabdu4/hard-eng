@@ -16,7 +16,7 @@ from test_challenge_host import ASKER, PLAIN, session
 from test_look import look_project as make_look_project
 
 SCREEN = "app/page.tsx"
-HOLD = "commit its fixes only after this review ends"
+HOLD = "make and commit fixes for `look` findings only after this review ends"
 look_project = pytest.fixture(make_look_project)
 
 
