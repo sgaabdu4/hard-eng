@@ -395,7 +395,7 @@ def test_a_missing_or_unreadable_report_prints_nothing_new(
     [
         (
             {"location": {"path": "src/a.py"}},
-            "ran out of time on src/a.py (scan time 12.3 s).",
+            "ran out of time on src/a.py (12.3 s in the first scan).",
             "move them to a data module",
         ),
         (
