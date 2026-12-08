@@ -895,17 +895,25 @@ def checkout_state(root: Path) -> dict[str, object]:
     return {"commit": commit, "dirty": screen_dirty(root, commit)}
 
 
-def _public_pairs(text: str) -> str:
+def _secret_pair(pair: str) -> bool:
     from urllib.parse import unquote
 
-    from env_config_values import is_secret_key, is_secret_value
-
-    return "&".join(
-        pair
-        for pair in text.split("&")
-        if not is_secret_key((unquote((parts := pair.partition("="))[0]),))
-        and not is_secret_value(unquote(parts[2]))
+    from env_config_values import (
+        URL_CREDENTIAL_PARAM_KEYS,
+        is_secret_key,
+        is_secret_value,
     )
+
+    key, _, value = (unquote(part) for part in pair.partition("="))
+    return (
+        key.lower() in URL_CREDENTIAL_PARAM_KEYS
+        or is_secret_key((key,))
+        or is_secret_value(value)
+    )
+
+
+def _public_pairs(text: str) -> str:
+    return "&".join(pair for pair in text.split("&") if not _secret_pair(pair))
 
 
 def _without_secret_pairs(route: str) -> str:
