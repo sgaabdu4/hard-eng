@@ -75,6 +75,19 @@ def keep[T](scope: str, key: tuple[str, ...], make: Callable[[], T]) -> T:
     return cast(T, store[key])
 
 
+def json_record(path: Path) -> dict[str, object] | None:
+    """The JSON object of a record file, or None when the file cannot be read or holds no object; read one time while a check keeps `records` open."""
+
+    def read() -> dict[str, object] | None:
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        return record if isinstance(record, dict) else None
+
+    return keep("records", (str(path),), read)
+
+
 def tell_once(text: str) -> None:
     """Write the text to the error stream; while a check keeps its listings, each line only one time."""
     if "listings" not in KEPT:
