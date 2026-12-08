@@ -1,6 +1,6 @@
 # Update branch hygiene, the Bun ignore list and every Journeys line in one run
 
-Status: Ready
+Status: Complete
 Journeys: N/A — no product user journey; these are Hard Eng's own update, gate and plan check commands.
 
 ## Outcome + scope
@@ -49,24 +49,24 @@ Push place: a push from the update branch's worktree runs that worktree's `.hook
 
 ## Acceptance + steps
 
-- [ ] A local update branch with project commits under its update commit is refused, each commit is named by short SHA and subject, and nothing is pushed → `tests/test_update_pr_hygiene.py::test_update_pr_refuses_an_update_branch_with_project_commits_under_its_update_commit`
-- [ ] The update is built on the base tip when another fetch runs in the same checkout → `tests/test_update_pr_hygiene.py::test_the_update_is_built_on_the_base_tip_when_another_fetch_runs_in_the_checkout`
-- [ ] A pure update, a repair commit, a fix commit above the update commit, a moved base and a base merged into the branch still publish → `tests/test_update_pr_hygiene.py::test_update_pr_still_publishes_an_update_branch_with_only_generated_commits_under_its_fixes`
-- [ ] The printed steps, run as printed from a pushed bad branch with an open failing PR, end in a published pure update → `tests/test_update_pr_hygiene.py::test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure_update`
-- [ ] The next step for a failing update PR whose remote branch holds project commits names them as the cause, on GitHub and GitLab → `tests/test_update_pr_hygiene.py::test_a_failing_update_pr_with_project_commits_names_them_as_the_cause`
-- [ ] A caller with old hooks pushes a newer update, and the newer pre-push check runs on it → `tests/test_update_pr_hygiene.py::test_the_update_push_runs_the_updates_own_pre_push_check`
-- [ ] A caller whose old shipping code refuses the new gates keys pushes the update, because the update's own code judges it → `tests/test_update_pr_hygiene.py::test_a_caller_whose_old_shipping_code_refuses_new_keys_still_pushes_the_update`
-- [ ] A push where only the caller finds a pre-push hook (a hooks path set for its worktree alone) runs in the caller, so the hook still runs → `tests/test_update_pr_hygiene.py::test_an_update_push_never_skips_a_hook_that_only_the_caller_finds`
-- [ ] A Husky project's update push from a fresh worktree still runs the pre-push hook → `tests/test_update_pr_hygiene.py::test_a_husky_projects_update_push_from_a_fresh_worktree_runs_the_hook`
-- [ ] A bunfig list of two patterns plus one performance file gives three flags in file order → `tests/test_perf_split.py::test_a_bun_tests_gate_keeps_the_bunfig_ignore_list_before_the_performance_files`
-- [ ] No bunfig, no `[test]` list, an empty list or a bunfig that cannot be read gives today's command → `tests/test_perf_split.py::test_a_bun_tests_gate_without_a_bunfig_list_keeps_todays_command`
-- [ ] A script that passes its own ignore flags gets today's command, since Bun then reads no bunfig list → `tests/test_perf_split.py::test_a_bun_script_with_its_own_ignore_flags_keeps_todays_command`
-- [ ] Real Bun runs the files the unchanged command runs, minus the performance files → `tests/test_perf_split.py::test_real_bun_runs_the_same_files_less_the_performance_files`
-- [ ] Logic: the bunfig is read only for a Bun tests gate with performance files → N/A — code reading: the read sits after the early returns of `leave_out_performance` and `left_out_of_bun`; timed under Verification.
-- [ ] Three Ready plans with no `Journeys:` line give three findings in one run, in path order; one gives one; a skip line with a reason gives none → `tests/test_plan_e2e.py::test_one_run_names_every_plan_that_misses_its_journeys_line`
-- [ ] A plan that misses its line, then a plan with another fault, give both lines; the other fault keeps its current form and still ends the run → `tests/test_plan_e2e.py::test_a_missing_journeys_line_and_another_plan_fault_are_named_in_one_run`
-- [ ] Logic: the gates file is read once per run for every Journeys finding, and a hook run reads nothing more → N/A — counted and timed under Verification.
-- [ ] Installed projects give the same update replay, update check and touched gate results on develop and head, or each difference is judged → N/A — real project runs, not a test; the table goes under Verification.
+- [x] A local update branch with project commits under its update commit is refused, each commit is named by short SHA and subject, and nothing is pushed → `tests/test_update_pr_hygiene.py::test_update_pr_refuses_an_update_branch_with_project_commits_under_its_update_commit`
+- [x] The update is built on the base tip when another fetch runs in the same checkout → `tests/test_update_pr_hygiene.py::test_the_update_is_built_on_the_base_tip_when_another_fetch_runs_in_the_checkout`
+- [x] A pure update, a repair commit, a fix commit above the update commit, a moved base and a base merged into the branch still publish → `tests/test_update_pr_hygiene.py::test_update_pr_still_publishes_an_update_branch_with_only_generated_commits_under_its_fixes`
+- [x] The printed steps, run as printed from a pushed bad branch with an open failing PR, end in a published pure update → `tests/test_update_pr_hygiene.py::test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure_update`
+- [x] The next step for a failing update PR whose remote branch holds project commits names them as the cause, on GitHub and GitLab → `tests/test_update_pr_hygiene.py::test_a_failing_update_pr_with_project_commits_names_them_as_the_cause`
+- [x] A caller with old hooks pushes a newer update, and the newer pre-push check runs on it → `tests/test_update_pr_hygiene.py::test_the_update_push_runs_the_updates_own_pre_push_check`
+- [x] A caller whose old shipping code refuses the new gates keys pushes the update, because the update's own code judges it → `tests/test_update_pr_hygiene.py::test_a_caller_whose_old_shipping_code_refuses_new_keys_still_pushes_the_update`
+- [x] A push where only the caller finds a pre-push hook (a hooks path set for its worktree alone) runs in the caller, so the hook still runs → `tests/test_update_pr_hygiene.py::test_an_update_push_never_skips_a_hook_that_only_the_caller_finds`
+- [x] A Husky project's update push from a fresh worktree still runs the pre-push hook → `tests/test_update_pr_hygiene.py::test_a_husky_projects_update_push_from_a_fresh_worktree_runs_the_hook`
+- [x] A bunfig list of two patterns plus one performance file gives three flags in file order → `tests/test_perf_split.py::test_a_bun_tests_gate_keeps_the_bunfig_ignore_list_before_the_performance_files`
+- [x] No bunfig, no `[test]` list, an empty list or a bunfig that cannot be read gives today's command → `tests/test_perf_split.py::test_a_bun_tests_gate_without_a_bunfig_list_keeps_todays_command`
+- [x] A script that passes its own ignore flags gets today's command, since Bun then reads no bunfig list → `tests/test_perf_split.py::test_a_bun_script_with_its_own_ignore_flags_keeps_todays_command`
+- [x] Real Bun runs the files the unchanged command runs, minus the performance files → `tests/test_perf_split.py::test_real_bun_runs_the_same_files_less_the_performance_files`
+- [x] Logic: the bunfig is read only for a Bun tests gate with performance files → N/A — code reading: the read sits after the early returns of `leave_out_performance` and `left_out_of_bun`; timed under Verification.
+- [x] Three Ready plans with no `Journeys:` line give three findings in one run, in path order; one gives one; a skip line with a reason gives none → `tests/test_plan_e2e.py::test_one_run_names_every_plan_that_misses_its_journeys_line`
+- [x] A plan that misses its line, then a plan with another fault, give both lines; the other fault keeps its current form and still ends the run → `tests/test_plan_e2e.py::test_a_missing_journeys_line_and_another_plan_fault_are_named_in_one_run`
+- [x] Logic: the gates file is read once per run for every Journeys finding, and a hook run reads nothing more → N/A — counted and timed under Verification.
+- [x] Installed projects give the same update replay, update check and touched gate results on develop and head, or each difference is judged → N/A — real project runs, not a test; the table goes under Verification.
 
 ## Baseline + execution
 
@@ -84,10 +84,12 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Code head `7c14b1ba9` on develop `38e253f67`; later commits change only this plan. Tests: the 70 files that name a changed hook file, on the code before the type fixes, gave 2538 passed and 1 failed, the React Doctor command input rule on the new fetch refspec; after `24ee0a4cc` that test and the 3 refusal and fetch tests gave 7 passed. The update test files (`tests/test_update_push_skip.py`, `tests/test_update_pr_hygiene.py`, `tests/test_update_pr.py`) gave 67 passed after the one listing in `587095a26` kept the skip path at 21 git calls. After the type fixes, `tests/test_update_pr_hygiene.py` gave 15 passed. After the rebase onto `38e253f67`, the 15 test files of the files develop changed, `tests/test_plan_e2e.py` and `tests/test_skill_links.py` gave 521 passed. Static: Semgrep with the performance and Python rules is clean on the 6 changed hook files; a scratch copy of the code on develop `d38c07e53`, whose only change fills the `Reviewer:` line, passed all 19 local gates of `check --base origin/develop --plan-stage Ready`, types after `873f812a5` and `7c14b1ba9`; this plan's own check stops at the pending reader. Timing (compiled modules, turns): #981 plan loop with 8 plans about +0.4 µs per call; #980 tests command build about +0.12 ms per call (the bunfig read), only for a Bun tests gate with performance files; the base fetch shows no steady change (medians 273 and 249 ms); the update push from a new worktree adds 2.2 to 3.8 s in a 3000-file fixture (worktree add 1.9 s, remove 1.0 s, process check 0.4 s), in `update-pr` only, not in a hook. Real projects: 18 of 34 run on the batch head (all match except p7, intended under #980, and p9, a newer main); the rest run on the release group's joined branch. In those 18, the update leaves no project commit under its commit, and each push place is a new worktree whose hook runs that worktree's own code; p7's tests command keeps its 7 bunfig patterns in file order before the performance file, where develop keeps only the performance file. A read-only probe of the 46 existing update branches in 33 projects finds no project commit, so none is refused, among them 3 with fixes or repairs above the update. Limit: `update-pr` runs the calling checkout's own code, so the #979 fixes apply from the update after this release.
 E2E: N/A — Hard Eng commands with no user journey; the tests run the real commands on fixture repositories.
 Real service: N/A — the change calls no outside service.
+AI calls: N/A — no AI call; the changed code calls git, gh and Bun only.
+Retro: Escaped bugs from the base branch, each now caught by a test that failed on develop: #979 → `tests/test_update_pr_hygiene.py::test_update_pr_refuses_an_update_branch_with_project_commits_under_its_update_commit`, `tests/test_update_pr_hygiene.py::test_the_update_is_built_on_the_base_tip_when_another_fetch_runs_in_the_checkout` and `tests/test_update_pr_hygiene.py::test_the_update_push_runs_the_updates_own_pre_push_check`; #980 → `tests/test_perf_split.py::test_a_bun_tests_gate_keeps_the_bunfig_ignore_list_before_the_performance_files`; #981 → `tests/test_plan_e2e.py::test_one_run_names_every_plan_that_misses_its_journeys_line`. Failed checks in this task: the command input rule caught an f-string in the fetch call → `tests/test_updates.py::test_installed_hooks_pass_react_doctor_command_input_rule`; the git call limit caught one more call on the skip path → `tests/test_update_push_skip.py::test_an_update_whose_remote_branch_already_holds_the_head_skips_the_push`; the strict type check first ran at the Ready check (ran too late) → step: `check --base origin/develop --quick` after each code round; the Husky push test also failed with the fix, since its shim was not executable and git ran no hook on either side → `tests/test_update_pr_hygiene.py::test_a_husky_projects_update_push_from_a_fresh_worktree_runs_the_hook`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
