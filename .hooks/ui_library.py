@@ -167,7 +167,7 @@ def _role_findings(
 
 INDEX_NAME = "UI-LIBRARY.md"
 INDEX_HEAD = "# UI library\n\nOne section for each library entry of `ui_library`, grouped by atomic layer (`atom`, `molecule`, `organism`, `template`); one row for each part. Written by `python3 .hooks/hard-eng.py ui-library --write`; the use lines are written by hand.\n"
-INDEX_ROW = re.compile(r"^- `([^`]+)` — ?(.*)$")
+INDEX_ROW = re.compile(r"^- `([^`]+)`(?: in `([^`]+)`)? — ?(.*)$")
 INDEX_SECTION = re.compile(r"^## (.+)$")
 INDEX_LAYER = re.compile(r"^### (atom|molecule|organism|template)$")
 VARIANTS_TAG = re.compile(r"\s*\(variants: [^)]*\)$")
@@ -185,11 +185,31 @@ def _entry_files(texts: dict[str, str], library: list[str]) -> dict[str, list[st
     return found
 
 
+def _row_key(part: str, name: str | None) -> str:
+    return f"{part} in {name}" if name else part
+
+
+def indexed_layer(
+    layers: dict[tuple[str, str], str], entry: str, part: str, name: str
+) -> str | None:
+    return layers.get((entry, _row_key(part, name))) or layers.get((entry, part))
+
+
+def _entry_rows(texts: dict[str, str], names: list[str]) -> dict[str, tuple[str, str]]:
+    holders: dict[str, list[str]] = {}
+    for name in names:
+        for part in dict.fromkeys(library_parts(name, texts[name])):
+            holders.setdefault(part, []).append(name)
+    return {
+        _row_key(part, name if len(files) > 1 else None): (part, name)
+        for part, files in holders.items()
+        for name in files
+    }
+
+
 def expected_index(texts: dict[str, str], library: list[str]) -> dict[str, list[str]]:
     return {
-        entry: sorted(
-            {part for name in names for part in library_parts(name, texts[name])}
-        )
+        entry: sorted(_entry_rows(texts, names))
         for entry, names in _entry_files(texts, library).items()
     }
 
@@ -202,7 +222,8 @@ def read_index(text: str) -> dict[str, dict[str, str]]:
             section = heading[1].strip("`")
             found[section] = {}
         elif (row := INDEX_ROW.match(line)) and section:
-            found[section][row[1]] = VARIANTS_TAG.sub("", row[2].strip()).strip()
+            use = VARIANTS_TAG.sub("", row[3].strip()).strip()
+            found[section][_row_key(row[1], row[2])] = use
     return found
 
 
@@ -215,27 +236,8 @@ def read_index_layers(text: str) -> dict[tuple[str, str], str]:
         elif heading := INDEX_LAYER.match(line):
             layer = heading[1]
         elif (row := INDEX_ROW.match(line)) and layer:
-            layers[section, row[1]] = layer
+            layers[section, _row_key(row[1], row[2])] = layer
     return layers
-
-
-def _part_meta(
-    texts: dict[str, str],
-    entry: str,
-    names: list[str],
-    old_layers: dict[tuple[str, str], str],
-) -> dict[str, tuple[str, list[str]]]:
-    from ui_atomic import part_layer, part_variants
-
-    meta: dict[str, tuple[str, list[str]]] = {}
-    for name in names:
-        text = texts[name]
-        variants = part_variants(text)
-        for part in library_parts(name, text):
-            if part not in meta:
-                layer = old_layers.get((entry, part)) or part_layer(name, part, text)
-                meta[part] = (layer, variants)
-    return meta
 
 
 def index_text(
@@ -244,19 +246,24 @@ def index_text(
     old: dict[str, dict[str, str]],
     old_layers: dict[tuple[str, str], str] | None = None,
 ) -> str:
-    from ui_atomic import LAYERS
+    from ui_atomic import LAYERS, part_layer, part_variants
 
     blocks = [INDEX_HEAD]
     prior_layers = old_layers or {}
-    files = _entry_files(texts, library)
-    for entry, parts in expected_index(texts, library).items():
-        meta = _part_meta(texts, entry, files[entry], prior_layers)
+    variants: dict[str, list[str]] = {}
+    for entry, names in _entry_files(texts, library).items():
         grouped: dict[str, list[str]] = {layer: [] for layer in LAYERS}
-        for part in parts:
-            layer, variants = meta.get(part, ("atom", []))
-            use = old.get(entry, {}).get(part, "")
-            suffix = f" (variants: {', '.join(variants)})" if variants else ""
-            grouped[layer].append(f"- `{part}` — {use}{suffix}\n")
+        for key, (part, name) in sorted(_entry_rows(texts, names).items()):
+            text = texts[name]
+            layer = prior_layers.get((entry, key)) or part_layer(name, part, text)
+            if name not in variants:
+                variants[name] = part_variants(text)
+            use = old.get(entry, {}).get(key, "")
+            place = f" in `{name}`" if key != part else ""
+            suffix = (
+                f" (variants: {', '.join(variants[name])})" if variants[name] else ""
+            )
+            grouped[layer].append(f"- `{part}`{place} — {use}{suffix}\n")
         sections = [
             f"### {layer}\n{''.join(grouped[layer])}"
             for layer in LAYERS
