@@ -11,7 +11,7 @@ Journeys: N/A — no product user journey; these are agent tool commands and che
 
 ## Sources + coverage
 
-Sources: hard-eng issue #995, read in full; hard-eng issue #996, read in full; the task owner's brief for this batch (speed-995-996), read in full
+Sources: hard-eng issue #995, read in full; hard-eng issue #996, read in full; the task owner's brief for this batch (speed-995-996), read in full; hard-eng issue #1032 and its correction comment, read in full; the task owner's three #1032 messages (speed-995-996-SOURCES.md), read in full
 Reviewer: Pending
 Deliverables: None
 
@@ -31,6 +31,12 @@ Deliverables: None
 - Brief, a Markdown file inside a `ui_paths` root still voids the capture: In scope — A Markdown file inside a ui_paths root, DESIGN.md and UI-LIBRARY.md still make the capture stale
 - Brief, carry a findings record only when the captures are current: In scope — A findings record does not carry when its capture does not count at the new head
 - Brief, keep edits inside the three named functions and their tests: Proposal — two more places change: the notice in `ask` and the local start of `host_review` (#995 cannot be met inside `look_first`, which `ship_status` also reads), and the record read of `look_dispute.dispute` (the issue's reproduction step 4); yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+- Task owner's message 1 (8 Dec), #1032 count a look pass by its content key from any commit not on the base at or before the branch point: Proposal — not built; the task owner's message 2 withdrew it after the failing test showed that amend, autosquash and soft reset folds already keep the reads through the branch reflog (`branch_heads`); yes — task owner, message 2 (8 Dec): "Do not build the content-key pass count."
+- Task owner's message 1, a fold between two runs holds back the unchanged pictures: In scope — A fold keeps the reads of unchanged pictures and a branch reset keeps none
+- Task owner's message 2 row 1, a pass made before a `branch: Reset to` reflog entry still counts: Proposal — dropped; the stop at `branch: Reset to` came on purpose in 496bf88c8, since a reset branch holds other work; kept as a guard that such a pass stays refused; yes — task owner, message 3 (8 Dec): "Drop row 1 (branch reset)."
+- Task owner's message 2 row 2 and message 3 item 2, a `not done` run keeps a pass for each picture that no problem names, only when validation runs to the end: Proposal — stopped, not clean in this batch: a `not done` run skips the code stages (`with_code_decisions`, `without_uncounted`, `with_earlier_fails`, which can turn a Pass line into a Fail), so "named in no Fail item of the answer" is weaker than "no counted Fail"; a `not done` record cannot hold a picture back today (`with_passes` gives passes only for a verdict, `judge` returns no rule lines, `covering_record` reads only clean and findings records); a rerun at the same head gains nothing, since a record of the same head never covers; the change spans `look_answer.py`, `look.py`, `look_passes.py`, `look_records.py` and the record shape, which fix/challenge-look also rewrites; proposed as its own batch after group B joins; yes — task owner, message 3 (8 Dec): "If it cannot be done cleanly, stop row 2 and report why."
+- #1032 suggestion 3, print how many pictures were held back and how many were sent: Proposal — not built; outside the task owner's corrected scope (message 2 replaced the whole #1032 scope); yes — task owner, message 2 (8 Dec): "New #1032 scope, replacing the old one"
+- Task owner's message 3, a base pass stays refused: In scope — A pass from the base at or before the branch point still holds nothing back
 - Brief, hooks no slower, both sides, two runs each, compiled modules: In scope — Logic: the Stop hook and the pre-push carry take the same time on paths that did not change
 
 ## Repository context
@@ -43,20 +49,23 @@ Single source: `DESIGN.md` feeds the capture measures (`ui_tokens.design_scale`)
 
 Blockers: None
 Decision: the `[findings]` case of `tests/test_look_carry.py::test_a_look_record_does_not_carry_when_one_reviewer_input_changed` asserts the opposite of #996 and is replaced. What it protected, that a findings record never backs a head as clean, is held by the ship and pre-push refusal tests.
+Decision: a dispute that a carried record holds stays this head's decision for its element: `look --dispute` refuses a second dispute of an item whose dispute stood, as at the earlier head; a new dispute needs a new `look` run, as on develop. So a commit that changes no screen buys no new reviewer ask.
 Decision: the README cases of `tests/test_capture_freshness.py` (dirty flag and build input) assert the opposite of #996 and move to the new Markdown tests; a Markdown file inside a `ui_paths` root takes their place.
 Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
 
-- [ ] A Markdown file outside every ui_paths root keeps the capture current
-- [ ] A Markdown file inside a ui_paths root, DESIGN.md and UI-LIBRARY.md still make the capture stale
-- [ ] A look record with findings and a settled dispute carries across a README-only commit
-- [ ] `look --dispute` at the new head reads the carried record
-- [ ] A findings record does not carry when its capture does not count at the new head
-- [ ] A screen-changing branch with no clean look record starts its review and prints that look must still pass
-- [ ] Ship and the pre-push check still refuse a head with no clean look record
+- [ ] A Markdown file outside every ui_paths root keeps the capture current → `tests/test_capture_freshness.py::test_a_markdown_file_outside_every_ui_paths_root_keeps_the_capture_current`: README.md, docs/guide.md and packages/api/README.md with `ui_paths` `src/**/*.tsx` and `packages/web/*`; and `::test_only_a_file_that_can_change_the_screen_marks_a_capture_dirty`, whose README.md case is now not dirty.
+- [ ] A Markdown file inside a ui_paths root, DESIGN.md and UI-LIBRARY.md still make the capture stale → `tests/test_capture_freshness.py::test_a_markdown_file_inside_a_ui_paths_root_or_a_design_document_makes_the_capture_stale` (src/notes.md under the root of `src/**/*.tsx`, a nested library file, an MDX page and a nested DESIGN.md) and `::test_a_design_file_change_refuses_the_carried_capture` (DESIGN.md and UI-LIBRARY.md at the top, outside the `src/**` root).
+- [ ] A look record with findings and a settled dispute carries across a README-only commit → `tests/test_look_carry.py::test_a_findings_record_and_its_settled_dispute_carry_across_a_readme_commit`: the issue's reproduction; the carried record keeps its rules and disputes, and ship and the pre-push check still refuse it as findings.
+- [ ] `look --dispute` at the new head reads the carried record → `tests/test_look_carry.py::test_a_dispute_at_the_new_head_reads_the_carried_findings_record` and `::test_an_item_whose_dispute_stood_is_not_disputed_again_after_a_readme_commit`.
+- [ ] A findings record does not carry when its capture does not count at the new head → `tests/test_look_carry.py::test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head`: a measured capture carries across README.md and not across a `ui_paths` file.
+- [ ] A screen-changing branch with no clean look record starts its review and prints that look must still pass → `tests/test_challenge_look_order.py::test_a_branch_that_changes_screens_starts_its_review_and_says_look_must_still_pass` (the local start, with no record and with a findings record) and `::test_the_asking_session_gets_the_review_line_and_the_look_notice` (the host session start).
+- [ ] Ship and the pre-push check still refuse a head with no clean look record → `tests/test_challenge_look_order.py::test_ship_still_refuses_the_head_whose_review_started_before_a_clean_look`: after the review starts, `ui_proof.look_problem` and `local_ui_proof._local_look_problem` refuse with no record and with a findings record, and the look step stays open in `ship status`.
 - [ ] The challenge and he-ship rule lines state the new order and carry rules
+- [ ] A fold keeps the reads of unchanged pictures and a branch reset keeps none → `tests/test_look_full_read.py::test_a_fold_keeps_the_reads_of_unchanged_pictures_and_a_branch_reset_does_not`: retaken captures; after an amend, a fixup with autosquash and a soft reset fold only the changed picture goes to the reviewer; after a branch reset all three go. A guard: it passes on develop.
+- [ ] A pass from the base at or before the branch point still holds nothing back → `tests/test_look_full_read.py::test_a_pass_at_the_branch_point_does_not_hold_an_image_back` (unchanged guard).
 - [ ] Logic: the Stop hook and the pre-push carry take the same time on paths that did not change
 
 ## Baseline + execution
