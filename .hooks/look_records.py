@@ -22,19 +22,12 @@ from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from look_pictures import Pictures, best_match, matched_name
 from plans import split_rule_line, usability_rules
+from project_files import json_record
 
 STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
 CODE_STAMP = " — code:"
 FRAME = re.compile(r"image-\d+\.png")
-
-
-def _read_record(path: Path) -> dict[str, object] | None:
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    return record if isinstance(record, dict) else None
 
 
 def _newest_paths(root: Path) -> list[Path]:
@@ -52,7 +45,7 @@ def record_heads(root: Path, digests: set[str]) -> set[str]:
     """The commits that hold a look record of an image with one of these digests."""
     heads: set[str] = set()
     for path in _record_paths(root):
-        record = _read_record(path)
+        record = json_record(path)
         images = (
             cast(list[dict[str, object]], record.get("images", [])) if record else []
         )
@@ -233,7 +226,7 @@ def branch_records(
     """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
     heads = branch_heads(root, head)
     for path in _newest_paths(root):
-        record = _read_record(path)
+        record = json_record(path)
         owner = record.get("head") if record else None
         if (
             record is not None
@@ -309,12 +302,12 @@ def record_files(
     found: list[tuple[Path, dict[str, object]]] = []
     for path in paths:
         if path.stem.rpartition("-")[0] == head and (
-            (record := _read_record(path)) is not None
+            (record := json_record(path)) is not None
         ):
             found.append((path, record))
     own_sets = {path.stem.rpartition("-")[2] for path, _ in found}
     for path in _newest_earlier(root, paths, head, own_sets, evidence or root):
-        record = _read_record(path)
+        record = json_record(path)
         owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
         carried = (
             carried_record(root, head, record, evidence, design_rev)
@@ -425,7 +418,7 @@ class _LegacyIndex:
             self.records[origin] = [
                 record
                 for path in self.by_head.get(origin, ())
-                if (record := _read_record(path)) is not None
+                if (record := json_record(path)) is not None
                 and record.get("head") == origin
             ]
         return self.records[origin]
