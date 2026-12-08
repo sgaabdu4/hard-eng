@@ -412,7 +412,8 @@ def on_route(captured: str, route: str) -> bool:
         if captured[end : end + 1] not in "/?#" and not route.endswith("/"):
             end = 0
     mark = captured.find("#", end)
-    return end > 0 and (mark < 0 or captured[mark + 1 : mark + 2] != "/")
+    view = captured[mark + 1 : mark + 3] if mark >= 0 else ""
+    return end > 0 and (view[:1] != "/" or view in ("/", "/?"))
 
 
 def off_surface(captured: str, routes: Sequence[str]) -> bool:
