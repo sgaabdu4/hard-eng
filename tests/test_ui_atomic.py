@@ -4,7 +4,13 @@ from pathlib import Path
 
 from conftest import init
 from test_ui_single_source import build, refusal, reindex
-from ui_library import expected_index, index_findings, index_text, write_index
+from ui_library import (
+    expected_index,
+    index_findings,
+    index_text,
+    read_index_layers,
+    write_index,
+)
 from whole_project import validate_whole_project
 
 
@@ -248,3 +254,21 @@ def test_cva_variants_list_every_axis_value_and_no_class_prefix() -> None:
         "idle",
         "busy",
     ]
+
+
+def test_a_layer_set_by_hand_in_the_index_drives_the_layer_import_check() -> None:
+    """HE-UI-SOURCE: the layer import check reads the layer written by hand in UI-LIBRARY.md under the entry that holds the file."""
+    from ui_atomic import layer_import_findings
+
+    texts = {
+        "src/ui/Badge.tsx": "import { Chip } from './Chip'\nexport function Badge() { return <Chip /> }\n",
+        "src/ui/Chip.tsx": "export function Chip() { return <span /> }\n",
+    }
+    library = ["src/ui/*"]
+    index = index_text(texts, library, {})
+    assert layer_import_findings(texts, library, read_index_layers(index)) == []
+    moved = index.replace("- `Chip` — \n", "\n### organism\n- `Chip` — \n")
+    assert moved != index
+    found = layer_import_findings(texts, library, read_index_layers(moved))
+    assert len(found) == 1
+    assert "src/ui/Badge.tsx (atom) imports src/ui/Chip.tsx (organism)" in found[0]
