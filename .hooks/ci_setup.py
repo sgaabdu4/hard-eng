@@ -43,6 +43,7 @@ MISE_CHECK_STEP = re.compile(
 TOOL_NAME_BEFORE_AT = re.compile(r"\b([a-z]+)@")
 BUN_X_MISE_LAUNCHER = re.compile(r"bun x \S+ mise")
 BASE_ARGUMENT = re.compile(r"--base(?:\s|=)\S+")
+STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
 PNPM_SETUP_USES = re.compile(r"\buses: pnpm/setup@")
 TOOL_SPECIFICATION = re.compile(r"[a-z]+@[\w.+-]+")
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
@@ -568,7 +569,8 @@ def migrate_gate_record(source: Path, content: str) -> str:
     save = template.index(SAVE_STEP)
     save_step = template[save : template.index("\n      - ", save) + 1]
     start = content.index(checks)
-    end = content.index("\n      - ", start) + 1
+    found = STEP_END.search(content, start + len(checks))
+    end = found.start() if found else len(content)
     return content[:start] + restore + content[start:end] + save_step + content[end:]
 
 
@@ -793,11 +795,11 @@ def adapt_ci(
         )
         migrated = migrate_affected_tools(root, source, config, migrated)
         migrated = migrate_docs_token(migrate_impact_token(migrated))
-        migrated = migrate_gate_record(source, migrated)
         template = source / TEMPLATE
         migrated = add_fallow_report(
             template.read_text() if template.is_file() else "", migrated
         )
+        migrated = migrate_gate_record(source, migrated)
         migrated = migrate_swift_runner(
             config, migrate_runner_variable(migrate_launcher(source, migrated))
         )
