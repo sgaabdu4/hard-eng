@@ -624,7 +624,7 @@ def test_ship_refuses_drift_between_two_captured_screens(
 def test_the_measured_verdict_fails_on_drift_and_names_both_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import ui_proof
+    import look_records
     from conftest import git
 
     clear_ci(monkeypatch)
@@ -639,7 +639,7 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
             path.write_text(json.dumps(data))
             digests.append(data["sha256"])
     head = git(root, "rev-parse", "HEAD").strip()
-    verdict, text = ui_proof.measure_verdict(root, head, digests)
+    verdict, text = look_records.measure_verdict(root, head, digests)
     assert verdict == "Fail"
     assert re.search(BOTH + r"\(Name\) with padding 12 against 16", text)
     assert re.search(BOTH + r"\(Total\) with gap 4 against 12", text)

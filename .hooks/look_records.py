@@ -749,12 +749,34 @@ def code_fails(root: Path, head: str, digests: list[str]) -> dict[str, str]:
     return fails
 
 
+def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str]:
+    """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record."""
+    from ui_proof import finding_rules, measure_found, sha256
+
+    found = measure_found(root, head, digests)
+    if not found:
+        return "N/A", "no measure record for these images; `browser capture` writes one"
+    if failed := [record for _, record in found if record.get("findings")]:
+        return "Fail", "; ".join(
+            f"{record['image']} has findings ({finding_rules(record)})"
+            for record in failed
+        ) + "; fix the screen and capture it again"
+    from ui_drift import current_records, drift_problem
+
+    if drift := drift_problem(current_records(root, head, root)):
+        return "Fail", "; ".join(drift) + "; fix the screens and capture them again"
+    widths = sorted({int(str(record["width"])) for _, record in found})
+    seen = ", ".join(map(str, widths[:-1]))
+    where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
+    texts = b"".join(path.read_bytes() for path in sorted(path for path, _ in found))
+    return "Pass", f"0 findings at {where} (record {sha256(texts)[:12]})"
+
+
 def owner_lines(
     root: Path, head: str, digests: list[str], plan: dict[str, tuple[str, str]] | None
 ) -> dict[str, str]:
     """One line for each rule that code decides, from its owner check: a measured rule from the browser records, a test rule from the plan's Rules line, which a finding of a rule that owns it fails. A finding in a record fails a measured rule always; a measured rule with an unmeasured image keeps the reviewer's line unless a record fails. A rule with the judgement kind gets a line only for a code Fail, which the reviewer cannot overrule."""
     from ui_measure import PROOF_KINDS
-    from ui_proof import measure_verdict
 
     measure = measure_verdict(root, head, digests)
     reviewed = lacks_record(root, digests)
