@@ -360,12 +360,10 @@ class SemgrepRun:
                 if isinstance(kind := error.get("type"), list)
                 for span in kind[1]
             }
-            late = {
-                os.path.normpath(name)
-                for name in named(data["time"].get("fixpoint_timeouts", []))
-            }
-            if self.redo() != self.before:
+            unread = set(named(data["time"].get("fixpoint_timeouts", [])))
+            if "" in unread or self.redo() != self.before:
                 return
+            late = {os.path.normpath(name) for name in unread}
         except UNNAMED:
             return
         passed = scanned - gaps - late
