@@ -692,7 +692,7 @@ def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
     from ship_actions import prepare_checkout, snapshot_environment
 
     environment = snapshot_environment(root)
-    with candidate_worktree(root, UPDATE_REF) as tree:
+    with candidate_worktree(root, UPDATE_REF, hooks=False) as tree:
         prepare_checkout(root, tree, environment)
         if pre_push_hook(root) and not pre_push_hook(tree):
             return pushed_from(root, expected, None)

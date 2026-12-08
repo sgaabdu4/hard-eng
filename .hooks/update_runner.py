@@ -675,20 +675,22 @@ def free_step(root: Path, worktree: Path) -> str:
 
 @contextmanager
 def candidate_worktree(
-    root: Path, revision: str, claim: bool = False
+    root: Path, revision: str, claim: bool = False, hooks: bool = True
 ) -> Generator[Path]:
-    """A detached worktree of the revision in its own temporary folder; `claim` locks it with this process as its owner. A git hook may leave a child that still writes there, so whatever runs inside is stopped before the worktree is removed."""
+    """A detached worktree of the revision in its own temporary folder; `claim` locks it with this process as its owner, and without `hooks` no post-checkout hook prepares it. A git hook may leave a child that still writes there, so whatever runs inside is stopped before the worktree is removed."""
     import tempfile
 
     from tidy_guards import stop_inside
 
     owner = f"hard-eng-update {os.getpid()}"
+    off = [] if hooks else ["-c", "core.hooksPath=/dev/null"]
     with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
         candidate = Path(temporary) / "candidate"
         try:
             subprocess.run(
                 [
                     "git",
+                    *off,
                     "worktree",
                     "add",
                     "--quiet",
