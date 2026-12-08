@@ -143,12 +143,14 @@ def current_records(
     root: Path, head: str, evidence: Path, *, allow_dirty: bool = False
 ) -> list[Mapping[str, object]]:
     """The browser records of the evidence folder that count at the head."""
-    from capture_fresh import capture_current
+    from capture_fresh import ask_changes, capture_current
     from ui_proof import browser_record_files
 
+    records = [record for _, record in browser_record_files(evidence)]
+    ask_changes(root, {str(record.get("commit")) for record in records}, head)
     return [
         record
-        for _, record in browser_record_files(evidence)
+        for record in records
         if capture_current(root, record, head, allow_dirty=allow_dirty)
     ]
 

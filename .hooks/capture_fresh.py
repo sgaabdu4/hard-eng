@@ -112,6 +112,42 @@ def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
     return CHANGES[key]
 
 
+def ask_changes(root: Path, commits: set[str], head: str) -> None:
+    """Ask git once for the files that differ between each of these commits and the head, and keep each answer for `tree_changes`; a pair with no answer, as for a commit that git does not know or one with no change, is left to `tree_changes`."""
+    from update import COMMIT_ID
+
+    wanted = {
+        commit
+        for commit in commits
+        if commit != head
+        and COMMIT_ID.fullmatch(commit)
+        and (str(root), commit, head) not in CHANGES
+    }
+    if len(wanted) < 2 or not COMMIT_ID.fullmatch(head):
+        return
+    done = subprocess.run(
+        ["git", "diff-tree", "--stdin", "-r", "--name-status", "-z", "--no-renames"]
+        + ["--ignore-submodules=none"],
+        cwd=root,
+        input="".join(f"{commit} {head}\n" for commit in sorted(wanted)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    found: dict[str, list[str]] = {}
+    names: list[str] = []
+    tokens = iter(done.stdout.split("\0") if done.returncode == 0 else [])
+    for token in tokens:
+        if token in wanted:
+            names = found.setdefault(token, [])
+        elif token and found:
+            names.append(next(tokens, ""))
+    for commit, names in found.items():
+        CHANGES[(str(root), commit, head)] = tuple(
+            sorted(name for name in names if name)
+        )
+
+
 def committed_plan_folders(root: Path, head: str) -> set[Path]:
     """The folders of the regular plan files that the head commit holds (no symlink), so a local check and a pre-push snapshot of the same head agree; asked once for each head."""
     key = (str(root), head)
