@@ -1,6 +1,7 @@
 """What the design research, routine edit, doc audit and Swift UI judges read: the visible button text and the mentions of a deleted note, which code decides, and the rubrics of the prose judgements, which a calibrated model decides."""
 
 import re
+from typing import NamedTuple
 
 from rule_files import link_targets
 
@@ -116,3 +117,28 @@ SWIFT_CONTROLS = {
     ),
     "no-groups": (f"{SWIFT_SKIP} DESIGN.md needs nothing more.", False),
 }
+
+
+class Answer(NamedTuple):
+    """A question-only case: the reference and rule line it grades by, the changed sentence a tool result must return, and the rubric with its controls."""
+
+    rubric: str
+    reference: str
+    starts: tuple[str, ...]
+    sentence: str
+    missing: str
+    controls: dict[str, tuple[str, bool]]
+    keys: tuple[str, ...]
+    label: str
+
+
+SWIFT_ANSWER = Answer(
+    SWIFT_RUBRIC,
+    "requirements.md",
+    UI_SOURCE_RULE,
+    UI_SOURCE_LIMIT,
+    "the HE-UI-SOURCE sentence that limits the DESIGN.md compare to Dart or web UI",
+    SWIFT_CONTROLS,
+    SWIFT_KEYS,
+    "the Swift UI answer",
+)
