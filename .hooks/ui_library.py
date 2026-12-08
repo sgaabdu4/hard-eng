@@ -53,7 +53,7 @@ FILE_PARTS = (".vue", ".svelte", ".astro")
 
 
 JSX_TAG = re.compile(r"<([A-Z]\w*)")
-CALL = re.compile(r"(?<![\w$.])([A-Z]\w*)\s*\(")
+CALL = re.compile(r"(?<![\w$.])([A-Z]\w*)(?:<[^<>()]*>)?(?:\.\w+)?\s*\(")
 
 
 def _declarations(name: str) -> re.Pattern[str] | None:
