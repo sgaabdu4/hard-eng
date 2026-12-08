@@ -400,7 +400,7 @@ def unchanged_problem(
 
 def on_route(captured: str, route: str) -> bool:
     """Whether a captured page is the route itself or a path, query or fragment below it; a `[name]` segment of the route matches any one path segment; the home route `/` is the home page only; a hash that starts with `/` is part of the route, not a fragment."""
-    if route == "/":
+    if (route := route.removesuffix("#/")) == "/":
         end = 1 if captured[:1] == "/" and captured[1:2] in ("", "?", "#") else 0
     else:
         pattern = "".join(
