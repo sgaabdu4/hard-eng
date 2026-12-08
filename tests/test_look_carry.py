@@ -69,6 +69,27 @@ GONE = "image-1.png: the Email label lacks the required asterisk [judgement]"
 KEPT = "image-1.png: the page has two primary buttons [judgement]"
 
 
+def capture_reads(
+    monkeypatch: pytest.MonkeyPatch, folders: list[Path]
+) -> dict[str, int]:
+    """Count each read of a file in these capture folders, by its path."""
+    reads: dict[str, int] = {}
+    real = Path.read_text
+
+    def counted(
+        path: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        if path.parent in folders:
+            reads[str(path)] = reads.get(str(path), 0) + 1
+        return real(path, encoding, errors, newline)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    return reads
+
+
 def disputed_then_readme(
     tmp_path: Path,
     project: Path,
@@ -182,26 +203,12 @@ def test_the_pre_push_look_check_opens_no_capture_file_for_a_findings_record(
     images, new = measured_findings_then(
         tmp_path, project, monkeypatch, "tests/test_form.py"
     )
-    folder = project / ".hard-eng/browser"
-    opened: list[str] = []
-    real = Path.read_text
-
-    def counted(
-        path: Path,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ) -> str:
-        if path.parent == folder:
-            opened.append(path.name)
-        return real(path, encoding, errors, newline)
-
-    monkeypatch.setattr(Path, "read_text", counted)
+    reads = capture_reads(monkeypatch, [project / ".hard-eng/browser"])
     digests = {hashlib.sha256(image.read_bytes()).hexdigest() for image in images}
     problem = local_ui_proof._local_look_problem(
         project, project, new, [digests], False, 0, lambda _: None
     )
-    assert opened == []
+    assert reads == {}
     assert problem is not None and "no record" in problem
 
 
@@ -840,23 +847,32 @@ def test_the_reviewer_inputs_read_each_capture_file_once(
                 }
             )
         )
-    reads: dict[str, int] = {}
-    real = Path.read_text
-
-    def counted(
-        path: Path,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ) -> str:
-        if path.parent == folder:
-            reads[path.name] = reads.get(path.name, 0) + 1
-        return real(path, encoding, errors, newline)
-
-    monkeypatch.setattr(Path, "read_text", counted)
+    reads = capture_reads(monkeypatch, [folder])
     names = [f"image-{number}.png" for number in range(1, 4)]
     ringed, shown, notes = look.image_inputs(tmp_path, names, digests)
-    assert reads == {f"shot-{number}.json": 1 for number in range(3)}
+    assert reads == {str(folder / f"shot-{number}.json"): 1 for number in range(3)}
     assert ringed == {name: [box] for name in names}
     assert shown == dict.fromkeys(names, look.measured_text(measured))
     assert notes == dict.fromkeys(names, "900 px tall, screen 800 px")
+
+
+def test_a_look_run_reads_each_capture_file_as_often_for_three_pictures_as_for_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ui_measure
+
+    counts: list[set[int]] = []
+    for size in (1, 3):
+        place = tmp_path / f"run-{size}"
+        place.mkdir()
+        project = look_project(place, monkeypatch)
+        images = make_images(project, size)
+        for image in images:
+            ui_measure.write_record(project, image, 1280, [], "/form")
+        install_agent(place, "claude", size, good_answer(size))
+        reads = capture_reads(monkeypatch, [project / ".hard-eng/browser"])
+        assert run_look(project, "claude", images)["outcome"] == "clean"
+        counts.append(set(reads.values()))
+        monkeypatch.undo()
+    assert len(counts[0]) == 1
+    assert counts[1] == counts[0]
