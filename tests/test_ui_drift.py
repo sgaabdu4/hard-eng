@@ -249,6 +249,23 @@ def test_two_views_of_one_page_each_meet_the_library_rule(
     assert ui_drift.library_problem("src/ui/Button.tsx", routes, records) is None
 
 
+@pytest.mark.parametrize(
+    ("captured", "missing"),
+    [(("/", "/#/orders"), None), (("/#/orders",), "/"), (("/",), "/#/orders")],
+    ids=["one-capture-each", "hash-capture-only", "home-capture-only"],
+)
+def test_a_home_route_and_a_hash_route_each_need_their_own_capture(
+    captured: tuple[str, ...], missing: str | None
+) -> None:
+    records = [{"route": route} for route in captured]
+    problem = ui_drift.library_problem("src/ui/Button.tsx", ["/", "/#/orders"], records)
+    if missing is None:
+        assert problem is None
+    else:
+        assert problem is not None
+        assert f"no capture shows the route {missing};" in problem
+
+
 def test_one_capture_of_a_page_with_no_query_meets_neither_query_route(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
