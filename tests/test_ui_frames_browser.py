@@ -432,10 +432,19 @@ def test_a_frame_in_a_closed_part_shows_its_holder_when_a_later_step_opens_it(
     tmp_path: Path, site: str, browser: ModuleType, provider: str, closed: str
 ) -> None:
     body, opener = CLOSED[closed]
-    page = plain_page(body.replace("MAP", MAP.replace("URL", cross_site(provider))))
-    drawn = "[...document.querySelectorAll('[data-hard-eng-frame]')].map((h) => h.getBoundingClientRect().height > 1)"
-    records, seen = two_states(tmp_path, site, browser, page, opener, drawn)
-    assert seen[1:] == [[True], [True]]
+    video = "<iframe width=560 height=315 style='border:0' title='Video' src='URL'></iframe>"
+    page = plain_page(
+        body.replace("MAP", (MAP + video).replace("URL", cross_site(provider)))
+    )
+    sizes = (
+        "[...document.querySelectorAll('[data-hard-eng-frame]')].map((h) => {"
+        " const b = h.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; })"
+    )
+    records, seen = two_states(tmp_path, site, browser, page, opener, sizes)
+    assert [[height > 1 for _, height in holders] for holders in seen[1:]] == [
+        [True, True]
+    ] * 2
+    assert [holders[1] for holders in seen[1:]] == [[560, 315]] * 2
     assert findings(records[1]) == []
 
 
