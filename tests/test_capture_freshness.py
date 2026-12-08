@@ -10,6 +10,7 @@ import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType, ModuleType
+from unittest.mock import Mock
 
 import capture_fresh
 import local_ui_proof
@@ -733,6 +734,7 @@ def other_records(root: Path, earlier: str) -> list[Path]:
             for n, d in enumerate(digests, 1)
         ]
         path = look.record_path(root, earlier, digests)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(look_record(earlier, b"") | {"images": images}))
     looks = look.record_path(root, earlier, []).parent
     return [*folder.glob("*.json"), *looks.glob("*.json")]
@@ -752,22 +754,73 @@ def test_a_ready_check_reads_each_record_file_once(
     assert judged and len(judged) == len(set(judged))
 
 
-def test_the_pre_push_check_reads_each_record_file_once(
+def looked_branch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import gate_runner
-
+) -> tuple[Path, list[Path]]:
+    """A branch with a screen change, its clean captures and look record, and the other records; returns the root and every record file."""
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy primary.\n")
     head = git(root, "rev-parse", "HEAD").strip()
     after = write_clean_browser(root, route="/account")
     write_look(root, head, after, design_doc=look.design_hash(root))
-    files = other_records(root, git(root, "rev-parse", "HEAD~1").strip())
+    return root, other_records(root, git(root, "rev-parse", "HEAD~1").strip())
+
+
+def test_the_pre_push_check_reads_each_record_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+
+    root, files = looked_branch(tmp_path, monkeypatch)
     reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
     judged = judgements(monkeypatch)
     assert push_check(gate_runner, root, monkeypatch) == 0
     assert reads == dict.fromkeys(map(str, files), 1)
     assert judged and len(judged) == len(set(judged))
+
+
+def complete_check(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import gate_runner
+
+    monkeypatch.setattr(gate_runner, "ROOT", root)
+    monkeypatch.setattr("gate_config.load_groups", Mock(return_value=[]))
+    for step in ("provision_tools", "judge_settings", "run_gates"):
+        monkeypatch.setattr(gate_runner, step, Mock(return_value=False))
+    assert gate_runner.check(base="main", plan_stage="Complete", verify_plan=False) == 0
+
+
+def challenge_start(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import challenge_host
+
+    monkeypatch.setattr(challenge_host, "challenge", Mock(return_value=0))
+    assert challenge_host.host_review(root, "main", None, (True, "", "")) == 0
+
+
+def ship_status_command(root: Path, _monkeypatch: pytest.MonkeyPatch) -> None:
+    import ship_status
+
+    assert ship_status.status(root) == 0
+
+
+def push_refusal(root: Path, _monkeypatch: pytest.MonkeyPatch) -> None:
+    import ship_actions
+
+    head = git(root, "rev-parse", "HEAD").strip()
+    ship_actions.with_look_problem(root, head, "main", ValueError("no review"))
+
+
+@pytest.mark.parametrize(
+    "command", [complete_check, challenge_start, ship_status_command, push_refusal]
+)
+def test_each_command_that_checks_ui_evidence_reads_each_record_file_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: Callable[[Path, pytest.MonkeyPatch], None],
+) -> None:
+    root, files = looked_branch(tmp_path, monkeypatch)
+    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    command(root, monkeypatch)
+    assert reads == dict.fromkeys(map(str, files), 1)
 
 
 def test_a_commit_that_git_does_not_know_is_asked_once_in_a_check(
@@ -881,3 +934,37 @@ def test_a_merge_reads_each_record_file_once_for_its_two_ui_checks(
     assert ship_actions.run(fixture.root, "PLAN.md", url, "merge", None, "rebase") == 0
     assert len(sent) == 1
     assert reads == dict.fromkeys(map(str, files), 1)
+
+
+def test_look_prepare_reads_each_record_file_once_before_and_once_after_its_captures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import browser
+    from test_local_ui_proof import three_route_plans
+    from test_look_prepare import fake_browser, fake_reviewer
+
+    clear_ci(monkeypatch)
+    root = three_route_plans(tmp_path / "work")
+    write_clean_browser(root, route="/account")
+    files = other_records(root, git(root, "rev-parse", "HEAD~1").strip())
+    fake_reviewer(tmp_path, monkeypatch, 9)
+    fake_browser(tmp_path, monkeypatch)
+    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    marks: list[dict[str, int]] = []
+
+    def marked[T](run: Callable[..., T]) -> Callable[..., T]:
+        def counted(*args: object) -> T:
+            marks.append(dict(reads))
+            value = run(*args)
+            marks.append(dict(reads))
+            return value
+
+        return counted
+
+    monkeypatch.setattr(browser, "capture", marked(browser.capture))
+    monkeypatch.setattr(look, "run_first_reviewer", marked(look.run_first_reviewer))
+    command = ["prepare", "--url", "http://127.0.0.1:9/", "--host", "claude"]
+    assert look.look_main(root, [*command, "--route", "/c/[id]=/c/abc"]) == 0
+    before, captured, asked = marks[0], marks[-3], marks[-2]
+    assert set(before.values()) == {1}
+    assert {asked[name] - captured.get(name, 0) for name in asked} == {1}
