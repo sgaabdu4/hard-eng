@@ -313,6 +313,11 @@ def test_the_recorded_route_drops_secret_pairs_and_keeps_the_rest(
         ("/#/orders", "/#/users", False),
         ("/c/abc#/notes", "/c/[id]", False),
         ("/c/abc#top", "/c/[id]", True),
+        ("/?x=1#/orders", "/#/orders", True),
+        ("/app/x#/orders", "/app#/orders", True),
+        ("/appx#/orders", "/app#/orders", False),
+        ("/c/abc#/notes", "/c/[id]#/notes", True),
+        ("/c/abc#/notes", "/c/[id]#/users", False),
     ],
 )
 def test_a_hash_that_starts_with_a_slash_is_part_of_the_route(
