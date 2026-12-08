@@ -133,3 +133,50 @@ def test_a_write_keeps_each_part_layer_when_two_entries_hold_one_part_name() -> 
         LABEL_ROWS, SPLIT_LIBRARY, read_index(first), read_index_layers(first)
     )
     assert again == first
+
+
+def test_one_entry_that_holds_one_part_name_in_two_files_lists_a_row_for_each_file() -> (
+    None
+):
+    """HE-UI-SOURCE (#988): the index shows every part that an agent can import, so a part name in two files of one entry gets a row for each file, in any languages."""
+    from ui_library import index_findings
+
+    library = ["lib/ui/**"]
+    for case, texts in (
+        (
+            "web and Dart",
+            {
+                "lib/ui/Button.tsx": "export function Button() { return null }\n",
+                "lib/ui/button.dart": "class Button extends StatelessWidget {}\n",
+            },
+        ),
+        (
+            "web",
+            {
+                "lib/ui/molecules/LabelRow.tsx": LABEL_ROWS[
+                    "src/ui/molecules/LabelRow.tsx"
+                ],
+                "lib/ui/organisms/LabelRow.tsx": LABEL_ROWS[
+                    "src/ui/organisms/LabelRow.tsx"
+                ],
+            },
+        ),
+    ):
+        index = index_text(texts, library, {})
+        for name in texts:
+            assert f"` in `{name}` — \n" in index, (case, index)
+        filled = index.replace(" — \n", " — a row\n")
+        assert index_findings(texts | {"UI-LIBRARY.md": filled}, library) == [], case
+
+
+def test_a_file_under_two_overlapping_entries_is_listed_once_under_the_first_entry() -> (
+    None
+):
+    """HE-UI-SOURCE: one rule says which ui_library entry holds a file, the first that matches it, for the index rows and the layer import check alike."""
+    texts = {
+        "src/ui/Card.tsx": "export function Card() { return null }\n",
+        "src/ui/forms/Field.tsx": "export function Field() { return null }\n",
+    }
+    index = index_text(texts, ["src/ui/**", "src/ui/forms/*"], {})
+    assert index.count("`Field`") == 1, index
+    assert index.index("`Field`") < index.index("## `src/ui/forms/*`"), index
