@@ -65,29 +65,132 @@ def test_a_clean_look_record_carries_to_a_new_head_with_the_same_reviewer_inputs
     assert found[0]["plan_sha256"] == digest
 
 
-@pytest.mark.parametrize("change", ["design", "plan scope", "ring boxes", "findings"])
+GONE = "image-1.png: the Email label lacks the required asterisk [judgement]"
+KEPT = "image-1.png: the page has two primary buttons [judgement]"
+
+
+def disputed_then_readme(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    item: str = GONE,
+    answer: str = "",
+) -> tuple[list[Path], dict[str, object], str]:
+    """A findings record with two Fail items and a settled dispute of one of them (disproved by default), then a commit that changes only README.md; returns the images, the record and the new head."""
+    from test_look_dispute import DISPROVED, dispute, found, stored
+
+    images = found(tmp_path, project, monkeypatch, [GONE, KEPT])
+    install_agent(tmp_path, "claude", 1, answer or DISPROVED)
+    assert dispute(project, images, item, ["src/form.ts:2-2"]) == 1
+    record = stored(project, images)
+    (project / "README.md").write_text("project, with a usage line\n")
+    return images, record, commit(project, "README only")
+
+
+def test_a_findings_record_and_its_settled_dispute_carry_across_a_readme_commit(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import local_ui_proof
+    import look_records
+    import ui_proof
+
+    images, record, new = disputed_then_readme(tmp_path, project, monkeypatch)
+    assert [entry["verdict"] for entry in listed(record, "disputes")] == ["disproved"]
+    [carried] = look_records.records_for(project, new)
+    assert carried["outcome"] == "findings"
+    assert carried["carried_from"] == record["head"]
+    assert carried["disputes"] == record["disputes"]
+    assert carried["rules"] == record["rules"]
+    after = [image.read_bytes() for image in images]
+    problem = ui_proof.look_problem(project, new, "", after)
+    assert problem is not None and "is findings" in problem
+    opened = [{hashlib.sha256(data).hexdigest() for data in after}]
+    problem = local_ui_proof._local_look_problem(
+        project, project, new, opened, False, 0, lambda _: None
+    )
+    assert problem is not None and "is findings" in problem
+
+
+def test_a_dispute_at_the_new_head_reads_the_carried_findings_record(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_look_dispute import DISPROVED, dispute, stored
+
+    images, _, new = disputed_then_readme(tmp_path, project, monkeypatch)
+    install_agent(tmp_path, "claude", 1, DISPROVED)
+    assert dispute(project, images, KEPT, ["src/form.ts:2-2"]) == 0
+    record = stored(project, images)
+    assert record["head"] == new
+    assert record["outcome"] == "clean"
+    assert [entry["item"] for entry in listed(record, "disputes")] == [GONE, KEPT]
+
+
+def test_an_item_whose_dispute_stood_is_not_disputed_again_after_a_readme_commit(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_look_dispute import DISPROVED, STANDS, design_line, dispute, record_file
+
+    images, record, _ = disputed_then_readme(
+        tmp_path, project, monkeypatch, KEPT, STANDS
+    )
+    assert KEPT in design_line(record)
+    install_agent(tmp_path, "claude", 1, DISPROVED)
+    with pytest.raises(ValueError, match="already decided"):
+        dispute(project, images, KEPT, ["src/form.ts:2-2"])
+    assert not record_file(project, images).exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "carries"), [("README.md", True), ("src/form.ts", False)]
+)
+def test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    carries: bool,
+) -> None:
+    import look_records
+    import ui_measure
+    from test_look_dispute import FORM, full_answer, write_files
+
+    monkeypatch.setenv("CODEX_THREAD_ID", "thread-1")
+    gates = {"version": 1, "shipping": {"ui_paths": ["src/**"]}}
+    write_files(
+        project,
+        {
+            ".gitignore": ".hard-eng/\n",
+            "hard-eng.gates.json": json.dumps(gates),
+            "src/form.ts": FORM,
+        },
+    )
+    commit(project, "sources")
+    images = make_images(project, 1)
+    ui_measure.write_record(project, images[0], 1280, [], "/form")
+    install_agent(tmp_path, "claude", 1, full_answer(f"{KEPT} Fix: change it."))
+    assert run_look(project, "codex", images)["outcome"] == "findings"
+    (project / name).write_text("changed\n")
+    new = commit(project, f"{name} only")
+    found = look_records.records_for(project, new)
+    assert [record["outcome"] for record in found] == (["findings"] if carries else [])
+
+
+@pytest.mark.parametrize("change", ["design", "plan scope", "ring boxes"])
 def test_a_look_record_does_not_carry_when_one_reviewer_input_changed(
     tmp_path: Path, project: Path, change: str
 ) -> None:
-    import look
     import look_records
     import ui_measure
 
-    images, old, _ = clean_look_then_new_head(tmp_path, project, plan=True)
+    images, _, _ = clean_look_then_new_head(tmp_path, project, plan=True)
     if change == "design":
         (project / "DESIGN.md").write_text("# Design\n\n## Overview\nBrand navy.\n")
     elif change == "plan scope":
         plan_file = project / "features/kpi-board/PLAN.md"
         plan_file.write_text(full_plan("A KPI board with two cards."))
-    elif change == "ring boxes":
+    else:
         box = {"x": 1, "y": 2, "w": 30, "h": 40}
         ui_measure.write_record(project, images[0], 1280, [], "/kpi", ring_boxes=[box])
-    else:
-        hashes = [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
-        path = look.record_path(project, old, hashes)
-        record = json.loads(path.read_text())
-        record["outcome"] = "findings"
-        path.write_text(json.dumps(record))
     (project / "notes.txt").write_text(f"{change}\n")
     commit(project, f"change: {change}")
     new = git(project, "rev-parse", "HEAD").strip()
