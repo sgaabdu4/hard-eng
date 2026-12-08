@@ -137,8 +137,15 @@ def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure
     fixing = target.parent / "fix ing"
     git(target, "worktree", "add", "-q", str(fixing), BRANCH)
     (fixing / "fix.txt").write_text("fix\n")
-    commit(fixing, "fix the update")
+    fixes = [commit(fixing, "fix the update")]
     git(target, "push", "-q", "--no-verify", "origin", BRANCH)
+    other = other_checkout(target, remote)
+    git(other, "switch", "-q", BRANCH)
+    (other / "origin.txt").write_text("origin\n")
+    fixes.append(commit(other, "fix that only origin holds"))
+    git(other, "push", "-q", "--no-verify", "origin", BRANCH)
+    (fixing / "local.txt").write_text("local\n")
+    fixes.append(commit(fixing, "fix that only this checkout holds"))
     gh.pulls = [
         {
             "url": PULL,
@@ -149,7 +156,10 @@ def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure
     ]
     capsys.readouterr()
     assert publish(target, monkeypatch) == 1
-    *commands, last = STEP.findall(capsys.readouterr().out)
+    printed = capsys.readouterr().out
+    for fix in fixes[::2]:
+        assert f"\n  {git(target, 'log', '-1', '--format=%h %s', fix)}\n" in printed
+    *commands, last = STEP.findall(printed)
     assert last == update_runner.UPDATE_COMMAND
     assert os.access(target / ".git/hooks/pre-push", os.X_OK)
     for command in commands:
@@ -161,8 +171,8 @@ def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure
     assert git(target, "rev-list", "--count", f"{base}..{BRANCH}") == "1"
     assert git(target, "rev-parse", f"{BRANCH}^") == base
     assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
-    held = git(target, "log", "--format=%h %s", "hard-eng-update-commits", "-2")
-    assert held.splitlines() == named
+    for kept in [*fixes, *(line.split()[0] for line in named)]:
+        assert git(target, "branch", "--contains", kept, "--list", "hard-eng-update-*")
 
 
 @pytest.mark.parametrize("forge", ["github", "gitlab"])
