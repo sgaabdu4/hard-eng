@@ -40,6 +40,7 @@ from scan_findings import (
     deno_audit_findings,
     import_linter_findings,
     jscpd_findings,
+    one_line,
     performance_budget_findings,
     performance_xcode_findings,
     semgrep_findings,
@@ -798,13 +799,32 @@ def scanner_result(
             validate_scanner_report(scanner, gate, path, command, directory, timeout)
         except ValueError as error:
             print(error)
-    elif scanner in FINDING_READERS:
+    else:
         lines = print_findings(scanner, gate, path, directory)
         if scanner == "import-linter" and missing_build_system(lines, directory):
             print(
                 f"{gate['name']}: Add a [build-system] table to pyproject.toml and run `uv sync`."
             )
+        if not lines and gate.get("report", {}).get("stdout") is True:
+            print(f"{gate['name']}: {tool_error(path, directory)}")
     return False
+
+
+def tool_error(path: Path, directory: Path) -> str:
+    """The error that the tool wrote to its report, else the report path: a report can hold secret values."""
+    try:
+        report = json.loads(path.read_text())
+    except (OSError, ValueError):
+        report = None
+    message = report.get("message") if isinstance(report, dict) else None
+    if (
+        isinstance(report, dict)
+        and report.get("error") is True
+        and isinstance(message, str)
+    ):
+        return one_line(message)
+    shown = path.relative_to(directory) if path.is_relative_to(directory) else path
+    return f"the tool wrote its output to {shown.as_posix()}"
 
 
 def print_findings(scanner: str, gate: Gate, path: Path, directory: Path) -> list[str]:
