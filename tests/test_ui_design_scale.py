@@ -110,7 +110,7 @@ def test_a_form_that_opens_in_a_dialog_is_a_layout_choice(
     assert layout_findings({"layout": layout | {"form": form}}) == found
     assert "form (beside, above or dialog)" in layout_findings({})[0]
     template = (TEMPLATES / "DESIGN.md").read_text()
-    assert "`form` (`beside`, `above` or `dialog`)" in template
+    assert "`form` (`beside` or `above` the list, or `dialog` over it)" in template
 
 
 def test_no_scaffold_template_sets_ui_paths() -> None:
