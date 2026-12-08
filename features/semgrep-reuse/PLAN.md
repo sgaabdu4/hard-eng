@@ -10,6 +10,7 @@ Semgrep stops the taint analysis of a function after 0.2 s of wall clock, so und
 
 Sources: hard-eng issue #998, read in full; the task owner's brief for #998, read in full
 Reviewer: Pending
+Deliverables: None
 
 - #998 problem 1, a timed-out file gets up to 3 scans on the same busy runner, then the gate fails: In scope — A file that times out with a stored clean result under the same key passes and the output names it
 - #998 problem 2, the only hint names big text tables: In scope — The time-out message names machine load and each file's scan time
@@ -54,8 +55,8 @@ Recording: a run whose report has no finding, no error other than a partly parse
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Base develop `38e253f67`. The failing tests came first in their own commit, and 7 failed on the develop code for the intended reasons: the hook change test left no file out (`[]`); both reuse cases and the near-miss control `none` failed the gate on the time-out of `b.py`; the time-out-only failure left no file out on the next run (`[]`); both message cases still named only text tables. The 5 other near-miss cases failed the gate, as they must on both sides.
 Execution: one builder; failing tests, then the fix, in one commit each.
 
 ## Risks + recovery
@@ -70,6 +71,9 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 Result: Pending
 Evidence: Pending
+E2E: N/A — no user journey; the tests drive the real security gate through `run_gate` with a stand-in for Semgrep.
+Real service: N/A — the change calls no outside service; Semgrep runs locally, and the registry fetch is unchanged.
+AI calls: N/A — the change adds no AI call.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
