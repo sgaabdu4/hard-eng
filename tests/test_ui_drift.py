@@ -165,6 +165,18 @@ def test_a_part_whose_padding_and_gap_both_drift_gives_one_line_naming_both() ->
     ]
 
 
+def test_a_part_that_drifts_at_two_widths_gives_one_line_for_each_width() -> None:
+    records = [
+        screen(name, [part(pad, "/")], width)
+        for width in (390, 1280)
+        for name, pad in (("one", 8), ("two", 16))
+    ]
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}",
+        f"{SAME.replace('1280', '390')} (Name) with padding 8 against 16 at 390 px; {FIX}",
+    ]
+
+
 def test_three_screens_where_one_differs_give_one_line_for_the_part() -> None:
     records = drift_records((8,), (16,))
     records.append({**records[1], "image": "three-1280.png"})
