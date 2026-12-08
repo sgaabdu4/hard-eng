@@ -33,7 +33,8 @@ def _parse(argv: list[str]) -> tuple[argparse.Namespace, dict[str, str]]:
     args = parser.parse_args(argv)
     given: dict[str, str] = {}
     for item in args.route:
-        route, _, page = item.partition("=")
+        route, mark, page = item.partition("=/")
+        page = mark[1:] + page
         if not (ROUTE_PARAM.search(route) and page.startswith("/")):
             raise ValueError(
                 f"look prepare: --route takes ROUTE=PAGE for a route with a [name] part, not {item}"
