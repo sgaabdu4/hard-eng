@@ -741,6 +741,7 @@ def test_an_unreadable_process_counts_as_unknown_only_for_another_person(
         return real(path)
 
     monkeypatch.setattr(tidy_guards.os, "readlink", readlink)
+    monkeypatch.setattr(tidy_guards.os, "getpid", lambda: 1)
 
     def other_person(process: Path) -> bool:
         return foreign
