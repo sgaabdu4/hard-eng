@@ -1,6 +1,7 @@
 """Read the findings of a failed scanner gate from its report, one line each, and judge what a Semgrep log must show."""
 
 import json
+from contextlib import suppress
 from pathlib import Path
 from typing import TextIO
 
@@ -17,6 +18,16 @@ SEMGREP_NO_SUMMARY = "Semgrep printed no scan summary"
 
 def one_line(text: object) -> str:
     return " ".join(str(text).split())
+
+
+def tool_error(path: Path, directory: Path) -> str:
+    """The error that the tool wrote to its report, else the report path: a report can hold secret values."""
+    with suppress(*READ_ERRORS):
+        report = json.loads(path.read_text())
+        if report["error"] is True and isinstance(report["message"], str):
+            return one_line(report["message"])
+    shown = path.relative_to(directory) if path.is_relative_to(directory) else path
+    return f"the tool wrote its output to {shown.as_posix()}"
 
 
 def semgrep_findings(path: Path) -> list[str]:
