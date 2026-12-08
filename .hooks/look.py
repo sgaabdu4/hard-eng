@@ -618,8 +618,9 @@ def review(
         ):
             item["inputs"] = key
         ringed, values, notes = image_inputs(root, names, digests)
+        captures = capture_records(root)
         frames = {
-            name: recorded_measured(root, digest)
+            name: measured_of(captures, digest)
             for name, digest in zip(names, digests, strict=True)
         }
         pictures = [
