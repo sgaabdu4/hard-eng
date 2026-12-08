@@ -714,29 +714,77 @@ def test_testpaths_glob_discovers_dart_tests_and_emits_dart_tool_for_shard(
     )
 
 
-GATE_RECORD = {
-    "path": ".git/hard-eng/gate-cache",
-    "key": "hard-eng-gates-${{ runner.os }}-${{ github.sha }}",
-    "restore-keys": "hard-eng-gates-${{ runner.os }}-",
-}
+RUNS = (
+    "steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'"
+)
+GATE_RECORDS = [
+    (
+        "actions/cache/restore",
+        RUNS,
+        {
+            "path": ".git/hard-eng/gate-cache",
+            "key": "hard-eng-gates-${{ runner.os }}-${{ github.sha }}",
+            "restore-keys": "hard-eng-gates-${{ runner.os }}-",
+        },
+    ),
+    (
+        "actions/cache/save",
+        f"always() && {RUNS}",
+        {
+            "path": ".git/hard-eng/gate-cache",
+            "key": "hard-eng-gates-${{ runner.os }}-${{ github.sha }}",
+        },
+    ),
+]
+OLD_RECORD = """      - name: Keep the record of passed gates
+        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/hard-eng/gate-cache
+          key: hard-eng-gates-${{ runner.os }}-${{ github.sha }}
+          restore-keys: hard-eng-gates-${{ runner.os }}-
+"""
 
 
 def gate_records(job: dict[str, list[dict[str, object]]]) -> list[object]:
     return [
-        step["with"]
+        (str(step["uses"]).partition("@")[0], step.get("if"), step["with"])
         for step in job["steps"]
-        if str(step.get("uses", "")).startswith("actions/cache@")
+        if str(step.get("uses", "")).startswith("actions/cache")
     ]
 
 
-def test_only_the_job_that_runs_the_cached_gates_keeps_their_record(
+def step_text(text: str, name: str) -> str:
+    start = text.index(f"      - name: {name}\n")
+    return text[start : text.index("\n      - ", start) + 1]
+
+
+def test_only_the_job_that_runs_the_cached_gates_keeps_their_record_and_saves_it_after_a_failure(
     tmp_path: Path,
 ) -> None:
     one = yaml.safe_load(generated(tmp_path, SOURCE, suite_config(None)))["jobs"]
     split = yaml.safe_load(generated(tmp_path, SOURCE, suite_config(3)))["jobs"]
-    assert gate_records(one["hard-eng"]) == [GATE_RECORD]
-    assert gate_records(split["checks"]) == [GATE_RECORD]
+    assert gate_records(one["hard-eng"]) == GATE_RECORDS
+    assert gate_records(split["checks"]) == GATE_RECORDS
     assert gate_records(split["tests"]) == []
+    for job in (one["hard-eng"], split["checks"]):
+        names = [step.get("name") for step in job["steps"]]
+        checks = names.index("Run required checks")
+        assert names[checks - 1] == "Restore the record of passed gates"
+        assert names[checks + 1] == "Save the record of passed gates"
+
+
+@pytest.mark.parametrize("shards", [None, 3])
+def test_an_installed_workflow_with_the_old_record_step_gains_the_restore_and_save_steps_once(
+    tmp_path: Path, shards: int | None
+) -> None:
+    current = generated(tmp_path, SOURCE, suite_config(shards))
+    older = current.replace(
+        step_text(current, "Restore the record of passed gates"), OLD_RECORD
+    ).replace(step_text(current, "Save the record of passed gates"), "")
+    assert older != current
+    project = installed(tmp_path, older)
+    assert rewritten(project, suite_config(shards)) == current
 
 
 def test_an_installed_workflow_without_the_record_gains_it_once(
