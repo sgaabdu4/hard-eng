@@ -97,15 +97,16 @@ def merge_the_moved_base(target: Path, remote: Path) -> None:
     git(target.parent / "fixing", "merge", "-q", "--no-edit", "origin/main")
 
 
+CHANGES: list[Callable[[Path, Path], object]] = [
+    lambda target, remote: None,
+    lambda target, remote: fix_update_branch(target),
+    fix_on_a_moved_base,
+    merge_the_moved_base,
+]
+
+
 @pytest.mark.parametrize(
-    "change",
-    [
-        lambda target, remote: None,
-        lambda target, remote: fix_update_branch(target),
-        fix_on_a_moved_base,
-        merge_the_moved_base,
-    ],
-    ids=["pure", "fix", "fix-on-moved-base", "base-merged"],
+    "change", CHANGES, ids=["pure", "fix", "fix-on-moved-base", "base-merged"]
 )
 def test_update_pr_still_publishes_an_update_branch_with_only_generated_commits_under_its_fixes(
     feature: tuple[Path, Path, Path],
@@ -178,10 +179,11 @@ def test_a_failing_update_pr_with_project_commits_names_them_as_the_cause(
     import forge as forges
     import gitlab_tools
 
+    named: list[str] = []
     if bad:
         target, named = feature_based_update(feature, monkeypatch)
     else:
-        target, named = apply_first_update(feature, monkeypatch), []
+        target = apply_first_update(feature, monkeypatch)
     git(target, "push", "-q", "--no-verify", "origin", BRANCH)
     gh.pulls = [{"url": PULL, "statusCheckRollup": FAILING, "isCrossRepository": False}]
     if forge == "gitlab":
