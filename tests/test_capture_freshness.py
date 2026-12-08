@@ -848,3 +848,36 @@ def test_a_ready_check_lists_the_capture_folder_once(
     monkeypatch.setattr(Path, "glob", counted)
     ready(fixture.root, fixture)
     assert listed == ["*.json"]
+
+
+def test_a_merge_reads_each_record_file_once_for_its_two_ui_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ship_actions
+    import shipping
+    import test_shipping
+    from test_merged_ui_route import mark_merged
+
+    plan = test_shipping._plan
+    monkeypatch.setattr(test_shipping, "_plan", lambda target="PR": plan("Merge"))
+    fixture, fake, _ = full_ship(tmp_path, monkeypatch)
+    files = other_records(
+        fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip()
+    )
+    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    sent: list[tuple[str, ...]] = []
+
+    def gh(root: Path, *arguments: str) -> str:
+        if arguments[:2] != ("pr", "merge"):
+            return shipping.gh(root, *arguments)
+        sent.append(arguments)
+        mark_merged(
+            monkeypatch, fake, fixture.head, fixture.head, str(fake.pulls[0]["body"])
+        )
+        return "Merged"
+
+    monkeypatch.setattr(ship_actions, "gh", gh)
+    url = test_shipping._PR_URL
+    assert ship_actions.run(fixture.root, "PLAN.md", url, "merge", None, "rebase") == 0
+    assert len(sent) == 1
+    assert reads == dict.fromkeys(map(str, files), 1)
