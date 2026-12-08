@@ -47,6 +47,7 @@ from plans import (
     split_rule_line,
     usability_rules,
 )
+from project_files import keep
 from ui_measure import ITEM_KINDS
 
 MAX_SCOPE_BYTES = 4000
@@ -436,11 +437,17 @@ def _design_body(root: Path, name: str, revision: str) -> str:
 
 
 def _raw_design_sections(root: Path, revision: str = "") -> list[tuple[str, str]]:
-    """The design documents on disk, or as committed at `revision`, so a later change on the base branch never moves a PR's own design."""
-    if revision and not known(root, revision):
-        raise ValueError(f"commit {revision[:12]} is not in this checkout")
-    bodies = [(name, _design_body(root, name, revision)) for name in DESIGN_DOC_NAMES]
-    return [(name, body) for name, body in bodies if body]
+    """The design documents on disk, or as committed at `revision`, so a later change on the base branch never moves a PR's own design; read once while a check keeps `records` open."""
+
+    def read() -> list[tuple[str, str]]:
+        if revision and not known(root, revision):
+            raise ValueError(f"commit {revision[:12]} is not in this checkout")
+        bodies = [
+            (name, _design_body(root, name, revision)) for name in DESIGN_DOC_NAMES
+        ]
+        return [(name, body) for name, body in bodies if body]
+
+    return keep("records", ("design", str(root), revision), read)
 
 
 class DesignTooLarge(ValueError):
@@ -468,7 +475,8 @@ def design_text(root: Path, revision: str = "") -> str:
 
 def design_state(root: Path, revision: str = "") -> tuple[str, bool]:
     """The design hash, and whether DESIGN.md exists, so the reviewer judges the `Design system` rule against it and may not answer N/A."""
-    return design_hash(root, revision), bool(_design_body(root, "DESIGN.md", revision))
+    sections = dict(_raw_design_sections(root, revision))
+    return design_hash(root, revision), "DESIGN.md" in sections
 
 
 def design_hash(root: Path, revision: str = "") -> str:
