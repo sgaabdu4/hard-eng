@@ -1,0 +1,323 @@
+"""The update PR holds only the update: project commits under the update commit are refused and named, and the update's own pre-push code judges its push."""
+
+import os
+import re
+import shlex
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from unittest.mock import DEFAULT, Mock
+
+import pytest
+import update
+import update_pr
+import update_runner
+from conftest import add_origin, commit, git
+from test_husky_setup import husky_project
+from test_update_pr import (
+    BRANCH,
+    PULL,
+    FakeGh,
+    apply_first_update,
+    fix_update_branch,
+    newer_release,
+    other_checkout,
+    publish,
+    use_fake_gh,
+)
+from test_updates import select_release
+
+FAILING = [{"status": "COMPLETED", "conclusion": "FAILURE"}]
+NEW_PUSH_CHECK = "pre-push of the new release"
+OLD_REFUSAL = "invalid hard-eng.gates.json: shipping policy has unknown or missing keys"
+STEP = re.compile(r"(?m)^\d+\. [^`\n]*`([^`]+)`")
+
+
+@pytest.fixture
+def gh(monkeypatch: pytest.MonkeyPatch) -> FakeGh:
+    return use_fake_gh(monkeypatch)
+
+
+def feature_based_update(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, list[str]]:
+    """The update commit built on two feature commits, as when the build took the feature branch's tip for the base; each project commit as `short subject`."""
+    source, target, _ = feature
+    named = []
+    for name, subject in (("notes", "Add the notes page"), ("login", "Fix the login")):
+        (target / f"{name}.txt").write_text(f"{name}\n")
+        commit(target, subject)
+        named.append(f"{git(target, 'rev-parse', '--short', 'HEAD')} {subject}")
+    newer_release(source, monkeypatch, "first update")
+    real = update_runner.fetch_base
+
+    def feature_tip(root: Path, base: str) -> str:
+        real(root, base)
+        return git(root, "rev-parse", "feature/work")
+
+    with monkeypatch.context() as build:
+        build.setattr(update_runner, "fetch_base", feature_tip)
+        assert update_runner.apply_update(target) == 0
+    return target, named[::-1]
+
+
+def remote_branch(remote: Path) -> str:
+    return git(remote, "for-each-ref", "--format=%(objectname)", f"refs/heads/{BRANCH}")
+
+
+def test_update_pr_refuses_an_update_branch_with_project_commits_under_its_update_commit(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target, named = feature_based_update(feature, monkeypatch)
+    capsys.readouterr()
+    assert publish(target, monkeypatch) == 1
+    printed = capsys.readouterr().out
+    assert f"{BRANCH} holds commits under its update commit" in printed
+    for line in named:
+        assert f"\n  {line}\n" in printed
+    assert STEP.findall(printed)[-1] == update_runner.UPDATE_COMMAND
+    assert remote_branch(feature[2]) == ""
+    assert gh.calls == []
+
+
+def fix_on_a_moved_base(target: Path, remote: Path) -> None:
+    fix_update_branch(target)
+    other = other_checkout(target, remote)
+    (other / "later.txt").write_text("later\n")
+    commit(other, "A later base commit")
+    git(other, "push", "-q", "--no-verify", "origin", "main")
+
+
+def merge_the_moved_base(target: Path, remote: Path) -> None:
+    fix_on_a_moved_base(target, remote)
+    git(target, "fetch", "-q", "origin", "main")
+    git(target.parent / "fixing", "merge", "-q", "--no-edit", "origin/main")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda target, remote: None,
+        lambda target, remote: fix_update_branch(target),
+        fix_on_a_moved_base,
+        merge_the_moved_base,
+    ],
+    ids=["pure", "fix", "fix-on-moved-base", "base-merged"],
+)
+def test_update_pr_still_publishes_an_update_branch_with_only_generated_commits_under_its_fixes(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Path, Path], object],
+) -> None:
+    target = apply_first_update(feature, monkeypatch)
+    change(target, feature[2])
+    assert publish(target, monkeypatch) == 0
+    assert remote_branch(feature[2]) == git(target, "rev-parse", BRANCH)
+
+
+def hooks_off() -> dict[str, str]:
+    return {
+        **os.environ,
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_1": "core.hooksPath",
+        "GIT_CONFIG_VALUE_1": "/dev/null",
+    }
+
+
+def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure_update(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    remote = feature[2]
+    target, named = feature_based_update(feature, monkeypatch)
+    fixing = target.parent / "fix ing"
+    git(target, "worktree", "add", "-q", str(fixing), BRANCH)
+    (fixing / "fix.txt").write_text("fix\n")
+    commit(fixing, "fix the update")
+    git(target, "push", "-q", "--no-verify", "origin", BRANCH)
+    gh.pulls = [
+        {
+            "url": PULL,
+            "title": "Update Hard Eng",
+            "statusCheckRollup": FAILING,
+            "isCrossRepository": False,
+        }
+    ]
+    capsys.readouterr()
+    assert publish(target, monkeypatch) == 1
+    *commands, last = STEP.findall(capsys.readouterr().out)
+    assert last == update_runner.UPDATE_COMMAND
+    for command in commands:
+        subprocess.run(shlex.split(command), cwd=target, env=hooks_off(), check=True)
+        if "--delete" in command:
+            gh.pulls = []
+    assert publish(target, monkeypatch) == 0
+    base = git(target, "rev-parse", "origin/main")
+    assert git(target, "rev-list", "--count", f"{base}..{BRANCH}") == "1"
+    assert git(target, "rev-parse", f"{BRANCH}^") == base
+    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
+    held = git(target, "log", "--format=%h %s", "hard-eng-update-commits", "-2")
+    assert held.splitlines() == named
+
+
+@pytest.mark.parametrize("forge", ["github", "gitlab"])
+@pytest.mark.parametrize("bad", [True, False], ids=["project-commits", "pure"])
+def test_a_failing_update_pr_with_project_commits_names_them_as_the_cause(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    forge: str,
+    bad: bool,
+) -> None:
+    import forge as forges
+    import gitlab_tools
+
+    if bad:
+        target, named = feature_based_update(feature, monkeypatch)
+    else:
+        target, named = apply_first_update(feature, monkeypatch), []
+    git(target, "push", "-q", "--no-verify", "origin", BRANCH)
+    gh.pulls = [{"url": PULL, "statusCheckRollup": FAILING, "isCrossRepository": False}]
+    if forge == "gitlab":
+        monkeypatch.setattr(forges, "detect_forge", Mock(return_value="gitlab"))
+        monkeypatch.setattr(
+            gitlab_tools, "gitlab_open_mr", Mock(return_value={"web_url": PULL})
+        )
+        monkeypatch.setattr(
+            gitlab_tools, "gitlab_mr_check_state", Mock(return_value="failing")
+        )
+    step = update_pr.next_step(target)
+    assert f"The Hard Eng update PR {PULL} is failing" in step
+    for line in named:
+        assert f"\n  {line}\n" in step
+    assert ("Fix its checks" in step) is not bad
+
+
+def stub_pre_push(checkout: Path, line: str, code: int) -> None:
+    """A pre-push of this checkout's own Hard Eng that prints one line and exits with the code, so a test sees which code judged a push."""
+    entry = checkout / ".hooks/hard-eng.py"
+    text = entry.read_text()
+    stub = f'if sys.argv[1:2] == ["pre-push"]:\n    print({line!r}, flush=True)\n    sys.exit({code})\n'
+    entry.write_text(text.replace("import sys\n", f"import sys\n{stub}", 1))
+
+
+def new_release_with_its_push_check(
+    source: Path, target: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    stub_pre_push(source, NEW_PUSH_CHECK, code)
+    newer_release(source, monkeypatch, "a release with its own push check")
+    monkeypatch.setattr(update_runner.signal, "signal", Mock())
+    assert update_runner.apply_update(target) == 0
+
+
+def test_the_update_push_runs_the_updates_own_pre_push_check(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, target, remote = feature
+    new_release_with_its_push_check(source, target, monkeypatch, 1)
+    capsys.readouterr()
+    assert update_pr.publish(target) == 1
+    assert NEW_PUSH_CHECK in capsys.readouterr().out
+    assert remote_branch(remote) == ""
+
+
+def test_a_caller_whose_old_shipping_code_refuses_new_keys_still_pushes_the_update(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, target, remote = feature
+    stub_pre_push(target, OLD_REFUSAL, 1)
+    commit(target, "Older hooks on the work branch")
+    new_release_with_its_push_check(source, target, monkeypatch, 0)
+    capsys.readouterr()
+    assert update_pr.publish(target) == 0
+    printed = capsys.readouterr().out
+    assert NEW_PUSH_CHECK in printed
+    assert OLD_REFUSAL not in printed
+    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
+
+
+def test_an_update_push_never_skips_a_hook_that_only_the_caller_finds(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = apply_first_update(feature, monkeypatch)
+    own = target / ".own-hooks"
+    own.mkdir()
+    with (target / ".git/info/exclude").open("a") as exclude:
+        exclude.write(".own-hooks/\n")
+    (own / "pre-push").write_text("#!/bin/sh\necho 'the caller hook ran'\nexit 1\n")
+    (own / "pre-push").chmod(0o755)
+    (target / ".git/hooks/pre-push").unlink()
+    git(target, "config", "extensions.worktreeConfig", "true")
+    git(target, "config", "--worktree", "core.hooksPath", str(own))
+    capsys.readouterr()
+    assert update_pr.publish(target) == 1
+    assert "the caller hook ran" in capsys.readouterr().out
+    assert remote_branch(feature[2]) == ""
+
+
+def test_a_husky_projects_update_push_from_a_fresh_worktree_runs_the_hook(
+    release: tuple[Path, Path, str],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, target, _ = release
+    husky_project(target)
+    select_release(source, monkeypatch)
+    update.update(target)
+    if git(target, "status", "--porcelain"):
+        commit(target, "Husky launcher")
+    assert (target / ".husky/pre-push").is_file()
+    remote = add_origin(target)
+    git(target, "switch", "-qc", "feature/work")
+    new_release_with_its_push_check(source, target, monkeypatch, 1)
+    capsys.readouterr()
+    assert update_pr.publish(target) == 1
+    assert NEW_PUSH_CHECK in capsys.readouterr().out
+    assert remote_branch(remote) == ""
+
+
+def test_the_update_is_built_on_the_base_tip_when_another_fetch_runs_in_the_checkout(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, remote = feature
+    (target / "notes.txt").write_text("notes\n")
+    commit(target, "Add the notes page")
+    git(target, "push", "-q", "--no-verify", "-u", "origin", "feature/work")
+    newer_release(source, monkeypatch, "first update")
+    real = subprocess.run
+
+    def another_fetch_after_the_base_fetch(
+        command: list[str], *_: object, **options: object
+    ) -> object:
+        if command[:2] != ["git", "fetch"] or not command[-1].endswith("main"):
+            return DEFAULT
+        place = str(options["cwd"])
+        done = real(command, cwd=place, check=True)
+        real(["git", "fetch", "--quiet", "origin"], cwd=place, check=True)
+        return done
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        Mock(wraps=real, side_effect=another_fetch_after_the_base_fetch),
+    )
+    base = git(remote, "rev-parse", "main")
+    assert update_runner.fetch_base(target, "main") == base
+    assert update_runner.apply_update(target) == 0
+    assert git(target, "rev-parse", f"{BRANCH}^") == base
