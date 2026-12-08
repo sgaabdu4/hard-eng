@@ -110,3 +110,17 @@ def test_only_a_negative_starter_line_bans_a_tell(
 
     (project / "DESIGN.md").write_text(f"# Design\n\n## Do's and Don'ts\n{line}\n")
     assert banned_tells(project) == banned
+
+
+def test_the_tells_of_several_targets_read_each_capture_file_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_critique
+    from test_look_carry import capture_reads
+
+    images = make_images(project, 3)
+    for image in images:
+        ui_measure.write_record(project, image, 1280, [], "/home")
+    reads = capture_reads(monkeypatch, [project / ".hard-eng/browser"])
+    look_critique.recorded_tells(project, images)
+    assert sorted(reads.values()) == [1, 1, 1]
