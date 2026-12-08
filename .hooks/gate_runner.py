@@ -682,7 +682,7 @@ def merging_in_workflow(shard: str | None) -> bool:
     return shard == "merge" and is_ci_env()
 
 
-@keeping("references", "listings")
+@keeping("references", "listings", "records")
 def check(
     timeout: float | None = None,
     base: str | None = None,
@@ -768,7 +768,7 @@ def check(
         )
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
-        stop_keeping("listings")
+        stop_keeping("listings", "records")
         if shard != "merge":
             provision_tools(ROOT, groups, timeout)
             if not quick:
