@@ -442,10 +442,10 @@ def project_commit_note(
     steps.append(
         f"Run `{UPDATE_COMMAND}`. It builds the update from the base branch again and opens a new PR"
     )
-    listed = "".join(f"\n  {line}" for line in commits)
+    names = "".join(f"\n  {line}" for line in commits)
     numbered = "".join(f"\n{number}. {step}." for number, step in enumerate(steps, 1))
     return (
-        f"{where} holds commits under its update commit that are not part of the update:{listed}\n"
+        f"{where} holds commits under its update commit that are not part of the update:{names}\n"
         "The update PR judges them too, so its checks fail on them, not on the update. "
         f"Move them off the update branch:{numbered}"
     )
