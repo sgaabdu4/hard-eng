@@ -298,9 +298,13 @@ def _newest_earlier(
 
 
 def record_files(
-    root: Path, head: str, evidence: Path | None = None, design_rev: str = ""
+    root: Path,
+    head: str,
+    evidence: Path | None = None,
+    design_rev: str = "",
+    outcomes: tuple[str, ...] = ("clean",),
 ) -> list[tuple[Path, dict[str, object]]]:
-    """The records that back this head: its own, and for each image set without one, the newest clean record of an earlier head whose images all have the same key."""
+    """The records that back this head: its own, and for each image set without one, the newest record of an earlier head whose images all have the same key, when it ended in one of these outcomes: clean for every check, findings only for `look --dispute`."""
     paths = _record_paths(evidence or root)
     found: list[tuple[Path, dict[str, object]]] = []
     for path in paths:
@@ -314,7 +318,7 @@ def record_files(
         owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
         carried = (
             carried_record(root, head, record, evidence, design_rev)
-            if record and owned
+            if record and owned and record.get("outcome") in outcomes
             else None
         )
         if carried:

@@ -612,7 +612,9 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         record = next(
             (
                 carried
-                for found, carried in record_files(root, head, design_rev=head)
+                for found, carried in record_files(
+                    root, head, design_rev=head, outcomes=("findings",)
+                )
                 if found.stem.rpartition("-")[2] == path.stem.rpartition("-")[2]
             ),
             None,
