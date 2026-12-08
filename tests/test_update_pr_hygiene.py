@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import DEFAULT, Mock
@@ -307,26 +308,37 @@ def test_the_update_push_worktree_is_prepared_once_with_no_post_checkout_run(
     assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
 
 
-def test_an_update_push_never_skips_a_hook_that_only_the_caller_finds(
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative-untracked"])
+def test_a_hook_that_only_the_caller_finds_judges_the_update_push_with_the_updates_own_code(
     feature: tuple[Path, Path, Path],
     gh: FakeGh,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    relative: bool,
 ) -> None:
-    target = apply_first_update(feature, monkeypatch)
-    own = target / ".own-hooks"
-    own.mkdir()
-    with (target / ".git/info/exclude").open("a") as exclude:
-        exclude.write(".own-hooks/\n")
-    (own / "pre-push").write_text("#!/bin/sh\necho 'the caller hook ran'\nexit 1\n")
-    (own / "pre-push").chmod(0o755)
-    (target / ".git/hooks/pre-push").unlink()
+    source, target, remote = feature
+    stub_pre_push(target, OLD_REFUSAL, 1)
+    commit(target, "Older hooks on the work branch")
+    new_release_with_its_push_check(source, target, monkeypatch, 0)
     git(target, "config", "extensions.worktreeConfig", "true")
-    git(target, "config", "--worktree", "core.hooksPath", str(own))
+    linked = target.parent / "linked"
+    git(target, "worktree", "add", "-q", "--detach", str(linked), "HEAD")
+    own = linked / ".own-hooks"
+    own.mkdir()
+    python = shlex.quote(sys.executable)
+    (own / "pre-push").write_text(
+        f'#!/bin/sh\nexec {python} .hooks/hard-eng.py pre-push "$@"\n'
+    )
+    (own / "pre-push").chmod(0o755)
+    path = ".own-hooks" if relative else str(own)
+    git(linked, "config", "--worktree", "core.hooksPath", path)
+    (target / ".git/hooks/pre-push").unlink()
     capsys.readouterr()
-    assert update_pr.publish(target) == 1
-    assert "the caller hook ran" in capsys.readouterr().out
-    assert remote_branch(feature[2]) == ""
+    assert update_pr.publish(linked) == 0
+    printed = capsys.readouterr().out
+    assert NEW_PUSH_CHECK in printed
+    assert OLD_REFUSAL not in printed
+    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
 
 
 def test_a_husky_projects_update_push_from_a_fresh_worktree_runs_the_hook(
