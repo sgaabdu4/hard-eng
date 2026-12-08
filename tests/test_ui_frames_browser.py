@@ -437,14 +437,11 @@ def test_a_frame_in_a_closed_part_shows_its_holder_when_a_later_step_opens_it(
         body.replace("MAP", (MAP + video).replace("URL", cross_site(provider)))
     )
     sizes = (
-        "[...document.querySelectorAll('[data-hard-eng-frame]')].map((h) => {"
-        " const b = h.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; })"
+        "[...document.querySelectorAll('[data-hard-eng-frame]')].map((h, i) => {"
+        " const b = h.getBoundingClientRect(); return i ? [Math.round(b.width), Math.round(b.height)] : b.height > 1; })"
     )
     records, seen = two_states(tmp_path, site, browser, page, opener, sizes)
-    assert [[height > 1 for _, height in holders] for holders in seen[1:]] == [
-        [True, True]
-    ] * 2
-    assert [holders[1] for holders in seen[1:]] == [[560, 315]] * 2
+    assert seen[1:] == [[True, [560, 315]]] * 2
     assert findings(records[1]) == []
 
 
@@ -465,9 +462,10 @@ def test_a_holder_follows_how_the_page_hides_its_frame(
         " document.getElementById('after').getBoundingClientRect().top]"
     )
     _, seen = two_states(tmp_path, site, browser, page, probe=probe)
-    holders, after = seen[1]
-    assert holders == [[False, 0, 0], [True, 0, 0], [True, 320, 60], [True, 320, 60]]
-    assert after == seen[0][1]
+    first, second = seen[:2]
+    assert isinstance(first, list) and isinstance(second, list)
+    holders = [[False, 0, 0], [True, 0, 0], [True, 320, 60], [True, 320, 60]]
+    assert second == [holders, first[1]]
 
 
 def capture(
