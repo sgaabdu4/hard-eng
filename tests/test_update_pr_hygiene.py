@@ -277,7 +277,8 @@ def test_a_husky_projects_update_push_from_a_fresh_worktree_runs_the_hook(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     source, target, _ = release
-    husky_project(target)
+    shim, _ = husky_project(target)
+    shim.chmod(0o755)
     select_release(source, monkeypatch)
     update.update(target)
     if git(target, "status", "--porcelain"):
