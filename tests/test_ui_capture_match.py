@@ -268,6 +268,12 @@ JWT = (
         (f"/r?t={JWT}&view=a", "/r?view=a"),
         ("/#/users?token=x&tab=2", "/#/users?tab=2"),
         ("/#access_token=x&state=y", "/#state=y"),
+        (
+            "/email/verify/1?expires=1700000000&signature=5f2b9c0d1e",
+            "/email/verify/1?expires=1700000000",
+        ),
+        ("/invite?sig=abcd1234ef", "/invite"),
+        ("/f?X-Amz-Signature=0a1b2c3d4e&X-Amz-Date=20261208", "/f?X-Amz-Date=20261208"),
         ("/r?view=a#section", "/r?view=a#section"),
         ("/u/ada@example.test?token=x", "/u/[hidden]"),
         ("/r", "/r"),
