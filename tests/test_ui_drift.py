@@ -2,15 +2,17 @@
 
 import json
 import re
+import subprocess
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import cast
 
 import pytest
 import ui_drift
+from conftest import git
 from measure_pages import measure_html, measure_page_text
 from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
-from test_ui_quality import REAL_UX
+from test_ui_quality import REAL_UX, full_ship, ready
 from ui_proof import on_route
 
 ROWS = (
@@ -644,3 +646,47 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
     assert re.search(BOTH + r"\(Name\) with padding 12 against 16", text)
     assert re.search(BOTH + r"\(Total\) with gap 4 against 12", text)
     assert "\n" not in text
+
+
+def test_a_ready_check_asks_git_once_for_the_changes_of_its_known_capture_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import capture_fresh
+
+    fixture, _, _ = full_ship(tmp_path, monkeypatch)
+    root, folder = fixture.root, fixture.root / ".hard-eng/browser"
+    tree = git(root, "rev-parse", "HEAD~1^{tree}").strip()
+    model = json.loads(next(folder.glob("*.json")).read_text())
+    for index in range(3):
+        made = git(root, "commit-tree", tree, "-m", f"side {index}").strip()
+        record = model | {"image": f"side{index}.png", "sha256": f"{index:064x}"}
+        (folder / f"side{index}.json").write_text(json.dumps(record | {"commit": made}))
+    asked: list[list[str]] = []
+    real_run = subprocess.run
+
+    def spy(
+        command: list[str],
+        *,
+        cwd: Path,
+        capture_output: bool,
+        text: bool,
+        check: bool,
+        input: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        asked.append(command[:2])
+        return real_run(
+            command,
+            cwd=cwd,
+            capture_output=capture_output,
+            text=text,
+            check=check,
+            input=input,
+        )
+
+    monkeypatch.setattr(
+        capture_fresh,
+        "subprocess",
+        SimpleNamespace(run=spy, CalledProcessError=subprocess.CalledProcessError),
+    )
+    ready(root, fixture)
+    assert asked.count(["git", "diff"]) + asked.count(["git", "diff-tree"]) == 1
