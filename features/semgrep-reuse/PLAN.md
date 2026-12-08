@@ -1,0 +1,75 @@
+# A Semgrep time-out on an unchanged file uses its stored clean result
+
+Status: Ready
+
+## Outcome + scope
+
+Semgrep stops the taint analysis of a function after 0.2 s of wall clock, so under CPU load it times out on random files. The gate then fails on files that a change did not touch (#998). Now the per-file store in `gate_cache.py` holds the clean result of each complete analysis, keyed by the file's bytes, the rules, the Semgrep tool and the scan options. A file that times out and has a stored clean result under the same key uses that result, and the gate output names it. Unchanged files stay out of the scan after a hook change, so they cannot time out. The time-out message names machine load and each file's scan time. Non-goals: a new store or service; a change to the count of three scans; a change to the shipped CI cache steps.
+
+## Sources + coverage
+
+Sources: hard-eng issue #998, read in full; the task owner's brief for #998, read in full
+Reviewer: Pending
+
+- #998 problem 1, a timed-out file gets up to 3 scans on the same busy runner, then the gate fails: In scope — A file that times out with a stored clean result under the same key passes and the output names it
+- #998 problem 2, the only hint names big text tables: In scope — The time-out message names machine load and each file's scan time
+- #998 suggestion 1, use the base result for an unchanged file that the base scan recorded clean, and say so: In scope — A file that times out with a stored clean result under the same key passes and the output names it
+- #998 suggestion 2, a changed file that times out keeps the failure: In scope — Near misses fail: a changed file, a changed rule file, a changed tool, a stored time-out, a stored finding
+- #998 suggestion 3, name runner load and print each file's scan time: In scope — The time-out message names machine load and each file's scan time
+- #998 suggestion 4, CI only, so no hook gets slower: In scope — Logic: no hook loads the changed code
+- Brief fix 1, a per-file result of each complete analysis, keyed by bytes, rule files, Semgrep version and scan options, in `gate_cache` if it fits: In scope — A changed hook module runs the gate but leaves out files that passed with the same rules, tool and bytes
+- Brief fix 2, a timed-out file with a stored result under the same key uses it; the output names it; a stored finding still fails: In scope — A file that times out with a stored clean result under the same key passes and the output names it
+- Brief fix 3, no stored result keeps today's retries, then fails: In scope — A file with no stored result that times out in all 3 scans still fails
+- Brief fix 4, the hint names machine load and prints each file's scan time: In scope — The time-out message names machine load and each file's scan time
+- Brief fix 5, decide from evidence whether the store can skip unchanged files before the scan: In scope — A changed hook module runs the gate but leaves out files that passed with the same rules, tool and bytes
+- Brief fix 6, CI keeps the store on the same path: In scope — Logic: CI keeps the store on the path it uses today
+- Brief fix 7, hooks no slower: In scope — Logic: no hook loads the changed code
+- Brief proof, timing two runs each side with the cache removed for the first run, files scanned counted: In scope — Timing: the security gate on this repository, no change and one changed hook file
+
+## Repository context
+
+Owners: `.hooks/gate_cache.py` (the store, its keys and the record of a run); `.hooks/semgrep_report.py` (the report checks, the time-out list and its message). `.hooks/gate_runner.py` is at the 1000-line limit, so it changes by one name at most.
+Same cause: the store already leaves out files with a recorded pass (`left_out`), but its per-file key holds the bytes of every hook module. Each 8 Dec builder log that timed out begins with "Checking every package: .hooks/<file> changes how every package is checked" and has no "Semgrep cache:" line, so the key was new and every file was scanned. A Hard Eng update in an installed project does the same once.
+Single source: one store, `<git common dir>/hard-eng/gate-cache`; the whole-gate key keeps the hook bytes, since the verdict runs through hook code; the per-file key drops them, since Semgrep's result for a file does not depend on hook code, and current hook code still judges the current report.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
+
+Recording: a run whose report has no finding, no error other than a partly parsed file and no skipped rule records each clean file, also when the gate failed on time-outs. A run with a finding records nothing. A whole-gate pass is recorded only for a passing gate.
+
+## Acceptance + steps
+
+- [ ] A changed hook module runs the gate but leaves out files that passed with the same rules, tool and bytes → `tests/test_gate_cache.py::test_a_changed_hook_module_runs_the_gate_but_leaves_out_files_that_passed`, which replaces `test_a_changed_hook_module_scans_every_file`
+- [ ] A file that times out with a stored clean result under the same key passes and the output names it → `tests/test_gate_cache.py::test_a_time_out_on_a_file_with_a_stored_clean_result_passes_and_names_the_file`
+- [ ] Near misses fail: a changed file, a changed rule file, a changed tool, a stored time-out, a stored finding → `tests/test_gate_cache.py::test_a_time_out_fails_without_a_stored_clean_result_for_the_same_bytes_and_rules`
+- [ ] A file with no stored result that times out in all 3 scans still fails → `tests/test_semgrep_rescan.py::test_a_file_that_every_scan_ran_out_of_time_on_fails_and_the_message_counts_the_scans`
+- [ ] A run that failed only on time-outs records its clean files, so the next run scans the timed-out file → `tests/test_gate_cache.py::test_a_run_that_failed_only_on_time_outs_records_its_clean_files`
+- [ ] The time-out message names machine load and each file's scan time → `tests/test_semgrep_rescan.py::test_the_time_out_message_names_machine_load_and_each_scan_time`
+- [ ] Logic: CI keeps the store on the path it uses today → N/A — read, not a test: `.github/hard-eng.yml` caches `.git/hard-eng/gate-cache`; `gitlab_ci.py` `GATE_RECORD` caches the same path
+- [ ] Logic: no hook loads the changed code → N/A — the change adds no module-level import; `tests/test_gate_cache.py::test_a_hook_that_runs_no_cached_gate_never_loads_the_cache`
+- [ ] Timing: the security gate on this repository, no change and one changed hook file → N/A — timed in a sealed clone, not a test; numbers under Verification
+
+## Baseline + execution
+
+Result: Pending
+Evidence: Pending
+Execution: one builder; failing tests, then the fix, in one commit each.
+
+## Risks + recovery
+
+A Semgrep result that depends on more than the file's bytes, the rules, the tool, the options and the ignore files would make a stored result wrong; Semgrep OSS taint analysis is per file, and `--pro`, `--project-root` and `--baseline-commit` are already not cached. Recovery: revert the commits; delete `.git/hard-eng/gate-cache`.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
