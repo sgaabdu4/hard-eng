@@ -48,13 +48,16 @@ def lone_value(own: set[float], other: set[float]) -> tuple[float, float] | None
 
 def slot_drift(own: Slots, other: Slots) -> list[tuple[str, int, float, float]]:
     """Each slot where neither picture's values lie within the other's, with a value of `own` that `other` lacks and its nearest value there; a slot that one picture does not hold is not compared."""
-    return [
-        (name, index, *hit)
-        for (name, index), values in own.items()
-        if (theirs := other.get((name, index)))
-        and (hit := lone_value(values, theirs))
-        and lone_value(theirs, values)
-    ]
+    hits: list[tuple[str, int, float, float]] = []
+    for (name, index), values in own.items():
+        theirs = other.get((name, index))
+        if (
+            theirs
+            and (hit := lone_value(values, theirs))
+            and lone_value(theirs, values)
+        ):
+            hits.append((name, index, *hit))
+    return hits
 
 
 def part_at(
@@ -67,40 +70,37 @@ def part_at(
     )
 
 
-def part_drift(
-    width: object, pictures: Mapping[str, Sequence[Mapping[str, object]]]
-) -> str | None:
-    """The first two images that draw one part at one width with lengths where neither image's set lies within 1px of the other's, naming each such length once."""
-    images = list(pictures)
-    slots = {image: slot_values(pictures[image]) for image in images}
-    for index, first in enumerate(images):
-        for second in images[index + 1 :]:
-            if not (hits := slot_drift(slots[first], slots[second])):
-                continue
-            name, side, x, _ = hits[0]
-            at = part_at(pictures[first], name, side, x)
-            lengths = " and ".join(
-                dict.fromkeys(f"{kind} {a:g} against {b:g}" for kind, _, a, b in hits)
-            )
-            return (
-                f"{first} and {second} draw the same part ({at}) with {lengths} at {width} px; "
-                "use one part on both screens, or give one of them a different region or structure"
-            )
-    return None
-
-
 def drift_problem(records: Sequence[Mapping[str, object]]) -> list[str]:
-    """One line for each part that two records at one width draw with drifting lengths, by width and part, naming the first two images that differ; parts match when region, tag and role, list container, lead size, line count and control count match, and siblings that differ inside one record or a list with fewer cells are not drift."""
+    """One line for each part that two records at one width draw with lengths where neither record's set lies within 1px of the other's, by width and part, naming the first two images that differ and each such length once; parts match when region, tag and role, list container, lead size, line count and control count match, and siblings that differ inside one record or a list with fewer cells are not drift."""
     seen: dict[tuple[object, str], dict[str, list[Mapping[str, object]]]] = {}
     for record in records:
         for part in measured_parts(record):
             key = (record.get("width"), json.dumps(part.get("key")))
             seen.setdefault(key, {}).setdefault(str(record["image"]), []).append(part)
-    return [
-        line
-        for (width, _), pictures in sorted(seen.items(), key=lambda item: str(item[0]))
-        if (line := part_drift(width, pictures))
-    ]
+    lines: list[str] = []
+    for (width, _), pictures in sorted(seen.items(), key=lambda item: str(item[0])):
+        images = list(pictures)
+        slots = {image: slot_values(pictures[image]) for image in images}
+        for index, first in enumerate(images):
+            for second in images[index + 1 :]:
+                if not (hits := slot_drift(slots[first], slots[second])):
+                    continue
+                name, side, x, _ = hits[0]
+                at = part_at(pictures[first], name, side, x)
+                lengths = " and ".join(
+                    dict.fromkeys(
+                        f"{kind} {a:g} against {b:g}" for kind, _, a, b in hits
+                    )
+                )
+                lines.append(
+                    f"{first} and {second} draw the same part ({at}) with {lengths} at {width} px; "
+                    "use one part on both screens, or give one of them a different region or structure"
+                )
+                break
+            else:
+                continue
+            break
+    return lines
 
 
 def library_file(root: Path, visible: Iterable[str]) -> str | None:
