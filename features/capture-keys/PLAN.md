@@ -106,7 +106,7 @@ N/A — no screen changes; the checks change only what they record and report.
 ## Verification
 
 Result: Passed
-Evidence: Red first (see Baseline). Before the round 8 fix, the 115 route reader and changed-code test files passed (2,812 tests); at the head, the route test files `tests/test_ui_capture_match.py` and `tests/test_decision_lines.py` and the home and hash route drift test passed (107), Semgrep found 0 on `.hooks/ui_proof.py`, and the 115-file run was not repeated. `check --quick` and `check --static` passed, and Semgrep found 0 on the 12 changed hook files. Timing in the Logic rows: develop's cases are no slower, except the first query capture, which loads `secret_text` (about 0.85 ms).
+Evidence: Red first (see Baseline). Before the round 8 fix, the 115 route reader and changed-code test files passed (2,812 tests); at the head, the route test files `tests/test_ui_capture_match.py` and `tests/test_decision_lines.py` and the home and hash route drift test passed (107), Semgrep found 0 on `.hooks/ui_proof.py`. After the rebase onto develop `c03034632`, at `3b7c7524a`: the same 115 test files passed (2,814 tests), and `check --static` passed 5 of 5, security included. `check --quick` and `check --static` passed, and Semgrep found 0 on the 12 changed hook files. Timing in the Logic rows: develop's cases are no slower, except the first query capture, which loads `secret_text` (about 0.85 ms).
 E2E: N/A — agent tool command with no user journey; the tests measure real pages in a real browser.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
