@@ -224,7 +224,7 @@ for (const group of repeated) {
       padding: PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))),
       gap: rounded(PART_VALUES[4].of(el)),
       radius: rounded(PART_VALUES[5].of(el)),
-      offset: rounded(PART_VALUES[6].of(el)),
+      offset: rounded(PART_VALUES[6].exact(el)),
     };
     const sign = JSON.stringify([part.key, part.padding, part.gap, part.radius, part.offset]);
     if (!seenParts.has(sign)) { seenParts.add(sign); screenParts.push(part); }
