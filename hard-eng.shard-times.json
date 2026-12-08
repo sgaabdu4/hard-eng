@@ -390,7 +390,7 @@
   "tests/test_update_hooks_folder.py": 98418,
   "tests/test_update_pr.py": 368657,
   "tests/test_update_pr_checks.py": 9,
-  "tests/test_update_pr_hygiene.py": 87089,
+  "tests/test_update_pr_hygiene.py": 106862,
   "tests/test_update_pr_refusal.py": 105455,
   "tests/test_update_pr_rerun.py": 2693,
   "tests/test_update_proof.py": 8429,
