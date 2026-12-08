@@ -90,6 +90,7 @@ Evidence: Tests: 60 files, each test file that names `gate_cache`, `semgrep_repo
 E2E: N/A — no user journey; the tests drive the real security gate through `run_gate` with a stand-in for Semgrep.
 Real service: N/A — the change calls no outside service; Semgrep runs locally, and the registry fetch is unchanged.
 AI calls: N/A — the change adds no AI call.
+Retro: The per-file key held the bytes of every hook module, so each hook change rescanned every file, and a loaded machine timed out on files the change did not touch (#998, on develop); `tests/test_gate_cache.py::test_a_changed_hook_module_runs_the_gate_but_leaves_out_files_that_passed` now catches it. Three workflow tests built their old form from the new template, so it held steps that no real old workflow had, and two upgrade faults hid behind them. An old form in a test follows the template's history: it holds only the steps that existed then.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
