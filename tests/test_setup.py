@@ -941,3 +941,11 @@ def test_the_plan_adds_the_group_of_a_new_package(
     assert second["shared"] == first["shared"]
     gates.write_text(second_text)
     assert planned_gates(installer, tmp_path) in {"", second_text}
+
+
+def test_setup_keeps_the_hard_eng_folder_out_of_git(
+    installer: ModuleType, tmp_path: Path
+) -> None:
+    repository(tmp_path)
+    run_setup(installer, tmp_path)
+    assert ".hard-eng/" in (tmp_path / ".gitignore").read_text().splitlines()
