@@ -1,6 +1,6 @@
 # Same-part check: name every drifted part at once
 
-Status: Ready
+Status: Complete
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #1034
 Follow-up: None — the cause, an early return after the first drifted part, is fixed at its one owner; the failing tests are the prevention.
 
@@ -12,7 +12,7 @@ Journeys: N/A — no product user journey; this is an agent tool command.
 ## Sources + coverage
 
 Sources: hard-eng issue #1034, read in full; the task owner's brief for #1034, read in full; the task owner's start message for #1034, read in full.
-Reviewer: Pending
+Reviewer: a second reader (a separate agent that the task owner started) read the sources and this plan once; the task owner ruled on its findings, and each ruling is fixed here: A, the timing line uses the lowest of 30 calls and records the brief against the issue, where the issue wins; B, the plan records the real results of `challenge`, the Complete check and the Semgrep rescan; C, the local proof line names the needs path it runs, a `look prepare` case is added, and ship gets no case of its own; D, one line names every drifted length of its part; E, the brief's no real-project run, no push and no PR is a stated limit, not a proposal; F, a case with drift at two widths is added; G, rows for the run order and for no new module or option, and the start message as source 3.
 Deliverables: None
 
 - #1034 two drifted parts at one width give one line, for part A only: In scope — Two drifted parts at one width give two lines, in a stable order
@@ -65,7 +65,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base develop `38e253f67`. The failing tests came first in their own commit and failed on it: 4 failed, 16 passed in `tests/test_ui_drift.py`; each failing case named only part A.
+Evidence: Base develop `38e253f67`. The failing tests came first in their own commit and failed on it: 4 failed, 16 passed in `tests/test_ui_drift.py`; each failing case named only part A. Round 2: the ruling D case failed on `922b75b5c` in its own commit (`1172cef64`): the line named the padding only.
 Execution: one builder; plan, then the failing tests, then the fix.
 
 ## Risks + recovery
@@ -79,7 +79,7 @@ N/A — no screen changes; the check changes only what it reports.
 ## Verification
 
 Result: Passed
-Evidence: Tests: the 29 files of `tests/` that read `ui_drift` or `ui_proof`, 625 passed in one run. `ruff format` and `ruff check` on the 3 changed files passed; Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_drift.py` and `.hooks/ui_proof.py` passed. With the `Reviewer:` line set aside on disk (the reader is still to run), `check --quick` passed and `check --static` passed complexity, duplicates, declarations and dead code; its security scan found nothing in the changed files but ran out of time on the unchanged `.hooks/fallow_report.py` in all 3 scans (1,653 s, a loaded Mac); the same Semgrep command on that file alone took 6.3 s, with 0 findings and 0 errors. Not checked: the second reader, the independent review and the real-project run (the task owner runs them).
+Evidence: Round 1, on `922b75b5c`: the 29 files of `tests/` that read `ui_drift` or `ui_proof`, 625 passed in one run. `ruff format` and `ruff check` on the 3 changed files passed; Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_drift.py` and `.hooks/ui_proof.py` passed. With the `Reviewer:` line set aside on disk (the reader had not run), `check --quick` passed and `check --static` passed complexity, duplicates, declarations and dead code; its security scan found nothing in the changed files but ran out of time on the unchanged `.hooks/fallow_report.py` in all 3 scans (1,653 s, a loaded Mac). The gate's Semgrep command (`p/python` and `p/javascript`) on that file alone took 6.3 s, with 0 findings and 0 errors. `challenge --local` on `922b75b5c`: clean, by a fresh claude session, because codex and agy were over their usage limits. Then `check --plan-stage Complete` on the same commit: 19 gates passed; it left the tests, security and performance gates to CI. Round 2, after the rulings: the same 29 files, 628 passed in one run (`tests/test_look_prepare.py` and `tests/test_ui_drift.py` are among them); `ruff format` and `ruff check` on the changed files passed; Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_drift.py` passed. `check --quick` first failed on types (a `dict` of lists passed as `dict[str, object]` in the fake capture of `tests/test_look_prepare.py`); with that type fixed it passed, and the 8 cases of that file passed again. `check --static` passed complexity, duplicates, declarations, dead code and security (1,554 s). Not checked here: the real-project run and CI (the task owner runs them).
 E2E: N/A — agent tool command with no user journey; the tests drive the real check functions.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
