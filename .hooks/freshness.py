@@ -288,7 +288,7 @@ def poetry_rows(text: str) -> list[Stale]:
 
 PUB_UPGRADE = ("pub", "upgrade", "--major-versions", "--unlock-transitive")
 UPGRADES = {
-    "bun": "bun update {recursive}--latest --minimum-release-age={age} {names}",
+    "bun": "bun update {recursive}--latest --minimum-release-age={age} --ignore-scripts {names}",
     "dart": f"dart {' '.join(PUB_UPGRADE)} {{names}}",
     "flutter": f"flutter {' '.join(PUB_UPGRADE)} {{names}}",
     "deno": "deno update {recursive}--latest --min-dep-age=P2D {names}",
