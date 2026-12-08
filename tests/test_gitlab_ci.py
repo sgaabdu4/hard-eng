@@ -763,6 +763,7 @@ def test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record(
         "key": "hard-eng-gates-$CI_COMMIT_REF_SLUG",
         "fallback_keys": ["hard-eng-gates-$CI_DEFAULT_BRANCH"],
         "paths": [".git/hard-eng/gate-cache"],
+        "when": "always",
     }
     one = yaml.safe_load(
         gitlab_ci.render_gitlab_ci(repo, _shipping_gates(), "main", 180)

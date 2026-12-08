@@ -167,7 +167,10 @@ def test_generated_ci_timeout(tmp_path: Path, seconds: int, minutes: int) -> Non
     assert yaml.safe_load(workflow)["jobs"]["hard-eng"]["timeout-minutes"] == minutes
     assert '--base "$BASE_SHA"' in workflow
     steps = yaml.safe_load(workflow)["jobs"]["hard-eng"]["steps"]
-    assert workflow.count("actions/cache@") == 1 == workflow.count("gate-cache\n")
+    assert workflow.count("actions/cache/restore@") == 1
+    assert workflow.count("actions/cache/save@") == 1
+    assert workflow.count("actions/cache@") == 0
+    assert workflow.count("gate-cache\n") == 2
     checks = next(step for step in steps if step.get("name") == "Run required checks")
     environment = yaml.safe_load(workflow)["jobs"]["hard-eng"]["env"]
     impact = next(step for step in steps if step.get("id") == "impact")
