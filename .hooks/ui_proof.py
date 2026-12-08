@@ -51,7 +51,7 @@ UNCHANGED_LINE = re.compile(
     r"N/A — unchanged: !\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — \S"
 )
 CAPTURE_NAME = re.compile(r"(.+)-(\d+)\.png")
-_KEPT_CAPTURES: ContextVar[Path | None] = ContextVar("_KEPT_CAPTURES", default=None)
+KEPT_CAPTURES: ContextVar[Path | None] = ContextVar("KEPT_CAPTURES", default=None)
 MERGE_ROUTE = (
     "A PR that was merged outside ship has more routes: in a clean checkout of the base branch at its merge commit ({commit}), "
     "or at a later commit that changed only test files, plans and Hard Eng files, take the After images again "
@@ -185,15 +185,15 @@ def reference_problem(
 @contextmanager
 def captures_from(folder: Path | None) -> Generator[None]:
     """Read the capture records from `folder` (see ship_evidence.kept_captures) instead of a checkout's `.hard-eng/browser`, when it is set."""
-    token = _KEPT_CAPTURES.set(folder)
+    token = KEPT_CAPTURES.set(folder)
     try:
         yield
     finally:
-        _KEPT_CAPTURES.reset(token)
+        KEPT_CAPTURES.reset(token)
 
 
 def browser_record_files(root: Path) -> list[tuple[Path, dict[str, object]]]:
-    folder = _KEPT_CAPTURES.get() or root / ".hard-eng/browser"
+    folder = KEPT_CAPTURES.get() or root / ".hard-eng/browser"
     return keep("records", ("captures", str(folder)), lambda: _capture_files(folder))
 
 

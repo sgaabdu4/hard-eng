@@ -22,7 +22,7 @@ from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from look_pictures import Pictures, best_match, matched_name
 from plans import split_rule_line, usability_rules
-from project_files import json_record
+from project_files import json_record, keep
 
 STORE = "look"
 CODE_FIX = "Fix: bring each item to its measured limit"
@@ -297,26 +297,33 @@ def record_files(
     design_rev: str = "",
     outcomes: tuple[str, ...] = ("clean",),
 ) -> list[tuple[Path, dict[str, object]]]:
-    """The records that back this head: its own, and for each image set without one, the newest record of an earlier head whose images all have the same key, when it ended in one of these outcomes: clean for every check, findings only for `look --dispute`."""
-    paths = _record_paths(evidence or root)
-    found: list[tuple[Path, dict[str, object]]] = []
-    for path in paths:
-        if path.stem.rpartition("-")[0] == head and (
-            (record := json_record(path)) is not None
-        ):
-            found.append((path, record))
-    own_sets = {path.stem.rpartition("-")[2] for path, _ in found}
-    for path in _newest_earlier(root, paths, head, own_sets, evidence or root):
-        record = json_record(path)
-        owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
-        carried = (
-            carried_record(root, head, record, evidence, design_rev)
-            if record and owned and record.get("outcome") in outcomes
-            else None
-        )
-        if carried:
-            found.append((path, carried))
-    return found
+    """The records that back this head: its own, and for each image set without one, the newest record of an earlier head whose images all have the same key, when it ended in one of these outcomes: clean for every check, findings only for `look --dispute`. Found once for each capture folder while a check keeps `records` open."""
+    from ui_proof import KEPT_CAPTURES
+
+    def find() -> list[tuple[Path, dict[str, object]]]:
+        paths = _record_paths(evidence or root)
+        found: list[tuple[Path, dict[str, object]]] = []
+        for path in paths:
+            if path.stem.rpartition("-")[0] == head and (
+                (record := json_record(path)) is not None
+            ):
+                found.append((path, record))
+        own_sets = {path.stem.rpartition("-")[2] for path, _ in found}
+        for path in _newest_earlier(root, paths, head, own_sets, evidence or root):
+            record = json_record(path)
+            owned = bool(record) and record.get("head") == path.stem.rpartition("-")[0]
+            carried = (
+                carried_record(root, head, record, evidence, design_rev)
+                if record and owned and record.get("outcome") in outcomes
+                else None
+            )
+            if carried:
+                found.append((path, carried))
+        return found
+
+    key = (str(root), head, str(evidence), design_rev, ",".join(outcomes))
+    kept = keep("records", ("backing", *key, str(KEPT_CAPTURES.get())), find)
+    return [(path, {**record}) for path, record in kept]
 
 
 def records_for(root: Path, head: str) -> list[dict[str, object]]:
