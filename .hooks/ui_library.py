@@ -75,7 +75,7 @@ def library_parts(name: str, text: str) -> list[str]:
     return pattern.findall(text) if pattern else []
 
 
-LANGUAGES = {".dart": "Dart", ".swift": "native", ".kt": "native"}
+LANGUAGES = {".dart": "Dart"}
 
 
 def parts_by_language(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
