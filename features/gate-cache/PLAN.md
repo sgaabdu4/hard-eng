@@ -52,7 +52,7 @@ Decisions:
 - [x] A changed input file is scanned; each unchanged file but the smallest is left out → `tests/test_gate_cache.py::test_a_changed_file_is_scanned_and_each_unchanged_file_but_the_smallest_is_left_out`
 - [x] A scan that leaves files out keeps the time and memory record of full scans → `tests/test_gate_cache.py::test_a_scan_that_leaves_files_out_keeps_the_time_and_memory_record_of_full_scans`
 - [x] A file that changes a finding fails after a cached pass → `tests/test_gate_cache.py::test_a_file_that_changes_a_finding_fails_after_a_cached_pass`
-- [x] A changed hook module, not only the Semgrep report module, forces a full scan → `tests/test_gate_cache.py::test_a_changed_hook_module_scans_every_file`
+- [x] A changed hook module, not only the Semgrep report module, runs the gate again; since `features/semgrep-reuse`, files that passed with the same rules, tool and bytes stay out of that scan → `tests/test_gate_cache.py::test_a_changed_hook_module_runs_the_gate_but_leaves_out_files_that_passed`
 - [x] Changed tool bytes force a full scan → `tests/test_gate_cache.py::test_changed_tool_bytes_scan_every_file` and `tests/test_gate_cache.py::test_the_tool_identity_changes_with_any_package_record`
 - [x] A changed rule pack or rules file forces a full scan → `tests/test_gate_cache.py::test_a_changed_rule_set_scans_every_file`
 - [x] A changed environment forces a full scan → `tests/test_gate_cache.py::test_a_changed_semgrep_variable_scans_every_file`
