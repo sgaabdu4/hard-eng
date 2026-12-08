@@ -26,6 +26,7 @@ from challenge import (
 )
 from challenge_carry import carried, carry_note
 from plans import default_branch_point
+from project_files import keeping
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,6 +176,7 @@ def look_notice(root: Path, base: str | None) -> None:
         )
 
 
+@keeping("records")
 def look_first(root: Path, base: str | None) -> str:
     """Why `look` still has to pass: the branch changes what a screen shows and no clean look record backs HEAD. `ship` and the push need that record."""
     from local_ui_proof import local_visible_context
