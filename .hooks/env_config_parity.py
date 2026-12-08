@@ -17,7 +17,6 @@ from env_config_values import (
     STRIPE_LIVE_KEY_RE,
     STRIPE_TEST_KEY_RE,
     FlatEnv,
-    KeyPath,
     bare_host_candidate,
     canonical_bare_domain,
     canonical_url_and_host,
@@ -26,13 +25,16 @@ from env_config_values import (
     flatten_json,
     is_isolating_key,
     is_loopback_host,
-    is_secret_key,
-    is_secret_value,
     json_type,
-    key_words,
-    parse_url_safe,
     parse_valid_port,
     per_project_hosts,
+)
+from secret_text import (
+    KeyPath,
+    is_secret_key,
+    is_secret_value,
+    key_words,
+    parse_url_safe,
 )
 
 SENTRY_DSN_PATH_RE = re.compile(r"^/(?:.+/)?[0-9]+$")

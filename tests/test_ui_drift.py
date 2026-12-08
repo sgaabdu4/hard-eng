@@ -8,9 +8,10 @@ from typing import cast
 
 import pytest
 import ui_drift
-from measure_pages import measure_html
+from measure_pages import measure_html, measure_page_text
 from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
 from test_ui_quality import REAL_UX
+from ui_proof import on_route
 
 ROWS = (
     ".row{display:flex;align-items:center;gap:8px;border-bottom:1px solid #ddd;padding:{pad}px}"
@@ -37,8 +38,7 @@ def test_two_screens_with_different_row_padding_fail(
 ) -> None:
     first = list_page(tmp_path, site, browser, "one", 12, "main")
     second = list_page(tmp_path, site, browser, "two", 16, "main")
-    problem = ui_drift.drift_problem([first, second])
-    assert problem is not None
+    [problem] = ui_drift.drift_problem([first, second])
     assert "one-1280.png" in problem
     assert "two-1280.png" in problem
     assert "padding" in problem
@@ -49,7 +49,7 @@ def test_a_nav_list_and_a_main_list_pass(
 ) -> None:
     first = list_page(tmp_path, site, browser, "one", 12, "main")
     second = list_page(tmp_path, site, browser, "two", 16, "nav")
-    assert ui_drift.drift_problem([first, second]) is None
+    assert ui_drift.drift_problem([first, second]) == []
 
 
 def test_the_same_screen_twice_passes(
@@ -57,7 +57,7 @@ def test_the_same_screen_twice_passes(
 ) -> None:
     first = list_page(tmp_path, site, browser, "one", 12, "main")
     second = list_page(tmp_path, site, browser, "two", 12, "main")
-    assert ui_drift.drift_problem([first, second]) is None
+    assert ui_drift.drift_problem([first, second]) == []
 
 
 FIGURES = (
@@ -86,7 +86,7 @@ def test_a_figure_row_whose_first_cell_has_no_left_padding_passes_on_two_screens
         cast(list[int], part["padding"])[3] for part in ui_drift.measured_parts(first)
     }
     assert lefts == {0, 24}
-    assert ui_drift.drift_problem([first, second]) is None
+    assert ui_drift.drift_problem([first, second]) == []
 
 
 def test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fails(
@@ -94,27 +94,32 @@ def test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fai
 ) -> None:
     first = figure_row(tmp_path, site, browser, "one", 0, 0)
     second = figure_row(tmp_path, site, browser, "two", 24, 24)
-    problem = ui_drift.drift_problem([first, second])
-    assert problem is not None
-    assert "padding 0 against 24" in problem
+    problems = ui_drift.drift_problem([first, second])
+    assert problems
+    assert all("padding 0 against 24" in problem for problem in problems)
+
+
+def screen(
+    name: str, parts: list[dict[str, object]], width: int = 1280
+) -> dict[str, object]:
+    return {
+        "image": f"{name}-{width}.png",
+        "width": width,
+        "measured": {"parts": parts},
+    }
 
 
 def drift_records(
     first: tuple[int, ...], second: tuple[int, ...]
 ) -> list[dict[str, object]]:
     return [
-        {
-            "image": f"{name}-1280.png",
-            "width": 1280,
-            "measured": {"parts": [part(pad, "/") for pad in pads]},
-        }
+        screen(name, [part(pad, "/") for pad in pads])
         for name, pads in (("one", first), ("two", second))
     ]
 
 
 def test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails() -> None:
-    problem = ui_drift.drift_problem(drift_records((16,), (24,)))
-    assert problem is not None
+    [problem] = ui_drift.drift_problem(drift_records((16,), (24,)))
     assert "one-1280.png and two-1280.png" in problem
     assert "padding 16 against 24" in problem
 
@@ -127,13 +132,313 @@ def test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails() -> Non
 def test_a_screen_whose_paddings_all_appear_on_the_other_screen_passes(
     first: tuple[int, ...], second: tuple[int, ...]
 ) -> None:
-    assert ui_drift.drift_problem(drift_records(first, second)) is None
+    assert ui_drift.drift_problem(drift_records(first, second)) == []
 
 
 def test_paddings_that_each_screen_alone_holds_fail() -> None:
-    problem = ui_drift.drift_problem(drift_records((16, 24), (0, 24)))
-    assert problem is not None
+    [problem] = ui_drift.drift_problem(drift_records((16, 24), (0, 24)))
     assert "padding 16 against 24" in problem
+
+
+SAME = "one-1280.png and two-1280.png draw the same part"
+FIX = "use one part on both screens, or give one of them a different region, structure, border or background"
+
+
+def test_two_drifted_parts_at_one_width_give_two_lines() -> None:
+    records = [
+        screen("one", two_parts(8, 4, "/")),
+        screen("two", two_parts(16, 12, "/")),
+    ]
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}",
+        f"{SAME} (Total) with gap 4 against 12 at 1280 px; {FIX}",
+    ]
+
+
+def test_a_part_whose_padding_and_gap_both_drift_gives_one_line_naming_both() -> None:
+    records = [
+        screen("one", [part(8, "/", gap=4)]),
+        screen("two", [part(16, "/", gap=12)]),
+    ]
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 and gap 4 against 12 at 1280 px; {FIX}"
+    ]
+
+
+def test_a_part_that_drifts_at_two_widths_gives_one_line_for_each_width() -> None:
+    records = [
+        screen(name, [part(pad, "/")], width)
+        for width in (390, 1280)
+        for name, pad in (("one", 8), ("two", 16))
+    ]
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}",
+        f"{SAME.replace('1280', '390')} (Name) with padding 8 against 16 at 390 px; {FIX}",
+    ]
+
+
+def test_three_screens_where_one_differs_give_one_line_for_the_part() -> None:
+    records = drift_records((8,), (16,))
+    records.append({**records[1], "image": "three-1280.png"})
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}"
+    ]
+
+
+UNRELATED = {
+    "table-name-cell-and-breadcrumb-bar": (
+        1280,
+        (
+            ".tablecard{border:1px solid #ccc;overflow-x:auto}table{border-collapse:collapse}"
+            "th,td{padding:12px 16px;height:48px;text-align:left}th a{display:inline-flex}"
+        ),
+        "<div><div class=tablecard><table><tbody><tr><th><a href=#>Ada Byron</a></th>"
+        + "<td>Admin</td>" * 5
+        + "</tr></tbody></table></div><div><p>Five people</p><p>Two invited</p></div></div>",
+        (
+            ".head{border:1px solid #ccc;background:#f6f6f8}.bar{display:flex;align-items:center;gap:16px;padding:0 32px;height:72px}"
+            ".bar p,.bar a{display:flex;align-items:center;gap:8px;margin:0}"
+        ),
+        (
+            "<div><div class=head><div class=bar><p><a href=#><svg width=12 height=12><rect width=12 height=12 /></svg>Back</a>"
+            "<svg width=12 height=12><rect width=12 height=12 /></svg><span>Order 12</span></p></div></div>"
+            "<div><p>Placed today</p><p>Two items</p></div></div>"
+        ),
+    ),
+    "item-count-row-and-tinted-call-box": (
+        1280,
+        ".count p{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0}.count p>span:first-child{display:flex;gap:8px}.top p{margin:0}",
+        (
+            "<div><div class=top><div class=count><p><span><span>Items</span><b>12</b></span><span>Open 4</span><span>Late 1</span>"
+            "<span>Done 7</span><span><a href=#>All items</a></span></p></div><div><p>Updated today</p></div></div>"
+            "<div><p>First item</p><p>Second item</p></div></div>"
+        ),
+        ".tint{display:flex;gap:12px 16px;padding:12px 16px;background:#e8eefc}.tint p{margin:0}",
+        (
+            "<div><div><p>Plan</p><p>Billing</p></div><div class=tint><div><p>Call us to change your plan</p>"
+            "<p>We answer within a day</p></div><a href=#>Call</a></div>"
+            "<dl><dt>Seats</dt><dd>4</dd></dl><details><summary>More</summary></details>"
+            "<div><p>Usage</p><p>Limits</p></div></div>"
+        ),
+    ),
+    "card-footer-pair-and-facts-table-row": (
+        390,
+        ".foot{display:flex;flex-wrap:wrap;gap:2px 16px;margin:0}.foot>div{display:flex;gap:8px}dd{margin:0}",
+        "<div><dl class=foot><div><dt>Due</dt><dd>4 May</dd></div><div><dt>Owner</dt><dd>Ada</dd></div></dl></div>",
+        (
+            ".facts{display:grid;gap:1px;border:1px solid #ccc;background:#ccc;margin:0}"
+            ".facts>div{display:flex;gap:12px;padding:12px 16px;background:#fff}dd{margin:0}"
+        ),
+        (
+            "<div><dl class=facts><div><dt>Status</dt><dd>Open</dd></div><div><dt>Area</dt><dd>North</dd></div>"
+            "<div><dt>Created</dt><dd>2 May</dd></div></dl></div>"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("pair", list(UNRELATED))
+def test_unrelated_parts_on_two_routes_are_not_one_part(
+    tmp_path: Path, site: str, browser: ModuleType, pair: str
+) -> None:
+    width, first_css, first, second_css, second = UNRELATED[pair]
+    records = [
+        measure_html(tmp_path, site, browser, body, css, name=name, width=width)
+        for name, css, body in (("one", first_css, first), ("two", second_css, second))
+    ]
+    assert ui_drift.drift_problem(records) == []
+
+
+CARDS = ".cards>div{border:1px solid #ccc;border-radius:8px;margin-bottom:16px}.cards p,.cards h3{margin:0}.p-4{padding:16px}.p-6{padding:24px}"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (("p-4", "Orders", 1), ("p-4", "Orders", 1)),
+        (("p-4", "Orders", 1), ("p-6", "Orders", 1)),
+        (("p-4", "Orders", 1), ("p-4", "People", 1)),
+    ],
+    ids=["same-markup", "different-classes", "different-text"],
+)
+def test_one_card_with_different_padding_on_two_routes_is_still_one_part(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    first: tuple[str, str, int],
+    second: tuple[str, str, int],
+) -> None:
+    def cards(name: str, spec: tuple[str, str, int], pad: int) -> dict[str, object]:
+        kind, title, extra = spec
+        card = f"<div class={kind}><h3>{title}</h3>{'<p>Body text</p>' * extra}</div>"
+        css = CARDS + ("" if kind == "p-6" else f".p-4{{padding:{pad}px}}")
+        return measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<div class=cards>{card * 3}</div>",
+            css,
+            name=name,
+        )
+
+    second_pad = 24 if second[0] == "p-4" else 16
+    [problem] = ui_drift.drift_problem(
+        [cards("one", first, 16), cards("two", second, second_pad)]
+    )
+    assert "padding 16 against 24" in problem
+
+
+CHIPS = ".chips>div{display:flex;gap:8px;border-bottom:1px solid #ccc}"
+
+
+def test_one_row_with_more_chips_on_another_route_is_still_one_part(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    records = [
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<div class=chips>{f'<div>{chip}</div>' * 3}</div>",
+            CHIPS + f".chips>div{{padding:{pad}px}}",
+            name=name,
+        )
+        for name, chip, pad in (
+            ("one", "<span>Red</span><span>Blue</span>", 8),
+            ("two", "<span>Red</span><span>Blue</span><span>Green</span>", 16),
+        )
+    ]
+    [problem] = ui_drift.drift_problem(records)
+    assert "padding 8 against 16" in problem
+
+
+MENU = (
+    ".menu{padding-top:12px;border-top:1px solid #ccc}.item{display:flex;align-items:center;gap:12px;padding:6px 12px}"
+    ".item>span{display:grid;place-items:center;text-align:start;width:36px;height:36px;border-radius:50%;background:#dde}"
+)
+
+
+def test_a_letter_centred_in_a_circle_has_one_text_offset_for_every_letter(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    records = [
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<div><div class=menu>{f'<div class=item><span>{letter}</span><div>{letter}ay</div></div>' * 2}</div></div>",
+            MENU,
+            name=name,
+        )
+        for name, letter in (("one", "F"), ("two", "M"))
+    ]
+    assert ui_drift.drift_problem(records) == []
+
+
+BOXES = ".boxes{display:grid;grid-template-columns:repeat(4,60px);gap:8px}.boxes>*{display:block;height:24px;background:#eee;border:0;padding:{pad}px}"
+
+
+def boxes_page(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, box: str, pad: int
+) -> dict[str, object]:
+    body = f"<div class=boxes>{box * 4}</div>"
+    return measure_html(
+        tmp_path, site, browser, body, BOXES.replace("{pad}", str(pad)), name=name
+    )
+
+
+def test_empty_repeated_boxes_with_different_padding_on_two_routes_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = boxes_page(tmp_path, site, browser, "one", "<div></div>", 2)
+    second = boxes_page(tmp_path, site, browser, "two", "<div></div>", 0)
+    assert ui_drift.drift_problem([first, second]) == []
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        "<div>7</div>",
+        "<input aria-label=Day>",
+        '<div><img alt="" width=12 height=12 src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"></div>',
+        "<div><svg width=12 height=12 aria-hidden=true><rect width=12 height=12 /></svg></div>",
+    ],
+    ids=["filled-cell", "input", "picture-cell", "icon-cell"],
+)
+def test_filled_cells_and_inputs_with_different_padding_on_two_routes_fail(
+    tmp_path: Path, site: str, browser: ModuleType, box: str
+) -> None:
+    first = boxes_page(tmp_path, site, browser, "one", box, 2)
+    second = boxes_page(tmp_path, site, browser, "two", box, 8)
+    [problem] = ui_drift.drift_problem([first, second])
+    assert "padding 2 against 8" in problem
+
+
+def view_record(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, at: str
+) -> dict[str, object]:
+    page = "<!doctype html><html lang=en><title>Reports</title><body><main><p>Reports</p></main></body>"
+    (tmp_path / "pages/reports.html").write_text(page)
+    return measure_page_text(tmp_path, site, browser, page, name=name, at=at)
+
+
+@pytest.mark.parametrize(
+    "views",
+    [("?view=a", "?view=b"), ("#/users", "#/orders")],
+    ids=["query", "hash"],
+)
+def test_two_views_of_one_page_each_meet_the_library_rule(
+    tmp_path: Path, site: str, browser: ModuleType, views: tuple[str, str]
+) -> None:
+    routes = [f"/reports.html{view}" for view in views]
+    records = [
+        view_record(tmp_path, site, browser, name, route)
+        for name, route in zip(("one", "two"), routes, strict=True)
+    ]
+    assert ui_drift.library_problem("src/ui/Button.tsx", routes, records) is None
+
+
+@pytest.mark.parametrize(
+    ("captured", "missing"),
+    [(("/", "/#/orders"), None), (("/#/orders",), "/"), (("/",), "/#/orders")],
+    ids=["one-capture-each", "hash-capture-only", "home-capture-only"],
+)
+def test_a_home_route_and_a_hash_route_each_need_their_own_capture(
+    captured: tuple[str, ...], missing: str | None
+) -> None:
+    records = [{"route": route} for route in captured]
+    problem = ui_drift.library_problem("src/ui/Button.tsx", ["/", "/#/orders"], records)
+    if missing is None:
+        assert problem is None
+    else:
+        assert problem is not None
+        assert f"no capture shows the route {missing};" in problem
+
+
+def test_one_capture_of_a_page_with_no_query_meets_neither_query_route(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = view_record(tmp_path, site, browser, "one", "/reports.html")
+    for view in ("a", "b"):
+        assert not on_route(str(record["route"]), f"/reports.html?view={view}")
+        problem = ui_drift.library_problem(
+            "src/ui/Button.tsx",
+            [f"/reports.html?view={view}", "/reports.html"],
+            [record],
+        )
+        assert problem is not None
+        assert f"no capture shows the route /reports.html?view={view}" in problem
+
+
+def test_a_secret_query_or_hash_value_never_reaches_the_record(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    at = "/reports.html?view=a&token=k3pt0ut1#state=open&access_token=k3pt0ut2"
+    record = view_record(tmp_path, site, browser, "one", at)
+    assert record["route"] == "/reports.html?view=a#state=open"
+    assert on_route(str(record["route"]), "/reports.html?view=a")
+    stored = (tmp_path / ".hard-eng/browser/one-1280.json").read_text()
+    assert "k3pt0ut" not in stored
 
 
 def library_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ux: str) -> Path:
@@ -274,16 +579,25 @@ def test_ship_needs_no_surface_routes_beside_an_unchanged_plan(
     assert unchanged is not None and unchanged.startswith("Look review: no record")
 
 
-def part(pad: int, route: str) -> dict[str, object]:
+def part(
+    pad: int, route: str, *, gap: int = 8, lines: int = 1, at: str = "Name"
+) -> dict[str, object]:
     return {
-        "key": ["main", "li", "", "ul", 0, 1, 0],
-        "at": "Name",
+        "key": ["main", "li", "ul", 0, lines, 0, "SPAN", True],
+        "at": at,
         "padding": [pad, pad, pad, pad],
-        "gap": 8,
+        "gap": gap,
         "radius": 0,
         "offset": 0,
         "route": route,
     }
+
+
+def two_parts(pad: int, gap: int, route: str) -> list[dict[str, object]]:
+    return [part(8, route, gap=gap, lines=2, at="Total"), part(pad, route)]
+
+
+BOTH = r"a-\d+\.png and b-\d+\.png draw the same part "
 
 
 def test_ship_refuses_drift_between_two_captured_screens(
@@ -296,34 +610,37 @@ def test_ship_refuses_drift_between_two_captured_screens(
     folder = root / ".hard-eng/browser"
     write_clean_browser(root, name="a", route="/account")
     write_clean_browser(root, name="b", route="/account")
-    for name, pad in (("a", 12), ("b", 16)):
+    for name, pad, gap in (("a", 12, 4), ("b", 16, 12)):
         for path in folder.glob(f"{name}-*.json"):
             data = json.loads(path.read_text())
-            data["measured"] = {"parts": [part(pad, "/account")]}
+            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
             path.write_text(json.dumps(data))
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
-    assert re.search(r"a-\d+\.png and b-\d+\.png", problem)
+    assert re.search(BOTH + r"\(Name\) with padding 12 against 16", problem)
+    assert re.search(BOTH + r"\(Total\) with gap 4 against 12", problem)
 
 
 def test_the_measured_verdict_fails_on_drift_and_names_both_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import ui_proof
+    import look_records
     from conftest import git
 
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
     folder = root / ".hard-eng/browser"
     digests = []
-    for name, pad in (("a", 12), ("b", 16)):
+    for name, pad, gap in (("a", 12, 4), ("b", 16, 12)):
         write_clean_browser(root, name=name, route="/account")
         for path in folder.glob(f"{name}-*.json"):
             data = json.loads(path.read_text())
-            data["measured"] = {"parts": [part(pad, "/account")]}
+            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
             path.write_text(json.dumps(data))
             digests.append(data["sha256"])
     head = git(root, "rev-parse", "HEAD").strip()
-    verdict, text = ui_proof.measure_verdict(root, head, digests)
+    verdict, text = look_records.measure_verdict(root, head, digests)
     assert verdict == "Fail"
-    assert re.search(r"a-\d+\.png and b-\d+\.png", text)
+    assert re.search(BOTH + r"\(Name\) with padding 12 against 16", text)
+    assert re.search(BOTH + r"\(Total\) with gap 4 against 12", text)
+    assert "\n" not in text

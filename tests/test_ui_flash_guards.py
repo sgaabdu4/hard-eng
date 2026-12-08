@@ -108,7 +108,7 @@ def test_a_replaced_main_that_is_already_full_is_not_blank(
 def test_a_blank_main_finding_fails_the_measure_record(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    from ui_proof import measure_verdict
+    from look_records import measure_verdict
 
     spa(
         tmp_path,
@@ -174,6 +174,22 @@ def test_a_revisit_that_replaces_content_with_a_loading_state_is_found(
     )
     assert flashes(tmp_path, site, browser, "revisit", "go", "back") == [
         ("page-loading", "/revisit.html")
+    ]
+
+
+def test_a_query_view_switch_back_to_a_loading_state_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "views",
+        "const show = (path, html) => { history.pushState({}, '', path); app.innerHTML = html; }; "
+        "document.getElementById('go').onclick = () => { show('/views.html?view=b', '<p>Other view with rows</p>'); window.done = 1; }; "
+        f"document.getElementById('back').onclick = () => {{ show('/views.html?view=a', '{LOADING}'); window.done = 2; }};",
+        body="<button id=back>Back</button>",
+    )
+    assert flashes(tmp_path, site, browser, "views", "go", "back") == [
+        ("page-loading", "/views.html")
     ]
 
 

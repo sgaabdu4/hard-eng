@@ -224,7 +224,7 @@ def merge_base(
     return ""
 
 
-def _finding_rules(record: Mapping[str, object]) -> str:
+def finding_rules(record: Mapping[str, object]) -> str:
     return ", ".join(
         sorted(
             {
@@ -275,27 +275,6 @@ def measure_found(
     ]
 
 
-def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str]:
-    """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record."""
-    found = measure_found(root, head, digests)
-    if not found:
-        return "N/A", "no measure record for these images; `browser capture` writes one"
-    if failed := [record for _, record in found if record.get("findings")]:
-        return "Fail", "; ".join(
-            f"{record['image']} has findings ({_finding_rules(record)})"
-            for record in failed
-        ) + "; fix the screen and capture it again"
-    from ui_drift import current_records, drift_problem
-
-    if drift := drift_problem(current_records(root, head, root)):
-        return "Fail", f"{drift}; fix the screens and capture them again"
-    widths = sorted({int(str(record["width"])) for _, record in found})
-    seen = ", ".join(map(str, widths[:-1]))
-    where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])
-    texts = b"".join(path.read_bytes() for path in sorted(path for path, _ in found))
-    return "Pass", f"0 findings at {where} (record {sha256(texts)[:12]})"
-
-
 def _unchanged_width_problem(
     root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
@@ -338,7 +317,7 @@ def _unchanged_width_problem(
         return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
     for side, record in (("Before", before), ("After", after)):
         if record.get("findings"):
-            return f"the unchanged {side} capture {record['image']} has findings ({_finding_rules(record)}); fix the screen and capture again"
+            return f"the unchanged {side} capture {record['image']} has findings ({finding_rules(record)}); fix the screen and capture again"
     return None
 
 
@@ -399,7 +378,13 @@ def unchanged_problem(
 
 
 def on_route(captured: str, route: str) -> bool:
-    """Whether a captured page is the route itself or a path, query or fragment below it; a `[name]` segment of the route matches any one path segment; the home route `/` is the home page only."""
+    """Whether a captured page is the route itself or a path, query or fragment below it; a `[name]` segment of the route matches any one path segment; the home route `/` is the home page only; a hash that starts with `/` is part of the route, not a fragment."""
+    if "#/" in captured or "#/" in route:
+        page, _, view = captured.partition("#")
+        route, _, view_route = route.partition("#")
+        return on_route(page, route) and on_route(
+            view if view[:1] == "/" else "/", view_route or "/"
+        )
     if route == "/":
         return captured == "/" or captured[:2] in ("/?", "/#")
     pattern = "".join(
@@ -465,7 +450,7 @@ def capture_set_problem(
             )
         if peer.get("findings"):
             return (
-                f"the measured capture {peer['image']} has findings ({_finding_rules(peer)}); fix the screen and capture it again",
+                f"the measured capture {peer['image']} has findings ({finding_rules(peer)}); fix the screen and capture it again",
                 set(),
             )
         hashes.add(str(peer["sha256"]))

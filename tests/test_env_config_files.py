@@ -9,6 +9,7 @@ from pathlib import Path
 import env_config
 import env_config_parity as parity
 import env_config_values as values
+import secret_text
 from test_env_config import SENTRY_DSN
 
 
@@ -141,28 +142,28 @@ def test_stripe_key_modes_enforced_across_environments() -> None:
 
 
 def test_secret_key_names_and_safe_metadata_or_public_qualifiers() -> None:
-    assert values.is_secret_key(("apiKey",))
-    assert values.is_secret_key(("privateKey",))
-    assert values.is_secret_key(("databaseUrl",))
-    assert values.is_secret_key(("authToken",))
-    assert values.is_secret_key(("secrets", "anything"))
-    assert values.is_secret_key(("serviceRole", "key"))
-    assert values.is_secret_key(("jwtSigningKey",))
-    assert values.is_secret_key(("supabaseServiceRoleKey",))
-    assert not values.is_secret_key(("signingKeyAlgorithm",))
-    assert not values.is_secret_key(("password", "minLength"))
-    assert not values.is_secret_key(("passwordPolicy", "minLength"))
-    assert values.is_secret_key(("credentials", "databaseUrl"))
-    assert values.is_secret_key(("jwtSigningKeys", "current"))
-    assert values.is_secret_key(("credentials", "webhookUrl"))
-    assert values.is_secret_key(("token", "webhookUrl"))
-    assert not values.is_secret_key(("token", "ttl"))
-    assert not values.is_secret_key(("password", "algorithm"))
-    assert not values.is_secret_key(("publicApiKey",))
-    assert not values.is_secret_key(("firebase", "apiKey"))
-    assert not values.is_secret_key(("tokenTtlSeconds",))
-    assert not values.is_secret_key(("passwordMinLength",))
-    assert not values.is_secret_key(("maxOutputTokens",))
+    assert secret_text.is_secret_key(("apiKey",))
+    assert secret_text.is_secret_key(("privateKey",))
+    assert secret_text.is_secret_key(("databaseUrl",))
+    assert secret_text.is_secret_key(("authToken",))
+    assert secret_text.is_secret_key(("secrets", "anything"))
+    assert secret_text.is_secret_key(("serviceRole", "key"))
+    assert secret_text.is_secret_key(("jwtSigningKey",))
+    assert secret_text.is_secret_key(("supabaseServiceRoleKey",))
+    assert not secret_text.is_secret_key(("signingKeyAlgorithm",))
+    assert not secret_text.is_secret_key(("password", "minLength"))
+    assert not secret_text.is_secret_key(("passwordPolicy", "minLength"))
+    assert secret_text.is_secret_key(("credentials", "databaseUrl"))
+    assert secret_text.is_secret_key(("jwtSigningKeys", "current"))
+    assert secret_text.is_secret_key(("credentials", "webhookUrl"))
+    assert secret_text.is_secret_key(("token", "webhookUrl"))
+    assert not secret_text.is_secret_key(("token", "ttl"))
+    assert not secret_text.is_secret_key(("password", "algorithm"))
+    assert not secret_text.is_secret_key(("publicApiKey",))
+    assert not secret_text.is_secret_key(("firebase", "apiKey"))
+    assert not secret_text.is_secret_key(("tokenTtlSeconds",))
+    assert not secret_text.is_secret_key(("passwordMinLength",))
+    assert not secret_text.is_secret_key(("maxOutputTokens",))
 
 
 def test_secret_values_detected_across_prefixes_headers_jwts_and_urls() -> None:
@@ -170,16 +171,18 @@ def test_secret_values_detected_across_prefixes_headers_jwts_and_urls() -> None:
     gh_pat = "ghp_" + "a" * 36
     google_key = "AIza" + "SyA1234567890abcdefghijk"
     slack_hook = "https://hooks.slack.com/services/T00000000/B00000000/abcdefghijklmnop"
-    assert values.is_secret_value(stripe_sk)
-    assert values.is_secret_value(gh_pat)
-    assert values.is_secret_value("Bearer " + "x" * 20)
-    assert values.is_secret_value(_jwt_sample())
-    assert values.is_secret_value(slack_hook)
-    assert values.is_secret_value("postgres://user:secretpass@db.example.com/app")
-    assert values.is_secret_value("https://cdn.example.com/f?signature=abcdef123456")
-    assert values.is_secret_value(google_key, ("mapsKey",))
-    assert not values.is_secret_value(google_key, ("firebase", "apiKey"))
-    assert not values.is_secret_value(google_key, ("publicMapsKey",))
+    assert secret_text.is_secret_value(stripe_sk)
+    assert secret_text.is_secret_value(gh_pat)
+    assert secret_text.is_secret_value("Bearer " + "x" * 20)
+    assert secret_text.is_secret_value(_jwt_sample())
+    assert secret_text.is_secret_value(slack_hook)
+    assert secret_text.is_secret_value("postgres://user:secretpass@db.example.com/app")
+    assert secret_text.is_secret_value(
+        "https://cdn.example.com/f?signature=abcdef123456"
+    )
+    assert secret_text.is_secret_value(google_key, ("mapsKey",))
+    assert not secret_text.is_secret_value(google_key, ("firebase", "apiKey"))
+    assert not secret_text.is_secret_value(google_key, ("publicMapsKey",))
 
 
 def test_collisions_detect_urls_ids_and_vendor_hosts_with_api_root_and_sentry_exemptions() -> (

@@ -251,3 +251,94 @@ def test_a_capture_of_a_listed_bracket_route_passes_and_others_are_refused(
 ) -> None:
     plan = f"## ux_reference\n\n{LONG_SURFACE}\n"
     assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+
+
+@pytest.mark.parametrize(
+    ("captured", "off"),
+    [
+        ("/#/orders", False),
+        ("/?x=1#/orders", False),
+        ("/#/", False),
+        ("/#top", False),
+        ("/#/users", True),
+        ("/orders", True),
+    ],
+)
+def test_a_capture_of_a_listed_hash_route_passes_and_other_hash_screens_are_refused(
+    captured: str, off: bool
+) -> None:
+    plan = "## ux_reference\n\nSurface: Existing — / and /#/orders, rendered by `app/Home.tsx`.\n"
+    assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+
+
+JWT = (
+    "eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiMSJ9.c2lnbmF0dXJlc2lnbmF0dXJl"
+)
+
+
+@pytest.mark.parametrize(
+    ("page", "route"),
+    [
+        ("/r?view=a&token=x", "/r?view=a"),
+        ("/r?token=x", "/r"),
+        ("/r?view=a&access_token=x&tab=2", "/r?view=a&tab=2"),
+        ("/r?apiKey=x&Password=y", "/r"),
+        (f"/r?t={JWT}&view=a", "/r?view=a"),
+        ("/#/users?token=x&tab=2", "/#/users?tab=2"),
+        ("/#access_token=x&state=y", "/#state=y"),
+        (
+            "/email/verify/1?expires=1700000000&signature=5f2b9c0d1e",
+            "/email/verify/1?expires=1700000000",
+        ),
+        ("/invite?sig=abcd1234ef", "/invite"),
+        ("/f?X-Amz-Signature=0a1b2c3d4e&X-Amz-Date=20261208", "/f?X-Amz-Date=20261208"),
+        ("/r?view=a#section", "/r?view=a#section"),
+        ("/u/ada@example.test?token=x", "/u/[hidden]"),
+        ("/r", "/r"),
+    ],
+)
+def test_the_recorded_route_drops_secret_pairs_and_keeps_the_rest(
+    page: str, route: str
+) -> None:
+    import ui_measure
+
+    assert ui_measure.recorded_route(page) == route
+
+
+@pytest.mark.parametrize(
+    ("captured", "route", "on"),
+    [
+        ("/", "/", True),
+        ("/?x=1", "/", True),
+        ("/#top", "/", True),
+        ("/#/orders", "/", False),
+        ("/#/", "/", True),
+        ("/#/?tab=2", "/", True),
+        ("/app#/", "/app", True),
+        ("/#/", "/#/", True),
+        ("/", "/#/", True),
+        ("/#/orders", "/#/", False),
+        ("/app#/orders", "/app#/", False),
+        ("/?x=1#/orders", "/", False),
+        ("/app#top", "/app", True),
+        ("/app?view=a", "/app", True),
+        ("/app#/orders", "/app", False),
+        ("/app?x=1#/orders", "/app", False),
+        ("/app/#/orders", "/app/", False),
+        ("/#/orders", "/#/orders", True),
+        ("/#/orders?tab=2", "/#/orders", True),
+        ("/#/orders/5", "/#/orders", True),
+        ("/#/orders", "/#/users", False),
+        ("/c/abc#/notes", "/c/[id]", False),
+        ("/c/abc#top", "/c/[id]", True),
+        ("/?x=1#/orders", "/#/orders", True),
+        ("/app/x#/orders", "/app#/orders", True),
+        ("/appx#/orders", "/app#/orders", False),
+        ("/c/abc#/notes", "/c/[id]#/notes", True),
+        ("/c/abc#/notes", "/c/[id]#/users", False),
+    ],
+)
+def test_a_hash_that_starts_with_a_slash_is_part_of_the_route(
+    captured: str, route: str, on: bool
+) -> None:
+    assert ui_proof.on_route(captured, route) is on

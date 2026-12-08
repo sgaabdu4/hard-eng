@@ -65,12 +65,51 @@ def test_a_fence_that_never_closes_hides_the_lines_after_it() -> None:
         ("on /leads/[id]/notes", ["/leads/[id]/notes"]),
         ("on /users/Jane%20Doe only", ["/users/Jane%20Doe"]),
         ("a and/or b, see https://example.com/page, or src/file.py", []),
+        ("on /#/orders only", ["/#/orders"]),
+        ("on /app#/orders/[id] and /#/", ["/app#/orders/[id]", "/#/"]),
+        ("see /docs#top", ["/docs"]),
     ],
 )
 def test_a_route_is_read_whole_with_dots_and_the_home_route(
     text: str, routes: list[str]
 ) -> None:
     assert DECISION_ROUTE.findall(text) == routes
+
+
+@pytest.mark.parametrize(
+    ("captured", "applies"),
+    [("/#/orders", True), ("/#/orders/5", True), ("/#/users", False)],
+)
+def test_a_decision_that_names_a_hash_route_applies_to_that_screen_only(
+    captured: str, applies: bool
+) -> None:
+    from ui_proof import on_route
+
+    named = DECISION_ROUTE.findall("Decision: keep the totals bar on /#/orders")
+    assert any(on_route(captured, route) for route in named) is applies
+
+
+HASH_BAR = f"5 Decision: keep the totals bar on /#/orders — {GIVEN}"
+PATH_BAR = f"6 Decision: keep the totals bar on /orders — {GIVEN}"
+ANY_GREY = f"7 Decision: keep Cancel grey — {GIVEN}"
+
+
+@pytest.mark.parametrize(
+    ("route", "kept"),
+    [
+        ("/#/orders", [HASH_BAR, ANY_GREY]),
+        ("/#/orders?tab=2", [HASH_BAR, ANY_GREY]),
+        ("/#/users", [ANY_GREY]),
+        ("/", [ANY_GREY]),
+        ("/orders", [PATH_BAR, ANY_GREY]),
+    ],
+)
+def test_a_look_of_a_hash_screen_gets_only_the_decisions_for_that_screen(
+    route: str, kept: list[str]
+) -> None:
+    from look_records import _decisions_for
+
+    assert _decisions_for([HASH_BAR, PATH_BAR, ANY_GREY], route) == kept
 
 
 def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
