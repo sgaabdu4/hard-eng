@@ -418,3 +418,54 @@ def test_each_app_library_owns_one_disclosure_part(tmp_path: Path) -> None:
         in msg
     )
     assert "src/ui/* hold" not in msg
+
+
+def test_popup_triggers_and_style_blocks_are_not_disclosure_toggles(
+    tmp_path: Path,
+) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/ui/SortMenu.tsx").write_text(
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function SortMenu({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {\n"
+        "  return (\n"
+        "    <div>\n"
+        '      <button aria-haspopup="menu" aria-expanded={open} className="group">Sort <ChevronDown className="group-aria-expanded:rotate-180"/></button>\n'
+        '      <button aria-expanded={open} onClick={() => setOpen(!open)} aria-haspopup="listbox">\n'
+        "        Pick <ChevronDown />\n"
+        "      </button>\n"
+        "    </div>\n"
+        "  );\n"
+        "}\n"
+    )
+    (root / "src/ui/Select.vue").write_text(
+        "<template>\n"
+        '  <div class="trigger" aria-haspopup="listbox"><slot /><span class="chevron" /></div>\n'
+        "</template>\n"
+        "<style scoped>\n"
+        '.trigger[aria-expanded="true"] .chevron { transform: rotate(180deg); }\n'
+        "</style>\n"
+    )
+    reindex(root)
+    validate_whole_project(root)
+
+
+def test_a_chevron_class_inside_a_true_toggle_gives_one_finding(
+    tmp_path: Path,
+) -> None:
+    root = disclosure_root(tmp_path)
+    (root / "src/screens/More.tsx").write_text(
+        'import { Button } from "../ui/Button";\n'
+        'import { ChevronDown } from "lucide-react";\n'
+        "export function More({ open }: { open: boolean }) {\n"
+        '  return <Button aria-expanded={open} className="group">\n'
+        '    More <ChevronDown className="group-aria-expanded:rotate-180" />\n'
+        "  </Button>;\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert msg.count("a hand-made disclosure toggle") == 1, msg
+    assert (
+        "src/screens/More.tsx:4: a hand-made disclosure toggle (aria-expanded with a chevron)"
+        in msg
+    )
