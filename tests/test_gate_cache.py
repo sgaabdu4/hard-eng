@@ -51,6 +51,7 @@ class Semgrep:
         self.findings: list[JsonValue] = []
         self.errors: list[JsonValue] = []
         self.late: set[str] = set()
+        self.unnamed = False
         self.packs = {"p/python": b"rules one"}
         self.tool = "tool one"
         self.fetched = 0
@@ -96,9 +97,12 @@ class Semgrep:
             for name in self.sources
             if name not in left_out and (not asked or name in asked)
         ]
+        late: list[JsonValue] = [timeout(name) for name in scanned if name in self.late]
+        if self.unnamed:
+            late.append(timeout(None))
         document = report(
             scanned,
-            [timeout(name) for name in scanned if name in self.late],
+            late,
             results=self.findings,
             errors=self.errors,
             directory=directory,
@@ -647,3 +651,13 @@ def test_a_skip_belongs_to_the_gate_run_that_decided_it(
     other.join()
     assert decided == [True]
     assert not gate_cache.skipped()
+
+
+def test_a_run_with_a_time_out_that_names_no_file_records_nothing(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    semgrep.unnamed = True
+    assert semgrep.run(runner)
+    semgrep.unnamed = False
+    assert not semgrep.run(runner)
+    assert semgrep.excluded() == []
