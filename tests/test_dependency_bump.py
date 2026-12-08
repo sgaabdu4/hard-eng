@@ -122,7 +122,7 @@ def test_due_releases_are_bumped_in_one_run_and_listed(
     log = stub_bun(tmp_path, monkeypatch, "bun-outdated.txt")
     groups: list[Group] = [{"path": ".", "checks": [FRESHNESS]}]
     repairs, manual = due_repairs(tmp_path, groups)
-    command = "bun update --latest --minimum-release-age=172800 is-odd left-pad"
+    command = "bun update --latest --minimum-release-age=172800 --ignore-scripts is-odd left-pad"
     assert (repairs, manual) == ([(tmp_path, command)], [])
     steps = tmp_path / "steps.txt"
     assert apply_repairs(tmp_path, repairs, manual, steps) == 0
