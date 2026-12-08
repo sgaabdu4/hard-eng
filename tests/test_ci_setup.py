@@ -21,6 +21,7 @@ from ci_setup import (
 )
 from conftest import WORKFLOW_TEMPLATE, commit, load_module, use_installed_mise
 from gate_config import GateConfig, Group, parse_config
+from shards import without_record
 from shipping import ShippingError, ShippingPolicy
 from tool_setup import TOOL_VERSIONS
 
@@ -763,7 +764,7 @@ def flutter_app_config(root: Path) -> GateConfig:
 def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> None:
     path = tmp_path / ".github/workflows/hard-eng.yml"
     path.parent.mkdir(parents=True)
-    old = WORKFLOW_TEMPLATE.read_text()
+    old = without_record(WORKFLOW_TEMPLATE.read_text())
     start, end = old.index("    env:\n"), old.index("    steps:\n")
     old = old[:start] + old[end:]
     old = old.replace(
@@ -801,6 +802,8 @@ def test_existing_workflow_gains_sdk_for_package_added_later(tmp_path: Path) -> 
     ]
     assert installed == executed == tools
     assert "Cache native tool downloads" not in workflow
+    for step in ("Restore", "Save"):
+        assert workflow.count(f"      - name: {step} the record of passed gates\n") == 1
     path.write_text(workflow)
     changes: dict[str, str] = {}
     configure_ci(tmp_path, SOURCE, config, changes)

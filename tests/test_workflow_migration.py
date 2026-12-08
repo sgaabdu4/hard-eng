@@ -12,19 +12,20 @@ from shards import without_record
 def test_old_workflow_gains_docs_only_steps(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Installed workflows skip tool setup for docs-only changes after an update."""
+    """Installed workflows skip tool setup for docs-only changes after an update; a workflow that old has no record of passed gates either, and gains both of its steps."""
     template = WORKFLOW_TEMPLATE.read_text()
-    impact = template[
-        template.index("      - name: Find whether") : template.index(
+    bare = without_record(template)
+    impact = bare[
+        bare.index("      - name: Find whether") : bare.index(
             "      - uses: oven-sh/setup-bun@"
         )
     ]
-    scan = template[
-        template.index("      - name: Run the secret") : template.index(
+    scan = bare[
+        bare.index("      - name: Run the secret") : bare.index(
             "      - name: Run required checks"
         )
     ]
-    old = template.replace(impact, "").replace(scan, "")
+    old = bare.replace(impact, "").replace(scan, "")
     old = old.replace(
         "        if: steps.impact.outputs.proven != 'true' && steps.impact.outputs.docs_only != 'true'\n",
         "",
@@ -32,7 +33,6 @@ def test_old_workflow_gains_docs_only_steps(
     assert migrated_workflow(tmp_path, old) == {
         ".github/workflows/hard-eng.yml": template
     }
-    bare = without_record(template)
     pre_proven = bare.replace(
         "        if: steps.impact.outputs.proven != 'true'\n", ""
     ).replace(
