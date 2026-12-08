@@ -40,7 +40,7 @@ def fake_capture(
     parser.add_argument("--state")
     args = parser.parse_args(argv)
     opened.append(args.url)
-    route = urlparse(args.url).path
+    route = urlparse(args.url)._replace(scheme="", netloc="").geturl()
     if route in SIGNED_IN and not (args.state and Path(args.state).is_file()):
         route = "/login"
     folder = root / ".hard-eng/browser"
@@ -253,3 +253,13 @@ def test_look_prepare_prints_every_drifted_part_at_every_width_and_stops_once(
             ("Total", "gap 4 against 12"),
         )
     )
+
+
+def test_look_prepare_takes_a_page_for_a_name_route_with_a_query(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = web_change_repo(tmp_path / "work", ux=surface_ux("/c/[id]?tab=notes"))
+    _, opened = prepared(
+        tmp_path, monkeypatch, root, 3, ("/c/[id]?tab=notes=/c/abc?tab=notes",)
+    )
+    assert opened == ["http://127.0.0.1:9/c/abc?tab=notes"]

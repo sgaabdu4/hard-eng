@@ -177,6 +177,22 @@ def test_a_revisit_that_replaces_content_with_a_loading_state_is_found(
     ]
 
 
+def test_a_query_view_switch_back_to_a_loading_state_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "views",
+        "const show = (path, html) => { history.pushState({}, '', path); app.innerHTML = html; }; "
+        "document.getElementById('go').onclick = () => { show('/views.html?view=b', '<p>Other view with rows</p>'); window.done = 1; }; "
+        f"document.getElementById('back').onclick = () => {{ show('/views.html?view=a', '{LOADING}'); window.done = 2; }};",
+        body="<button id=back>Back</button>",
+    )
+    assert flashes(tmp_path, site, browser, "views", "go", "back") == [
+        ("page-loading", "/views.html")
+    ]
+
+
 def test_an_action_that_keeps_the_path_and_shows_a_loading_state_is_found(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
