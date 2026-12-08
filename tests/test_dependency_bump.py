@@ -237,10 +237,10 @@ def test_a_bump_whose_install_scripts_would_add_a_refusing_hook_still_commits(
     tool.write_text(
         "#!/bin/sh\n"
         f'case "$1" in outdated) cat {FIXTURES / "bun-outdated.txt"}; exit;; esac\n'
-        'case "$*" in *--dry-run*) exit;; esac\n'
-        'echo \'{"dependencies": {"is-odd": "3.0.1"}}\' > package.json\n'
         'case "$*" in *--ignore-scripts*) ;; '
         f"*) printf '{REFUSING_HOOK}' > {hook}; chmod +x {hook};; esac\n"
+        'case "$*" in *--dry-run*) exit;; esac\n'
+        'echo \'{"dependencies": {"is-odd": "3.0.1"}}\' > package.json\n'
     )
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tool.parent}:{os.environ['PATH']}")
