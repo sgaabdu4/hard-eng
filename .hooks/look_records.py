@@ -149,10 +149,11 @@ def carried_record(
     evidence: Path | None = None,
     design_rev: str = "",
 ) -> dict[str, object] | None:
-    """A clean record of another head, set to this head, when each image has the same key now; the browser records come from `evidence`, the design documents from `design_rev` or the disk."""
+    """A clean or findings record of another head, with its disputes, set to this head, when each image has the same key now; a findings record also needs each image's captures to count at this head, since a dispute does not check them. The browser records come from `evidence`, the design documents from `design_rev` or the disk."""
     images = record.get("images")
+    outcome = record.get("outcome")
     if (
-        record.get("outcome") != "clean"
+        outcome not in ("clean", "findings")
         or not isinstance(images, list)
         or not all(isinstance(item, dict) and "inputs" in item for item in images)
     ):
@@ -162,6 +163,14 @@ def carried_record(
 
     if not look_dispute.cites_hold(root, head, record):
         return None
+    entries = look.listed_images(record)
+    digests = [str(item["sha256"]) for item in entries]
+    if outcome == "findings":
+        from ui_proof import browser_record_files
+
+        captures = [item for _, item in browser_record_files(evidence or root)]
+        if _stale_digests(root, captures, head, digests):
+            return None
     plan = record.get("plan")
     try:
         rel, scope, digest = (
@@ -172,7 +181,6 @@ def carried_record(
         decisions = look.plan_decisions(root, Path(rel), head) if rel else []
     except ValueError:
         return None
-    entries = look.listed_images(record)
     try:
         design = look.design_text(root, design_rev)
     except look.DesignTooLarge:
@@ -182,8 +190,8 @@ def carried_record(
         scope,
         design,
         look.design_hash(root, design_rev),
-        [str(item["sha256"]) for item in entries],
-        lacks_record(evidence or root, [str(item["sha256"]) for item in entries]),
+        digests,
+        lacks_record(evidence or root, digests),
         decisions,
     )
     if keys != [item["inputs"] for item in entries]:
@@ -692,6 +700,23 @@ def lacks_record(root: Path | None, digests: list[str]) -> bool:
     return any(digest not in recorded for digest in digests)
 
 
+def _stale_digests(
+    root: Path, records: list[dict[str, object]], head: str, digests: list[str]
+) -> set[str]:
+    """The digests that have capture records and none that counts at the head (see `capture_fresh.capture_current`); a digest with no record is a mockup or a native screen."""
+    from capture_fresh import capture_current
+
+    own: dict[str, list[dict[str, object]]] = {}
+    for record in records:
+        if record["sha256"] in digests:
+            own.setdefault(record["sha256"], []).append(record)
+    return {
+        digest
+        for digest, held in own.items()
+        if not any(capture_current(root, item, head, allow_dirty=True) for item in held)
+    }
+
+
 def stale_problem(
     root: Path, images: list[Path], digests: list[str], head: str
 ) -> str | None:
@@ -700,14 +725,12 @@ def stale_problem(
     from ui_proof import browser_record_files
 
     records = [record for _, record in browser_record_files(root)]
+    gone = _stale_digests(root, records, head, digests)
     stale = []
     for image, digest in zip(images, digests, strict=True):
-        own = [record for record in records if record["sha256"] == digest]
-        if not own or any(
-            capture_current(root, record, head, allow_dirty=True) for record in own
-        ):
+        if digest not in gone:
             continue
-        old = own[0]
+        old = next(record for record in records if record["sha256"] == digest)
         newer = sorted(
             str(record["image"])
             for record in records
