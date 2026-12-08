@@ -2,7 +2,6 @@
 
 import posixpath
 import re
-from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
 LAYERS = ("atom", "molecule", "organism", "template")
@@ -285,12 +284,12 @@ def layer_import_findings(
     index_layers: dict[tuple[str, str], str],
 ) -> list[str]:
     """Fail when a lower atomic layer in `ui_library` imports a higher atomic layer."""
-    from ui_library import library_parts
+    from ui_library import library_entry, library_parts
 
     known = set(texts)
     file_layer: dict[str, str] = {}
     for name, text in texts.items():
-        entry = next((item for item in library if fnmatchcase(name, item)), None)
+        entry = library_entry(name, library)
         parts = library_parts(name, text) if entry is not None else []
         if entry is None or not parts:
             continue
