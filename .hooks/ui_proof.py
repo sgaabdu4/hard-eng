@@ -25,7 +25,7 @@ from native_ui import (
     swift_change_is_visible,
 )
 from plans import _is_test as is_test_path
-from project_files import json_record, keeping, parallel_map
+from project_files import json_record, keep, keeping, parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
 
 HTTP_STATUS_LINE = re.compile(r"(?im)^HTTP/\S+\s+(\d{3})\b")
@@ -194,6 +194,10 @@ def captures_from(folder: Path | None) -> Generator[None]:
 
 def browser_record_files(root: Path) -> list[tuple[Path, dict[str, object]]]:
     folder = _KEPT_CAPTURES.get() or root / ".hard-eng/browser"
+    return keep("records", ("captures", str(folder)), lambda: _capture_files(folder))
+
+
+def _capture_files(folder: Path) -> list[tuple[Path, dict[str, object]]]:
     found: list[tuple[Path, dict[str, object]]] = []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         record = json_record(path)
