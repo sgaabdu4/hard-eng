@@ -52,10 +52,11 @@ def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
 
 
 def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
-    """Whether a changed file cannot change what a capture shows: a test-named file, a plan file or capture, a file that a Hard Eng update writes and the tools' own settings; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
+    """Whether a changed file cannot change what a capture shows: a test-named file, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
     from update import maybe_installed
 
-    if is_test_name(PurePosixPath(name)):
+    path = PurePosixPath(name)
+    if is_test_name(path):
         return True
     if name in TAKING_FILES or any(
         fnmatch.fnmatchcase(name, item) for item in patterns
@@ -66,10 +67,25 @@ def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bo
         or is_plan_capture(name, folders)
         or maybe_installed(name)
         or name in TOOL_FILES
-        or PurePosixPath(name).name in TOOL_FILE_NAMES
+        or path.name in TOOL_FILE_NAMES
         or name.startswith((".github/workflows/", ".gitlab/"))
         or name == ".gitlab-ci.yml"
+        or (
+            path.suffix.lower() == ".md"
+            and path.name not in {"DESIGN.md", "UI-LIBRARY.md"}
+            and not any(name.startswith(ui_root(item)) for item in patterns)
+        )
     )
+
+
+def ui_root(pattern: str) -> str:
+    """The folder of a `ui_paths` pattern before its first wildcard, with a closing slash; an empty text for the top folder of the repository."""
+    folders = pattern.split("/")[:-1]
+    fixed = next(
+        (index for index, part in enumerate(folders) if set(part) & set("*?[")),
+        len(folders),
+    )
+    return "".join(f"{part}/" for part in folders[:fixed])
 
 
 def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
