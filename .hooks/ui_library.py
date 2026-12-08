@@ -173,17 +173,24 @@ INDEX_LAYER = re.compile(r"^### (atom|molecule|organism|template)$")
 VARIANTS_TAG = re.compile(r"\s*\(variants: [^)]*\)$")
 
 
+def library_entry(name: str, library: list[str]) -> str | None:
+    return next((entry for entry in library if fnmatchcase(name, entry)), None)
+
+
+def _entry_files(texts: dict[str, str], library: list[str]) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {entry: [] for entry in library}
+    for name in sorted(texts):
+        if (entry := library_entry(name, library)) is not None:
+            found[entry].append(name)
+    return found
+
+
 def expected_index(texts: dict[str, str], library: list[str]) -> dict[str, list[str]]:
     return {
         entry: sorted(
-            {
-                part
-                for name, text in texts.items()
-                if fnmatchcase(name, entry)
-                for part in library_parts(name, text)
-            }
+            {part for name in names for part in library_parts(name, texts[name])}
         )
-        for entry in library
+        for entry, names in _entry_files(texts, library).items()
     }
 
 
@@ -213,14 +220,16 @@ def read_index_layers(text: str) -> dict[tuple[str, str], str]:
 
 
 def _part_meta(
-    texts: dict[str, str], entry: str, old_layers: dict[tuple[str, str], str]
+    texts: dict[str, str],
+    entry: str,
+    names: list[str],
+    old_layers: dict[tuple[str, str], str],
 ) -> dict[str, tuple[str, list[str]]]:
     from ui_atomic import part_layer, part_variants
 
     meta: dict[str, tuple[str, list[str]]] = {}
-    for name, text in sorted(texts.items()):
-        if not fnmatchcase(name, entry):
-            continue
+    for name in names:
+        text = texts[name]
         variants = part_variants(text)
         for part in library_parts(name, text):
             if part not in meta:
@@ -239,8 +248,9 @@ def index_text(
 
     blocks = [INDEX_HEAD]
     prior_layers = old_layers or {}
+    files = _entry_files(texts, library)
     for entry, parts in expected_index(texts, library).items():
-        meta = _part_meta(texts, entry, prior_layers)
+        meta = _part_meta(texts, entry, files[entry], prior_layers)
         grouped: dict[str, list[str]] = {layer: [] for layer in LAYERS}
         for part in parts:
             layer, variants = meta.get(part, ("atom", []))
