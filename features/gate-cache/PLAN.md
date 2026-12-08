@@ -69,7 +69,7 @@ Decisions:
 - [x] A hook that runs no cached gate never loads the cache → `tests/test_gate_cache.py::test_a_hook_that_runs_no_cached_gate_never_loads_the_cache`
 - [x] A change behind a listed link runs the gate → `tests/test_gate_cache.py::test_a_change_behind_a_listed_link_runs_the_gate`
 - [x] A docs-only change keeps a file with content in the scan, so the report still holds source → `tests/test_gate_cache.py::test_a_docs_change_keeps_a_file_with_content_in_the_scan`
-- [x] Only the CI job that runs the cached gates keeps their record; shard jobs do not → `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record`
+- [x] Only the CI job that runs the cached gates keeps their record; shard jobs do not; since `features/semgrep-reuse` it saves the record after a failure too → `tests/test_shard_workflow.py::test_only_the_job_that_runs_the_cached_gates_keeps_their_record_and_saves_it_after_a_failure`
 - [x] An installed workflow without the record gains it once on update → `tests/test_shard_workflow.py::test_an_installed_workflow_without_the_record_gains_it_once`
 - [x] The GitLab job that runs the cached gates keeps their record → `tests/test_gitlab_ci.py::test_the_gitlab_job_that_runs_the_cached_gates_keeps_their_record`
 - [x] A real cached merge gives the same findings as a fresh scan, including a file that changes a finding → N/A — a real-tool comparison outside the suite, recorded in Verification (tests never call the registry)

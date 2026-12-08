@@ -66,7 +66,8 @@ SHARD_VAR_FLAG = re.compile(r'--shard[ \t]+"\$SHARD"')
 JOB_NAME = re.compile(r"(?m)^  ([\w-]+):\n")
 SHARD_LIST = re.compile(r"(?m)^(        shard: \[)[^\]]*\]$")
 UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1"
-RECORD_STEP = "      - name: Keep the record of passed gates\n"
+RECORD_STEP = "      - name: Restore the record of passed gates\n"
+SAVE_STEP = "      - name: Save the record of passed gates\n"
 DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1"
 HEADER = "  hard-eng:\n    name: hard-eng\n"
 CHECKS_HEADER = "  checks:\n    name: hard-eng-checks\n"
@@ -853,11 +854,11 @@ def merge_reports(root: Path, group: Group, gate: Gate, command: list[str]) -> N
 
 
 def without_record(text: str) -> str:
-    """A shard job runs no cached gate, so it keeps no record of passed gates."""
-    start = text.find(RECORD_STEP)
-    if start < 0:
-        return text
-    return text[:start] + text[text.index("\n      - ", start) + 1 :]
+    """A shard job runs no cached gate, so it neither restores nor saves the record of passed gates."""
+    for step in (RECORD_STEP, SAVE_STEP):
+        if (start := text.find(step)) >= 0:
+            text = text[:start] + text[text.index("\n      - ", start) + 1 :]
+    return text
 
 
 def split_job(content: str, numbers: str) -> str | None:
