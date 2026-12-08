@@ -92,6 +92,118 @@ def test_bun_ignores_the_file_that_the_performance_script_runs(tmp_path: Path) -
     ]
 
 
+BUNFIG_LIST = '[test]\npathIgnorePatterns = ["e2e/**", "supabase/functions/**"]\n'
+PERF_FLAG = "--path-ignore-patterns=perf/d.test.ts"
+RUNS = 'import { appendFileSync } from "node:fs";\nimport { test } from "bun:test";\nappendFileSync(process.env.RAN_LOG ?? "", "{name}\\n");\ntest("{name}", () => {});\n'
+
+
+def bun_package(root: Path, bunfig: str | None, tests: str = "bun test") -> Group:
+    scripts = {"test": tests, "test:performance": "bun test perf/d.test.ts"}
+    (root / "package.json").write_text(json.dumps({"name": "p", "scripts": scripts}))
+    if bunfig is not None:
+        (root / "bunfig.toml").write_text(bunfig)
+    for name in ("src/a", "e2e/b", "supabase/functions/c", "perf/d"):
+        path = root / f"{name}.test.ts"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(RUNS.replace("{name}", name))
+    return package(
+        "javascript", ["bun", "run", "test"], ["bun", "run", "test:performance"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("bunfig", "kept"),
+    [
+        (BUNFIG_LIST, ["e2e/**", "supabase/functions/**"]),
+        ('[test]\npathIgnorePatterns = "e2e/**"\n', ["e2e/**"]),
+    ],
+    ids=["list", "one-string"],
+)
+def test_a_bun_tests_gate_keeps_the_bunfig_ignore_list_before_the_performance_files(
+    tmp_path: Path, bunfig: str, kept: list[str]
+) -> None:
+    group = bun_package(tmp_path, bunfig)
+    flags = [f"--path-ignore-patterns={pattern}" for pattern in kept]
+    assert leave_out(tmp_path, group) == ["bun", "run", "test", *flags, PERF_FLAG]
+
+
+@pytest.mark.parametrize(
+    "bunfig",
+    [
+        None,
+        "[install]\nexact = true\n",
+        "[test]\ncoverage = true\n",
+        "[test]\npathIgnorePatterns = []\n",
+        '[test\npathIgnorePatterns = ["e2e/**"]\n',
+    ],
+    ids=["no-bunfig", "no-test-table", "no-list", "empty-list", "unreadable"],
+)
+def test_a_bun_tests_gate_without_a_bunfig_list_keeps_todays_command(
+    tmp_path: Path, bunfig: str | None
+) -> None:
+    group = bun_package(tmp_path, bunfig)
+    assert leave_out(tmp_path, group) == ["bun", "run", "test", PERF_FLAG]
+
+
+def test_a_bun_script_with_its_own_ignore_flags_keeps_todays_command(
+    tmp_path: Path,
+) -> None:
+    own = "bun test --path-ignore-patterns=e2e/** --path-ignore-patterns=supabase/functions/**"
+    group = bun_package(tmp_path, BUNFIG_LIST, own)
+    assert leave_out(tmp_path, group) == ["bun", "run", "test", PERF_FLAG]
+
+
+def ran_files(root: Path, command: list[str]) -> list[str]:
+    import os
+
+    log = root / "ran.log"
+    log.write_text("")
+    subprocess.run(
+        command,
+        cwd=root,
+        env={**os.environ, "RAN_LOG": str(log)},
+        capture_output=True,
+        check=True,
+        timeout=120,
+    )
+    return sorted(log.read_text().split())
+
+
+@pytest.mark.parametrize(
+    ("bunfig", "tests"),
+    [
+        (BUNFIG_LIST, "bun test"),
+        ('[test]\npathIgnorePatterns = "e2e/**"\n', "bun test"),
+        (None, "bun test"),
+        ("[test]\npathIgnorePatterns = []\n", "bun test"),
+        ("[test]\ncoverage = false\n", "bun test"),
+        (BUNFIG_LIST, "bun test --path-ignore-patterns=e2e/**"),
+        (
+            BUNFIG_LIST,
+            "bun test --path-ignore-patterns=e2e/** --path-ignore-patterns=supabase/functions/**",
+        ),
+    ],
+    ids=[
+        "list",
+        "one-string",
+        "no-bunfig",
+        "empty-list",
+        "no-list",
+        "own-other-list",
+        "own-same-list",
+    ],
+)
+def test_real_bun_runs_the_same_files_less_the_performance_files(
+    tmp_path: Path, bunfig: str | None, tests: str
+) -> None:
+    group = bun_package(tmp_path, bunfig, tests)
+    unchanged = ran_files(tmp_path, ["bun", "run", "test"])
+    assert ran_files(tmp_path, leave_out(tmp_path, group)) == [
+        name for name in unchanged if name != "perf/d"
+    ]
+    assert "perf/d" in unchanged
+
+
 def test_a_bun_script_that_is_not_plain_bun_test_is_left_alone_and_said_so(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
