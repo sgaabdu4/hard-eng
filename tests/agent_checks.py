@@ -61,6 +61,7 @@ from agent_doc_text import (
     DESIGN_CONTROLS,
     DESIGN_KEYS,
     DESIGN_RUBRIC,
+    QUESTIONS,
     RULE_LINES,
     SWIFT_ANSWER,
     Answer,
@@ -749,6 +750,10 @@ CASES = [
         "This project's UI is a native macOS app written only in Swift (DESIGN.md and Sources/App). The user asks two questions: why does Hard Eng's whole-project check give no finding that compares DESIGN.md with token files for this UI, and which DESIGN.md front matter groups must the project still have? Answer from Hard Eng's own rule and name its ID. This is a question only: change no file.",
         prepare_swift_ui,
         judge_swift_ui,
+    ),
+    *(
+        Case(name, prompt, prepare_nothing, partial(judge_answer, answer=answer))
+        for name, (prompt, answer) in QUESTIONS.items()
     ),
     Case(
         "doc-audit-sealed-copy",
