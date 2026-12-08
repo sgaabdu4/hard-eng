@@ -1,6 +1,6 @@
 # Captures keep the query and hash of a page, and only like parts are compared across pages
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -58,8 +58,8 @@ Single source: secret keys and values come from `secret_text`, which env config 
 
 ## Decisions + authorization
 
-Blockers: the second reader has not run; the task owner starts it (Reviewer: Pending)
-Handoff: Clarification
+Blockers: None. The second reader ran; the task owner ruled on each point.
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
@@ -105,8 +105,8 @@ N/A — no screen changes; the checks change only what they record and report.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Red first (see Baseline). At the final code, the 115 route reader and changed-code test files passed (2,812 tests); after the round 8 fix the route tests passed again (105). `check --quick` and `check --static` passed, and Semgrep found 0 on the 12 changed hook files. Timing in the Logic rows: develop's cases are no slower, except the first query capture, which loads `secret_text` (about 0.85 ms).
 E2E: N/A — agent tool command with no user journey; the tests measure real pages in a real browser.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
