@@ -51,14 +51,14 @@ def keeping(*scopes: str) -> Generator[None]:
     try:
         yield
     finally:
-        for name in opened:
-            stop_keeping(name)
+        stop_keeping(*opened)
 
 
-def stop_keeping(scope: str) -> None:
-    """End a scope before its block ends."""
-    KEPT.pop(scope, None)
-    MAKING.pop(scope, None)
+def stop_keeping(*scopes: str) -> None:
+    """End these scopes before their block ends."""
+    for scope in scopes:
+        KEPT.pop(scope, None)
+        MAKING.pop(scope, None)
 
 
 def keep[T](scope: str, key: tuple[str, ...], make: Callable[[], T]) -> T:
