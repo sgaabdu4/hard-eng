@@ -1,6 +1,6 @@
 # A Semgrep time-out on an unchanged file uses its stored clean result
 
-Status: Ready
+Status: Draft
 
 ## Outcome + scope
 
@@ -35,8 +35,8 @@ Single source: one store, `<git common dir>/hard-eng/gate-cache`; the whole-gate
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: Reviewer: Pending — the task owner starts the second reader
+Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 Recording: a run whose report has no finding, no error other than a partly parsed file and no skipped rule records each clean file, also when the gate failed on time-outs. A run with a finding records nothing. A whole-gate pass is recorded only for a passing gate.
