@@ -13,7 +13,7 @@ Deliverables: None
 Reviewer: N/A — one small source, the builder brief.
 
 - Content key over the command, config, tool bytes, input files and environment: In scope — A changed rule pack or rules file forces a full scan
-- Only a pass is cached: In scope — A failed earlier run records nothing, so the next run scans every file; since `features/semgrep-reuse` this holds for a run with a finding, an error or a time-out that names no file
+- Only a pass is cached (since `features/semgrep-reuse`, also the clean files of a Semgrep run that failed only on named time-outs): In scope — A failed earlier run records nothing, so the next run scans every file; since `features/semgrep-reuse` this holds for a run with a finding, an error or a time-out that names no file
 - Per-file cache where results and rules are per file, proven on real runs: In scope — A real cached merge gives the same findings as a fresh scan, including a file that changes a finding
 - Local store under the git common dir, atomic writes, corrupt or foreign entries ignored: In scope — A corrupt or foreign entry is ignored
 - CI platform cache keyed so a PR reuses its base branch's results: In scope — Only the CI job that runs the cached gates keeps their record; shard jobs do not
