@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-Issues #905 and #901 are fixed on one branch. A Stop check holds a last message that hands work back. It asks the person to click, merge or reply. It asks more than one question, or asks leave for an accepted step. Or it offers a skip the person did not name first. A plan skip or source exclusion must quote the person's own words. `challenge` waits for a clean `look` at HEAD on a branch with screen changes. `look` and `challenge` read a `Decision:` line through one reader. `ship --status` lists the steps left with the last measured time of each. The challenge skill reference states the wait for `look` and the shared Decision reader. Non-goals: `look` on the Before screenshots at Ready (#901 fix 2).
+Issues #905 and #901 are fixed on one branch. A Stop check holds a last message that hands work back. It asks the person to click, merge or reply. It asks more than one question, or asks leave for an accepted step. Or it offers a skip the person did not name first. A plan skip or source exclusion must quote the person's own words. `challenge` waits for a clean `look` at HEAD on a branch with screen changes (superseded by #995 in `features/speed-995-996/PLAN.md`: the review starts at once, and `look` runs beside it). `look` and `challenge` read a `Decision:` line through one reader. `ship --status` lists the steps left with the last measured time of each. The challenge skill reference states the wait for `look` (superseded by #995, as above) and the shared Decision reader. Non-goals: `look` on the Before screenshots at Ready (#901 fix 2).
 Journeys: N/A — Hard Eng has no app screens; the change is a Stop hook rule, plan checks and CLI output.
 
 ## Sources + coverage
