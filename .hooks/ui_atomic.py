@@ -357,7 +357,8 @@ def native_screen_style_findings(
 
 
 DETAILS_TAG = re.compile(r"<details\b")
-EXPANDED = re.compile(r"\baria-expanded\b")
+EXPANDED = re.compile(r"(?<![\w-])aria-expanded(?![\w:-])")
+STYLE_BLOCK = re.compile(r"<style\b[^>]*>.*?</style\s*>", re.DOTALL | re.IGNORECASE)
 TAG_START = re.compile(r"<([A-Za-z][\w.]*)")
 CHEVRON = re.compile(
     r"chevron|caret|expand_?(?:more|less)|arrow-?down|angle-?down|[\u25be\u25bc\u2304]",
@@ -367,13 +368,24 @@ POPUP = re.compile(r"\baria-haspopup\b|\brole\s*=\s*[{]?\s*['\"]combobox")
 
 
 def _toggle_span(text: str, at: int) -> tuple[str, str]:
-    """The opening tag that holds the attribute at `at`, and the element text up to its closing tag."""
+    """The whole opening tag that holds the attribute at `at`, past any `>` inside quotes or braces, and the element text up to its closing tag."""
     start = text.rfind("<", 0, at)
     tag = TAG_START.match(text, start) if start >= 0 else None
     if not tag:
         return "", ""
-    opened = text.find(">", at)
-    head = text[start : opened + 1 if opened >= 0 else len(text)]
+    quote, depth, end = "", 0, len(text)
+    for index in range(tag.end(), len(text)):
+        char = text[index]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'`":
+            quote = char
+        elif char in "{}":
+            depth += 1 if char == "{" else -1
+        elif char == ">" and depth <= 0:
+            end = index + 1
+            break
+    head = text[start:end]
     if head.endswith("/>"):
         return head, head
     close = text.find(f"</{tag[1]}", at)
@@ -384,9 +396,10 @@ def disclosure_hits(text: str) -> list[tuple[int, str]]:
     """Each `<details>` element, and each `aria-expanded` toggle with a chevron icon that opens no popup, with its line."""
     from ui_whole import BLOCK_COMMENT, LINE_COMMENT_START, blank_comment
 
+    styled = STYLE_BLOCK.sub(lambda hit: "\n" * hit[0].count("\n"), text)
     code = "\n".join(
         "" if LINE_COMMENT_START.match(line) else line
-        for line in BLOCK_COMMENT.sub(blank_comment, text).split("\n")
+        for line in BLOCK_COMMENT.sub(blank_comment, styled).split("\n")
     )
     found = [(match.start(), "<details>") for match in DETAILS_TAG.finditer(code)]
     for match in EXPANDED.finditer(code):
