@@ -30,6 +30,9 @@ from agent_doc_text import (
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
 from gate_config import load_groups
+from plans import validate_documents
+from shipping import load_policy
+from whole_project import text_files, ui_hits
 
 REFERENCE = "/tmp/project/.agents/skills/he-plan/references/design-research.md"
 AUDIT = "/tmp/project/.agents/skills/he/references/doc-audit.md"
@@ -72,6 +75,14 @@ def test_the_swift_ui_answer_needs_the_changed_rule_sentence_and_no_edit(
         (root / "DESIGN.md").write_text("# Changed\n")
     failures = judge_swift_ui(Run(root, base, "", [], actions))
     assert any(problem in failure for failure in failures), failures
+
+
+def test_the_swift_ui_case_is_a_set_up_swift_project(tmp_path: Path) -> None:
+    root, _ = case_fixture(tmp_path, "swift-ui-skips-token-compare")
+    validate_documents(root)
+    policy = load_policy(root)
+    assert policy is not None and policy["ui_paths"]
+    assert ui_hits(root, text_files(root)) == []
 
 
 def test_the_swift_ui_answer_that_read_the_rule_is_left_to_the_judge(
