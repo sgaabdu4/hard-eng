@@ -7,6 +7,20 @@ from typing import NamedTuple
 
 from ui_exempt import code_of
 
+WEB_SUFFIXES = (
+    ".css",
+    ".scss",
+    ".less",
+    ".html",
+    ".vue",
+    ".svelte",
+    ".astro",
+    ".jsx",
+    ".tsx",
+    ".js",
+    ".ts",
+)
+TOKEN_READER_SUFFIXES = (*WEB_SUFFIXES, ".dart")
 CSS_HEX = re.compile(r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
 CSS_RGB = re.compile(
     r"rgba?\(\s*([\d.]+%?)[ ,]+([\d.]+%?)[ ,]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)"
@@ -83,7 +97,7 @@ SCALE_GROUPS = ("spacing", "rounded")
 LAYOUT_CHOICES = {
     "list": ("card", "bare"),
     "detail": ("dialog", "page"),
-    "form": ("beside", "above"),
+    "form": ("beside", "above", "dialog"),
 }
 LAYOUT_KEYS = ("content_max", "list", "detail", "form")
 MIN_SCALE_STEPS = 4
@@ -96,6 +110,10 @@ class Facts(NamedTuple):
     lengths: set[float]
     families: set[str]
     named: dict[tuple[str, str], set[str]]
+
+
+def has_token_reader(name: str) -> bool:
+    return name.endswith(TOKEN_READER_SUFFIXES)
 
 
 def channel_byte(word: str) -> int:
@@ -369,7 +387,9 @@ def design_facts(data: dict[str, object]) -> Facts:
     return Facts(colours, lengths, families, named)
 
 
-def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
+def token_findings(
+    design: str | None, token_texts: list[str], *, compared: bool = True
+) -> list[str]:
     import yaml
 
     if design is None:
@@ -386,6 +406,13 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
     except yaml.YAMLError:
         return [f"{DESIGN_NAME} front matter is not valid YAML; fix its syntax"]
     values = data if isinstance(data, dict) else {}
+    found = compare_findings(values, front[1], token_texts) if compared else []
+    return found + scale_findings(values, token_texts) + layout_findings(values)
+
+
+def compare_findings(
+    values: dict[str, object], front: str, token_texts: list[str]
+) -> list[str]:
     doc = design_facts(values)
     bare = other_group_lengths(
         {key: value for key, value in values.items() if isinstance(value, dict)}
@@ -401,7 +428,7 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
         for value in sorted(doc.colours - code.colours)
     ]
     found += [
-        f"the {DESIGN_NAME} length {length_label(value, [front[1]])} is missing from the token files"
+        f"the {DESIGN_NAME} length {length_label(value, [front])} is missing from the token files"
         for value in sorted(doc.lengths - code.lengths)
     ]
     layout_lengths = unit_lengths(values.get("layout"))
@@ -427,7 +454,7 @@ def token_findings(design: str | None, token_texts: list[str]) -> list[str]:
             found.append(
                 f"the token {key[1]} is {describe(min(code.named[key]))} but {DESIGN_NAME} says {describe(min(doc.named[key]))}"
             )
-    return found + scale_findings(values, token_texts) + layout_findings(values)
+    return found
 
 
 def scale_lengths(group: object) -> set[float]:
@@ -562,14 +589,19 @@ def _positive_px(value: object) -> float | None:
     return px if px > 0 else None
 
 
+def choice_words(allowed: tuple[str, ...]) -> str:
+    return f"{', '.join(allowed[:-1])} or {allowed[-1]}"
+
+
 def layout_findings(data: dict[str, object]) -> list[str]:
     group = data.get("layout")
     if not isinstance(group, dict):
+        choices = ", ".join(
+            f"{key} ({choice_words(allowed)})"
+            for key, allowed in LAYOUT_CHOICES.items()
+        )
         return [
-            (
-                f"{DESIGN_NAME} has no `layout` group; add it with content_max (px), "
-                "list (card or bare), detail (dialog or page), and form (beside or above)"
-            )
+            f"{DESIGN_NAME} has no `layout` group; add it with content_max (px), {choices}"
         ]
     missing = [key for key in LAYOUT_KEYS if key not in group or group[key] is None]
     found: list[str] = []
@@ -589,5 +621,5 @@ def layout_findings(data: dict[str, object]) -> list[str]:
             and group[key] is not None
             and str(group[key]).strip().lower() not in allowed
         ):
-            found.append(f"{DESIGN_NAME} layout.{key} must be {' or '.join(allowed)}")
+            found.append(f"{DESIGN_NAME} layout.{key} must be {choice_words(allowed)}")
     return found

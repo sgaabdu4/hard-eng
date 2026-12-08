@@ -95,20 +95,23 @@ PAGE_SCRIPT = (
   const text = hide(node.nodeValue);
   if (text !== node.nodeValue) node.nodeValue = text;
 };
-const replaceFrame = (frame) => {
+const away = (frame) => { if (frame.matches("[sandbox]:not([sandbox~=allow-same-origin])")) return true; const src = frame.getAttribute("src");
+  try { const url = new URL(src, frame.baseURI); return !!src && !frame.hasAttribute("srcdoc") && !/^(about|javascript):$/.test(url.protocol) && url.origin !== frame.ownerDocument.defaultView.location.origin; } catch (error) { return false; } };
+const replaceFrame = (frame, opaque = false) => {
   if (!frame.isConnected) return;
-  const box = frame.getBoundingClientRect();
+  const box = frame.getBoundingClientRect(), style = getComputedStyle(frame);
   const holder = frame.ownerDocument.createElement("div");
-  for (const name of ["id", "class", "style"]) {
+  for (const name of ["id", "class", "style", "hidden"]) {
     const value = frame.getAttribute(name);
     if (value !== null) holder.setAttribute(name, value);
   }
-  holder.dataset.hardEngFrame = "";
-  holder.textContent = "[frame hidden]";
+  holder.setAttribute("data-hard-eng-frame", opaque || (frame.matches("iframe,frame") && away(frame)) ? "opaque" : "");
+  holder.append(Object.assign(frame.ownerDocument.createElement("span"), { textContent: "[frame hidden]" }));
   Object.assign(holder.style, {
     boxSizing: "border-box", overflow: "hidden", background: "#888", color: "#fff", font: "12px sans-serif",
   });
-  if (box.width && box.height) Object.assign(holder.style, { width: box.width + "px", height: box.height + "px" });
+  Object.assign(holder.style, frame.getClientRects().length ? { width: box.width + "px", height: box.height + "px" } : { width: style.width, height: style.height });
+  if (style.display === "inline") holder.style.display = "inline-block";
   frame.replaceWith(holder);
 };
 const observer = new MutationObserver((changes) => {
@@ -139,7 +142,7 @@ wrap(window);
 const watchFrame = (frame) => {
   let inner = null;
   try { inner = frame.contentDocument; } catch (error) { inner = null; }
-  if (!inner?.body || !READABLE.includes(inner.contentType) || (inner.URL === "about:blank" && frame.getAttribute("src"))) return replaceFrame(frame);
+  if (!inner?.body || !READABLE.includes(inner.contentType) || (inner.URL === "about:blank" && frame.getAttribute("src"))) return replaceFrame(frame, !inner);
   frame.dataset.hardEngRead = "";
   wrap(inner.defaultView);
   if (!frame.hardEngWatched) {
@@ -663,8 +666,8 @@ def eval_flags(tool: str, folder: Path, session: str, script: str) -> list[bool]
 
 def axe_on_screen(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
     """The axe violations on elements the page shows: none inside a frame the page cannot read, none behind a modal and no contrast finding on decoration."""
-    from ui_axe import AXE_TAGS, axe_findings, readable_frames_script
-    from ui_measure import behind_script, decoration_script
+    from ui_axe import AXE_TAGS, axe_findings
+    from ui_measure import behind_script, decoration_script, readable_frames_script
 
     audit = require(
         run_tool(tool, folder, session, "a11y", "--tags", AXE_TAGS, "--json")

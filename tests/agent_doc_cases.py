@@ -1,8 +1,10 @@
-"""Fixtures for the design research and doc audit agent cases."""
+"""Fixtures for the design research, doc audit and Swift UI agent cases."""
 
 from pathlib import Path
 
+from agent_fixtures import prepare_shipping
 from conftest import commit, git
+from ui_library import write_index
 
 ORDERS_DESIGN = """# Orders design
 
@@ -174,6 +176,37 @@ def prepare_established_app(root: Path) -> None:
     }.items():
         (root / name).write_text(text)
     commit(root, "Orders and settings screens")
+
+
+SWIFT_FILES = {
+    "DESIGN.md": (
+        "---\nplatform: macOS\ntoolkit: AppKit\ntheme: Sources/App/Library/Theme.swift\n"
+        "spacing:\n  sm: 4px\n  md: 8px\nrounded:\n  md: 8px\n"
+        "layout:\n  content_max: 384px\n  list: card\n  detail: dialog\n  form: above\n"
+        "---\n\n# Menu bar design\n\n## Overview\n\nA native macOS menu bar app drawn with AppKit.\n\n"
+        "## Components\n\nMenu items and one settings dialog, sized with the values in `Theme.swift`.\n\n"
+        "## Do's and Don'ts\n\nUse the values in `Theme.swift`; never type a size in a screen.\n"
+    ),
+    "Sources/App/Library/Theme.swift": (
+        "import AppKit\n\nenum Theme {\n    static let spacingSm: CGFloat = 4\n"
+        "    static let spacingMd: CGFloat = 8\n}\n"
+    ),
+    "Sources/App/Library/MenuRow.swift": "import AppKit\n\nfinal class MenuRow: NSMenuItem {}\n",
+    "Sources/App/Menu.swift": "import AppKit\n\nfinal class Menu: NSMenu {}\n",
+}
+
+
+def prepare_swift_ui(root: Path) -> None:
+    """A set-up native macOS UI written only in Swift, with the DESIGN.md groups it needs."""
+    for name, text in SWIFT_FILES.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    commit(root, "Menu bar screens in Swift")
+    prepare_shipping(
+        root, ui_paths=["Sources/**"], ui_library=["Sources/App/Library/*"]
+    )
+    write_index(root)
+    commit(root, "List the UI library")
 
 
 def prepare_doc_audit(root: Path) -> None:

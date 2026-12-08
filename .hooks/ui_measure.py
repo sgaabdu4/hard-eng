@@ -109,6 +109,7 @@ DECORATED_JS = (
     "|| (parseFloat(s.borderTopWidth) >= 1 && s.borderTopStyle !== 'none' && apart(s.borderTopColor, e)); }; "
     "for (let n = el; n; n = n.parentElement) { if (boxed(n)) return true; if (n === root) return false; } return false; })"
 )
+OPAQUE_FRAME_JS = 'const opaqueFrame = (el) => { if (!el.matches("iframe,frame")) return false; try { return !el.contentDocument; } catch { return true; } };'
 SHOWN_JS = """const alive = (el) => {
   const s = getComputedStyle(el);
   return s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0 && !el.closest("[inert]") && (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, checkOpacity: true }));
@@ -125,8 +126,25 @@ const holds = (el) => { const s = getComputedStyle(el); return !cutOut(s) && ![s
 const isOpen = (el) => alive(el) && (drawn(el) || (holds(el) && [...el.querySelectorAll("*")].some(drawn)));
 const modals = [...document.querySelectorAll("dialog,[aria-modal=true]")].filter((el) => (el.matches("[aria-modal=true]") || el.matches(":modal")) && isOpen(el));
 const modal = modals.length ? modals[modals.length - 1] : null;
-const shown = (el) => drawn(el) && (!modal || modal.contains(el));
-"""
+OPAQUE_FRAME_JS
+const frameBox = (el) => el.matches('[data-hard-eng-frame="opaque"]') || opaqueFrame(el);
+const frameTops = new Set(), framed = new Set(), frameParts = new Set();
+const holdsOnly = (parent, kid) => [...parent.childNodes].every((n) => n === kid || (n.nodeType === 3 ? !n.nodeValue.trim() : n.nodeType !== 1 || !(drawn(n) || [...n.querySelectorAll("*")].some(drawn))));
+for (const el of document.querySelectorAll("[data-hard-eng-frame] *")) { framed.add(el); frameParts.add(el); }
+for (const frame of document.querySelectorAll('iframe,frame,[data-hard-eng-frame="opaque"]')) {
+  if (!frameBox(frame)) continue;
+  let top = frame;
+  if (drawn(frame)) {
+    while (top.parentElement && top.parentElement !== document.body && holdsOnly(top.parentElement, top)) {
+      if (top !== frame) for (const el of [top, ...top.querySelectorAll("*")]) if (el !== frame) frameParts.add(el);
+      top = top.parentElement;
+    }
+    frameTops.add(top);
+  }
+  for (const el of top.querySelectorAll("*")) framed.add(el);
+}
+const shown = (el) => drawn(el) && !framed.has(el) && (!modal || modal.contains(el));
+""".replace("OPAQUE_FRAME_JS", OPAQUE_FRAME_JS)
 MEASURE_SCRIPT = """(async () => {
 const LIMITS = LIMITS_JSON;
 const found = [];
@@ -172,7 +190,10 @@ const selectName = (el) => {
   const named = (el.getAttribute("aria-labelledby") || "").split(/\\s+/).map((id) => document.getElementById(id)).filter(Boolean);
   return (named.map(bare).join(" ") || el.getAttribute("aria-label") || [...(el.labels || [])].map(bare).join(" ")).replace(/\\s+/g, " ").trim();
 };
-const shownText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
+const pageText = (el) => (el.tagName === "SELECT" ? selectName(el) : el.innerText);
+const frameText = [...framed].filter((el) => !framed.has(el.parentElement));
+const dropPart = (text, part) => { const label = part.innerText, at = label ? text.indexOf(label) : -1; return at < 0 ? text : text.slice(0, at) + text.slice(at + label.length).replace(/^\\n+/, ""); };
+const shownText = frameText.length ? (el) => frameText.reduce((text, part) => (el.contains(part) ? dropPart(text, part) : text), pageText(el)) : pageText;
 const name = (el) => hide((shownText(el) || el.getAttribute("aria-label") || el.tagName).trim()).slice(0, 30);
 const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim()) || ["::before", "::after"].some((p) => /^(["']).+\\1$/.test(getComputedStyle(el, p).content));
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
@@ -836,8 +857,17 @@ def decoration_script(selectors: list[str]) -> str:
 def behind_script(selectors: list[str]) -> str:
     return (
         f"(() => {{ {SHOWN_JS}return JSON.stringify({json.dumps(selectors)}.map((s) => {{ try {{ "
-        "const el = document.querySelector(s); return Boolean(el && (el.closest('[inert]') || (modal && !modal.contains(el)))); "
+        "const el = document.querySelector(s); return Boolean(el && (el.closest('[inert]') || frameParts.has(el) || (modal && !modal.contains(el)))); "
         "} catch { return false; } })); })()"
+    )
+
+
+def readable_frames_script(paths: list[list[str]]) -> str:
+    """For each frame path, whether the page can read every frame on it; a cross-origin frame is one opaque box."""
+    return (
+        f"(() => {{ {OPAQUE_FRAME_JS} return JSON.stringify({json.dumps(paths)}.map((path) => {{ let doc = document; "
+        "for (const selector of path) { let frame = null; try { frame = doc.querySelector(selector); } catch { return false; } "
+        "if (!frame?.matches('iframe,frame') || opaqueFrame(frame)) return false; doc = frame.contentDocument; } return true; })); })()"
     )
 
 

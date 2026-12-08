@@ -3,8 +3,10 @@
 import json
 from pathlib import Path
 
+import pytest
 from conftest import SOURCE, init
 from test_ui_single_source import POLICY, build, refusal
+from ui_tokens import layout_findings
 from whole_project import validate_whole_project
 
 TEMPLATES = SOURCE / ".agents/skills/he/templates"
@@ -91,6 +93,24 @@ def test_the_template_names_the_required_groups() -> None:
     )
     shapes = template.partition("## Shapes")[2].partition("\n## ")[0]
     assert "outer radius minus" in shapes
+
+
+@pytest.mark.parametrize(
+    ("form", "found"),
+    [
+        ("dialog", []),
+        ("modal", ["DESIGN.md layout.form must be beside, above or dialog"]),
+    ],
+)
+def test_a_form_that_opens_in_a_dialog_is_a_layout_choice(
+    form: str, found: list[str]
+) -> None:
+    """An app whose add and edit forms open in a modal dialog over the list writes `form: dialog`; another word still fails."""
+    layout = {"content_max": "1200px", "list": "card", "detail": "dialog"}
+    assert layout_findings({"layout": layout | {"form": form}}) == found
+    assert "form (beside, above or dialog)" in layout_findings({})[0]
+    template = (TEMPLATES / "DESIGN.md").read_text()
+    assert "`form` (`beside` or `above` the list, or `dialog` over it)" in template
 
 
 def test_no_scaffold_template_sets_ui_paths() -> None:
