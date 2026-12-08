@@ -272,3 +272,24 @@ def test_a_layer_set_by_hand_in_the_index_drives_the_layer_import_check() -> Non
     found = layer_import_findings(texts, library, read_index_layers(moved))
     assert len(found) == 1
     assert "src/ui/Badge.tsx (atom) imports src/ui/Chip.tsx (organism)" in found[0]
+
+
+def test_a_layer_set_by_hand_on_a_row_that_names_its_file_drives_the_layer_import_check() -> (
+    None
+):
+    """HE-UI-SOURCE (#988): when one entry holds a part name in two files, each row names its file and keeps its own hand-set layer."""
+    from ui_atomic import layer_import_findings
+
+    texts = {
+        "src/ui/Badge.tsx": "import { Chip } from './a/Chip'\nexport function Badge() { return <Chip /> }\n",
+        "src/ui/a/Chip.tsx": "export function Chip() { return <span /> }\n",
+        "src/ui/b/Chip.tsx": "export function Chip() { return <b /> }\n",
+    }
+    library = ["src/ui/**"]
+    index = index_text(texts, library, {})
+    row = "- `Chip` in `src/ui/a/Chip.tsx` — \n"
+    assert row in index
+    moved = index.replace(row, "") + "\n### organism\n" + row
+    found = layer_import_findings(texts, library, read_index_layers(moved))
+    assert len(found) == 1
+    assert "src/ui/Badge.tsx (atom) imports src/ui/a/Chip.tsx (organism)" in found[0]
