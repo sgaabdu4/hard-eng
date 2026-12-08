@@ -180,3 +180,34 @@ def test_a_file_under_two_overlapping_entries_is_listed_once_under_the_first_ent
     index = index_text(texts, ["src/ui/**", "src/ui/forms/*"], {})
     assert index.count("`Field`") == 1, index
     assert index.index("`Field`") < index.index("## `src/ui/forms/*`"), index
+
+
+def test_story_files_in_the_library_hold_no_parts() -> None:
+    """HE-UI-SOURCE (#988): a Storybook story file shows parts; it is no part an agent imports, so its exports give no index row and no part name finding."""
+    from ui_library import part_findings
+
+    texts = {
+        "src/ui/Button.tsx": "export function Button() { return null }\n",
+        "src/ui/Button.stories.tsx": "export const Default = {}\nexport const Primary = {}\n",
+        "src/ui/Card.stories.tsx": "export const Default = {}\n",
+    }
+    assert part_findings(texts) == []
+    assert expected_index(texts, ["src/ui/*"]) == {"src/ui/*": ["Button"]}
+
+
+def test_a_write_keeps_the_use_line_and_layer_when_a_row_gains_or_loses_its_file() -> (
+    None
+):
+    """HE-UI-SOURCE (#988): a second copy of a part names the file on each row, and removing it drops the name again; the hand-written use line and the hand-set layer carry over both ways."""
+    from ui_library import read_index, read_index_layers
+
+    library = ["src/ui/**"]
+    one = {"src/ui/a/Chip.tsx": "export function Chip() { return null }\n"}
+    two = one | {"src/ui/b/Chip.tsx": "export function Chip() { return <b /> }\n"}
+    first = index_text(one, library, {}).replace(
+        "### atom\n- `Chip` — \n", "### organism\n- `Chip` — the chip\n"
+    )
+    split = index_text(two, library, read_index(first), read_index_layers(first))
+    assert "### organism\n- `Chip` in `src/ui/a/Chip.tsx` — the chip\n" in split, split
+    back = index_text(one, library, read_index(split), read_index_layers(split))
+    assert back == first, back
