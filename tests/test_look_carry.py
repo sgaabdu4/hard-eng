@@ -98,19 +98,21 @@ def test_a_findings_record_and_its_settled_dispute_carry_across_a_readme_commit(
 
     images, record, new = disputed_then_readme(tmp_path, project, monkeypatch)
     assert [entry["verdict"] for entry in listed(record, "disputes")] == ["disproved"]
-    [carried] = look_records.records_for(project, new)
+    [(_, carried)] = look_records.record_files(
+        project, new, design_rev=new, outcomes=("findings",)
+    )
     assert carried["outcome"] == "findings"
     assert carried["carried_from"] == record["head"]
     assert carried["disputes"] == record["disputes"]
     assert carried["rules"] == record["rules"]
     after = [image.read_bytes() for image in images]
     problem = ui_proof.look_problem(project, new, "", after)
-    assert problem is not None and "is findings" in problem
+    assert problem is not None and "no record" in problem
     opened = [{hashlib.sha256(data).hexdigest() for data in after}]
     problem = local_ui_proof._local_look_problem(
         project, project, new, opened, False, 0, lambda _: None
     )
-    assert problem is not None and "is findings" in problem
+    assert problem is not None and "no record" in problem
 
 
 @pytest.mark.parametrize("changed", ["README.md", "tests/test_form.py"])
@@ -216,7 +218,12 @@ def test_a_findings_record_carries_only_while_its_capture_counts_at_the_new_head
     import look_records
 
     _, new = measured_findings_then(tmp_path, project, monkeypatch, name)
-    found = look_records.records_for(project, new)
+    found = [
+        record
+        for _, record in look_records.record_files(
+            project, new, design_rev=new, outcomes=("findings",)
+        )
+    ]
     assert [record["outcome"] for record in found] == (["findings"] if carries else [])
 
 
