@@ -46,17 +46,15 @@ def lone_value(own: set[float], other: set[float]) -> tuple[float, float] | None
     return None
 
 
-def slot_drift(own: Slots, other: Slots) -> tuple[str, int, float, float] | None:
-    """The first slot where neither picture's values lie within the other's, with a value of `own` that `other` lacks and its nearest value there; a slot that one picture does not hold is not compared."""
-    for (name, index), values in own.items():
-        theirs = other.get((name, index))
-        if (
-            theirs
-            and (hit := lone_value(values, theirs))
-            and lone_value(theirs, values)
-        ):
-            return name, index, *hit
-    return None
+def slot_drift(own: Slots, other: Slots) -> list[tuple[str, int, float, float]]:
+    """Each slot where neither picture's values lie within the other's, with a value of `own` that `other` lacks and its nearest value there; a slot that one picture does not hold is not compared."""
+    return [
+        (name, index, *hit)
+        for (name, index), values in own.items()
+        if (theirs := other.get((name, index)))
+        and (hit := lone_value(values, theirs))
+        and lone_value(theirs, values)
+    ]
 
 
 def part_at(
@@ -72,17 +70,20 @@ def part_at(
 def part_drift(
     width: object, pictures: Mapping[str, Sequence[Mapping[str, object]]]
 ) -> str | None:
-    """The first two images that draw one part at one width with lengths where neither image's set lies within 1px of the other's."""
+    """The first two images that draw one part at one width with lengths where neither image's set lies within 1px of the other's, naming each such length once."""
     images = list(pictures)
     slots = {image: slot_values(pictures[image]) for image in images}
     for index, first in enumerate(images):
         for second in images[index + 1 :]:
-            if not (hit := slot_drift(slots[first], slots[second])):
+            if not (hits := slot_drift(slots[first], slots[second])):
                 continue
-            name, side, x, y = hit
+            name, side, x, _ = hits[0]
             at = part_at(pictures[first], name, side, x)
+            lengths = " and ".join(
+                dict.fromkeys(f"{kind} {a:g} against {b:g}" for kind, _, a, b in hits)
+            )
             return (
-                f"{first} and {second} draw the same part ({at}) with {name} {x:g} against {y:g} at {width} px; "
+                f"{first} and {second} draw the same part ({at}) with {lengths} at {width} px; "
                 "use one part on both screens, or give one of them a different region or structure"
             )
     return None

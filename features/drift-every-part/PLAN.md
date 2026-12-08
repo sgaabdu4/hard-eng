@@ -1,12 +1,12 @@
 # Same-part check: name every drifted part at once
 
-Status: Complete
+Status: Ready
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #1034
 Follow-up: None — the cause, an early return after the first drifted part, is fixed at its one owner; the failing tests are the prevention.
 
 ## Outcome + scope
 
-`ui_drift.drift_problem` returned only the first part that two captures at one width draw with different lengths, so `look prepare`, the local UI proof and ship stopped on one clash per round (#1034). Now it gives one line for each drifted part at each width, in a stable order, and each caller prints every line and stops once. Matching, the 1 px tolerance and the line text stay the same. Non-goals: how parts match; a second drifted length inside one part (it still shows after the first is fixed).
+`ui_drift.drift_problem` returned only the first part that two captures at one width draw with different lengths, so `look prepare`, the local UI proof and ship stopped on one clash per round (#1034). Now it gives one line for each drifted part at each width, in a stable order, and the line names every drifted length of that part; each caller prints every line and stops once. Matching and the 1 px tolerance stay the same. Non-goals: how parts match; a third screen with a third value for the same part (it shows after the first clash is fixed).
 Journeys: N/A — no product user journey; this is an agent tool command.
 
 ## Sources + coverage
@@ -20,6 +20,8 @@ Deliverables: None
 - #1034 suggestion 2, `look prepare` prints all the lines, then stops once: In scope — Each caller gives every line and stops once
 - #1034 suggestion 3, keep the work the same size: In scope — Logic: no drift takes the same time
 - #1034 suggestion 4, two drifted parts give two lines, one gives one, none gives none: In scope — One drifted part gives one line, and no drift gives none
+- #1034 N clashes cost N rounds; a part whose padding and gap both drift holds two clashes: In scope — A part whose padding and gap both drift gives one line that names both lengths
+- #1034 a third screen that draws the same part with a third value: Proposal — not built: the line names the first two screens that differ, so the third value shows after that clash is fixed; one line for each pair would print up to 121 lines for one part at one width when 22 screens split 11 against 11; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 - Brief, a rule sentence that says the check names "the first" part: In scope — Rule text: no sentence to change
 - Brief, no real-project run, no push, no PR: Proposal — the builder runs none of them; the task owner runs the real-project run for the release group and ships the hotfix; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
@@ -33,6 +35,7 @@ Single source: the loops, `slot_drift`, `part_at` and the line text are reused; 
 
 Blockers: None
 Decision: one line for each part at each width, from the first two images that differ; three screens where one differs give one line, not one for each pair.
+Decision: the line names every drifted length of its part, joined with "and" ("padding 13 against 30 and gap 4 against 12"); a part with one drifted length keeps the old line word for word. The brief asked for the same message form; the task owner ruled that two drifted lengths in one part are two clashes, so the form changes only there (round 1 rulings, ruling D). A search of `.hooks`, `tests`, `.agents/skills` and `docs` for "same part", "against <number>" and the fix words found no code that parses the line: only `tests/test_ui_drift.py` reads it, and a look record splits a Fail line only at `; image-N.png:`, which this line never holds.
 Decision: `measure_verdict` joins the lines with "; ", because a look record holds one line for each rule; the other callers join them with new lines.
 Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
@@ -40,6 +43,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Acceptance + steps
 
 - [x] Two drifted parts at one width give two lines, in a stable order → `tests/test_ui_drift.py::test_two_drifted_parts_at_one_width_give_two_lines`: part A (padding 8 against 16) and part B (gap 4 against 12), with B first in each record; before the fix one string for part A only, after it the two lines with A first. The fix is in `.hooks/ui_drift.py`.
+- [x] A part whose padding and gap both drift gives one line that names both lengths → `tests/test_ui_drift.py::test_a_part_whose_padding_and_gap_both_drift_gives_one_line_naming_both`: padding 8 against 16 on all four sides and gap 4 against 12; before the fix (`1172cef64`) the line named the padding only, after it "padding 8 against 16 and gap 4 against 12", with the four padding sides named once. The fix is in `slot_drift` and `part_drift` of `.hooks/ui_drift.py`.
 - [x] Three screens where one draws a part differently give one line for that part → `tests/test_ui_drift.py::test_three_screens_where_one_differs_give_one_line_for_the_part`: one line for the pair of the first two screens that differ, not one for each pair.
 - [x] One drifted part gives one line, and no drift gives none → `tests/test_ui_drift.py::test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails` (one line) and `tests/test_ui_drift.py::test_the_same_screen_twice_passes` (no line); the other existing cases of the file now take the list form.
 - [x] Each caller gives every line and stops once → `tests/test_ui_drift.py::test_ship_refuses_drift_between_two_captured_screens` (new lines, through `screens_problem`) and `tests/test_ui_drift.py::test_the_measured_verdict_fails_on_drift_and_names_both_images` (one line, `.hooks/ui_proof.py`), each with two drifted parts; before the fix both named only part A. `look prepare` (`.hooks/look_prepare.py`) and `needs_problem` raise the same `screens_problem` text that the ship case reads, so they need no change and no case of their own.
@@ -54,7 +58,7 @@ Execution: one builder; plan, then the failing tests, then the fix.
 
 ## Risks + recovery
 
-A page with many drifted parts now prints many lines at once, and the look record writes them on each of its 6 measured rule lines; code skips those lines when it builds the next reviewer prompt. A second drifted length inside one part, or a third screen with a third value, still shows only after the first is fixed. Recovery: revert the commits; there is no non-Git step.
+A page with many drifted parts now prints many lines at once, and the look record writes them on each of its 6 measured rule lines; code skips those lines when it builds the next reviewer prompt. A third screen with a third value for the same part still shows only after the first clash is fixed. Recovery: revert the commits; there is no non-Git step.
 
 ## ux_reference
 
