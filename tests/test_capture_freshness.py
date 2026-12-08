@@ -4,6 +4,7 @@ import ast
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -767,3 +768,31 @@ def test_the_pre_push_check_reads_each_record_file_once(
     assert push_check(gate_runner, root, monkeypatch) == 0
     assert reads == dict.fromkeys(map(str, files), 1)
     assert judged and len(judged) == len(set(judged))
+
+
+def test_a_commit_that_git_does_not_know_is_asked_once_in_a_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project_files import keeping
+
+    root = ui_repo(tmp_path)
+    write_capture(root, "first", commit_id="f" * 40)
+    write_capture(root, "second", commit_id="f" * 40)
+    head = git(root, "rev-parse", "HEAD")
+    records = [record for _, record in ui_proof.browser_record_files(root)]
+    asked: list[list[str]] = []
+    real_run = subprocess.run
+
+    def spy(
+        command: list[str], *, cwd: Path, capture_output: bool, text: bool, check: bool
+    ) -> subprocess.CompletedProcess[str]:
+        asked.append(command)
+        return real_run(
+            command, cwd=cwd, capture_output=capture_output, text=text, check=check
+        )
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    with keeping("records"):
+        assert not any(capture_fresh.capture_current(root, r, head) for r in records)
+    assert len(records) == 6
+    assert [command[:2] for command in asked] == [["git", "diff"]]
