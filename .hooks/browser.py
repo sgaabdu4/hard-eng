@@ -99,7 +99,7 @@ const away = (frame) => { if (frame.matches("[sandbox]:not([sandbox~=allow-same-
   try { const url = new URL(src, frame.baseURI); return !!src && !frame.hasAttribute("srcdoc") && !/^(about|javascript):$/.test(url.protocol) && url.origin !== frame.ownerDocument.defaultView.location.origin; } catch (error) { return false; } };
 const replaceFrame = (frame, opaque = false) => {
   if (!frame.isConnected) return;
-  const box = frame.getBoundingClientRect();
+  const box = frame.getBoundingClientRect(), style = getComputedStyle(frame);
   const holder = frame.ownerDocument.createElement("div");
   for (const name of ["id", "class", "style", "hidden"]) {
     const value = frame.getAttribute(name);
@@ -110,8 +110,8 @@ const replaceFrame = (frame, opaque = false) => {
   Object.assign(holder.style, {
     boxSizing: "border-box", overflow: "hidden", background: "#888", color: "#fff", font: "12px sans-serif",
   });
-  if (frame.getClientRects().length) Object.assign(holder.style, { width: box.width + "px", height: box.height + "px" });
-  if (getComputedStyle(frame).display === "inline") holder.style.display = "inline-block";
+  Object.assign(holder.style, frame.getClientRects().length ? { width: box.width + "px", height: box.height + "px" } : { width: style.width, height: style.height });
+  if (style.display === "inline") holder.style.display = "inline-block";
   frame.replaceWith(holder);
 };
 const observer = new MutationObserver((changes) => {
