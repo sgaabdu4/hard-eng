@@ -268,19 +268,51 @@ def semgrep_complete(
     return set(scanned), timeouts
 
 
+def scan_times(path: Path) -> dict[str, float]:
+    """The seconds that Semgrep spent on each file, from the timing targets of its report."""
+    return {
+        target["path"]: target["run_time"]
+        for target in json.loads(path.read_text())["time"]["targets"]
+        if isinstance(target.get("run_time"), int | float)
+    }
+
+
 def validate_semgrep(path: Path, directory: Path | None = None) -> None:
-    if timeouts := semgrep_complete(path, directory)[1]:
-        names = ", ".join(sorted({name for name in named(timeouts) if name}))
+    if not (timeouts := semgrep_complete(path, directory)[1]):
+        return
+    if not (names := sorted({name for name in named(timeouts) if name})):
         raise ValueError(
-            f"Semgrep ran out of time on {names}. If a file holds big tables of "
-            "text constants, move them to a data module, then run the same check again"
-            if names
-            else "Semgrep ran out of time and named no file; run the same check again"
+            "Semgrep ran out of time and named no file. The usual cause is machine load, "
+            "so run the same check again"
         )
+    times = scan_times(path)
+    listed = ", ".join(
+        f"{name} (scan time {times[name]:.1f} s)" if name in times else name
+        for name in names
+    )
+    raise ValueError(
+        f"Semgrep ran out of time on {listed}. Semgrep stops the analysis of a function "
+        "after a fixed time, so machine load is the usual cause: run the same check "
+        "again when the machine is less busy. A file that also runs out of time on an "
+        "idle machine may hold big tables of text constants; move them to a data module"
+    )
+
+
+def drop_timeouts(path: Path, names: set[str]) -> None:
+    report = json.loads(path.read_text())
+    entries = report["time"]["fixpoint_timeouts"]
+    report["time"]["fixpoint_timeouts"] = [
+        entry
+        for entry, name in zip(entries, named(entries), strict=True)
+        if name not in names
+    ]
+    path.write_text(json.dumps(report))
 
 
 def timed_out(path: Path, directory: Path) -> set[str] | None:
-    """The files that the scan behind this report ran out of time on. None when the report has no timeout, or one more scan cannot settle it: it has any other fault, or a timeout names no file."""
+    """The files that the scan behind this report ran out of time on, less each file with a stored clean result for its bytes under the same rules: that file leaves the report's timeouts, and a line names it. None when no file is left, or one more scan cannot settle it: the report has any other fault, or a timeout names no file."""
+    from gate_cache import reused
+
     try:
         entries = semgrep_complete(path, directory)[1]
     except (OSError, ValueError):
@@ -288,7 +320,15 @@ def timed_out(path: Path, directory: Path) -> set[str] | None:
     names = set(named(entries))
     if not names or "" in names:
         return None
-    return names
+    if kept := reused(names):
+        drop_timeouts(path, kept)
+        print(
+            f"Semgrep ran out of time on {', '.join(sorted(kept))}; a complete scan of "
+            "the same bytes with the same rules, tool and options found nothing there, "
+            "so this check uses that result",
+            flush=True,
+        )
+    return (names - kept) or None
 
 
 def merge_retry(path: Path, first: str, left: set[str], clear: bool) -> None:
