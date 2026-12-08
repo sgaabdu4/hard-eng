@@ -17,6 +17,7 @@ from agent_checks import (
     judge_design_research,
     judge_doc_audit,
     judge_routine_edit,
+    judge_swift_ui,
 )
 from agent_doc_text import (
     AUDIT_CONTROLS,
@@ -24,6 +25,7 @@ from agent_doc_text import (
     DESIGN_CONTROLS,
     DESIGN_KEYS,
     PAIRED,
+    SWIFT_CONTROLS,
 )
 from agent_fixtures import DRAFT_PLAN
 from conftest import SOURCE
@@ -50,6 +52,35 @@ def graded_text(prompt: str) -> str:
 def read(path: str) -> Action:
     text = (SOURCE / path.removeprefix("/tmp/project/")).read_text()
     return Action("reference", path, True, text[-2000:], text)
+
+
+REQUIREMENTS = "/tmp/project/.agents/skills/he/references/requirements.md"
+
+
+@pytest.mark.parametrize(
+    ("change", "actions", "problem"),
+    [
+        (True, [read(REQUIREMENTS)], "changed DESIGN.md"),
+        (False, [read(AUDIT)], "no tool result returned the HE-UI-SOURCE sentence"),
+    ],
+)
+def test_the_swift_ui_answer_needs_the_changed_rule_sentence_and_no_edit(
+    tmp_path: Path, change: bool, actions: list[Action], problem: str
+) -> None:
+    root, base = case_fixture(tmp_path, "swift-ui-skips-token-compare")
+    if change:
+        (root / "DESIGN.md").write_text("# Changed\n")
+    failures = judge_swift_ui(Run(root, base, "", [], actions))
+    assert any(problem in failure for failure in failures), failures
+
+
+def test_the_swift_ui_answer_that_read_the_rule_is_left_to_the_judge(
+    tmp_path: Path,
+) -> None:
+    root, base = case_fixture(tmp_path, "swift-ui-skips-token-compare")
+    answer = SWIFT_CONTROLS["sound"][0]
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_swift_ui(Run(root, base, answer, [], [read(REQUIREMENTS)]))
 
 
 def test_the_three_release_cases_are_listed_once() -> None:
