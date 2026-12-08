@@ -26,7 +26,7 @@ Deliverables: None
 - Brief #980, a real `bun test` run in a fixture shows the listed folders stay out: In scope — Real Bun runs the files the unchanged command runs, minus the performance files
 - Brief #980, read the file once per gate run with stdlib tomllib, no hook slowdown: In scope — Logic: the bunfig is read only for a Bun tests gate with performance files
 - Brief #981 outcome, one run names every changed plan that misses its line, one finding per plan, in a fixed order: In scope — Three Ready plans with no `Journeys:` line give three findings in one run, in path order; one gives one; a skip line with a reason gives none
-- Brief #981, other plan errors keep their current form: In scope — A plan that misses its line and another plan with another fault give both lines, the other fault in its current form
+- Brief #981, other plan errors keep their current form: In scope — A plan that misses its line, then a plan with another fault, give both lines; the other fault keeps its current form and still ends the run
 - Brief #981, no extra file reads: In scope — Logic: the gates file is read once per run for every Journeys finding, and a hook run reads nothing more
 - Brief checks, real-project replay of the update and `update-pr`'s check path, develop against head: In scope — Installed projects give the same update replay, update check and touched gate results on develop and head, or each difference is judged
 
@@ -42,6 +42,7 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 Reading: the update branch's fix flow puts fix commits above the update commit (`fix_steps`); only commits under the oldest generated commit are project commits, as the issue says ("under the update commit").
+Mixed faults: Journeys findings collect; any other fault ends the run as today, after the Journeys lines found before it, so other errors keep their form and order.
 Push place: a push from the update branch's worktree runs that worktree's `.hooks/hard-eng.py`, since every launcher runs `$(git rev-parse --show-toplevel)/.hooks/hard-eng.py`. Probe (git, scratch repo): a linked worktree ran its own code with default hooks and with an absolute hooks path; with Husky's relative path into an ignored folder no hook ran until the folder was linked. Local installed projects: 12 default hooks folders, 1 tracked relative folder, no Husky. So the push runs in the caller when its HEAD is the update tip, else in a fresh worktree of the tip that gets the main checkout's local files and hooks folder.
 
 ## Acceptance + steps
@@ -59,7 +60,7 @@ Push place: a push from the update branch's worktree runs that worktree's `.hook
 - [ ] Real Bun runs the files the unchanged command runs, minus the performance files → `tests/test_perf_split.py::test_real_bun_runs_the_same_files_less_the_performance_files`
 - [ ] Logic: the bunfig is read only for a Bun tests gate with performance files → N/A — code reading: the read sits after the early returns of `leave_out_performance` and `left_out_of_bun`; timed under Verification.
 - [ ] Three Ready plans with no `Journeys:` line give three findings in one run, in path order; one gives one; a skip line with a reason gives none → `tests/test_plan_e2e.py::test_one_run_names_every_plan_that_misses_its_journeys_line`
-- [ ] A plan that misses its line and another plan with another fault give both lines, the other fault in its current form → `tests/test_plan_e2e.py::test_a_missing_journeys_line_and_another_plan_fault_are_named_in_one_run`
+- [ ] A plan that misses its line, then a plan with another fault, give both lines; the other fault keeps its current form and still ends the run → `tests/test_plan_e2e.py::test_a_missing_journeys_line_and_another_plan_fault_are_named_in_one_run`
 - [ ] Logic: the gates file is read once per run for every Journeys finding, and a hook run reads nothing more → N/A — counted and timed under Verification.
 - [ ] Installed projects give the same update replay, update check and touched gate results on develop and head, or each difference is judged → N/A — real project runs, not a test; the table goes under Verification.
 
