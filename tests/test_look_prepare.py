@@ -55,16 +55,12 @@ def fake_capture(
     return 0
 
 
-def fake_browser(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    parts: tuple[list[dict[str, object]], ...] = (),
-) -> list[str]:
-    """Fake captures on a host whose Chrome sandbox can start, so a CI runner's user namespace limit does not refuse them; the n-th capture records the n-th `parts`."""
+def fake_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Fake captures on a host whose Chrome sandbox can start, so a CI runner's user namespace limit does not refuse them."""
     opened: list[str] = []
     monkeypatch.setattr(browser, "USERNS_LIMIT", tmp_path / "no-userns-limit")
     monkeypatch.setattr(
-        browser, "capture", functools.partial(fake_capture, opened=opened, parts=parts)
+        browser, "capture", functools.partial(fake_capture, opened=opened)
     )
     return opened
 
@@ -239,7 +235,9 @@ def test_look_prepare_prints_every_drifted_part_at_every_width_and_stops_once(
     root = route_plans(tmp_path / "work", ("/account", "/settings"))
     clear_ci(monkeypatch)
     drifted = (two_parts(12, 4, "/account"), two_parts(16, 12, "/settings"))
-    opened = fake_browser(tmp_path, monkeypatch, drifted)
+    opened = fake_browser(tmp_path, monkeypatch)
+    capture = functools.partial(fake_capture, opened=opened, parts=drifted)
+    monkeypatch.setattr(browser, "capture", capture)
     command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
 
     assert look.look_main(root, command) == 1
