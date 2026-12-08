@@ -211,14 +211,15 @@ const linesOf = (el) => {
   const vertical = ["borderTopWidth", "borderBottomWidth", "paddingTop", "paddingBottom"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
   return Math.max(1, Math.round((b.height - vertical) / (parseFloat(t.s.lineHeight) || parseFloat(t.s.fontSize) * 1.2)));
 };
-const seenParts = new Set();
+const seenParts = new Set(), PART_CONTROLS = "a,button,input,select,textarea,[role=button]";
 const rounded = (v) => (v === null ? null : Math.round(v));
 for (const group of repeated) {
   for (const el of group) {
     if (screenParts.length >= 60 || inline(info.get(el).s)) continue;
-    const lead = kids.get(el)[0];
+    const lead = kids.get(el)[0], lines = linesOf(el), controls = el.querySelectorAll(PART_CONTROLS).length;
+    if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) continue;
     const part = {
-      key: [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : 0, linesOf(el), el.querySelectorAll("a,button,input,select,textarea,[role=button]").length],
+      key: [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : 0, lines, controls],
       at: gist(el),
       padding: PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))),
       gap: rounded(PART_VALUES[4].of(el)),
