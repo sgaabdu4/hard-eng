@@ -8,9 +8,10 @@ from typing import cast
 
 import pytest
 import ui_drift
-from measure_pages import measure_html
+from measure_pages import measure_html, measure_page_text
 from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
 from test_ui_quality import REAL_UX
+from ui_proof import on_route
 
 ROWS = (
     ".row{display:flex;align-items:center;gap:8px;border-bottom:1px solid #ddd;padding:{pad}px}"
@@ -183,6 +184,88 @@ def test_three_screens_where_one_differs_give_one_line_for_the_part() -> None:
     assert ui_drift.drift_problem(records) == [
         f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}"
     ]
+
+
+BOXES = ".boxes{display:grid;grid-template-columns:repeat(4,60px);gap:8px}.boxes>*{display:block;height:24px;background:#eee;border:0;padding:{pad}px}"
+
+
+def boxes_page(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, box: str, pad: int
+) -> dict[str, object]:
+    body = f"<div class=boxes>{box * 4}</div>"
+    return measure_html(
+        tmp_path, site, browser, body, BOXES.replace("{pad}", str(pad)), name=name
+    )
+
+
+def test_empty_repeated_boxes_with_different_padding_on_two_routes_pass(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    first = boxes_page(tmp_path, site, browser, "one", "<div></div>", 2)
+    second = boxes_page(tmp_path, site, browser, "two", "<div></div>", 0)
+    assert ui_drift.drift_problem([first, second]) == []
+
+
+@pytest.mark.parametrize(
+    "box", ["<div>7</div>", "<input aria-label=Day>"], ids=["filled-cell", "input"]
+)
+def test_filled_cells_and_inputs_with_different_padding_on_two_routes_fail(
+    tmp_path: Path, site: str, browser: ModuleType, box: str
+) -> None:
+    first = boxes_page(tmp_path, site, browser, "one", box, 2)
+    second = boxes_page(tmp_path, site, browser, "two", box, 8)
+    [problem] = ui_drift.drift_problem([first, second])
+    assert "padding 2 against 8" in problem
+
+
+def view_record(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, at: str
+) -> dict[str, object]:
+    page = "<!doctype html><html lang=en><title>Reports</title><body><main><p>Reports</p></main></body>"
+    (tmp_path / "pages/reports.html").write_text(page)
+    return measure_page_text(tmp_path, site, browser, page, name=name, at=at)
+
+
+@pytest.mark.parametrize(
+    "views",
+    [("?view=a", "?view=b"), ("#/users", "#/orders")],
+    ids=["query", "hash"],
+)
+def test_two_views_of_one_page_each_meet_the_library_rule(
+    tmp_path: Path, site: str, browser: ModuleType, views: tuple[str, str]
+) -> None:
+    routes = [f"/reports.html{view}" for view in views]
+    records = [
+        view_record(tmp_path, site, browser, name, route)
+        for name, route in zip(("one", "two"), routes, strict=True)
+    ]
+    assert ui_drift.library_problem("src/ui/Button.tsx", routes, records) is None
+
+
+def test_one_capture_of_a_page_with_no_query_meets_neither_query_route(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    record = view_record(tmp_path, site, browser, "one", "/reports.html")
+    for view in ("a", "b"):
+        assert not on_route(str(record["route"]), f"/reports.html?view={view}")
+        problem = ui_drift.library_problem(
+            "src/ui/Button.tsx",
+            [f"/reports.html?view={view}", "/reports.html"],
+            [record],
+        )
+        assert problem is not None
+        assert f"no capture shows the route /reports.html?view={view}" in problem
+
+
+def test_a_secret_query_or_hash_value_never_reaches_the_record(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    at = "/reports.html?view=a&token=k3pt0ut1#state=open&access_token=k3pt0ut2"
+    record = view_record(tmp_path, site, browser, "one", at)
+    assert record["route"] == "/reports.html?view=a#state=open"
+    assert on_route(str(record["route"]), "/reports.html?view=a")
+    stored = (tmp_path / ".hard-eng/browser/one-1280.json").read_text()
+    assert "k3pt0ut" not in stored
 
 
 def library_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ux: str) -> Path:

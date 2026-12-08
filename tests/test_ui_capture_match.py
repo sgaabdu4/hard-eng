@@ -251,3 +251,31 @@ def test_a_capture_of_a_listed_bracket_route_passes_and_others_are_refused(
 ) -> None:
     plan = f"## ux_reference\n\n{LONG_SURFACE}\n"
     assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+
+
+JWT = (
+    "eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiMSJ9.c2lnbmF0dXJlc2lnbmF0dXJl"
+)
+
+
+@pytest.mark.parametrize(
+    ("page", "route"),
+    [
+        ("/r?view=a&token=x", "/r?view=a"),
+        ("/r?token=x", "/r"),
+        ("/r?view=a&access_token=x&tab=2", "/r?view=a&tab=2"),
+        ("/r?apiKey=x&Password=y", "/r"),
+        (f"/r?t={JWT}&view=a", "/r?view=a"),
+        ("/#/users?token=x&tab=2", "/#/users?tab=2"),
+        ("/#access_token=x&state=y", "/#state=y"),
+        ("/r?view=a#section", "/r?view=a#section"),
+        ("/u/ada@example.test?token=x", "/u/[hidden]"),
+        ("/r", "/r"),
+    ],
+)
+def test_the_recorded_route_drops_secret_pairs_and_keeps_the_rest(
+    page: str, route: str
+) -> None:
+    import ui_measure
+
+    assert ui_measure.recorded_route(page) == route

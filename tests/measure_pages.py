@@ -40,13 +40,14 @@ def measure_page_text(
     width: int = 1280,
     design: str | None = SCALE,
     name: str = "t",
+    at: str = "",
 ) -> dict[str, object]:
     (tmp_path / "pages" / f"{name}.html").write_text(page)
     if design is not None:
         (tmp_path / "DESIGN.md").write_text(design)
     tab = session()
     plain_step(tmp_path, tab, "set", "viewport", str(width), "900")
-    plain_step(tmp_path, tab, "open", f"{site}/{name}.html")
+    plain_step(tmp_path, tab, "open", f"{site}{at or f'/{name}.html'}")
     try:
         assert (
             browser.browser_command(
