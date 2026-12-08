@@ -24,7 +24,13 @@ from dart_test_report import dart_events, failure_summary
 from fallow_report import finding_lines as fallow_findings
 from fallow_report import reads_coverage, sdk_binaries, validate_fallow, write_istanbul
 from gate_config import Gate, Group, JsonObject
-from gate_schedule import CI_LEAVES, QUICK_ROLES, STATIC_ROLES, left_to_ci
+from gate_schedule import (
+    CI_LEAVES,
+    QUICK_ROLES,
+    STATIC_ROLES,
+    left_to_ci,
+    needs_coverage,
+)
 from project_setup import package_script_invocation
 from react_report import finding_lines as react_findings
 from react_report import incomplete_reason
@@ -93,7 +99,7 @@ def quick_groups(
 
     roles = STATIC_ROLES if static else QUICK_ROLES
 
-    return [
+    chosen: list[Group] = [
         {
             **group,
             "checks": [
@@ -108,27 +114,45 @@ def quick_groups(
         }
         for group in groups
     ]
+    if not static:
+        return chosen
+    kept, left = leave_out(chosen, needs_coverage)
+    if left:
+        print(
+            "Hard Eng: --static left out "
+            + ", ".join(f"{group['path']}/{gate['name']}" for group, gate in left)
+            + ": each needs the coverage that the tests gate writes. "
+            "Run `check --full` to run them.",
+            flush=True,
+        )
+    return kept
+
+
+def leave_out(
+    groups: list[Group], leaves: Callable[[Gate], bool]
+) -> tuple[list[Group], list[tuple[Group, Gate]]]:
+    """The groups without the gates that `leaves` matches, and those gates."""
+    left = [
+        (group, gate) for group in groups for gate in group["checks"] if leaves(gate)
+    ]
+    kept: list[Group] = [
+        {**group, "checks": [gate for gate in group["checks"] if not leaves(gate)]}
+        for group in groups
+    ]
+    return kept, left
 
 
 def leave_to_ci(groups: list[Group]) -> list[Group]:
     """The groups without the gates that CI runs; one printed line names those gates."""
-    left = [
-        gate["name"] for group in groups for gate in group["checks"] if left_to_ci(gate)
-    ]
+    kept, left = leave_out(groups, left_to_ci)
     if left:
         print(
             "Hard Eng: the full check is left to CI. These gates did not run here: "
-            f"{', '.join(dict.fromkeys(left))}. CI runs them on the PR. "
+            f"{', '.join(dict.fromkeys(gate['name'] for _, gate in left))}. CI runs them on the PR. "
             "Use --full to run them here.",
             flush=True,
         )
-    return [
-        {
-            **group,
-            "checks": [gate for gate in group["checks"] if not left_to_ci(gate)],
-        }
-        for group in groups
-    ]
+    return kept
 
 
 def related_test_flags(

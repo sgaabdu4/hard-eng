@@ -250,12 +250,23 @@ def _cleared_by(item: Check, cleaner: Check) -> bool:
     return any(path.is_relative_to(folder) for path in touched for folder in dirs)
 
 
-COVERAGE_READERS = frozenset({"fallow", "dart-decimate"})
+COVERAGE_READERS: dict[str, str | None] = {
+    "fallow": "--coverage",
+    "dart-decimate": None,
+}
 
 
 def reads_coverage(gate: Gate) -> bool:
     """A Fallow or dart-decimate gate reads the coverage that the tests gate writes."""
     return gate.get("report", {}).get("type") in COVERAGE_READERS
+
+
+def needs_coverage(gate: Gate) -> bool:
+    """A coverage reader that cannot estimate coverage, or whose command names the file."""
+    flag = COVERAGE_READERS.get(gate.get("report", {}).get("type", ""), "")
+    return flag is None or (
+        bool(flag) and any(word.partition("=")[0] == flag for word in gate["command"])
+    )
 
 
 def left_to_ci(gate: Gate) -> bool:

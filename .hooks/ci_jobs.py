@@ -138,7 +138,7 @@ def add_scope_options(checks: ArgumentParser) -> None:
     checks.add_argument(
         "--static",
         action="store_true",
-        help="Run only the read-only analyzer checks (complexity, dead code, duplicates, dependencies, React, security) of the changed packages, with no tests",
+        help="Run only the read-only analyzer checks (complexity, dead code, duplicates, dependencies, React, security) of the changed packages, with no tests and no check that needs their coverage",
     )
     checks.add_argument(
         "--full",
