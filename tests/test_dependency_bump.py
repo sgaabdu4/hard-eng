@@ -224,6 +224,51 @@ def test_publish_opens_one_pr_only_when_a_bump_changed_files(
         assert "3.0.1" in shown
 
 
+REFUSING_HOOK = "#!/bin/sh\necho refused by the project hook\nexit 1\n"
+
+
+def test_a_bump_whose_install_scripts_would_add_a_refusing_hook_still_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, origin = checkout_with_origin(tmp_path)
+    hook = root / ".git/hooks/pre-commit"
+    tool = tmp_path / "bin/bun"
+    tool.parent.mkdir()
+    tool.write_text(
+        "#!/bin/sh\n"
+        f'case "$1" in outdated) cat {FIXTURES / "bun-outdated.txt"}; exit;; esac\n'
+        'case "$*" in *--dry-run*) exit;; esac\n'
+        'echo \'{"dependencies": {"is-odd": "3.0.1"}}\' > package.json\n'
+        'case "$*" in *--ignore-scripts*) ;; '
+        f"*) printf '{REFUSING_HOOK}' > {hook}; chmod +x {hook};; esac\n"
+    )
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tool.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(gate_runner, "ROOT", root)
+    stub_gh(tmp_path, monkeypatch, "")
+    steps = tmp_path / "steps.txt"
+    groups: list[Group] = [{"path": ".", "checks": [FRESHNESS]}]
+    assert apply_repairs(root, *due_repairs(root, groups), steps) == 0
+    assert publish(root, "main", steps.read_text()) == 0
+    assert "3.0.1" in git(origin, "show", f"{BUMP_BRANCH}:package.json")
+
+
+def test_a_failed_command_in_the_publish_step_prints_its_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, _ = checkout_with_origin(tmp_path)
+    hook = root / ".git/hooks/pre-commit"
+    hook.write_text(REFUSING_HOOK)
+    hook.chmod(0o755)
+    stub_gh(tmp_path, monkeypatch, "")
+    (root / "package.json").write_text('{"dependencies": {"is-odd": "3.0.1"}}\n')
+    with pytest.raises(subprocess.CalledProcessError):
+        publish(root, "main", ".: bun update --latest is-odd\n")
+    assert "refused by the project hook" in capsys.readouterr().err
+
+
 def hourly_run(
     root: Path, monkeypatch: pytest.MonkeyPatch, hour: int, pins: str
 ) -> None:

@@ -390,6 +390,72 @@ def test_a_missing_or_unreadable_report_prints_nothing_new(
     assert failed(scanner, broken, tmp_path, capsys) == ""
 
 
+def stdout_gate(name: str, kind: str) -> Gate:
+    report = {"type": kind, "path": f"coverage/{kind}.json", "stdout": True}
+    return {"name": name, "command": [], "report": report}
+
+
+def captured(
+    code: int,
+    scanner: str,
+    text: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> str:
+    path = tmp_path / "coverage" / f"{scanner}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text)
+    gate = stdout_gate("scan", scanner)
+    reports.scanner_result(code, scanner, gate, path, [], tmp_path, 1.0)
+    return capsys.readouterr().out
+
+
+DECIMATE_ERROR = {
+    "error": True,
+    "message": "coverage data not found under app;\n"
+    "pass --coverage PATH or create coverage/lcov.info",
+    "exit_code": 2,
+}
+TOKEN = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"
+REPORT_LINE = "scan: the tool wrote its output to coverage/{}.json\n"
+
+
+def test_a_failed_report_gate_prints_the_tools_error_and_never_other_report_text(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    error = json.dumps(DECIMATE_ERROR)
+    assert captured(2, "dart-decimate", error, tmp_path, capsys) == (
+        "scan: coverage data not found under app; "
+        "pass --coverage PATH or create coverage/lcov.info\n"
+    )
+    leaked = json.dumps({"leak": TOKEN})
+    assert captured(1, "gitleaks", leaked, tmp_path, capsys) == REPORT_LINE.format(
+        "gitleaks"
+    )
+    for text in (
+        json.dumps({"error": True, "message": ["no"], "secret": TOKEN}),
+        json.dumps({"error": False, "message": TOKEN}),
+        json.dumps([TOKEN]),
+        TOKEN,
+    ):
+        assert captured(2, "dart-decimate", text, tmp_path, capsys) == (
+            REPORT_LINE.format("dart-decimate")
+        )
+
+
+def test_a_report_gate_that_printed_findings_or_passed_prints_nothing_new(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finding = {"path": "lib/a.dart", "line": 3, "rule_id": "dead", "message": "unused"}
+    found = json.dumps({"findings": [finding]})
+    assert captured(1, "dart-decimate", found, tmp_path, capsys) == (
+        "scan: lib/a.dart:3 dead unused\n"
+    )
+    clean = REPORTS["dart-decimate"]
+    assert captured(0, "dart-decimate", clean, tmp_path, capsys) == ""
+    assert failed("dart-decimate", tmp_path / "missing.json", tmp_path, capsys) == ""
+
+
 @pytest.mark.parametrize(
     "timeout,named,step",
     [
