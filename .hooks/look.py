@@ -421,19 +421,12 @@ def recorded_values(captures: Captures, digest: str) -> str:
 
 
 def _design_body(root: Path, name: str, revision: str) -> str:
+    from plan_texts import _blob_text
+
     if not revision:
         path = root / name
         return path.read_text(errors="replace").strip() if path.is_file() else ""
-    spec = f"{revision}:{name}"
-    shown = subprocess.run(
-        ["git", "show", spec],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-    )
-    return shown.stdout.strip() if shown.returncode == 0 else ""
+    return (_blob_text(root, revision, name) or "").strip()
 
 
 def _raw_design_sections(root: Path, revision: str = "") -> list[tuple[str, str]]:
