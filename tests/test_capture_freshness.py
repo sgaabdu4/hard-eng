@@ -126,7 +126,7 @@ def captured_then(tmp_path: Path, files: dict[str, str | None]) -> tuple[Path, s
         ({"tests/test_app.py": "def test_c() -> None: ...\n"}, False),
         ({"src/widgets/Card.tsx": "export {};\n"}, True),
         ({"docs/report/template.html": "<p>report</p>\n"}, False),
-        ({"README.md": "# App changed\n"}, True),
+        ({"README.md": "# App changed\n"}, False),
     ],
 )
 def test_only_a_file_that_can_change_the_screen_marks_a_capture_dirty(
@@ -284,6 +284,37 @@ def test_a_design_file_change_refuses_the_carried_capture(
 
 
 @pytest.mark.parametrize(
+    "name", ["README.md", "docs/guide.md", "packages/api/README.md"]
+)
+def test_a_markdown_file_outside_every_ui_paths_root_keeps_the_capture_current(
+    tmp_path: Path, name: str
+) -> None:
+    root = ui_repo(tmp_path, ["src/**/*.tsx", "packages/web/*"])
+    write_capture(root)
+    change(root, {name: "# changed\n"})
+    assert after_problem(root) is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "src/notes.md",
+        "packages/web/docs/a.md",
+        "docs/page.mdx",
+        "packages/web/DESIGN.md",
+    ],
+)
+def test_a_markdown_file_inside_a_ui_paths_root_or_a_design_document_makes_the_capture_stale(
+    tmp_path: Path, name: str
+) -> None:
+    root = ui_repo(tmp_path, ["src/**/*.tsx", "packages/web/*"])
+    write_capture(root)
+    change(root, {name: "# changed\n"})
+    problem = after_problem(root)
+    assert problem is not None and name in problem
+
+
+@pytest.mark.parametrize(
     "name",
     [
         "package.json",
@@ -291,7 +322,6 @@ def test_a_design_file_change_refuses_the_carried_capture(
         "bun.lock",
         "vite.config.ts",
         "src/api.ts",
-        "README.md",
     ],
 )
 def test_a_build_input_change_refuses_the_carried_capture(
