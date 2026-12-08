@@ -39,6 +39,7 @@ TOOL_FILES = frozenset(
 )
 TOOL_FILE_NAMES = frozenset((".semgrepignore", "analysis_options.yaml"))
 CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
+SCREEN_CHANGES: dict[tuple[str, str, str, tuple[str, ...]], tuple[str, ...]] = {}
 PLAN_FOLDERS: dict[tuple[str, str], set[Path]] = {}
 
 
@@ -169,7 +170,7 @@ def screen_dirty(root: Path, head: str) -> bool:
 def carry_changes(
     root: Path, record: Mapping[str, object], head: str
 ) -> list[str] | None:
-    """The files that can change the screen and changed between the record's commit and the head; None when the record cannot carry: a dirty tree, a commit that is not a full id or that git does not know."""
+    """The files that can change the screen and changed between the record's commit and the head, judged once for each pair of commits and `ui_paths`; None when the record cannot carry: a dirty tree, a commit that is not a full id or that git does not know."""
     from update import COMMIT_ID
 
     taken = record.get("commit")
@@ -183,13 +184,18 @@ def carry_changes(
     names = tree_changes(root, taken, head)
     if names is None:
         return None
-    folders = (
-        committed_plan_folders(root, head)
-        if any(Path(name).suffix.lower() in CAPTURES for name in names)
-        else set()
-    )
     patterns = ui_patterns(root)
-    return [name for name in names if not screen_neutral(name, patterns, folders)]
+    key = (str(root), taken, head, tuple(patterns))
+    if key not in SCREEN_CHANGES:
+        folders = (
+            committed_plan_folders(root, head)
+            if any(Path(name).suffix.lower() in CAPTURES for name in names)
+            else set()
+        )
+        SCREEN_CHANGES[key] = tuple(
+            name for name in names if not screen_neutral(name, patterns, folders)
+        )
+    return list(SCREEN_CHANGES[key])
 
 
 def capture_current(
