@@ -281,10 +281,10 @@ def near_copy_findings(texts: dict[str, str], library: list[str]) -> list[str]:
 def layer_import_findings(
     texts: dict[str, str],
     library: list[str],
-    index_layers: dict[tuple[str, str], str],
+    index_layers: dict[str, dict[str, str]],
 ) -> list[str]:
     """Fail when a lower atomic layer in `ui_library` imports a higher atomic layer."""
-    from ui_library import indexed_layer, library_entry, library_parts
+    from ui_library import library_entry, library_parts, row_value
 
     known = set(texts)
     file_layer: dict[str, str] = {}
@@ -293,7 +293,7 @@ def layer_import_findings(
         parts = library_parts(name, text) if entry is not None else []
         if entry is None or not parts:
             continue
-        layer = indexed_layer(index_layers, entry, parts[0], name) or part_layer(
+        layer = row_value(index_layers.get(entry, {}), parts[0], name) or part_layer(
             name, parts[0], text
         )
         if layer in LAYER_ORDER:
