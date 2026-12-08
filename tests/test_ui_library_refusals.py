@@ -91,3 +91,45 @@ def test_the_ui_refusal_header_says_the_rule_is_intended_and_fixed_in_the_projec
     """The first failed check after an update is printed by the new release, so its header carries the line."""
     message = library_message(tmp_path, ui_library=[])
     assert "The rule is intended and has no waiver; fix the project" in message
+
+
+LABEL_ROWS = {
+    "src/ui/molecules/LabelRow.tsx": "export function LabelRow() { return null }\n",
+    "src/ui/organisms/LabelRow.tsx": "export function LabelRow() { return <div/> }\n",
+}
+SPLIT_LIBRARY = ["src/ui/molecules/*", "src/ui/organisms/*"]
+
+
+def test_two_library_files_that_hold_one_part_name_give_one_finding_that_names_both(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE (#988): the index shows one row, or two rows with one layer, so an agent can import the wrong part; the pass names each file."""
+    from conftest import init
+    from ui_whole import ui_findings_whole
+
+    for case, library in (("one", ["src/ui/**"]), ("two", SPLIT_LIBRARY)):
+        root = tmp_path / case
+        init(root)
+        index = index_text(LABEL_ROWS, library, {}).replace(" — \n", " — a row\n")
+        found = [
+            line
+            for line in ui_findings_whole(
+                root, LABEL_ROWS | {"UI-LIBRARY.md": index}, ["src/**"], library
+            )
+            if "LabelRow" in line
+        ]
+        assert len(found) == 1, (case, found)
+        assert all(name in found[0] for name in LABEL_ROWS), (case, found)
+
+
+def test_a_write_keeps_each_part_layer_when_two_entries_hold_one_part_name() -> None:
+    """HE-UI-SOURCE (#988): the index layers are read by entry and part, so a second write moves no part to the other part's layer."""
+    from ui_library import read_index, read_index_layers
+
+    first = index_text(LABEL_ROWS, SPLIT_LIBRARY, {})
+    assert "### molecule\n- `LabelRow`" in first
+    assert "### organism\n- `LabelRow`" in first
+    again = index_text(
+        LABEL_ROWS, SPLIT_LIBRARY, read_index(first), read_index_layers(first)
+    )
+    assert again == first
