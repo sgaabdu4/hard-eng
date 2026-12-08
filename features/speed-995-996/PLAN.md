@@ -92,7 +92,7 @@ Blockers: None.
 Decision: the `[findings]` case of `tests/test_look_carry.py::test_a_look_record_does_not_carry_when_one_reviewer_input_changed` asserts the opposite of #996 and is replaced. What it protected, that a findings record never backs a head as clean, is held by the ship and pre-push refusal tests.
 Decision: a dispute that a carried record holds stays this head's decision for its element: `look --dispute` refuses a second dispute of an item whose dispute stood, as at the earlier head; a new dispute needs a new `look` run, as on develop. So a commit that changes no screen buys no new reviewer ask.
 Decision: the README cases of `tests/test_capture_freshness.py` (dirty flag and build input) assert the opposite of #996 and move to the new Markdown tests; a Markdown file inside a `ui_paths` root takes their place.
-Handoff: Clarification
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the batch request "fix all issues and prioritise 873" (the person, 2026-12-05 03:41Z), covering #995 and #996
 
 ## Acceptance + steps
