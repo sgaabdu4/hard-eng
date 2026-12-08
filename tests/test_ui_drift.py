@@ -186,6 +186,156 @@ def test_three_screens_where_one_differs_give_one_line_for_the_part() -> None:
     ]
 
 
+UNRELATED = {
+    "table-name-cell-and-breadcrumb-bar": (
+        1280,
+        (
+            ".tablecard{border:1px solid #ccc;overflow-x:auto}table{border-collapse:collapse}"
+            "th,td{padding:12px 16px;height:48px;text-align:left}th a{display:inline-flex}"
+        ),
+        "<div><div class=tablecard><table><tbody><tr><th><a href=#>Ada Byron</a></th>"
+        + "<td>Admin</td>" * 5
+        + "</tr></tbody></table></div><div><p>Five people</p><p>Two invited</p></div></div>",
+        (
+            ".head{border:1px solid #ccc;background:#f6f6f8}.bar{display:flex;align-items:center;gap:16px;padding:0 32px;height:72px}"
+            ".bar p,.bar a{display:flex;align-items:center;gap:8px;margin:0}"
+        ),
+        (
+            "<div><div class=head><div class=bar><p><a href=#><svg width=12 height=12><rect width=12 height=12 /></svg>Back</a>"
+            "<svg width=12 height=12><rect width=12 height=12 /></svg><span>Order 12</span></p></div></div>"
+            "<div><p>Placed today</p><p>Two items</p></div></div>"
+        ),
+    ),
+    "item-count-row-and-tinted-call-box": (
+        1280,
+        ".count p{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0}.count p>span:first-child{display:flex;gap:8px}.top p{margin:0}",
+        (
+            "<div><div class=top><div class=count><p><span><span>Items</span><b>12</b></span><span>Open 4</span><span>Late 1</span>"
+            "<span>Done 7</span><span><a href=#>All items</a></span></p></div><div><p>Updated today</p></div></div>"
+            "<div><p>First item</p><p>Second item</p></div></div>"
+        ),
+        ".tint{display:flex;gap:12px 16px;padding:12px 16px;background:#e8eefc}.tint p{margin:0}",
+        (
+            "<div><div><p>Plan</p><p>Billing</p></div><div class=tint><div><p>Call us to change your plan</p>"
+            "<p>We answer within a day</p></div><a href=#>Call</a></div>"
+            "<dl><dt>Seats</dt><dd>4</dd></dl><details><summary>More</summary></details>"
+            "<div><p>Usage</p><p>Limits</p></div></div>"
+        ),
+    ),
+    "card-footer-pair-and-facts-table-row": (
+        390,
+        ".foot{display:flex;flex-wrap:wrap;gap:2px 16px;margin:0}.foot>div{display:flex;gap:8px}dd{margin:0}",
+        "<div><dl class=foot><div><dt>Due</dt><dd>4 May</dd></div><div><dt>Owner</dt><dd>Ada</dd></div></dl></div>",
+        (
+            ".facts{display:grid;gap:1px;border:1px solid #ccc;background:#ccc;margin:0}"
+            ".facts>div{display:flex;gap:12px;padding:12px 16px;background:#fff}dd{margin:0}"
+        ),
+        (
+            "<div><dl class=facts><div><dt>Status</dt><dd>Open</dd></div><div><dt>Area</dt><dd>North</dd></div>"
+            "<div><dt>Created</dt><dd>2 May</dd></div></dl></div>"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("pair", list(UNRELATED))
+def test_unrelated_parts_on_two_routes_are_not_one_part(
+    tmp_path: Path, site: str, browser: ModuleType, pair: str
+) -> None:
+    width, first_css, first, second_css, second = UNRELATED[pair]
+    records = [
+        measure_html(tmp_path, site, browser, body, css, name=name, width=width)
+        for name, css, body in (("one", first_css, first), ("two", second_css, second))
+    ]
+    assert ui_drift.drift_problem(records) == []
+
+
+CARDS = ".cards>div{border:1px solid #ccc;border-radius:8px;margin-bottom:16px}.cards p,.cards h3{margin:0}.p-4{padding:16px}.p-6{padding:24px}"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (("p-4", "Orders", 1), ("p-4", "Orders", 1)),
+        (("p-4", "Orders", 1), ("p-6", "Orders", 1)),
+        (("p-4", "Orders", 1), ("p-4", "People", 1)),
+    ],
+    ids=["same-markup", "different-classes", "different-text"],
+)
+def test_one_card_with_different_padding_on_two_routes_is_still_one_part(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    first: tuple[str, str, int],
+    second: tuple[str, str, int],
+) -> None:
+    def cards(name: str, spec: tuple[str, str, int], pad: int) -> dict[str, object]:
+        kind, title, extra = spec
+        card = f"<div class={kind}><h3>{title}</h3>{'<p>Body text</p>' * extra}</div>"
+        css = CARDS + ("" if kind == "p-6" else f".p-4{{padding:{pad}px}}")
+        return measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<div class=cards>{card * 3}</div>",
+            css,
+            name=name,
+        )
+
+    second_pad = 24 if second[0] == "p-4" else 16
+    [problem] = ui_drift.drift_problem(
+        [cards("one", first, 16), cards("two", second, second_pad)]
+    )
+    assert "padding 16 against 24" in problem
+
+
+CHIPS = ".chips>div{display:flex;gap:8px;border-bottom:1px solid #ccc}"
+
+
+def test_one_row_with_more_chips_on_another_route_is_still_one_part(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    records = [
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<div class=chips>{f'<div>{chip}</div>' * 3}</div>",
+            CHIPS + f".chips>div{{padding:{pad}px}}",
+            name=name,
+        )
+        for name, chip, pad in (
+            ("one", "<span>Red</span><span>Blue</span>", 8),
+            ("two", "<span>Red</span><span>Blue</span><span>Green</span>", 16),
+        )
+    ]
+    [problem] = ui_drift.drift_problem(records)
+    assert "padding 8 against 16" in problem
+
+
+MENU = (
+    ".menu{padding-top:12px;border-top:1px solid #ccc}.item{display:flex;align-items:center;gap:12px;padding:6px 12px}"
+    ".item>span{display:grid;place-items:center;text-align:start;width:36px;height:36px;border-radius:50%;background:#dde}"
+)
+
+
+def test_a_letter_centred_in_a_circle_has_one_text_offset_for_every_letter(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    records = [
+        measure_html(
+            tmp_path,
+            site,
+            browser,
+            f"<div><div class=menu>{f'<div class=item><span>{letter}</span><div>{letter}ay</div></div>' * 2}</div></div>",
+            MENU,
+            name=name,
+        )
+        for name, letter in (("one", "F"), ("two", "M"))
+    ]
+    assert ui_drift.drift_problem(records) == []
+
+
 BOXES = ".boxes{display:grid;grid-template-columns:repeat(4,60px);gap:8px}.boxes>*{display:block;height:24px;background:#eee;border:0;padding:{pad}px}"
 
 
