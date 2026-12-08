@@ -712,8 +712,9 @@ def judgements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return judged
 
 
-def other_records(root: Path, earlier: str) -> list[Path]:
-    """Capture sets of other images, half at `earlier` and half at commits git does not know, and three look records of `earlier` whose images each need a carry check; returns every record file."""
+def other_records(root: Path) -> list[Path]:
+    """Capture sets of other images, half at the parent commit and half at commits git does not know, and three look records of the parent whose images each need a carry check; returns every record file."""
+    earlier = git(root, "rev-parse", "HEAD~1").strip()
     folder = root / ".hard-eng/browser"
     model = json.loads(next(folder.glob("*.json")).read_text())
     for index in range(10):
@@ -740,30 +741,33 @@ def other_records(root: Path, earlier: str) -> list[Path]:
     return [*folder.glob("*.json"), *looks.glob("*.json")]
 
 
+def counted_records(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[list[Path], dict[str, int]]:
+    """The files of `other_records`, and the count of each read of a record file from now on."""
+    files = other_records(root)
+    return files, capture_reads(monkeypatch, sorted({path.parent for path in files}))
+
+
 def test_a_ready_check_reads_each_record_file_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture, _, _ = full_ship(tmp_path, monkeypatch)
-    files = other_records(
-        fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip()
-    )
-    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    files, reads = counted_records(fixture.root, monkeypatch)
     judged = judgements(monkeypatch)
     ready(fixture.root, fixture)
     assert reads == dict.fromkeys(map(str, files), 1)
     assert judged and len(judged) == len(set(judged))
 
 
-def looked_branch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Path, list[Path]]:
-    """A branch with a screen change, its clean captures and look record, and the other records; returns the root and every record file."""
+def looked_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A branch with a screen change, its clean captures and its look record."""
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy primary.\n")
     head = git(root, "rev-parse", "HEAD").strip()
     after = write_clean_browser(root, route="/account")
     write_look(root, head, after, design_doc=look.design_hash(root))
-    return root, other_records(root, git(root, "rev-parse", "HEAD~1").strip())
+    return root
 
 
 def test_the_pre_push_check_reads_each_record_file_once(
@@ -771,8 +775,8 @@ def test_the_pre_push_check_reads_each_record_file_once(
 ) -> None:
     import gate_runner
 
-    root, files = looked_branch(tmp_path, monkeypatch)
-    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    root = looked_branch(tmp_path, monkeypatch)
+    files, reads = counted_records(root, monkeypatch)
     judged = judgements(monkeypatch)
     assert push_check(gate_runner, root, monkeypatch) == 0
     assert reads == dict.fromkeys(map(str, files), 1)
@@ -817,8 +821,8 @@ def test_each_command_that_checks_ui_evidence_reads_each_record_file_once(
     monkeypatch: pytest.MonkeyPatch,
     command: Callable[[Path, pytest.MonkeyPatch], None],
 ) -> None:
-    root, files = looked_branch(tmp_path, monkeypatch)
-    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    root = looked_branch(tmp_path, monkeypatch)
+    files, reads = counted_records(root, monkeypatch)
     command(root, monkeypatch)
     assert reads == dict.fromkeys(map(str, files), 1)
 
@@ -829,7 +833,7 @@ def test_a_ready_check_checks_each_carried_look_record_once(
     import look_records
 
     fixture, _, _ = full_ship(tmp_path, monkeypatch)
-    other_records(fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip())
+    other_records(fixture.root)
     checked: list[str] = []
     real = look_records.carried_record
 
@@ -880,7 +884,7 @@ def test_a_ready_check_reads_the_design_documents_of_a_commit_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture, _, _ = full_ship(tmp_path, monkeypatch)
-    other_records(fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip())
+    other_records(fixture.root)
     asked: list[tuple[str, str]] = []
     body, known = look._design_body, look.known
 
@@ -902,7 +906,7 @@ def test_a_ready_check_lists_the_capture_folder_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fixture, _, _ = full_ship(tmp_path, monkeypatch)
-    other_records(fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip())
+    other_records(fixture.root)
     folder = fixture.root / ".hard-eng/browser"
     listed: list[str] = []
     real = Path.glob
@@ -939,10 +943,7 @@ def test_a_merge_reads_each_record_file_once_for_its_two_ui_checks(
     plan = test_shipping._plan
     monkeypatch.setattr(test_shipping, "_plan", lambda target="PR": plan("Merge"))
     fixture, fake, _ = full_ship(tmp_path, monkeypatch)
-    files = other_records(
-        fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip()
-    )
-    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    files, reads = counted_records(fixture.root, monkeypatch)
     sent: list[tuple[str, ...]] = []
 
     def gh(root: Path, *arguments: str) -> str:
@@ -971,10 +972,9 @@ def test_look_prepare_reads_each_record_file_once_before_and_once_after_its_capt
     clear_ci(monkeypatch)
     root = three_route_plans(tmp_path / "work")
     write_clean_browser(root, route="/account")
-    files = other_records(root, git(root, "rev-parse", "HEAD~1").strip())
     fake_reviewer(tmp_path, monkeypatch, 9)
     fake_browser(tmp_path, monkeypatch)
-    reads = capture_reads(monkeypatch, sorted({path.parent for path in files}))
+    _, reads = counted_records(root, monkeypatch)
     marks: list[dict[str, int]] = []
 
     def marked[T](run: Callable[..., T]) -> Callable[..., T]:

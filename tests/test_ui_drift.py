@@ -702,15 +702,10 @@ def test_the_pre_push_check_asks_git_once_for_the_changes_of_its_known_capture_c
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import gate_runner
-    import look
+    from test_capture_freshness import looked_branch
     from test_push_text_checks import push_check
-    from test_ui_quality import write_look
 
-    clear_ci(monkeypatch)
-    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy primary.\n")
-    head = git(root, "rev-parse", "HEAD").strip()
-    after = write_clean_browser(root, route="/account")
-    write_look(root, head, after, design_doc=look.design_hash(root))
+    root = looked_branch(tmp_path, monkeypatch)
     asked = change_asks(root, monkeypatch)
     assert push_check(gate_runner, root, monkeypatch) == 0
     assert asked.count(["git", "diff"]) + asked.count(["git", "diff-tree"]) == 1
