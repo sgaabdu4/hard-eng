@@ -2,6 +2,7 @@
 
 import json
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import IO
@@ -11,7 +12,7 @@ import gate_times
 import pytest
 from conftest import CACHED_ROLES
 from gate_config import Gate, Group, JsonObject, JsonValue
-from test_semgrep_rescan import report
+from test_semgrep_rescan import report, timeout
 
 SCAN = [
     "semgrep",
@@ -49,6 +50,7 @@ class Semgrep:
         self.scans: list[list[str]] = []
         self.findings: list[JsonValue] = []
         self.errors: list[JsonValue] = []
+        self.late: set[str] = set()
         self.packs = {"p/python": b"rules one"}
         self.tool = "tool one"
         self.fetched = 0
@@ -84,9 +86,22 @@ class Semgrep:
             for part in command
             if part.startswith("--exclude=/")
         }
-        scanned = [name for name in self.sources if name not in left_out]
+        asked = {
+            part.removeprefix("--include=/")
+            for part in command
+            if part.startswith("--include=/")
+        }
+        scanned = [
+            name
+            for name in self.sources
+            if name not in left_out and (not asked or name in asked)
+        ]
         document = report(
-            scanned, results=self.findings, errors=self.errors, directory=directory
+            scanned,
+            [timeout(name) for name in scanned if name in self.late],
+            results=self.findings,
+            errors=self.errors,
+            directory=directory,
         )
         if self.peak:
             gate_times.MEASURED["./security"] = self.peak
@@ -185,12 +200,8 @@ def test_a_file_put_back_as_it_was_skips_the_gate(
     assert len(semgrep.scans) == 2
 
 
-def test_a_changed_hook_module_scans_every_file(
-    runner: ModuleType,
-    semgrep: Semgrep,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
+def hook_change(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], None]:
+    """Hook modules of their own, and the step that changes one of them."""
     import gate_cache
 
     hooks = tmp_path / "hooks"
@@ -199,12 +210,101 @@ def test_a_changed_hook_module_scans_every_file(
         (hooks / name).write_text(f"NAME = {name!r}\n")
     monkeypatch.setattr(gate_cache, "HOOKS", hooks)
     monkeypatch.setattr(gate_cache, "VERDICTS", {})
+
+    def change() -> None:
+        (hooks / "reports.py").write_text("NAME = 'stricter'\n")
+        gate_cache.VERDICTS.clear()
+
+    return change
+
+
+def test_a_changed_hook_module_runs_the_gate_but_leaves_out_files_that_passed(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    change = hook_change(monkeypatch, tmp_path)
     assert not semgrep.run(runner)
-    (hooks / "reports.py").write_text("NAME = 'stricter'\n")
-    gate_cache.VERDICTS.clear()
+    change()
     assert not semgrep.run(runner)
     assert len(semgrep.scans) == 2
-    assert semgrep.excluded() == []
+    assert semgrep.excluded() == ["--exclude=/b.py", "--exclude=/c.py"]
+
+
+def no_excludes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A project with more files than the exclude limit takes: each scan reads every file."""
+    import gate_cache
+
+    monkeypatch.setattr(gate_cache, "MAX_EXCLUDE_BYTES", 0)
+
+
+@pytest.mark.parametrize("hooks", ["same hook code", "changed hook code"])
+def test_a_time_out_on_a_file_with_a_stored_clean_result_passes_and_names_the_file(
+    runner: ModuleType,
+    semgrep: Semgrep,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    hooks: str,
+) -> None:
+    change = hook_change(monkeypatch, tmp_path)
+    no_excludes(monkeypatch)
+    assert not semgrep.run(runner)
+    if hooks == "changed hook code":
+        change()
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    semgrep.late = {"b.py"}
+    capsys.readouterr()
+    assert not semgrep.run(runner)
+    printed = capsys.readouterr().out
+    assert len(semgrep.scans) == 2
+    assert (
+        "Semgrep ran out of time on b.py; a complete scan of the same bytes" in printed
+    )
+    assert "scan 2 of 3" not in printed
+
+
+@pytest.mark.parametrize(
+    "miss",
+    ["none", "file", "rule file", "tool", "stored time-out", "stored finding"],
+)
+def test_a_time_out_fails_without_a_stored_clean_result_for_the_same_bytes_and_rules(
+    runner: ModuleType, semgrep: Semgrep, monkeypatch: pytest.MonkeyPatch, miss: str
+) -> None:
+    no_excludes(monkeypatch)
+    if miss == "stored time-out":
+        semgrep.late = {"b.py"}
+    if miss == "stored finding":
+        semgrep.findings = [
+            {
+                "check_id": "rule",
+                "path": "b.py",
+                "start": {"line": 1},
+                "extra": {"message": "No eval"},
+            }
+        ]
+    assert semgrep.run(runner) == miss.startswith("stored")
+    semgrep.findings = []
+    semgrep.late = {"b.py"}
+    (runner.ROOT / "a.py").write_text("A = 2\n")
+    if miss == "file":
+        (runner.ROOT / "b.py").write_text("B = 23\n")
+    elif miss == "rule file":
+        (runner.ROOT / "rules.yml").write_text("rules: [one]\n")
+    elif miss == "tool":
+        semgrep.tool = "tool two"
+    assert semgrep.run(runner) == (miss != "none")
+
+
+def test_a_run_that_failed_only_on_time_outs_records_its_clean_files(
+    runner: ModuleType, semgrep: Semgrep
+) -> None:
+    semgrep.late = {"b.py"}
+    assert semgrep.run(runner)
+    semgrep.late = set()
+    assert not semgrep.run(runner)
+    assert semgrep.excluded() == ["--exclude=/c.py"]
 
 
 def test_changed_tool_bytes_scan_every_file(
