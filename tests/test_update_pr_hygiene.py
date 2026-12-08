@@ -282,6 +282,31 @@ def test_a_caller_whose_old_shipping_code_refuses_new_keys_still_pushes_the_upda
     assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
 
 
+def logged_hook(target: Path, name: str, log: Path) -> None:
+    hook = target / ".git/hooks" / name
+    real = hook.rename(hook.with_name(f"{name}.real"))
+    place = f"pwd -P >> {shlex.quote(str(log))}"
+    hook.write_text(f'#!/bin/sh\n{place}\nexec {shlex.quote(str(real))} "$@"\n')
+    hook.chmod(0o755)
+
+
+def test_the_update_push_worktree_is_prepared_once_with_no_post_checkout_run(
+    feature: tuple[Path, Path, Path],
+    gh: FakeGh,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, target, remote = feature
+    new_release_with_its_push_check(source, target, monkeypatch, 0)
+    checkouts, pushes = target.parent / "checkouts.log", target.parent / "pushes.log"
+    logged_hook(target, "post-checkout", checkouts)
+    logged_hook(target, "pre-push", pushes)
+    checkouts.touch()
+    assert update_pr.publish(target) == 0
+    [pushed] = pushes.read_text().splitlines()
+    assert pushed not in checkouts.read_text().splitlines()
+    assert remote_branch(remote) == git(target, "rev-parse", BRANCH)
+
+
 def test_an_update_push_never_skips_a_hook_that_only_the_caller_finds(
     feature: tuple[Path, Path, Path],
     gh: FakeGh,
