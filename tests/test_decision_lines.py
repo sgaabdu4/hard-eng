@@ -89,6 +89,29 @@ def test_a_decision_that_names_a_hash_route_applies_to_that_screen_only(
     assert any(on_route(captured, route) for route in named) is applies
 
 
+HASH_BAR = f"5 Decision: keep the totals bar on /#/orders — {GIVEN}"
+PATH_BAR = f"6 Decision: keep the totals bar on /orders — {GIVEN}"
+ANY_GREY = f"7 Decision: keep Cancel grey — {GIVEN}"
+
+
+@pytest.mark.parametrize(
+    ("route", "kept"),
+    [
+        ("/#/orders", [HASH_BAR, ANY_GREY]),
+        ("/#/orders?tab=2", [HASH_BAR, ANY_GREY]),
+        ("/#/users", [ANY_GREY]),
+        ("/", [ANY_GREY]),
+        ("/orders", [PATH_BAR, ANY_GREY]),
+    ],
+)
+def test_a_look_of_a_hash_screen_gets_only_the_decisions_for_that_screen(
+    route: str, kept: list[str]
+) -> None:
+    from look_records import _decisions_for
+
+    assert _decisions_for([HASH_BAR, PATH_BAR, ANY_GREY], route) == kept
+
+
 def test_look_refuses_a_decision_line_whose_approval_is_still_to_come() -> None:
     from look_ends import decisions_of
 

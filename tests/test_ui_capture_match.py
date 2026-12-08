@@ -253,6 +253,24 @@ def test_a_capture_of_a_listed_bracket_route_passes_and_others_are_refused(
     assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
 
 
+@pytest.mark.parametrize(
+    ("captured", "off"),
+    [
+        ("/#/orders", False),
+        ("/?x=1#/orders", False),
+        ("/#/", False),
+        ("/#top", False),
+        ("/#/users", True),
+        ("/orders", True),
+    ],
+)
+def test_a_capture_of_a_listed_hash_route_passes_and_other_hash_screens_are_refused(
+    captured: str, off: bool
+) -> None:
+    plan = "## ux_reference\n\nSurface: Existing — / and /#/orders, rendered by `app/Home.tsx`.\n"
+    assert ui_proof.off_surface(captured, ui_proof.surface_routes(plan)) is off
+
+
 JWT = (
     "eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiMSJ9.c2lnbmF0dXJlc2lnbmF0dXJl"
 )
