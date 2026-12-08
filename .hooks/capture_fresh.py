@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
+from project_files import keep
 
 TAKING_FILES = frozenset(
     (
@@ -90,16 +91,20 @@ def ui_root(pattern: str) -> str:
 
 
 def tree_changes(root: Path, commit: str, head: str) -> tuple[str, ...] | None:
-    """The files that differ between two commits, or None when git does not know one of them; the pair is asked once."""
+    """The files that differ between two commits, or None when git does not know one of them; the pair is asked once, and a pair git does not know once while a check keeps `records` open, since a fetch can make it known."""
     key = (str(root), commit, head)
     if key not in CHANGES:
-        done = subprocess.run(
-            ["git", "diff", "--name-only", "--no-renames", "--ignore-submodules=none"]
-            + ["-z", commit, head, "--"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
+        done = keep(
+            "records",
+            ("diff", *key),
+            lambda: subprocess.run(
+                ["git", "diff", "--name-only", "--no-renames"]
+                + ["--ignore-submodules=none", "-z", commit, head, "--"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            ),
         )
         if done.returncode:
             return None
