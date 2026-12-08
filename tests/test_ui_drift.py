@@ -207,7 +207,14 @@ def test_empty_repeated_boxes_with_different_padding_on_two_routes_pass(
 
 
 @pytest.mark.parametrize(
-    "box", ["<div>7</div>", "<input aria-label=Day>"], ids=["filled-cell", "input"]
+    "box",
+    [
+        "<div>7</div>",
+        "<input aria-label=Day>",
+        '<div><img alt="" width=12 height=12 src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"></div>',
+        "<div><svg width=12 height=12 aria-hidden=true><rect width=12 height=12 /></svg></div>",
+    ],
+    ids=["filled-cell", "input", "picture-cell", "icon-cell"],
 )
 def test_filled_cells_and_inputs_with_different_padding_on_two_routes_fail(
     tmp_path: Path, site: str, browser: ModuleType, box: str

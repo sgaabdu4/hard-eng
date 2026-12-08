@@ -213,6 +213,8 @@ def route_plans(tmp_path: Path, surfaces: tuple[str, ...]) -> Path:
         ("/", "/home"),
         ("/c/[id]", "/c/[id], /settings"),
         ("/account/billing", "/account-billing"),
+        ("/reports?view=a", "/reports?view=b"),
+        ("/#/users", "/#/orders"),
     ],
 )
 def test_look_prepare_gives_each_route_group_its_own_capture_name(
@@ -222,6 +224,7 @@ def test_look_prepare_gives_each_route_group_its_own_capture_name(
     problem, opened = prepared(tmp_path, monkeypatch, root, 6, ("/c/[id]=/c/abc",))
     names = re.findall(r"under one name, `([^`]+)`", problem)
     assert len(names) == 2 and len(set(names)) == 2
+    assert not any(set(name) & set("?#&=") for name in names)
     for name in names:
         assert (root / f".hard-eng/browser/{name}-390.png").is_file()
     assert len(opened) == 2
