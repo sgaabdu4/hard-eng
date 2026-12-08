@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import os
 import shlex
 import subprocess
 from contextlib import nullcontext
@@ -648,12 +649,36 @@ def wait_for_running_update(root: Path) -> None:
 
 
 def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
+    """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder; this checkout pushes when only it finds a pre-push hook."""
+    if git_lines(root, "rev-parse", "HEAD") == git_lines(root, "rev-parse", UPDATE_REF):
+        return pushed_from(root, expected, None)
+    from ship_actions import prepare_checkout, snapshot_environment
+
+    environment = snapshot_environment(root)
+    with candidate_worktree(root, UPDATE_REF) as tree:
+        prepare_checkout(root, tree, environment)
+        if pre_push_hook(root) and not pre_push_hook(tree):
+            return pushed_from(root, expected, None)
+        return pushed_from(tree, expected, environment)
+
+
+def pre_push_hook(checkout: Path) -> bool:
+    found = git_lines(
+        checkout, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"
+    )
+    return bool(found) and os.access(found[0], os.X_OK) and Path(found[0]).is_file()
+
+
+def pushed_from(
+    checkout: Path, expected: str, environment: dict[str, str] | None
+) -> tuple[bool, bool]:
     """Push the update branch, showing each line as it comes; say whether it passed and whether the pre-push check named a signal stop."""
     from ship_actions import STOP_MARK
 
     push = subprocess.Popen(
         ["git", "push", expected, "origin", UPDATE_BRANCH],
-        cwd=root,
+        cwd=checkout,
+        env=environment,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
