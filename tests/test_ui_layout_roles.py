@@ -270,3 +270,116 @@ def test_design_template_names_layout_group() -> None:
     assert "layout:" in template
     for key in ("content_max", "list", "detail", "form"):
         assert key in template
+
+
+WEB_FRAME = (
+    "export function PageFrame({ children }) {\n  return <main>{children}</main>\n}\n"
+)
+DART_HEAD = "import 'package:flutter/widgets.dart';\n"
+
+
+def dart_page(name: str, body: str, head: str = DART_HEAD) -> str:
+    return (
+        f"{head}\nclass {name} extends StatelessWidget {{\n"
+        f"  const {name}({{super.key, required this.child}});\n"
+        "  final Widget child;\n\n  @override\n"
+        f"  Widget build(BuildContext context) => {body};\n}}\n"
+    )
+
+
+APP_PAGE = dart_page("AppPage", "child")
+NOTICE_PAGE = dart_page(
+    "NoticePage", "AppPage(child: child)", DART_HEAD + "import 'app_page.dart';\n"
+)
+LOADING_PAGE = dart_page("LoadingPage", "NoticePage(child: child)")
+WEB = "web/components/templates/"
+DART = "app/lib/widgets/templates/"
+
+
+def frame_lines(root: Path, files: dict[str, str]) -> list[str]:
+    from ui_whole import ui_findings_whole
+
+    init(root)
+    library = sorted({name.rsplit("/", 1)[0] + "/*" for name in files})
+    return [
+        line
+        for line in ui_findings_whole(root, files, ["**"], library)
+        if line.startswith("page frame")
+    ]
+
+
+def test_a_frame_in_each_language_and_pages_built_on_the_frame_give_no_role_finding(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE (#991): a role is judged per language, and a part that renders another holder of the role is built on it, not a second holder."""
+    for case, files in (
+        (
+            "issue",
+            {
+                f"{WEB}PageFrame.tsx": WEB_FRAME,
+                f"{DART}app_page.dart": APP_PAGE,
+                f"{DART}notice_page.dart": NOTICE_PAGE,
+            },
+        ),
+        (
+            "languages",
+            {f"{WEB}PageFrame.tsx": WEB_FRAME, f"{DART}app_page.dart": APP_PAGE},
+        ),
+        (
+            "notice",
+            {f"{DART}app_page.dart": APP_PAGE, f"{DART}notice_page.dart": NOTICE_PAGE},
+        ),
+        (
+            "chain",
+            {
+                f"{DART}app_page.dart": APP_PAGE,
+                f"{DART}notice_page.dart": NOTICE_PAGE,
+                f"{DART}loading_page.dart": LOADING_PAGE,
+            },
+        ),
+    ):
+        assert frame_lines(tmp_path / case.replace(" ", "-"), files) == [], case
+
+
+def test_two_frames_of_one_language_that_do_not_render_each_other_keep_the_role_finding(
+    tmp_path: Path,
+) -> None:
+    """HE-UI-SOURCE (#991): a name in an import, a comment or a string is not a render, and a part's own constructor line is not a render of the next part in its file."""
+    named_only = (
+        "import { PageFrame } from './PageFrame'\n// like <PageFrame> but wider\n"
+        "export function AdminPage() {\n  const label = '<PageFrame>'\n"
+        "  return <main>{label}</main>\n}\n"
+    )
+    dart_named_only = dart_page(
+        "WidePage",
+        "Text('AppPage(')",
+        DART_HEAD + "import 'app_page.dart';\n// a wider AppPage(child: child)\n",
+    )
+    pages = dart_page("AppPage", "child") + dart_page("WidePage", "child", "")
+    for case, files, parts in (
+        (
+            "web",
+            {
+                f"{WEB}PageFrame.tsx": WEB_FRAME,
+                f"{WEB}AdminPage.tsx": "export function AdminPage() {\n  return <main />\n}\n",
+            },
+            ("AdminPage", "PageFrame"),
+        ),
+        (
+            "web named only",
+            {f"{WEB}PageFrame.tsx": WEB_FRAME, f"{WEB}AdminPage.tsx": named_only},
+            ("AdminPage", "PageFrame"),
+        ),
+        (
+            "dart named only",
+            {
+                f"{DART}app_page.dart": APP_PAGE,
+                f"{DART}wide_page.dart": dart_named_only,
+            },
+            ("AppPage", "WidePage"),
+        ),
+        ("dart one file", {f"{DART}pages.dart": pages}, ("AppPage", "WidePage")),
+    ):
+        found = frame_lines(tmp_path / case.replace(" ", "-"), files)
+        assert len(found) == 1, (case, found)
+        assert all(part in found[0] for part in parts), (case, found)
