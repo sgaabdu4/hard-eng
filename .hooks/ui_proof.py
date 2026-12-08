@@ -379,20 +379,24 @@ def unchanged_problem(
 
 def on_route(captured: str, route: str) -> bool:
     """Whether a captured page is the route itself or a path, query or fragment below it; a `[name]` segment of the route matches any one path segment; the home route `/` is the home page only; a hash that starts with `/` is part of the route, not a fragment."""
-    if (route := route.removesuffix("#/")) == "/":
-        end = 1 if captured[:1] == "/" and captured[1:2] in ("", "?", "#") else 0
-    else:
-        pattern = "".join(
-            "[^/?#]+" if part.startswith("[") else re.escape(part)
-            for part in ROUTE_PARAM.split(route)
+    if "#/" in captured or "#/" in route:
+        page, _, view = captured.partition("#")
+        route, _, view_route = route.partition("#")
+        return on_route(page, route) and on_route(
+            view if view[:1] == "/" else "/", view_route or "/"
         )
-        found = re.match(pattern, captured)
-        end = found.end() if found else 0
-        if captured[end : end + 1] not in "/?#" and not route.endswith("/"):
-            end = 0
-    mark = captured.find("#", end)
-    view = captured[mark + 1 : mark + 3] if mark >= 0 else ""
-    return end > 0 and (view[:1] != "/" or view in ("/", "/?"))
+    if route == "/":
+        return captured == "/" or captured[:2] in ("/?", "/#")
+    pattern = "".join(
+        "[^/?#]+" if part.startswith("[") else re.escape(part)
+        for part in ROUTE_PARAM.split(route)
+    )
+    found = re.match(pattern, captured)
+    return found is not None and (
+        found.end() == len(captured)
+        or route.endswith("/")
+        or captured[found.end()] in "/?#"
+    )
 
 
 def off_surface(captured: str, routes: Sequence[str]) -> bool:
