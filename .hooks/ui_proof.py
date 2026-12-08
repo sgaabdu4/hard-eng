@@ -288,7 +288,7 @@ def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str
     from ui_drift import current_records, drift_problem
 
     if drift := drift_problem(current_records(root, head, root)):
-        return "Fail", f"{drift}; fix the screens and capture them again"
+        return "Fail", "; ".join(drift) + "; fix the screens and capture them again"
     widths = sorted({int(str(record["width"])) for _, record in found})
     seen = ", ".join(map(str, widths[:-1]))
     where = f"{seen} and {widths[-1]}" if seen else str(widths[-1])

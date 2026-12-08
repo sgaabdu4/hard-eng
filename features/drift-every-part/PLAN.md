@@ -1,6 +1,6 @@
 # Same-part check: name every drifted part at once
 
-Status: Ready
+Status: Complete
 Hotfix: "fix all issues and prioritise 873" — the person, 2026-12-07 session, standing request covering #1034
 Follow-up: None — the cause, an early return after the first drifted part, is fixed at its one owner; the failing tests are the prevention.
 
@@ -21,7 +21,7 @@ Deliverables: None
 - #1034 suggestion 3, keep the work the same size: In scope — Logic: no drift takes the same time
 - #1034 suggestion 4, two drifted parts give two lines, one gives one, none gives none: In scope — One drifted part gives one line, and no drift gives none
 - Brief, a rule sentence that says the check names "the first" part: In scope — Rule text: no sentence to change
-- Brief, no real-project run, no push, no PR: Later — task owner — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the task owner ships the hotfix
+- Brief, no real-project run, no push, no PR: Proposal — the builder runs none of them; the task owner runs the real-project run for the release group and ships the hotfix; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Repository context
 
@@ -39,22 +39,22 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 
 ## Acceptance + steps
 
-- [ ] Two drifted parts at one width give two lines, in a stable order → `tests/test_ui_drift.py::test_two_drifted_parts_at_one_width_give_two_lines`; the fix is in `.hooks/ui_drift.py`.
-- [ ] Three screens where one draws a part differently give one line for that part → `tests/test_ui_drift.py::test_three_screens_where_one_differs_give_one_line_for_the_part`.
-- [ ] One drifted part gives one line, and no drift gives none → the existing tests in `tests/test_ui_drift.py`.
-- [ ] Each caller gives every line and stops once → `tests/test_ui_drift.py::test_ship_refuses_drift_between_two_captured_screens` (new lines, through `screens_problem`) and `tests/test_ui_drift.py::test_the_measured_verdict_fails_on_drift_and_names_both_images` (one line, `.hooks/ui_proof.py`), each with two drifted parts.
-- [ ] Rule text: no sentence to change → N/A — a search of `.agents/skills` and `docs` for "first part", "same part" and "drift" found no sentence that says the check names the first part; `part-drift` in craft.md is the in-page rule.
-- [ ] Logic: no drift takes the same time → N/A — timed, not a test.
+- [x] Two drifted parts at one width give two lines, in a stable order → `tests/test_ui_drift.py::test_two_drifted_parts_at_one_width_give_two_lines`: part A (padding 8 against 16) and part B (gap 4 against 12), with B first in each record; before the fix one string for part A only, after it the two lines with A first. The fix is in `.hooks/ui_drift.py`.
+- [x] Three screens where one draws a part differently give one line for that part → `tests/test_ui_drift.py::test_three_screens_where_one_differs_give_one_line_for_the_part`: one line for the pair of the first two screens that differ, not one for each pair.
+- [x] One drifted part gives one line, and no drift gives none → `tests/test_ui_drift.py::test_a_part_with_padding_16_on_one_screen_and_24_on_the_other_fails` (one line) and `tests/test_ui_drift.py::test_the_same_screen_twice_passes` (no line); the other existing cases of the file now take the list form.
+- [x] Each caller gives every line and stops once → `tests/test_ui_drift.py::test_ship_refuses_drift_between_two_captured_screens` (new lines, through `screens_problem`) and `tests/test_ui_drift.py::test_the_measured_verdict_fails_on_drift_and_names_both_images` (one line, `.hooks/ui_proof.py`), each with two drifted parts; before the fix both named only part A. `look prepare` (`.hooks/look_prepare.py`) and `needs_problem` raise the same `screens_problem` text that the ship case reads, so they need no change and no case of their own.
+- [x] Rule text: no sentence to change → N/A — a search of `.agents/skills` and `docs` for "first part", "same part" and "drift" found no sentence that says the check names the first part; `part-drift` in craft.md is the in-page rule.
+- [x] Logic: no drift takes the same time → N/A — timed, not a test: `drift_problem` on 66 records (22 screens at 3 widths, 40 parts each, 120 part groups), median of 5 calls, sides in turns under `nice -n 15`. No drift, round 1: develop 964 and 1,065 ms, head 943 and 820 ms; round 2: develop 693 and 104 ms, head 203 and 871 ms; the loops are the same, and the spread between runs of one side is machine noise. One drifted part in the last group in sort order: develop 789 and 926 ms, head 652 and 484 ms. One drifted part in the first group: develop 3.6 and 3.8 ms, because it stops there; head 791 and 667 ms, because it reads every group to name every drift. So a check with drift now costs what a check with no drift costs; the no-drift time is the upper limit. `hot-paths` on `.hooks/ui_drift.py` and `.hooks/ui_proof.py`: 0 findings.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Base develop `38e253f67`.
+Result: Passed
+Evidence: Base develop `38e253f67`. The failing tests came first in their own commit and failed on it: 4 failed, 16 passed in `tests/test_ui_drift.py`; each failing case named only part A.
 Execution: one builder; plan, then the failing tests, then the fix.
 
 ## Risks + recovery
 
-A page with many drifted parts now prints many lines at once. Recovery: revert the commits; there is no non-Git step.
+A page with many drifted parts now prints many lines at once, and the look record writes them on each of its 6 measured rule lines; code skips those lines when it builds the next reviewer prompt. A second drifted length inside one part, or a third screen with a third value, still shows only after the first is fixed. Recovery: revert the commits; there is no non-Git step.
 
 ## ux_reference
 
@@ -62,8 +62,8 @@ N/A — no screen changes; the check changes only what it reports.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Tests: the 29 files of `tests/` that read `ui_drift` or `ui_proof`, 625 passed in one run. `ruff format` and `ruff check` on the 3 changed files passed; Semgrep `performance.yaml` and `python.yaml` on `.hooks/ui_drift.py` and `.hooks/ui_proof.py` passed. With the `Reviewer:` line set aside on disk (the reader is still to run), `check --quick` passed and `check --static` passed complexity, duplicates, declarations and dead code; its security scan found nothing in the changed files but ran out of time on the unchanged `.hooks/fallow_report.py` in all 3 scans (1,653 s, a loaded Mac); the same Semgrep command on that file alone took 6.3 s, with 0 findings and 0 errors. Not checked: the second reader, the independent review and the real-project run (the task owner runs them).
 E2E: N/A — agent tool command with no user journey; the tests drive the real check functions.
 Real service: N/A — no outside service.
 AI calls: N/A — no AI call.
