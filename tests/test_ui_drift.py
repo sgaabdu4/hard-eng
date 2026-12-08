@@ -136,6 +136,34 @@ def test_paddings_that_each_screen_alone_holds_fail() -> None:
     assert "padding 16 against 24" in problem
 
 
+SAME = "one-1280.png and two-1280.png draw the same part"
+FIX = (
+    "use one part on both screens, or give one of them a different region or structure"
+)
+
+
+def test_two_drifted_parts_at_one_width_give_two_lines() -> None:
+    records = [
+        {"image": f"{name}-1280.png", "width": 1280, "measured": {"parts": parts}}
+        for name, parts in (
+            ("one", two_parts(8, 4, "/")),
+            ("two", two_parts(16, 12, "/")),
+        )
+    ]
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}",
+        f"{SAME} (Total) with gap 4 against 12 at 1280 px; {FIX}",
+    ]
+
+
+def test_three_screens_where_one_differs_give_one_line_for_the_part() -> None:
+    records = drift_records((8,), (16,))
+    records.append({**records[1], "image": "three-1280.png"})
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}"
+    ]
+
+
 def library_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ux: str) -> Path:
     clear_ci(monkeypatch)
     root = web_change_repo(tmp_path, ux=ux, design="# Design\n\n## Overview\nNavy.\n")
@@ -274,16 +302,25 @@ def test_ship_needs_no_surface_routes_beside_an_unchanged_plan(
     assert unchanged is not None and unchanged.startswith("Look review: no record")
 
 
-def part(pad: int, route: str) -> dict[str, object]:
+def part(
+    pad: int, route: str, *, gap: int = 8, lines: int = 1, at: str = "Name"
+) -> dict[str, object]:
     return {
-        "key": ["main", "li", "", "ul", 0, 1, 0],
-        "at": "Name",
+        "key": ["main", "li", "", "ul", 0, lines, 0],
+        "at": at,
         "padding": [pad, pad, pad, pad],
-        "gap": 8,
+        "gap": gap,
         "radius": 0,
         "offset": 0,
         "route": route,
     }
+
+
+def two_parts(pad: int, gap: int, route: str) -> list[dict[str, object]]:
+    return [part(8, route, gap=gap, lines=2, at="Total"), part(pad, route)]
+
+
+BOTH = r"a-\d+\.png and b-\d+\.png draw the same part "
 
 
 def test_ship_refuses_drift_between_two_captured_screens(
@@ -296,14 +333,15 @@ def test_ship_refuses_drift_between_two_captured_screens(
     folder = root / ".hard-eng/browser"
     write_clean_browser(root, name="a", route="/account")
     write_clean_browser(root, name="b", route="/account")
-    for name, pad in (("a", 12), ("b", 16)):
+    for name, pad, gap in (("a", 12, 4), ("b", 16, 12)):
         for path in folder.glob(f"{name}-*.json"):
             data = json.loads(path.read_text())
-            data["measured"] = {"parts": [part(pad, "/account")]}
+            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
             path.write_text(json.dumps(data))
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None
-    assert re.search(r"a-\d+\.png and b-\d+\.png", problem)
+    assert re.search(BOTH + r"\(Name\) with padding 12 against 16", problem)
+    assert re.search(BOTH + r"\(Total\) with gap 4 against 12", problem)
 
 
 def test_the_measured_verdict_fails_on_drift_and_names_both_images(
@@ -316,14 +354,16 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
     root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy.\n")
     folder = root / ".hard-eng/browser"
     digests = []
-    for name, pad in (("a", 12), ("b", 16)):
+    for name, pad, gap in (("a", 12, 4), ("b", 16, 12)):
         write_clean_browser(root, name=name, route="/account")
         for path in folder.glob(f"{name}-*.json"):
             data = json.loads(path.read_text())
-            data["measured"] = {"parts": [part(pad, "/account")]}
+            data["measured"] = {"parts": two_parts(pad, gap, "/account")}
             path.write_text(json.dumps(data))
             digests.append(data["sha256"])
     head = git(root, "rev-parse", "HEAD").strip()
     verdict, text = ui_proof.measure_verdict(root, head, digests)
     assert verdict == "Fail"
-    assert re.search(r"a-\d+\.png and b-\d+\.png", text)
+    assert re.search(BOTH + r"\(Name\) with padding 12 against 16", text)
+    assert re.search(BOTH + r"\(Total\) with gap 4 against 12", text)
+    assert "\n" not in text
