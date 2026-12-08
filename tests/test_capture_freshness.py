@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType, ModuleType
 
@@ -818,3 +818,33 @@ def test_a_ready_check_reads_the_design_documents_of_a_commit_once(
     monkeypatch.setattr(look, "known", counted_known)
     ready(fixture.root, fixture)
     assert asked and len(asked) == len(set(asked))
+
+
+def test_a_ready_check_lists_the_capture_folder_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = full_ship(tmp_path, monkeypatch)
+    other_records(fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip())
+    folder = fixture.root / ".hard-eng/browser"
+    listed: list[str] = []
+    real = Path.glob
+
+    def counted(
+        path: Path,
+        pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+        recurse_symlinks: bool = False,
+    ) -> Iterator[Path]:
+        if path == folder:
+            listed.append(pattern)
+        return real(
+            path,
+            pattern,
+            case_sensitive=case_sensitive,
+            recurse_symlinks=recurse_symlinks,
+        )
+
+    monkeypatch.setattr(Path, "glob", counted)
+    ready(fixture.root, fixture)
+    assert listed == ["*.json"]
