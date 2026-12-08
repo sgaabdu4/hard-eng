@@ -43,7 +43,6 @@ MISE_CHECK_STEP = re.compile(
 TOOL_NAME_BEFORE_AT = re.compile(r"\b([a-z]+)@")
 BUN_X_MISE_LAUNCHER = re.compile(r"bun x \S+ mise")
 BASE_ARGUMENT = re.compile(r"--base(?:\s|=)\S+")
-STEP_END = re.compile(r"^(?! {8})", re.MULTILINE)
 PNPM_SETUP_USES = re.compile(r"\buses: pnpm/setup@")
 TOOL_SPECIFICATION = re.compile(r"[a-z]+@[\w.+-]+")
 JOB_BOUNDARY = re.compile(r"(?m)^(?=  [A-Za-z0-9_-]+:\n)")
@@ -332,7 +331,9 @@ def migrate_workflow_tools(content: str) -> str:
 
 def migrate_docs_path(source: Path, content: str) -> str:
     """Add the template's docs-only steps to a generated workflow without them."""
-    template = template_text(source)
+    from shards import without_record
+
+    template = without_record(template_text(source))
     setup = "      - uses: oven-sh/setup-bun@"
     checks = "      - name: Run required checks\n"
     if "id: impact" in content:
@@ -511,7 +512,9 @@ def migrate_affected_tools(
         return content
     if "        env:\n" not in content.split(marker, 1)[1].split("\n      - ", 1)[0]:
         return content
-    template = template_text(source)
+    from shards import without_record
+
+    template = without_record(template_text(source))
     required = workflow_tools(root, config)
     known = {tool.split("@", 1)[0] for tool in required}
     if any(
@@ -556,21 +559,26 @@ def migrate_tool_cache(source: Path, content: str) -> str:
 
 
 def migrate_gate_record(source: Path, content: str) -> str:
-    """Give the first check run of a generated workflow the template's record of passed gates: restored before it and saved after it, also after a failure. The old one-step record, which saved only after a pass, goes."""
-    from shards import RECORD_STEP, SAVE_STEP
+    """Give the first check run of a generated workflow the template's record of passed gates: restored before it and saved after it, also after a failure. This is the only place that adds the two steps; a workflow with one of them, or with the old one-step record that saved only after a pass, gets both again."""
+    from shards import RECORD_STEP, SAVE_STEP, step_end, without_record
 
     template = template_text(source)
     checks = "      - name: Run required checks\n"
-    if RECORD_STEP in content or RECORD_STEP not in template or checks not in content:
+    if (
+        (RECORD_STEP in content and SAVE_STEP in content)
+        or RECORD_STEP not in template
+        or checks not in content
+    ):
         return content
-    if (old := content.find("      - name: Keep the record of passed gates\n")) >= 0:
-        content = content[:old] + content[content.index("\n      - ", old) + 1 :]
+    old = "      - name: Keep the record of passed gates\n"
+    if (found := content.find(old)) >= 0:
+        content = content[:found] + content[step_end(content, found + len(old)) :]
+    content = without_record(content)
     restore = template[template.index(RECORD_STEP) : template.index(checks)]
     save = template.index(SAVE_STEP)
-    save_step = template[save : template.index("\n      - ", save) + 1]
+    save_step = template[save : step_end(template, save + len(SAVE_STEP))]
     start = content.index(checks)
-    found = STEP_END.search(content, start + len(checks))
-    end = found.start() if found else len(content)
+    end = step_end(content, start + len(checks))
     return content[:start] + restore + content[start:end] + save_step + content[end:]
 
 
