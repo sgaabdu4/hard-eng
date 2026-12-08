@@ -11,9 +11,7 @@ from env_config_parity import safe_owner_pattern
 from env_config_reads import env_read_lines, string_literals
 from env_config_values import (
     ENV_DIR,
-    GOOGLE_API_KEY_RE,
     PROJECT_ID_KEYS,
-    PUBLIC_API_QUALIFIERS,
     FlatEnv,
     canonical_bare_domain,
     canonical_url_and_host,
@@ -21,11 +19,11 @@ from env_config_values import (
     flatten_json,
     has_symlink_component,
     is_isolating_key,
-    key_words,
     per_project_hosts,
 )
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
+from secret_text import GOOGLE_API_KEY_RE, PUBLIC_API_QUALIFIERS, key_words
 
 SOURCE_SUFFIXES = (
     ".ts",
