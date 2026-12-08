@@ -1,5 +1,6 @@
 """The update PR holds only the update: project commits under the update commit are refused and named, and the update's own pre-push code judges its push."""
 
+import json
 import os
 import re
 import shlex
@@ -12,7 +13,7 @@ import pytest
 import update
 import update_pr
 import update_runner
-from conftest import add_origin, commit, git
+from conftest import add_origin, commit, default_policy, git
 from test_husky_setup import husky_project
 from test_update_pr import (
     BRANCH,
@@ -120,15 +121,6 @@ def test_update_pr_still_publishes_an_update_branch_with_only_generated_commits_
     assert remote_branch(feature[2]) == git(target, "rev-parse", BRANCH)
 
 
-def hooks_off() -> dict[str, str]:
-    return {
-        **os.environ,
-        "GIT_CONFIG_COUNT": "2",
-        "GIT_CONFIG_KEY_1": "core.hooksPath",
-        "GIT_CONFIG_VALUE_1": "/dev/null",
-    }
-
-
 def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure_update(
     feature: tuple[Path, Path, Path],
     gh: FakeGh,
@@ -136,6 +128,11 @@ def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     remote = feature[2]
+    gates = feature[1] / "hard-eng.gates.json"
+    shipped = {**json.loads(gates.read_text()), "shipping": default_policy()}
+    gates.write_text(json.dumps(shipped))
+    commit(feature[1], "Add the shipping policy")
+    git(feature[1], "push", "-q", "--no-verify", "origin", "HEAD:main")
     target, named = feature_based_update(feature, monkeypatch)
     fixing = target.parent / "fix ing"
     git(target, "worktree", "add", "-q", str(fixing), BRANCH)
@@ -154,8 +151,9 @@ def test_the_printed_steps_turn_a_pushed_bad_update_branch_into_a_published_pure
     assert publish(target, monkeypatch) == 1
     *commands, last = STEP.findall(capsys.readouterr().out)
     assert last == update_runner.UPDATE_COMMAND
+    assert os.access(target / ".git/hooks/pre-push", os.X_OK)
     for command in commands:
-        subprocess.run(shlex.split(command), cwd=target, env=hooks_off(), check=True)
+        subprocess.run(shlex.split(command), cwd=target, check=True)
         if "--delete" in command:
             gh.pulls = []
     assert publish(target, monkeypatch) == 0
