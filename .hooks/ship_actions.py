@@ -33,6 +33,7 @@ from process_group import (
     policy_at,
     report_gate_edits,
 )
+from project_files import keeping
 from push_text import (
     PUSH_REF,
     PUSH_TARGET,
@@ -956,6 +957,7 @@ def pass_review(shipment: Shipment) -> None:
     )
 
 
+@keeping("records")
 def run(
     coordinator: Path,
     plan: str | None,
