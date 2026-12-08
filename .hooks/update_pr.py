@@ -686,7 +686,7 @@ def wait_for_running_update(root: Path) -> None:
 
 
 def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
-    """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder; this checkout pushes when only it finds a pre-push hook."""
+    """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder, which runs this checkout's hooks folder when only this checkout finds a pre-push hook."""
     if git_lines(root, "rev-parse", "HEAD") == git_lines(root, "rev-parse", UPDATE_REF):
         return pushed_from(root, expected, None)
     from ship_actions import prepare_checkout, snapshot_environment
@@ -694,26 +694,30 @@ def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
     environment = snapshot_environment(root)
     with candidate_worktree(root, UPDATE_REF, hooks=False) as tree:
         prepare_checkout(root, tree, environment)
-        if pre_push_hook(root) and not pre_push_hook(tree):
-            return pushed_from(root, expected, None)
-        return pushed_from(tree, expected, environment)
+        hook = None if pre_push_hook(tree) else pre_push_hook(root)
+        caller = [] if hook is None else ["-c", f"core.hooksPath={hook.parent}"]
+        return pushed_from(tree, expected, environment, caller)
 
 
-def pre_push_hook(checkout: Path) -> bool:
+def pre_push_hook(checkout: Path) -> Path | None:
     found = git_lines(
         checkout, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"
     )
-    return bool(found) and os.access(found[0], os.X_OK) and Path(found[0]).is_file()
+    hook = Path(found[0]) if found else None
+    return hook if hook and hook.is_file() and os.access(hook, os.X_OK) else None
 
 
 def pushed_from(
-    checkout: Path, expected: str, environment: dict[str, str] | None
+    checkout: Path,
+    expected: str,
+    environment: dict[str, str] | None,
+    options: list[str] | None = None,
 ) -> tuple[bool, bool]:
-    """Push the update branch, showing each line as it comes; say whether it passed and whether the pre-push check named a signal stop."""
+    """Push the update branch with the given git options, showing each line as it comes; say whether it passed and whether the pre-push check named a signal stop."""
     from ship_actions import STOP_MARK
 
     push = subprocess.Popen(
-        ["git", "push", expected, "origin", UPDATE_BRANCH],
+        ["git", *(options or []), "push", expected, "origin", UPDATE_BRANCH],
         cwd=checkout,
         env=environment,
         stdout=subprocess.PIPE,
