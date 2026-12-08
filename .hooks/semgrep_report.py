@@ -285,6 +285,9 @@ def validate_semgrep(path: Path, directory: Path | None = None) -> None:
             "Semgrep ran out of time and named no file. The usual cause is machine load, "
             "so run the same check again"
         )
+    from gate_cache import failed_on_time_outs
+
+    failed_on_time_outs()
     times = scan_times(path)
     listed = ", ".join(
         f"{name} (scan time {times[name]:.1f} s)" if name in times else name

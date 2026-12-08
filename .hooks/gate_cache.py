@@ -174,6 +174,7 @@ def cached_command(
     group, gate = check
     directory, report = paths
     DECISION.hit, DECISION.record, DECISION.reuse = False, None, None
+    DECISION.late = False
     if unshared or gate.get("part") or not cached_role(gate):
         return command
     cache = plan(root, group, gate, command, directory)
@@ -201,11 +202,17 @@ def skipped() -> bool:
 
 
 def settle(failed: bool) -> None:
-    """Record the result of this thread's gate run, with its final verdict."""
+    """Record the result of this thread's gate run when it passed, or failed only on named time-outs."""
     record = getattr(DECISION, "record", None)
-    DECISION.record = DECISION.reuse = None
-    if record is not None:
+    late = getattr(DECISION, "late", False)
+    DECISION.record, DECISION.reuse, DECISION.late = None, None, False
+    if record is not None and (not failed or late):
         record(failed)
+
+
+def failed_on_time_outs() -> None:
+    """Mark this thread's gate run as failed only on named time-outs, which the report check finds after the exit code and the log passed."""
+    DECISION.late = True
 
 
 def reused(names: set[str]) -> set[str]:
@@ -347,11 +354,9 @@ class SemgrepRun:
         """Record each file that the scan read in full with the bytes it had before, also when the gate failed only on time-outs; the whole gate when it passed, every scanned file is listed and none was partly read."""
         if report is None:
             return
-        from semgrep_report import named, semgrep_complete
+        from semgrep_report import named
 
         try:
-            if failed:
-                semgrep_complete(report)
             data = json.loads(report.read_text())
             scanned = {os.path.normpath(name) for name in data["paths"]["scanned"]}
             gaps = {
@@ -541,8 +546,7 @@ def freshness_plan(
     )
     path = store(root) / f"{key}.json"
 
-    def record(_report: Path | None, failed: bool) -> None:
-        if not failed:
-            write_entry(path, {"key": key})
+    def record(_report: Path | None, _failed: bool) -> None:
+        write_entry(path, {"key": key})
 
     return Cached(key, command, read_entry(path, key) is not None, record)
