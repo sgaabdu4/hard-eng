@@ -39,7 +39,7 @@ Blockers: Reviewer: Pending — the task owner starts the second reader
 Handoff: Clarification
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
-Recording: a run whose report has no finding, no error other than a partly parsed file and no skipped rule records each clean file, also when the gate failed on time-outs. A run with a finding records nothing. A whole-gate pass is recorded only for a passing gate.
+Recording: a run whose report has no finding, no error other than a partly parsed file and no skipped rule records each clean file, also when the gate failed on time-outs. A run with a finding, or with a time-out that names no file, records nothing. A whole-gate pass is recorded only for a passing gate.
 
 ## Acceptance + steps
 
@@ -48,7 +48,8 @@ Recording: a run whose report has no finding, no error other than a partly parse
 - [ ] Near misses fail: a changed file, a changed rule file, a changed tool, a stored time-out, a stored finding → `tests/test_gate_cache.py::test_a_time_out_fails_without_a_stored_clean_result_for_the_same_bytes_and_rules`
 - [ ] A file with no stored result that times out in all 3 scans still fails → `tests/test_semgrep_rescan.py::test_a_file_that_every_scan_ran_out_of_time_on_fails_and_the_message_counts_the_scans`
 - [ ] A run that failed only on time-outs records its clean files, so the next run scans the timed-out file → `tests/test_gate_cache.py::test_a_run_that_failed_only_on_time_outs_records_its_clean_files`
-- [ ] The time-out message names machine load and each file's scan time → `tests/test_semgrep_rescan.py::test_the_time_out_message_names_machine_load_and_each_scan_time`
+- [ ] A run with a time-out that names no file records nothing, so the next run scans every file → `tests/test_gate_cache.py::test_a_run_with_a_time_out_that_names_no_file_records_nothing`
+- [ ] The time-out message names machine load and each file's scan time → `tests/test_report_findings.py::test_a_semgrep_timeout_names_each_file_its_scan_time_machine_load_and_the_step`
 - [ ] Logic: CI keeps the store on the path it uses today → N/A — read, not a test: `.github/hard-eng.yml` caches `.git/hard-eng/gate-cache`; `gitlab_ci.py` `GATE_RECORD` caches the same path
 - [ ] Logic: no hook loads the changed code → N/A — the change adds no module-level import; `tests/test_gate_cache.py::test_a_hook_that_runs_no_cached_gate_never_loads_the_cache`
 - [ ] Timing: the security gate on this repository, no change and one changed hook file → N/A — timed in a sealed clone, not a test; numbers under Verification
