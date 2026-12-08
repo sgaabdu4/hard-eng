@@ -118,6 +118,54 @@ def test_a_function_over_the_complexity_limit_fails_the_static_check_and_passes_
     assert runner.check(quick=True, static=True) == 0
 
 
+def template_packages(language: str, path: str) -> list[Group]:
+    from gate_config import parse_config
+
+    template = SOURCE / f".agents/skills/he/templates/hard-eng.{language}.json"
+    return [
+        {**group, "path": path}
+        for group in parse_config(template.read_text()).get("packages", [])
+    ]
+
+
+def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    web = template_packages("javascript", "web")
+    fallow = next(
+        check
+        for check in web[0]["checks"]
+        if check.get("report", {}).get("type") == "fallow"
+    )
+    named: Gate = {
+        **fallow,
+        "name": "named-coverage",
+        "command": [*fallow["command"], "--coverage", "coverage/coverage-final.json"],
+    }
+    groups = [*template_packages("dart", "mobile"), *web]
+    groups.append({"path": "site", "checks": [named]})
+    kept = [
+        (group["path"], check.get("report", {}).get("type"))
+        for group in quick_groups(groups, static=True)
+        for check in group["checks"]
+    ]
+    assert ("mobile", "dart-decimate") not in kept
+    assert ("web", "fallow") in kept
+    assert ("site", "fallow") not in kept
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        (
+            "Hard Eng: --static left out mobile/dead-code-duplicates, site/named-coverage: "
+            "each needs the coverage that the tests gate writes. "
+            "Run `check --full` to run them."
+        )
+    ]
+
+    quick_groups(web, static=True)
+    quick_groups(groups, quick=True)
+    assert capsys.readouterr().out == ""
+
+
 def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
     runner: ModuleType, tmp_path: Path, completed_plan: str
 ) -> None:
