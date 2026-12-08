@@ -757,3 +757,54 @@ def test_the_frame_list_of_an_earlier_fail_names_only_the_frames_of_its_items(
         project, [TABLET, DESKTOP], "image-1.png: a tablet flaw Fix: change it."
     )
     assert text.endswith("(frames: image-2.png)")
+
+
+def test_the_reviewer_inputs_read_each_capture_file_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look
+
+    folder = tmp_path / ".hard-eng/browser"
+    folder.mkdir(parents=True)
+    measured: dict[str, object] = {
+        "texts": [{"at": "Title", "px": 20, "weight": 400}],
+        "gaps": list[object](),
+        "sizes": {"controls": list[object]()},
+        "radii": list[object](),
+        "root_px": 16,
+    }
+    box = {"x": 1, "y": 2, "w": 3, "h": 4}
+    digests = [f"{number:064x}" for number in range(3)]
+    for number, digest in enumerate(digests):
+        (folder / f"shot-{number}.json").write_text(
+            json.dumps(
+                {
+                    "sha256": digest,
+                    "image": f"shot-{number}.png",
+                    "ring_boxes": [box],
+                    "measured": measured,
+                    "image_height": 900,
+                    "viewport_height": 800,
+                }
+            )
+        )
+    reads: dict[str, int] = {}
+    real = Path.read_text
+
+    def counted(
+        path: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        if path.parent == folder:
+            reads[path.name] = reads.get(path.name, 0) + 1
+        return real(path, encoding, errors, newline)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    names = [f"image-{number}.png" for number in range(1, 4)]
+    ringed, shown, notes = look.image_inputs(tmp_path, names, digests)
+    assert reads == {f"shot-{number}.json": 1 for number in range(3)}
+    assert ringed == {name: [box] for name in names}
+    assert shown == dict.fromkeys(names, look.measured_text(measured))
+    assert notes == dict.fromkeys(names, "900 px tall, screen 800 px")
