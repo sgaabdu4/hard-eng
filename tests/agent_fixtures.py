@@ -357,10 +357,11 @@ SHIPPING: dict[str, object] = {
 }
 
 
-def prepare_shipping(root: Path) -> None:
+def prepare_shipping(root: Path, **shipping: list[str]) -> None:
     """A project that ships to `main` through PRs."""
     gates = root / "hard-eng.gates.json"
-    gates.write_text(json.dumps(json.loads(gates.read_text()) | {"shipping": SHIPPING}))
+    policy = SHIPPING | shipping
+    gates.write_text(json.dumps(json.loads(gates.read_text()) | {"shipping": policy}))
     git(root, "branch", "-M", "main")
     commit(root, "Ship to main")
 
