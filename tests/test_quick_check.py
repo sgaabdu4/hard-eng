@@ -19,7 +19,7 @@ SLOW_ROLES = ("complexity", "dead-code", "custom")
 def test_the_quick_check_runs_the_format_gate_of_the_shipped_texts() -> None:
     """A skill text that the formatter would change fails the quick check, and not first in CI."""
     shared = json.loads((SOURCE / "hard-eng.gates.json").read_text())["shared"]
-    kept = quick_groups([cast("Group", {"checks": shared})])[0]["checks"]
+    kept = quick_groups([cast("Group", {"checks": shared})], root=SOURCE)[0]["checks"]
     assert "shipped-format" in {check["name"] for check in kept}
 
 
@@ -45,7 +45,7 @@ def test_quick_set_leaves_out_slow_and_unlabelled_gates(runner: ModuleType) -> N
         + [{"name": "unlabelled", "command": ["x"]}],
     }
     marked = frozenset({process_group.install_key(group)})
-    assert quick_groups([group], installed=marked)[0]["checks"] == []
+    assert quick_groups([group], installed=marked, root=SOURCE)[0]["checks"] == []
 
 
 @pytest.mark.parametrize(
@@ -128,25 +128,28 @@ def template_packages(language: str, path: str) -> list[Group]:
     ]
 
 
+FALLOW: Gate = next(
+    check
+    for check in template_packages("javascript", ".")[0]["checks"]
+    if check.get("report", {}).get("type") == "fallow"
+)
+COVERAGE_MAP = '{"health": {"coverage": "coverage/coverage-final.json"}}'
+
+
 def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     web = template_packages("javascript", "web")
-    fallow = next(
-        check
-        for check in web[0]["checks"]
-        if check.get("report", {}).get("type") == "fallow"
-    )
     named: Gate = {
-        **fallow,
+        **FALLOW,
         "name": "named-coverage",
-        "command": [*fallow["command"], "--coverage", "coverage/coverage-final.json"],
+        "command": [*FALLOW["command"], "--coverage", "coverage/coverage-final.json"],
     }
     groups = [*template_packages("dart", "mobile"), *web]
     groups.append({"path": "site", "checks": [named]})
     kept = [
         (group["path"], check.get("report", {}).get("type"))
-        for group in quick_groups(groups, static=True)
+        for group in quick_groups(groups, static=True, root=tmp_path)
         for check in group["checks"]
     ]
     assert ("mobile", "dart-decimate") not in kept
@@ -161,9 +164,43 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
         )
     ]
 
-    quick_groups(web, static=True)
-    quick_groups(groups, quick=True)
+    quick_groups(web, static=True, root=tmp_path)
+    quick_groups(groups, quick=True, root=tmp_path)
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("files", "command", "left"),
+    [
+        ({}, FALLOW["command"], False),
+        ({"fallow.toml": "[health]\nmaxCrap = 30\n"}, FALLOW["command"], False),
+        ({".fallowrc.json": COVERAGE_MAP}, FALLOW["command"], True),
+        (
+            {"ci/fallow.json": COVERAGE_MAP},
+            [*FALLOW["command"], "-c", "ci/fallow.json"],
+            True,
+        ),
+        ({".fallowrc.json": '{"extends": ["./base.json"]}'}, FALLOW["command"], True),
+        ({}, ["bun", "run", "check:fallow"], True),
+    ],
+    ids=[
+        "plain",
+        "other-settings",
+        "settings-map",
+        "named-config",
+        "extends",
+        "script",
+    ],
+)
+def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
+    tmp_path: Path, files: dict[str, str], command: list[str], left: bool
+) -> None:
+    for name, text in files.items():
+        (tmp_path / "web" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "web" / name).write_text(text)
+    group: Group = {"path": "web", "checks": [{**FALLOW, "command": command}]}
+    kept = quick_groups([group], static=True, root=tmp_path)[0]["checks"]
+    assert (kept == []) is left
 
 
 def test_a_quick_check_refuses_a_bad_plan_line_as_the_full_check_does(
@@ -260,7 +297,7 @@ def test_an_install_marks_only_its_own_group_in_a_shared_folder(
         assert runner.run_gate(python, install, 300, threading.Lock()) is False
         process_group.save_installed(lock, before, tmp_path)
         installed = process_group.read_installed(lock, tmp_path)
-    kept = quick_groups([python, web], installed=installed)
+    kept = quick_groups([python, web], installed=installed, root=SOURCE)
     assert [len(group["checks"]) for group in kept] == [0, 1]
 
 

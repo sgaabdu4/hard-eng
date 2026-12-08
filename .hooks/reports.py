@@ -92,6 +92,8 @@ def quick_groups(
     installed: frozenset[str] = frozenset(),
     static: bool = False,
     ci_owned: bool = False,
+    *,
+    root: Path,
 ) -> list[Group]:
     (CI_LEAVES.set if ci_owned else CI_LEAVES.clear)()
     if not quick:
