@@ -391,6 +391,30 @@ def test_a_second_library_disclosure_part_fails(tmp_path: Path) -> None:
     reindex(root)
     msg = refusal(root)
     assert (
-        "disclosure: 2 library files hold a disclosure toggle (src/ui/Accordion.tsx, src/ui/Disclosure.tsx). Keep one disclosure part"
+        "disclosure: 2 library files in src/ui/* hold a disclosure toggle (src/ui/Accordion.tsx, src/ui/Disclosure.tsx). Keep one disclosure part"
         in msg
     )
+
+
+def test_each_app_library_owns_one_disclosure_part(tmp_path: Path) -> None:
+    """Per app: two apps that each own a disclosure part pass; a second holder in one app fails. The admin part has its own name, since one part name in two library files of one language is its own finding (#988)."""
+    root = build(tmp_path, "web-fixed", ui_library=["src/ui/*", "src/admin/ui/*"])
+    (root / "src/admin/ui").mkdir(parents=True)
+    (root / "src/ui/Disclosure.tsx").write_text(DISCLOSURE)
+    (root / "src/admin/ui/Disclosure.tsx").write_text(
+        DISCLOSURE.replace("function Disclosure", "function AdminDisclosure")
+    )
+    reindex(root)
+    validate_whole_project(root)
+    (root / "src/admin/ui/Accordion.tsx").write_text(
+        "export function Accordion() {\n"
+        "  return <details><summary>More</summary>Text</details>;\n"
+        "}\n"
+    )
+    reindex(root)
+    msg = refusal(root)
+    assert (
+        "disclosure: 2 library files in src/admin/ui/* hold a disclosure toggle (src/admin/ui/Accordion.tsx, src/admin/ui/Disclosure.tsx). Keep one disclosure part"
+        in msg
+    )
+    assert "src/ui/* hold" not in msg
