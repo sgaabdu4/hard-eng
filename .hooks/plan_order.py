@@ -313,7 +313,7 @@ def autonomous_problem(
     ]
     if not found:
         return f"{plan}: the Autonomous mock `{image}` is not on this machine; its `look` and measure records need it"
-    from ui_whole import WEB_SUFFIXES
+    from ui_tokens import WEB_SUFFIXES
 
     digest = hashlib.sha256(found[0].read_bytes()).hexdigest()
     fails = _look_fails(root, digest)

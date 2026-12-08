@@ -7,6 +7,20 @@ from typing import NamedTuple
 
 from ui_exempt import code_of
 
+WEB_SUFFIXES = (
+    ".css",
+    ".scss",
+    ".less",
+    ".html",
+    ".vue",
+    ".svelte",
+    ".astro",
+    ".jsx",
+    ".tsx",
+    ".js",
+    ".ts",
+)
+TOKEN_READER_SUFFIXES = (*WEB_SUFFIXES, ".dart")
 CSS_HEX = re.compile(r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
 CSS_RGB = re.compile(
     r"rgba?\(\s*([\d.]+%?)[ ,]+([\d.]+%?)[ ,]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)"
@@ -96,6 +110,10 @@ class Facts(NamedTuple):
     lengths: set[float]
     families: set[str]
     named: dict[tuple[str, str], set[str]]
+
+
+def has_token_reader(name: str) -> bool:
+    return name.endswith(TOKEN_READER_SUFFIXES)
 
 
 def channel_byte(word: str) -> int:
