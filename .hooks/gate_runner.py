@@ -744,7 +744,12 @@ def check(
             workflow_checked=merging_in_workflow(shard),
         )
         groups = quick_groups(
-            language_groups(every, languages), quick, installed, static, ci_owned
+            language_groups(every, languages),
+            quick,
+            installed,
+            static,
+            ci_owned,
+            root=ROOT,
         )
         if shard:
             from shards import shard_groups
