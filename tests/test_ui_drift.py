@@ -97,15 +97,21 @@ def test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fai
     assert "padding 0 against 24" in problem
 
 
+def screen(
+    name: str, parts: list[dict[str, object]], width: int = 1280
+) -> dict[str, object]:
+    return {
+        "image": f"{name}-{width}.png",
+        "width": width,
+        "measured": {"parts": parts},
+    }
+
+
 def drift_records(
     first: tuple[int, ...], second: tuple[int, ...]
 ) -> list[dict[str, object]]:
     return [
-        {
-            "image": f"{name}-1280.png",
-            "width": 1280,
-            "measured": {"parts": [part(pad, "/") for pad in pads]},
-        }
+        screen(name, [part(pad, "/") for pad in pads])
         for name, pads in (("one", first), ("two", second))
     ]
 
@@ -140,15 +146,22 @@ FIX = (
 
 def test_two_drifted_parts_at_one_width_give_two_lines() -> None:
     records = [
-        {"image": f"{name}-1280.png", "width": 1280, "measured": {"parts": parts}}
-        for name, parts in (
-            ("one", two_parts(8, 4, "/")),
-            ("two", two_parts(16, 12, "/")),
-        )
+        screen("one", two_parts(8, 4, "/")),
+        screen("two", two_parts(16, 12, "/")),
     ]
     assert ui_drift.drift_problem(records) == [
         f"{SAME} (Name) with padding 8 against 16 at 1280 px; {FIX}",
         f"{SAME} (Total) with gap 4 against 12 at 1280 px; {FIX}",
+    ]
+
+
+def test_a_part_whose_padding_and_gap_both_drift_gives_one_line_naming_both() -> None:
+    records = [
+        screen("one", [part(8, "/", gap=4)]),
+        screen("two", [part(16, "/", gap=12)]),
+    ]
+    assert ui_drift.drift_problem(records) == [
+        f"{SAME} (Name) with padding 8 against 16 and gap 4 against 12 at 1280 px; {FIX}"
     ]
 
 
