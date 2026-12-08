@@ -108,7 +108,7 @@ def test_a_replaced_main_that_is_already_full_is_not_blank(
 def test_a_blank_main_finding_fails_the_measure_record(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
-    from ui_proof import measure_verdict
+    from look_records import measure_verdict
 
     spa(
         tmp_path,
