@@ -1,8 +1,6 @@
 # Compare DESIGN.md with token files only for UI languages that have a token reader
 
 Status: Complete
-Hotfix: "We support dart and CSS, can we not ignore others, or we might have to do for every single language, which is crazy" — the user, 2026-12-07 session
-Follow-up: None — the cause, a compare that asks for token files in a UI language with no token reader, is fixed at its one owner; the same-cause search found no other place; the failing tests are the prevention. A known limit of another cause stays (Risks): Hard Eng judges no Kotlin UI file at all; no installed project has one.
 
 ## Outcome + scope
 
