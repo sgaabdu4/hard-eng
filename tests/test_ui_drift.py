@@ -648,13 +648,11 @@ def test_the_measured_verdict_fails_on_drift_and_names_both_images(
     assert "\n" not in text
 
 
-def test_a_ready_check_asks_git_once_for_the_changes_of_its_known_capture_commits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def change_asks(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Write captures of 3 known commits that are not on the branch, and record each git command that capture_fresh runs from now on."""
     import capture_fresh
 
-    fixture, _, _ = full_ship(tmp_path, monkeypatch)
-    root, folder = fixture.root, fixture.root / ".hard-eng/browser"
+    folder = root / ".hard-eng/browser"
     tree = git(root, "rev-parse", "HEAD~1^{tree}").strip()
     model = json.loads(next(folder.glob("*.json")).read_text())
     for index in range(3):
@@ -688,5 +686,31 @@ def test_a_ready_check_asks_git_once_for_the_changes_of_its_known_capture_commit
         "subprocess",
         SimpleNamespace(run=spy, CalledProcessError=subprocess.CalledProcessError),
     )
-    ready(root, fixture)
+    return asked
+
+
+def test_a_ready_check_asks_git_once_for_the_changes_of_its_known_capture_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = full_ship(tmp_path, monkeypatch)
+    asked = change_asks(fixture.root, monkeypatch)
+    ready(fixture.root, fixture)
+    assert asked.count(["git", "diff"]) + asked.count(["git", "diff-tree"]) == 1
+
+
+def test_the_pre_push_check_asks_git_once_for_the_changes_of_its_known_capture_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gate_runner
+    import look
+    from test_push_text_checks import push_check
+    from test_ui_quality import write_look
+
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, design="# Design\n\n## Overview\nNavy primary.\n")
+    head = git(root, "rev-parse", "HEAD").strip()
+    after = write_clean_browser(root, route="/account")
+    write_look(root, head, after, design_doc=look.design_hash(root))
+    asked = change_asks(root, monkeypatch)
+    assert push_check(gate_runner, root, monkeypatch) == 0
     assert asked.count(["git", "diff"]) + asked.count(["git", "diff-tree"]) == 1
