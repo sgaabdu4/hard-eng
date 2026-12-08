@@ -97,7 +97,7 @@ SCALE_GROUPS = ("spacing", "rounded")
 LAYOUT_CHOICES = {
     "list": ("card", "bare"),
     "detail": ("dialog", "page"),
-    "form": ("beside", "above"),
+    "form": ("beside", "above", "dialog"),
 }
 LAYOUT_KEYS = ("content_max", "list", "detail", "form")
 MIN_SCALE_STEPS = 4
@@ -589,14 +589,19 @@ def _positive_px(value: object) -> float | None:
     return px if px > 0 else None
 
 
+def choice_words(allowed: tuple[str, ...]) -> str:
+    return f"{', '.join(allowed[:-1])} or {allowed[-1]}"
+
+
 def layout_findings(data: dict[str, object]) -> list[str]:
     group = data.get("layout")
     if not isinstance(group, dict):
+        choices = ", ".join(
+            f"{key} ({choice_words(allowed)})"
+            for key, allowed in LAYOUT_CHOICES.items()
+        )
         return [
-            (
-                f"{DESIGN_NAME} has no `layout` group; add it with content_max (px), "
-                "list (card or bare), detail (dialog or page), and form (beside or above)"
-            )
+            f"{DESIGN_NAME} has no `layout` group; add it with content_max (px), {choices}"
         ]
     missing = [key for key in LAYOUT_KEYS if key not in group or group[key] is None]
     found: list[str] = []
@@ -616,5 +621,5 @@ def layout_findings(data: dict[str, object]) -> list[str]:
             and group[key] is not None
             and str(group[key]).strip().lower() not in allowed
         ):
-            found.append(f"{DESIGN_NAME} layout.{key} must be {' or '.join(allowed)}")
+            found.append(f"{DESIGN_NAME} layout.{key} must be {choice_words(allowed)}")
     return found
