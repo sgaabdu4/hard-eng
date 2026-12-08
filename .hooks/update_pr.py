@@ -422,19 +422,43 @@ def project_commit_note(
     where: str,
     fetch: bool = False,
 ) -> str | None:
-    """Name the project commits under the update commit in a `branch_commits` listing, and the steps that keep them and build the update from the base again; `fetch` first reads whether origin holds them."""
+    """Name the project commits under the update commit in a `branch_commits` listing and the commits above it, and the steps that keep every commit of each branch they delete and build the update from the base again; `fetch` first reads whether origin holds them."""
     commits = project_commits(listed)
     if not commits:
         return None
+    above = [
+        line[1:]
+        for line, subject, files in listed[len(commits) :]
+        if not generated(subject, files)
+    ]
     newest = commits[0].split(" ", 1)[0]
-    steps = [f"Keep them on their own branch: `git branch {KEEP_BRANCH} {newest}`"]
-    if holds(root, newest, UPDATE_REF):
+    remote = f"refs/remotes/origin/{UPDATE_BRANCH}"
+    local = holds(root, newest, UPDATE_REF)
+    pushed = (not fetch or fetch_update_branch(root)) and holds(root, newest, remote)
+    held = [(UPDATE_BRANCH, UPDATE_REF, local), (f"origin/{UPDATE_BRANCH}", remote, pushed)]
+    tips = [
+        (name, (git_lines(root, "rev-parse", "--short", ref) or [ref])[0])
+        for name, ref, deleted in held
+        if deleted
+    ]
+    kept: dict[str, str] = {}
+    for name, tip in tips:
+        if tip not in kept and not any(
+            other != tip and holds(root, tip, other) for _, other in tips
+        ):
+            kept[tip] = name
+    steps = [
+        f"Keep every commit of {name} on its own branch: `git branch {branch} {tip}`"
+        for branch, (tip, name) in zip(
+            (KEEP_BRANCH, f"{KEEP_BRANCH}-origin"), kept.items()
+        )
+    ]
+    if local:
         if (worktree := branch_worktree(root)) is not None:
             place = shlex.quote(str(worktree))
             steps.append(f"Free the update branch: `git -C {place} switch --detach`")
         steps.append(f"Delete the local update branch: `git branch -D {UPDATE_BRANCH}`")
-    remote = f"refs/remotes/origin/{UPDATE_BRANCH}"
-    if (not fetch or fetch_update_branch(root)) and holds(root, newest, remote):
+    if pushed:
         steps.append(
             "Delete the remote update branch, which closes its PR: "
             f"`git push origin --delete {UPDATE_BRANCH}`"
@@ -443,11 +467,13 @@ def project_commit_note(
         f"Run `{UPDATE_COMMAND}`. It builds the update from the base branch again and opens a new PR"
     )
     names = "".join(f"\n  {line}" for line in commits)
+    fixes = "".join(f"\n  {line}" for line in reversed(above))
+    also = f"\nIt also holds these commits above its update commit:{fixes}" * bool(above)
     numbered = "".join(f"\n{number}. {step}." for number, step in enumerate(steps, 1))
     return (
         f"{where} holds commits under its update commit that are not part of the update:{names}\n"
-        "The update PR judges them too, so its checks fail on them, not on the update. "
-        f"Move them off the update branch:{numbered}"
+        "The update PR judges them too, so its checks fail on them, not on the update."
+        f"{also}\nMove them off the update branch:{numbered}"
     )
 
 
