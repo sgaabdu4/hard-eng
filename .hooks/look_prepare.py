@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 
+from project_files import keeping
 from ui_needs import (
     RouteGroup,
     UiEvidence,
@@ -47,6 +48,7 @@ def _parse(argv: list[str]) -> tuple[argparse.Namespace, dict[str, str]]:
     return args, given
 
 
+@keeping("records")
 def _evidence(root: Path) -> UiEvidence:
     found = head_evidence(root)
     if isinstance(found, UiEvidence):
@@ -103,12 +105,13 @@ def prepare(root: Path, argv: list[str]) -> int:
         ]
         if code := browser.browser_command(root, argv):
             return code
-    found = _evidence(root)
-    if missing := [group for group in found.groups if group.problem]:
-        raise ValueError(
-            f"look prepare: {missing_text(found.head, missing, found.saved_sign_ins)}"
-        )
-    if found.drift:
-        raise ValueError(f"look prepare: {found.drift}")
-    host = ["--host", args.host] if args.host else []
-    return look_command(root, [*host, *_images(root, found.groups)])
+    with keeping("records"):
+        found = _evidence(root)
+        if missing := [group for group in found.groups if group.problem]:
+            raise ValueError(
+                f"look prepare: {missing_text(found.head, missing, found.saved_sign_ins)}"
+            )
+        if found.drift:
+            raise ValueError(f"look prepare: {found.drift}")
+        host = ["--host", args.host] if args.host else []
+        return look_command(root, [*host, *_images(root, found.groups)])
