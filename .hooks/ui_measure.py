@@ -898,7 +898,7 @@ def checkout_state(root: Path) -> dict[str, object]:
 def _secret_pair(pair: str) -> bool:
     from urllib.parse import unquote
 
-    from env_config_values import (
+    from secret_text import (
         URL_CREDENTIAL_PARAM_KEYS,
         is_secret_key,
         is_secret_value,
