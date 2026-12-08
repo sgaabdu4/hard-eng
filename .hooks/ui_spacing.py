@@ -218,16 +218,12 @@ for (const group of repeated) {
     if (screenParts.length >= 60 || inline(info.get(el).s)) continue;
     const lead = kids.get(el)[0], lines = linesOf(el), controls = el.querySelectorAll(PART_CONTROLS).length;
     if (!lead && !lines && !controls && !el.matches(PART_CONTROLS + ",img,svg,video,canvas,iframe")) continue;
-    const part = {
-      key: [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : 0, lines, controls],
-      at: gist(el),
-      padding: PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))),
-      gap: rounded(PART_VALUES[4].of(el)),
-      radius: rounded(PART_VALUES[5].of(el)),
-      offset: rounded(PART_VALUES[6].exact(el)),
-    };
-    const sign = JSON.stringify([part.key, part.padding, part.gap, part.radius, part.offset]);
-    if (!seenParts.has(sign)) { seenParts.add(sign); screenParts.push(part); }
+    const key = [regionOf(el), el.tagName.toLowerCase() + (el.getAttribute("role") || ""), el.parentElement.tagName.toLowerCase(), lead && !firstTextOf(lead) ? Math.round(info.get(lead).b.width / 4) * 4 : 0, lines, controls, kids.get(el).map((c) => c.tagName).filter((tag, i, all) => tag !== all[i - 1]).join(), box.has(el)];
+    const padding = PART_VALUES.slice(0, 4).map((spec) => rounded(spec.of(el))), gap = rounded(PART_VALUES[4].of(el)), radius = rounded(PART_VALUES[5].of(el));
+    const sign = JSON.stringify([key, padding, gap, radius, rounded(PART_VALUES[6].of(el))]);
+    if (seenParts.has(sign)) continue;
+    seenParts.add(sign);
+    screenParts.push({ key, at: gist(el), padding, gap, radius, offset: rounded(PART_VALUES[6].exact(el)) });
   }
 }
 const atRowEdge = (part, parts, side) => {
