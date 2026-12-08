@@ -94,8 +94,9 @@ def test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fai
 ) -> None:
     first = figure_row(tmp_path, site, browser, "one", 0, 0)
     second = figure_row(tmp_path, site, browser, "two", 24, 24)
-    [problem] = ui_drift.drift_problem([first, second])
-    assert "padding 0 against 24" in problem
+    problems = ui_drift.drift_problem([first, second])
+    assert problems
+    assert all("padding 0 against 24" in problem for problem in problems)
 
 
 def screen(
@@ -140,9 +141,7 @@ def test_paddings_that_each_screen_alone_holds_fail() -> None:
 
 
 SAME = "one-1280.png and two-1280.png draw the same part"
-FIX = (
-    "use one part on both screens, or give one of them a different region or structure"
-)
+FIX = "use one part on both screens, or give one of them a different region, structure, border or background"
 
 
 def test_two_drifted_parts_at_one_width_give_two_lines() -> None:
@@ -584,7 +583,7 @@ def part(
     pad: int, route: str, *, gap: int = 8, lines: int = 1, at: str = "Name"
 ) -> dict[str, object]:
     return {
-        "key": ["main", "li", "", "ul", 0, lines, 0],
+        "key": ["main", "li", "ul", 0, lines, 0, "SPAN", True],
         "at": at,
         "padding": [pad, pad, pad, pad],
         "gap": gap,
