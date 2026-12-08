@@ -592,7 +592,7 @@ def with_look_problem(
         return str(error)
     from local_ui_proof import local_ui_proof_problem
 
-    with suppress(ShippingError, ValueError, OSError):
+    with suppress(ShippingError, ValueError, OSError), keeping("records"):
         if (
             git(root, "rev-parse", "HEAD").strip() == revision
             and not git(root, "status", "--porcelain").strip()
