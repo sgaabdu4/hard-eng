@@ -164,14 +164,18 @@ def bump(root: Path, steps: Path) -> int:
 
 
 def run(command: list[str], root: Path) -> str:
-    return subprocess.run(
+    done = subprocess.run(
         command,
         cwd=root,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
         timeout=GATE_SECONDS,
-    ).stdout
+    )
+    if done.returncode:
+        sys.stderr.write(done.stdout + done.stderr)
+        done.check_returncode()
+    return done.stdout
 
 
 def pushed_tree(root: Path) -> str:
