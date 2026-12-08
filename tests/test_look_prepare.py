@@ -22,12 +22,17 @@ from test_local_ui_proof import (
 )
 from test_look import PNG, good_answer, install_agent
 from test_push_text_checks import push_check
-from test_ui_drift import library_repo
+from test_ui_drift import library_repo, two_parts
 
 SIGNED_IN = {"/staff"}
 
 
-def fake_capture(root: Path, argv: list[str], opened: list[str]) -> int:
+def fake_capture(
+    root: Path,
+    argv: list[str],
+    opened: list[str],
+    parts: tuple[list[dict[str, object]], ...] = (),
+) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("url")
     parser.add_argument("--session")
@@ -43,16 +48,23 @@ def fake_capture(root: Path, argv: list[str], opened: list[str]) -> int:
     for width in browser.WIDTHS:
         image = folder / f"{args.name}-{width}.png"
         image.write_bytes(PNG + f"{args.name}-{width}".encode())
-        ui_measure.write_record(root, image, width, [], route)
+        measured: dict[str, object] | None = (
+            {"parts": parts[len(opened) - 1]} if parts else None
+        )
+        ui_measure.write_record(root, image, width, [], route, measured=measured)
     return 0
 
 
-def fake_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Fake captures on a host whose Chrome sandbox can start, so a CI runner's user namespace limit does not refuse them."""
+def fake_browser(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    parts: tuple[list[dict[str, object]], ...] = (),
+) -> list[str]:
+    """Fake captures on a host whose Chrome sandbox can start, so a CI runner's user namespace limit does not refuse them; the n-th capture records the n-th `parts`."""
     opened: list[str] = []
     monkeypatch.setattr(browser, "USERNS_LIMIT", tmp_path / "no-userns-limit")
     monkeypatch.setattr(
-        browser, "capture", functools.partial(fake_capture, opened=opened)
+        browser, "capture", functools.partial(fake_capture, opened=opened, parts=parts)
     )
     return opened
 
@@ -217,3 +229,29 @@ def test_look_prepare_gives_each_route_group_its_own_capture_name(
     for name in names:
         assert (root / f".hard-eng/browser/{name}-390.png").is_file()
     assert len(opened) == 2
+
+
+def test_look_prepare_prints_every_drifted_part_at_every_width_and_stops_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = route_plans(tmp_path / "work", ("/account", "/settings"))
+    clear_ci(monkeypatch)
+    drifted = (two_parts(12, 4, "/account"), two_parts(16, 12, "/settings"))
+    opened = fake_browser(tmp_path, monkeypatch, drifted)
+    command = ["prepare", "--url", "http://127.0.0.1:9", "--host", "claude"]
+
+    assert look.look_main(root, command) == 1
+    out = capsys.readouterr().out
+    assert len(opened) == 2
+    assert out.count("look prepare:") == 1
+    lines = re.findall(r"draw the same part \((\w+)\) with (.+?) at (\d+) px", out)
+    assert sorted(lines) == sorted(
+        (name, lengths, str(width))
+        for width in browser.WIDTHS
+        for name, lengths in (
+            ("Name", "padding 12 against 16"),
+            ("Total", "gap 4 against 12"),
+        )
+    )
