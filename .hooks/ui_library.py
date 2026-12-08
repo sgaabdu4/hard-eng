@@ -65,6 +65,28 @@ def library_parts(name: str, text: str) -> list[str]:
     return []
 
 
+LANGUAGES = {".dart": "Dart", ".swift": "native", ".kt": "native"}
+
+
+def parts_by_language(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
+    found: dict[str, dict[str, list[str]]] = {}
+    for name, text in sorted(files.items()):
+        language = LANGUAGES.get(name[name.rfind(".") :], "web")
+        for part in dict.fromkeys(library_parts(name, text)):
+            found.setdefault(language, {}).setdefault(part, []).append(name)
+    return found
+
+
+def part_findings(files: dict[str, str]) -> list[str]:
+    by_language = parts_by_language(files)
+    return [
+        f"UI library: {len(names)} library files hold a part named {part} ({', '.join(names)}). Merge them into one part or rename one"
+        for language in sorted(by_language)
+        for part, names in sorted(by_language[language].items())
+        if len(names) > 1
+    ] + role_findings([part for parts in by_language.values() for part in parts])
+
+
 def _layout_role_of(part: str) -> str | None:
     best: tuple[int, str] | None = None
     for role, words in LAYOUT_ROLES.items():
@@ -131,21 +153,21 @@ def read_index(text: str) -> dict[str, dict[str, str]]:
     return found
 
 
-def read_index_layers(text: str) -> dict[str, str]:
-    layers: dict[str, str] = {}
-    layer = ""
+def read_index_layers(text: str) -> dict[tuple[str, str], str]:
+    layers: dict[tuple[str, str], str] = {}
+    section = layer = ""
     for line in text.splitlines():
-        if INDEX_SECTION.match(line):
-            layer = ""
+        if section_heading := INDEX_SECTION.match(line):
+            section, layer = section_heading[1].strip("`"), ""
         elif heading := INDEX_LAYER.match(line):
             layer = heading[1]
         elif (row := INDEX_ROW.match(line)) and layer:
-            layers[row[1]] = layer
+            layers[section, row[1]] = layer
     return layers
 
 
 def _part_meta(
-    texts: dict[str, str], entry: str, old_layers: dict[str, str]
+    texts: dict[str, str], entry: str, old_layers: dict[tuple[str, str], str]
 ) -> dict[str, tuple[str, list[str]]]:
     from ui_atomic import part_layer, part_variants
 
@@ -156,7 +178,7 @@ def _part_meta(
         variants = part_variants(text)
         for part in library_parts(name, text):
             if part not in meta:
-                layer = old_layers.get(part) or part_layer(name, part, text)
+                layer = old_layers.get((entry, part)) or part_layer(name, part, text)
                 meta[part] = (layer, variants)
     return meta
 
@@ -165,7 +187,7 @@ def index_text(
     texts: dict[str, str],
     library: list[str],
     old: dict[str, dict[str, str]],
-    old_layers: dict[str, str] | None = None,
+    old_layers: dict[tuple[str, str], str] | None = None,
 ) -> str:
     from ui_atomic import LAYERS
 

@@ -16,9 +16,8 @@ from ui_library import (
     base_element_hits,
     box_findings,
     index_findings,
-    library_parts,
+    part_findings,
     read_index_layers,
-    role_findings,
 )
 from ui_raw import (
     COLOUR_STEP,
@@ -422,12 +421,9 @@ def ui_findings_whole(
         for name in owned
         if compared_token_file(name, owned[name], ui_paths)
     ]
-    parts = [
-        part
-        for name, text in owned.items()
-        if inside(name, library)
-        for part in library_parts(name, text)
-    ]
+    library_files = {
+        name: text for name, text in owned.items() if inside(name, library)
+    }
     judged = judged_names(root, texts, ui_paths)
     gaps = token_findings(
         texts.get(DESIGN_NAME),
@@ -452,7 +448,7 @@ def ui_findings_whole(
         setting_findings(root, texts, ui_paths, library)
         + library_covers_screens(root, texts, ui_paths, library)
         + coverage_findings(root, texts, ui_paths)
-        + role_findings(parts)
+        + part_findings(library_files)
         + index_findings(owned, library)
         + mixed_token_note(owned, ui_paths, gaps)
         + gaps
