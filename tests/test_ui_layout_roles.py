@@ -343,6 +343,24 @@ def test_a_frame_in_each_language_and_pages_built_on_the_frame_give_no_role_find
                 f"{DART}loading_page.dart": LOADING_PAGE,
             },
         ),
+        (
+            "named constructor",
+            {
+                f"{DART}app_page.dart": APP_PAGE,
+                f"{DART}wide_page.dart": dart_page(
+                    "WidePage", "AppPage.wide(child: child)"
+                ),
+            },
+        ),
+        (
+            "generic",
+            {
+                f"{DART}app_page.dart": APP_PAGE,
+                f"{DART}list_page.dart": dart_page(
+                    "ListPage", "AppPage<Order>(child: child)"
+                ),
+            },
+        ),
     ):
         assert frame_lines(tmp_path / case.replace(" ", "-"), files) == [], case
 
