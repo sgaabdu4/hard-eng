@@ -47,7 +47,7 @@ from plans import (
     split_rule_line,
     usability_rules,
 )
-from project_files import keep
+from project_files import keep, keeping
 from ui_measure import ITEM_KINDS
 
 MAX_SCOPE_BYTES = 4000
@@ -821,6 +821,7 @@ def with_plan(
         record["decisions"] = decisions
 
 
+@keeping("records")
 def look_command(root: Path, argv: list[str]) -> int:
     from look_passes import branch_point, read_notice, with_passes
     from look_records import (
