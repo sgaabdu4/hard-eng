@@ -367,13 +367,20 @@ def _valid_ring_box(box: object) -> dict[str, int] | None:
     return {"x": x, "y": y, "w": w, "h": h} if w > 0 and h > 0 else None
 
 
-def confirmed_ring_boxes(root: Path | None, digest: str) -> list[dict[str, int]]:
-    """Confirmed `--ring` pixel boxes from a `.hard-eng/browser` record matching `digest`."""
+def capture_records(root: Path | None) -> list[dict[str, object]]:
+    """The `.hard-eng/browser` capture records, read once; none without a root."""
     if root is None:
         return []
     from ui_proof import browser_record_files
 
-    for _, item in browser_record_files(root):
+    return [item for _, item in browser_record_files(root)]
+
+
+def confirmed_ring_boxes(
+    captures: list[dict[str, object]], digest: str
+) -> list[dict[str, int]]:
+    """Confirmed `--ring` pixel boxes from the capture record matching `digest`."""
+    for item in captures:
         if item.get("sha256") != digest or not isinstance(
             raw := item.get("ring_boxes"), list
         ):
@@ -386,24 +393,22 @@ def confirmed_ring_boxes(root: Path | None, digest: str) -> list[dict[str, int]]
 
 def recorded_measured(root: Path | None, digest: str) -> dict[str, object] | None:
     """The measured values that a `.hard-eng/browser` record holds for the image with this digest."""
-    if root is None:
-        return None
-    from ui_proof import browser_record_files
+    return measured_of(capture_records(root), digest)
 
-    for _, item in browser_record_files(root):
+
+def measured_of(
+    captures: list[dict[str, object]], digest: str
+) -> dict[str, object] | None:
+    for item in captures:
         values = item.get("measured")
         if item.get("sha256") == digest and isinstance(values, dict):
             return cast(dict[str, object], values)
     return None
 
 
-def capture_note(root: Path | None, digest: str) -> str:
-    """The size of the image and of the screen it was taken on, from the `.hard-eng/browser` record with this digest."""
-    if root is None:
-        return ""
-    from ui_proof import browser_record_files
-
-    for _, item in browser_record_files(root):
+def capture_note(captures: list[dict[str, object]], digest: str) -> str:
+    """The size of the image and of the screen it was taken on, from the capture record with this digest."""
+    for item in captures:
         image, screen = item.get("image_height"), item.get("viewport_height")
         if item.get("sha256") == digest and isinstance(image, int) and screen:
             steps = item.get("steps")
@@ -416,9 +421,9 @@ def capture_note(root: Path | None, digest: str) -> str:
     return ""
 
 
-def recorded_values(root: Path | None, digest: str) -> str:
+def recorded_values(captures: list[dict[str, object]], digest: str) -> str:
     """The measured facts of the image with this digest, by element, with what each check covered."""
-    values = recorded_measured(root, digest)
+    values = measured_of(captures, digest)
     return measured_text(values) if values else ""
 
 
@@ -488,16 +493,17 @@ def image_inputs(
     names: list[str],
     digests: list[str],
 ) -> tuple[dict[str, list[dict[str, int]]], dict[str, str], dict[str, str]]:
-    """The ring boxes, the measured values and the capture notes that the reviewer reads for each image."""
+    """The ring boxes, the measured values and the capture notes that the reviewer reads for each image, from one read of the capture records."""
+    captures = capture_records(root)
     ringed: dict[str, list[dict[str, int]]] = {}
     values: dict[str, str] = {}
     notes: dict[str, str] = {}
     for name, digest in zip(names, digests, strict=True):
-        if boxes := confirmed_ring_boxes(root, digest):
+        if boxes := confirmed_ring_boxes(captures, digest):
             ringed[name] = boxes
-        if text := recorded_values(root, digest):
+        if text := recorded_values(captures, digest):
             values[name] = text
-        if note := capture_note(root, digest):
+        if note := capture_note(captures, digest):
             notes[name] = note
     return ringed, values, notes
 
