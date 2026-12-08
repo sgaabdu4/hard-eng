@@ -67,6 +67,8 @@ def _declarations(name: str) -> re.Pattern[str] | None:
 
 
 def library_parts(name: str, text: str) -> list[str]:
+    if ".stories." in name:
+        return []
     if name.endswith(FILE_PARTS):
         return [name.rsplit("/", 1)[-1].rsplit(".", 1)[0]]
     pattern = _declarations(name)
@@ -189,10 +191,8 @@ def _row_key(part: str, name: str | None) -> str:
     return f"{part} in {name}" if name else part
 
 
-def indexed_layer(
-    layers: dict[tuple[str, str], str], entry: str, part: str, name: str
-) -> str | None:
-    return layers.get((entry, _row_key(part, name))) or layers.get((entry, part))
+def row_value(rows: dict[str, str], part: str, name: str) -> str:
+    return rows.get(_row_key(part, name)) or rows.get(part) or ""
 
 
 def _entry_rows(texts: dict[str, str], names: list[str]) -> dict[str, tuple[str, str]]:
@@ -227,16 +227,17 @@ def read_index(text: str) -> dict[str, dict[str, str]]:
     return found
 
 
-def read_index_layers(text: str) -> dict[tuple[str, str], str]:
-    layers: dict[tuple[str, str], str] = {}
+def read_index_layers(text: str) -> dict[str, dict[str, str]]:
+    layers: dict[str, dict[str, str]] = {}
     section = layer = ""
     for line in text.splitlines():
         if section_heading := INDEX_SECTION.match(line):
             section, layer = section_heading[1].strip("`"), ""
+            layers[section] = {}
         elif heading := INDEX_LAYER.match(line):
             layer = heading[1]
-        elif (row := INDEX_ROW.match(line)) and layer:
-            layers[section, _row_key(row[1], row[2])] = layer
+        elif (row := INDEX_ROW.match(line)) and layer and section:
+            layers[section][_row_key(row[1], row[2])] = layer
     return layers
 
 
@@ -244,7 +245,7 @@ def index_text(
     texts: dict[str, str],
     library: list[str],
     old: dict[str, dict[str, str]],
-    old_layers: dict[tuple[str, str], str] | None = None,
+    old_layers: dict[str, dict[str, str]] | None = None,
 ) -> str:
     from ui_atomic import LAYERS, part_layer, part_variants
 
@@ -255,10 +256,12 @@ def index_text(
         grouped: dict[str, list[str]] = {layer: [] for layer in LAYERS}
         for key, (part, name) in sorted(_entry_rows(texts, names).items()):
             text = texts[name]
-            layer = prior_layers.get((entry, key)) or part_layer(name, part, text)
+            layer = row_value(prior_layers.get(entry, {}), part, name) or part_layer(
+                name, part, text
+            )
             if name not in variants:
                 variants[name] = part_variants(text)
-            use = old.get(entry, {}).get(key, "")
+            use = row_value(old.get(entry, {}), part, name)
             place = f" in `{name}`" if key != part else ""
             suffix = (
                 f" (variants: {', '.join(variants[name])})" if variants[name] else ""
