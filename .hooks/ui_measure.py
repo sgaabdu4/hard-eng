@@ -895,12 +895,40 @@ def checkout_state(root: Path) -> dict[str, object]:
     return {"commit": commit, "dirty": screen_dirty(root, commit)}
 
 
-def _route_without_emails(route: str) -> str:
+def _public_pairs(text: str) -> str:
+    from urllib.parse import unquote
+
+    from env_config_values import is_secret_key, is_secret_value
+
+    return "&".join(
+        pair
+        for pair in text.split("&")
+        if not is_secret_key((unquote((parts := pair.partition("="))[0]),))
+        and not is_secret_value(unquote(parts[2]))
+    )
+
+
+def _without_secret_pairs(route: str) -> str:
+    before, _, fragment = route.partition("#")
+    path, _, query = before.partition("?")
+    query = _public_pairs(query) if query else ""
+    if "?" in fragment:
+        view, _, pairs = fragment.partition("?")
+        pairs = _public_pairs(pairs)
+        fragment = f"{view}?{pairs}" if pairs else view
+    elif "=" in fragment and not fragment.startswith("/"):
+        fragment = _public_pairs(fragment)
+    return path + (f"?{query}" if query else "") + (f"#{fragment}" if fragment else "")
+
+
+def recorded_route(route: str) -> str:
     import re
     from urllib.parse import unquote
 
     from browser import EMAIL
 
+    if "?" in route or "#" in route:
+        route = _without_secret_pairs(route)
     plain = unquote(route)
     return re.sub(EMAIL, "[hidden]", plain) if re.search(EMAIL, plain) else route
 
@@ -922,7 +950,7 @@ def write_record(
         "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
         "width": width,
         "findings": findings,
-        "route": _route_without_emails(route),
+        "route": recorded_route(route),
         **checkout_state(root),
     }
     if ring_boxes:
