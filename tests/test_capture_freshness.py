@@ -796,3 +796,25 @@ def test_a_commit_that_git_does_not_know_is_asked_once_in_a_check(
         assert not any(capture_fresh.capture_current(root, r, head) for r in records)
     assert len(records) == 6
     assert [command[:2] for command in asked] == [["git", "diff"]]
+
+
+def test_a_ready_check_reads_the_design_documents_of_a_commit_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture, _, _ = full_ship(tmp_path, monkeypatch)
+    other_records(fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip())
+    asked: list[tuple[str, str]] = []
+    body, known = look._design_body, look.known
+
+    def counted_body(root: Path, name: str, revision: str) -> str:
+        asked.append((name, revision))
+        return body(root, name, revision)
+
+    def counted_known(root: Path, commit: str) -> bool:
+        asked.append(("commit", commit))
+        return known(root, commit)
+
+    monkeypatch.setattr(look, "_design_body", counted_body)
+    monkeypatch.setattr(look, "known", counted_known)
+    ready(fixture.root, fixture)
+    assert asked and len(asked) == len(set(asked))
