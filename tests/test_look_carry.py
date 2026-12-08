@@ -329,6 +329,21 @@ def test_a_carried_record_reads_the_browser_records_of_the_evidence_checkout(
     assert look_records.record_files(snapshot, new, snapshot) == []
 
 
+def test_a_check_that_keeps_its_records_carries_by_the_capture_folder_it_reads(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+    from project_files import keeping
+    from ui_proof import captures_from
+
+    _, _, new = clean_look_then_new_head(tmp_path, project, plan=True, measured=True)
+    (tmp_path / "kept").mkdir()
+    with keeping("records"):
+        assert [r["head"] for _, r in look_records.record_files(project, new)] == [new]
+        with captures_from(tmp_path / "kept"):
+            assert look_records.record_files(project, new) == []
+
+
 def findings_answer(images: int, rule: str, text: str) -> str:
     rules = [
         f"- {name}: {f'Fail — image-1.png: {text} Fix: change it.' if name == rule else 'Pass — looked at it'}"
