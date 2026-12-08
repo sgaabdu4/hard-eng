@@ -350,7 +350,7 @@ def bun_waiting(directory: Path, recursive: bool) -> Callable[[str], bool]:
         age = f"--minimum-release-age={int(WAIT.total_seconds())}"
         done = subprocess.run(
             ["bun", "update", *(["-r"] if recursive else []), "--latest", name]
-            + ["--dry-run", age],
+            + ["--dry-run", age, "--ignore-scripts"],
             cwd=directory,
             capture_output=True,
             text=True,
