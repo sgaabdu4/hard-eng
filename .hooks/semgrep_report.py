@@ -269,7 +269,7 @@ def semgrep_complete(
 
 
 def scan_times(path: Path) -> dict[str, float]:
-    """The seconds that Semgrep spent on each file, from the timing targets of its report."""
+    """The seconds that Semgrep spent on each file, from the timing targets of its report: a retry keeps the first scan's targets."""
     return {
         target["path"]: target["run_time"]
         for target in json.loads(path.read_text())["time"]["targets"]
@@ -290,7 +290,7 @@ def validate_semgrep(path: Path, directory: Path | None = None) -> None:
     failed_on_time_outs()
     times = scan_times(path)
     listed = ", ".join(
-        f"{name} (scan time {times[name]:.1f} s)" if name in times else name
+        f"{name} ({times[name]:.1f} s in the first scan)" if name in times else name
         for name in names
     )
     raise ValueError(
