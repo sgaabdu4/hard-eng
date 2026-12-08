@@ -409,9 +409,30 @@ def test_a_missing_journeys_line_and_another_plan_fault_are_named_in_one_run(
         f"features/a/PLAN.md: {MISSING}",
         str(alone.value),
     ]
-    (repository / "features/a/PLAN.md").rename(repository / "features/c.md")
-    (repository / "features/c").mkdir()
-    (repository / "features/c.md").rename(repository / "features/c/PLAN.md")
-    with pytest.raises(ValueError) as stopped:
+    (repository / "features/a").rename(repository / "features/c")
+    _plan(repository, UNIT_ROW, JOURNEY, folder="features/d")
+    with pytest.raises(ValueError) as later:
         plans.validate_plans(repository, base="HEAD", stage="Ready")
-    assert str(stopped.value) == str(alone.value)
+    assert str(later.value).splitlines() == [
+        str(alone.value),
+        f"features/c/PLAN.md: {MISSING}",
+    ]
+
+
+def test_a_hook_run_stops_at_its_first_plan_fault(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from plan_parent import each_stage
+
+    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "stop"])
+    staged: list[Path] = []
+
+    def faulty(path: Path) -> str:
+        staged.append(path)
+        raise ValueError(f"{path}: fault")
+
+    with pytest.raises(ValueError, match="^a: fault$"):
+        each_stage([Path("a"), Path("b")], faulty, "")
+    assert staged == [Path("a")]
