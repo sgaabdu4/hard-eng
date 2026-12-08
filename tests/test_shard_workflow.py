@@ -326,8 +326,13 @@ def test_a_workflow_from_before_the_fallow_report_step_gains_it(
     import shards
 
     template = WORKFLOW_TEMPLATE.read_text()
-    step = template[template.index("      - name: Keep the Fallow report") :]
-    old = template.replace(step, "")
+    old = template
+    for name in (
+        "Restore the record of passed gates",
+        "Save the record of passed gates",
+    ):
+        old = old.replace(step_text(old, name), "")
+    old = old.replace(old[old.index("      - name: Keep the Fallow report") :], "")
     config = suite_config(None)
     path = tmp_path / "project" / OLD_PATH
     path.parent.mkdir(parents=True)
