@@ -823,6 +823,31 @@ def test_each_command_that_checks_ui_evidence_reads_each_record_file_once(
     assert reads == dict.fromkeys(map(str, files), 1)
 
 
+def test_a_ready_check_checks_each_carried_look_record_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import look_records
+
+    fixture, _, _ = full_ship(tmp_path, monkeypatch)
+    other_records(fixture.root, git(fixture.root, "rev-parse", "HEAD~1").strip())
+    checked: list[str] = []
+    real = look_records.carried_record
+
+    def counted(
+        root: Path,
+        head: str,
+        record: dict[str, object],
+        evidence: Path | None = None,
+        design_rev: str = "",
+    ) -> dict[str, object] | None:
+        checked.append(json.dumps(record["images"]))
+        return real(root, head, record, evidence, design_rev)
+
+    monkeypatch.setattr(look_records, "carried_record", counted)
+    ready(fixture.root, fixture)
+    assert checked and len(checked) == len(set(checked))
+
+
 def test_a_commit_that_git_does_not_know_is_asked_once_in_a_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
