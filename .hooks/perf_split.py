@@ -5,6 +5,8 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import Gate, Group
 
+BUN_IGNORE = "--path-ignore-patterns"
+
 
 def performance_paths(directory: Path, group: Group) -> list[str]:
     """Package-relative files and folders that the performance gates run, read from their commands and package scripts."""
@@ -75,7 +77,25 @@ def left_out_of_bun(
     arguments = resolved_arguments(command, directory, group)
     if arguments[:2] != ["bun", "test"] or "&&" in arguments:
         return None
-    return [*command, *(f"--path-ignore-patterns={path}" for path in paths)]
+    if not any(argument.startswith(BUN_IGNORE) for argument in arguments):
+        paths = [*bunfig_ignores(directory), *paths]
+    return [*command, *(f"{BUN_IGNORE}={path}" for path in paths)]
+
+
+def bunfig_ignores(directory: Path) -> list[str]:
+    """The `[test] pathIgnorePatterns` of the bunfig.toml in the folder Bun runs in; Bun drops that list when the command line has one of these flags."""
+    import tomllib
+
+    try:
+        found = tomllib.loads((directory / "bunfig.toml").read_text())["test"][
+            "pathIgnorePatterns"
+        ]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    patterns = [found] if isinstance(found, str) else found
+    if not isinstance(patterns, list):
+        return []
+    return [pattern for pattern in patterns if isinstance(pattern, str)]
 
 
 def left_out_of_dart(
