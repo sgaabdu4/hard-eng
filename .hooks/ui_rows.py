@@ -88,8 +88,12 @@ const opensOf = (action, row) => {
   const href = action.tagName === "A" ? action.getAttribute("href") : null;
   return href && !/^(#|javascript:)/.test(href) ? href : null;
 };
+const NAVIGATION = "nav,header,footer,[role=navigation],[role=menu],[role=menubar],[role=tablist],[role=toolbar]";
 const showsCue = (action, row) => {
-  if (action.tagName === "A" && getComputedStyle(action).textDecorationLine.includes("underline")) return true;
+  if (action.tagName === "A") {
+    const link = getComputedStyle(action);
+    if (link.textDecorationLine.includes("underline") || link.color !== getComputedStyle(row).color) return true;
+  }
   if (cueGlyph.test(row.innerText || "")) return true;
   const box = row.getBoundingClientRect(), middle = box.left + box.width / 2, rtl = getComputedStyle(row).direction === "rtl";
   return [...row.querySelectorAll("svg,img,[aria-hidden=true],[role=img]")].some((d) => {
@@ -102,7 +106,7 @@ const bareRows = new Map();
 for (const row of ownControls.keys()) {
   const action = actionOf(row);
   const opens = action && row.parentElement ? opensOf(action, row) : null;
-  if (!opens || showsCue(action, row)) continue;
+  if (!opens || row.closest(NAVIGATION) || showsCue(action, row)) continue;
   if (!bareRows.has(row.parentElement)) bareRows.set(row.parentElement, []);
   bareRows.get(row.parentElement).push({ row, opens });
 }
