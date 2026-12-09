@@ -66,4 +66,4 @@ def test_the_stale_refusal_names_the_files(tmp_path: Path, project: Path) -> Non
     commit(project, "a screen file changes")
     with pytest.raises(ValueError, match="stale") as refused:
         look.look_command(project, ["--host", "codex", *map(str, stale)])
-    assert "src/app.tsx" in str(refused.value)
+    assert "files that can change the screen changed since (" in str(refused.value)

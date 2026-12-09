@@ -671,7 +671,7 @@ def stale_problem(
     root: Path, images: list[Path], digests: list[str], head: str
 ) -> str | None:
     """Each input image that is a stale copy: its digest has `.hard-eng/browser` capture records and none that counts at the head (see `capture_fresh.capture_current`). An image with no record is a mockup or a native screen and stays allowed."""
-    from capture_fresh import capture_current
+    from capture_fresh import capture_current, not_current_reason
     from ui_proof import browser_record_files
 
     records = [record for _, record in browser_record_files(root)]
@@ -695,7 +695,7 @@ def stale_problem(
         )
         taken = str(old.get("commit", ""))[:12]
         stale.append(
-            f"{image} is a stale copy of the capture {old['image']} taken at {taken}, not at the head; {use}"
+            f"{image} is a stale copy of the capture {old['image']} taken at {taken}, not at the head{not_current_reason(root, old, head)}; {use}"
         )
     return "; ".join(stale) or None
 
