@@ -486,11 +486,11 @@ def counted_change(root: Path, base: str | None) -> Record | None:
 
 
 def settled_run(root: Path, run: Callable[[], object]) -> None:
-    """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none."""
+    """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none; the adopt after a waiting mark runs them all."""
     base = refuse_new_debt(root, None)
     before = counted_change(root, base)
     current = before if conflicted(root) else load_record(root)
-    if current is not None and not current.gates and before:
+    if current is not None and not current.gates and before and not before.pending:
         return
     before = worktree(root)
     run()
@@ -591,7 +591,7 @@ def derived(
 
     groups, ran = run
     gates, refused, left_out = recorded_gates(
-        root, groups, *found, None if limit is None else limit.gates
+        root, groups, *found, None if limit is None or limit.pending else limit.gates
     )
     if refused and head is None:
         return Record(gates, {}), refused, left_out
