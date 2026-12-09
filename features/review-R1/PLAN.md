@@ -48,6 +48,7 @@ Deliverables: None
 
 Owners: #940 `.hooks/challenge.py` (`reviewed_by`, `announce`, `shipping_note`), `.hooks/challenge_carry.py` (`carry_to`, `clean_start`, `_settled_in_code`), `.hooks/challenge_host.py` (`finished`, `shown`); #955 `.hooks/challenge_carry.py`; #1004 `.hooks/challenge.py` (`review`, `failure_kind`, `challenge`) and the runner `.hooks/process_group.py`; #1012 `.agents/skills/he/semgrep/performance.yaml` (the JSON column rule near line 11107) and `tests/fixtures/performance/schema.sql.txt`; #1014 `.hooks/bloat_audit.py` (`_resolve_js_spec`) and `tests/test_bloat_audit.py`. Every owner matches the brief; none is in the list of files held by branches in flight.
 Same cause: `challenge_carry.py` also reads `tsconfig.json` aliases for its import check; it is a different job (it decides a carry) and stays.
+Same cause: the stop hook's notice that the plan is Draft while other files changed repeats on every stop of this build. The one cause is that the plan stays Draft until the task owner's second reader has run on it (brief: "I run the second reader on your plan; do not run one yourself."). It occurs at each stop in this checkout and nowhere else; no code or test is at fault. The row clears when the reader's result is on the `Reviewer:` line and the task owner sets the status.
 Single source: the model name comes from the existing role profile (`role_config(reviewer, "reasoning", ...)`), not a new table.
 
 ## Decisions + authorization
