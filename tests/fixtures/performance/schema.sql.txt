@@ -66,9 +66,12 @@ SELECT NEW.raw_user_meta_data ->> 'name', settings ->> 'theme' FROM users;
 SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e WHERE e ->> 'method' = 'mfa';
 SELECT 1 FROM jsonb_array_elements((SELECT auth.jwt()) -> 'amr') AS e WHERE e ->> 'method' = 'mfa';
 -- ruleid: json-column
-SELECT 1 FROM jsonb_array_elements(settings -> 'amr') e WHERE e ->> 'method' = 'mfa';
+SELECT 1 FROM jsonb_array_elements(settings -> 'amr') e;
 -- ruleid: json-column
 SELECT jsonb_path_exists(settings, '$.theme') FROM users;
 -- ruleid: json-column
 SELECT 1 FROM users u, jsonb_array_elements(u.settings) e;
 SELECT 1 FROM jsonb_array_elements('[]') e;
+SELECT 1 FROM jsonb_array_elements(NEW.raw_app_meta_data -> 'roles') r WHERE r ->> 'kind' = 'admin';
+-- ruleid: json-column
+SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE e ->> 'method' = 'mfa' AND u.settings ->> 'x' = '1';
