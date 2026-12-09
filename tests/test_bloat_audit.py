@@ -517,3 +517,68 @@ def test_bloat_audit_linear_performance_on_synthetic_repo(tmp_path: Path) -> Non
     assert elapsed < 5.0, f"synthetic 120-module audit took {elapsed:.2f}s"
     assert report["counts"]["test_only_modules"] == 0
     assert report["counts"]["thin_wrapper_modules"] == 120
+
+
+def _test_only(files: dict[str, str], tmp_path: Path) -> list[str]:
+    report = bloat_audit.audit_repository(_repo(tmp_path, files))
+    return [item["path"] for item in report["test_only_modules"]]
+
+
+def _alias_package(
+    tsconfig: str | None, folder: str = "packages/app", name: str = "b"
+) -> dict[str, str]:
+    files = {
+        f"{folder}/package.json": '{"name": "app"}\n',
+        f"{folder}/src/a.ts": f'import {{ value }} from "@/{name}";\nexport const a = value;\n',
+        f"{folder}/src/{name}.test.ts": f'import {{ value }} from "./{name}";\nconsole.log(value);\n',
+        f"{folder}/src/{name}.ts": "export const value = 1;\n",
+        "web/page.ts": 'import { a } from "../packages/app/src/a";\nexport const p = a;\n',
+    }
+    if tsconfig is not None:
+        files[f"{folder}/tsconfig.json"] = tsconfig
+    return files
+
+
+def test_an_alias_import_in_a_package_folder_resolves_from_that_package(
+    tmp_path: Path,
+) -> None:
+    mapped = '{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}\n'
+    assert _test_only(_alias_package(mapped), tmp_path) == []
+
+
+def test_an_alias_import_follows_the_package_tsconfig_mapping_and_falls_back_to_its_src(
+    tmp_path: Path,
+) -> None:
+    files = _alias_package('{"compilerOptions": {"paths": {"@/*": ["lib/*"]}}}\n')
+    files["packages/app/lib/b.ts"] = files.pop("packages/app/src/b.ts")
+    files["packages/app/lib/b.test.ts"] = files.pop("packages/app/src/b.test.ts")
+    assert _test_only(files, tmp_path / "mapped") == []
+    assert _test_only(_alias_package(None), tmp_path / "package-only") == []
+
+
+def test_an_alias_import_never_resolves_into_another_package(tmp_path: Path) -> None:
+    files = _alias_package('{"compilerOptions": {"paths": {"@/*": ["src/*"]}}}\n')
+    files["packages/app/src/a.ts"] = files["packages/app/src/a.ts"].replace(
+        "@/b", "@/c"
+    )
+    files["packages/other/package.json"] = '{"name": "other"}\n'
+    files["packages/other/src/c.ts"] = "export const value = 2;\n"
+    files["packages/other/src/c.test.ts"] = (
+        'import { value } from "./c";\nconsole.log(value);\n'
+    )
+    assert _test_only(files, tmp_path) == [
+        "packages/app/src/b.ts",
+        "packages/other/src/c.ts",
+    ]
+
+
+def test_an_alias_import_in_the_repo_root_still_resolves_from_src(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "src/a.ts": 'import { value } from "@/b";\nexport const a = value;\n',
+        "src/b.ts": "export const value = 1;\n",
+        "src/b.test.ts": 'import { value } from "./b";\nconsole.log(value);\n',
+        "web/page.ts": 'import { a } from "../src/a";\nexport const p = a;\n',
+    }
+    assert _test_only(files, tmp_path) == []
