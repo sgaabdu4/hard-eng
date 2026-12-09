@@ -47,6 +47,18 @@ BOXES = {
         0,
     ),
     "a-scroll-box-whose-rows-all-fit": (page(150, SCROLL, 2), 0),
+    "a-box-under-half-the-window-that-shows-exactly-two-whole-rows": (
+        list_box("height:120px;overflow-y:auto"),
+        0,
+    ),
+    "a-box-under-half-the-window-that-shows-one-whole-row-and-a-half": (
+        list_box("height:90px;overflow-y:auto"),
+        0,
+    ),
+    "a-box-under-half-the-window-that-cuts-its-first-row": (
+        list_box("height:45px;overflow-y:auto"),
+        1,
+    ),
     "a-squeezed-box-with-a-wrapper-around-its-list": (
         f"<div style='{COLUMN}'>{cards(290)}<div style='{SCROLL}'><div>{list_box('')}</div></div></div>",
         1,
