@@ -39,6 +39,7 @@ NEVER_RULES = frozenset({"HE-NO-SWITCH-OFF", "CI secret upload", "CI mise token"
 PRS = 10
 ADOPT = "`python3 .hooks/hard-eng.py adopt`"
 HIT_PLACE = re.compile(r"(\S+?):(\d+)(?!\d)")
+CONFLICT_MARK = re.compile(r"(?m)^(?:<{7}|={7}|>{7})(?: |$)")
 MISSING_SUITE = "HE-PERFORMANCE-SUITE"
 SKIPPED_PERFORMANCE = "Performance tests must not be skipped"
 PERFORMANCE_REPORTS = frozenset(
@@ -321,9 +322,20 @@ def parse(debt: object) -> Record:
     )
 
 
+def conflicted(root: Path) -> bool:
+    path = root / DEBT_FILE
+    return path.is_file() and bool(CONFLICT_MARK.search(path.read_text()))
+
+
 def load_record(root: Path) -> Record | None:
     path = root / DEBT_FILE
-    return parse(read_project_file(path, root)) if path.is_file() else None
+    if not path.is_file():
+        return None
+    if conflicted(root):
+        raise ValueError(
+            f"{DEBT_FILE} holds merge conflict marks; run {ADOPT} to rebuild it from the base, then `git add {DEBT_FILE}`"
+        )
+    return parse(read_project_file(path, root))
 
 
 def base_record(root: Path, base: str) -> Record | None:
@@ -522,8 +534,9 @@ def counted_change(root: Path, base: str | None) -> Record | None:
 def settled_run(root: Path, run: Callable[[], object]) -> None:
     """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none."""
     base = refuse_new_debt(root, None)
-    current = load_record(root)
-    if current is not None and not current.gates and counted_change(root, base):
+    before = counted_change(root, base)
+    current = before if conflicted(root) else load_record(root)
+    if current is not None and not current.gates and before:
         return
     before = worktree(root)
     run()
@@ -586,7 +599,7 @@ def record(
     base = default_branch_point(root)
     before = None if base is None else base_record(root, base)
     updating = base is not None and update_change(root, base)
-    head = load_record(root)
+    head = before if conflicted(root) else load_record(root)
     limit = None if head is None or updating else head
     gates, refused, left_out = recorded_gates(
         root, groups, failed, outputs, None if limit is None else limit.gates
