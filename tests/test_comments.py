@@ -970,13 +970,11 @@ def noop_gates_root(runner: ModuleType) -> Path:
     return root
 
 
-def test_quick_check_runs_the_switch_off_guard(
-    runner: ModuleType, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_quick_check_runs_the_switch_off_guard(runner: ModuleType) -> None:
     root = noop_gates_root(runner)
     (root / "app.py").write_text("x = 1  # no" + "qa\n")
-    assert runner.check(quick=True, base="HEAD") == 1
-    assert re.search(OFF, capfd.readouterr().err)
+    with pytest.raises(ValueError, match=OFF):
+        runner.check(quick=True, base="HEAD")
 
 
 def test_quick_check_runs_the_decision_staleness_guard(runner: ModuleType) -> None:

@@ -838,12 +838,15 @@ class RuleFindings(ValueError):
 def checked_rules(
     root: Path, base: str | None, screens: bool, quick: bool, stage: str | None
 ) -> tuple[set[str], list[str]]:
-    """#1074: rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file and a bad base stop first."""
+    """#1074: in the full check, rule findings and debt problems wait until the gates have run; only an unreadable gate or debt file and a bad base stop first. The quick check stops at once."""
     from comments import validate_rules
 
-    refused = shrink_problems(root, base, not quick)
+    if quick:
+        require_shrink(root, base, full=False)
+        return validate_rules(root, base, screens, full=False, stage=stage), []
+    refused = shrink_problems(root, base, True)
     try:
-        changed = validate_rules(root, base, screens, full=not quick, stage=stage)
+        changed = validate_rules(root, base, screens, full=True, stage=stage)
     except RuleFindings as found:
         return found.changed, [*refused, str(found)]
     return changed, refused
