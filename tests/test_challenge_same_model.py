@@ -3,7 +3,7 @@
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from unittest.mock import Mock
 
 import challenge
 import challenge_carry
@@ -135,16 +135,10 @@ def test_a_whole_run_measures_the_size_of_the_change_once_beside_an_earlier_same
     same_model_review(branch, tmp_path, monkeypatch)
     (branch / "extra.py").write_text("value = 7\n")
     commit(branch, "fix")
-    measured: list[Path] = []
-    real = change_size._resolve_change
-
-    def counted(*args: Any, **kwargs: Any) -> Any:
-        measured.append(branch)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(change_size, "_resolve_change", counted)
+    measured = Mock(wraps=change_size._resolve_change)
+    monkeypatch.setattr(change_size, "_resolve_change", measured)
     same_model_review(branch, tmp_path, monkeypatch)
-    assert len(measured) == 1
+    assert measured.call_count == 1
 
 
 def test_a_review_by_another_agent_of_a_big_change_is_still_an_earlier_review(
