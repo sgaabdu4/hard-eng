@@ -233,6 +233,36 @@ def scripts(**named: str) -> dict[str, str]:
             True,
             id="missing-extends",
         ),
+        pytest.param(
+            {"../.fallowrc.json": COVERAGE_MAP},
+            FALLOW["command"],
+            True,
+            id="parent-map",
+        ),
+        pytest.param(
+            {
+                "../.fallowrc.json": COVERAGE_MAP,
+                "fallow.toml": "[health]\nmaxCrap = 30\n",
+            },
+            FALLOW["command"],
+            False,
+            id="nearer-settings",
+        ),
+        pytest.param(
+            {"fallow.toml": "[health]\nmaxCrap = 30\n", ".fallowrc.json": COVERAGE_MAP},
+            FALLOW["command"],
+            True,
+            id="first-settings-name",
+        ),
+        pytest.param(
+            {
+                ".fallowrc.json": '{"health": {"maxCrap": 30}}',
+                "fallow.toml": '[health]\ncoverage = "coverage/coverage-final.json"\n',
+            },
+            FALLOW["command"],
+            False,
+            id="ignored-settings-name",
+        ),
         pytest.param(scripts(**{"check:fallow": SCAN}), RUN, False, id="script"),
         pytest.param(
             scripts(**{"check:fallow": f"bun test --coverage && {SCAN}"}),
