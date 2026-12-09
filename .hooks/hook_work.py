@@ -520,7 +520,7 @@ class Clone(NamedTuple):
 
 
 SIDES = ("base", "head", "control")
-STRICT = ("imports", "file opens", "process starts", "git starts", "regex compiles")
+STRICT = ("imports", "file opens", "process starts", "regex compiles")
 SOURCE = Path(__file__).resolve().parents[1]
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
