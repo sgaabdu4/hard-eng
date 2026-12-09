@@ -909,10 +909,6 @@ def main() -> int:
         "--help",
     } & set(sys.argv[1:]):
         return pre_push()
-    if sys.argv[1:2] == ["hook-work"]:
-        from hook_work import main as hook_work_main
-
-        return hook_work_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(apply=False, merge=True)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -933,7 +929,7 @@ def main() -> int:
         )
     )
     impacts.add_argument("--base", required=True)
-    from deliver import DELIVER_COMMANDS, add_deliver_commands
+    from deliver import add_deliver_commands
 
     add_deliver_commands(commands.add_parser)
     add_text_commands(commands.add_parser)
@@ -959,6 +955,30 @@ def main() -> int:
     from agent_hooks import handle_event
 
     return handle_event(ROOT, args.command, args.agent)
+
+
+DELIVER_COMMANDS = frozenset(
+    {
+        "adopt",
+        "bloat-audit",
+        "bug-audit",
+        "challenge",
+        "env-config",
+        "local-stack",
+        "ship",
+        "gap-issue",
+        "ci-usage",
+        "hot-paths",
+        "live-change",
+        "tool-pins",
+        "shard-times",
+        "pr-text",
+        "text-walls",
+        "ui-library",
+        "e2e-cleanup",
+        "e2e-tag",
+    }
+)
 
 
 def run() -> None:
