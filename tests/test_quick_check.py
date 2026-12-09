@@ -169,27 +169,110 @@ def test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage(
     assert capsys.readouterr().out == ""
 
 
+SCAN = " ".join(FALLOW["command"])
+RUN = ["bun", "run", "check:fallow"]
+
+
+def scripts(**named: str) -> dict[str, str]:
+    return {"package.json": json.dumps({"scripts": named})}
+
+
 @pytest.mark.parametrize(
     ("files", "command", "left"),
     [
-        ({}, FALLOW["command"], False),
-        ({"fallow.toml": "[health]\nmaxCrap = 30\n"}, FALLOW["command"], False),
-        ({".fallowrc.json": COVERAGE_MAP}, FALLOW["command"], True),
-        (
+        pytest.param({}, FALLOW["command"], False, id="plain"),
+        pytest.param(
+            {"fallow.toml": "[health]\nmaxCrap = 30\n"},
+            FALLOW["command"],
+            False,
+            id="other-settings",
+        ),
+        pytest.param(
+            {".fallowrc.json": COVERAGE_MAP}, FALLOW["command"], True, id="settings-map"
+        ),
+        pytest.param(
             {"ci/fallow.json": COVERAGE_MAP},
             [*FALLOW["command"], "-c", "ci/fallow.json"],
             True,
+            id="named-config",
         ),
-        ({".fallowrc.json": '{"extends": ["./base.json"]}'}, FALLOW["command"], True),
-        ({}, ["bun", "run", "check:fallow"], True),
-    ],
-    ids=[
-        "plain",
-        "other-settings",
-        "settings-map",
-        "named-config",
-        "extends",
-        "script",
+        pytest.param(
+            {
+                ".fallowrc.json": '{"extends": ["./base.json"]}',
+                "base.json": '{"extends": "./root.json"}',
+                "root.json": '{"health": {"maxCrap": 30}}',
+            },
+            FALLOW["command"],
+            False,
+            id="local-extends",
+        ),
+        pytest.param(
+            {
+                ".fallowrc.json": '{"extends": ["./base.json"]}',
+                "base.json": COVERAGE_MAP,
+            },
+            FALLOW["command"],
+            True,
+            id="extends-map",
+        ),
+        pytest.param(
+            {".fallowrc.json": '{"extends": ["https://example.com/fallow.json"]}'},
+            FALLOW["command"],
+            True,
+            id="remote-extends",
+        ),
+        pytest.param(
+            {".fallowrc.json": '{"extends": ["npm:@example/fallow-config"]}'},
+            FALLOW["command"],
+            True,
+            id="unread-npm-extends",
+        ),
+        pytest.param(
+            {".fallowrc.json": '{"extends": ["./base.json"]}'},
+            FALLOW["command"],
+            True,
+            id="missing-extends",
+        ),
+        pytest.param(scripts(**{"check:fallow": SCAN}), RUN, False, id="script"),
+        pytest.param(
+            scripts(**{"check:fallow": f"bun test --coverage && {SCAN}"}),
+            RUN,
+            False,
+            id="script-after-tests",
+        ),
+        pytest.param(
+            scripts(**{"check:fallow": "bun run scan", "scan": SCAN}),
+            RUN,
+            False,
+            id="script-run-step",
+        ),
+        pytest.param(
+            scripts(
+                **{"check:fallow": f"{SCAN} --coverage coverage/coverage-final.json"}
+            ),
+            RUN,
+            True,
+            id="script-flag",
+        ),
+        pytest.param(
+            {**scripts(**{"check:fallow": SCAN}), ".fallowrc.json": COVERAGE_MAP},
+            RUN,
+            True,
+            id="script-settings-map",
+        ),
+        pytest.param(
+            scripts(**{"check:fallow": "node scripts/fallow.js"}),
+            RUN,
+            True,
+            id="script-unread",
+        ),
+        pytest.param(
+            scripts(**{"check:fallow": "bun run a", "a": "bun run b", "b": SCAN}),
+            RUN,
+            True,
+            id="script-two-steps",
+        ),
+        pytest.param({}, RUN, True, id="script-missing"),
     ],
 )
 def test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file(
