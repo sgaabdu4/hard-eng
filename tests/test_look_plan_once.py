@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -23,10 +24,10 @@ def test_a_plan_commit_during_a_review_does_not_void_it(
     commit(project, "inputs")
     images = make_images(project, 1)
     install_agent(tmp_path, "claude", 1, good_answer(1))
-    real = look.run_first_reviewer
+    real: Callable[..., object] = look.run_first_reviewer
 
     def reviewed_while_the_plan_changes(*arguments: object) -> object:
-        found = real(*arguments)  # type: ignore[arg-type]
+        found = real(*arguments)
         plan_file.write_text(full_plan("A KPI board with two cards."))
         commit(project, "the plan changes during the review")
         return found

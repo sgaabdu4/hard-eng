@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 from conftest import commit
@@ -47,7 +48,8 @@ def test_a_cross_page_clash_sends_no_picture(
     record, reviewer_ran = look_two_pages(tmp_path, project, (12, 16))
     assert not reviewer_ran
     assert record["outcome"] == "findings"
-    assert all(item["read"] is False for item in record["images"])  # type: ignore[attr-defined]
+    pictures = cast(list[dict[str, object]], record["images"])
+    assert all(item["read"] is False for item in pictures)
     assert "draw the same part" in capsys.readouterr().out
 
 

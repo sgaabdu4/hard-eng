@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -659,11 +660,11 @@ def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
     pruned = valid.with_name("1" * 40 + "-" + valid.stem.rpartition("-")[2] + ".json")
     pruned.write_text(valid.read_text())
     calls: list[list[str]] = []
-    real = look_branch.subprocess.run
+    real: Callable[..., object] = look_branch.subprocess.run
 
     def counting(arguments: list[str], *rest: object, **keywords: object) -> object:
         calls.append(arguments)
-        return real(arguments, *rest, **keywords)  # type: ignore[call-overload]
+        return real(arguments, *rest, **keywords)
 
     monkeypatch.setattr(look_branch.subprocess, "run", counting)
 
