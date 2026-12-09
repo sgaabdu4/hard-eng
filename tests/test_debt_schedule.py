@@ -146,8 +146,10 @@ def test_an_update_during_the_schedule_starts_a_schedule_for_its_lines(
 def test_adopt_drops_fixed_rule_lines_and_counts_the_pr(project: Path) -> None:
     updated(project)
     commit(project, "Update Hard Eng")
+    (project / "build.log").write_text("left by a tool\n")
     assert debt.record(project, [], set(), {}) == 0
     assert schedules(project) == [(2, 0)]
+    (project / "build.log").unlink()
     git(project, "switch", "-qc", "work")
     marked(project, "app/blog/[slug]/page2.py", 1)
     assert debt.record(project, [], set(), {}) == 0
