@@ -66,7 +66,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base develop `56d49ad07`, rebased onto `8bcc92833` (types-pyyaml only), then onto `f30768a5c` (the speed PR) with no conflict. The failing tests came first in their own commits and failed on it for the reasons above.
+Evidence: Base develop `56d49ad07`, rebased onto `8bcc92833` (types-pyyaml only), then onto `f30768a5c` (the speed PR), then onto `6dd7517de` (a UI drift change with no shared file), each with no conflict. The failing tests came first in their own commits and failed on it for the reasons above.
 Execution: one builder; failing tests first in their own commit, then one fix commit per fault. Review round 1 found the Fallow settings and script forms; their failing tests and fix followed the same order. The task owner's rulings widened the kept forms (scripts, local `extends`) and asked for the parent-folder walk; each came with failing tests first. The gate choice moved to a new `gate_choice.py` and back to `reports.py`, so no new module loads in the Stop hook's check; both moves land with the rebase merge.
 
 ## Risks + recovery
