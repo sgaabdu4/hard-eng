@@ -10,42 +10,29 @@ import gate_config
 import pytest
 import test_shards
 import update
-from conftest import commit, git
-from gate_config import SOURCE_FILE, Gate
+from conftest import git
+from gate_config import DEBT_FILE, Gate, Group
 from test_basic_mode import no_provisioning
-from test_debt_update import answers
+from test_debt_update import answers, ci_update
 from test_shards import LOG_HOOKS, log_lines, pytest_group, serve, shard_gate
-from update_runner import UPDATE_BRANCH
 
 shard_project = test_shards.shard_project
 LAYOUTS = [(None, [None]), (None, ["rest"]), (2, ["1", "2", "rest", "merge"])]
 
 
-def gates(count: Path, shards: int | None, changed: bool) -> list[Gate]:
+def gates(count: Path, shards: int | None) -> list[Gate]:
     mark = f"import pathlib; p = pathlib.Path({str(count)!r}); p.write_text((p.read_text() if p.exists() else '') + 'x')"
     lint: Gate = {
         "name": "lint",
         "role": "lint",
         "command": [sys.executable, "-c", mark],
     }
-    tests = shard_gate(shards)
-    if changed:
-        lint["command"] = [*lint["command"], "changed"]
-        tests["command"] = [*tests["command"], "-q"]
-    return [lint, tests]
+    return [lint, shard_gate(shards)]
 
 
-def update_project(root: Path, count: Path, shards: int | None) -> str:
-    def configure(changed: bool) -> None:
-        (root / "hard-eng.gates.json").write_text(
-            json.dumps(
-                {
-                    "packages": [pytest_group(".", gates(count, shards, changed))],
-                    "shared": [],
-                }
-            )
-        )
-
+def update_project(
+    root: Path, monkeypatch: pytest.MonkeyPatch, groups: list[Group]
+) -> str:
     (root / "pyproject.toml").unlink()
     line = {"executed_lines": [1], "summary": {"covered_lines": 1, "num_statements": 1}}
     covered = {"files": {"lib.py": line}}
@@ -54,19 +41,13 @@ def update_project(root: Path, count: Path, shards: int | None) -> str:
     (root / "pytest.ini").write_text(
         "[pytest]\ntestpaths = tests\npython_files = test_*.py check_*.py\n"
     )
-    configure(changed=False)
-    git(root, "config", "user.name", "Fixture")
-    git(root, "config", "user.email", "fixture@example.invalid")
-    (root / ".hooks").mkdir()
-    (root / ".hooks/hard-eng-source.json").write_text("{}")
-    (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
-    (root / ".hooks/tool_setup.py").write_text("TOOL_VERSIONS: dict[str, str] = {}\n")
-    base = commit(root, "pins")
-    git(root, "branch", "-f", "main", "HEAD")
-    git(root, "switch", "-qc", UPDATE_BRANCH)
-    (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
-    configure(changed=True)
-    commit(root, "Update Hard Eng")
+    base = ci_update(root, monkeypatch, False)
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": groups, "shared": []})
+    )
+    (root / DEBT_FILE).unlink()
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "Update Hard Eng", "--amend")
     return base
 
 
@@ -80,13 +61,10 @@ def test_each_ci_layout_judges_an_update_in_one_job_and_runs_each_gate_once(
     jobs: list[str | None],
 ) -> None:
     count = tmp_path_factory.mktemp("runs") / "count.txt"
-    base = update_project(shard_project, count, shards)
-    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(update, "check_scaffold_update", answers(False))
+    groups = [pytest_group(".", gates(count, shards))]
+    base = update_project(shard_project, monkeypatch, groups)
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
-    groups = [pytest_group(".", gates(count, shards, changed=True))]
     monkeypatch.setattr(gate_config, "load_groups", serve(groups))
     calls: list[str | None] = []
     adopt = runner.adopt

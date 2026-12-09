@@ -585,8 +585,11 @@ def check_scope(command: str) -> str:
         return "part"
     if "--shard" not in words[:-1]:
         return ""
-    value = words[words.index("--shard") + 1]
-    return value if value in {"rest", "merge"} else "part"
+    return shard_scope(words[words.index("--shard") + 1])
+
+
+def shard_scope(shard: str | None) -> str:
+    return "" if shard is None else shard if shard in {"rest", "merge"} else "part"
 
 
 def job_always_runs(name: object, jobs: dict[object, object]) -> bool:

@@ -450,6 +450,15 @@ def judge_later(root: Path, base: str) -> bool:
     return False
 
 
+def judging_job(shard: str | None) -> bool:
+    """The one CI job of each layout that judges an update PR: the check with no --shard, else `rest`, which runs every gate but the sharded tests gates."""
+    if shard is None:
+        return True
+    from ci_jobs import shard_scope
+
+    return shard_scope(shard) == "rest"
+
+
 def judged_late(
     adopt: Callable[..., int],
     failed: list[str],
@@ -457,12 +466,12 @@ def judged_late(
     root: Path,
     base: str | None,
 ) -> bool:
-    """The deferred judge of this check's update PR, after its own run and never in a numbered test shard; the check reports its own failed gates."""
+    """The deferred judge of this check's update PR, after its own run; the check reports its own failed gates."""
     asked, LATE[:] = LATE[:], []
-    if str(shard).isdecimal() or asked != [(root, base)]:
+    if asked != [(root, base)]:
         return False
     kept = list(failed)
-    AFTER_RUN.append(True)
+    AFTER_RUN.append(shard == "rest")
     try:
         return bool(adopt(judged=base))
     finally:

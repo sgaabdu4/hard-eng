@@ -150,6 +150,10 @@ def update_run(
                     "checks": [*installs, *[g for g in checks if g not in installs]],
                 }
             )
+    if AFTER_RUN and AFTER_RUN[0]:
+        from shards import shard_groups
+
+        return shard_groups(kept, "rest")
     return kept
 
 
