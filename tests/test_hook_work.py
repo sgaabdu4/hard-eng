@@ -264,36 +264,31 @@ def test_one_more_of_a_counted_kind_gives_no_and_raises_its_own_row(
         assert verdicts(lines)["session"][0] == "no", lines
 
 
-@pytest.mark.parametrize(
-    "counter", ["imports", "file opens", "process starts", "regex compiles"]
-)
-def test_the_verdict_allows_no_extra_of_a_strict_counter(counter: str) -> None:
+def counts_answer(head: dict[str, int]) -> str:
+    """`yes` or `no`: the counts verdict for a head of these counts against a base and a control of ten each."""
     counts = dict.fromkeys(hook_work.COUNTS, 10)
-    same = {"base": [dict(counts)] * 2, "head": [dict(counts)] * 2}
-    same["control"] = [dict(counts)] * 2
-    more = {**same, "head": [{**counts, counter: 11}] * 2}
-    for held, answer in ((same, "yes"), (more, "no")):
-        counted = {
-            side: [{**run, "exit": 0, "outcome": "0"} for run in runs]
-            for side, runs in held.items()
-        }
-        bests = [{"base": 10.0, "head": 10.0, "control": 10.0}]
-        assert hook_work.verdict("x", counted, bests).split(";")[0].endswith(answer)
-
-
-def test_a_git_start_in_place_of_another_start_is_no_more_work() -> None:
-    counts = dict.fromkeys(hook_work.COUNTS, 10)
-    held = {
-        "base": [dict(counts)] * 2,
-        "head": [{**counts, "git starts": 11}] * 2,
-        "control": [dict(counts)] * 2,
-    }
+    held = {"base": [counts] * 2, "head": [head] * 2, "control": [counts] * 2}
     counted = {
         side: [{**run, "exit": 0, "outcome": "0"} for run in runs]
         for side, runs in held.items()
     }
     bests = [{"base": 10.0, "head": 10.0, "control": 10.0}]
-    assert hook_work.verdict("x", counted, bests).split(";")[0].endswith("yes")
+    said = hook_work.verdict("x", counted, bests).split(";")[0]
+    return "yes" if said.endswith("yes") else "no"
+
+
+@pytest.mark.parametrize(
+    "counter", ["imports", "file opens", "process starts", "regex compiles"]
+)
+def test_the_verdict_allows_no_extra_of_a_strict_counter(counter: str) -> None:
+    counts = dict.fromkeys(hook_work.COUNTS, 10)
+    assert counts_answer(counts) == "yes"
+    assert counts_answer({**counts, counter: 11}) == "no"
+
+
+def test_a_git_start_in_place_of_another_start_is_no_more_work() -> None:
+    counts = dict.fromkeys(hook_work.COUNTS, 10)
+    assert counts_answer({**counts, "git starts": 11}) == "yes"
 
 
 def test_calls_may_differ_inside_the_spread_of_two_copies_of_the_base() -> None:
