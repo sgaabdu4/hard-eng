@@ -848,3 +848,42 @@ def test_disjoint_js_with_declared_external_dep_and_root_rust_still_carry(
         },
     )
     assert carries(branch, monkeypatch, capsys)
+
+
+def test_a_clean_review_of_a_long_branch_carries_across_many_unrelated_base_commits(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for number in range(3):
+        write_parts(branch, {f"src/part{number}.py": f"value = {number}\n"})
+        commit(branch, f"part {number}")
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    for number in range(10):
+        on_main(
+            branch,
+            {f"src/other{number}.py": f"x = {number}\n", f"docs/n{number}.md": "n\n"},
+            f"base {number}",
+        )
+    git(branch, "rebase", "-q", "main")
+    new = git(branch, "rev-parse", "HEAD")
+    assert new != head
+    code, shown = asked(branch, monkeypatch, capsys)
+    assert code == 0
+    assert f"Carried from the clean review at {head}" in shown
+    assert challenge_host.finished(branch, new)["carried_from"] == head
+
+
+def test_a_review_does_not_carry_when_the_base_changed_another_part_of_a_file_of_the_change(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = "".join(f"line{number} = {number}\n" for number in range(30))
+    on_main(branch, {"shared.py": lines}, "seed")
+    git(branch, "rebase", "-q", "main")
+    write_parts(branch, {"shared.py": lines.replace("line0 = 0", "line0 = 100")})
+    head = commit(branch, "edit the top")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    on_main(branch, {"shared.py": lines.replace("line29 = 29", "line29 = 290")}, "end")
+    git(branch, "rebase", "-q", "main")
+    assert not carries(branch, monkeypatch, capsys)
