@@ -770,7 +770,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         stale_problem,
         with_owner_lines,
     )
-    from look_skipped import measured_fails, with_skipped
+    from look_skipped import measured_fails, old_findings, with_skipped
 
     started = time.monotonic()
     args = _parse_look_args(argv)
@@ -806,7 +806,8 @@ def look_command(root: Path, argv: list[str]) -> int:
         )
         if notice:
             print(notice.format(count=len(pending)))
-    skipped = measured_fails(root, head, [d for d in digests if d not in covered])
+    old = old_findings(root, head, point, images, digests)
+    skipped = measured_fails(root, head, [d for d in digests if d not in covered], old)
     sent = [
         i for i, d in zip(images, digests, strict=True) if d not in covered | skipped
     ]
@@ -845,6 +846,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             head,
             digests,
             rules,
+            old,
         )
         with_passes(root, record, head, {d for d in digests if d not in covered}, base)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
