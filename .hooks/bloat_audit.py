@@ -462,9 +462,12 @@ class _AtAliases:
     def _prefixes(self, key: str, head: str) -> tuple[str, ...]:
         mapped: list[str] = []
         if key in self.tsconfigs:
+            from untrusted_input import jsonc_config
+
             try:
-                options = json.loads(
-                    (self.root / key / "tsconfig.json").read_text(errors="replace")
+                name = f"{key}/tsconfig.json".removeprefix("/")
+                options = jsonc_config(
+                    name, (self.root / name).read_text(errors="replace")
                 )["compilerOptions"]
                 base = options.get("baseUrl", ".")
                 for target in options["paths"][f"{head}*"]:
@@ -483,11 +486,9 @@ def _resolve_js_spec(
     if spec.startswith((".", "/")):
         parent = PurePosixPath(rel).parent
         joined = PurePosixPath(os.path.normpath((parent / spec).as_posix())).as_posix()
-    elif spec.startswith(("@/", "~/")):
+    elif aliases is not None and spec.startswith(("@/", "~/")):
         bare = spec[2:]
-        for prefix in (
-            REPO_PREFIXES if aliases is None else aliases.prefixes(rel, spec[:2])
-        ):
+        for prefix in aliases.prefixes(rel, spec[:2]):
             if hit := _match_js_candidate(f"{prefix}{bare}", all_files):
                 return hit
         return None
