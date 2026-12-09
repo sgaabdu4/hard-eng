@@ -91,3 +91,43 @@ def test_a_critique_moves_past_a_reviewer_that_opened_no_pictures(
     )
     assert code == 0
     assert codex_log.exists()
+
+
+def first_run_delays_codex(
+    tmp_path: Path, project: Path
+) -> tuple[list[Path], Path, Path]:
+    """Codex is the one other agent and opens no picture, so the first run delays it; returns the images and the logs of codex and of the fresh claude session."""
+    images = make_images(project, 1)
+    codex_log = install_agent(tmp_path, "codex", 0, good_answer(1))
+    claude_log = install_agent(tmp_path, "claude", 1, good_answer(1))
+    first = run_look(project, "claude", images)
+    assert first["skipped"] == ["not done: codex opened no pictures"]
+    codex_log.unlink()
+    claude_log.unlink()
+    return images, codex_log, claude_log
+
+
+def test_a_delayed_one_other_agent_runs_after_the_fresh_session_of_the_next_run(
+    tmp_path: Path, project: Path
+) -> None:
+    images, codex_log, claude_log = first_run_delays_codex(tmp_path, project)
+    second = run_look(project, "claude", images, ["--all"])
+    assert second["reviewer"] == "claude"
+    assert "skipped" not in second
+    assert claude_log.exists()
+    assert not codex_log.exists()
+
+
+def test_a_delayed_other_agent_runs_first_again_once_its_delay_ends(
+    tmp_path: Path, project: Path
+) -> None:
+    from challenge import common_dir, delay_path
+
+    images, codex_log, _ = first_run_delays_codex(tmp_path, project)
+    path = delay_path(common_dir(project))
+    saved = json.loads(path.read_text())
+    saved["codex"]["time"] -= 601
+    path.write_text(json.dumps(saved))
+    third = run_look(project, "claude", images, ["--all"])
+    assert third["skipped"] == ["not done: codex opened no pictures"]
+    assert codex_log.exists()
