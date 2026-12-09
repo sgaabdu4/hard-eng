@@ -134,7 +134,9 @@ def test_a_dirty_update_branch_worktree_is_not_scanned(
     assert Path(other / DEBT_FILE).read_text().startswith(WAITING_HEAD)
 
 
-def gate_setup(root: Path, ruff: str, rules: str, tests: list[str]) -> None:
+def gate_setup(
+    root: Path, ruff: str, rules: str, tests: list[str], actionlint: str = "1.0.0"
+) -> None:
     config = {
         "version": 1,
         "shared": [
@@ -143,6 +145,7 @@ def gate_setup(root: Path, ruff: str, rules: str, tests: list[str]) -> None:
                 "command": ["uvx", "semgrep@latest", "scan", "--config=.agents/r.yaml"],
             },
             {"name": "secrets", "command": ["gitleaks", "dir", "."]},
+            {"name": "actions", "command": ["node", "run.mjs", "actionlint"]},
         ],
         "packages": [
             {
@@ -157,7 +160,12 @@ def gate_setup(root: Path, ruff: str, rules: str, tests: list[str]) -> None:
     }
     (root / "hard-eng.gates.json").write_text(json.dumps(config))
     (root / ".hooks").mkdir(exist_ok=True)
-    pins = {"ruff": ruff, "biome": "2.0.0", "gitleaks": "8.0.0"}
+    pins = {
+        "ruff": ruff,
+        "biome": "2.0.0",
+        "gitleaks": "8.0.0",
+        "actionlint": actionlint,
+    }
     (root / ".hooks/tool_setup.py").write_text(
         f"TOOL_VERSIONS: dict[str, str] = {pins!r}\n"
     )
@@ -170,9 +178,10 @@ def test_only_gates_whose_entry_tool_pin_or_named_config_changed_are_changed(
 ) -> None:
     gate_setup(repository, "0.1.0", "rules: []\n", ["pytest"])
     base = commit(repository, "gates")
-    gate_setup(repository, "0.2.0", "rules: [one]\n", ["pytest", "-q"])
+    gate_setup(repository, "0.2.0", "rules: [one]\n", ["pytest", "-q"], "1.1.0")
     commit(repository, "release")
     assert debt_update.changed_gate_keys(repository, base) == {
+        "./actions",
         "./security",
         "app/lint",
         "app/tests",
