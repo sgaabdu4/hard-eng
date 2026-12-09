@@ -617,6 +617,9 @@ def record(
         new.schedules = before.schedules
     elif before is not None:
         new.schedules = before.counted()
+    elif base is None and head is not None:
+        new.schedules = head.schedules
+        print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
     return written(root, new, +left_out)
 
 
