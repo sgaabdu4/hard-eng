@@ -199,6 +199,30 @@ def test_a_large_look_whose_keys_alone_are_over_the_limit_keeps_every_key_in_the
     assert "Settings row 599 for account 5" not in message
 
 
+def test_the_file_only_fallback_still_refuses_an_item_that_names_no_key_of_its_image(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look import judged_rule_names
+
+    images = heavy_images(project, 6)
+    rules = [
+        "- Design system: Fail — image-1.png: Missing row [size] Fix: bigger"
+        if name == "Design system"
+        else f"- {name}: Pass — looked at it"
+        for name in judged_rule_names()
+    ]
+    pictures = [f"Image image-{number}.png: a card" for number in range(1, 7)]
+    answer = "\n".join([*rules, *pictures, "VERDICT: findings"])
+    log = install_agy(tmp_path, 6, answer)
+    record = run_look(project, "agy", images)
+    message = kept(log)
+    assert "measured.txt" in message
+    assert "Settings row 599 for account 5" not in message
+    assert str(record["outcome"]).startswith(
+        "not done: `image-1.png: Missing row [size]` names no key of that image"
+    )
+
+
 def text_rows(project: Path, count: int, rows: int) -> list[Path]:
     """`count` images that each have `rows` measured text elements with their own names."""
     import ui_measure
@@ -244,8 +268,10 @@ def test_a_63_image_look_keeps_the_key_list_in_the_prompt_and_the_values_in_the_
     log = install_agy(tmp_path, 63, good_answer(63))
     message = sent_with_file(project, images, log)
     for number in range(63):
-        for row in (0, 39):
-            assert f"Settings row {row} for account {number}" in message
+        for row in range(40):
+            key = f"Settings row {row} for account {number}"
+            assert key in message
+            assert key in seen[0]
     assert "14 px" not in message
     assert "14 px" in seen[0]
 
