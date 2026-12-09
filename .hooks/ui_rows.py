@@ -86,8 +86,26 @@ const opensOf = (action, row) => {
   const pop = action.getAttribute("aria-haspopup");
   if (pop && pop !== "false") return pop === "true" ? "menu" : pop;
   const href = action.tagName === "A" ? action.getAttribute("href") : null;
-  return href && !/^(#|javascript:)/.test(href) ? href : null;
+  if (href && !/^(#|javascript:)/.test(href)) return href;
+  return ["aria-pressed", "aria-selected", "aria-current"].some((a) => action.hasAttribute(a) || row.hasAttribute(a)) ? paneBeside(row.parentElement) : null;
 };
+const panes = new Map();
+const paneBeside = (list) => {
+  if (!panes.has(list)) {
+    const side = list.getBoundingClientRect();
+    let found = null;
+    for (let host = list.parentElement, n = 0; host && !found && n < 4; host = host.parentElement, n++) {
+      found = [...host.querySelectorAll("section,article,main,[role=region],[role=tabpanel]")].find((p) => {
+        if (!(p.hasAttribute("aria-label") || p.hasAttribute("aria-labelledby")) || list.contains(p) || p.contains(list) || !shown(p)) return false;
+        const b = p.getBoundingClientRect();
+        return b.top < side.bottom && b.bottom > side.top;
+      }) || null;
+    }
+    panes.set(list, found && name(found));
+  }
+  return panes.get(list);
+};
+const stacked = (rows) => rows.every((r, i) => i === 0 || r.row.getBoundingClientRect().top >= rows[i - 1].row.getBoundingClientRect().bottom - 1);
 const NAVIGATION = "nav,header,footer,[role=navigation],[role=menu],[role=menubar],[role=tablist],[role=toolbar]";
 const showsCue = (action, row) => {
   if (action.tagName === "A") {
@@ -95,6 +113,8 @@ const showsCue = (action, row) => {
     if (link.textDecorationLine.includes("underline") || link.color !== getComputedStyle(row).color) return true;
   }
   if (cueGlyph.test(row.innerText || "")) return true;
+  const fill = bgOf(row);
+  if ([...row.querySelectorAll("*")].some((d) => d !== action && shown(d) && (d.innerText || "").trim() && opaque(bgOf(d)) && bgOf(d) !== fill && parseFloat(getComputedStyle(d).borderTopLeftRadius) > 0)) return true;
   const box = row.getBoundingClientRect(), middle = box.left + box.width / 2, rtl = getComputedStyle(row).direction === "rtl";
   return [...row.querySelectorAll("svg,img,[aria-hidden=true],[role=img]")].some((d) => {
     if (!shown(d)) return false;
@@ -110,7 +130,7 @@ for (const row of ownControls.keys()) {
   if (!bareRows.has(row.parentElement)) bareRows.set(row.parentElement, []);
   bareRows.get(row.parentElement).push({ row, opens });
 }
-for (const list of bareRows.values()) if (list.length > 1) found.push({ rule: "row-cue", at: name(list[0].row), opens: list[0].opens });
+for (const list of bareRows.values()) if (list.length > 1 && stacked(list)) found.push({ rule: "row-cue", at: name(list[0].row), opens: list[0].opens });
 """
 
 
