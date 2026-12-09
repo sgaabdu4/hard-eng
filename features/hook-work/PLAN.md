@@ -38,7 +38,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/hook_work.py` (the command: trees, clones, runs, verdict); `.hooks/hook_work_child.py` (the one process that runs an entry and counts); `.hooks/hard-eng.py` (the lazy branch); `.agents/skills/he/references/efficiency.md` (the text line).
-Same cause: the places that time a hook change by hand are builder scripts in scratch folders; no repository code does it. `tests/test_gate_speed.py` counts inside single tests and stays.
+Same cause: the Stop hook's repeat failure (Draft asks for Ready, Ready asks for a second reader) has one cause: the plan stage Ready needs the second reader, which the task owner starts (common builder rules, step 5), so the plan stays Draft with the reviewer blocker until then. The places that time a hook change by hand are builder scripts in scratch folders; no repository code does it. `tests/test_gate_speed.py` counts inside single tests and stays.
 Single source: The entry table (script, arguments, input) lives only in `hook_work.py`; the five counts live only in the child.
 Facts found while reading the code: `check` re-runs itself under `uv` when `yaml` is missing, which replaces the process and ends any in-process count, so the command asks for that runtime first (`tool_setup.ensure_python_runtime`); `gate_runner.ROOT` and the dispatcher read the project root from their own file path, so the child sets that root to the case clone and keeps every other file path in the archived tree; `sys.setprofile` covers one thread, so the child sets it for worker threads too; counts of file opens vary by about 150 between two runs of the same `check` because worker threads race, so the verdict allows the spread of the base and control runs.
 
