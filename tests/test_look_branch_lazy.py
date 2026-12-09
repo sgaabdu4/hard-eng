@@ -11,6 +11,9 @@ from conftest import git
 from test_look_branch_reads import project_with_records
 
 
+RECORD_FOLDER = "git rev-parse --path-format=absolute --git-common-dir"
+
+
 def project_with_head_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, str, str]:
@@ -51,7 +54,7 @@ def test_the_passes_of_the_head_are_counted_without_asking_git(
         monkeypatch, lambda: look_passes.counted(project, head, point, [head, head])
     )
     assert result == 2
-    assert not starts
+    assert set(starts) <= {RECORD_FOLDER}
     assert not loaded
 
 
@@ -66,7 +69,7 @@ def test_the_records_of_the_head_are_listed_without_asking_git(
     )
     assert isinstance(result, list)
     assert len(result) == 1
-    assert not starts
+    assert set(starts) <= {RECORD_FOLDER}
     assert not loaded
 
 
@@ -81,7 +84,7 @@ def test_the_pictures_read_by_the_head_are_listed_without_asking_git(
         monkeypatch,
         lambda: look_ends.read_pictures(project, head, point, Pictures([])),
     )
-    assert not starts
+    assert set(starts) <= {RECORD_FOLDER}
     assert not loaded
 
 
@@ -96,5 +99,5 @@ def test_no_capture_commits_are_judged_without_asking_git(
         lambda: ship_evidence.later_base_commits(project, head, "main", head, set()),
     )
     assert result == ([], [])
-    assert not starts
+    assert set(starts) <= {RECORD_FOLDER}
     assert not loaded

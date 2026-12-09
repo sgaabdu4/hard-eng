@@ -24,9 +24,11 @@ def branch_point(root: Path, head: str) -> str:
 
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
     """How many of these passes are reads on this branch: a commit of the branch of `head` (see `of_branch`) that is not `point` or before it."""
+    wanted = set(passes)
+    if wanted <= {head}:
+        return len(passes)
     from look_branch import branch_commits, held_by
 
-    wanted = set(passes)
     held = branch_commits(root, wanted, head)
     before = held_by(root, held, point) if point else set()
     return sum(commit in held and commit not in before for commit in passes)

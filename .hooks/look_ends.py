@@ -105,15 +105,15 @@ class Ends:
 
 def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Picture]:
     """The pictures that a run on this branch already read: an entry that its own run read, in a clean or findings record of a head after the branch point."""
-    from look_branch import held_by
-
     found: set[Picture] = set()
     records = [record for _, record in branch_records(root, head)]
-    before = (
-        held_by(root, {str(record["head"]) for record in records}, point)
-        if point
-        else set()
-    )
+    owners = {str(record["head"]) for record in records}
+    if point and owners - {head}:
+        from look_branch import held_by
+
+        before = held_by(root, owners, point)
+    else:
+        before = set()
     for record in records:
         if str(record["head"]) in before:
             continue
