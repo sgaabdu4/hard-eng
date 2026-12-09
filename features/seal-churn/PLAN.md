@@ -1,6 +1,6 @@
 # Test seal folders carry their owner and are removed when it is gone, and one test run installs its tools once
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no product user journey; this changes the test suite's own set
 ## Sources + coverage
 
 Sources: hard-eng issue #1033, read in full; the task owner's brief for #1033 (message 1 of seal-churn-1033-scratch/owner-messages.txt), read in full; the common builder rules file (COMMON-BUILDER-RULES.md, its Standing rulings of 9 Dec and its commands), read in full; the task owner's message 2 (rulings on the second reader's findings), read in full; the second reader's findings (reader1-findings.txt, 25 items in 4 lists), read in full; the task owner's message 3 (the review round, the reader install split and the head), read in full; the closing reader's findings (reader2-findings.txt), read in full; the task owner's message 4 (rulings on the closing reader's findings), read in full
-Reviewer: Pending
+Reviewer: second reader, 2 rounds (reader1-findings.txt and reader2-findings.txt in seal-churn-1033-scratch/reader/); round 2's five blocking items fixed in a52bb5c57 and checked by the task owner
 Deliverables: None
 
 - #1033 problem 1, `atexit` does not run when a signal kills the process, so the folder stays: In scope — A killed test run leaves its seal folder, and the next run removes it
@@ -62,8 +62,8 @@ Single source: the tool folder of a run is `conftest.session_tool_folder()`; the
 
 ## Decisions + authorization
 
-Blockers: The second reader has not run: under the builder rules the task owner starts it (`Reviewer: Pending`).
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
