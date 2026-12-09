@@ -154,6 +154,17 @@ def recorded_values(captures: Captures, digest: str) -> str:
     return measured_text(values) if values else ""
 
 
+def key_lines(frames: dict[str, dict[str, object] | None]) -> str:
+    """The key lines of each image that has measured values, by image name."""
+    from look_facts import key_text
+
+    return "\n".join(
+        f"{name}:\n{text}"
+        for name, frame in frames.items()
+        if frame and (text := key_text(frame))
+    )
+
+
 def image_inputs(
     root: Path | None,
     names: list[str],

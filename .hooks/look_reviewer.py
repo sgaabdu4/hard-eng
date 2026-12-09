@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from challenge import (
@@ -291,9 +292,15 @@ def opened_any(
     return bool(folder_proof(reviewer, result.stdout, folder)[0])
 
 
-def in_file(prompt: str, shown: str, replacement: str, text: str, folder: Path) -> str:
-    """The prompt with `shown`, its measured values, replaced by `replacement` when some reviewer would not read the prompt whole; the values go to `measured.txt` of the folder."""
+def in_file(
+    prompt: str,
+    shown: str,
+    text: str,
+    replacement: Callable[[], str],
+    folder: Path,
+) -> str:
+    """The prompt with `shown`, its measured values, replaced by `replacement()` when some reviewer would not read the prompt whole; the values `text` go to `measured.txt` of the folder."""
     if not shown or not any(too_long(host, prompt) for host in INPUT_BYTES):
         return prompt
     (folder / MEASURED_FILE).write_text(text)
-    return prompt.replace(shown, replacement)
+    return prompt.replace(shown, replacement())
