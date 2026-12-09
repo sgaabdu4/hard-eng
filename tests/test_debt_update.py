@@ -1,6 +1,7 @@
 """The update PR records the old findings that the new release finds before its push, in the update commit itself."""
 
 import json
+import re
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -344,3 +345,99 @@ def test_ci_impact_leaves_the_judge_to_the_check_step_of_the_checks_job(
     assert "proven=true" in capsys.readouterr().out
     runner.impact(base, shard="rest")
     assert "proven=true" not in capsys.readouterr().out
+
+
+def pinned_release(
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    moves: dict[str, str],
+) -> tuple[Path, str]:
+    source, target, _ = release
+    base = git(target, "rev-parse", "HEAD")
+    pins = source / ".hooks/tool_setup.py"
+    text = pins.read_text()
+    for tool, version in moves.items():
+        text, found = re.subn(f'"{tool}": "[0-9][^"]*"', f'"{tool}": "{version}"', text)
+        assert found == 1, tool
+    pins.write_text(text)
+    select_release(source, monkeypatch)
+    update.update(target)
+    (target / DEBT_FILE).unlink(missing_ok=True)
+    git(target, "add", "-A")
+    git(target, "commit", "-q", "--amend", "--no-edit")
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    return target, base
+
+
+def scanned(root: Path, base: str, groups: list[Group] | None = None) -> set[str]:
+    from gate_config import load_groups
+
+    run = debt_update.update_run(
+        root, load_groups(root) if groups is None else groups, base
+    )
+    return {f"{group['path']}/{gate['name']}" for group in run for gate in group["checks"]}
+
+
+def test_an_update_scan_runs_a_changed_coverage_reader_after_the_tests_gate_that_writes_its_coverage(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base = pinned_release(release, monkeypatch, {"fallow": "0.0.1"})
+    assert scanned(target, base) == {"./lockfile", "./tests", "./dead-code-duplicates"}
+
+
+def test_an_update_scan_leaves_out_freshness_as_the_update_pr_check_does(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base = pinned_release(release, monkeypatch, {"bun": "0.0.1"})
+    found = scanned(target, base)
+    assert "./freshness" not in found
+    assert {"./lockfile", "./tests", "./performance"} <= found
+
+
+def test_a_changed_gate_with_no_needs_runs_alone_with_its_package_lockfile_gate(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, base = pinned_release(release, monkeypatch, {"osv-scanner": "0.0.1"})
+    assert scanned(target, base) == {"./lockfile", "./vulnerabilities"}
+
+
+def dart_packages(root: Path, decimate: str) -> list[Group]:
+    def package(path: str, gate: dict[str, object], **more: object) -> Group:
+        install = {"name": "lockfile", "role": "lockfiles", "command": ["dart", "pub", "get"]}
+        return {"path": path, "language": "dart", **more, "checks": [install, gate]}
+
+    tests = {"name": "tests", "role": "tests", "command": ["dart", "test"]}
+    reader = {
+        "name": "dead-code",
+        "role": "dead-code-duplicates",
+        "command": ["dart-decimate", "check", "."],
+        "report": {"type": "dart-decimate"},
+    }
+    packages = [
+        package("app", reader, depends_on=["core"]),
+        package("core", tests),
+        package("tool", tests),
+    ]
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"version": 1, "shared": [], "packages": packages})
+    )
+    (root / ".hooks").mkdir(exist_ok=True)
+    (root / ".hooks/tool_setup.py").write_text(
+        f"TOOL_VERSIONS: dict[str, str] = {({'dart-decimate': decimate})!r}\n"
+    )
+    return [{"path": ".", "checks": []}, *packages]
+
+
+def test_an_update_scan_runs_the_tests_gate_of_a_reached_package_for_a_coverage_reader(
+    repository: Path,
+) -> None:
+    dart_packages(repository, "1.0.0")
+    base = commit(repository, "gates")
+    groups = dart_packages(repository, "1.1.0")
+    commit(repository, "release")
+    assert scanned(repository, base, groups) == {
+        "app/lockfile",
+        "app/dead-code",
+        "core/lockfile",
+        "core/tests",
+    }
