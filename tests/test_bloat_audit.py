@@ -593,3 +593,62 @@ def test_an_alias_import_reads_a_tsconfig_with_comments_and_trailing_commas(
     files["packages/app/lib/b.ts"] = files.pop("packages/app/src/b.ts")
     files["packages/app/lib/b.test.ts"] = files.pop("packages/app/src/b.test.ts")
     assert _test_only(files, tmp_path) == []
+
+
+def _extended_package(extends: object, base: dict[str, str]) -> dict[str, str]:
+    files = _alias_package(json.dumps({"extends": extends}))
+    files["packages/app/lib/b.ts"] = files.pop("packages/app/src/b.ts")
+    files["packages/app/lib/b.test.ts"] = files.pop("packages/app/src/b.test.ts")
+    files.update(base)
+    return files
+
+
+BASE_PATHS = json.dumps({"compilerOptions": {"paths": {"@/*": ["packages/app/lib/*"]}}})
+
+
+def test_an_alias_import_follows_the_paths_of_an_extended_tsconfig(
+    tmp_path: Path,
+) -> None:
+    for number, (extends, base) in enumerate(
+        [
+            ("../../tsconfig.base.json", {"tsconfig.base.json": BASE_PATHS}),
+            ("../../tsconfig.base", {"tsconfig.base.json": BASE_PATHS}),
+            (
+                ["../../tsconfig.old.json", "../../tsconfig.base.json"],
+                {
+                    "tsconfig.old.json": '{"compilerOptions": {"paths": {"@/*": ["packages/app/old/*"]}}}',
+                    "tsconfig.base.json": BASE_PATHS,
+                },
+            ),
+            (
+                "./tsconfig.mid.json",
+                {
+                    "packages/app/tsconfig.mid.json": '{"extends": "../../tsconfig.base.json"}',
+                    "tsconfig.base.json": BASE_PATHS,
+                },
+            ),
+        ]
+    ):
+        files = _extended_package(extends, base)
+        assert _test_only(files, tmp_path / str(number)) == [], extends
+
+
+def test_an_alias_import_prefers_the_paths_of_the_package_over_its_extended_tsconfig(
+    tmp_path: Path,
+) -> None:
+    files = _alias_package(
+        '{"extends": "../../tsconfig.base.json", "compilerOptions": {"paths": {"@/*": ["src/*"]}}}'
+    )
+    files["tsconfig.base.json"] = BASE_PATHS
+    files["packages/app/lib/b.ts"] = "export const other = 1;\n"
+    assert _test_only(files, tmp_path) == []
+
+
+def test_an_extends_cycle_or_a_missing_base_ends_the_lookup(tmp_path: Path) -> None:
+    cycle = _extended_package(
+        "./tsconfig.mid.json",
+        {"packages/app/tsconfig.mid.json": '{"extends": "./tsconfig.json"}'},
+    )
+    assert _test_only(cycle, tmp_path / "cycle") == ["packages/app/lib/b.ts"]
+    missing = _extended_package("../../absent.json", {})
+    assert _test_only(missing, tmp_path / "missing") == ["packages/app/lib/b.ts"]
