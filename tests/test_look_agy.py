@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import cast
 
 import look_reviewer
+import models
 import pytest
 from test_look import (
     FAKE_AGENT_START,
@@ -173,10 +174,29 @@ def heavy_images(project: Path, count: int) -> list[Path]:
     return images
 
 
+def test_a_large_look_keeps_agy_input_under_its_limit_with_the_measured_values_in_a_file(
+    tmp_path: Path, project: Path
+) -> None:
+    images = heavy_images(project, 6)
+    log = install_agy(tmp_path, 6, good_answer(6))
+    record = run_look(project, "agy", images)
+    assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
+    message = kept(log)
+    assert len(message.encode()) < models.INPUT_BYTES["agy"]
+    assert (
+        message
+        == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
+    )
+    assert "measured.txt" in message
+    assert "Settings row 599 for account 5" not in message
+    assert "measured.txt" in json.loads(log.read_text())["files"]
+
+
 @pytest.mark.parametrize("other", [False, True])
 def test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none(
-    tmp_path: Path, project: Path, other: bool
+    tmp_path: Path, project: Path, other: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(models, "INPUT_BYTES", {"agy": 20_000})
     images = heavy_images(project, 6)
     log = install_agy(tmp_path, 6, good_answer(6))
     if other:
