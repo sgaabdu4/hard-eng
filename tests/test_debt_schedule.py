@@ -336,3 +336,13 @@ def test_a_rule_that_fails_during_the_update_stops_it_with_its_name(
         "Hard Eng could not record this project's old findings: the rule "
         "real_clock_kinds raised RuntimeError: cannot read the test files"
     )
+
+
+def test_adopt_with_no_known_base_keeps_the_running_schedules(project: Path) -> None:
+    git(project, "branch", "-M", "trunk")
+    updated(project)
+    path = project / debt.DEBT_FILE
+    path.write_text(path.read_text().replace('"prs": 0', '"prs": 3'))
+    commit(project, "Update Hard Eng")
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 3)]
