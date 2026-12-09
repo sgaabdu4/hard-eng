@@ -77,14 +77,11 @@ def capture_reads(
     real = Path.read_text
 
     def counted(
-        path: Path,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
+        path: Path, encoding: str | None = None, errors: str | None = None
     ) -> str:
         if path.parent in folders:
             reads[str(path)] = reads.get(str(path), 0) + 1
-        return real(path, encoding, errors, newline)
+        return real(path, encoding, errors)
 
     monkeypatch.setattr(Path, "read_text", counted)
     return reads
