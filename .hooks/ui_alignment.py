@@ -126,7 +126,7 @@ for (const el of els) {
   const lead = blockButton ? (first && lineLead(el, first)) || kids.get(el).find((k) => info.get(k).b.width > 0) : null;
   const textLed = blockButton && !!first && !inFront(el, first);
   const left = textLed ? first.left : blockButton ? Math.min(lead ? info.get(lead).b.left : Infinity, first ? first.left : Infinity, b.right) : b.left;
-  addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, textLed, bleed: !blockButton && fullBleed(el) });
+  addItem(c, { el, kind: "box", left, right: b.right, top: b.top, bottom: b.bottom, field, first, textLed, paintLed: !!lead && box.has(lead), bleed: !blockButton && fullBleed(el) });
 }
 const lookOf = memo((el) => { const s = info.get(el).s; return el.tagName + "|" + s.borderLeft + "|" + s.borderTopLeftRadius + "|" + s.boxShadow; });
 const SCREEN_PX = innerHeight;
@@ -220,7 +220,7 @@ for (const items of itemsIn.values()) {
       if (!centredText(it.el)) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
       continue;
     }
-    if (!it.bleed && !it.textLed) lefts.push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom });
+    if (!it.bleed && !it.textLed) (it.paintLed ? inners : lefts).push({ v: it.left, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
     const v = it.field !== null ? it.field : it.first && !cutAlign(it.first.s) && !textCentredIn(it.el, it.first) ? labelStart(it.el, it.first) : null;
     if (v !== null && it.bleed && it.field === null && v < it.first.left) lefts.push({ v, el: it.el, top: it.top, bottom: it.bottom });
     else if (v !== null) inners.push({ v, el: it.el, top: it.top, bottom: it.bottom, box: it.left });
