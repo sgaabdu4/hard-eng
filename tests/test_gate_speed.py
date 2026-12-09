@@ -205,7 +205,7 @@ def test_impact_takes_the_fast_path_when_the_change_is_already_proven(
 ) -> None:
     module = changed_project(repository)
 
-    def proven(base: str | None) -> bool:
+    def proven(base: str | None, **_: object) -> bool:
         print(f"proven against {base}")
         return True
 
@@ -236,7 +236,7 @@ def test_impact_keeps_the_normal_path_when_the_reuse_probe_cannot_run(
 ) -> None:
     module = changed_project(repository)
 
-    def missing_uv(base: str | None) -> bool:
+    def missing_uv(base: str | None, **_: object) -> bool:
         raise FileNotFoundError(f"uv is not installed yet for {base}")
 
     module.__dict__["proven_elsewhere"] = missing_uv

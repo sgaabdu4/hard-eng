@@ -38,11 +38,11 @@ def test_outside_actions_the_version_is_left_to_setup_bun(
     assert bootstrap_bun([]) is None
 
 
-def proven(_base: str) -> bool:
+def proven(_base: str, **_: object) -> bool:
     return True
 
 
-def unproven(_base: str) -> bool:
+def unproven(_base: str, **_: object) -> bool:
     return False
 
 

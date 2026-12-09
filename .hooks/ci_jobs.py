@@ -212,7 +212,7 @@ def bootstrap_bun(tools: list[str]) -> str | None:
 def impact_outputs(
     root: Path,
     base: str,
-    proven: Callable[[str], bool],
+    proven: Callable[..., bool],
     languages: LanguageFilter,
     shard: str | None = None,
 ) -> int:
@@ -225,7 +225,7 @@ def impact_outputs(
     base = push_base(root, base) or base
     done = False
     with redirect_stdout(sys.stderr), suppress(OSError, subprocess.SubprocessError):
-        done = proven(base)
+        done = proven(base, judge=False)
     if done:
         if shard is not None and shard.isdecimal():
             from shards import mark_shard
