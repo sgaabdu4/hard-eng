@@ -345,7 +345,8 @@ def covering_record(
     found: list[tuple[int, dict[str, object], set[str]]] = []
     for path, record in branch_records(root, head, ("clean", "findings", "partial")):
         outcome = record.get("outcome")
-        partial = bool(record.get("kept"))
+        kept = cast(list[str], record.get("kept") or [])
+        partial = bool(kept)
         entries = [
             item
             for item in cast(list[dict[str, object]], record.get("images", []))
@@ -364,10 +365,12 @@ def covering_record(
             if failing is not None
             and item.get("read") is True
             and str(item["sha256"]) not in failing
+            and (not partial or item.get("name") in kept)
         }
         decided.update(str(item["sha256"]) for item in entries)
         covered = narrow(record, covered)
-        if covered and not (outcome == "findings" and covered >= wanted_keys):
+        whole = (outcome == "findings" or partial) and covered >= wanted_keys
+        if covered and not whole:
             found.append((path.stat().st_mtime_ns, record, covered))
     best = max(found, key=lambda row: (len(row[2]), row[0]), default=None)
     return (best[1], best[2]) if best else None
