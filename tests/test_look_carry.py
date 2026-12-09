@@ -834,7 +834,8 @@ def test_the_frame_list_of_an_earlier_fail_names_only_the_frames_of_its_items(
 def test_the_reviewer_inputs_read_each_capture_file_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import look
+    from look_facts import measured_text
+    from look_measured import image_inputs
 
     folder = tmp_path / ".hard-eng/browser"
     folder.mkdir(parents=True)
@@ -862,10 +863,10 @@ def test_the_reviewer_inputs_read_each_capture_file_once(
         )
     reads = capture_reads(monkeypatch, [folder])
     names = [f"image-{number}.png" for number in range(1, 4)]
-    ringed, shown, notes = look.image_inputs(tmp_path, names, digests)
+    ringed, shown, notes = image_inputs(tmp_path, names, digests)
     assert reads == {str(folder / f"shot-{number}.json"): 1 for number in range(3)}
     assert ringed == {name: [box] for name in names}
-    assert shown == dict.fromkeys(names, look.measured_text(measured))
+    assert shown == dict.fromkeys(names, measured_text(measured))
     assert notes == dict.fromkeys(names, "900 px tall, screen 800 px")
 
 

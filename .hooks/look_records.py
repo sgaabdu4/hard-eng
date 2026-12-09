@@ -66,9 +66,10 @@ def image_keys(
 ) -> list[str]:
     """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that apply to its screen. A decision counts by its words, not by its place in the plan."""
     import look
+    from look_measured import image_inputs
 
     names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
-    ringed, values, notes = look.image_inputs(root, names, digests)
+    ringed, values, notes = image_inputs(root, names, digests)
     routes = _recorded_routes(root, digests) if decisions else {}
     shared: dict[tuple[str, ...], str] = {}
 

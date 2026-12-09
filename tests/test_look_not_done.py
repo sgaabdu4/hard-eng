@@ -37,7 +37,7 @@ def two_answer_reviewer(tmp_path: Path, first: str, second: str) -> Path:
     )
     pick = (
         f"calls = Path({str(log) + '.calls'!r})\n"
-        "kind = 'fix' if 'was refused' in json.loads(Path({log!r}).read_text())['stdin'] else 'review'\n"
+        "kind = 'fix' if 'was refused' in stdin else 'review'\n"
         "calls.open('a').write(kind + ' ' + ','.join(sorted(p.name for p in here.iterdir())) + '\\n')\n"
         f"answer = Path({str(tmp_path / 'claude.second')!r} if kind == 'fix' else {str(tmp_path / 'claude.first')!r}).read_text()\n"
     ).replace("{log!r}", repr(str(log)))
@@ -51,7 +51,7 @@ def two_answer_reviewer(tmp_path: Path, first: str, second: str) -> Path:
 
 
 UNCITED = "image-1.png: the card sits left [judgement] Fix: centre it"
-CITED = f'image-1.png: the card sits left [judgement] "## Overview" Fix: centre it'
+CITED = 'image-1.png: the card sits left [judgement] "## Overview" Fix: centre it'
 
 
 def corrected_run(
@@ -61,9 +61,9 @@ def corrected_run(
     import json
 
     import look
+    import ui_measure
     from conftest import commit, git
     from test_look import make_images
-    import ui_measure
     from test_look_facts import DESIGN, answer_with, values
 
     (project / "DESIGN.md").write_text(DESIGN)
