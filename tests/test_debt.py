@@ -633,6 +633,25 @@ def test_a_fix_hint_that_ruff_adds_or_drops_for_an_old_finding_is_no_change(
     assert "findings beyond" in printed and "`total`" in printed
 
 
+def test_a_record_holds_only_the_lines_the_judge_compares(repository: Path) -> None:
+    output = {"./annotations": (SAMPLES / "ruff-two.txt").read_text()}
+    found = debt.fingerprints(repository, RUFF_GROUP, RUFF, output["./annotations"])
+    compared = debt.by_form(found, ruff=True).total()
+    assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, output) == 0
+    record = debt.load_record(repository)
+    assert record is not None
+    assert (record.lines(), record.schedules) == (compared, [(compared, 0)])
+    commit(repository, "record")
+    git(repository, "branch", "-M", "main")
+    git(repository, "switch", "-qc", "work")
+    (repository / "notes.txt").write_text("one line\n")
+    commit(repository, "one line")
+    assert debt.record(repository, [RUFF_GROUP], {"./annotations"}, output) == 0
+    counted = debt.load_record(repository)
+    assert counted is not None
+    assert (counted.lines(), counted.schedules) == (compared, [(compared, 1)])
+
+
 def test_a_list_line_of_another_tool_is_still_a_finding(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
