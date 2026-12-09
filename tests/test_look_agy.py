@@ -175,11 +175,8 @@ def heavy_images(project: Path, count: int) -> list[Path]:
     return images
 
 
-def test_a_large_look_whose_keys_alone_are_over_the_limit_keeps_every_key_in_the_file_only(
-    tmp_path: Path, project: Path
-) -> None:
-    images = heavy_images(project, 6)
-    log = install_agy(tmp_path, 6, good_answer(6))
+def sent_with_file(project: Path, images: list[Path], log: Path) -> str:
+    """The message that agy kept for a look that agy accepts whole, with `measured.txt` in the image folder."""
     record = run_look(project, "agy", images)
     assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
     message = kept(log)
@@ -189,8 +186,17 @@ def test_a_large_look_whose_keys_alone_are_over_the_limit_keeps_every_key_in_the
         == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
     )
     assert "measured.txt" in message
-    assert "Settings row 599 for account 5" not in message
     assert "measured.txt" in json.loads(log.read_text())["files"]
+    return message
+
+
+def test_a_large_look_whose_keys_alone_are_over_the_limit_keeps_every_key_in_the_file_only(
+    tmp_path: Path, project: Path
+) -> None:
+    images = heavy_images(project, 6)
+    log = install_agy(tmp_path, 6, good_answer(6))
+    message = sent_with_file(project, images, log)
+    assert "Settings row 599 for account 5" not in message
 
 
 def text_rows(project: Path, count: int, rows: int) -> list[Path]:
@@ -236,16 +242,7 @@ def test_a_63_image_look_keeps_the_key_list_in_the_prompt_and_the_values_in_the_
     images = text_rows(project, 63, 40)
     seen = file_seen(monkeypatch)
     log = install_agy(tmp_path, 63, good_answer(63))
-    record = run_look(project, "agy", images)
-    assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
-    message = kept(log)
-    assert len(message.encode()) < models.INPUT_BYTES["agy"]
-    assert (
-        message
-        == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
-    )
-    assert "measured.txt" in message
-    assert "measured.txt" in json.loads(log.read_text())["files"]
+    message = sent_with_file(project, images, log)
     for number in range(63):
         for row in (0, 39):
             assert f"Settings row {row} for account {number}" in message
