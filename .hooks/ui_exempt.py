@@ -1,4 +1,4 @@
-"""HE-UI-SOURCE: which files the repository itself marks as email, standalone page or PDF code."""
+"""HE-UI-SOURCE: which files the repository itself marks as email, standalone page, PDF, server or image code."""
 
 import re
 from pathlib import PurePosixPath
@@ -10,6 +10,9 @@ STRING = r"(?P<string>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])
 COMMENT = re.compile(
     STRING + r"|(?:^|(?<=\s))//[^\n]*|/\*.*?\*/", re.DOTALL | re.MULTILINE
 )
+IMAGE_MODULE = r"(?:next/og|@vercel/og)"
+SERVER_SUFFIXES = (".ts", ".js", ".mjs")
+ROUTE_FILES = frozenset(f"route{suffix}" for suffix in SERVER_SUFFIXES)
 EMAIL_FOLDERS = frozenset(("email", "emails", "mail", "mails"))
 STANDALONE = re.compile(r"<!doctype html", re.IGNORECASE)
 DART_PDF = re.compile(r"(?m)^\s*import\s+['\"]package:(?:pdf|printing)/")
@@ -34,6 +37,16 @@ EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 USED_NAME = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*")
+
+
+def server_file(name: str) -> bool:
+    """A Next.js route handler (`route` under `app`) or a file under `pages/api`: it answers a request and draws no screen."""
+    if not name.endswith(SERVER_SUFFIXES):
+        return False
+    inside = f"/{name}"
+    return "/pages/api/" in inside or (
+        "/app/" in inside and name.rpartition("/")[2] in ROUTE_FILES
+    )
 
 
 def bound_names(clause: str) -> set[str]:
@@ -63,17 +76,26 @@ def code_of(text: str) -> str:
 
 def exemption(name: str, text: str) -> str | None:
     path = PurePosixPath(name)
-    code = code_of(text) if name.endswith((*SCRIPT_SUFFIXES, ".dart")) else ""
+    script = name.endswith(SCRIPT_SUFFIXES)
+    code = code_of(text) if script or name.endswith(".dart") else ""
     if (name.endswith(".dart") and DART_PDF.search(code)) or (
-        name.endswith(SCRIPT_SUFFIXES) and used_import(code, PDF_IMPORTS)
+        script and used_import(code, PDF_IMPORTS)
     ):
         return "pdf"
     if (
-        (name.endswith(SCRIPT_SUFFIXES) and used_import(code, EMAIL_IMPORTS))
+        (script and used_import(code, EMAIL_IMPORTS))
         or path.suffix == ".mjml"
         or (path.suffix == ".html" and EMAIL_FOLDERS.intersection(path.parts[:-1]))
     ):
         return "email"
+    if script and server_file(name):
+        return "server"
+    if (
+        script
+        and "ImageResponse" in text
+        and used_import(code, import_forms(IMAGE_MODULE))
+    ):
+        return "image"
     if path.suffix in (".ts", ".js") and STANDALONE.search(code):
         return "standalone"
     return None
