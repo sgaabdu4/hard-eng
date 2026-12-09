@@ -4,9 +4,10 @@ import fcntl
 import json
 import shlex
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 
-from gate_config import SOURCE_FILE, JsonValue
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
 from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
 from update_runner import (
@@ -45,6 +46,7 @@ MERGE_METHODS = (
     ("mergeCommitAllowed", "--merge"),
 )
 REPAIR_TITLE = "Repair the Hard Eng installation"
+RECORD_SUBJECT = "Record the old findings of the Hard Eng update"
 
 
 def merge_method(root: Path, url: str) -> str:
@@ -364,12 +366,70 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     return None
 
 
+def record_waiting(root: Path) -> bool:
+    """Scan with the new release when the update branch holds the waiting mark, and fold the record into the commit that wrote the mark; False leaves the branch as it was."""
+    import debt_update
+
+    branch = f"refs/heads/{UPDATE_BRANCH}"
+    shown = git_lines(root, "show", f"{branch}:{DEBT_FILE}")
+    if shown is None or not "\n".join(shown).startswith(WAITING_HEAD):
+        return True
+    tip = (git_lines(root, "rev-parse", branch) or [""])[0]
+    generated = SOURCE_FILE in (
+        git_lines(root, "diff-tree", "--no-commit-id", "--name-only", "-r", tip) or []
+    )
+    folding = ["--amend", "--no-edit"] if generated else ["-m", RECORD_SUBJECT]
+    worktree = branch_worktree(root)
+    if worktree is not None and not worktree.is_dir():
+        worktree = None
+    if worktree is not None and git_lines(worktree, "status", "--porcelain") != []:
+        print(
+            f"{worktree} holds uncommitted changes on {UPDATE_BRANCH}, so the old findings were not "
+            f"recorded and {UPDATE_BRANCH} was not pushed. Commit or remove them, then run "
+            f"`{UPDATE_COMMAND}` again."
+        )
+        return False
+    with (
+        nullcontext(worktree)
+        if worktree is not None
+        else candidate_worktree(root, branch)
+    ) as tree:
+        if not debt_update.scan_update(
+            tree, UPDATE_BRANCH, debt_update.UPDATE_SCAN_SECONDS
+        ):
+            return False
+        subprocess.run(["git", "add", "-A", "--", DEBT_FILE], cwd=tree, check=True)
+        done = subprocess.run(
+            ["git", "commit", "--quiet", *folding, "--only", "--", DEBT_FILE],
+            cwd=tree,
+            check=False,
+        )
+        if done.returncode:
+            print(
+                f"The commit of the recorded {DEBT_FILE} failed (exit {done.returncode}); "
+                f"{UPDATE_BRANCH} was not pushed."
+            )
+            return False
+        folded = (git_lines(tree, "rev-parse", "HEAD") or [""])[0]
+        if (
+            worktree is None
+            and git_lines(root, "update-ref", branch, folded, tip) is None
+        ):
+            print(
+                f"{UPDATE_BRANCH} moved while the old findings were recorded; it was not pushed."
+            )
+            return False
+    return True
+
+
 def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool]:
     if check_tip and (refusal := tip_refusal(root)) is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
             f"{refusal}. {fix_steps(root)}"
         )
+        return None, False
+    if not record_waiting(root):
         return None, False
     return replaceable_remote(root, base)
 

@@ -545,7 +545,11 @@ def recorded_gates(
 
 
 def record(
-    root: Path, groups: list[Group], failed: set[str], outputs: dict[str, str]
+    root: Path,
+    groups: list[Group],
+    failed: set[str],
+    outputs: dict[str, str],
+    ran: list[Group] | None = None,
 ) -> int:
     """An install, an update or the first PR after an update records what it finds; another PR only drops lines that are gone and counts itself."""
     from plans import default_branch_point
@@ -559,7 +563,8 @@ def record(
         root, groups, failed, outputs, None if limit is None else limit.gates
     )
     if head is not None and updating:
-        for key in refused:
+        skipped = set() if ran is None else gate_keys(groups) - gate_keys(ran)
+        for key in [*refused, *skipped]:
             gates.update({key: head.gates[key]} if key in head.gates else {})
     if refused and head is None:
         print(
@@ -574,6 +579,14 @@ def record(
     if base is None and head is not None:
         print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
     return written(root, new, +left_out)
+
+
+def gate_keys(groups: list[Group]) -> set[str]:
+    return {
+        f"{group['path']}/{gate['name']}"
+        for group in groups
+        for gate in group["checks"]
+    }
 
 
 def recorded_schedules(
