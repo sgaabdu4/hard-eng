@@ -575,10 +575,11 @@ def test_an_update_that_adds_codex_rules_stays_a_verified_scaffold_update(
 
     changed = set(git(target, "diff", "--name-only", base).splitlines())
     assert ".codex/rules/hard-eng.rules" in changed
-    assert all(update.maybe_installed(name) for name in changed)
+    installed = changed - {update.DEBT_FILE}
+    assert all(update.maybe_installed(name) for name in installed)
     monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
     assert update.check_scaffold_update(target, base)
-    assert update.installed_update_paths(target, base) == changed
+    assert update.installed_update_paths(target, base) == installed
     assert change_size.update_only(target, base, changed)
     expected = rules.read_text()
     rules.write_text("# tampered\n")

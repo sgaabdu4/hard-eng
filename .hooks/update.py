@@ -39,6 +39,7 @@ from update_runner import (
 
 UPSTREAM = "sgaabdu4/hard-eng"
 REPOSITORY = f"https://github.com/{UPSTREAM}.git"
+PLAN_TIMEOUT = "setup refused the update: its plan step ran past 60 seconds"
 
 
 def github_token() -> str | None:
@@ -356,9 +357,7 @@ def update_plan(
             check=False,
         )
     except subprocess.TimeoutExpired as error:
-        raise ValueError(
-            "setup refused the update: its plan step ran past 60 seconds"
-        ) from error
+        raise ValueError(PLAN_TIMEOUT) from error
     before, _, pending = planned.stderr.partition("CI setup pending:")
     tell_once(before + pending.partition("\n")[2])
     if planned.returncode != 0:
@@ -933,7 +932,8 @@ def check_scaffold_update(
     found = update_in_diff(root, base)
     if found is None or (not rules_proven and found[2] & RULE_FILES):
         return False
-    if update_wrote(root, base, found[2], found[:2], whole=True) != found[2]:
+    names = found[2] - {DEBT_FILE}
+    if update_wrote(root, base, names, found[:2], whole=True) != names:
         return False
     if sources:
         load_groups(root)
@@ -972,7 +972,7 @@ def update_wrote(
     from local_edits import setup_may_write
 
     installed = {name for name in names if maybe_installed(name)}
-    rest = names - installed - {DEBT_FILE}
+    rest = names - installed
     if not installed or (whole and not all(map(setup_may_write, rest))):
         return set()
 
@@ -992,7 +992,7 @@ def update_wrote(
             return set()
         if not release_installed(root, base, installed, *found):
             return set()
-        return names if whole or not rest else names - rest | setup_wrote()
+        return names if whole or not rest else installed | setup_wrote()
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         if whole and not isinstance(error, UNPROVEN):
             raise

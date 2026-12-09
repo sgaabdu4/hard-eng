@@ -72,12 +72,17 @@ def changed_gate_keys(root: Path, base: str) -> set[str]:
     }
 
 
-def update_run(root: Path, groups: list[Group]) -> list[Group]:
-    """The changed gates, with the dependency install of their package first; none without a base."""
+def update_run(
+    root: Path, groups: list[Group], judged: str | None = None
+) -> list[Group]:
+    """The changed gates, with the dependency install of their package first; none without a base, and none when CI judges a waiting record."""
     from plans import default_branch_point
 
-    base = default_branch_point(root)
-    changed = set() if base is None else changed_gate_keys(root, base)
+    current = load_record(root) if judged else None
+    base = judged or default_branch_point(root)
+    if base is None or (current is not None and current.pending):
+        return []
+    changed = changed_gate_keys(root, base)
     kept = []
     for group in groups:
         checks = [
@@ -98,53 +103,58 @@ def update_run(root: Path, groups: list[Group]) -> list[Group]:
     return kept
 
 
-def update_record_problems(root: Path, base: str) -> list[str]:
-    """An update PR holds the waiting mark over the base record, or exactly what a fresh scan finds, with new gate lines only for the gates this release changed."""
-    from debt_rules import rule_lines
+def flat(record: Record) -> Counter[tuple[str, str, str]]:
+    return Counter(
+        {
+            (name, key, line): count
+            for name, table in (("gates", record.gates), ("rules", record.rules))
+            for key, found in table.items()
+            for line, count in found.items()
+        }
+    )
 
-    current = load_record(root)
-    before = base_record(root, base) or Record({}, {}, [])
-    if current is None:
-        current = Record({}, {}, [])
-    if current.pending:
-        same = (current.gates, current.rules, current.schedules) == (
-            before.gates,
-            before.rules,
-            before.schedules,
-        )
-        return (
-            []
-            if same
-            else [
-                f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
-            ]
-        )
-    found = {key: lines for key, lines in rule_lines(root, base).items() if lines}
+
+def judge_update(
+    root: Path,
+    base: str,
+    run: tuple[list[Group], list[Group]],
+    found: tuple[set[str], dict[str, str]],
+) -> int:
+    """CI scans an update PR again: its record is the base record while waiting, or exactly what `adopt --update` derives on this tree."""
+    from debt import derived
+
+    start = base_record(root, base) or Record({}, {}, [])
+    current = load_record(root) or Record({}, {}, [])
     problems = []
-    if {k: Counter(v) for k, v in current.rules.items()} != found:
-        extra = sum(
-            (Counter(current.rules.get(k)) - found.get(k, Counter())).total()
-            for k in current.rules
-        )
-        missing = sum((found[k] - Counter(current.rules.get(k))).total() for k in found)
-        problems.append(
-            f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} differs from a fresh scan: {extra} rule lines it records are not found, {missing} found lines are not recorded; run {UPDATE_ADOPT}"
-        )
-    allowed = changed_gate_keys(root, base)
-    moved = {
-        key
-        for key in current.gates.keys() | before.gates.keys()
-        if current.gates.get(key) != before.gates.get(key) and key not in allowed
-    }
-    if moved:
-        problems.append(
-            f"HE-DEBT-SHRINK-ONLY: the update changes the recorded lines of {', '.join(sorted(moved))}, gates this release did not change; run {UPDATE_ADOPT}"
-        )
-    if current.lines() and current.schedules != added_schedule(current, before):
-        problems.append(
-            f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; run {UPDATE_ADOPT}"
-        )
-    return problems
+    if current.pending:
+        if (current.gates, current.rules, current.schedules) != (
+            start.gates,
+            start.rules,
+            start.schedules,
+        ):
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
+            )
+    else:
+        fresh, refused, _ = derived(root, base, run, found, start, None)
+        fresh.schedules = added_schedule(fresh, start)
+        problems = [
+            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
+            for key in refused
+        ]
+        extra = (flat(current) - flat(fresh)).total()
+        missing = (flat(fresh) - flat(current)).total()
+        if extra or missing:
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
+            )
+        elif current.schedules != fresh.schedules:
+            problems.append(
+                f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; run {UPDATE_ADOPT} on this branch"
+            )
+    if problems:
+        raise ValueError("\n".join(problems))
+    return 0
 
 
 def scan_update(root: Path, branch: str, timeout: float) -> bool:
