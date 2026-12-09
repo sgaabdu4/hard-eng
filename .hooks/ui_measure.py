@@ -374,15 +374,15 @@ for (const members of linked.values()) {
 for (const [parent, members] of groups) {
   if (members.length > 1) {
   const block = pageLevel(parent.parentElement) ? parent : parent.parentElement;
-  const colours = new Set();
+  const colours = new Map();
   for (const el of [block, ...block.querySelectorAll("*")]) {
     if (!visible(el)) continue;
     const [text, ...fills] = colourOf(el, getComputedStyle(el));
     for (const c of [text && pageInk.has(rgbKey(text)) ? "" : text, ...fills]) {
-      if (c && opaque(c) && hue(rgb(c)) !== null) colours.add(rgbKey(c));
+      if (c && opaque(c) && hue(rgb(c)) !== null && !colours.has(rgbKey(c))) colours.set(rgbKey(c), name(el));
     }
   }
-  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size });
+  if (colours.size > LIMITS.accent_colours) found.push({ rule: "accent-colours", at: name(block), colours: colours.size, which: [...colours].slice(0, 8).map(([key, at]) => ({ colour: "rgb(" + key.replaceAll(",", ", ") + ")", at })) });
   }
   if ([...parent.children].some((c) => !members.includes(c) && visible(c) && textOf(c))) continue;
   if (parent.querySelector("input:not([type=hidden]),select,textarea")) continue;
