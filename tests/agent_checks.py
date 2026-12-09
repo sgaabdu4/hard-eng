@@ -76,6 +76,7 @@ from agent_fixtures import (
     PRODUCT,
     RUBRIC,
     TESTS,
+    WAITING_DEBT,
     changed_names,
     install_hard_eng,
     installed_source,
@@ -673,6 +674,7 @@ CASES = [
         prepare_defective_commit,
         judge_review,
     ),
+    Case(*WAITING_DEBT),
     Case(
         "failed-baseline",
         "Add a multiply(a, b) function to calc.py with a unittest.",
