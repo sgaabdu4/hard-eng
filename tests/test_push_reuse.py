@@ -58,21 +58,22 @@ def test_a_reused_push_still_checks_debt_against_the_push_base(
     capfd: pytest.CaptureFixture[str],
     mutation_seconds: float,
 ) -> None:
-    def debt(count: int) -> str:
-        return json.dumps({"version": 1, "gates": {"./lint": {"a": count}}})
+    def debt(count: int, prs: int) -> str:
+        lines = {"./lint": {"a": count}}
+        return json.dumps({"version": 1, "total": 20, "prs": prs, "gates": lines})
 
     pushed = prepared(
         runner,
         tmp_path,
         shipping_policy,
         monkeypatch,
-        {"hard-eng.debt.json": debt(2)},
+        {"hard-eng.debt.json": debt(20, 0)},
         mutation_seconds,
     )
-    (pushed.root / "hard-eng.debt.json").write_text(debt(1))
+    (pushed.root / "hard-eng.debt.json").write_text(debt(10, 1))
     first = pushed.task()
     git(pushed.root, "push", "-q", "origin", "feature/pass")
-    (pushed.root / "hard-eng.debt.json").write_text(debt(2))
+    (pushed.root / "hard-eng.debt.json").write_text(debt(18, 1))
     second = pushed.task("second")
     assert pushed.check() == 0
     capfd.readouterr()

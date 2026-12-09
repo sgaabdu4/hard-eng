@@ -753,7 +753,10 @@ def configure_semgrep_ignore(
         )
 
 
-def install_record(unused: set[str]) -> dict[str, object]:
+def install_record(root: Path, unused: set[str], changes: dict[str, str]) -> list[str]:
+    from debt import updated_debt
+    from gate_config import SOURCE_FILE, json_file
+
     revision = None
     if not subprocess.check_output(
         ["git", "status", "--porcelain"], cwd=SOURCE, text=True
@@ -763,7 +766,8 @@ def install_record(unused: set[str]) -> dict[str, object]:
         ).strip()
     skills = (SOURCE / ".agents/skills").iterdir()
     names = sorted(s.name for s in skills if s.is_dir() and s.name not in unused)
-    return {"revision": revision, "skills": names}
+    changes[SOURCE_FILE] = json_file(root, {"revision": revision, "skills": names})
+    return updated_debt(root, changes)
 
 
 def plan_install(
@@ -792,13 +796,9 @@ def plan_install(
     local_settings(root)
     retired += old_generation(root, changes) + configure_mcp(root, changes)
     configure_ignores(root, changes)
-    from gate_config import (
-        SOURCE_FILE,
-        json_file,
-        parse_config,
-    )
+    from gate_config import json_file, parse_config
 
-    changes[SOURCE_FILE] = json_file(root, install_record(unused))
+    retired += install_record(root, unused, changes)
     generated = (
         retired_config(root)
         if (root / "hard-eng.gates.json").exists()

@@ -922,16 +922,6 @@ def added_switch_offs(
     return found
 
 
-def whole_refusals(root: Path, changed: set[str] | None = None) -> list[str]:
-    from whole_project import validate_whole_project
-
-    try:
-        validate_whole_project(root, changed=changed)
-    except ValueError as error:
-        return [str(error)]
-    return []
-
-
 def validate_rules(
     root: Path,
     base: str | None,
@@ -984,7 +974,11 @@ def validate_suppressions(
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
-    refusals += whole_refusals(root, changed) if full else []
+    if full:
+        from whole_project import whole_blocks
+
+        if blocks := whole_blocks(root, changed, added, point):
+            refusals.append("\n".join(blocks))
     if refusals:
         raise ValueError("\n".join(refusals))
     if not full:

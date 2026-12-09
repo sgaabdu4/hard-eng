@@ -752,7 +752,7 @@ def check(
             groups = shard_groups(groups, shard)
         from debt import require_shrink
 
-        require_shrink(ROOT, base)
+        require_shrink(ROOT, base, not quick)
         timeout = timeout or gate_budget(ROOT)
         import change_size
         from comments import validate_rules

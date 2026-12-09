@@ -15,6 +15,14 @@ from gate_config import Gate, Group
 from test_basic_mode import no_provisioning
 
 HINT = "  The debt file has no line numbers. Run the tool of this check on the files of this change to find the new ones."
+
+
+@pytest.fixture(autouse=True)
+def git_folder(tmp_path: Path) -> None:
+    """`adopt` runs in a Git checkout, where the rule pass lists the project's files."""
+    git(tmp_path, "init", "-q")
+
+
 FINDINGS = "import pathlib, sys; text = pathlib.Path('findings.txt').read_text(); print(text, end=''); sys.exit(bool(text))"
 
 
@@ -41,7 +49,13 @@ def test_old_findings_pass_new_ones_fail_and_fixed_ones_must_be_dropped(
         runner.RECORDING.clear()
     assert debt.record(tmp_path, [group], set(runner.FAILED_GATES), debt.OUTPUTS) == 0
     recorded = json.loads((tmp_path / debt.DEBT_FILE).read_text())
-    assert recorded == {"version": 1, "gates": {"./lint": {"a.py:N:N: FN unused x": 1}}}
+    assert recorded == {
+        "version": 1,
+        "total": 1,
+        "prs": 0,
+        "gates": {"./lint": {"a.py:N:N: FN unused x": 1}},
+        "rules": {},
+    }
     capsys.readouterr()
 
     assert run(runner, group, lint, "a.py:9:1: F841 unused x\n") is False
@@ -58,7 +72,7 @@ def test_old_findings_pass_new_ones_fail_and_fixed_ones_must_be_dropped(
     assert "1 recorded lines are fixed" in capsys.readouterr().out
 
     assert debt.record(tmp_path, [group], set(), {}) == 0
-    assert json.loads((tmp_path / debt.DEBT_FILE).read_text())["gates"] == {}
+    assert not (tmp_path / debt.DEBT_FILE).exists()
 
 
 def test_a_new_finding_beyond_the_debt_prints_its_real_line(
@@ -118,7 +132,7 @@ def test_adopt_says_how_many_new_findings_it_left_out(
     more = {"./lint": "a.py:1 x\nb.py:1 y\nc.py:1 z\n"}
     assert debt.record(tmp_path, [group], {"./lint"}, more) == 0
     said = capsys.readouterr().out
-    assert "Recorded 1 checks with old findings in hard-eng.debt.json" in said
+    assert "Recorded 1 old findings in hard-eng.debt.json: PR 0 of 10" in said
     assert (
         "Did not record 2 new findings in ./lint; `check` fails until they are fixed."
         in said

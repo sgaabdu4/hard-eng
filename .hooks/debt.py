@@ -1,10 +1,11 @@
-"""Shrink-only adoption debt: findings the existing code had when Hard Eng was installed."""
+"""Old findings recorded at install or update, which each later PR shrinks by a tenth of the total."""
 
 import json
 import re
 import subprocess
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from gate_config import SOURCE_FILE, Gate, Group, JsonObject
@@ -33,6 +34,11 @@ NEVER = {"tests", "lockfiles", "secrets-files", "secrets-history"}
 NEVER_FINDINGS = re.compile(
     r"next-frame-call-(?:javascript|dart)(?![\w-])|(?<![\w-])avoid_frame_deferral(?![\w-])"
 )
+# Rule headers about secrets and switched-off checks; the empty header is a setup step.
+NEVER_RULES = frozenset({"HE-NO-SWITCH-OFF", "CI secret upload", "CI mise token", ""})
+PRS = 10
+ADOPT = "`python3 .hooks/hard-eng.py adopt`"
+HIT_PLACE = re.compile(r"(\S+?):(\d+)(?!\d)")
 MISSING_SUITE = "HE-PERFORMANCE-SUITE"
 SKIPPED_PERFORMANCE = "Performance tests must not be skipped"
 PERFORMANCE_REPORTS = frozenset(
@@ -243,26 +249,177 @@ def still_found(old: Counter[str], current: Counter[str]) -> Counter[str]:
     return kept
 
 
-def load(root: Path) -> dict[str, Counter[str]]:
-    path = root / DEBT_FILE
-    if not path.is_file():
-        return {}
-    debt = read_project_file(path, root)
-    gates = debt.get("gates") if isinstance(debt, dict) else None
-    if (
-        not isinstance(debt, dict)
-        or debt.get("version") != 1
-        or not isinstance(gates, dict)
-        or not all(
-            isinstance(lines, dict)
-            and all(type(count) is int and count > 0 for count in lines.values())
-            for lines in gates.values()
+@dataclass
+class Record:
+    """Recorded lines per gate and per rule; `total` lines when the schedule started; `prs` counted since."""
+
+    gates: dict[str, Counter[str]]
+    rules: dict[str, Counter[str]]
+    total: int = 0
+    prs: int = 0
+
+    def lines(self) -> int:
+        return sum(
+            found.total() for found in (*self.gates.values(), *self.rules.values())
         )
+
+    def allowed(self, prs: int) -> int:
+        return max(0, self.total * (PRS - prs) // PRS)
+
+    def text(self) -> str:
+        tables = {
+            name: {
+                key: dict(sorted(found.items())) for key, found in sorted(table.items())
+            }
+            for name, table in (("gates", self.gates), ("rules", self.rules))
+        }
+        recorded = {"version": 1, "total": self.total, "prs": self.prs, **tables}
+        return json.dumps(recorded, indent=2) + "\n"
+
+
+def counts(table: object) -> dict[str, Counter[str]] | None:
+    if not isinstance(table, dict) or not all(
+        isinstance(lines, dict)
+        and all(type(count) is int and count > 0 for count in lines.values())
+        for lines in table.values()
     ):
-        raise ValueError(
-            f"{DEBT_FILE} must hold version 1 and positive counts per gate"
+        return None
+    return {key: Counter(lines) for key, lines in table.items()}
+
+
+def parse(debt: object) -> Record:
+    if isinstance(debt, dict) and debt.get("version") == 1:
+        gates, rules = counts(debt.get("gates")), counts(debt.get("rules", {}))
+        total, prs = debt.get("total"), debt.get("prs", 0)
+        whole = type(total) is int or total is None
+        if gates is not None and rules is not None and whole and type(prs) is int:
+            record = Record(gates, rules, 0, prs)
+            record.total = record.lines() if total is None else total
+            if 0 <= prs <= PRS and record.total >= 0:
+                return record
+    raise ValueError(
+        f"{DEBT_FILE} must hold version 1, positive counts per gate and rule, "
+        f"a whole total and prs from 0 to {PRS}"
+    )
+
+
+def load_record(root: Path) -> Record | None:
+    path = root / DEBT_FILE
+    return parse(read_project_file(path, root)) if path.is_file() else None
+
+
+def base_record(root: Path, base: str) -> Record | None:
+    text = git_file(root, base, DEBT_FILE)
+    return None if text is None else parse(json.loads(text))
+
+
+def load(root: Path) -> dict[str, Counter[str]]:
+    record = load_record(root)
+    return {} if record is None else record.gates
+
+
+def growth(new: Record, old: Record) -> dict[str, int]:
+    """The lines per gate or rule that `new` holds beyond `old`."""
+    grown: dict[str, int] = {}
+    for name, table, before in (
+        ("", new.gates, old.gates),
+        ("rule ", new.rules, old.rules),
+    ):
+        for key, found in table.items():
+            if more := (found - before.get(key, Counter())).total():
+                grown[f"{name}{key}"] = more
+    return grown
+
+
+def rule_key(header: str) -> str:
+    return header.split(":", 1)[0]
+
+
+def rule_form(hit: str) -> str:
+    return neutral(DIGIT_RUN.sub("N", hit))
+
+
+def on_added(hit: str, places: dict[str, set[int]]) -> bool:
+    place = HIT_PLACE.match(hit)
+    return place is not None and int(place[2]) in places.get(place[1], ())
+
+
+def added_places(root: Path, base: str) -> dict[str, set[int]]:
+    from comments import diff_base, diff_lines
+
+    point, _ = diff_base(root, base)
+    added, _ = diff_lines(root, point)
+    return {name: {number for number, _ in lines} for name, lines in added.items()}
+
+
+def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
+    """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
+    from whole_project import whole_kinds
+
+    places = added_places(root, base) if base is not None else {}
+    lines: dict[str, Counter[str]] = {}
+    for header, hits in whole_kinds(root):
+        if (key := rule_key(header)) in NEVER_RULES:
+            continue
+        kept = [DIGIT_RUN.sub("N", hit) for hit in hits if not on_added(hit, places)]
+        if kept:
+            lines.setdefault(key, Counter()).update(kept)
+    return lines
+
+
+def recorded_rules(
+    root: Path,
+    kinds: list[tuple[str, list[str]]],
+    added: dict[str, list[tuple[int, str]]],
+    base: str | None,
+    whole: bool,
+) -> list[tuple[str, list[str]]]:
+    """The rule findings beyond the record: a hit on an added line is new even when its form is recorded."""
+    record = load_record(root)
+    if record is None or not record.rules:
+        return kinds
+    places = {name: {number for number, _ in lines} for name, lines in added.items()}
+    available = {
+        key: Counter(rule_form(line) for line in found.elements())
+        for key, found in record.rules.items()
+    }
+    left: list[tuple[str, list[str]]] = []
+    for header, hits in kinds:
+        free = available.get(rule_key(header), Counter())
+        if rule_key(header) in NEVER_RULES:
+            free = Counter()
+        new = []
+        for hit in hits:
+            if free[form := rule_form(hit)] and not on_added(hit, places):
+                free[form] -= 1
+            else:
+                new.append(hit)
+        left.append((header, new))
+    gone = [line for found in available.values() for line in found.elements()]
+    if gone and whole and not (base is not None and update_change(root, base)):
+        left.append(
+            (
+                f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
+                gone[:20],
+            )
         )
-    return {key: Counter(lines) for key, lines in gates.items()}
+    return left
+
+
+def no_commits(root: Path, base: str) -> bool:
+    """HEAD is the base itself, so the change holds no PR to count yet."""
+    from plans import _git_output
+
+    heads = _git_output(root, "rev-parse", "HEAD", f"{base}^{{commit}}").split()
+    return len(set(heads)) == 1
+
+
+def update_change(root: Path, base: str) -> bool:
+    """The change moves the installed Hard Eng revision, so it may record what the new release finds."""
+    from update import recorded_revisions
+
+    found = recorded_revisions(root, base)
+    return found is not None and found[0] != found[1]
 
 
 def print_new(
@@ -336,9 +493,20 @@ def worktree(root: Path) -> bytes:
     )
 
 
+def counted_change(root: Path, base: str | None) -> Record | None:
+    """The base's record when this change is an ordinary PR that counts toward the schedule."""
+    before = None if base is None else base_record(root, base)
+    if before is None or base is None or update_change(root, base):
+        return None
+    return before
+
+
 def settled_run(root: Path, run: Callable[[], object]) -> None:
-    """Run the gates; when they fixed files, record what the fixed code still fails with."""
-    refuse_new_debt(root, None)
+    """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none."""
+    base = refuse_new_debt(root, None)
+    current = load_record(root)
+    if current is not None and not current.gates and counted_change(root, base):
+        return
     before = worktree(root)
     run()
     if worktree(root) != before:
@@ -346,12 +514,15 @@ def settled_run(root: Path, run: Callable[[], object]) -> None:
         run()
 
 
-def record(
-    root: Path, groups: list[Group], failed: set[str], outputs: dict[str, str]
-) -> int:
-    """Write the debt once; later runs only drop lines that are gone."""
-    old = load(root) if (root / DEBT_FILE).is_file() else None
-    gates: JsonObject = {}
+def recorded_gates(
+    root: Path,
+    groups: list[Group],
+    failed: set[str],
+    outputs: dict[str, str],
+    old: dict[str, Counter[str]] | None,
+) -> tuple[dict[str, Counter[str]], list[str], Counter[str]]:
+    """The gate lines to record, the gates that cannot be recorded, and the new lines left out per gate."""
+    gates: dict[str, Counter[str]] = {}
     refused = []
     left_out: Counter[str] = Counter()
     for group in groups:
@@ -368,7 +539,12 @@ def record(
                 or unjudged(root, group, gate, outputs.get(key, ""))
             ):
                 refused.append(key)
-                gates.update(held(old, key, outputs.get(key, "")))
+                gates.update(
+                    {
+                        k: Counter(v)
+                        for k, v in held(old, key, outputs.get(key, "")).items()
+                    }
+                )
                 continue
             left_out[key] = never_recorded(found)
             if old is not None:
@@ -379,24 +555,94 @@ def record(
             if not left_out[key]:
                 del left_out[key]
             if current:
-                gates[key] = dict(sorted(current.items()))
-    if refused and old is None:
+                gates[key] = current
+    return gates, refused, left_out
+
+
+def record(
+    root: Path, groups: list[Group], failed: set[str], outputs: dict[str, str]
+) -> int:
+    """An install or update records what it finds; an ordinary PR only drops lines that are gone and counts itself."""
+    from plans import default_branch_point
+
+    base = default_branch_point(root)
+    before = None if base is None else base_record(root, base)
+    updating = before is not None and base is not None and update_change(root, base)
+    head = load_record(root)
+    limit = None if head is None or updating else head
+    gates, refused, left_out = recorded_gates(
+        root, groups, failed, outputs, None if limit is None else limit.gates
+    )
+    if head is not None and updating:
+        for key in refused:
+            gates.update({key: head.gates[key]} if key in head.gates else {})
+    if refused and head is None:
         print(
             f"These checks must pass before adoption; fix them first: {', '.join(refused)}"
         )
         return 1
-    (root / DEBT_FILE).write_text(
-        json.dumps({"version": 1, "gates": gates}, indent=2) + "\n"
-    )
-    print(
-        f"Recorded {len(gates)} checks with old findings in {DEBT_FILE}; it can only shrink."
-    )
+    rules = rule_lines(root, base)
+    if limit is not None:
+        for key, found in rules.items():
+            kept = still_found(limit.rules.get(key, Counter()), found)
+            left_out[f"rule {key}"] = (found - kept).total()
+            rules[key] = kept
+    new = Record(gates, {key: found for key, found in rules.items() if found})
+    if before is None:
+        new.total = new.lines()
+    elif updating:
+        new.prs, new.total = (
+            before.prs,
+            before.total + sum(growth(new, before).values()),
+        )
+    elif base is not None and no_commits(root, base):
+        new.prs, new.total = before.prs, before.total
+    else:
+        new.prs, new.total = before.prs + 1, before.total
+    return written(root, new, +left_out)
+
+
+def written(root: Path, new: Record, left_out: Counter[str]) -> int:
+    path = root / DEBT_FILE
+    if not new.lines():
+        path.unlink(missing_ok=True)
+        print(f"No old findings are left; {DEBT_FILE} is removed.")
+    else:
+        path.write_text(new.text())
+        allowed = new.allowed(new.prs)
+        print(
+            f"Recorded {new.lines()} old findings in {DEBT_FILE}: PR {new.prs} of {PRS}, "
+            f"at most {allowed} of the {new.total} lines may stay."
+        )
+        if new.lines() > allowed:
+            print(f"Fix {new.lines() - allowed} more of them in this PR.")
     if left_out:
         print(
             f"Did not record {left_out.total()} new findings in {', '.join(left_out)}; "
             "`check` fails until they are fixed."
         )
     return 0
+
+
+def updated_debt(root: Path, changes: dict[str, str]) -> list[str]:
+    """A Hard Eng update records the rule findings of the code it updates, with no agent step; returns the debt file when it must go."""
+    try:
+        old = json.loads((root / SOURCE_FILE).read_text()).get("revision")
+        new = json.loads(changes[SOURCE_FILE]).get("revision")
+    except (OSError, ValueError, KeyError, AttributeError):
+        return []
+    if not isinstance(old, str) or not isinstance(new, str) or old == new:
+        return []
+    before = load_record(root)
+    record = Record({} if before is None else before.gates, rule_lines(root, None))
+    if before is None:
+        record.total = record.lines()
+    else:
+        record.prs = before.prs
+        record.total = before.total + sum(growth(record, before).values())
+    if record.lines():
+        changes[DEBT_FILE] = record.text()
+    return [DEBT_FILE] if before is not None and not record.lines() else []
 
 
 def git_file(root: Path, base: str, name: str) -> str | None:
@@ -453,7 +699,7 @@ def lone_install_step(root: Path, base: str) -> str:
 
 
 def refuse_new_debt(root: Path, base: str | None) -> str | None:
-    """HE-DEBT-SHRINK-ONLY: only the change that installs Hard Eng can add the debt file."""
+    """HE-DEBT-SHRINK-ONLY: only a change that installs or updates Hard Eng can add the debt file."""
     from plans import default_branch_point
 
     given = base is not None
@@ -462,30 +708,66 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
         base is not None
         and git_file(root, base, DEBT_FILE) is None
         and git_file(root, base, SOURCE_FILE) is not None
+        and not update_change(root, base)
     ):
         raise ValueError(
-            f"HE-DEBT-SHRINK-ONLY: only the change that installs Hard Eng can add {DEBT_FILE}; repair the findings that `check` prints instead"
+            f"HE-DEBT-SHRINK-ONLY: only the change that installs or updates Hard Eng can add {DEBT_FILE}; repair the findings that `check` prints instead"
             + ("" if given else lone_install_step(root, base))
         )
     return base
 
 
-def require_shrink(root: Path, base: str | None) -> None:
-    """HE-DEBT-SHRINK-ONLY: debt appears only with the install and never grows."""
-    if not (root / DEBT_FILE).is_file():
-        return
-    current = load(root)
-    base = refuse_new_debt(root, base)
-    before = git_file(root, base, DEBT_FILE) if base is not None else None
-    if before is None:
-        return
-    old = {key: Counter(lines) for key, lines in json.loads(before)["gates"].items()}
-    if grown := sorted(
-        key for key, lines in current.items() if lines - old.get(key, Counter())
-    ):
-        raise ValueError(
-            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(grown)}; repair the new findings instead"
-        )
+def schedule_problems(current: Record, before: Record) -> list[str]:
+    """Each counted PR keeps the total, adds one to prs and leaves at most its share of the total."""
+    prs = max(current.prs, before.prs + 1)
+    allowed, count = before.allowed(prs), current.lines()
+    if count > allowed:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: PR {prs} of {PRS} must bring {DEBT_FILE} to at most {allowed} of its {before.total} lines; it holds {count}. Fix {count - allowed} more recorded findings, then run {ADOPT}"
+        ]
+    if current.prs < before.prs + 1 or current.total != before.total:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} does not count this PR; run {ADOPT} to drop the fixed lines and count it"
+        ]
+    return []
+
+
+def require_shrink(root: Path, base: str | None, full: bool = True) -> None:
+    if problems := shrink_problems(root, base, full):
+        raise ValueError("\n".join(problems))
+
+
+def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
+    """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedule."""
+    current = load_record(root)
+    if current is None:
+        return []
+    try:
+        base = refuse_new_debt(root, base)
+    except ValueError as error:
+        return [str(error)]
+    before = None if base is None else base_record(root, base)
+    if before is None or base is None:
+        return []
+    grown = growth(current, before)
+    if not grown and not (full and schedule_problems(current, before)):
+        return []
+    if not grown and no_commits(root, base):
+        return []
+    if update_change(root, base):
+        if (current.prs, current.total) == (
+            before.prs,
+            before.total + sum(grown.values()),
+        ):
+            return []
+        return [
+            f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps prs at {before.prs} and adds only its new lines to the total of {DEBT_FILE}; run {ADOPT}"
+        ]
+    if grown:
+        return [
+            f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
+        ]
+    return schedule_problems(current, before)
 
 
 def bounded(text: str, *, tail: bool = False) -> str:

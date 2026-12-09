@@ -121,6 +121,7 @@ def test_a_later_adoption_keeps_the_recorded_findings_of_a_scan_it_could_not_jud
     tmp_path: Path, output: str
 ) -> None:
     """The record can only shrink by a finding that is gone. A run that could not judge the scan has shown no finding gone."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     group, _ = security_gate(tmp_path)
     recorded = {"src/app.py:N python.lang.old-rule An old finding": 2}
     file = tmp_path / debt.DEBT_FILE

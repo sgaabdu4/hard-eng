@@ -556,6 +556,7 @@ def test_stop_shows_the_adopt_step_when_recorded_lines_are_fixed(
 ) -> None:
     lint: Gate = {"name": "lint", "role": "lint", "command": ["lint"]}
     group: Group = {"path": ".", "checks": [lint]}
+    git(tmp_path, "init", "-q")
     recorded = "a.py:3:1: F841 unused x\nb.py:2:1: F841 unused y\n"
     assert debt.record(tmp_path, [group], {"./lint"}, {"./lint": recorded}) == 0
     output = "b.py:2:1: F841 unused y\n"
