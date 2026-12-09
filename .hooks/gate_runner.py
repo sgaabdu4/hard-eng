@@ -699,7 +699,6 @@ def check(
 ) -> int:
     import plans
     from ci_setup import push_base, require_ci_base
-    from gate_choice import quick_groups
     from gate_config import load_groups, parse_config
     from gate_times import gate_budget
     from process_group import (
@@ -710,6 +709,7 @@ def check(
         record_pass,
         save_installed,
     )
+    from reports import quick_groups
 
     require_ci_base(base, ROOT)
     base = push_base(ROOT, base)

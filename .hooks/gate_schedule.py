@@ -267,6 +267,23 @@ def needs_coverage(gate: Gate, root: Path, directory: Path) -> bool:
     return reads_coverage(gate)
 
 
+def leave_out(
+    groups: list[Group], leaves: Callable[[Group, Gate], bool]
+) -> tuple[list[Group], list[tuple[Group, Gate]]]:
+    """The groups without the gates that `leaves` matches, and those gates."""
+    left: list[tuple[Group, Gate]] = []
+    kept: list[Group] = []
+    for group in groups:
+        stays = []
+        for gate in group["checks"]:
+            if leaves(group, gate):
+                left.append((group, gate))
+            else:
+                stays.append(gate)
+        kept.append({**group, "checks": stays})
+    return kept, left
+
+
 def left_to_ci(gate: Gate) -> bool:
     """A heavy gate, or a gate that reads the coverage the tests gate writes."""
     return gate.get("role") in CI_OWNED_ROLES or reads_coverage(gate)
