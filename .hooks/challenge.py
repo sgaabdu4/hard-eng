@@ -11,13 +11,6 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from challenge_label import (
-    counts_once,
-    fresh_review,
-    reviewed_by,
-    same_model_text,
-)
-from challenge_quiet import FAILURE_WORDS, WATCH_SECONDS, QuietQuota
 from change_size import size_verdict
 from models import (
     HOSTS,
@@ -238,6 +231,8 @@ def failure_kind(outcome: str, reviewer: str) -> str | None:
         return "timeout"
     if not text.startswith(f"not done: {reviewer} exited "):
         return None
+    from challenge_quiet import FAILURE_WORDS
+
     return next(
         (kind for kind, words in FAILURE_WORDS if any(word in text for word in words)),
         None,
@@ -459,6 +454,8 @@ def earlier_reviews(
     root: Path, revision: str, common: Path | None = None
 ) -> list[tuple[str, str, str]]:
     """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
+    from challenge_label import counts_once
+
     common = common or common_dir(root)
     found: dict[str, tuple[str, str]] = {}
     seen: set[str] = set()
@@ -691,6 +688,8 @@ def review(
         if reviewer == "agy"
         else nullcontext(str(root))
     )
+    from challenge_quiet import WATCH_SECONDS, QuietQuota
+
     quiet = QuietQuota()
     try:
         with workspace_context as workspace:
@@ -741,6 +740,8 @@ def covered_point(
         start = git_text(root, "rev-parse", "--verify", f"{base}^{{commit}}")
     except subprocess.CalledProcessError:
         return None, None
+    from challenge_label import counts_once
+
     if point is None or start == point:
         return start, start
     path = store(root, start).with_suffix(".json")
@@ -830,6 +831,8 @@ def save(
         if not earlier.startswith("not done") and (
             point is None or record.get("covers") == point
         ):
+            from challenge_label import fresh_review
+
             kept = fresh_review(record["reviewer"]) if record.get("fresh") else "review"
             print(f"Independent review by {reviewer} at {revision}: {outcome}")
             print(f"Kept the earlier completed {kept} for this revision: {earlier}")
@@ -873,6 +876,8 @@ def announce(
     model: str = "",
 ) -> None:
     """Say who reviewed a revision, with what result and where the review is."""
+    from challenge_label import fresh_review, same_model_text
+
     outcome, output = result
     label = (
         fresh_review(reviewer).capitalize()
@@ -958,6 +963,8 @@ def shipping_note(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
+    from challenge_label import reviewed_by
+
     record = json.loads(path.read_text())
     branch_start = default_branch_point(root) if point is None else point
     if branch_start is not None and record.get("covers") != branch_start:

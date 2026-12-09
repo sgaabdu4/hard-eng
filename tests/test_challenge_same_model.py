@@ -5,6 +5,7 @@ from pathlib import Path
 import challenge
 import challenge_carry
 import challenge_host
+import challenge_label
 import models
 import pytest
 from conftest import commit, fake_cli, git
@@ -41,7 +42,7 @@ def test_a_same_model_result_names_its_model_in_the_challenge_and_ship_lines(
     big(branch)
     head = same_model_review(branch, tmp_path, monkeypatch)
     model = models.role_config("claude", "reasoning", branch)["model"]
-    label = challenge.same_model_text(record_of(branch))
+    label = challenge_label.same_model_text(record_of(branch))
     assert model in label
     assert label in capsys.readouterr().out
     assert label in (challenge.shipping_note(branch, head) or "")
@@ -63,7 +64,7 @@ def test_a_same_model_result_on_a_small_change_still_carries_with_its_label(
     new = rebased_over_unrelated_base(branch)
     record = challenge_carry.carried(branch, new)
     assert record["carried_from"] == old
-    assert challenge.same_model_text(record) in (
+    assert challenge_label.same_model_text(record) in (
         challenge.shipping_note(branch, new, verdict=(False, "big")) or ""
     )
 
