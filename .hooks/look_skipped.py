@@ -7,14 +7,16 @@ NOT_READ = "not read: an image has measure findings at the head; fix them, captu
 
 
 def measured_fails(root: Path, head: str, digests: list[str]) -> set[str]:
-    """The digests whose measure record at the head holds findings."""
+    """The digests whose measure record at the head holds findings; every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says."""
+    from look_records import drift_lines
     from ui_proof import measure_found
 
-    return {
-        str(record["sha256"])
-        for _, record in measure_found(root, head, digests)
-        if record.get("findings")
-    }
+    found = measure_found(root, head, digests)
+    failing = {str(record["sha256"]) for _, record in found if record.get("findings")}
+    if found and not failing and (clash := drift_lines(root, head)):
+        print("\n".join(f"Hard Eng: look: {line}" for line in clash))
+        return set(digests)
+    return failing
 
 
 def with_skipped(

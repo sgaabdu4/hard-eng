@@ -722,6 +722,17 @@ def code_fails(root: Path, head: str, digests: list[str]) -> dict[str, str]:
     return fails
 
 
+def drift_lines(root: Path, head: str) -> list[str]:
+    """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it."""
+    from ui_drift import current_records, drift_problem
+
+    return keep(
+        "run",
+        ("drift", str(root), head),
+        lambda: drift_problem(current_records(root, head, root)),
+    )
+
+
 def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str]:
     """The verdict of the browser records of the head on the images with these digests: Fail with the findings, Pass with the widths measured, N/A when no image has a record."""
     from ui_proof import finding_rules, measure_found, sha256
@@ -734,9 +745,7 @@ def measure_verdict(root: Path, head: str, digests: list[str]) -> tuple[str, str
             f"{record['image']} has findings ({finding_rules(record)})"
             for record in failed
         ) + "; fix the screen and capture it again"
-    from ui_drift import current_records, drift_problem
-
-    if drift := drift_problem(current_records(root, head, root)):
+    if drift := drift_lines(root, head):
         return "Fail", "; ".join(drift) + "; fix the screens and capture them again"
     widths = sorted({int(str(record["width"])) for _, record in found})
     seen = ", ".join(map(str, widths[:-1]))
