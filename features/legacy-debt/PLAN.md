@@ -4,7 +4,7 @@ Status: Ready
 
 ## Outcome + scope
 
-A change that installs Hard Eng, or a Hard Eng update change, records the old findings of the project in `hard-eng.debt.json`: gate findings (by `adopt`) and whole-project rule findings (by `adopt`, and by the update itself with no agent step). Each later ordinary PR must remove at least 10% of the total that the schedule started with, so the file is empty after 10 PRs and is then deleted; after that no ordinary change can add it again. The full check also runs the gates when rule findings exist and fails at the end with both lists (#1074). Non-goals: the update cannot run gates, so an update records rule findings only; gate findings that a new release adds still need `adopt` in the update branch. Gate debt keeps its form-only match (no line numbers).
+A change that installs Hard Eng, or a Hard Eng update change, records the old findings of the project in `hard-eng.debt.json`: gate findings (by `adopt`) and whole-project rule findings (by `adopt`, and by the update itself with no agent step). Each install or update starts its own schedule for the lines it adds, and each later ordinary PR must remove at least 10% of each schedule's lines, so each batch is gone 10 PRs after it started and the file is then deleted; after that no ordinary change can add it again. The full check also runs the gates when rule findings exist and fails at the end with both lists (#1074). Non-goals: the update cannot run gates, so an update records rule findings only; gate findings that a new release adds still need `adopt` in the update branch. Gate debt keeps its form-only match (no line numbers).
 Journeys: N/A — check and update messages only; no user-facing journey.
 
 ## Sources + coverage
@@ -16,13 +16,17 @@ Deliverables: None
 - Record at install or update: In scope — "an update records the rule findings of the base and its PR passes"
 - Rule findings recorded per header, digits as N, paths with digits or brackets: In scope — "recorded rule hits do not raise; a path with digits or brackets matches"
 - Never recorded (tests, lockfiles, secrets, secret headers): In scope — "failing tests and secret headers are never recorded"
-- 10-PR schedule (`total`, `prs`): In scope — "an ordinary PR under its quota fails; at its quota it passes; PR 10 needs zero"
+- 10-PR schedule, one per install or update (`schedules` of `total` and `prs`): In scope — "an ordinary PR under its quota fails; at its quota it passes; PR 10 needs zero"
 - After zero no new file: In scope — "an ordinary change cannot add the file"
 - One command keeps the file exact: In scope — "`adopt` drops fixed lines and sets prs; check prints it"
 - New code strict: In scope — "a new finding on an added line fails; a recorded line that is edited but not fixed fails"
 - #1074 gates run with rule findings: In scope — "gates still run when rule findings exist"
 - Rule text HE-DEBT-SHRINK-ONLY: In scope — "rule text states the schedule"
 - `prs` at least the base's + 1 (not exactly + 1): Proposal — a release PR from develop to main carries several counted PRs, and a higher `prs` only makes the quota stricter; yes — coordinator, brief design point 4 ("change it only with evidence, and say why")
+- A release PR that carries an update and counted PRs passes; only a branch whose sole change is the update keeps every `prs`: In scope — "a release PR that carries an update and counted PRs passes"; yes — coordinator, ruling 2 of 9 Dec
+- Each update's lines get their own 10-PR schedule: In scope — "an update late in the schedule asks a tenth of its own lines"; yes — coordinator, ruling 3 of 9 Dec
+- Two PRs from one base, merged with no rebase between them, count as one PR: Later — coordinator, ruling 4 of 9 Dec: accepted as a known slip, since each PR only compares with its own base
+- A rule that fails during the update plan stops the update with one line naming the rule: In scope — "a rule that fails during the update stops it with its name"; yes — coordinator, ruling 6 of 9 Dec
 
 ## Repository context
 
@@ -48,7 +52,10 @@ Authority: Autonomous — the user's order of 9 Dec 2026 in the brief ("Let hard
 
 - [ ] Logic: an update plan records the base's rule findings, keeps gate debt, adds new lines to `total` and keeps `prs` → `tests/test_debt_schedule.py`.
 - [ ] Logic: the update change passes the shrink check; an ordinary change cannot add the file → `tests/test_debt_schedule.py`.
-- [ ] Logic: an ordinary PR under its quota fails; at quota it passes with `prs` + 1; PR 10 needs zero; a stale `prs` names `adopt` → `tests/test_debt_schedule.py`.
+- [ ] Logic: an ordinary PR under its quota fails; at quota it passes with `prs` + 1; PR 10 needs zero; a stale `prs` names `adopt` → `tests/test_debt_schedule.py::test_each_pr_cuts_a_tenth_of_the_schedule`.
+- [ ] Logic: a release PR that carries an update and counted PRs passes, with or without a record on main → `tests/test_debt_schedule.py::test_a_release_pr_that_carries_an_update_and_counted_prs_passes`, `tests/test_debt_schedule.py::test_a_release_pr_that_brings_the_first_record_to_main_passes`.
+- [ ] Logic: an update at prs 2 that adds 1,000 lines asks the next PR for 100 of them plus a tenth of the old schedule → `tests/test_debt_schedule.py::test_an_update_late_in_the_schedule_asks_a_tenth_of_its_own_lines`.
+- [ ] Logic: a rule that fails during the update plan stops it with one line naming the rule → `tests/test_debt_schedule.py::test_a_rule_that_fails_during_the_update_stops_it_with_its_name`.
 - [ ] Logic: recorded rule hits do not raise; a hit on an added line and an edited recorded line fail; a path with digits or brackets matches; a gone recorded line names `adopt` → `tests/test_debt_schedule.py`.
 - [ ] Logic: failing tests and secret headers are never recorded → `tests/test_debt_schedule.py`.
 - [ ] Logic: the full check runs the gates when rule findings exist and fails at the end with both (#1074) → `tests/test_debt_schedule.py`.

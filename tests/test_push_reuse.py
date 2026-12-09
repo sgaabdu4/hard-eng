@@ -60,7 +60,8 @@ def test_a_reused_push_still_checks_debt_against_the_push_base(
 ) -> None:
     def debt(count: int, prs: int) -> str:
         lines = {"./lint": {"a": count}}
-        return json.dumps({"version": 1, "total": 20, "prs": prs, "gates": lines})
+        plans = [{"total": 20, "prs": prs}]
+        return json.dumps({"version": 1, "schedules": plans, "gates": lines})
 
     pushed = prepared(
         runner,
