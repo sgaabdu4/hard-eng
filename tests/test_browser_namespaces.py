@@ -22,41 +22,54 @@ def leave_session(space: Path, name: str, live: bool) -> None:
 
 
 @pytest.fixture
-def sockets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    folder = tmp_path / "sockets"
-    folder.mkdir()
-    monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", str(folder))
-    return folder
+def closed(
+    tmp_path: Path, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, Path, Path]:
+    """The fake tool, the output folder and the namespace folder, which holds one closed session `one`; the sockets sit in the test's own folder."""
+    sockets = tmp_path / "sockets"
+    sockets.mkdir()
+    monkeypatch.setenv("AGENT_BROWSER_SOCKET_DIR", str(sockets))
+    tool = fake_tool(
+        tmp_path, monkeypatch, 'case "$*" in *close*) exit 3;; esac\nexit 0\n'
+    )
+    monkeypatch.setattr(browser, "ensure_tool", lambda: str(tool))
+    folder = browser.output_folder(tmp_path)
+    space = namespace(browser, folder)
+    leave_session(space, "one", live=False)
+    return str(tool), folder, space
 
 
 def test_closing_the_last_session_removes_the_namespace_folder(
-    tmp_path: Path,
-    sockets: Path,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
+    closed: tuple[str, Path, Path], browser: ModuleType
 ) -> None:
-    del sockets
-    tool = fake_tool(tmp_path, monkeypatch, "exit 0\n")
-    folder = browser.output_folder(tmp_path)
-    space = namespace(browser, folder)
-    leave_session(space, "one", live=False)
-    browser.run_tool(str(tool), folder, "one", "close")
+    tool, folder, space = closed
+    browser.run_tool(tool, folder, "one", "close")
     assert not space.exists()
 
 
-def test_a_live_session_of_the_same_namespace_keeps_the_folder(
-    tmp_path: Path,
-    sockets: Path,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_plain_close_step_removes_the_namespace_folder_and_gives_the_tool_exit_code(
+    closed: tuple[str, Path, Path], browser: ModuleType, tmp_path: Path
 ) -> None:
-    del sockets
-    tool = fake_tool(tmp_path, monkeypatch, "exit 0\n")
-    folder = browser.output_folder(tmp_path)
-    space = namespace(browser, folder)
-    leave_session(space, "one", live=False)
+    _, _, space = closed
+    assert browser.browser_command(tmp_path, ["--session", "one", "close"]) == 3
+    assert not space.exists()
+
+
+def test_a_folder_with_a_file_beyond_the_closed_session_files_is_kept(
+    closed: tuple[str, Path, Path], browser: ModuleType
+) -> None:
+    tool, folder, space = closed
+    (space / "run" / "next.config").write_text("")
+    browser.run_tool(tool, folder, "one", "close")
+    assert (space / "run" / "one.lock").exists()
+
+
+def test_a_live_session_of_the_same_namespace_keeps_the_folder(
+    closed: tuple[str, Path, Path], browser: ModuleType
+) -> None:
+    tool, folder, space = closed
     leave_session(space, "two", live=True)
-    browser.run_tool(str(tool), folder, "one", "close")
+    browser.run_tool(tool, folder, "one", "close")
     assert sorted(path.name for path in (space / "run").iterdir()) == [
         "one.lock",
         "one.target",
@@ -68,34 +81,22 @@ def test_a_live_session_of_the_same_namespace_keeps_the_folder(
 
 
 def test_a_step_that_is_not_a_close_leaves_the_folder(
-    tmp_path: Path,
-    sockets: Path,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
+    closed: tuple[str, Path, Path], browser: ModuleType
 ) -> None:
-    del sockets
-    tool = fake_tool(tmp_path, monkeypatch, "exit 0\n")
-    folder = browser.output_folder(tmp_path)
-    space = namespace(browser, folder)
-    leave_session(space, "one", live=False)
-    browser.run_tool(str(tool), folder, "one", "open", "about:blank")
+    tool, folder, space = closed
+    browser.run_tool(tool, folder, "one", "open", "about:blank")
     assert space.exists()
 
 
 def test_another_checkouts_namespace_is_never_removed(
-    tmp_path: Path,
-    sockets: Path,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
+    closed: tuple[str, Path, Path], browser: ModuleType, tmp_path: Path
 ) -> None:
-    del sockets
-    tool = fake_tool(tmp_path, monkeypatch, "exit 0\n")
-    mine, other = tmp_path / "mine", tmp_path / "other"
-    mine.mkdir()
+    tool, folder, _ = closed
+    other = tmp_path / "other"
     other.mkdir()
     theirs = namespace(browser, browser.output_folder(other))
     leave_session(theirs, "one", live=False)
-    browser.run_tool(str(tool), browser.output_folder(mine), "one", "close")
+    browser.run_tool(tool, folder, "one", "close")
     assert theirs.exists()
 
 
