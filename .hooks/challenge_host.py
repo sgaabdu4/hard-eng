@@ -16,6 +16,7 @@ from challenge import (
     VERDICTS,
     announce,
     challenge,
+    counts_once,
     covered_point,
     git_text,
     host_for,
@@ -274,7 +275,7 @@ def finished(root: Path, revision: str) -> dict[str, str]:
     point = default_branch_point(root)
     whole = point is None or record.get("covers") == point
     complete = record and not record["outcome"].startswith("not done")
-    return record if complete and whole else {}
+    return record if complete and whole and not counts_once(root, record) else {}
 
 
 def reviews_here(root: Path, revision: str) -> bool:
@@ -308,6 +309,7 @@ def shown(root: Path, revision: str) -> bool:
             (record["outcome"], record["output"]),
             record.get("fresh", ""),
             record.get("via", ""),
+            record.get("model", ""),
         )
         if note := carry_note(record):
             print(note)

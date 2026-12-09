@@ -11,7 +11,14 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from challenge import FINDING_START, branch_reflog, git_text, store, unanswered_findings
+from challenge import (
+    FINDING_START,
+    branch_reflog,
+    counts_once,
+    git_text,
+    store,
+    unanswered_findings,
+)
 from change_size import _is_dependency_file, _is_protected, configured_packages
 from dependency_graph import impact_inputs, owner_language
 from plans import default_branch_point, is_documentation, is_plan_path
@@ -166,7 +173,9 @@ def last_completed_review(root: Path, revision: str) -> tuple[str, dict[str, str
         done = store(root, commit).with_suffix(".json")
         record = json.loads(done.read_text()) if done.is_file() else {}
         if record and not record["outcome"].startswith("not done"):
-            return (commit, record) if commit != revision else ("", {})
+            if commit == revision or counts_once(root, record):
+                return "", {}
+            return commit, record
     return "", {}
 
 

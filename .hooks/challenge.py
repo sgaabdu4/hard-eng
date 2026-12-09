@@ -841,21 +841,44 @@ def save(
         "covers": covers,
         "output": str(path.with_suffix(".txt")),
     }
+    model = ""
     if fresh:
         record["fresh"] = fresh
+        model = role_config(
+            reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
+        ).get("model", "")
+        record["model"] = model
     if via:
         record["via"] = via
     if closing:
         record["closing"] = "yes"
     path.with_suffix(".json").write_text(json.dumps(record))
-    announce(reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via)
+    announce(
+        reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via, model
+    )
     if not via:
         say_fix(root, revision, outcome)
     return 1 if outcome.startswith("not done") else 0
 
 
+def same_model_text(record: dict[str, str]) -> str:
+    """The label of a result by a session of the same agent as the working one, with the model that ran it."""
+    model = record.get("model")
+    return f"same model: {model}" if model else "same model"
+
+
+def counts_once(root: Path, record: dict[str, str]) -> bool:
+    """Whether a result counts for its own run only: a same-model result on a change over the small-change size."""
+    return bool(record.get("fresh")) and not size_verdict(root)[0]
+
+
 def announce(
-    reviewer: str, revision: str, result: tuple[str, str], fresh: str, via: str = ""
+    reviewer: str,
+    revision: str,
+    result: tuple[str, str],
+    fresh: str,
+    via: str = "",
+    model: str = "",
 ) -> None:
     """Say who reviewed a revision, with what result and where the review is."""
     outcome, output = result
@@ -867,6 +890,7 @@ def announce(
     print(f"{label} at {revision}: {outcome}")
     if fresh:
         print(f"Fresh {reviewer} session reviewed, because: {fresh}")
+        print(f"Result label: {same_model_text({'model': model})}")
     print(f"Reviewer output: {output}")
 
 
@@ -994,4 +1018,4 @@ def reviewed_by(record: dict[str, str]) -> str:
             + carried
         )
     why = fresh if via else f"other agents failed: {fresh}"
-    return f"{fresh_review(reviewer).capitalize()} ({why}){carried}"
+    return f"{fresh_review(reviewer).capitalize()} ({why}; {same_model_text(record)}){carried}"
