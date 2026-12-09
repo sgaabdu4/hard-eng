@@ -258,12 +258,12 @@ def reads_coverage(gate: Gate) -> bool:
     return gate.get("report", {}).get("type") in COVERAGE_READERS
 
 
-def needs_coverage(gate: Gate, directory: Path) -> bool:
+def needs_coverage(gate: Gate, root: Path, directory: Path) -> bool:
     """A coverage reader that cannot run without the file the tests gate writes: Fallow estimates coverage unless it names one."""
     if gate.get("report", {}).get("type") == "fallow":
         from fallow_settings import names_coverage
 
-        return names_coverage(gate["command"], directory)
+        return names_coverage(gate["command"], root, directory)
     return reads_coverage(gate)
 
 
