@@ -196,7 +196,7 @@ def test_a_large_look_keeps_agy_input_under_its_limit_with_the_measured_values_i
 def test_a_look_prompt_that_agy_would_cut_goes_to_the_next_reviewer_or_none(
     tmp_path: Path, project: Path, other: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(models, "INPUT_BYTES", {"agy": 20_000})
+    monkeypatch.setattr(models, "INPUT_BYTES", {"agy": 5_000})
     images = heavy_images(project, 6)
     log = install_agy(tmp_path, 6, good_answer(6))
     if other:
