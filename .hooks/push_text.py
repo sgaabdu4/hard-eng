@@ -252,7 +252,7 @@ def enforce_push_challenge(
         or target == f"refs/heads/{policy['base']}"
     ):
         return
-    from challenge import shipping_note
+    from challenge import checked_review
     from change_size import _committed_change, size_verdict
     from plan_texts import _deleted_plan_blobs, _plan_diff_entries
 
@@ -270,7 +270,7 @@ def enforce_push_challenge(
     verdict = size_verdict(root, revision=revision, point=point, diff=(status, counts))
     if verdict[0]:
         return
-    shipping_note(root, revision, point=point, verdict=verdict)
+    checked_review(root, revision, point=point, verdict=verdict)
 
 
 def runner_text(checkout: Path) -> str:

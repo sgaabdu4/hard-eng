@@ -1,9 +1,4 @@
-"""How a stored review is named in output, and whether it counts for its own run only."""
-
-from collections.abc import Callable
-from pathlib import Path
-
-from change_size import size_verdict
+"""How a stored review is named in output."""
 
 
 def fresh_review(reviewer: str) -> str:
@@ -14,24 +9,6 @@ def same_model_text(record: dict[str, str]) -> str:
     """The label of a result by a session of the same agent as the working one, with the model that ran it."""
     model = record.get("model")
     return f"same model: {model}" if model else "same model"
-
-
-def counts_once_in(root: Path) -> Callable[[dict[str, str]], bool]:
-    """Tells for each result whether it counts for its own run only: a same-model result on a change over the small-change size; the size is measured once, at the first same-model result."""
-    big: list[bool] = []
-
-    def counts(record: dict[str, str]) -> bool:
-        if not record.get("fresh"):
-            return False
-        if not big:
-            big.append(not size_verdict(root)[0])
-        return big[0]
-
-    return counts
-
-
-def counts_once(root: Path, record: dict[str, str]) -> bool:
-    return counts_once_in(root)(record)
 
 
 CARRIED_LABELS = {
@@ -62,3 +39,25 @@ def reviewed_by(record: dict[str, str]) -> str:
         )
     why = fresh if via else f"other agents failed: {fresh}"
     return f"{fresh_review(reviewer).capitalize()} ({why}; {same_model_text(record)}){carried}"
+
+
+def announce(
+    reviewer: str,
+    revision: str,
+    result: tuple[str, str],
+    fresh: str,
+    via: str = "",
+    model: str = "",
+) -> None:
+    """Say who reviewed a revision, with what result and where the review is."""
+    outcome, output = result
+    label = (
+        fresh_review(reviewer).capitalize()
+        if fresh
+        else f"Independent review by {reviewer}" + (f" in a {via}" if via else "")
+    )
+    print(f"{label} at {revision}: {outcome}")
+    if fresh:
+        print(f"Fresh {reviewer} session reviewed, because: {fresh}")
+        print(f"Result label: {same_model_text({'model': model})}")
+    print(f"Reviewer output: {output}")

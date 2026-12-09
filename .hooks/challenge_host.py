@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 
 from challenge import (
     VERDICTS,
-    announce,
     challenge,
     covered_point,
     git_text,
@@ -25,7 +24,7 @@ from challenge import (
     store,
 )
 from challenge_carry import carried, carry_note
-from challenge_label import counts_once
+from challenge_label import announce
 from plans import default_branch_point
 from project_files import keeping
 
@@ -275,7 +274,7 @@ def finished(root: Path, revision: str) -> dict[str, str]:
     point = default_branch_point(root)
     whole = point is None or record.get("covers") == point
     complete = record and not record["outcome"].startswith("not done")
-    spent = record.get("seen") and counts_once(root, record)
+    spent = record.get("seen") and record.get("once")
     return record if complete and whole and not spent else {}
 
 
@@ -312,7 +311,7 @@ def shown(root: Path, revision: str) -> bool:
             record.get("via", ""),
             record.get("model", ""),
         )
-        if not record.get("seen") and counts_once(root, record):
+        if not record.get("seen") and record.get("once"):
             path = store(root, revision).with_suffix(".json")
             path.write_text(json.dumps({**record, "seen": "yes"}))
         if note := carry_note(record):
