@@ -102,14 +102,14 @@ def test_a_corrected_answer_that_is_refused_again_ends_the_run_not_done_after_on
     assert [call.partition(" ")[0] for call in calls] == ["review", "fix"]
 
 
-def three_image_answer(fail: str, skip: str = "") -> str:
-    """An answer on three images whose Design system line is `fail` (a Fail item that names image-1) and whose other rules pass; `skip` names a rule line to leave out."""
+def three_image_answer(fail: str, skip: str = "", note: str = "looked at it") -> str:
+    """An answer on three images whose Design system line is `fail` (a Fail item that names image-1) and whose other rules pass with `note`; `skip` names a rule line to leave out."""
     from test_look import judged_rule_names
 
     rules = [
         f"- Design system: Fail — {fail}"
         if name == "Design system"
-        else f"- {name}: Pass — looked at it"
+        else f"- {name}: Pass — {note}"
         for name in judged_rule_names()
         if name != skip
     ]
@@ -117,8 +117,10 @@ def three_image_answer(fail: str, skip: str = "") -> str:
     return "\n".join([*rules, *pictures, "VERDICT: findings"])
 
 
-def measured_images(project: Path) -> list[Path]:
-    """Three committed images, each with a measured record, in a project that has a design file."""
+def measured_images(
+    project: Path, measured: dict[str, object] | None = None
+) -> list[Path]:
+    """Three committed images, each with a measured record (`measured`, or no measured element), in a project that has a design file."""
     import ui_measure
     from conftest import commit
     from test_look import make_images
@@ -128,18 +130,25 @@ def measured_images(project: Path) -> list[Path]:
     commit(project, "design")
     images = make_images(project, 3)
     for image in images:
-        ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
+        ui_measure.write_record(
+            project, image, 1280, [], "/kpi", measured=measured or values()
+        )
     return images
 
 
-def two_runs(tmp_path: Path, project: Path, first: str) -> tuple[list[str], list[Path]]:
+def two_runs(
+    tmp_path: Path,
+    project: Path,
+    first: str,
+    measured: dict[str, object] | None = None,
+) -> tuple[list[str], list[Path]]:
     """A look run whose answer is refused, then a second run at the same head with a reviewer that opens whatever it is given; returns the images that the second run sent and the images."""
     import json
 
     import look
     from test_look import good_answer
 
-    images = measured_images(project)
+    images = measured_images(project, measured)
     log = two_answer_reviewer(tmp_path, first, first, 3)
     look.look_command(project, ["--host", "codex", *map(str, images)])
     log.unlink()
@@ -158,6 +167,28 @@ def test_a_not_done_run_keeps_the_pictures_that_no_problem_names(
         "Hard Eng: look: sent 1 of 3 pictures to the reviewer; held back 2"
         in capsys.readouterr().out.splitlines()
     )
+
+
+def test_a_word_fail_inside_a_pass_line_does_not_name_a_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    refused = three_image_answer(UNCITED, note="image-2.png has no Fail in it")
+    sent, _ = two_runs(tmp_path, project, refused)
+    assert sent == ["image-1.png"]
+
+
+def test_an_item_that_code_decides_before_the_keep_does_not_name_its_picture(
+    tmp_path: Path, project: Path
+) -> None:
+    from test_look_facts import text_fact, values
+
+    fail = (
+        "image-1.png: the card sits left [judgement]; "
+        "image-2.png: Hint [size] Fix: make it bigger"
+    )
+    measured = values(texts=[text_fact("Hint")])
+    sent, _ = two_runs(tmp_path, project, three_image_answer(fail), measured)
+    assert sent == ["image-1.png"]
 
 
 def test_a_not_done_run_with_a_problem_for_the_whole_run_keeps_no_picture(
