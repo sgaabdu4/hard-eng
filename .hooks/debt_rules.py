@@ -77,7 +77,7 @@ def recorded_rules(
     kinds: list[tuple[str, list[str]]],
     added: dict[str, list[tuple[int, str]]],
     base: str | None,
-    whole: bool,
+    changed: set[str] | None,
 ) -> list[tuple[str, list[str]]]:
     """The rule findings beyond the record: a hit on an added line is new even when its form is recorded. While an update's record waits for `adopt`, every other old hit passes."""
     record = load_record(root)
@@ -104,8 +104,8 @@ def recorded_rules(
         left.append((header, new))
     if record.pending:
         return left
-    gone = [line for found in available.values() for line in found.elements()]
-    if gone and whole and not (base is not None and update_change(root, base)):
+    gone = fixed_lines(root, available, changed)
+    if gone and not (base is not None and update_change(root, base)):
         left.append(
             (
                 f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
@@ -113,6 +113,28 @@ def recorded_rules(
             )
         )
     return left
+
+
+def place(form: str) -> str:
+    return form.split(maxsplit=1)[0].partition(":N")[0] if form[:1].strip() else ""
+
+
+def fixed_lines(
+    root: Path, left: dict[str, Counter[str]], changed: set[str] | None
+) -> list[str]:
+    """Recorded lines no hit matched. A local check scans some rules in changed files only, so it names only lines of files this change holds whose look-alike names it holds too."""
+    from whole_project import listed_names, whole_scan
+
+    lines = [line for found in left.values() for line in found.elements()]
+    if not lines or changed is None or whole_scan(changed):
+        return lines
+    held = {place(rule_form(f"{name}:1")) for name in changed}
+    held -= {
+        shown
+        for name in listed_names(root)
+        if name not in changed and (shown := place(rule_form(f"{name}:1"))) in held
+    }
+    return [line for line in lines if place(line) in held]
 
 
 def known_rule_lines(
