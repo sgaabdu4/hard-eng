@@ -10,6 +10,7 @@ from look_ends import Ends, without_uncounted
 from look_facts import item_keys
 from look_records import with_code_decisions, with_earlier_fails
 from look_reviewer import folder_proof, run_reviewer
+from plans import split_rule_line
 
 type Judged = tuple[str, list[str], dict[str, str]]
 
@@ -45,18 +46,29 @@ def repaired(
 
 
 def kept_frames(
-    refusal: str, answer: str, names: list[str], earlier: list[tuple[str, str]]
+    refusal: str,
+    answer: str,
+    names: list[str],
+    frames: dict[str, dict[str, object] | None],
+    ends: Ends,
+    earlier: list[tuple[str, str]],
 ) -> list[str]:
-    """The frames that a refused answer leaves unnamed: none unless the refusal is about one item, and then each frame that no Fail line of the answer and no earlier Fail names. A refusal of the whole answer, such as a skipped rule, keeps none."""
+    """The frames that a refused answer leaves unnamed: none unless the refusal is about one item. Then the answer's rule lines go through the stages that a judged answer goes through, and each frame is kept that neither the refused item nor a Fail line left by them names. A refusal of the whole answer, such as a skipped rule, keeps none."""
     if not refusal.startswith(ITEM_REFUSAL):
         return []
-    named = {
+    lines = [
+        line
+        for line in answer_lines(answer.strip().splitlines())
+        if split_rule_line(line)[1] in {"Pass", "Fail", "N/A"}
+    ]
+    _, lines = with_code_decisions("findings", lines, frames)
+    _, lines, _ = without_uncounted("findings", lines, ends)
+    _, lines = with_earlier_fails("findings", lines, earlier)
+    refused = refusal.removeprefix(ITEM_REFUSAL).partition("`")[0]
+    named = set(FRAME.findall(refused)) | {
         frame
-        for line in (
-            *answer_lines(answer.strip().splitlines()),
-            *(t for _, t in earlier),
-        )
-        if "Fail" in line
+        for line in lines
+        if split_rule_line(line)[1] == "Fail"
         for frame in FRAME.findall(line)
     }
     return [name for name in names if name not in named]
@@ -98,7 +110,7 @@ def finish(
     )
     if outcome.startswith("not done"):
         record["answer"] = answer
-        if kept := kept_frames(outcome, answer, names, earlier_fails):
+        if kept := kept_frames(outcome, answer, names, frames, ends, earlier_fails):
             record["kept"] = kept
     else:
         outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
