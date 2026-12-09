@@ -36,6 +36,7 @@ JS_SUFFIXES = frozenset(JS_EXTS)
 JS_RESOLVE_EXTS = (*JS_EXTS, *(f"/index{ext}" for ext in JS_EXTS))
 REPO_PREFIXES = ("src/", "")
 AT_HEADS = frozenset({"@/", "~/"})
+MAX_EXTENDS = 8
 SKIP_TOP_FOLDERS = frozenset({".agents", ".claude"})
 ENTRY_STEMS = frozenset(
     {
@@ -469,27 +470,55 @@ class _AtAliases:
                 return found
         return REPO_PREFIXES
 
+    def _config(self, name: str) -> dict[str, object]:
+        from untrusted_input import jsonc_config
+
+        try:
+            return jsonc_config(name, (self.root / name).read_text(errors="replace"))
+        except (OSError, ValueError, TypeError):
+            return {}
+
+    def _effective(
+        self, name: str, seen: tuple[str, ...]
+    ) -> tuple[dict[str, object], str, str | None]:
+        """The `paths` of a tsconfig and its `extends` chain, the folder that they read from, and the folder of its `baseUrl`; a later setting replaces an earlier one, as in TypeScript."""
+        paths: dict[str, object] = {}
+        paths_dir, base_dir = "", None
+        folder = posixpath.dirname(name)
+        config = self._config(name)
+        extends = config.get("extends")
+        parents = [extends] if isinstance(extends, str) else extends
+        for parent in parents if isinstance(parents, list) else []:
+            if not (isinstance(parent, str) and parent.startswith(".")):
+                continue
+            path = posixpath.normpath(posixpath.join(folder, parent))
+            path = path if path.endswith(".json") else f"{path}.json"
+            if path not in seen and len(seen) < MAX_EXTENDS:
+                found, found_dir, found_base = self._effective(path, (*seen, path))
+                if found:
+                    paths, paths_dir = found, found_dir
+                base_dir = found_base or base_dir
+        options = config.get("compilerOptions")
+        if isinstance(options, dict):
+            if isinstance(own := options.get("paths"), dict):
+                paths, paths_dir = own, folder
+            if isinstance(url := options.get("baseUrl"), str):
+                base_dir = posixpath.normpath(posixpath.join(folder, url))
+        return paths, paths_dir, base_dir
+
     def _prefixes(self, key: str, head: str) -> tuple[str, ...]:
         mapped: list[str] = []
         if key in self.tsconfigs:
-            from untrusted_input import jsonc_config
-
             name = f"{key}/tsconfig.json".removeprefix("/")
-            try:
-                options = jsonc_config(
-                    name, (self.root / name).read_text(errors="replace")
-                ).get("compilerOptions")
-            except (OSError, ValueError, TypeError):
-                options = None
-            if isinstance(options, dict):
-                base = options.get("baseUrl", ".")
-                paths = options.get("paths")
-                targets = paths.get(f"{head}*") if isinstance(paths, dict) else None
-                for target in targets if isinstance(targets, list) else []:
-                    if isinstance(base, str) and isinstance(target, str):
-                        stem = target.removesuffix("*")
-                        joined = posixpath.normpath(posixpath.join(key, base, stem))
-                        mapped.append("" if joined == "." else f"{joined}/")
+            paths, paths_dir, base_dir = self._effective(name, (name,))
+            targets = paths.get(f"{head}*")
+            for target in targets if isinstance(targets, list) else []:
+                if isinstance(target, str):
+                    root = paths_dir if base_dir is None else base_dir
+                    joined = posixpath.normpath(
+                        posixpath.join(root, target.removesuffix("*"))
+                    )
+                    mapped.append("" if joined == "." else f"{joined}/")
         own = (f"{key}/src/", f"{key}/") if key else REPO_PREFIXES
         return tuple(dict.fromkeys((*mapped, *own, *REPO_PREFIXES)))
 
