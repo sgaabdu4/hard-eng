@@ -11,6 +11,7 @@ from conftest import commit, git
 from gate_config import Gate, Group
 from test_debt_schedule import install, project, recorded, worked
 from test_debt_update import answers
+from update_pr import RECORD_SUBJECT
 
 __all__ = ["project"]
 
@@ -144,4 +145,31 @@ def test_a_hop_whose_record_drops_a_gate_line_the_new_release_no_longer_finds_is
     main = commit(project, "a recorded gate line")
     hop(project)
     assert json.loads((project / debt.DEBT_FILE).read_text())["gates"] == {}
+    assert judged(project, main) == 0
+
+
+@pytest.mark.parametrize("subject", [RECORD_SUBJECT, "Record the update scan by hand"])
+def test_an_update_whose_scan_is_recorded_in_its_own_commit_is_judged_as_an_update(
+    project: Path, monkeypatch: pytest.MonkeyPatch, subject: str
+) -> None:
+    main = gated(project, monkeypatch)
+    changes = {debt.SOURCE_FILE: json.dumps({"revision": "b" * 40})}
+    debt.updated_debt(project, changes)
+    (project / debt.DEBT_FILE).write_text(changes[debt.DEBT_FILE])
+    install(project, "b" * 40)
+    pins(project, "2.0", "1.0")
+    commit(project, "Update Hard Eng")
+    (project / "notes.txt").write_text("a fix to the checks\n")
+    commit(project, "Fix the checks on the update branch")
+    scanned: dict[str, object] = {
+        "version": 1,
+        "schedules": [{"total": 1, "prs": 0}],
+        "gates": {"./ruff": LINE},
+        "rules": {},
+    }
+    (project / debt.DEBT_FILE).write_text(json.dumps(scanned))
+    commit(project, subject)
+    assert debt_update.marked_update(project, main) is None
+    run = debt_update.update_run(project, GROUPS, main)
+    assert [gate["name"] for group in run for gate in group["checks"]] == ["ruff"]
     assert judged(project, main) == 0
