@@ -4,7 +4,7 @@ Status: Draft
 
 ## Outcome + scope
 
-`check --static` no longer runs a gate that cannot run without the coverage the tests gate writes: the Dart decimate gate, and a Fallow gate that may name a coverage file; one line names each such gate and says to run `check --full` for it. A Fallow gate that names no coverage file still runs, as Fallow then estimates coverage. A failed gate that writes its stdout to a report prints the tool's own error, or the report path, and never stays silent (#1072). The dependency bump job runs every package-manager command with lifecycle scripts off, so no project hook is installed in the job and the bot commit goes through; a failed git or gh call in the publish step prints the command's output (#1073). Non-goals: #1074 (slice 3, after the speed PR); the default check and `--full` gate choice.
+`check --static` no longer runs a gate that cannot run without the coverage the tests gate writes: the Dart decimate gate, and a Fallow gate that may name a coverage file; one line names each such gate and says to run `check --full` for it. A Fallow gate that names no coverage file still runs, as Fallow then estimates coverage. A failed gate that writes its stdout to a report prints the tool's own error, or the report path, and never stays silent (#1072). The dependency bump job runs every package-manager command with lifecycle scripts off, so no project hook is installed in the job and the bot commit goes through; a failed git or gh call in the publish step prints the command's output (#1073). Non-goals: #1074 (moved to the debt batch); the default check and `--full` gate choice.
 Journeys: N/A — no product user journey; these are agent and CI commands.
 
 ## Sources + coverage
@@ -36,7 +36,7 @@ Deliverables: None
 - Task owner's rulings 3, an acceptance line that the diff adds no `--no-verify` and no hooks-path override: In scope — The diff adds no `--no-verify` and no hooks-path override
 - Task owner's rulings 6, name the hooks that load a changed module from an import trace, and keep the timing line true: In scope — Logic: no hook gets slower
 - Task owner's brief, real-project rows (`check --static` on a sealed Dart project, a bump replay on a sealed project whose prepare script installs hooks): Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); run before release, the release comparison does not run them
-- Task owner's brief, #1074 rule findings hide the gates: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); slice 3, after the speed PR merges
+- Task owner's brief, #1074 rule findings hide the gates: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); moved to the debt batch, because the new debt rule changes how rule findings raise, the same code; one builder owns both
 
 ## Repository context
 
@@ -64,7 +64,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base develop `56d49ad07`, rebased onto `8bcc92833` (types-pyyaml only). The failing tests came first in their own commits and failed on it for the reasons above.
+Evidence: Base develop `56d49ad07`, rebased onto `8bcc92833` (types-pyyaml only), then onto `f30768a5c` (the speed PR) with no conflict. The failing tests came first in their own commits and failed on it for the reasons above.
 Execution: one builder; failing tests first in their own commit, then one fix commit per fault. Review round 1 found the Fallow settings and script forms; their failing tests and fix followed the same order. The task owner's rulings widened the kept forms (scripts, local `extends`) and asked for the parent-folder walk; each came with failing tests first. The gate choice moved to a new `gate_choice.py` and back to `reports.py`, so no new module loads in the Stop hook's check; both moves land with the rebase merge.
 
 ## Risks + recovery
