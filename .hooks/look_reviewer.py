@@ -1,12 +1,12 @@
 """The reviewer sessions of `look`: the command for each other agent, the first one that runs, and the proof that it opened its images."""
 
+import collections.abc
 import json
 import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from challenge import (
     agy_settings,
@@ -25,9 +25,6 @@ from models import (
 )
 from process_group import run_in_group
 from project_files import stop_keeping
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 TIMEOUT_SECONDS = 1800
 LOOK_REVIEWERS = ("claude", "codex", "agy")
@@ -318,7 +315,7 @@ def in_file(
     prompt: str,
     shown: str,
     text: str,
-    replacement: "Callable[[], str]",
+    replacement: "collections.abc.Callable[[], str]",
     fallback: str,
     folder: Path,
 ) -> str:
