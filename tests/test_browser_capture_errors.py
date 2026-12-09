@@ -1,6 +1,7 @@
-"""A capture names a missing local server in one line, before any browser tool starts."""
+"""A capture that fails names a missing local server in one line; a capture that succeeds does no probe."""
 
 import socket
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -37,43 +38,49 @@ def unused_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def test_a_capture_with_no_local_server_names_the_address_in_one_line(
-    tmp_path: Path, browser: ModuleType, capsys: pytest.CaptureFixture[str]
-) -> None:
-    url = f"http://127.0.0.1:{unused_port()}/home.html"
-    code = browser.browser_command(
-        tmp_path, ["capture", url, "--session", session(), "--name", "down"]
+def failing(_tool: str, _root: Path, _args: object, _width: int) -> Path:
+    raise ValueError("the page did not load")
+
+
+def one_image(_tool: str, _root: Path, _args: object, _width: int) -> Path:
+    return Path("a.png")
+
+
+def capture_code(browser: ModuleType, folder: Path, url: str, name: str) -> int:
+    return int(
+        browser.browser_command(
+            folder, ["capture", url, "--session", session(), "--name", name]
+        )
     )
-    error = capsys.readouterr().err
-    assert code == 1
-    assert error == f"Hard Eng: no server answers at {url}\n"
 
 
-def test_a_capture_names_the_address_before_any_browser_tool_starts(
+def test_a_failed_capture_with_no_local_server_names_the_address_in_one_line(
     tmp_path: Path,
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    started: list[str] = []
-
-    def tool() -> str:
-        started.append("tool")
-        return "x"
-
-    monkeypatch.setattr(browser, "ensure_tool", tool)
-    url = f"http://localhost:{unused_port()}/"
-    assert (
-        browser.browser_command(
-            tmp_path, ["capture", url, "--session", session(), "--name", "down"]
-        )
-        == 1
-    )
-    assert started == []
-    assert "no server answers at" in capsys.readouterr().err
+    stub_capture(browser, monkeypatch, failing)
+    url = f"http://127.0.0.1:{unused_port()}/home.html"
+    code = capture_code(browser, tmp_path, url, "down")
+    assert code == 1
+    assert capsys.readouterr().err == f"Hard Eng: no server answers at {url}\n"
 
 
-def test_a_capture_of_a_page_that_is_not_on_this_machine_is_not_probed(
+def test_a_failed_capture_of_a_running_local_server_keeps_its_own_error(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stub_capture(browser, monkeypatch, failing)
+    code = capture_code(browser, tmp_path, f"{site}/home", "up")
+    assert code == 1
+    assert capsys.readouterr().err == "Hard Eng: the page did not load\n"
+
+
+def test_a_failed_capture_of_a_page_that_is_not_on_this_machine_is_not_probed(
     tmp_path: Path,
     browser: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -84,31 +91,26 @@ def test_a_capture_of_a_page_that_is_not_on_this_machine_is_not_probed(
     def probe(*args: object, **_: object) -> None:
         probed.append(args)
 
-    def one_image(_tool: str, _root: Path, _args: object, _width: int) -> Path:
-        return tmp_path / "a.png"
-
     monkeypatch.setattr(socket, "create_connection", probe)
-    stub_capture(browser, monkeypatch, one_image)
-    code = browser.browser_command(
-        tmp_path,
-        ["capture", "https://example.com/", "--session", session(), "--name", "far"],
-    )
-    assert code == 0
+    stub_capture(browser, monkeypatch, failing)
+    code = capture_code(browser, tmp_path, "https://example.com/", "far")
+    assert code == 1
     assert probed == []
-    assert capsys.readouterr().out.count("a.png") == 3
+    assert capsys.readouterr().err == "Hard Eng: the page did not load\n"
 
 
-def test_a_capture_of_a_running_local_server_is_not_stopped(
-    tmp_path: Path,
-    site: str,
-    browser: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_capture_whose_server_answers_imports_no_address_module_and_opens_no_socket(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def one_image(_tool: str, _root: Path, _args: object, _width: int) -> Path:
-        return tmp_path / "a.png"
+    opened: list[object] = []
 
+    def connect(*args: object, **_: object) -> None:
+        opened.append(args)
+
+    monkeypatch.delitem(sys.modules, "ipaddress", raising=False)
+    monkeypatch.setattr(socket, "create_connection", connect)
     stub_capture(browser, monkeypatch, one_image)
-    code = browser.browser_command(
-        tmp_path, ["capture", f"{site}/home", "--session", session(), "--name", "up"]
-    )
+    code = capture_code(browser, tmp_path, f"{site}/home", "up")
     assert code == 0
+    assert opened == []
+    assert "ipaddress" not in sys.modules
