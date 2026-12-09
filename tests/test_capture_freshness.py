@@ -912,20 +912,11 @@ def test_a_ready_check_lists_the_capture_folder_once(
     real = Path.glob
 
     def counted(
-        path: Path,
-        pattern: str,
-        *,
-        case_sensitive: bool | None = None,
-        recurse_symlinks: bool = False,
+        path: Path, pattern: str, *, case_sensitive: bool | None = None
     ) -> Iterator[Path]:
         if path == folder:
             listed.append(pattern)
-        return real(
-            path,
-            pattern,
-            case_sensitive=case_sensitive,
-            recurse_symlinks=recurse_symlinks,
-        )
+        return real(path, pattern, case_sensitive=case_sensitive)
 
     monkeypatch.setattr(Path, "glob", counted)
     ready(fixture.root, fixture)
