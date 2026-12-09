@@ -486,6 +486,17 @@ def _covered_by(cover: Callable[[], str], who: str, where: str) -> str | None:
             return None
 
 
+def reused_check(root: Path, base: str) -> bool:
+    """A commit whose required checks passed covers this change, so the check says so and stops."""
+    if head := reused_pull_request(root, base):
+        print(
+            f"Commit {head} passed the required checks and covers this change; "
+            "not repeating them.",
+            flush=True,
+        )
+    return head is not None
+
+
 def reused_pull_request(root: Path, base: str) -> str | None:
     """The commit whose passed required checks already cover this branch push or release PR; a GitHub server error is asked again."""
     from shipping import ShippingError, load_policy

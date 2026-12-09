@@ -323,9 +323,11 @@ def test_an_update_that_also_changes_a_rule_file_is_still_judged(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base = ci_update(tmp_path, monkeypatch, False)
+    monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.proven_elsewhere(base) is False
     with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
-        runner.proven_elsewhere(base)
+        runner.check(base=base, verify_plan=False)
 
 
 def test_ci_impact_leaves_the_judge_to_the_check_step_of_the_checks_job(

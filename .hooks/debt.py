@@ -102,6 +102,7 @@ REPORT_FINDINGS: dict[str, Callable[[Path], list[str]]] = {
 }
 OUTPUT_REPORTS = {None, "import-linter", "performance-junit"}
 OUTPUTS: dict[str, str] = {}
+RAN: dict[str, bool] = {}
 UNREADABLE = "unreadable report"
 
 
@@ -442,7 +443,8 @@ def print_new(
 
 def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bool:
     """A gate with debt fails only on findings beyond it, or when listed ones are fixed."""
-    debt = load(root).get(f"{group['path']}/{gate['name']}")
+    RAN[key := f"{group['path']}/{gate['name']}"] = failed
+    debt = load(root).get(key)
     if debt is None or gate.get("role") in NEVER or unjudged(root, group, gate, output):
         return failed
     current = fingerprints(root, group, gate, output) if failed else Counter()
