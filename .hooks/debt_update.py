@@ -221,7 +221,15 @@ def judge_update(
                 f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; run {UPDATE_ADOPT}"
             )
     else:
-        fresh, refused, _ = derived(root, base, run, found, start, None)
+        hop = marked_update(root, base)
+        held = start
+        if hop is not None:
+            gates = {
+                key: lines & current.gates.get(key, Counter())
+                for key, lines in start.gates.items()
+            }
+            held = Record(gates, start.rules, start.schedules)
+        fresh, refused, _ = derived(root, base, run, found, held, None)
         fresh.schedules = added_schedule(fresh, start)
         problems = [
             f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
@@ -233,7 +241,7 @@ def judge_update(
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
             )
-        elif not kept_and_started(current, fresh, start, marked_update(root, base)):
+        elif not kept_and_started(current, fresh, start, hop):
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule and starts one for the lines it adds; run {UPDATE_ADOPT} on this branch"
             )
