@@ -117,14 +117,11 @@ def three_image_answer(fail: str, skip: str = "") -> str:
     return "\n".join([*rules, *pictures, "VERDICT: findings"])
 
 
-def two_runs(tmp_path: Path, project: Path, first: str) -> tuple[list[str], list[Path]]:
-    """A look run whose answer is refused, then a second run at the same head with a reviewer that opens whatever it is given; returns the images that the second run sent and the images."""
-    import json
-
-    import look
+def measured_images(project: Path) -> list[Path]:
+    """Three committed images, each with a measured record, in a project that has a design file."""
     import ui_measure
     from conftest import commit
-    from test_look import good_answer, make_images
+    from test_look import make_images
     from test_look_facts import DESIGN, values
 
     (project / "DESIGN.md").write_text(DESIGN)
@@ -132,6 +129,17 @@ def two_runs(tmp_path: Path, project: Path, first: str) -> tuple[list[str], list
     images = make_images(project, 3)
     for image in images:
         ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
+    return images
+
+
+def two_runs(tmp_path: Path, project: Path, first: str) -> tuple[list[str], list[Path]]:
+    """A look run whose answer is refused, then a second run at the same head with a reviewer that opens whatever it is given; returns the images that the second run sent and the images."""
+    import json
+
+    import look
+    from test_look import good_answer
+
+    images = measured_images(project)
     log = two_answer_reviewer(tmp_path, first, first, 3)
     look.look_command(project, ["--host", "codex", *map(str, images)])
     log.unlink()
@@ -165,17 +173,11 @@ def test_a_not_done_run_after_a_clean_read_all_does_not_stop_the_next_run_at_a_v
     import json
 
     import look
-    import ui_measure
     from conftest import commit
-    from test_look import good_answer, make_images
-    from test_look_facts import DESIGN, values
+    from test_look import good_answer
 
     (project / ".gitignore").write_text(".hard-eng/\n")
-    (project / "DESIGN.md").write_text(DESIGN)
-    commit(project, "design")
-    images = make_images(project, 3)
-    for image in images:
-        ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
+    images = measured_images(project)
     log = two_answer_reviewer(tmp_path, good_answer(3), good_answer(3), 3)
     argv = ["--host", "codex", *map(str, images)]
     assert look.look_command(project, argv) == 0
