@@ -8,6 +8,7 @@ import sys
 import threading
 import traceback
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 PROCESS_EVENTS = ("subprocess.Popen", "os.system", "os.posix_spawn", "os.spawn")
@@ -33,8 +34,11 @@ def start_counting(work: dict[str, int]) -> None:
             if Path(str(first).split(" ")[0]).name == "git":
                 work["git starts"] += 1
 
-    def profile(_frame: object, event: str, _argument: object) -> None:
-        if event in ("call", "c_call"):
+    def profile(frame: FrameType, event: str, _argument: object) -> None:
+        # The import system lists the folder of each module, so one more file in `.hooks` would add a call per entry; imports have their own count.
+        if event in ("call", "c_call") and not frame.f_code.co_filename.startswith(
+            "<frozen importlib"
+        ):
             work["calls"] += 1
 
     compile_pattern = pattern_compiler.compile
