@@ -16,11 +16,9 @@ from look_answer import (
     VERDICT_OUTCOMES,
     VERDICT_WORDS,
     clean_line,
-    judge,
     judged_design,
     judged_lines,
     judged_names,
-    recheck_lines,
 )
 from look_ends import (
     Ends,
@@ -28,10 +26,6 @@ from look_ends import (
     decision_text,
     decisions_of,
     ends_of,
-    without_uncounted,
-)
-from look_facts import (
-    item_keys,
 )
 from look_measured import (
     capture_records,
@@ -43,8 +37,6 @@ from look_measured import (
 from look_records import (
     STORE,
     changed_input,
-    with_code_decisions,
-    with_earlier_fails,
 )
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import (
@@ -497,7 +489,7 @@ def review(
     point: str = "",
 ) -> dict[str, object]:
     from look_records import image_keys, shown_line
-    from look_repair import kept_frames, repaired
+    from look_repair import finish
 
     names = [f"image-{number}.png" for number in range(1, len(images) + 1)]
     record: dict[str, object] = {}
@@ -575,41 +567,21 @@ def review(
     for item in listed:
         item["read"] = item["name"] in times
         item["read_at"] = times.get(str(item["name"]), "")
-    keys = {name: item_keys(frame) if frame else {} for name, frame in frames.items()}
-    read = {name: name in times for name in names}
-    rechecks = [rule for rule, _ in items]
-    answer, (outcome, rule_lines, details) = repaired(
+    finish(
+        record,
         reviewer,
         root,
         answer,
-        lambda text: judge(
-            text,
-            names,
-            read,
-            design=design,
-            unmeasured=unmeasured,
-            rechecks=rechecks,
-            keys=keys,
-        ),
+        session,
+        names=names,
+        times=times,
+        frames=frames,
+        items=items,
+        earlier_fails=earlier_fails,
+        ends=ends,
+        design=design,
+        unmeasured=unmeasured,
     )
-    if outcome.startswith("not done"):
-        record["answer"] = answer
-        if kept := kept_frames(outcome, answer, names, earlier_fails):
-            record["kept"] = kept
-    else:
-        outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
-        outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends)
-        outcome, rule_lines = with_earlier_fails(outcome, rule_lines, earlier_fails)
-        if moved:
-            record["not_counted"] = moved
-    record.update(
-        outcome=outcome,
-        rules=rule_lines,
-        details=details,
-        session=sha256(session.encode()),
-    )
-    if items:
-        record["rechecks"] = recheck_lines(answer)
     return record
 
 
@@ -740,10 +712,25 @@ def with_plan(
         record["decisions"] = decisions
 
 
+def print_result(
+    root: Path, head: str, point: str, record: dict[str, object], path: Path
+) -> None:
+    """What a look run tells the agent: the outcome and record path, then the PR block of a clean run or the Fail items and notes of a findings run."""
+    from look_dispute import findings_lines
+    from look_passes import read_notice
+
+    print(f"Look review by {record['reviewer']} at {head}: {record['outcome']}")
+    print(f"Record: {path}")
+    if record["outcome"] == "clean":
+        print(f"Paste this into the PR body:\n{block_text(record)}")
+        read_notice(root, head, point, record)
+    elif record["outcome"] == "findings":
+        print("\n".join([*findings_lines(record), FINDINGS_NOTE, *block_lines(record)]))
+
+
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
-    from look_dispute import findings_lines
-    from look_passes import branch_point, read_notice, with_passes
+    from look_passes import branch_point, with_passes
     from look_records import (
         combined,
         image_keys,
@@ -833,13 +820,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     if not kept or record["outcome"] in VERDICT_OUTCOMES:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
-    print(f"Look review by {record['reviewer']} at {head}: {record['outcome']}")
-    print(f"Record: {path}")
-    if record["outcome"] == "clean":
-        print(f"Paste this into the PR body:\n{block_text(record)}")
-        read_notice(root, head, point, record)
-    elif record["outcome"] == "findings":
-        print("\n".join([*findings_lines(record), FINDINGS_NOTE, *block_lines(record)]))
+    print_result(root, head, point, record, path)
     if sent and not str(record["outcome"]).startswith("not done"):
         from ship_status import record_step
 
