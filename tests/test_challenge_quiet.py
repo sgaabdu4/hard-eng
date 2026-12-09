@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import challenge
+import challenge_quiet
 import pytest
 from conftest import fake_cli, git, gone
 from test_challenge import big, record_of
@@ -51,7 +52,7 @@ def reviewer(directory: Path, name: str, script: str) -> None:
 @pytest.fixture
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(challenge, "TIMEOUT_SECONDS", 30)
-    monkeypatch.setattr(challenge, "QUIET_SECONDS", 1)
+    monkeypatch.setattr(challenge_quiet, "QUIET_SECONDS", 1)
     monkeypatch.setattr(challenge, "WATCH_SECONDS", 0.2)
     monkeypatch.setenv("CLAUDECODE", "1")
 

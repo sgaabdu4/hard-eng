@@ -14,11 +14,11 @@ from urllib.parse import unquote
 from challenge import (
     FINDING_START,
     branch_reflog,
-    counts_once,
     git_text,
     store,
     unanswered_findings,
 )
+from challenge_label import counts_once
 from change_size import _is_dependency_file, _is_protected, configured_packages
 from dependency_graph import impact_inputs, owner_language
 from plans import default_branch_point, is_documentation, is_plan_path

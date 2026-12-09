@@ -16,7 +16,6 @@ from challenge import (
     VERDICTS,
     announce,
     challenge,
-    counts_once,
     covered_point,
     git_text,
     host_for,
@@ -26,6 +25,7 @@ from challenge import (
     store,
 )
 from challenge_carry import carried, carry_note
+from challenge_label import counts_once
 from plans import default_branch_point
 from project_files import keeping
 
