@@ -90,7 +90,8 @@ def test_each_ci_layout_judges_each_changed_gate_in_one_job_and_runs_it_once(
     python = pytest_group(
         ".", [counting("lint", counts / "lint.txt"), shard_gate(shards)]
     )
-    groups = [{**python, "depends_on": []}, swift]
+    python["depends_on"] = []
+    groups = [python, swift]
     base = update_project(shard_project, monkeypatch, groups)
     monkeypatch.setattr(update, "check_scaffold_update", answers(proven))
     monkeypatch.setattr(update, "verified_revision", answers(True))

@@ -631,6 +631,7 @@ def derived(
     found: tuple[set[str], dict[str, str]],
     head: Record | None,
     limit: Record | None,
+    scan_rules: bool = True,
 ) -> tuple[Record, list[str], Counter[str]]:
     """The lines `adopt` records on this tree; an update keeps the head's lines of each gate it did not run or cannot record."""
     from debt_rules import known_rule_lines
@@ -644,7 +645,7 @@ def derived(
     if head is not None and limit is None:
         for key in [*refused, *(gate_keys(groups) - gate_keys(ran))]:
             gates.update({key: head.gates[key]} if key in head.gates else {})
-    rules = known_rule_lines(root, base, limit, left_out)
+    rules = known_rule_lines(root, base, limit, left_out) if scan_rules else {}
     return Record(gates, rules), refused, left_out
 
 
