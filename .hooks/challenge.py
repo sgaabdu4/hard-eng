@@ -849,6 +849,10 @@ def save(
         "covers": covers,
         "output": str(path.with_suffix(".txt")),
     }
+    from challenge_tree import tree_of
+
+    if tree := tree_of(root, revision):
+        record["tree"] = tree
     model = ""
     if fresh:
         record["fresh"] = fresh

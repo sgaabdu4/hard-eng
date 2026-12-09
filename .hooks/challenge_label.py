@@ -26,7 +26,11 @@ def reviewed_by(record: dict[str, str]) -> str:
             record.get("carried_reason", "hard-eng-update"),
             CARRIED_LABELS["hard-eng-update"],
         )
-        carried = f", carried from {source[:12]} {label}"
+        carried = (
+            f", carried across an equal tree from {source[:12]}"
+            if record.get("carried_reason") == "equal-tree"
+            else f", carried from {source[:12]} {label}"
+        )
     elif settled := record.get("settled_from"):
         carried = f", settled in code from {settled[:12]}"
     else:

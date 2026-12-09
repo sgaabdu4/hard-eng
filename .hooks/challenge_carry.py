@@ -933,29 +933,44 @@ def _carry_clean(
     return {}
 
 
+def _carry_equal_tree(root: Path, revision: str, point: str) -> dict[str, str]:
+    """Carry the clean review of an earlier commit that has the tree of `revision`, after a history rewrite such as a squash; the checkout must be clean."""
+    from challenge_tree import EQUAL_TREE, equal_tree_review
+
+    source, record = equal_tree_review(root, revision, point)
+    if not source or git_text(root, "status", "--porcelain", "--untracked-files=all"):
+        return {}
+    return carry_to(root, record, revision, point, source, reason=EQUAL_TREE)
+
+
 def carried(root: Path, revision: str) -> dict[str, str]:
-    """Carry a clean review across plan/docs-only commits, a Hard Eng update, or a disjoint-base rebase, or settle answered findings in code."""
+    """Carry a clean review across plan/docs-only commits, a Hard Eng update, a disjoint-base rebase, or a history rewrite with an equal tree, or settle answered findings in code."""
     head, record = last_completed_review(root, revision)
     point = default_branch_point(root)
     old = record.get("covers")
-    if not (head and point and isinstance(old, str)):
+    if not point:
         return {}
+    if not (head and isinstance(old, str)):
+        return _carry_equal_tree(root, revision, point)
     if git_text(root, "status", "--porcelain", "--untracked-files=all"):
         return {}
     try:
         if record["outcome"] == "findings":
             return _settled_in_code(root, revision, point, head, record)
         if record["outcome"] == "clean":
-            return _carry_clean(root, revision, point, old, head, record)
+            if found := _carry_clean(root, revision, point, old, head, record):
+                return found
     except subprocess.CalledProcessError:
-        return {}
-    return {}
+        pass
+    return _carry_equal_tree(root, revision, point)
 
 
 def carry_note(record: dict[str, str]) -> str:
     """The carry or settle explanation line for `shown()`, or empty when `record` ran directly."""
     if source := record.get("carried_from"):
         reason = record.get("carried_reason", "hard-eng-update")
+        if reason == "equal-tree":
+            return f"Carried across an equal tree from {source}: the code is the same."
         why = CARRIED_MESSAGES.get(reason, CARRIED_MESSAGES["hard-eng-update"])
         return f"Carried from the clean review at {source}: {why}"
     if settled := record.get("settled_from"):
