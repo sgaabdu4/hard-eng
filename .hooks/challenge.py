@@ -11,6 +11,8 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
+from challenge_label import fresh_review, reviewed_by, same_model_text
+from challenge_quiet import FAILURE_WORDS, WATCH_SECONDS, QuietQuota
 from change_size import size_verdict
 from models import (
     HOSTS,
@@ -157,45 +159,9 @@ CLOSING_BYTES = 96_000
 RESETS = ("branch: Created from", "branch: Reset to")
 DELAY_FILE = "reviewer-delays.json"
 DELAY_SECONDS = {"quota": 600, "auth": 600, "connection": 120, "timeout": 300}
-FAILURE_WORDS = (
-    ("quota", ("usage limit", "quota", "rate limit", "limit reached")),
-    (
-        "auth",
-        ("not signed in", "not logged in", "unauthorized", "authentication", "log in"),
-    ),
-    ("connection", ("connection", "network", "unreachable", "could not resolve")),
-)
-QUIET_SECONDS = 60
-WATCH_SECONDS = 5
-QUOTA_WORDS = FAILURE_WORDS[0][1]
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
-
-
-class QuietQuota:
-    """Stops a reviewer whose last error line is a quota error and which has printed nothing for `QUIET_SECONDS` since. A quota word in echoed prompt or file text, or in a line that more output followed, never stops it."""
-
-    def __init__(self) -> None:
-        self.size, self.since, self.line, self.stopped = -1, 0.0, "", False
-
-    def reason(self) -> str:
-        if not self.stopped:
-            return ""
-        return f"{self.line} (no output for {QUIET_SECONDS}s after it)"
-
-    def __call__(self, out: str, err: str) -> bool:
-        now, size = time.monotonic(), len(out) + len(err)
-        if size != self.size:
-            self.size, self.since = size, now
-            last = (err.rstrip().splitlines() or [""])[-1].strip()
-            error = last.lower().startswith("error") and any(
-                word in last.lower() for word in QUOTA_WORDS
-            )
-            self.line = last if error else ""
-            return False
-        self.stopped = bool(self.line) and now - self.since >= QUIET_SECONDS
-        return self.stopped
 
 
 def agy_read_only_paths(root: Path) -> list[Path]:
@@ -779,10 +745,6 @@ def covered_point(
     return start, (point if complete and earlier.get("covers") == point else None)
 
 
-def fresh_review(reviewer: str) -> str:
-    return f"review by a fresh {reviewer} session"
-
-
 def unavailable(outcome: str, reviewer: str) -> bool:
     return outcome.startswith(
         (
@@ -891,17 +853,6 @@ def save(
     if not via:
         say_fix(root, revision, outcome)
     return 1 if outcome.startswith("not done") else 0
-
-
-def same_model_text(record: dict[str, str]) -> str:
-    """The label of a result by a session of the same agent as the working one, with the model that ran it."""
-    model = record.get("model")
-    return f"same model: {model}" if model else "same model"
-
-
-def counts_once(root: Path, record: dict[str, str]) -> bool:
-    """Whether a result counts for its own run only: a same-model result on a change over the small-change size."""
-    return bool(record.get("fresh")) and not size_verdict(root)[0]
 
 
 def announce(
@@ -1021,33 +972,3 @@ def shipping_note(
         )
     kind = ", closing round" if record.get("closing") else ""
     return f"{reviewed_by(record)}: {record['outcome']}{kind}"
-
-
-CARRIED_LABELS = {
-    "hard-eng-update": "across a Hard Eng update",
-    "plan-only": "across plan/docs-only commits",
-    "disjoint-rebase": "across a disjoint rebase",
-}
-
-
-def reviewed_by(record: dict[str, str]) -> str:
-    """Who reviewed, for the line that shipping prints: a fresh session of the same agent and a session of the host harness are named as such."""
-    reviewer, via = record["reviewer"], record.get("via")
-    if source := record.get("carried_from"):
-        label = CARRIED_LABELS.get(
-            record.get("carried_reason", "hard-eng-update"),
-            CARRIED_LABELS["hard-eng-update"],
-        )
-        carried = f", carried from {source[:12]} {label}"
-    elif settled := record.get("settled_from"):
-        carried = f", settled in code from {settled[:12]}"
-    else:
-        carried = ""
-    if not (fresh := record.get("fresh")):
-        return (
-            f"Independent review by {reviewer}"
-            + (f" in a {via}" if via else "")
-            + carried
-        )
-    why = fresh if via else f"other agents failed: {fresh}"
-    return f"{fresh_review(reviewer).capitalize()} ({why}; {same_model_text(record)}){carried}"
