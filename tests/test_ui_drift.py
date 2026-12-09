@@ -98,7 +98,7 @@ def test_a_figure_row_with_every_cell_at_0_on_one_screen_and_24_on_the_other_fai
     second = figure_row(tmp_path, site, browser, "two", 24, 24)
     problems = ui_drift.drift_problem([first, second])
     assert problems
-    assert all("padding 0 against 24" in problem for problem in problems)
+    assert all("padding left 0 against 24" in problem for problem in problems)
 
 
 def screen(
