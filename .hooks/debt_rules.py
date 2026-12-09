@@ -1,0 +1,143 @@
+"""Whole-project rule findings in the debt record: which may be recorded, and which a change still fails with."""
+
+import subprocess
+from collections import Counter
+from pathlib import Path
+
+from debt import (
+    ADOPT,
+    DIGIT_RUN,
+    DIGITS,
+    NEVER_RULES,
+    Record,
+    load_record,
+    neutral,
+    still_found,
+    update_change,
+)
+from gate_config import DEBT_FILE
+
+
+def rule_key(header: str) -> str:
+    return header.split(":", 1)[0]
+
+
+def rule_form(hit: str) -> str:
+    return neutral(DIGIT_RUN.sub("N", hit))
+
+
+def on_added(hit: str, places: dict[str, set[int]]) -> bool:
+    place = hit.split(maxsplit=1)[0] if hit[:1].strip() else ""
+    at = place.find(":", 1)
+    while at > 0:
+        rest = place[at + 1 :]
+        if digits := rest[: len(rest) - len(rest.lstrip(DIGITS))]:
+            return int(digits) in places.get(place[:at], ())
+        at = place.find(":", at + 1)
+    return False
+
+
+def added_places(root: Path, base: str) -> dict[str, set[int]]:
+    from comments import diff_base, diff_lines
+
+    point, _ = diff_base(root, base)
+    added, _ = diff_lines(root, point)
+    return {name: {number for number, _ in lines} for name, lines in added.items()}
+
+
+def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
+    """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
+    from whole_project import whole_kinds
+
+    places = added_places(root, base) if base is not None else {}
+    lines: dict[str, Counter[str]] = {}
+    for header, hits in whole_kinds(root):
+        if (key := rule_key(header)) in NEVER_RULES:
+            continue
+        kept = [DIGIT_RUN.sub("N", hit) for hit in hits if not on_added(hit, places)]
+        if kept:
+            lines.setdefault(key, Counter()).update(kept)
+    return lines
+
+
+def recorded_rules(
+    root: Path,
+    kinds: list[tuple[str, list[str]]],
+    added: dict[str, list[tuple[int, str]]],
+    base: str | None,
+    whole: bool,
+) -> list[tuple[str, list[str]]]:
+    """The rule findings beyond the record: a hit on an added line is new even when its form is recorded. While an update's record waits for `adopt`, every other old hit passes."""
+    record = load_record(root)
+    if record is None or not (record.rules or record.pending):
+        return kinds
+    places = {name: {number for number, _ in lines} for name, lines in added.items()}
+    available = {
+        key: Counter(rule_form(line) for line in found.elements())
+        for key, found in record.rules.items()
+    }
+    left: list[tuple[str, list[str]]] = []
+    for header, hits in kinds:
+        free = available.get(key := rule_key(header), Counter())
+        new = []
+        for hit in hits:
+            if key in NEVER_RULES or on_added(hit, places):
+                new.append(hit)
+            elif record.pending:
+                continue
+            elif free[form := rule_form(hit)]:
+                free[form] -= 1
+            else:
+                new.append(hit)
+        left.append((header, new))
+    if record.pending:
+        return left
+    gone = [line for found in available.values() for line in found.elements()]
+    if gone and whole and not (base is not None and update_change(root, base)):
+        left.append(
+            (
+                f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
+                gone[:20],
+            )
+        )
+    return left
+
+
+def known_rule_lines(
+    root: Path, base: str | None, limit: Record | None, left_out: Counter[str]
+) -> dict[str, Counter[str]]:
+    """The rule lines to record: all at an install or update; else only those the record, or for a waiting mark the base tree, already holds."""
+    rules = rule_lines(root, base)
+    known = None if limit is None or limit.pending else limit.rules
+    if limit is not None and limit.pending and base is not None:
+        known = base_rules(root, base)
+    if known is not None:
+        for key, found in rules.items():
+            kept = still_found(known.get(key, Counter()), found)
+            left_out[f"rule {key}"] = (found - kept).total()
+            rules[key] = kept
+    return {key: found for key, found in rules.items() if found}
+
+
+def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
+    """The rule findings of the base tree, so the PR that records a waiting mark records none that it caused itself."""
+    import tempfile
+
+    worktree = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
+    with tempfile.TemporaryDirectory(prefix="hard-eng-debt-base-") as temporary:
+        tree = Path(temporary) / "base"
+        subprocess.run(
+            [*worktree, "add", "--quiet", "--detach", str(tree), base],
+            cwd=root,
+            capture_output=True,
+            check=True,
+        )
+        try:
+            return rule_lines(tree, None)
+        finally:
+            subprocess.run(
+                [*worktree, "remove", "--force", str(tree)],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            )

@@ -625,7 +625,7 @@ def whole_blocks(
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
     kinds = whole_kinds(root, changed)
     if (root / "hard-eng.debt.json").is_file():
-        from debt import recorded_rules
+        from debt_rules import recorded_rules
 
         kinds = recorded_rules(root, kinds, added or {}, base, whole_scan(changed))
     return [

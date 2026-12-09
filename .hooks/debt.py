@@ -387,91 +387,6 @@ def growth(new: Record, old: Record) -> dict[str, int]:
     return grown
 
 
-def rule_key(header: str) -> str:
-    return header.split(":", 1)[0]
-
-
-def rule_form(hit: str) -> str:
-    return neutral(DIGIT_RUN.sub("N", hit))
-
-
-def on_added(hit: str, places: dict[str, set[int]]) -> bool:
-    place = hit.split(maxsplit=1)[0] if hit[:1].strip() else ""
-    at = place.find(":", 1)
-    while at > 0:
-        rest = place[at + 1 :]
-        if digits := rest[: len(rest) - len(rest.lstrip(DIGITS))]:
-            return int(digits) in places.get(place[:at], ())
-        at = place.find(":", at + 1)
-    return False
-
-
-def added_places(root: Path, base: str) -> dict[str, set[int]]:
-    from comments import diff_base, diff_lines
-
-    point, _ = diff_base(root, base)
-    added, _ = diff_lines(root, point)
-    return {name: {number for number, _ in lines} for name, lines in added.items()}
-
-
-def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
-    """The whole project's rule findings that may be recorded: none about secrets, none on a line this change adds."""
-    from whole_project import whole_kinds
-
-    places = added_places(root, base) if base is not None else {}
-    lines: dict[str, Counter[str]] = {}
-    for header, hits in whole_kinds(root):
-        if (key := rule_key(header)) in NEVER_RULES:
-            continue
-        kept = [DIGIT_RUN.sub("N", hit) for hit in hits if not on_added(hit, places)]
-        if kept:
-            lines.setdefault(key, Counter()).update(kept)
-    return lines
-
-
-def recorded_rules(
-    root: Path,
-    kinds: list[tuple[str, list[str]]],
-    added: dict[str, list[tuple[int, str]]],
-    base: str | None,
-    whole: bool,
-) -> list[tuple[str, list[str]]]:
-    """The rule findings beyond the record: a hit on an added line is new even when its form is recorded. While an update's record waits for `adopt`, every other old hit passes."""
-    record = load_record(root)
-    if record is None or not (record.rules or record.pending):
-        return kinds
-    places = {name: {number for number, _ in lines} for name, lines in added.items()}
-    available = {
-        key: Counter(rule_form(line) for line in found.elements())
-        for key, found in record.rules.items()
-    }
-    left: list[tuple[str, list[str]]] = []
-    for header, hits in kinds:
-        free = available.get(key := rule_key(header), Counter())
-        new = []
-        for hit in hits:
-            if key in NEVER_RULES or on_added(hit, places):
-                new.append(hit)
-            elif record.pending:
-                continue
-            elif free[form := rule_form(hit)]:
-                free[form] -= 1
-            else:
-                new.append(hit)
-        left.append((header, new))
-    if record.pending:
-        return left
-    gone = [line for found in available.values() for line in found.elements()]
-    if gone and whole and not (base is not None and update_change(root, base)):
-        left.append(
-            (
-                f"HE-DEBT-SHRINK-ONLY: {len(gone)} recorded rule lines are fixed; run {ADOPT} to drop them from {DEBT_FILE}",
-                gone[:20],
-            )
-        )
-    return left
-
-
 def no_change(root: Path, base: str) -> bool:
     """HEAD is the base itself and no tracked file other than the debt file changed, so there is no PR to count yet."""
     from plans import _git_output
@@ -651,58 +566,39 @@ def record(
             f"These checks must pass before adoption; fix them first: {', '.join(refused)}"
         )
         return 1
-    rules = rule_lines(root, base)
-    known = None if limit is None or limit.pending else limit.rules
-    if limit is not None and limit.pending and base is not None:
-        known = base_rules(root, base)
-    if known is not None:
-        for key, found in rules.items():
-            kept = still_found(known.get(key, Counter()), found)
-            left_out[f"rule {key}"] = (found - kept).total()
-            rules[key] = kept
-    new = Record(gates, {key: found for key, found in rules.items() if found})
-    if before is not None and base is not None and (updating or before.pending):
-        added = sum(growth(new, before).values())
-        new.schedules = (
-            added_schedule(new, before)
-            if not updating or no_change(root, base) or sole_update(root, base)
-            else counted_schedules(head or new, before, True, added)[0]
-        )
-    elif before is not None and base is not None and no_change(root, base):
-        new.schedules = before.schedules
-    elif before is not None:
-        new.schedules = before.counted()
-    elif head is not None and head.pending:
-        new.schedules = added_schedule(new, head)
-    elif base is None and head is not None:
-        new.schedules = head.schedules
+    from debt_rules import known_rule_lines
+
+    rules = known_rule_lines(root, base, limit, left_out)
+    new = Record(gates, rules)
+    new.schedules = recorded_schedules(root, base, new, before, head, updating)
     if base is None and head is not None:
         print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
     return written(root, new, +left_out)
 
 
-def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
-    """The rule findings of the base tree, so the PR that records a waiting mark records none that it caused itself."""
-    import tempfile
-
-    worktree = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
-    with tempfile.TemporaryDirectory(prefix="hard-eng-debt-base-") as temporary:
-        tree = Path(temporary) / "base"
-        subprocess.run(
-            [*worktree, "add", "--quiet", "--detach", str(tree), base],
-            cwd=root,
-            capture_output=True,
-            check=True,
-        )
-        try:
-            return rule_lines(tree, None)
-        finally:
-            subprocess.run(
-                [*worktree, "remove", "--force", str(tree)],
-                cwd=root,
-                capture_output=True,
-                check=False,
-            )
+def recorded_schedules(
+    root: Path,
+    base: str | None,
+    new: Record,
+    before: Record | None,
+    head: Record | None,
+    updating: bool,
+) -> list[tuple[int, int]]:
+    """The schedules `adopt` writes: an update or the PR that records a waiting mark keeps each and starts one for its lines; another PR counts itself."""
+    if before is not None and base is not None and (updating or before.pending):
+        if not updating or no_change(root, base) or sole_update(root, base):
+            return added_schedule(new, before)
+        added = sum(growth(new, before).values())
+        return counted_schedules(head or new, before, True, added)[0]
+    if before is not None and base is not None and no_change(root, base):
+        return before.schedules
+    if before is not None:
+        return before.counted()
+    if head is not None and head.pending:
+        return added_schedule(new, head)
+    if base is None and head is not None:
+        return head.schedules
+    return new.schedules
 
 
 def added_schedule(new: Record, before: Record) -> list[tuple[int, int]]:
@@ -918,6 +814,30 @@ def new_file_problems(root: Path, base: str | None, current: Record) -> list[str
     ]
 
 
+def waiting_problems(
+    root: Path, base: str, current: Record, before: Record | None
+) -> list[str] | None:
+    """An ordinary change that holds or records a waiting mark: it asks for `adopt`, then owes nothing; None when no mark is involved."""
+    if current.pending:
+        if before is None or not before.pending:
+            return [
+                f"HE-DEBT-SHRINK-ONLY: only a Hard Eng update marks {DEBT_FILE} as waiting; run {ADOPT}"
+            ]
+        if no_change(root, base):
+            return []
+        return [
+            f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run {ADOPT} and commit the file, which records the old findings and owes nothing in this PR"
+        ]
+    if before is None or not before.pending:
+        return None
+    grown_gates = [key for key in growth(current, before) if key[:5] != "rule "]
+    if not grown_gates and current.schedules == added_schedule(current, before):
+        return []
+    return [
+        f"HE-DEBT-SHRINK-ONLY: the PR that records a waiting {DEBT_FILE} keeps each schedule and starts one for the lines it adds; run {ADOPT}"
+    ]
+
+
 def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     """HE-DEBT-SHRINK-ONLY: only an install or update adds lines; the full check also holds each PR to the schedules."""
     current = load_record(root)
@@ -928,38 +848,24 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     except ValueError as error:
         return [str(error)]
     before = None if base is None else base_record(root, base)
-    if current.pending and base is not None and not update_change(root, base):
-        if before is None or not before.pending:
-            return [
-                f"HE-DEBT-SHRINK-ONLY: only a Hard Eng update marks {DEBT_FILE} as waiting; run {ADOPT}"
-            ]
-        if no_change(root, base):
-            return []
-        return [
-            f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run {ADOPT} and commit the file, which records the old findings and owes nothing in this PR"
-        ]
+    updating = base is not None and update_change(root, base)
+    if base is not None and not updating:
+        found = waiting_problems(root, base, current, before)
+        if found is not None:
+            return found
     if before is None or base is None:
         return new_file_problems(root, base, current)
-    if before.pending and not update_change(root, base):
-        grown_gates = [key for key in growth(current, before) if key[:5] != "rule "]
-        if not grown_gates and current.schedules == added_schedule(current, before):
-            return []
-        return [
-            f"HE-DEBT-SHRINK-ONLY: the PR that records a waiting {DEBT_FILE} keeps each schedule and starts one for the lines it adds; run {ADOPT}"
-        ]
     grown = growth(current, before)
     if not grown and not (full and schedule_problems(current, before)):
         return []
     if not grown and no_change(root, base):
         return []
-    if update_change(root, base):
-        added = sum(grown.values())
-        if not sole_update(root, base):
-            if current.schedules == added_schedule(current, before):
-                return []
-            return schedule_problems(current, before, True, added) if full else []
+    if updating:
         if current.schedules == added_schedule(current, before):
             return []
+        added = sum(grown.values())
+        if not sole_update(root, base):
+            return schedule_problems(current, before, True, added) if full else []
         return [
             f"HE-DEBT-SHRINK-ONLY: a Hard Eng update keeps each schedule and starts one for the {added} lines it adds to {DEBT_FILE}; run {ADOPT}"
         ]
