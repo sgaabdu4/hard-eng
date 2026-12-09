@@ -5,7 +5,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, TypedDict
@@ -28,9 +28,9 @@ from python_package_layout import (
 from scope_check import SOURCE_FOLDERS, installed_files
 
 if TYPE_CHECKING:
-    from bloat_alias import AtAliases
+    from collections.abc import Callable
 
-AliasLookup = Callable[[], "AtAliases"]
+    from bloat_alias import AtAliases
 
 SOURCE_SUFFIXES = frozenset(
     {".py", ".ts", ".tsx", ".js", ".jsx", ".dart", ".rs", ".swift"}
@@ -443,7 +443,7 @@ def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
 
 
 def _resolve_at_alias(
-    rel: str, spec: str, all_files: set[str], aliases: AliasLookup
+    rel: str, spec: str, all_files: set[str], aliases: "Callable[[], AtAliases]"
 ) -> str | None:
     for prefix in aliases().prefixes(rel, spec[:2]):
         if hit := _match_js_candidate(f"{prefix}{spec[2:]}", all_files):
@@ -462,7 +462,7 @@ def _match_js_candidate(candidate: str, all_files: set[str]) -> str | None:
 
 
 def _js_imports(
-    rel: str, text: str, all_files: set[str], aliases: AliasLookup
+    rel: str, text: str, all_files: set[str], aliases: "Callable[[], AtAliases]"
 ) -> set[str]:
     targets: set[str] = set()
     for match in JS_IMPORT_RE.finditer(text):
@@ -651,7 +651,7 @@ def _analyze_python_file(
 
 
 def _analyze_file(
-    root: Path, rel: str, index: _RepoIndex, aliases: AliasLookup
+    root: Path, rel: str, index: _RepoIndex, aliases: "Callable[[], AtAliases]"
 ) -> tuple[ModuleInfo, set[str], list[PassThrough]]:
     text = (root / rel).read_text(errors="replace")
     posix = PurePosixPath(rel)
