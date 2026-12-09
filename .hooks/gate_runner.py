@@ -750,22 +750,14 @@ def check(
             from shards import shard_groups
 
             groups = shard_groups(groups, shard)
-        from debt import require_shrink
-
-        require_shrink(ROOT, base, not quick)
         timeout = timeout or gate_budget(ROOT)
         import change_size
-        from comments import validate_rules
+        from debt import checked_rules, refused_at_end
 
         if verify_plan:
             plan_stage = change_size.judged_stage(ROOT, base, plan_stage, quick=quick)
-        changed_file_rules(
-            validate_rules(
-                ROOT, base, shard != "merge", full=not quick, stage=plan_stage
-            ),
-            quick,
-            verify_plan,
-        )
+        rules = checked_rules(ROOT, base, shard != "merge", quick, plan_stage)
+        changed_file_rules(rules[0], quick, verify_plan)
         plans.validate_records(ROOT, base)
         before_gates(groups, quick, base)
         stop_keeping("listings", "records")
@@ -775,6 +767,7 @@ def check(
                 judge_settings(groups, timeout, config)
         related = base if related_tests else None
         started, failed = time.time(), run_gates(groups, timeout, related) is not False
+        failed |= refused_at_end(rules[1])
         save_installed(lock, installed, ROOT)
         failed |= verify_plan and change_size.plan_skips(
             ROOT, base, groups, int(started)

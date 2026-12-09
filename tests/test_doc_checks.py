@@ -205,7 +205,10 @@ def test_a_branch_that_deletes_no_file_makes_no_extra_git_call(
 
 
 def test_a_quick_check_runs_none_of_the_doc_checks(
-    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """HE-LIVING-DOCS: the quick check, which the Stop hook runs, leaves every doc check to the full check."""
     configure(tmp_path, [gate("suite", "pass", role="lint", parallel=True)])
@@ -217,8 +220,9 @@ def test_a_quick_check_runs_none_of_the_doc_checks(
     with monkeypatch.context() as patch:
         patch.setattr(doc_checks, "doc_hits", refuse)
         assert runner.check(quick=True) == 0
-    with pytest.raises(ValueError, match=r"README\.md:1 links missing\.md"):
-        runner.check(quick=False)
+    capfd.readouterr()
+    assert runner.check(quick=False) == 1
+    assert "README.md:1 links missing.md" in capfd.readouterr().err
 
 
 def starter_lines(count: int) -> str:

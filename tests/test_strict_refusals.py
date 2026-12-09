@@ -492,14 +492,15 @@ def test_each_refusal_names_the_fix_at_the_cause(tmp_path: Path) -> None:
 
 
 def test_quick_check_skips_the_whole_project_pass(
-    runner: ModuleType, tmp_path: Path
+    runner: ModuleType, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """HE-NAMED-MARKDOWN: the quick check leaves the whole-project pass to the full check."""
     configure(tmp_path, [gate("suite", "pass", role="lint", parallel=True)])
     (tmp_path / "stray.md").write_text("no file names this\n")
     assert runner.check(quick=True) == 0
-    with pytest.raises(ValueError, match=r"stray\.md:1 is named by no other"):
-        runner.check(quick=False)
+    capfd.readouterr()
+    assert runner.check(quick=False) == 1
+    assert "stray.md:1 is named by no other" in capfd.readouterr().err
 
 
 def test_one_run_reports_every_kind_and_every_hit(tmp_path: Path) -> None:

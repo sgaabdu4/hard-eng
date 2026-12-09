@@ -980,7 +980,9 @@ def validate_suppressions(
         if blocks := whole_blocks(root, changed, added, point):
             refusals.append("\n".join(blocks))
     if refusals:
-        raise ValueError("\n".join(refusals))
+        from debt import RuleFindings
+
+        raise RuleFindings("\n".join(refusals), changed)
     if not full:
         from env_config import env_config_quick_check
 
