@@ -15,19 +15,27 @@ QUOTA_THEN_QUIET = """#!{python}
 import subprocess, sys, time
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
 open({pid!r}, "w").write(str(child.pid))
-sys.stderr.write("You have hit your usage limit. Try again later.\\n")
+sys.stderr.write("user\\nreview the rate limit handling in src/limits.py\\nERROR: You have hit your usage limit. Try again later.\\n")
 sys.stderr.flush()
 time.sleep(60)
 """
 
-QUOTA_WORD_THEN_WORK = """#!{python}
+ECHOED_THEN_QUIET = """#!{python}
 import sys, time
-sys.stderr.write("reading rate limit handling in src/limits.py\\n")
+sys.stderr.write("user\\nreview the rate limit handling in src/limits.py\\n")
+sys.stderr.write("    QUOTA = ('usage limit', 'quota', 'rate limit')\\n")
 sys.stderr.flush()
-for _ in range(15):
-    time.sleep(0.2)
-    sys.stderr.write("still reading\\n")
-    sys.stderr.flush()
+time.sleep(3)
+print("Looks solid.")
+print("VERDICT: clean")
+"""
+
+QUOTA_LINE_THEN_MORE = """#!{python}
+import sys, time
+sys.stderr.write("ERROR: You have hit your usage limit.\\n")
+sys.stderr.write("hook: SessionEnd Completed\\n")
+sys.stderr.flush()
+time.sleep(3)
 print("Looks solid.")
 print("VERDICT: clean")
 """
@@ -48,12 +56,16 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDECODE", "1")
 
 
-def test_a_reviewer_that_prints_a_quota_line_and_goes_quiet_counts_as_a_quota_failure(
-    branch: Path, tmp_path: Path, quick: None
-) -> None:
+def hung_codex_and_quota_agy(branch: Path, tmp_path: Path) -> None:
     big(branch)
     reviewer(tmp_path / "bin", "codex", QUOTA_THEN_QUIET)
     fake_cli(tmp_path / "bin", "agy", "", 1, "quota reached")
+
+
+def test_a_reviewer_that_prints_a_quota_line_and_goes_quiet_counts_as_a_quota_failure(
+    branch: Path, tmp_path: Path, quick: None
+) -> None:
+    hung_codex_and_quota_agy(branch, tmp_path)
     fake_cli(tmp_path / "bin", "claude", "Looks solid.\nVERDICT: clean")
     started = time.monotonic()
     assert challenge.challenge(branch, None, None) == 0
@@ -70,9 +82,7 @@ def test_a_reviewer_that_prints_a_quota_line_and_goes_quiet_counts_as_a_quota_fa
 def test_a_hung_quota_reviewer_is_never_counted_clean_when_every_reviewer_fails(
     branch: Path, tmp_path: Path, quick: None
 ) -> None:
-    big(branch)
-    reviewer(tmp_path / "bin", "codex", QUOTA_THEN_QUIET)
-    fake_cli(tmp_path / "bin", "agy", "", 1, "quota reached")
+    hung_codex_and_quota_agy(branch, tmp_path)
     fake_cli(tmp_path / "bin", "claude", "", 1, "usage limit")
     assert challenge.challenge(branch, None, None) == 1
     outcome = record_of(branch)["outcome"]
@@ -80,11 +90,12 @@ def test_a_hung_quota_reviewer_is_never_counted_clean_when_every_reviewer_fails(
     assert git(branch, "status", "--porcelain", "--untracked-files=no") == ""
 
 
-def test_a_reviewer_that_names_a_quota_word_and_keeps_working_is_not_cut(
-    branch: Path, tmp_path: Path, quick: None
+@pytest.mark.parametrize("script", [ECHOED_THEN_QUIET, QUOTA_LINE_THEN_MORE])
+def test_a_quota_word_in_echoed_text_or_in_a_line_that_more_output_followed_does_not_stop_a_reviewer(
+    branch: Path, tmp_path: Path, quick: None, script: str
 ) -> None:
     big(branch)
-    reviewer(tmp_path / "bin", "codex", QUOTA_WORD_THEN_WORK)
+    reviewer(tmp_path / "bin", "codex", script)
     assert challenge.challenge(branch, None, None) == 0
     record = record_of(branch)
     assert (record["reviewer"], record["outcome"]) == ("codex", "clean")
