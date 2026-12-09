@@ -909,6 +909,10 @@ def main() -> int:
         "--help",
     } & set(sys.argv[1:]):
         return pre_push()
+    if sys.argv[1:2] == ["hook-work"]:
+        from hook_work import main as hook_work_main
+
+        return hook_work_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.set_defaults(apply=False, merge=True)
     commands = parser.add_subparsers(dest="command", required=True)
