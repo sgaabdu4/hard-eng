@@ -627,7 +627,7 @@ def whole_blocks(
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 
-        kinds = recorded_rules(root, kinds, added or {}, base, whole_scan(changed))
+        kinds = recorded_rules(root, kinds, added or {}, base, changed)
     return [
         "\n".join([header, *(f"  {hit}" for hit in found)]) if header else found[0]
         for header, found in kinds

@@ -419,7 +419,7 @@ def test_secret_env_config_findings_are_never_recorded(
         "HE-ENV-CONFIG": Counter([debt.DIGIT_RUN.sub("N", plain[0])])
     }
     updated(project)
-    assert debt_rules.recorded_rules(project, kinds, {}, None, True) == [
+    assert debt_rules.recorded_rules(project, kinds, {}, None, None) == [
         (ENV_CONFIG_HEADER, secret)
     ]
 
@@ -540,9 +540,9 @@ def test_an_edited_ui_or_clock_hit_is_new_even_when_its_form_is_recorded(
     )
     place, number = hit.split(" ")[0].rstrip(":").split(":")
     kinds = [(header, [hit])]
-    assert debt_rules.recorded_rules(project, kinds, {}, None, True) == [(header, [])]
+    assert debt_rules.recorded_rules(project, kinds, {}, None, None) == [(header, [])]
     added = {place: [(int(number), "edited line")]}
-    left = debt_rules.recorded_rules(project, kinds, added, None, True)
+    left = debt_rules.recorded_rules(project, kinds, added, None, None)
     assert left[0] == (header, [hit])
 
 
