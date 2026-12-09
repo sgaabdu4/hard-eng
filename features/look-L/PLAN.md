@@ -55,8 +55,8 @@ Not touched: every file in `capture_fresh.TAKING_FILES`, and the files of branch
 
 ## Decisions + authorization
 
-Blockers: None for the first four issues; #960 fix 1 and the two pointer gaps of #971 wait for the task owner's decision on the taking files.
-Handoff: Approval
+Blockers: The second reader has not run; the task owner starts it on this plan (brief, message 1), so `Reviewer: Pending`. The baseline run waits for the task owner's go, because other builders are timing hooks on this Mac. #960 fix 1 and the two pointer gaps of #971 wait for the task owner's decision on the taking files. #951 needs a real agy run, which waits for the task owner's go.
+Handoff: Clarification
 Authority: Task owner's message 1 names these issues as the batch and the order of work.
 
 ## Acceptance + steps
@@ -100,6 +100,8 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 Result: Pending
 Evidence: Pending
+E2E: N/A — agent tool command with no user journey; the tests drive the real `look` command with fake reviewer binaries.
+Real service: Required — agy: one real `look` run on the 63-image fixture for #951, which must write every Recheck line and open every image; it waits for the task owner's go.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
