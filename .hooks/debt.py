@@ -38,8 +38,8 @@ NEVER_FINDINGS = re.compile(
 NEVER_RULES = frozenset({"HE-NO-SWITCH-OFF", "CI secret upload", "CI mise token", ""})
 PRS = 10
 ADOPT = "`python3 .hooks/hard-eng.py adopt`"
-HIT_PLACE = re.compile(r"(\S+?):(\d+)(?!\d)")
-CONFLICT_MARK = re.compile(r"(?m)^(?:<{7}|={7}|>{7})(?: |$)")
+DIGITS = "0123456789"
+CONFLICT_MARKS = ("<<<<<<<", "=======", ">>>>>>>")
 MISSING_SUITE = "HE-PERFORMANCE-SUITE"
 SKIPPED_PERFORMANCE = "Performance tests must not be skipped"
 PERFORMANCE_REPORTS = frozenset(
@@ -324,7 +324,10 @@ def parse(debt: object) -> Record:
 
 def conflicted(root: Path) -> bool:
     path = root / DEBT_FILE
-    return path.is_file() and bool(CONFLICT_MARK.search(path.read_text()))
+    return path.is_file() and any(
+        line[:7] in CONFLICT_MARKS and line[7:8] in {"", " "}
+        for line in path.read_text().splitlines()
+    )
 
 
 def load_record(root: Path) -> Record | None:
@@ -370,8 +373,14 @@ def rule_form(hit: str) -> str:
 
 
 def on_added(hit: str, places: dict[str, set[int]]) -> bool:
-    place = HIT_PLACE.match(hit)
-    return place is not None and int(place[2]) in places.get(place[1], ())
+    place = hit.split(maxsplit=1)[0] if hit[:1].strip() else ""
+    at = place.find(":", 1)
+    while at > 0:
+        rest = place[at + 1 :]
+        if digits := rest[: len(rest) - len(rest.lstrip(DIGITS))]:
+            return int(digits) in places.get(place[:at], ())
+        at = place.find(":", at + 1)
+    return False
 
 
 def added_places(root: Path, base: str) -> dict[str, set[int]]:
