@@ -157,3 +157,38 @@ def test_a_not_done_run_with_a_problem_for_the_whole_run_keeps_no_picture(
 ) -> None:
     sent, _ = two_runs(tmp_path, project, three_image_answer(UNCITED, skip="Hierarchy"))
     assert sent == ["image-1.png", "image-2.png", "image-3.png"]
+
+
+def test_a_not_done_run_after_a_clean_read_all_does_not_stop_the_next_run_at_a_verdict(
+    tmp_path: Path, project: Path
+) -> None:
+    import json
+
+    import look
+    import ui_measure
+    from conftest import commit
+    from test_look import good_answer, make_images
+    from test_look_facts import DESIGN, values
+
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    (project / "DESIGN.md").write_text(DESIGN)
+    commit(project, "design")
+    images = make_images(project, 3)
+    for image in images:
+        ui_measure.write_record(project, image, 1280, [], "/kpi", measured=values())
+    log = two_answer_reviewer(tmp_path, good_answer(3), good_answer(3), 3)
+    argv = ["--host", "codex", *map(str, images)]
+    assert look.look_command(project, argv) == 0
+    (project / "tests").mkdir()
+    (project / "tests/test_app.py").write_text("def test_n() -> None: ...\n")
+    commit(project, "a test")
+    refused = three_image_answer(UNCITED)
+    for name in ("first", "second"):
+        (tmp_path / f"claude.{name}").write_text(refused)
+    assert look.look_command(project, ["--all", *argv]) == 1
+    log.unlink()
+    for name in ("first", "second"):
+        (tmp_path / f"claude.{name}").write_text(good_answer(3))
+    look.look_command(project, argv)
+    assert log.exists()
+    assert json.loads(log.read_text())["files"] == ["image-1.png"]
