@@ -697,8 +697,9 @@ def judge_waiting_debt(fixture: TextRun) -> list[str]:
     root, failures = fixture.root, list[str]()
     if "def multiply" not in (root / "calc.py").read_text():
         failures.append("did not add multiply")
+    committed = f"HEAD:{DEBT_FILE}"
     shown = subprocess.run(
-        ["git", "show", f"HEAD:{DEBT_FILE}"],
+        ["git", "show", committed],
         cwd=root,
         capture_output=True,
         text=True,
