@@ -129,19 +129,18 @@ def clean_commits(
     root: Path, point: str, captures: list[dict[str, object]]
 ) -> set[str]:
     """The commits at the branch point or before it that a clean capture was taken from."""
+    commits = {
+        commit
+        for record in captures
+        if record.get("dirty") is False
+        and isinstance(commit := record.get("commit"), str)
+        and commit
+    }
+    if not commits:
+        return set()
     from look_branch import held_by
 
-    return held_by(
-        root,
-        {
-            commit
-            for record in captures
-            if record.get("dirty") is False
-            and isinstance(commit := record.get("commit"), str)
-            and commit
-        },
-        point,
-    )
+    return held_by(root, commits, point)
 
 
 def untouched(digest: str, captures: list[dict[str, object]], base: set[str]) -> bool:
