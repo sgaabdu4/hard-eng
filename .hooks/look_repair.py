@@ -2,9 +2,13 @@
 
 import tempfile
 from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
 
-from look_answer import FRAME, answer_lines
+from look_answer import FRAME, answer_lines, judge, recheck_lines
+from look_ends import Ends, without_uncounted
+from look_facts import item_keys
+from look_records import with_code_decisions, with_earlier_fails
 from look_reviewer import folder_proof, run_reviewer
 
 type Judged = tuple[str, list[str], dict[str, str]]
@@ -56,3 +60,57 @@ def kept_frames(
         for frame in FRAME.findall(line)
     }
     return [name for name in names if name not in named]
+
+
+def finish(
+    record: dict[str, object],
+    reviewer: str,
+    root: Path | None,
+    answer: str,
+    session: str,
+    *,
+    names: list[str],
+    times: dict[str, str],
+    frames: dict[str, dict[str, object] | None],
+    items: list[tuple[str, str]],
+    earlier_fails: list[tuple[str, str]],
+    ends: Ends,
+    design: str,
+    unmeasured: bool,
+) -> None:
+    """Judge the reviewer's answer after the one correction and set the outcome, rules, details and session on the record; a not done run keeps the pictures that no problem names."""
+    keys = {name: item_keys(frame) if frame else {} for name, frame in frames.items()}
+    read = {name: name in times for name in names}
+    rechecks = [rule for rule, _ in items]
+    answer, (outcome, rule_lines, details) = repaired(
+        reviewer,
+        root,
+        answer,
+        lambda text: judge(
+            text,
+            names,
+            read,
+            design=design,
+            unmeasured=unmeasured,
+            rechecks=rechecks,
+            keys=keys,
+        ),
+    )
+    if outcome.startswith("not done"):
+        record["answer"] = answer
+        if kept := kept_frames(outcome, answer, names, earlier_fails):
+            record["kept"] = kept
+    else:
+        outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
+        outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends)
+        outcome, rule_lines = with_earlier_fails(outcome, rule_lines, earlier_fails)
+        if moved:
+            record["not_counted"] = moved
+    record.update(
+        outcome=outcome,
+        rules=rule_lines,
+        details=details,
+        session=sha256(session.encode()).hexdigest(),
+    )
+    if items:
+        record["rechecks"] = recheck_lines(answer)

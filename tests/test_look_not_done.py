@@ -124,7 +124,7 @@ def two_runs(tmp_path: Path, project: Path, first: str) -> tuple[list[str], list
     import look
     import ui_measure
     from conftest import commit
-    from test_look import good_answer, install_agent, make_images
+    from test_look import good_answer, make_images
     from test_look_facts import DESIGN, values
 
     (project / "DESIGN.md").write_text(DESIGN)
