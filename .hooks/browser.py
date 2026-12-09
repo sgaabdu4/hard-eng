@@ -40,6 +40,7 @@ STEP_TIMEOUT = 300
 REFRESH_SECONDS = 24 * 60 * 60
 WIDTHS = (390, 768, 1280)
 PORTS = {"http": 80, "https": 443}
+NO_REPLY = "the command reached the daemon but no response came back"
 READABLE_KINDS = frozenset({"text/html", "application/xhtml+xml", "text/plain"})
 SHARED = (
     "Each agent keeps its own browser session: pass --session NAME, and never "
@@ -659,6 +660,34 @@ def refuse_dead_local_server(url: str) -> None:
         raise ValueError(f"no server answers at {url}") from None
 
 
+def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
+    images: list[Path] = []
+    try:
+        for width in WIDTHS:
+            images.append(capture_page(tool, root, args, width))
+    except BaseException:
+        forget(images)
+        raise
+    return images
+
+
+def capture_widths(
+    tool: str, root: Path, folder: Path, args: argparse.Namespace
+) -> list[Path]:
+    """Capture the page at each width; one error of the tool that says no reply came back closes the session and takes the whole page once more, since a capture only opens and reads a page."""
+    try:
+        return capture_all(tool, root, args)
+    except ValueError as error:
+        if NO_REPLY not in str(error):
+            raise
+    print(
+        f"browser: retried the capture of {args.url}: the tool gave no reply",
+        file=sys.stderr,
+    )
+    run_tool(tool, folder, args.session, "close")
+    return capture_all(tool, root, args)
+
+
 def capture(root: Path, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="hard-eng.py browser capture")
     parser.add_argument("url")
@@ -672,13 +701,8 @@ def capture(root: Path, argv: list[str]) -> int:
     refuse_dead_local_server(args.url)
     tool, folder = ensure_tool(), output_folder(root)
     limit_sessions(tool, folder, args.session)
-    images: list[Path] = []
     try:
-        for width in WIDTHS:
-            images.append(capture_page(tool, root, args, width))
-    except BaseException:
-        forget(images)
-        raise
+        images = capture_widths(tool, root, folder, args)
     finally:
         run_tool(tool, folder, args.session, "close")
     print("\n".join(str(image) for image in images))
