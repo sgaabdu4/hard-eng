@@ -1,6 +1,6 @@
 # Bump job keeps the project's setup steps
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -13,20 +13,20 @@ Sources: N/A — #1083 is the only source; its step shape (setup-node with `node
 ## Repository context
 
 Owners: `dependency_bump.write_bump_workflow` and `bump_workflow` write the bump workflow; `ci_setup.adapt_ci` changes the main workflow in place, so a project step there stays.
+Same cause: none found; other files an update rewrites whole (the PR text workflow) take no project steps.
 Single source: the bump job now takes its added steps from the project's migrated main workflow, the file the project already edits.
 
 ## Decisions + authorization
 
 Blockers: None.
-Handoff: Approval
 Authority: Autonomous. The dropped step stops an installed project's main deploy, and the maintainer asked why client releases are blocked (9 Dec).
 
 ## Acceptance + steps
 
-- [ ] A setup step the project added to its Hard Eng job is in the bump job after an update, once, right after the Bun setup, and a second update changes nothing → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
-- [ ] A setup step in a job on another runner is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
-- [ ] A setup step that reads another step's output is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
-- [ ] A project with no added step gets the same bump workflow → `tests/test_dependency_bump.py::test_ci_setup_writes_the_bump_workflow_only_beside_a_freshness_gate`
+- [x] A setup step the project added to its Hard Eng job is in the bump job after an update, once, right after the Bun setup, and a second update changes nothing → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
+- [x] A setup step in a job on another runner is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
+- [x] A setup step that reads another step's output is not copied → `tests/test_dependency_bump.py::test_a_setup_step_the_project_added_to_its_hard_eng_job_stays_in_the_bump_job`
+- [x] A project with no added step gets the same bump workflow → `tests/test_dependency_bump.py::test_ci_setup_writes_the_bump_workflow_only_beside_a_freshness_gate`
 
 ## Baseline + execution
 
@@ -44,11 +44,11 @@ N/A — a workflow writer change; no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
-Review: Pending.
+Result: Passed
+Evidence: `tests/test_dependency_bump.py`, `tests/test_dependency_versions.py` and `tests/test_source_pins.py` pass on Python 3.15 and 3.12; the new test fails on develop, and its runner row fails on the first fix; static gates and Semgrep performance rules pass.
+Review: round 1 found 2 (steps copied from every job; an unused default); both fixed; round 2 clean at 47f936aab.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change calls no outside service.
-Retro: Pending.
+Retro: an update rewrote a file the project had edited, with no notice; the project's own contract test caught it only in its deploy job. No repeat of this cause before, so no new rule.
 Delivery target: Merge
 Delivery: Pending.
