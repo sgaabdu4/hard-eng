@@ -480,21 +480,21 @@ class _AtAliases:
         return tuple(dict.fromkeys((*mapped, *own, *REPO_PREFIXES)))
 
 
-def _resolve_js_spec(
-    rel: str, spec: str, all_files: set[str], aliases: _AtAliases | None = None
-) -> str | None:
-    if spec.startswith((".", "/")):
-        parent = PurePosixPath(rel).parent
-        joined = PurePosixPath(os.path.normpath((parent / spec).as_posix())).as_posix()
-    elif aliases is not None and spec.startswith(("@/", "~/")):
-        bare = spec[2:]
-        for prefix in aliases.prefixes(rel, spec[:2]):
-            if hit := _match_js_candidate(f"{prefix}{bare}", all_files):
-                return hit
+def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
+    if not spec.startswith((".", "/")):
         return None
-    else:
-        return None
+    parent = PurePosixPath(rel).parent
+    joined = PurePosixPath(os.path.normpath((parent / spec).as_posix())).as_posix()
     return _match_js_candidate(joined, all_files)
+
+
+def _resolve_at_alias(
+    rel: str, spec: str, all_files: set[str], aliases: _AtAliases
+) -> str | None:
+    for prefix in aliases.prefixes(rel, spec[:2]):
+        if hit := _match_js_candidate(f"{prefix}{spec[2:]}", all_files):
+            return hit
+    return None
 
 
 def _match_js_candidate(candidate: str, all_files: set[str]) -> str | None:
@@ -513,7 +513,14 @@ def _js_imports(
     targets: set[str] = set()
     for match in JS_IMPORT_RE.finditer(text):
         spec = match[1] or match[2]
-        if spec and (hit := _resolve_js_spec(rel, spec, all_files, aliases)):
+        if not spec:
+            continue
+        hit = (
+            _resolve_at_alias(rel, spec, all_files, aliases)
+            if spec.startswith(("@/", "~/"))
+            else _resolve_js_spec(rel, spec, all_files)
+        )
+        if hit:
             targets.add(hit)
     targets.discard(rel)
     return targets
