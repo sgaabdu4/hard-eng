@@ -327,10 +327,6 @@ class Once(NamedTuple):
     cpu: float
 
 
-def no_input(_clone: Path) -> str:
-    return ""
-
-
 def session_payload(clone: Path) -> str:
     return json.dumps(
         {
