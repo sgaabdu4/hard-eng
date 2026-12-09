@@ -572,7 +572,12 @@ def test_a_host_session_of_the_same_agent_is_marked_as_a_fresh_session(
     assert record["reviewer"] == "claude"
     assert "same agent" in record["fresh"]
     assert "Review by a fresh claude session at" in capsys.readouterr().out
+    assert "model" not in record
     session(monkeypatch, ASKER)
+    assert challenge_host.ask(branch, None, None) == 0
+    shown = capsys.readouterr().out
+    assert "Review by a fresh claude session at" in shown
+    assert "Result label: same model\n" in shown
     assert challenge_host.ask(branch, None, None) == 1
     assert "--task" in capsys.readouterr().out
     note = challenge.shipping_note(branch, revision)

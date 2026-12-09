@@ -82,3 +82,5 @@ SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE e ->> '
 -- ruleid: json-column
 SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e, users u WHERE e ->> 'method' = 'mfa' AND "settings" ->> 'x' = '1';
 SELECT 1 FROM jsonb_array_elements(auth.jwt() -> 'amr') e WHERE e -> 'info' ->> 'method' = 'mfa' AND jsonb_typeof(e) = 'object';
+-- ruleid: json-column
+SELECT 1 FROM jsonb_each(auth.jwt() -> 'app_metadata') kv WHERE kv ->> 'x' = '1';
