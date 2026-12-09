@@ -439,7 +439,7 @@ def install_new(kind: str, value: str, source: Path, work: Path, log: IO[str]) -
     if kind == "brownfield":
         (work / BROWNFIELD_SUITE).parent.mkdir(parents=True)
         (work / BROWNFIELD_SUITE).write_text(BROWNFIELD_SUITE_TEXT)
-        # Old findings become shrink-only debt in the install commit, as for a real adoption.
+        # Old findings become debt in the install commit, as for a real adoption.
         must(work, log, "adopt failed", [sys.executable, ".hooks/hard-eng.py", "adopt"])
     must(
         work,

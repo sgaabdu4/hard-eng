@@ -850,7 +850,7 @@ def deliver(args: "Namespace") -> int:
 
 
 def adopt() -> int:
-    """Record the findings the existing code fails with as shrink-only debt."""
+    """Record old findings at an install or update; in a later PR, drop the fixed ones and count the PR."""
     from debt import record, settled_run
     from gate_config import load_groups
     from gate_times import gate_budget

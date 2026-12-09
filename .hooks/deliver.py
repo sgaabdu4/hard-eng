@@ -8,7 +8,7 @@ from pathlib import Path
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
-    add_parser("adopt", help="Record old findings once as shrink-only debt")
+    add_parser("adopt", help="Record old findings or count this PR's fixes")
     usage = add_parser(
         "ci-usage", help="Report billed GitHub Actions minutes by workflow and job"
     )

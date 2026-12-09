@@ -28,7 +28,7 @@ Hard Eng blocks bad code instead of printing ignorable warnings:
 - **No switch-offs:** Inline suppressions, skipped or focused tests, retries, and weakened configs fail across all supported tools, Rust, Deno, and CI ([HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off)). Generated output and installed Hard Eng folders (`.hooks/`, `.agents/`, `.claude/`) stay exempt.
 - **Fix the root cause:** Known slow patterns ([HE-HOT-PATH](.agents/skills/he/references/requirements.md#he-hot-path)) and dragging builds or tests ([HE-SLOWNESS-BUG](.agents/skills/he/references/requirements.md#he-slowness-bug)) fail as bugs to fix first.
 - **Zero clutter, single-pass errors:** Multi-line comment blocks, `TODO`/`FIXME`/`HACK`/`XXX` comments ([HE-COMMENT-LINES](.agents/skills/he/references/requirements.md#he-comment-lines)), and unreferenced Markdown files ([HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown)) fail. Static, plan, and PR checks list every fault in one pass.
-- **Shrink-only debt:** Record pre-existing allowed findings once at adoption via `python3 .hooks/hard-eng.py adopt`. After that, `hard-eng.debt.json` may only shrink ([HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only)).
+- **Shrink-only debt:** An install or update records old findings in `hard-eng.debt.json`; each later PR fixes a tenth of them via `python3 .hooks/hard-eng.py adopt` ([HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only)).
 
 ## 1. Setup
 
@@ -401,7 +401,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-COVERAGE-MIN](.agents/skills/he/references/requirements.md#he-coverage-min) | Package tests cover ≥70% of lines. | Check |
 | [HE-FILE-LENGTH](.agents/skills/he/references/requirements.md#he-file-length) | Handwritten source/test files ≤1,000 lines without a reviewed exception. | Check |
 | [HE-PERFORMANCE-SUITE](.agents/skills/he/references/requirements.md#he-performance-suite) | Budgeted performance suite per package, or a reviewed exception. | Check |
-| [HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only) | Adoption debt in `hard-eng.debt.json` recorded once; may only shrink. | Check |
+| [HE-DEBT-SHRINK-ONLY](.agents/skills/he/references/requirements.md#he-debt-shrink-only) | Old findings recorded at install or update; each PR fixes a tenth. | Check |
 | [HE-COMMENT-LINES](.agents/skills/he/references/requirements.md#he-comment-lines) | No multi-line comment blocks or `TODO`/`FIXME`/`HACK`/`XXX` markers. | Check |
 | [HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off) | No suppressions, skips, focused tests, retries, weakened settings, or net assertion loss. | Check |
 | [HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown) | Non-standard Markdown files must be named by another file or deleted. | Check |
