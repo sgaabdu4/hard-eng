@@ -334,11 +334,14 @@ def load_record(root: Path) -> Record | None:
     path = root / DEBT_FILE
     if not path.is_file():
         return None
-    if conflicted(root):
-        raise ValueError(
-            f"{DEBT_FILE} holds merge conflict marks; run {ADOPT} to rebuild it from the base, then `git add {DEBT_FILE}`"
-        )
-    return parse(read_project_file(path, root))
+    try:
+        return parse(read_project_file(path, root))
+    except ValueError:
+        if conflicted(root):
+            raise ValueError(
+                f"{DEBT_FILE} holds merge conflict marks; run {ADOPT} to rebuild it from the base, then `git add {DEBT_FILE}`"
+            ) from None
+        raise
 
 
 def base_record(root: Path, base: str) -> Record | None:
