@@ -59,7 +59,9 @@ Authority: Autonomous — the user's order of 9 Dec 2026 in the brief ("Let hard
 - [ ] Logic: a rule that fails during the update plan stops it with one line naming the rule → `tests/test_debt_schedule.py::test_a_rule_that_fails_during_the_update_stops_it_with_its_name`.
 - [ ] Logic: recorded rule hits do not raise; a hit on an added line and an edited recorded line fail; a path with digits or brackets matches; a gone recorded line names `adopt` → `tests/test_debt_schedule.py`.
 - [ ] Logic: failing tests and secret headers are never recorded → `tests/test_debt_schedule.py`.
-- [ ] Logic: the full check runs the gates when rule findings exist and fails at the end with both (#1074) → `tests/test_debt_schedule.py`.
+- [ ] Logic: the full check runs the gates when rule findings exist and fails at the end with both (#1074) → `tests/test_rules_then_gates.py::test_the_full_check_runs_the_gates_when_rule_findings_exist`.
+- [ ] Logic: adopt with no known base keeps the running schedules → `tests/test_debt_schedule.py::test_adopt_with_no_known_base_keeps_the_running_schedules`.
+- [ ] Logic: two PRs from one base both count after a rebase, and adopt rebuilds a debt file with merge conflict marks → `tests/test_debt_schedule.py::test_two_prs_from_one_base_both_count_after_a_rebase`.
 - [ ] Rule text: HE-DEBT-SHRINK-ONLY and its copies state the schedule → Reader check.
 - [ ] Real projects: the large web project's update records and passes; one new faulty line fails; a PR under quota fails; other sealed projects keep their result.
 
