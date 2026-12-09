@@ -75,21 +75,37 @@ def changed_gate_keys(root: Path, base: str) -> set[str]:
 def update_run(
     root: Path, groups: list[Group], judged: str | None = None
 ) -> list[Group]:
-    """The changed gates, with the dependency install of their package first; none without a base, and none when CI judges a waiting record."""
+    """The changed gates and the gates that feed them, with the dependency install of each package first, after the update PR check leaves out freshness; none without a base, and none when CI judges a waiting record."""
+    from dependency_graph import reachable
+    from gate_schedule import feeds
     from plans import default_branch_point
+    from update_gates import without_freshness_for_update
 
     current = load_record(root) if judged else None
     base = judged or default_branch_point(root)
     if base is None or (current is not None and current.pending):
         return []
     changed = changed_gate_keys(root, base)
+    if not changed:
+        return []
+    groups = without_freshness_for_update(root, base, groups)
+    reach = reachable([group for group in groups if "depends_on" in group])
+    every = [(group, gate) for group in groups for gate in group["checks"]]
+    waiting = [
+        item for item in every if f"{item[0]['path']}/{item[1]['name']}" in changed
+    ]
+    chosen: set[tuple[int, int]] = set()
+    while waiting:
+        later = waiting.pop()
+        chosen.add((id(later[0]), id(later[1])))
+        waiting += [
+            item
+            for item in every
+            if (id(item[0]), id(item[1])) not in chosen and feeds(item, later, reach)
+        ]
     kept = []
     for group in groups:
-        checks = [
-            gate
-            for gate in group["checks"]
-            if f"{group['path']}/{gate['name']}" in changed
-        ]
+        checks = [gate for gate in group["checks"] if (id(group), id(gate)) in chosen]
         if checks:
             installs = [
                 gate for gate in group["checks"] if gate.get("role") == "lockfiles"
