@@ -172,13 +172,18 @@ def test_sweep_temporary_removes_stale_seal_folders(
 ) -> None:
     monkeypatch.setattr(stale_updates.tempfile, "gettempdir", lambda: str(tmp_path))
     old_seal = tmp_path / "hard-eng-seal-abcd1234"
+    owned_seal = tmp_path / "hard-eng-seal-4242-abcd1234"
     fresh_seal = tmp_path / "hard-eng-seal-efgh5678"
-    old_seal.mkdir()
-    fresh_seal.mkdir()
+    fresh_owned = tmp_path / "hard-eng-seal-4242-efgh5678"
+    for seal in (old_seal, owned_seal, fresh_seal, fresh_owned):
+        seal.mkdir()
     os.utime(old_seal, (OLD, OLD))
+    os.utime(owned_seal, (OLD, OLD))
     stale_updates.sweep_temporary()
     assert not old_seal.exists()
+    assert not owned_seal.exists()
     assert fresh_seal.exists()
+    assert fresh_owned.exists()
 
 
 def _push_copy(root: Path, folder: Path, name: str, revision: str) -> Path:
