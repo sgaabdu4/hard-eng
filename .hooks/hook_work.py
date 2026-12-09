@@ -371,7 +371,7 @@ def main(argv: list[str]) -> int:
         case_base = resolve(case, args.case_base or args.base)
         measured: dict[str, Measured] = {}
         with tempfile.TemporaryDirectory(prefix="hook-work-") as folder:
-            scratch = Path(folder)
+            scratch = Path(folder).resolve()
             for side in SIDES:
                 extract_tree(
                     source,
