@@ -309,6 +309,18 @@ def test_adopt_update_runs_only_a_gate_that_its_own_marked_update_commit_changed
     assert not (tmp_path / DEBT_FILE).exists()
 
 
+def test_adopt_update_rebuilds_a_debt_file_with_merge_conflict_marks(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conflict = "<<<<<<< ours\n{}\n=======\n{}\n>>>>>>> theirs\n"
+    judged_project(tmp_path, json.dumps(RECORDED))
+    (tmp_path / DEBT_FILE).write_text(conflict)
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.adopt(update=True) == 0
+    assert "<<<<<<<" not in (tmp_path / DEBT_FILE).read_text()
+
+
 def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
