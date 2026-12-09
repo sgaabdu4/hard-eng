@@ -204,6 +204,21 @@ def test_secret_and_switch_off_rules_are_never_recorded(project: Path) -> None:
         validate_whole_project(project)
 
 
+def test_a_mise_step_with_no_token_is_recorded_as_old(project: Path) -> None:
+    workflow = project / ".github/workflows/ci.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(
+        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: mise install\n"
+    )
+    commit(project, "old workflow")
+    updated(project)
+    record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
+    assert sum(record.rules["CI mise token"].values()) == 1
+    commit(project, "Update Hard Eng")
+    validate_whole_project(project)
+
+
 def test_a_failing_test_gate_is_never_recorded(project: Path) -> None:
     tests: Gate = {"name": "tests", "role": "tests", "command": ["pytest"]}
     group: Group = {"path": ".", "checks": [tests]}
