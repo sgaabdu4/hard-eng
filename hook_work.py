@@ -729,9 +729,6 @@ def prepare(
 
 def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
-    from tool_setup import ensure_python_runtime
-
-    ensure_python_runtime()
     source = args.source.resolve()
     case = (args.case or args.source).resolve()
     names = args.entry or list(ENTRIES)
