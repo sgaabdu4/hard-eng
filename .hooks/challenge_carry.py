@@ -898,6 +898,8 @@ def _settled_in_code(
         settled["fresh"] = fresh
     if via := record.get("via"):
         settled["via"] = via
+    if model := record.get("model"):
+        settled["model"] = model
     dest.with_suffix(".json").write_text(json.dumps(settled))
     return settled
 
