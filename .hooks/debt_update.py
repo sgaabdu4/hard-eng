@@ -38,8 +38,8 @@ def gate_table(text: str | None) -> dict[str, Gate]:
 
 
 def changed(gate: Gate, moved: set[str], files: set[str]) -> bool:
-    """The gate runs a tool whose pin moved, or names a file or folder the release changed."""
-    if {tool_name(word) for word in gate["command"][:2]} & moved:
+    """The gate names a tool whose pin moved, also behind a launcher script, or a file or folder the release changed."""
+    if {tool_name(word) for word in gate["command"]} & moved:
         return True
     named = {part for word in gate["command"] for part in word.split("=")}
     return any(
