@@ -446,14 +446,14 @@ def recorded_rules(
 
 
 def no_change(root: Path, base: str) -> bool:
-    """HEAD is the base itself and the tree holds no other change than the debt file, so there is no PR to count yet."""
+    """HEAD is the base itself and no tracked file other than the debt file changed, so there is no PR to count yet."""
     from plans import _git_output
 
     heads = _git_output(root, "rev-parse", "HEAD", f"{base}^{{commit}}").split()
     if len(set(heads)) > 1:
         return False
-    status = _git_output(root, "status", "--porcelain", "-z")
-    return all(entry[3:] == DEBT_FILE for entry in status.split("\0") if entry)
+    names = _git_output(root, "diff", "--name-only", "--no-renames", "HEAD", "--")
+    return all(name == DEBT_FILE for name in names.splitlines())
 
 
 def update_change(root: Path, base: str) -> bool:
