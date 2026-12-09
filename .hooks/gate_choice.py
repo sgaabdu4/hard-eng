@@ -46,7 +46,7 @@ def quick_groups(
     if not static:
         return chosen
     kept, left = leave_out(
-        chosen, lambda group, gate: needs_coverage(gate, root / group["path"])
+        chosen, lambda group, gate: needs_coverage(gate, root, root / group["path"])
     )
     if left:
         print(
