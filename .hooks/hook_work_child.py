@@ -4,15 +4,34 @@ import importlib
 import json
 import os
 import re._compiler as pattern_compiler
+import runpy
 import sys
 import threading
-import traceback
+from collections.abc import Sequence
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import TypedDict, cast
 
 PROCESS_EVENTS = ("subprocess.Popen", "os.system", "os.posix_spawn", "os.spawn")
-EXIT_AFTER_CRASH = 70
+COUNTS = (
+    "calls",
+    "process starts",
+    "git starts",
+    "imports",
+    "file opens",
+    "regex compiles",
+)
+
+
+class Spec(TypedDict):
+    hooks: str
+    case: str
+    script: str
+    call: str
+    root: str
+    words: list[str]
+    count: bool
+    out: str
 
 
 def exit_code(stop: SystemExit) -> int:
@@ -30,8 +49,12 @@ def start_counting(work: dict[str, int]) -> None:
         elif event in PROCESS_EVENTS:
             work["process starts"] += 1
             command = arguments[1] if event == "subprocess.Popen" else arguments[0]
-            first = command[0] if isinstance(command, list | tuple) else command
-            if Path(str(first).split(" ")[0]).name == "git":
+            program = (
+                command
+                if isinstance(command, str)
+                else cast("Sequence[str]", command)[0]
+            )
+            if Path(program.split(" ")[0]).name == "git":
                 work["git starts"] += 1
 
     def profile(frame: FrameType, event: str, _argument: object) -> None:
@@ -53,29 +76,32 @@ def start_counting(work: dict[str, int]) -> None:
     threading.setprofile(profile)
 
 
-def run_entry(spec: dict[str, Any]) -> int:
+def call_function(spec: Spec, case: Path) -> int:
+    """`root` says where the entry reads the project folder: as its first argument, or from the `ROOT` of its module."""
+    name, _, function = spec["call"].partition(":")
+    module = importlib.import_module(name)
+    if spec["root"] == "module":
+        module.__dict__["ROOT"] = case
+        return int(getattr(module, function)() or 0)
+    return int(getattr(module, function)(case, *spec["words"]) or 0)
+
+
+def run_entry(spec: Spec) -> int:
     hooks, case = Path(spec["hooks"]), Path(spec["case"])
-    script = hooks / spec["script"]
-    code = compile(script.read_text(), str(script), "exec")
     sys.path.insert(0, str(hooks))
-    sys.argv = [str(case / ".hooks" / script.name), *spec["words"]]
+    sys.argv = [str(hooks / (spec["script"] or "hard-eng.py")), *spec["words"]]
     os.chdir(case)
-    work = dict.fromkeys(
-        ("calls", "process starts", "git starts", "imports", "file opens", "regex compiles"),
-        0,
-    )
+    work = dict.fromkeys(COUNTS, 0)
     if spec["count"]:
         start_counting(work)
     outcome = 0
     try:
-        if spec["root_module"]:
-            importlib.import_module(spec["root_module"]).ROOT = case
-        exec(code, {"__name__": "__main__", "__file__": sys.argv[0]})
+        if spec["script"]:
+            runpy.run_path(str(hooks / spec["script"]), run_name="__main__")
+        else:
+            outcome = call_function(spec, case)
     except SystemExit as stop:
         outcome = exit_code(stop)
-    except Exception:
-        traceback.print_exc()
-        outcome = EXIT_AFTER_CRASH
     for thread in threading.enumerate():
         if thread is not threading.main_thread() and not thread.daemon:
             thread.join()
@@ -86,4 +112,4 @@ def run_entry(spec: dict[str, Any]) -> int:
 
 
 if __name__ == "__main__":
-    run_entry(json.loads(sys.argv[1]))
+    run_entry(cast("Spec", json.loads(sys.argv[1])))
