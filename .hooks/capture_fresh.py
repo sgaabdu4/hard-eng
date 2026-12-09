@@ -125,11 +125,12 @@ def ask_changes(root: Path, commits: set[str], head: str) -> None:
     }
     if len(wanted) < 2 or not COMMIT_ID.fullmatch(head):
         return
+    pairs = "".join(f"{commit} {head}\n" for commit in sorted(wanted))
     done = subprocess.run(
         ["git", "diff-tree", "--stdin", "-r", "--name-status", "-z", "--no-renames"]
         + ["--ignore-submodules=none"],
         cwd=root,
-        input="".join(f"{commit} {head}\n" for commit in sorted(wanted)),
+        input=pairs,
         capture_output=True,
         text=True,
         check=False,
