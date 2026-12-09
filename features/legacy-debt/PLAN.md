@@ -9,7 +9,7 @@ Journeys: N/A — check and update messages only; no user-facing journey.
 
 ## Sources + coverage
 
-Sources: the task owner's brief `/Users/abid/hard-eng-wt/legacy-debt-BRIEF.md`, read in full; the user's order (9 Dec 2026), quoted in that brief, read in full; issue #1074, read in full; the task owner's 17 messages of 9 Dec, kept word for word in `/Users/abid/hard-eng-wt/legacy-debt-logs/owner-messages.txt` and numbered there, read in full; the common builder rules `/Users/abid/hard-eng-wt/COMMON-BUILDER-RULES.md`, read in full.
+Sources: the task owner's brief `/Users/abid/hard-eng-wt/legacy-debt-BRIEF.md`, read in full; the user's order (9 Dec 2026), quoted in that brief, read in full; issue #1074, read in full; the task owner's 19 messages of 9 Dec, kept word for word in `/Users/abid/hard-eng-wt/legacy-debt-logs/owner-messages.txt` and numbered there, read in full; the common builder rules `/Users/abid/hard-eng-wt/COMMON-BUILDER-RULES.md`, read in full.
 Reviewer: Pending
 Deliverables: None
 
@@ -24,13 +24,14 @@ Deliverables: None
 - Owner messages 1 and 9, order, the web project's proof copy at its integration branch tip, the release PR row and the disk check: In scope — the large web project's update records and passes
 - Owner message 2 and the brief, keep setup.py's refusal of an edited shipped file: In scope — setup.py's refusal of an edited shipped file is unchanged
 - Owner messages 3, 15 and 17, the rulings on the first report, the release-pass rule for all 34 projects and the order of work: In scope — fail on no gate on this branch that passes on develop
-- Owner messages 4 and 10, rebase onto develop before the final checks: In scope — the full `check` against develop passes on the final head
+- Owner messages 4, 10 and 19, rebase onto develop once, at the end, before the final suite and Complete check, with the range-diff: In scope — the full `check` against develop passes on the final head
 - Owner message 5, the web project's gate list, read only to confirm the design and kept out of tracked text: In scope — no client name, path, commit or screen text in tracked files
 - Owner message 6, the per-project table, develop against this branch, harness and real CI command: In scope — in the harness and in the real CI command
 - Owner messages 7 and 16, p9 rulings 1 to 4 and the p9 proof: In scope — p9's plan step does no more work than develop's
 - Owner message 11, the pending-mark rulings 1 to 5 and the order from there: In scope — a one-line UI change fails with the `adopt` line, passes after `adopt` and a commit, and fails on a finding in that line
 - Owner message 12, no change to `capture_fresh.TAKING_FILES`: In scope — no file in `capture_fresh.TAKING_FILES` changed
 - Owner message 13, the coverage row forms: In scope — the full `check` against develop passes on the final head with this plan at Complete
+- Owner message 18, `validate_plan` and the row rules give 0 errors at Ready, and each log names its commit and hooks tree: In scope — the full `check` against develop passes on the final head with this plan at Complete
 - Owner message 14, plan findings in old plans: In scope — a change that holds no file is judged by no open plan
 - Brief limits, at most 85 commits: In scope — at most 85 commits
 - File length, `.hooks/debt.py` passed 1,000 lines when the shrink and record checks were split for the complexity gate (common rules, 9 Dec: never lower a limit): Proposal — the whole-project rule-record functions move to `.hooks/debt_rules.py`, with no change in behaviour, and `whole_project.py` asks that module which rule hits are recorded; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
