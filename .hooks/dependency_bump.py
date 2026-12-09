@@ -391,10 +391,7 @@ def write_bump_workflow(
         dict.fromkeys(workflow_tools(root, config) + workflow_extra_tools(root, config))
     )
     template = template_text(source)
-    main = root / MAIN_WORKFLOW
-    workflow = changes.get(MAIN_WORKFLOW) or (
-        main.read_text() if main.is_file() else ""
-    )
+    workflow = changes.get(MAIN_WORKFLOW) or (root / MAIN_WORKFLOW).read_text()
     added = added_setup_steps(workflow, template)
     text = bump_workflow(template, policy["base"], tools, added)
     path = root / BUMP_WORKFLOW
