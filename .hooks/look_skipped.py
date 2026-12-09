@@ -6,8 +6,39 @@ from typing import cast
 NOT_READ = "not read: an image has measure findings at the head; fix them, capture again and run look"
 
 
-def measured_fails(root: Path, head: str, digests: list[str]) -> set[str]:
-    """The digests whose measure record at the head holds findings; every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says."""
+def old_findings(
+    root: Path, head: str, point: str, images: list[Path], digests: list[str]
+) -> set[str]:
+    """The digests whose measure record at the head holds findings and whose bytes equal a clean capture at the branch point or before it (see `look_ends.untouched`): the change did not draw them, so the findings are old and fail nothing. One line for each such image. A head with no branch point has none."""
+    from look_ends import clean_commits, untouched
+    from ui_proof import browser_record_files, measure_found
+
+    if not point:
+        return set()
+    flagged = {
+        str(record["sha256"])
+        for _, record in measure_found(root, head, digests)
+        if record.get("findings")
+    }
+    if not flagged:
+        return set()
+    captures = [record for _, record in browser_record_files(root)]
+    base = clean_commits(root, point, captures)
+    old = {digest for digest in flagged if untouched(digest, captures, base)}
+    for image, digest in zip(images, digests, strict=True):
+        if digest in old:
+            print(
+                f"Hard Eng: look: {image.name} has measure findings that are old: a "
+                "clean capture at the branch point has the same bytes. They fail "
+                "nothing in this change."
+            )
+    return old
+
+
+def measured_fails(
+    root: Path, head: str, digests: list[str], old: set[str]
+) -> set[str]:
+    """The digests whose measure record at the head holds findings that are not old (`old_findings`); every digest when no record holds one and two captured pages draw one part differently, since code fails that run whatever the reviewer says."""
     from look_records import drift_lines
     from ui_proof import measure_found
 
@@ -16,7 +47,7 @@ def measured_fails(root: Path, head: str, digests: list[str]) -> set[str]:
     if found and not failing and (clash := drift_lines(root, head)):
         print("\n".join(f"Hard Eng: look: {line}" for line in clash))
         return set(digests)
-    return failing
+    return failing - old
 
 
 def with_skipped(
