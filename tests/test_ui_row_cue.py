@@ -58,6 +58,17 @@ CASES = {
     "rows-are-links-with-a-chevron": (link_rows(PLAIN_LINK, CHEVRON), 0),
     "rows-are-click-targets-that-open-nothing": (plain_rows(""), 0),
     "rows-toggle-a-state-and-open-nothing": (plain_rows("aria-pressed='false'"), 0),
+    "a-link-in-a-link-colour-without-an-underline": (
+        link_rows("color:#1d4ed8;text-decoration:none"),
+        0,
+    ),
+    "a-navigation-list": (f"<nav>{link_rows(PLAIN_LINK)}</nav>", 0),
+    "a-footer-link-column": (f"<footer>{link_rows(PLAIN_LINK)}</footer>", 0),
+    "a-header-menu": (f"<header>{link_rows(PLAIN_LINK)}</header>", 0),
+    "a-tab-list": (
+        f"<div role='tablist'>{opening_rows().replace('<ul', '<ul role=presentation')}</div>",
+        0,
+    ),
     "one-row-is-not-a-repeated-row": (opening_rows(count=1), 0),
     "a-leading-icon-is-not-a-cue": (
         opening_rows().replace("<button", CHEVRON + "<button"),

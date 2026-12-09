@@ -28,6 +28,7 @@ def page(card_height: int, style: str, count: int = 12) -> str:
 
 
 SCROLL = "flex:1;min-height:0;overflow-y:auto"
+ROWS_OF_TABLE = "<tr style='height:60px'><td>Row</td></tr>" * 12
 BOXES = {
     "a-scroll-box-squeezed-below-one-row": (page(290, SCROLL), 1),
     "a-scroll-box-with-scroll-forced-on": (
@@ -46,6 +47,39 @@ BOXES = {
         0,
     ),
     "a-scroll-box-whose-rows-all-fit": (page(150, SCROLL, 2), 0),
+    "a-squeezed-box-with-a-wrapper-around-its-list": (
+        f"<div style='{COLUMN}'>{cards(290)}<div style='{SCROLL}'><div>{list_box('')}</div></div></div>",
+        1,
+    ),
+    "a-squeezed-box-around-a-table": (
+        (
+            "<div style='height:30px;overflow-y:auto'><table style='border-collapse:collapse'>"
+            "<thead><tr style='height:60px'><th>Head</th></tr></thead>"
+            f"<tbody>{ROWS_OF_TABLE}</tbody></table></div>"
+        ),
+        1,
+    ),
+    "a-page-scroller-with-one-content-child": (
+        "<main style='height:100vh;overflow-y:auto'><section style='height:3000px'>Long</section></main>",
+        0,
+    ),
+    "a-code-block-in-a-short-scroll-box": (
+        f"<div style='height:100px;overflow-y:auto'><pre style='margin:0'><code>{'line\n' * 40}</code></pre></div>",
+        0,
+    ),
+    "a-short-scroll-box-of-a-heading-and-a-text": (
+        (
+            "<div style='height:45px;overflow-y:auto'><h2 style='margin:0;height:60px'>Title</h2>"
+            "<p style='margin:0;height:200px'>Body</p></div>"
+        ),
+        0,
+    ),
+    "a-box-over-half-the-window-with-taller-rows": (
+        "<ul style='list-style:none;margin:0;padding:0;height:500px;overflow-y:auto'>"
+        + "<li style='height:600px'>Row</li>" * 3
+        + "</ul>",
+        0,
+    ),
 }
 
 
