@@ -255,13 +255,19 @@ def reviewer_attempts(
 
 
 def run_first_reviewer(
-    host: str | None, folder: Path, prompt: str, root: Path | None
+    host: str | None,
+    folder: Path,
+    prompt: str,
+    root: Path | None,
+    avoid: str = "",
 ) -> tuple[str, bool, subprocess.CompletedProcess[str] | None, str, list[str]]:
-    """Move to the next reviewer only when one gave no review: it exited non-zero, timed out, is missing or opened no picture; a review that ran and opened a picture is never retried. The records scope ends before the first reviewer starts, so a read after the wait sees the files as they are then."""
+    """Move to the next reviewer only when one gave no review: it exited non-zero, timed out, is missing or opened no picture; a review that ran and opened a picture is never retried. The reviewer `avoid` runs last, so a dispute goes to another reviewer when one can run. The records scope ends before the first reviewer starts, so a read after the wait sees the files as they are then."""
     stop_keeping("records")
     skipped: list[str] = []
     common = None if root is None else common_dir(root)
-    attempts = reviewer_attempts(host, root, common)
+    attempts = sorted(
+        reviewer_attempts(host, root, common), key=lambda attempt: attempt[0] == avoid
+    )
     for reviewer, fresh in attempts[:-1]:
         result, problem, failed = run_reviewer(reviewer, folder, prompt, root)
         if result is not None and not opened_any(reviewer, result, folder):

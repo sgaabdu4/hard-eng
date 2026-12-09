@@ -420,7 +420,7 @@ def test_an_answer_that_relies_on_an_uncited_line_changes_nothing(
         0,
         "Premise: the cited rule\nDISPUTE: disproved\nRelies on: cite 1 line 1",
     )
-    assert "opened no pictures" in refused_run(project, images, item)
+    assert "no reviewer opened the pictures" in refused_run(project, images, item)
     assert "disputes" not in stored(project, images)
 
 
