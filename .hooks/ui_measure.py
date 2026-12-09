@@ -80,6 +80,7 @@ FINDING_RULES = {
         ("No clutter", "duplicate-buttons extra-text field-control"),
         ("Alignment", "shared-edge chosen-row"),
         ("Design system", "press-style"),
+        ("Least effort", "row-cue"),
         ("States", "blank-main frame-remount page-loading layout-shift"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
         ("Widths", "overflow wrapped-label clipped-control clipped-chrome short-scroll-box"),
@@ -538,7 +539,7 @@ for (const el of controls) {
     found.push({ rule: "clipped-control", at: name(el), why: "button text clipped" });
   }
 }
-CHOSEN_ROW_JS
+ROW_JS
 PRESS_STYLE_JS
 const inScroller = (node, stop) => {
   for (let p = node.parentElement; p && p !== stop; p = p.parentElement) {
@@ -837,13 +838,13 @@ def measure_script(
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
     from browser import HIDE_JS
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
-    from ui_rows import chosen_row_script
+    from ui_rows import row_script
     from ui_tells import TELLS_JS
 
     script = script.replace("HIDE_JSFN", HIDE_JS)
     script = script.replace("TELLS_JSFN", TELLS_JS)
     script = script.replace("PRESS_STYLE_JS", PRESS_STYLE_JS)
-    script = script.replace("CHOSEN_ROW_JS", chosen_row_script())
+    script = script.replace("ROW_JS", row_script())
     script = script.replace("FLASH_FINDINGS_JS", FLASH_FINDINGS_JS)
     script = script.replace("GEOMETRY_JS", geometry_script(scale or {}))
     return script.replace("DECORATION_JSON", json.dumps(DECORATION))
