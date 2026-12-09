@@ -61,7 +61,7 @@ def test_a_move_of_an_engine_pin_makes_the_capture_stale(
 ) -> None:
     root = ui_repo(tmp_path)
     write_capture(root)
-    change(root, {"README.md": "# App again\n"})
+    change(root, {".hooks/tool_setup.py": "x = 3\n"})
     assert after_problem(root) is None
     if owner == "pins":
         monkeypatch.setattr(tool_setup, name, value)
@@ -89,10 +89,17 @@ def test_a_move_of_a_pin_that_no_capture_reads_keeps_the_capture_current(
 ) -> None:
     root = ui_repo(tmp_path)
     write_capture(root)
-    change(root, {"README.md": "# App again\n"})
+    change(root, {".hooks/tool_setup.py": "x = 3\n"})
     monkeypatch.setitem(getattr(tool_setup, table), name, value)
     monkeypatch.setattr(tool_setup, "RELEASE_AGE_SECONDS", 1)
     assert after_problem(root) is None
+
+
+def drop_engine(root: Path) -> None:
+    for path in (root / ".hard-eng/browser").glob("after-*.json"):
+        data = json.loads(path.read_text())
+        del data["engine"]
+        path.write_text(json.dumps(data))
 
 
 def test_a_record_with_no_engine_pins_is_judged_by_its_files_only(
@@ -100,10 +107,32 @@ def test_a_record_with_no_engine_pins_is_judged_by_its_files_only(
 ) -> None:
     root = ui_repo(tmp_path)
     write_capture(root)
-    for path in (root / ".hard-eng/browser").glob("after-*.json"):
-        data = json.loads(path.read_text())
-        del data["engine"]
-        path.write_text(json.dumps(data))
+    drop_engine(root)
     change(root, {"README.md": "# App again\n"})
     assert after_problem(root) is None
     assert ui_measure.checkout_state(root)["dirty"] is False
+
+
+def test_a_record_with_no_engine_pins_goes_stale_when_the_tool_setup_changed(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root)
+    drop_engine(root)
+    change(root, {".hooks/tool_setup.py": "x = 3\n"})
+    problem = after_problem(root)
+    assert problem is not None and "browser engine" in problem
+
+
+def test_the_pins_are_read_only_when_the_tool_setup_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = ui_repo(tmp_path)
+    write_capture(root)
+    change(root, {"README.md": "# App again\n"})
+    reads: list[str] = []
+    monkeypatch.setattr(
+        capture_fresh, "engine_pins", lambda: reads.append("read") or {}
+    )
+    assert after_problem(root) is None
+    assert reads == []
