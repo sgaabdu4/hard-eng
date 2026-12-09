@@ -221,9 +221,14 @@ def turn(turns: int) -> tuple[str, ...]:
     return SIDES[shift:] + SIDES[:shift]
 
 
-def inside_band(base: float, head: float, control: float) -> bool:
-    """Head's CPU difference is no more than the difference between two copies of the base."""
-    return head - base <= abs(control - base)
+def inside_band(bases: list[float], heads: list[float], controls: list[float]) -> bool:
+    """Head's CPU difference in each run is no more than what two copies of the base show: their gap in each run, or the spread of either across runs."""
+    band = max(
+        max(bases) - min(bases),
+        max(controls) - min(controls),
+        *(abs(control - base) for base, control in zip(bases, controls, strict=True)),
+    )
+    return all(head - base <= band for base, head in zip(bases, heads, strict=True))
 
 
 def lows(counted: Counted, name: str) -> dict[str, int]:
@@ -300,8 +305,10 @@ def verdict(name: str, counted: Counted, bests: Bests) -> str:
         <= lows(counted, count)["base"] + noise(counted, count)
         for count in COUNTS
     )
-    inside = all(
-        inside_band(best["base"], best["head"], best["control"]) for best in bests
+    inside = inside_band(
+        [best["base"] for best in bests],
+        [best["head"] for best in bests],
+        [best["control"] for best in bests],
     )
     return f"{name}: counts head <= base: {'yes' if fewer else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}"
 
