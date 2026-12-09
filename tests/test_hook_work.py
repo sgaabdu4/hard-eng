@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import hook_work
@@ -35,6 +36,8 @@ def check(root):
     note(root)
     work()
     Path(root, "wrote.txt").write_text("x")
+    if Path(root) != Path(root).resolve():
+        return 3
     return {exit_code} if Path(root, "marker.txt").is_file() else 2
 """
 FAKE_EVENTS = """import json
@@ -271,6 +274,21 @@ def test_hook_code_comes_from_the_ref_and_the_root_from_the_case(
         _, tree, root = line.split()
         assert tree.endswith("-tree") and root.endswith("-case"), line
     assert verdicts(lines)["stop"][0] == "yes", lines
+
+
+def test_the_case_clone_path_holds_no_link(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    linked = tmp_path / "linked-temp"
+    (tmp_path / "real-temp").mkdir()
+    linked.symlink_to(tmp_path / "real-temp")
+    monkeypatch.setenv("TMPDIR", str(linked))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    source, base, head = hooks_repository(tmp_path)
+    lines = run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "stop"
+    )
+    assert "stop: exit codes base 0 head 0 control 0" in lines, lines
 
 
 def test_uncommitted_hook_edits_are_not_measured(
