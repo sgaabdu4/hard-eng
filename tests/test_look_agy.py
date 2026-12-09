@@ -175,6 +175,24 @@ def heavy_images(project: Path, count: int) -> list[Path]:
     return images
 
 
+def test_a_large_look_whose_keys_alone_are_over_the_limit_keeps_every_key_in_the_file_only(
+    tmp_path: Path, project: Path
+) -> None:
+    images = heavy_images(project, 6)
+    log = install_agy(tmp_path, 6, good_answer(6))
+    record = run_look(project, "agy", images)
+    assert (record["reviewer"], record["outcome"]) == ("agy", "clean")
+    message = kept(log)
+    assert len(message.encode()) < models.INPUT_BYTES["agy"]
+    assert (
+        message
+        == json.loads(json.loads(log.read_text())["stdin"])["message"]["content"]
+    )
+    assert "measured.txt" in message
+    assert "Settings row 599 for account 5" not in message
+    assert "measured.txt" in json.loads(log.read_text())["files"]
+
+
 def text_rows(project: Path, count: int, rows: int) -> list[Path]:
     """`count` images that each have `rows` measured text elements with their own names."""
     import ui_measure
