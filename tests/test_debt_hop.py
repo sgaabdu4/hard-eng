@@ -128,3 +128,20 @@ def test_an_empty_pr_on_top_of_an_update_owes_nothing_and_the_next_pr_owes_its_t
     worked(project, 10, [(10, 1)], "pr")
     with pytest.raises(ValueError, match="at most 9 lines"):
         debt.require_shrink(project, head)
+
+
+def test_a_hop_whose_record_drops_a_gate_line_the_new_release_no_longer_finds_is_accepted(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gated(project, monkeypatch)
+    held = {
+        "version": 1,
+        "schedules": [{"total": 1, "prs": 0}],
+        "gates": {"./ruff": LINE},
+        "rules": {},
+    }
+    (project / debt.DEBT_FILE).write_text(json.dumps(held))
+    main = commit(project, "a recorded gate line")
+    hop(project)
+    assert json.loads((project / debt.DEBT_FILE).read_text())["gates"] == {}
+    assert judged(project, main) == 0

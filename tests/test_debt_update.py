@@ -302,6 +302,22 @@ def test_adopt_update_runs_no_gate_the_release_left_alone(
     assert not (tmp_path / DEBT_FILE).exists()
 
 
+def test_the_update_pr_scan_runs_a_gate_that_its_own_marked_commit_changed(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran = tmp_path / "ran.txt"
+    gate = f"import pathlib; pathlib.Path({str(ran)!r}).write_text('x')"
+    judged_project(tmp_path, Record({}, {}, [], True).text(), gate)
+    config = json.loads((tmp_path / "hard-eng.gates.json").read_text())
+    config["shared"][0]["command"].append("moved")
+    (tmp_path / "hard-eng.gates.json").write_text(json.dumps(config))
+    git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.adopt(update=True) == 0
+    assert ran.exists()
+
+
 def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
