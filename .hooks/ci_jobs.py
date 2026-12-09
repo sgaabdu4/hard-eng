@@ -226,6 +226,10 @@ def impact_outputs(
     done = False
     with redirect_stdout(sys.stderr), suppress(OSError, subprocess.SubprocessError):
         done = proven(base, judge=False)
+        if done and not str(shard).isdecimal():
+            from debt import judged_update
+
+            done = not judged_update(root, base)
     if done:
         if shard is not None and shard.isdecimal():
             from shards import mark_shard

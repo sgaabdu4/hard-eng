@@ -760,6 +760,11 @@ def sole_update(root: Path, base: str) -> bool:
     )
 
 
+def judged_update(root: Path, base: str) -> bool:
+    """The change holds only a Hard Eng update, so CI derives its debt record again."""
+    return update_change(root, base) and sole_update(root, base)
+
+
 def counted_schedules(
     current: Record, before: Record, updating: bool, added: int
 ) -> tuple[list[tuple[int, int]], bool]:
