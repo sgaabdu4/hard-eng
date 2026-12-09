@@ -845,10 +845,12 @@ def save(
     model = ""
     if fresh:
         record["fresh"] = fresh
-        model = role_config(
-            reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
-        ).get("model", "")
-        record["model"] = model
+        if not via:
+            model = role_config(
+                reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
+            ).get("model", "")
+            record["model"] = model
+            record["seen"] = "yes"
     if via:
         record["via"] = via
     if closing:
