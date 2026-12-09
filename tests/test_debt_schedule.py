@@ -721,3 +721,41 @@ def test_pre_push_passes_the_update_that_writes_the_mark_and_names_adopt_after_i
     commit(project, "one line")
     push_text.push_text_checks(project, update)
     assert WAITING_ASK in capsys.readouterr().out
+
+
+def test_a_debt_only_change_is_judged_with_no_gate_selected(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gate_config import affected_groups
+
+    secrets: Gate = {"name": "secrets", "role": "secrets-files", "command": ["x"]}
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["x"]}
+    groups: list[Group] = [
+        {"path": "app", "checks": [lint], "depends_on": []},
+        {"path": ".", "checks": [secrets, lint]},
+    ]
+    adopted(project)
+    base = commit(project, "record the old findings")
+    git(project, "switch", "-qc", "work")
+    record = json.loads((project / debt.DEBT_FILE).read_text())
+    lines = record["rules"][MARKER]
+    page = "app/blog/[slug]/pageN.py:N holds a TODO marker"
+    for change, expected in (
+        (
+            {**lines, "ghost.py:N holds a TODO marker": 1},
+            "grew for rule HE-COMMENT-LINES",
+        ),
+        ({page: lines[page] - 1}, "page2.py"),
+    ):
+        record["rules"][MARKER] = change
+        (project / debt.DEBT_FILE).write_text(json.dumps(record))
+        assert affected_groups(project, groups, base) == [
+            {"path": ".", "checks": [secrets]}
+        ]
+        for ci in (False, True):
+            if ci:
+                monkeypatch.setenv("CI", "true")
+            else:
+                monkeypatch.delenv("CI", raising=False)
+            refused = debt.checked_rules(project, base, False, False, None)[1]
+            assert any(expected in message for message in refused), refused
