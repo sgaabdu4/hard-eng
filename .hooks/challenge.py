@@ -165,9 +165,37 @@ FAILURE_WORDS = (
     ),
     ("connection", ("connection", "network", "unreachable", "could not resolve")),
 )
+QUIET_SECONDS = 60
+WATCH_SECONDS = 5
+QUOTA_WORDS = FAILURE_WORDS[0][1]
 PLACE = r"[\w./][\w./\-\[\]()@]*:\d+"
 FINDING_START = re.compile(rf"^(?:[\s>*#`\[\-]|\d+[.)])*({PLACE})")
 CITED_LINE = re.compile(rf"(?<![\w./\-\[\]()@])((?=[^\s:]*[A-Za-z]){PLACE})(?!\d)")
+
+
+class QuietQuota:
+    """Stops a reviewer whose last error line is a quota error and which has printed nothing for `QUIET_SECONDS` since. A quota word in echoed prompt or file text, or in a line that more output followed, never stops it."""
+
+    def __init__(self) -> None:
+        self.size, self.since, self.line, self.stopped = -1, 0.0, "", False
+
+    def reason(self) -> str:
+        if not self.stopped:
+            return ""
+        return f"{self.line} (no output for {QUIET_SECONDS}s after it)"
+
+    def __call__(self, out: str, err: str) -> bool:
+        now, size = time.monotonic(), len(out) + len(err)
+        if size != self.size:
+            self.size, self.since = size, now
+            last = (err.rstrip().splitlines() or [""])[-1].strip()
+            error = last.lower().startswith("error") and any(
+                word in last.lower() for word in QUOTA_WORDS
+            )
+            self.line = last if error else ""
+            return False
+        self.stopped = bool(self.line) and now - self.since >= QUIET_SECONDS
+        return self.stopped
 
 
 def agy_read_only_paths(root: Path) -> list[Path]:
@@ -691,6 +719,7 @@ def review(
         if reviewer == "agy"
         else nullcontext(str(root))
     )
+    quiet = QuietQuota()
     try:
         with workspace_context as workspace:
             result = run_in_group(
@@ -701,6 +730,8 @@ def review(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=TIMEOUT_SECONDS,
+                watch=quiet,
+                every=WATCH_SECONDS,
             )
     except FileNotFoundError:
         return f"not done: {reviewer} is not installed", ""
@@ -710,8 +741,9 @@ def review(
         return f"not done: {reviewer} timed out after {TIMEOUT_SECONDS}s", ""
     if git_text(root, "rev-parse", "HEAD") != revision:
         return f"not done: HEAD moved from {revision} during the review", result.stdout
-    if result.returncode != 0:
-        reason = result.stderr.strip().rpartition("\n")[2] or "no error output"
+    if result.returncode != 0 or quiet.stopped:
+        last = result.stderr.strip().rpartition("\n")[2]
+        reason = quiet.reason() or last or "no error output"
         return f"not done: {reviewer} exited {result.returncode}: {reason}", ""
     lines = result.stdout.strip().splitlines() or [""]
     if lines[-1].strip() not in VERDICTS:
