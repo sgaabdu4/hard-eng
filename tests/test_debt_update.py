@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -18,10 +19,11 @@ from test_debt import adoptable
 from test_updates import select_release
 from update_runner import UPDATE_BRANCH
 
+NO_GATE_LINES: dict[str, dict[str, int]] = {}
 RECORDED = {
     "version": 1,
     "schedules": [{"total": 1, "prs": 0}],
-    "gates": {},
+    "gates": NO_GATE_LINES,
     "rules": {"HE-COMMENT-LINES": {"a.py:N holds a TODO marker": 1}},
 }
 RECORDS = (
@@ -33,6 +35,17 @@ CLEAN = f"import pathlib\npathlib.Path({DEBT_FILE!r}).unlink()\n"
 FAILS = "import sys\nsys.exit(3)\n"
 HANGS = "import time\ntime.sleep(60)\n"
 BRANCH = f"refs/heads/{UPDATE_BRANCH}"
+
+
+def answers(value: bool) -> Callable[..., bool]:
+    def answer(*_: object, **__: object) -> bool:
+        return value
+
+    return answer
+
+
+def no_refusal(_root: Path) -> None:
+    return None
 
 
 def update_branch(root: Path, scan: str, marked_base: bool = False) -> str:
@@ -101,7 +114,7 @@ def test_a_scan_that_fails_or_runs_too_long_leaves_the_update_branch_unpushed(
     def no_lease(*_: object) -> tuple[str | None, bool]:
         raise AssertionError("the update branch was leased for a push")
 
-    monkeypatch.setattr(update_pr, "tip_refusal", lambda _root: None)
+    monkeypatch.setattr(update_pr, "tip_refusal", no_refusal)
     monkeypatch.setattr(update_pr, "replaceable_remote", no_lease)
     assert update_pr.push_lease(repository, "main", True) == (None, False)
     assert git(repository, "rev-parse", BRANCH) == tip
@@ -198,7 +211,7 @@ def recorded_update(
     (target / DEBT_FILE).write_text(record)
     git(target, "add", DEBT_FILE)
     git(target, "commit", "-q", "--amend", "--no-edit")
-    monkeypatch.setattr(update, "verified_revision", lambda _revision: True)
+    monkeypatch.setattr(update, "verified_revision", answers(True))
     return target, base
 
 
@@ -255,13 +268,18 @@ def judged_project(root: Path, record: str, command: str = "print('clean')") -> 
     return base
 
 
+def ci_update(root: Path, monkeypatch: pytest.MonkeyPatch, scaffold: bool) -> str:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
+        monkeypatch.delenv(name, raising=False)
+    base = judged_project(root, json.dumps(RECORDED))
+    monkeypatch.setattr(update, "check_scaffold_update", answers(scaffold))
+    return base
+
+
 def test_the_scaffold_only_check_judges_the_update_record_through_adopt(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
-        monkeypatch.delenv(name, raising=False)
-    base = judged_project(tmp_path, json.dumps(RECORDED))
-    monkeypatch.setattr(update, "check_scaffold_update", lambda *_a, **_k: True)
+    base = ci_update(tmp_path, monkeypatch, True)
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
         runner.proven_elsewhere(base)
@@ -303,16 +321,13 @@ def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
 def test_an_update_that_also_changes_a_rule_file_is_still_judged(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
-        monkeypatch.delenv(name, raising=False)
-    base = judged_project(tmp_path, json.dumps(RECORDED))
-    monkeypatch.setattr(update, "check_scaffold_update", lambda *_a, **_k: False)
+    base = ci_update(tmp_path, monkeypatch, False)
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     with pytest.raises(ValueError, match="holds 1 line a fresh scan does not find"):
         runner.proven_elsewhere(base)
 
 
-def test_ci_impact_leaves_the_judge_to_the_check_step(
+def test_ci_impact_leaves_the_judge_to_the_check_step_of_the_checks_job(
     runner: ModuleType,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -321,29 +336,10 @@ def test_ci_impact_leaves_the_judge_to_the_check_step(
     def no_judge(*_: object, **__: object) -> int:
         raise AssertionError("the impact step ran the judge before any tool")
 
-    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
-        monkeypatch.delenv(name, raising=False)
-    base = judged_project(tmp_path, json.dumps(RECORDED))
-    monkeypatch.setattr(update, "check_scaffold_update", lambda *_a, **_k: True)
+    base = ci_update(tmp_path, monkeypatch, True)
     monkeypatch.setattr(runner, "adopt", no_judge)
     runner.impact(base)
     assert "proven=true" not in capsys.readouterr().out
-
-
-def test_a_numbered_test_shard_leaves_the_judge_to_the_checks_job(
-    runner: ModuleType,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    def no_judge(*_: object, **__: object) -> int:
-        raise AssertionError("a numbered test shard ran the judge")
-
-    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI"):
-        monkeypatch.delenv(name, raising=False)
-    base = judged_project(tmp_path, json.dumps(RECORDED))
-    monkeypatch.setattr(update, "check_scaffold_update", lambda *_a, **_k: True)
-    monkeypatch.setattr(runner, "adopt", no_judge)
     runner.impact(base, shard="3")
     assert "proven=true" in capsys.readouterr().out
     runner.impact(base, shard="rest")
