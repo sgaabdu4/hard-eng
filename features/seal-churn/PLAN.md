@@ -41,7 +41,7 @@ Deliverables: None
 - Task owner's brief, "Hand back at about 60 commits if not done", and common rules, "Never ask to raise the 85 cap": In scope — Process limits hold: under 60 commits, no push, no PR, and no scratch folder of this builder left in the temp folder
 - Task owner's brief, "No push, no PR": In scope — Process limits hold: under 60 commits, no push, no PR, and no scratch folder of this builder left in the temp folder
 - Common rules, "Delete your sealed clones and temp seal folders when they are done": In scope — Process limits hold: under 60 commits, no push, no PR, and no scratch folder of this builder left in the temp folder
-- Common rules, the Complete check with `--base origin/develop`: In scope — The Complete check passes (open until the second reader has run and the plan is Complete)
+- Common rules, the Complete check with `--base origin/develop`: In scope — The Complete check passes
 - Common rules, speed, "Count inside the scopes that `check` and the real hooks open": In scope — The changed hook file does the same work as the base where the base answers right, and only the needed work where it answers wrong
 - Common rules, real-project check for a change to a hook: Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11); the common rules leave the one real-project run for each release group to the task owner's release run, and this batch runs none of its own
 - Common rules, the final head and its hooks tree named, and whether any hook file changed after the timed tree: In scope — The final head and its hooks tree are named
