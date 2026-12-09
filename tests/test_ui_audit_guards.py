@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from browser_notes import action_mark, actions_file, record_action, session_actions
 from test_browser import Site, plain_step, session
 from test_ui_quality import pair
 from ui_capture import PRESS_STYLE, WIDTHS, capture, measure_refusal
@@ -310,7 +311,7 @@ def press_clicks(tmp_path: Path, name: str, buttons: str) -> None:
 
 def past_the_reaction_window(tmp_path: Path, browser: ModuleType, name: str) -> None:
     """Wait on the page clock until the last logged action is older than the reaction limit, so the fetches of a later step cannot count as its reaction."""
-    last = browser.actions_file(browser.output_folder(tmp_path), name).read_text()
+    last = actions_file(browser.output_folder(tmp_path), name).read_text()
     stamp = int(last.strip().splitlines()[-1].split(" ", 1)[0])
     until = stamp + LIMITS["action_reaction_ms"] + 100
     plain_step(
@@ -559,7 +560,7 @@ def test_a_four_wave_load_still_fails_after_an_older_action_in_the_session(
     try:
         finished(tmp_path, name)
         origin = float(plain_step(tmp_path, name, "eval", "performance.timeOrigin"))
-        browser.actions_file(browser.output_folder(tmp_path), name).write_text(
+        actions_file(browser.output_folder(tmp_path), name).write_text(
             f"{int(origin) - 100} click\n"
         )
         assert measured(tmp_path, browser, name) == [("fetch-waterfall", "load")]
@@ -623,7 +624,7 @@ def test_an_eval_step_and_the_page_cannot_add_an_action(
     board(tmp_path, "plain", "")
     name = session()
     open_board(tmp_path, site, name, "plain")
-    marks = browser.actions_file(browser.output_folder(tmp_path), name)
+    marks = actions_file(browser.output_folder(tmp_path), name)
     try:
         plain_step(
             tmp_path,
@@ -692,13 +693,13 @@ NO_MARK = {
 def test_a_step_that_commits_input_is_marked(
     browser: ModuleType, steps: list[str], label: str
 ) -> None:
-    assert browser.action_mark(["--session", "s", *steps]) == ("s", label)
-    assert browser.action_mark(["--session=s", *steps]) == ("s", label)
+    assert action_mark(["--session", "s", *steps]) == ("s", label)
+    assert action_mark(["--session=s", *steps]) == ("s", label)
 
 
 @pytest.mark.parametrize("steps", NO_MARK.values(), ids=NO_MARK)
 def test_any_other_step_is_not_marked(browser: ModuleType, steps: list[str]) -> None:
-    assert browser.action_mark(["--session", "s", *steps]) is None
+    assert action_mark(["--session", "s", *steps]) is None
 
 
 @pytest.mark.parametrize(
@@ -723,7 +724,7 @@ def test_any_other_step_is_not_marked(browser: ModuleType, steps: list[str]) -> 
     ],
 )
 def test_a_misread_step_is_not_marked(browser: ModuleType, argv: list[str]) -> None:
-    assert browser.action_mark(argv) is None
+    assert action_mark(argv) is None
 
 
 def test_recording_an_action_never_fails_the_step_or_prints(
@@ -733,18 +734,18 @@ def test_recording_an_action_never_fails_the_step_or_prints(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     folder = browser.output_folder(tmp_path)
-    browser.actions_file(folder, "s").mkdir()
-    browser.record_action(folder, ["--session", "s", "click", "#a"])
-    browser.record_action(folder, ["--session", "t", "click", "#a"])
+    actions_file(folder, "s").mkdir()
+    record_action(folder, ["--session", "s", "click", "#a"])
+    record_action(folder, ["--session", "t", "click", "#a"])
     seen = capfd.readouterr()
     assert (seen.out, seen.err) == ("", "")
-    browser.actions_file(folder, "t").write_text("junk\n12 click\n-3 click\n9 \nx y\n")
-    assert browser.session_actions(folder, "t") == [(12, "click")]
+    actions_file(folder, "t").write_text("junk\n12 click\n-3 click\n9 \nx y\n")
+    assert session_actions(folder, "t") == [(12, "click")]
 
     board(tmp_path, "plain", "")
     name = session()
     open_board(tmp_path, site, name, "plain")
-    browser.actions_file(folder, name).mkdir()
+    actions_file(folder, name).mkdir()
     try:
         plain_step(tmp_path, name, "click", "body")
     finally:

@@ -2,6 +2,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from browser_notes import pointer_mark
 from png_reader import decode
 from test_browser import page, plain_step, session
 
@@ -100,9 +101,9 @@ def test_the_pointer_note_follows_the_last_step_that_moves_it(
     browser: ModuleType, steps: list[str], held: bool | None
 ) -> None:
     expected = None if held is None else ("s", held)
-    assert browser.pointer_mark(["--session", "s", *steps]) == expected
-    assert browser.pointer_mark(["--session=s", *steps]) == expected
-    assert browser.pointer_mark([*steps, "--session", "s"]) is None
+    assert pointer_mark(["--session", "s", *steps]) == expected
+    assert pointer_mark(["--session=s", *steps]) == expected
+    assert pointer_mark([*steps, "--session", "s"]) is None
 
 
 @pytest.mark.parametrize(
@@ -117,4 +118,4 @@ def test_the_pointer_note_follows_the_last_step_that_moves_it(
 def test_a_plain_flag_beside_the_step_is_read_past(
     browser: ModuleType, argv: list[str], expected: tuple[str, bool] | None
 ) -> None:
-    assert browser.pointer_mark(argv) == expected
+    assert pointer_mark(argv) == expected
