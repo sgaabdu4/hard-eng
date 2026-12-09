@@ -44,8 +44,42 @@ def plain_rows(attrs: str) -> str:
     return LIST.format(rows)
 
 
+PILL = (
+    "<span style='display:inline-block;margin-top:4px;padding:4px 12px;border-radius:12px;"
+    "background:#1f3d36;color:#fff;font-size:14px'>Review</span>"
+)
+
+
+def choosing_rows(
+    cue: str = "",
+    stack: str = "column",
+    pane: str = "<section aria-label='Detail'>Detail</section>",
+) -> str:
+    rows = "".join(
+        f"<li style='margin:0'><button aria-pressed='{'true' if n == 1 else 'false'}' "
+        f"style='display:flex;align-items:center;gap:8px;width:100%;min-height:48px;text-align:left;"
+        f"font-size:16px;border:0;border-bottom:1px solid #d1d5db;background:transparent;padding:0 12px'>"
+        f"<span style='flex:1'>Item {n}{PILL if cue == PILL else ''}</span>"
+        f"{cue if cue != PILL else ''}</button></li>"
+        for n in range(1, 4)
+    )
+    list_style = f"list-style:none;margin:0;padding:0;display:flex;flex-direction:{stack};flex-wrap:wrap"
+    return (
+        "<div role='group' aria-label='Items and detail' style='display:flex'>"
+        f"<aside aria-label='Items' style='width:260px'><ul style='{list_style}'>{rows}</ul></aside>{pane}</div>"
+    )
+
+
 PLAIN_LINK = "color:inherit;text-decoration:none"
 CASES = {
+    "rows-choose-a-record-for-a-pane-beside-them-and-show-no-cue": (choosing_rows(), 1),
+    "rows-choose-a-record-and-show-a-chevron": (choosing_rows(CHEVRON), 0),
+    "rows-choose-a-record-and-show-a-filled-pill": (choosing_rows(PILL), 0),
+    "rows-toggle-a-state-with-no-pane-beside-them": (choosing_rows(pane=""), 0),
+    "chips-that-toggle-a-state-in-a-wrapped-row-beside-a-pane": (
+        choosing_rows(stack="row"),
+        0,
+    ),
     "rows-open-a-detail-pane-and-show-no-cue": (opening_rows(), 1),
     "rows-open-a-detail-pane-and-show-a-chevron": (opening_rows(CHEVRON), 0),
     "rows-open-a-detail-pane-and-show-an-arrow-glyph": (opening_rows(GLYPH), 0),
