@@ -26,10 +26,10 @@ TAKING_FILES = frozenset(
         ".hooks/ui_sprawl.py",
         ".hooks/ui_tokens.py",
         ".hooks/ui_exempt.py",
-        ".hooks/tool_setup.py",
     )
 )
 REPORT_FOLDER = "docs/client-report/"
+ENGINE_MOVED = "the browser engine pins"
 TOOL_FILES = frozenset(
     (
         "hard-eng.gates.json",
@@ -211,6 +211,16 @@ def screen_dirty(root: Path, head: str) -> bool:
     return any(not screen_neutral(name, patterns, folders) for name in names)
 
 
+def engine_pins() -> dict[str, str]:
+    """The pins of the engine that takes a capture: the headless shell and the agent-browser package; no other pin of the tool setup changes a picture."""
+    import tool_setup
+
+    return {
+        "shell": tool_setup.SHELL_VERSION,
+        "tool": tool_setup.package_spec("agent-browser"),
+    }
+
+
 def carry_changes(
     root: Path, record: Mapping[str, object], head: str
 ) -> list[str] | None:
@@ -225,6 +235,9 @@ def carry_changes(
         or not COMMIT_ID.fullmatch(head)
     ):
         return None
+    pins = record.get("engine")
+    if pins is not None and pins != engine_pins():
+        return [ENGINE_MOVED]
     names = tree_changes(root, taken, head)
     if names is None:
         return None
