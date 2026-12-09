@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from fallow_report import HEALTH_LIMITS, named_config, native_fallow_command, option
 from project_files import GIT_LISTING
 
-SETTINGS_FILES = {".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml"}
+SETTINGS_FILES = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
 OPERATORS = {"&&", "||", ";", "|", "&"}
 LIMIT_KEYS = {
     "maxCyclomatic": "max_cyclomatic_threshold",
@@ -148,10 +148,24 @@ def invocation_coverage(invocation: list[str], root: Path, directory: Path) -> b
     if option(invocation, "--coverage") is not None:
         return True
     named = named_config(invocation)
-    paths = [directory / named] if named else [directory / n for n in SETTINGS_FILES]
-    return any(
-        settings_coverage(root, path, frozenset()) for path in paths if path.is_file()
+    path = directory / named if named else loaded_settings(root, directory)
+    return (
+        path is not None
+        and path.is_file()
+        and settings_coverage(root, path, frozenset())
     )
+
+
+def loaded_settings(root: Path, directory: Path) -> Path | None:
+    """The settings file Fallow loads: the first name, in its order, in the nearest folder up to the root."""
+    top = root.resolve()
+    for folder in (directory.resolve(), *directory.resolve().parents):
+        found = next(
+            (folder / n for n in SETTINGS_FILES if (folder / n).is_file()), None
+        )
+        if found or folder == top or not folder.is_relative_to(top):
+            return found
+    return None
 
 
 def settings_coverage(root: Path, path: Path, seen: frozenset[Path]) -> bool:
