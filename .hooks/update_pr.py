@@ -47,6 +47,7 @@ MERGE_METHODS = (
 )
 REPAIR_TITLE = "Repair the Hard Eng installation"
 RECORD_SUBJECT = "Record the old findings of the Hard Eng update"
+UPDATE_SCAN_SECONDS = 1800
 
 
 def merge_method(root: Path, url: str) -> str:
@@ -371,10 +372,30 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
     return None
 
 
+def scan_update(root: Path, branch: str, timeout: float) -> bool:
+    """Run the new release's `adopt --update` in the tree of the update branch; True when it recorded."""
+    command = ["python3", ".hooks/hard-eng.py", "adopt", "--update"]
+    print(
+        f"Recording the project's old findings with the new release in {DEBT_FILE}; on a large project this takes a few minutes.",
+        flush=True,
+    )
+    try:
+        done = subprocess.run(command, cwd=root, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        print(
+            f"Recording the old findings ran past {int(timeout)} seconds; {branch} was not pushed."
+        )
+        return False
+    if done.returncode:
+        print(
+            f"Recording the old findings failed (exit {done.returncode}); {branch} was not pushed."
+        )
+        return False
+    return True
+
+
 def record_waiting(root: Path) -> bool:
     """Scan with the new release when the update branch holds the waiting mark, and fold the record into the commit that wrote the mark; False leaves the branch as it was."""
-    import debt_update
-
     branch = f"refs/heads/{UPDATE_BRANCH}"
     shown = git_lines(root, "show", f"{branch}:{DEBT_FILE}")
     if shown is None or not "\n".join(shown).startswith(WAITING_HEAD):
@@ -399,9 +420,7 @@ def record_waiting(root: Path) -> bool:
         if worktree is not None
         else candidate_worktree(root, branch)
     ) as tree:
-        if not debt_update.scan_update(
-            tree, UPDATE_BRANCH, debt_update.UPDATE_SCAN_SECONDS
-        ):
+        if not scan_update(tree, UPDATE_BRANCH, UPDATE_SCAN_SECONDS):
             return False
         subprocess.run(["git", "add", "-A", "--", DEBT_FILE], cwd=tree, check=True)
         done = subprocess.run(

@@ -109,7 +109,7 @@ def test_a_scan_that_fails_or_runs_too_long_leaves_the_update_branch_unpushed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(debt_update, "UPDATE_SCAN_SECONDS", 2)
+    monkeypatch.setattr(update_pr, "UPDATE_SCAN_SECONDS", 2)
     tip = update_branch(repository, scan)
 
     def no_lease(*_: object) -> tuple[str | None, bool]:

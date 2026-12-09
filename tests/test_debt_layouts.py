@@ -14,6 +14,7 @@ import test_shards
 import update
 from ci_jobs import NO_LANGUAGES, LanguageFilter
 from conftest import git
+from debt import Record
 from gate_config import DEBT_FILE, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt_update import answers, ci_update
@@ -148,9 +149,11 @@ def test_a_language_split_judges_each_job_s_own_gate_lines_and_scans_the_rules_o
     scans: list[bool] = []
     scan = debt_rules.known_rule_lines
 
-    def counted(*given: object) -> dict[str, Counter[str]]:
+    def counted(
+        root: Path, base: str | None, limit: Record | None, left_out: Counter[str]
+    ) -> dict[str, Counter[str]]:
         scans.append(True)
-        return scan(*given)
+        return scan(root, base, limit, left_out)
 
     monkeypatch.setattr(debt_rules, "known_rule_lines", counted)
     assert runner.check(base=base, verify_plan=False, languages=LINUX, full=True) == 0
