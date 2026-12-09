@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType
 
 import debt
+import debt_change
 import pytest
 from conftest import commit, git
 from gate_config import Gate, Group
@@ -536,7 +537,7 @@ def test_the_adopt_step_stays_out_when_the_base_is_given_by_hand(
 ) -> None:
     installed_repository(tmp_path, False)
     with pytest.raises(ValueError, match="only the change that installs") as caught:
-        debt.refuse_new_debt(tmp_path, git(tmp_path, "rev-parse", "HEAD"))
+        debt_change.refuse_new_debt(tmp_path, git(tmp_path, "rev-parse", "HEAD"))
     assert str(caught.value).endswith("instead")
 
 
