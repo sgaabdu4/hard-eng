@@ -13,6 +13,7 @@ from debt import (
     Record,
     added_schedule,
     base_record,
+    conflicted,
     git_file,
     growth,
     load_record,
@@ -134,7 +135,7 @@ def update_run(
     from plans import default_branch_point
     from update_gates import without_freshness_for_update
 
-    current = load_record(root)
+    current = None if conflicted(root) else load_record(root)
     waiting = current is not None and current.pending
     base = judged or default_branch_point(root)
     if base is None or (judged and waiting):

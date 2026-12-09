@@ -13,7 +13,7 @@ import pytest
 import update
 import update_pr
 from conftest import commit, git
-from debt import Record
+from debt import Record, conflicted
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, Gate, Group
 from test_basic_mode import no_provisioning
 from test_debt import adoptable
@@ -318,7 +318,7 @@ def test_adopt_update_rebuilds_a_debt_file_with_merge_conflict_marks(
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     assert runner.adopt(update=True) == 0
-    assert "<<<<<<<" not in (tmp_path / DEBT_FILE).read_text()
+    assert not conflicted(tmp_path)
 
 
 def test_a_local_scan_and_a_ci_scan_derive_the_same_rule_lines(
