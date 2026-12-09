@@ -593,6 +593,8 @@ def derived(
     gates, refused, left_out = recorded_gates(
         root, groups, *found, None if limit is None else limit.gates
     )
+    if refused and head is None:
+        return Record(gates, {}), refused, left_out
     if head is not None and limit is None:
         for key in [*refused, *(gate_keys(groups) - gate_keys(ran))]:
             gates.update({key: head.gates[key]} if key in head.gates else {})
