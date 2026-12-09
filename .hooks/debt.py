@@ -103,6 +103,8 @@ REPORT_FINDINGS: dict[str, Callable[[Path], list[str]]] = {
 OUTPUT_REPORTS = {None, "import-linter", "performance-junit"}
 OUTPUTS: dict[str, str] = {}
 RAN: dict[str, bool] = {}
+LATE: list[tuple[Path, str]] = []
+AFTER_RUN: list[bool] = []
 UNREADABLE = "unreadable report"
 
 
@@ -439,6 +441,33 @@ def print_new(
         lines += [f"  {line}" for line in candidates[: 20 - len(surely)]]
     cut = len(surely) + len(candidates) - 20
     print("\n".join(lines + ([f"  {cut} more lines not shown"] if cut > 0 else [])))
+
+
+def judge_later(root: Path, base: str) -> bool:
+    """With no scaffold proof the check runs its gates first; the judge then takes the findings of the changed gates that run held."""
+    RAN.clear()
+    LATE[:] = [(root, base)]
+    return False
+
+
+def judged_late(
+    adopt: Callable[..., int],
+    failed: list[str],
+    shard: str | None,
+    root: Path,
+    base: str | None,
+) -> bool:
+    """The deferred judge of this check's update PR, after its own run and never in a numbered test shard; the check reports its own failed gates."""
+    asked, LATE[:] = LATE[:], []
+    if str(shard).isdecimal() or asked != [(root, base)]:
+        return False
+    kept = list(failed)
+    AFTER_RUN.append(True)
+    try:
+        return bool(adopt(judged=base))
+    finally:
+        AFTER_RUN.clear()
+        failed[:] = kept
 
 
 def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bool:

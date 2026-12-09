@@ -3,12 +3,12 @@
 import ast
 import subprocess
 from collections import Counter
-from collections.abc import Callable
 from pathlib import Path
 
 from command_words import tool_name
 from debt import (
     ADOPT,
+    AFTER_RUN,
     Record,
     added_schedule,
     base_record,
@@ -28,8 +28,6 @@ from gate_config import (
 
 UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
 UPDATE_SCAN_SECONDS = 1800
-LATE: list[tuple[Path, str]] = []
-AFTER_RUN: list[bool] = []
 
 
 def pins(text: str | None) -> dict[str, str]:
@@ -150,35 +148,6 @@ def update_run(
                 }
             )
     return kept
-
-
-def judge_later(root: Path, base: str) -> bool:
-    """With no scaffold proof the check runs its gates first; the judge then takes the findings of the changed gates that run held."""
-    from debt import RAN
-
-    RAN.clear()
-    LATE[:] = [(root, base)]
-    return False
-
-
-def judged_late(
-    adopt: Callable[..., int],
-    failed: list[str],
-    shard: str | None,
-    root: Path,
-    base: str | None,
-) -> bool:
-    """The deferred judge of this check's update PR, after its own run and never in a numbered test shard; the check reports its own failed gates."""
-    asked, LATE[:] = LATE[:], []
-    if str(shard).isdecimal() or asked != [(root, base)]:
-        return False
-    kept = list(failed)
-    AFTER_RUN.append(True)
-    try:
-        return bool(adopt(judged=base))
-    finally:
-        AFTER_RUN.clear()
-        failed[:] = kept
 
 
 def unrun(run: list[Group]) -> list[Group]:
