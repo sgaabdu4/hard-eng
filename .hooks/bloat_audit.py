@@ -3,13 +3,12 @@
 import ast
 import json
 import os
-import posixpath
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 from dart_pubspec import DartIndex, safe_temp_base
 from dart_pubspec import load_dart_index as _dart_packages
@@ -28,15 +27,18 @@ from python_package_layout import (
 )
 from scope_check import SOURCE_FOLDERS, installed_files
 
+if TYPE_CHECKING:
+    from bloat_alias import AtAliases
+
+AliasLookup = Callable[[], "AtAliases"]
+
 SOURCE_SUFFIXES = frozenset(
     {".py", ".ts", ".tsx", ".js", ".jsx", ".dart", ".rs", ".swift"}
 )
 JS_EXTS = (".ts", ".tsx", ".js", ".jsx")
 JS_SUFFIXES = frozenset(JS_EXTS)
 JS_RESOLVE_EXTS = (*JS_EXTS, *(f"/index{ext}" for ext in JS_EXTS))
-REPO_PREFIXES = ("src/", "")
 AT_HEADS = frozenset({"@/", "~/"})
-MAX_EXTENDS = 8
 SKIP_TOP_FOLDERS = frozenset({".agents", ".claude"})
 ENTRY_STEMS = frozenset(
     {
@@ -432,97 +434,6 @@ def _add_py_target(
         targets.update(resolve_py_targets(rel, head, py_layout))
 
 
-class _AtAliases:
-    """Where an `@/` or `~/` import points: the importing file's own package first, by its tsconfig paths entry and then its `src` and its root, then the repo root."""
-
-    def __init__(self, root: Path, tracked: list[str]) -> None:
-        self.root = root
-        self.tracked = tracked
-        self.tsconfigs: set[str] = set()
-        self.packages: set[str] = set()
-        self.cache: dict[tuple[str, str], tuple[str, ...]] = {}
-        self.listed = False
-
-    def _list(self) -> None:
-        self.listed = True
-        names = [PurePosixPath(name) for name in self.tracked]
-        self.tsconfigs = {
-            "" if (folder := name.parent.as_posix()) == "." else folder
-            for name in names
-            if name.name == "tsconfig.json"
-        }
-        self.packages = self.tsconfigs | {
-            "" if (folder := name.parent.as_posix()) == "." else folder
-            for name in names
-            if name.name == "package.json"
-        }
-
-    def prefixes(self, rel: str, head: str) -> tuple[str, ...]:
-        if not self.listed:
-            self._list()
-        parent = PurePosixPath(rel).parent
-        for folder in (parent, *parent.parents):
-            key = "" if (name := folder.as_posix()) == "." else name
-            if key in self.packages:
-                found = self.cache.get((key, head))
-                if found is None:
-                    found = self.cache[(key, head)] = self._prefixes(key, head)
-                return found
-        return REPO_PREFIXES
-
-    def _config(self, name: str) -> dict[str, object]:
-        from untrusted_input import jsonc_config
-
-        try:
-            return jsonc_config(name, (self.root / name).read_text(errors="replace"))
-        except (OSError, ValueError, TypeError):
-            return {}
-
-    def _effective(
-        self, name: str, seen: tuple[str, ...]
-    ) -> tuple[dict[str, object], str, str | None]:
-        """The `paths` of a tsconfig and its `extends` chain, the folder that they read from, and the folder of its `baseUrl`; a later setting replaces an earlier one, as in TypeScript."""
-        paths: dict[str, object] = {}
-        paths_dir, base_dir = "", None
-        folder = posixpath.dirname(name)
-        config = self._config(name)
-        extends = config.get("extends")
-        parents = [extends] if isinstance(extends, str) else extends
-        for parent in parents if isinstance(parents, list) else []:
-            if not (isinstance(parent, str) and parent.startswith(".")):
-                continue
-            path = posixpath.normpath(posixpath.join(folder, parent))
-            path = path if path.endswith(".json") else f"{path}.json"
-            if path not in seen and len(seen) < MAX_EXTENDS:
-                found, found_dir, found_base = self._effective(path, (*seen, path))
-                if found:
-                    paths, paths_dir = found, found_dir
-                base_dir = found_base or base_dir
-        options = config.get("compilerOptions")
-        if isinstance(options, dict):
-            if isinstance(own := options.get("paths"), dict):
-                paths, paths_dir = own, folder
-            if isinstance(url := options.get("baseUrl"), str):
-                base_dir = posixpath.normpath(posixpath.join(folder, url))
-        return paths, paths_dir, base_dir
-
-    def _prefixes(self, key: str, head: str) -> tuple[str, ...]:
-        mapped: list[str] = []
-        if key in self.tsconfigs:
-            name = f"{key}/tsconfig.json".removeprefix("/")
-            paths, paths_dir, base_dir = self._effective(name, (name,))
-            targets = paths.get(f"{head}*")
-            for target in targets if isinstance(targets, list) else []:
-                if isinstance(target, str):
-                    root = paths_dir if base_dir is None else base_dir
-                    joined = posixpath.normpath(
-                        posixpath.join(root, target.removesuffix("*"))
-                    )
-                    mapped.append("" if joined == "." else f"{joined}/")
-        own = (f"{key}/src/", f"{key}/") if key else REPO_PREFIXES
-        return tuple(dict.fromkeys((*mapped, *own, *REPO_PREFIXES)))
-
-
 def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
     if not spec.startswith((".", "/")):
         return None
@@ -532,9 +443,9 @@ def _resolve_js_spec(rel: str, spec: str, all_files: set[str]) -> str | None:
 
 
 def _resolve_at_alias(
-    rel: str, spec: str, all_files: set[str], aliases: _AtAliases
+    rel: str, spec: str, all_files: set[str], aliases: AliasLookup
 ) -> str | None:
-    for prefix in aliases.prefixes(rel, spec[:2]):
+    for prefix in aliases().prefixes(rel, spec[:2]):
         if hit := _match_js_candidate(f"{prefix}{spec[2:]}", all_files):
             return hit
     return None
@@ -551,7 +462,7 @@ def _match_js_candidate(candidate: str, all_files: set[str]) -> str | None:
 
 
 def _js_imports(
-    rel: str, text: str, all_files: set[str], aliases: _AtAliases
+    rel: str, text: str, all_files: set[str], aliases: AliasLookup
 ) -> set[str]:
     targets: set[str] = set()
     for match in JS_IMPORT_RE.finditer(text):
@@ -720,7 +631,6 @@ class _RepoIndex:
     manifest_entries: set[str]
     entry_points: set[tuple[str, str]]
     dart_index: DartIndex
-    aliases: _AtAliases
 
 
 def _analyze_python_file(
@@ -741,7 +651,7 @@ def _analyze_python_file(
 
 
 def _analyze_file(
-    root: Path, rel: str, index: _RepoIndex
+    root: Path, rel: str, index: _RepoIndex, aliases: AliasLookup
 ) -> tuple[ModuleInfo, set[str], list[PassThrough]]:
     text = (root / rel).read_text(errors="replace")
     posix = PurePosixPath(rel)
@@ -758,7 +668,7 @@ def _analyze_file(
             rel, text, is_test, index
         )
     elif suffix in JS_SUFFIXES:
-        imports = _js_imports(rel, text, index.all_files, index.aliases)
+        imports = _js_imports(rel, text, index.all_files, aliases)
         reexport_only = _is_reexport_js(text)
         if not is_test:
             passthroughs = _js_passthroughs(rel, text)
@@ -804,13 +714,21 @@ def audit_repository(
         root, py_layout, manifest_paths=pyprojects
     )
     manifest_entries = _package_json_entry_modules(root, pkg_jsons) | entry_modules
+    alias_slot: list[AtAliases] = []
+
+    def aliases() -> "AtAliases":
+        if not alias_slot:
+            import bloat_alias
+
+            alias_slot.append(bloat_alias.AtAliases(root, non_hook))
+        return alias_slot[0]
+
     repo_index = _RepoIndex(
         py_layout=py_layout,
         all_files=set(files),
         manifest_entries=manifest_entries,
         entry_points=entry_points,
         dart_index=_dart_packages(root, pubspecs),
-        aliases=_AtAliases(root, non_hook),
     )
     prefixes = _scope_filter(root, paths)
     infos: dict[str, ModuleInfo] = {}
@@ -818,7 +736,7 @@ def audit_repository(
     test_importers: dict[str, list[str]] = {}
     passthroughs: list[PassThrough] = []
     for rel in files:
-        info, imports, found = _analyze_file(root, rel, repo_index)
+        info, imports, found = _analyze_file(root, rel, repo_index, aliases)
         infos[rel] = info
         if _in_scope(rel, prefixes):
             passthroughs.extend(found)
