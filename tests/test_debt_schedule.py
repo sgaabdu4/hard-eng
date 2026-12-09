@@ -585,6 +585,91 @@ def test_an_edited_ui_or_clock_hit_is_new_even_when_its_form_is_recorded(
     assert left[0] == (header, [hit])
 
 
+COPIES = "duplicate painted box definitions ({}) are copies; keep one box part in the library"
+PARTS = "card: {} library parts ({}). Keep one part for this layout role"
+
+
+@pytest.mark.parametrize(
+    ("hit", "members"),
+    [
+        (
+            COPIES.format("app/(shop)/a.tsx:3, b.tsx:4"),
+            ["app/(shop)/a.tsx:3", "b.tsx:4"],
+        ),
+        (PARTS.format(2, "CardA, CardB"), ["CardA", "CardB"]),
+        (
+            "DESIGN.md has no `layout` group; add list (card or bare), form (beside, above)",
+            [],
+        ),
+        (
+            "src/a.tsx:12: a screen uses utility classes (flex, gap-2); compose parts",
+            [],
+        ),
+        ("ci.yml job e2e: a job lacks a cleanup step (with `if: always()`)", []),
+    ],
+)
+def test_only_a_hit_with_no_place_and_one_bracketed_list_has_members(
+    hit: str, members: list[str]
+) -> None:
+    line, found = debt_rules.members(hit)
+    assert found == members
+    assert line == (hit.replace(", ".join(members), "...") if members else hit)
+
+
+def test_a_hit_that_lists_its_members_keeps_its_key_when_one_is_renamed_or_fixed(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import whole_project
+
+    for name in ("src/a.css", "src/b.css", "src/c.css"):
+        (project / "src").mkdir(exist_ok=True)
+        (project / name).write_text(
+            "".join(f".box{n} {{ color: red; }}\n" for n in range(5))
+        )
+    commit(project, "three copies of one box")
+    hits = [
+        COPIES.format("src/a.css:3, src/b.css:4, src/c.css:5"),
+        PARTS.format(2, "CardA, CardB"),
+    ]
+
+    def found(*_: object) -> list[tuple[str, list[str]]]:
+        return [("HE-UI-SOURCE: screens compose library parts", hits)]
+
+    monkeypatch.setattr(whole_project, "whole_kinds", found)
+    adopted(project)
+    record = debt.load_record(project)
+    assert record is not None
+    assert record.rules == {
+        "HE-UI-SOURCE": {COPIES.format("..."): 3, PARTS.format("N", "..."): 2}
+    }
+    assert record.schedules == [(5, 0)]
+    base = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "work")
+    git(project, "mv", "src/b.css", "src/d.css")
+    commit(project, "rename one copy")
+    hits[:] = [
+        COPIES.format("src/a.css:3, src/d.css:4, src/c.css:5"),
+        PARTS.format(2, "CardA, CardC"),
+    ]
+    validate_suppressions(project, base, full=True)
+    hits[0] = COPIES.format("src/a.css:1, src/a.css:3, src/d.css:4, src/c.css:5")
+    with monkeypatch.context() as ci:
+        ci.setenv("CI", "true")
+        found_more = refusal(project, base)
+    assert hits[0] in found_more and "recorded rule lines are fixed" not in found_more
+    hits[0] = COPIES.format("src/a.css:3, src/c.css:5")
+    assert debt.record(project, [], set(), {}) == 0
+    record = debt.load_record(project)
+    assert record is not None
+    assert (record.lines(), record.schedules) == (4, [(5, 1)])
+    commit(project, "fix one copy of three")
+    debt.require_shrink(project, base)
+    validate_suppressions(project, base, full=True)
+    (project / "src/e.css").write_text(".box { color: red; }\n")
+    hits[0] = COPIES.format("src/a.css:3, src/c.css:5, src/e.css:1")
+    assert "src/e.css:1" in refusal(project, base)
+
+
 def worked(root: Path, lines: int, plans: list[tuple[int, int]], name: str) -> str:
     scheduled(root, lines, plans)
     (root / f"{name}.txt").write_text(f"{name}\n")
