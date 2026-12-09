@@ -39,6 +39,7 @@ TIMEOUT = 600
 STEP_TIMEOUT = 300
 REFRESH_SECONDS = 24 * 60 * 60
 WIDTHS = (390, 768, 1280)
+PORTS = {"http": 80, "https": 443}
 READABLE_KINDS = frozenset({"text/html", "application/xhtml+xml", "text/plain"})
 SHARED = (
     "Each agent keeps its own browser session: pass --session NAME, and never "
@@ -636,6 +637,28 @@ def forget(images: list[Path]) -> None:
         image.with_suffix(".json").unlink(missing_ok=True)
 
 
+def refuse_dead_local_server(url: str) -> None:
+    """Stop with one line when the page is on this machine and nothing answers at its address, since the local server ends with the command that started it."""
+    from ipaddress import ip_address
+    from socket import create_connection
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https"):
+        return
+    try:
+        local = ip_address(host).is_loopback
+    except ValueError:
+        local = host == "localhost" or host.endswith(".localhost")
+    if not local:
+        return
+    try:
+        create_connection((host, parts.port or PORTS[parts.scheme]), timeout=3).close()
+    except OSError:
+        raise ValueError(f"no server answers at {url}") from None
+
+
 def capture(root: Path, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="hard-eng.py browser capture")
     parser.add_argument("url")
@@ -646,6 +669,7 @@ def capture(root: Path, argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.state:
         args.state = str(Path(args.state).resolve())
+    refuse_dead_local_server(args.url)
     tool, folder = ensure_tool(), output_folder(root)
     limit_sessions(tool, folder, args.session)
     images: list[Path] = []

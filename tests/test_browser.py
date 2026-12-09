@@ -505,7 +505,7 @@ def test_a_new_session_past_the_cap_is_refused_with_the_open_names(
     for step in (
         ["--session", "e", "open", "about:blank"],
         ["measure", "--session", "e", "--name", "x"],
-        ["capture", "http://127.0.0.1/", "--session", "e"],
+        ["capture", "https://example.com/", "--session", "e"],
     ):
         assert browser.browser_command(tmp_path, step) == 1
         err = capsys.readouterr().err
