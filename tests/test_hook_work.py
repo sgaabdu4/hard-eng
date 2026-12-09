@@ -43,6 +43,16 @@ def run(root, words, data):
 
         with open(where, "a") as out:
             out.write(f"{{VERSION}} {{tempfile.gettempdir()}}\\n")
+    head = os.environ.get("FAKE_ORIGIN_HEAD_LOG")
+    if head:
+        named = subprocess.run(
+            ["git", "symbolic-ref", "refs/remotes/origin/HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        with open(head, "a") as out:
+            out.write(named + "\\n")
     log(f"{{VERSION}} {{' '.join(words)}} tree={{Path(__file__).resolve().parents[1].name}} cwd={{Path.cwd().name}}")
     if words[:1] == ["stop"]:
         state = Path(root) / ".hard-eng" / "tick"
@@ -491,6 +501,18 @@ def test_each_clone_has_its_own_temp_folder(
     folders = [name for names in seen.values() for name in names]
     assert tempfile.gettempdir() not in folders, seen
     assert len(folders) == len(set(folders)) == 3, seen
+
+
+def test_the_default_branch_of_every_clone_is_the_branch_of_the_install(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "origin-head.log"
+    monkeypatch.setenv("FAKE_ORIGIN_HEAD_LOG", str(log))
+    source, base, head = hooks_repository(tmp_path)
+    run_command(
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    assert set(log.read_text().splitlines()) == {"refs/remotes/origin/develop"}
 
 
 def test_the_clone_path_holds_no_link(
