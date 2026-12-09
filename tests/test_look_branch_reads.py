@@ -4,6 +4,7 @@ import collections
 import hashlib
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -50,16 +51,15 @@ def git_starts(
     import look
 
     starts: collections.Counter[str] = collections.Counter()
-    real = subprocess.Popen
+    real: Callable[..., object] = subprocess.Popen
 
-    class Counting(real):  # type: ignore[type-arg, misc]
-        def __init__(self, args: object, *rest: object, **keywords: object) -> None:
-            words = [str(word) for word in args] if isinstance(args, list) else []
-            if words[:1] == ["git"]:
-                starts[" ".join(words[1:3])] += 1
-            super().__init__(args, *rest, **keywords)  # type: ignore[call-overload]
+    def counting(args: object, *rest: object, **keywords: object) -> object:
+        words = [str(word) for word in args] if isinstance(args, list) else []
+        if words[:1] == ["git"]:
+            starts[" ".join(words[1:3])] += 1
+        return real(args, *rest, **keywords)
 
-    monkeypatch.setattr(subprocess, "Popen", Counting)
+    monkeypatch.setattr(subprocess, "Popen", counting)
     look.look_command(project, ["--host", "claude", "--all", *map(str, images)])
     monkeypatch.setattr(subprocess, "Popen", real)
     return starts
