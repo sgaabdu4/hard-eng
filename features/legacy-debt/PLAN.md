@@ -9,39 +9,52 @@ Journeys: N/A — check and update messages only; no user-facing journey.
 
 ## Sources + coverage
 
-Sources: the task owner's brief `/Users/abid/hard-eng-wt/legacy-debt-BRIEF.md`, read in full; the user's order (9 Dec 2026), quoted in that brief, read in full; issue #1074, read in full.
-Reviewer: N/A — the brief is one short source; the second reader is the `challenge` review of the final head.
+Sources: the task owner's brief `/Users/abid/hard-eng-wt/legacy-debt-BRIEF.md`, read in full; the user's order (9 Dec 2026), quoted in that brief, read in full; issue #1074, read in full; the task owner's 17 messages of 9 Dec, kept word for word in `/Users/abid/hard-eng-wt/legacy-debt-logs/owner-messages.txt` and numbered there, read in full; the common builder rules `/Users/abid/hard-eng-wt/COMMON-BUILDER-RULES.md`, read in full.
+Reviewer: Pending
 Deliverables: None
 
-- Record at install or update: In scope — "an update marks the record as waiting and scans nothing", "the PR that records a waiting mark owes nothing"
-- The update writes only a waiting mark, and `adopt` scans: In scope — "an update marks the record as waiting and scans nothing"; yes — coordinator, p9 ruling 1 of 9 Dec ("move that work out of the plan step or make it fit"): head's plan step on the largest sealed project took 88 to 204 s against develop's 23 to 48 s, nearly all in the rule scan
-- The PR that records a waiting mark owes nothing and counts no PR; the next PR owes a tenth; a branch from before the record counts like any later PR: In scope — "the PR that records a waiting mark owes nothing", "after the recording PR each PR owes a tenth"; yes — coordinator, pending-mark ruling 1 of 9 Dec ("It must owe nothing; it only records")
-- Local and CI agree: the quick check, pre-push and the full check fail with the same one line naming `adopt`, and the check never writes the file: In scope — "the PR that records a waiting mark owes nothing"; yes — coordinator, pending-mark ruling 2 of 9 Dec
-- An update that adds no new old findings starts no schedule and counts no PR: In scope — "an update with no new findings starts no schedule and counts no PR"; yes — coordinator, pending-mark ruling 3 of 9 Dec; the first PR after each update still runs `adopt` once, locally, before its push
-- A debt file change selects only the packages whose recorded gate lines changed: In scope — "only packages whose gate lines changed are affected", "update mixed with feature work checks only affected packages"; yes — coordinator, pending-mark ruling 4 of 9 Dec (keep it only with a red row and a near-miss row): every update now writes the file, and the mixed-update row failed with "no package owns hard-eng.debt.json"; the near-miss row is an unchanged gate table that selects no package
-- A waiting mark outside an update is refused: In scope — "a pending mark outside an update is refused"
-- The debt file in an update needs no second setup plan to prove it, since `debt.py` judges its content: In scope — "the plan rule starts no more processes than before for an installed path"
-- Rule findings recorded per header, digits as N, paths with digits or brackets: In scope — "recorded rule hits do not raise; a path with digits or brackets matches"
-- Never recorded (tests, lockfiles, secrets, secret headers): In scope — "failing tests and secret headers are never recorded"
-- 10-PR schedule, one per install or update (`schedules` of `total` and `prs`): In scope — "an ordinary PR under its quota fails; at its quota it passes; PR 10 needs zero"
-- After zero no new file: In scope — "an ordinary change cannot add the file"
-- One command keeps the file exact: In scope — "`adopt` drops fixed lines and sets prs; check prints it"
-- New code strict: In scope — "a new finding on an added line fails; a recorded line that is edited but not fixed fails"
-- #1074 gates run with rule findings: In scope — "gates still run when rule findings exist"
-- Rule text HE-DEBT-SHRINK-ONLY: In scope — "rule text states the schedule"
-- `prs` at least the base's + 1 (not exactly + 1): Proposal — a release PR from develop to main carries several counted PRs, and a higher `prs` only makes the quota stricter; yes — coordinator, brief design point 4 ("change it only with evidence, and say why")
-- A release PR that carries an update and counted PRs passes; only a branch whose sole change is the update keeps every `prs`: In scope — "a release PR that carries an update and counted PRs passes"; yes — coordinator, ruling 2 of 9 Dec
-- Each update's lines get their own 10-PR schedule: In scope — "an update late in the schedule asks a tenth of its own lines"; yes — coordinator, ruling 3 of 9 Dec
-- Two PRs from one base, merged with no rebase between them, count as one PR: Later — coordinator, ruling 4 of 9 Dec: accepted as a known slip, since each PR only compares with its own base
-- Plan findings in old plans that a PR does not change: Proposal — no code change, since the check already judges only the plans a PR adds or changes (an unchanged Complete plan is legacy, `plan_runs.py`); the large web project's empty PR stopped on an old plan only because its sealed copy lacked the `origin/<shipping base>` ref, so every plan counted as the branch's own, and with that ref it passes; a change that holds no file is judged by no open plan (`change_size.judged_plans`), since a sealed project's empty PR stopped on its old open root plan; yes — coordinator, plan-findings ruling of 9 Dec ("pick the one that matches the existing design")
-- A rule that fails during the update plan stops the update with one line naming the rule: Proposal — dropped, since the update no longer scans; a rule that fails in `adopt` stops it with its normal error; yes — coordinator, ruling 6 of 9 Dec, made moot by p9 ruling 1
-- A plan step past 60 seconds refuses the update with one line and commits nothing: In scope — "a plan step past its time limit refuses the update and commits nothing"; yes — coordinator, p9 ruling 2 of 9 Dec
+- Record at install or update, the user's order of 9 Dec: In scope — an update plan writes the waiting mark with no scan and keeps lines and schedules
+- The update writes only a waiting mark, and `adopt` scans (task owner, p9 ruling 1 of 9 Dec, "move that work out of the plan step or make it fit"; head's plan step on the largest sealed project took 88 to 204 s against develop's 23 to 48 s, nearly all in the rule scan): In scope — `adopt` then records the rule findings
+- The PR that records a waiting mark owes nothing and counts no PR (task owner, pending-mark ruling 1 of 9 Dec, "It must owe nothing; it only records"): In scope — after `adopt` the PR owes nothing
+- Local and CI agree, and the check never writes the file (task owner, pending-mark ruling 2 of 9 Dec): In scope — an ordinary PR fails the quick and full checks with one line naming `adopt`
+- An update that adds no new old findings starts no schedule and counts no PR (task owner, pending-mark ruling 3 of 9 Dec); the first PR after each update still runs `adopt` once, locally, before its push: In scope — an update that adds no new old findings passes CI, and its recording PR keeps the schedules as they are
+- A debt file change selects only the packages whose recorded gate lines changed (task owner, pending-mark ruling 4 of 9 Dec: keep it only with a red row and a near-miss row; every update now writes the file, and the mixed-update row failed with "no package owns hard-eng.debt.json"; the near-miss row is an unchanged gate table that selects no package): In scope — a debt file change selects only the packages whose recorded gate lines changed
+- A waiting mark outside an update is refused: In scope — a waiting mark outside an update fails the quick and the full check
+- The debt file in an update needs no second setup plan to prove it, since `debt.py` judges its content: In scope — the debt file in an update starts no second setup plan
+- Owner messages 1 and 9, order, the web project's proof copy at its integration branch tip, the release PR row and the disk check: In scope — the large web project's update records and passes
+- Owner message 2 and the brief, keep setup.py's refusal of an edited shipped file: In scope — setup.py's refusal of an edited shipped file is unchanged
+- Owner messages 3, 15 and 17, the rulings on the first report, the release-pass rule for all 34 projects and the order of work: In scope — fail on no gate on this branch that passes on develop
+- Owner messages 4 and 10, rebase onto develop before the final checks: In scope — the full `check` against develop passes on the final head
+- Owner message 5, the web project's gate list, read only to confirm the design and kept out of tracked text: In scope — no client name, path, commit or screen text in tracked files
+- Owner message 6, the per-project table, develop against this branch, harness and real CI command: In scope — in the harness and in the real CI command
+- Owner messages 7 and 16, p9 rulings 1 to 4 and the p9 proof: In scope — p9's plan step does no more work than develop's
+- Owner message 11, the pending-mark rulings 1 to 5 and the order from there: In scope — a one-line UI change fails with the `adopt` line, passes after `adopt` and a commit, and fails on a finding in that line
+- Owner message 12, no change to `capture_fresh.TAKING_FILES`: In scope — no file in `capture_fresh.TAKING_FILES` changed
+- Owner message 13, the coverage row forms: In scope — the full `check` against develop passes on the final head with this plan at Complete
+- Owner message 14, plan findings in old plans: In scope — a change that holds no file is judged by no open plan
+- Brief limits, at most 85 commits: In scope — at most 85 commits
+- File length, `.hooks/debt.py` passed 1,000 lines when the shrink and record checks were split for the complexity gate (common rules, 9 Dec: never lower a limit): Proposal — the whole-project rule-record functions move to `.hooks/debt_rules.py`, with no change in behaviour, and `whole_project.py` asks that module which rule hits are recorded; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Rule findings recorded per header, digits as N, paths with digits or brackets: In scope — recorded rule hits do not raise
+- Never recorded (tests, lockfiles, secrets, secret headers): In scope — failing tests and secret headers are never recorded
+- 10-PR schedule, one per install or update (`schedules` of `total` and `prs`): In scope — an ordinary PR under its quota fails; at quota it passes with `prs` + 1; PR 10 needs zero
+- After zero no new file: In scope — an ordinary change cannot add the file
+- One command keeps the file exact: In scope — a stale `prs` names `adopt`
+- New code strict: In scope — a hit on an added line and an edited recorded line fail
+- #1074 gates run with rule findings: In scope — the full check runs the gates when rule findings exist and fails at the end with both (#1074)
+- Rule text HE-DEBT-SHRINK-ONLY: In scope — HE-DEBT-SHRINK-ONLY and its copies state the schedule
+- `prs` at least the base's + 1, not exactly + 1 (task owner, brief design point 4, "change it only with evidence, and say why"): Proposal — a release PR from develop to main carries several counted PRs, and a higher `prs` only makes the quota stricter; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- A release PR that carries an update and counted PRs passes; only a branch whose sole change is the update keeps every `prs` (task owner, ruling 2 of 9 Dec): In scope — a release PR that carries an update and counted PRs passes, with or without a record on main
+- Each update's lines get their own 10-PR schedule (task owner, ruling 3 of 9 Dec): In scope — an update at prs 2 that adds 1,000 lines asks the next PR for 100 of them plus a tenth of the old schedule
+- Two PRs from one base, merged with no rebase between them, count as one PR (task owner, ruling 4 of 9 Dec: accepted as a known slip, since each PR only compares with its own base): Later — coordinator — Authority: "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- Plan findings in old plans that a PR does not change (task owner, plan-findings ruling of 9 Dec, "pick the one that matches the existing design"): Proposal — no code change, since the check already judges only the plans a PR adds or changes (an unchanged Complete plan is legacy, `plan_runs.py`); the large web project's empty PR stopped on an old plan only because its sealed copy lacked the `origin/<shipping base>` ref, so every plan counted as the branch's own, and with that ref it passes; a change that holds no file is judged by no open plan (`change_size.judged_plans`), since a sealed project's empty PR stopped on its old open root plan; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- A rule that fails during the update plan stops the update with one line naming the rule (task owner, ruling 6 of 9 Dec, made moot by p9 ruling 1): Proposal — dropped, since the update no longer scans; a rule that fails in `adopt` stops it with its normal error; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md)
+- A plan step past 60 seconds refuses the update with one line and commits nothing (task owner, p9 ruling 2 of 9 Dec): In scope — a plan step past 60 seconds refuses the update and commits nothing
 
 ## Repository context
 
 Owners: `.hooks/debt.py` owns the debt file (load, record, judge, shrink check). `.hooks/whole_project.py` owns the whole-project rule pass. `.hooks/comments.py::validate_suppressions` owns the changed-line diff (`added`) and calls the whole pass. `.hooks/gate_runner.py::check` and `adopt` own the order of the check. `setup.py::plan_install` is the only new code that runs during an update: `update_runner.update_command` starts the project's installed (old) `hard-eng.py`, and `update.update_plan` commits what the new source's `setup.py --plan` prints in `files`, under a 60-second limit that installed updaters keep. So the waiting mark lives in the plan output, and the scan lives in `adopt`.
 Same cause: HE-DEBT-SHRINK-ONLY let only the install record debt (`debt.refuse_new_debt`); every later rule that judges old code (HE-UI-SOURCE, Clock in tests) then stopped every PR of an installed project. This change fixes the cause for gates and rules alike.
-Single source: the debt file format, its line count and the schedule quota live in `debt.py` only; `whole_project.py` asks `debt.py` which rule hits are recorded. The update detector is `update.recorded_revisions` (reused, not copied).
+Single source: the debt file format, its line count and the schedule quota live in `debt.py` only; `whole_project.py` asks `debt_rules.py` which rule hits are recorded. The update detector is `update.recorded_revisions` (reused, not copied).
 
 Rule headers of the whole-project pass, recordable or never:
 
@@ -68,12 +81,12 @@ Authority: Autonomous — the user's order of 9 Dec 2026 in the brief ("Let hard
 - [ ] Logic: a plan step past 60 seconds refuses the update and commits nothing → `tests/test_update_proof.py::test_a_plan_step_past_its_time_limit_refuses_the_update_and_commits_nothing`.
 - [ ] Logic: a debt file change selects only the packages whose recorded gate lines changed, so an update mixed with feature work still checks only the affected package → `tests/test_debt_schedule.py::test_only_packages_whose_gate_lines_changed_are_affected`, `tests/test_updates.py::test_update_mixed_with_feature_work_checks_only_affected_packages`.
 - [ ] Logic: the debt file in an update starts no second setup plan → `tests/test_change_size.py::test_the_plan_rule_starts_no_more_processes_than_before_for_an_installed_path`.
-- [ ] Logic: the update change passes the shrink check; an ordinary change cannot add the file → `tests/test_debt_schedule.py`.
+- [ ] Logic: the update change passes the shrink check; an ordinary change cannot add the file → `tests/test_debt_schedule.py::test_an_update_marks_the_record_pending_and_scans_nothing`, `tests/test_debt_schedule.py::test_an_ordinary_change_cannot_add_the_debt_file`.
 - [ ] Logic: an ordinary PR under its quota fails; at quota it passes with `prs` + 1; PR 10 needs zero; a stale `prs` names `adopt` → `tests/test_debt_schedule.py::test_each_pr_cuts_a_tenth_of_the_schedule`.
 - [ ] Logic: a release PR that carries an update and counted PRs passes, with or without a record on main → `tests/test_debt_schedule.py::test_a_release_pr_that_carries_an_update_and_counted_prs_passes`, `tests/test_debt_schedule.py::test_a_release_pr_that_brings_the_first_record_to_main_passes`.
 - [ ] Logic: an update at prs 2 that adds 1,000 lines asks the next PR for 100 of them plus a tenth of the old schedule → `tests/test_debt_schedule.py::test_an_update_late_in_the_schedule_asks_a_tenth_of_its_own_lines`.
-- [ ] Logic: recorded rule hits do not raise; a hit on an added line and an edited recorded line fail; a path with digits or brackets matches; a gone recorded line names `adopt` → `tests/test_debt_schedule.py`.
-- [ ] Logic: failing tests and secret headers are never recorded → `tests/test_debt_schedule.py`.
+- [ ] Logic: recorded rule hits do not raise; a hit on an added line and an edited recorded line fail; a path with digits or brackets matches; a gone recorded line names `adopt` → `tests/test_debt_schedule.py::test_recorded_rule_hits_pass_and_new_or_edited_ones_fail`, `tests/test_debt_schedule.py::test_an_edited_ui_or_clock_hit_is_new_even_when_its_form_is_recorded`.
+- [ ] Logic: failing tests and secret headers are never recorded → `tests/test_debt_schedule.py::test_a_failing_test_gate_is_never_recorded`, `tests/test_debt_schedule.py::test_secret_and_switch_off_rules_are_never_recorded`.
 - [ ] Logic: a mise step with no token is recorded as old → `tests/test_debt_schedule.py::test_a_mise_step_with_no_token_is_recorded_as_old`.
 - [ ] Logic: the full check runs the gates when rule findings exist and fails at the end with both (#1074) → `tests/test_rules_then_gates.py::test_the_full_check_runs_the_gates_when_rule_findings_exist`.
 - [ ] Logic: an update on a branch that already counted itself starts a schedule for all the lines it and a later adopt add → `tests/test_debt_schedule.py::test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines`.
@@ -82,12 +95,17 @@ Authority: Autonomous — the user's order of 9 Dec 2026 in the brief ("Let hard
 - [ ] Logic: adopt with no known base keeps the running schedules → `tests/test_debt_schedule.py::test_adopt_with_no_known_base_keeps_the_running_schedules`.
 - [ ] Logic: two PRs from one base both count after a rebase, and adopt rebuilds a debt file with merge conflict marks → `tests/test_debt_schedule.py::test_two_prs_from_one_base_both_count_after_a_rebase`.
 - [ ] Rule text: HE-DEBT-SHRINK-ONLY and its copies state the schedule → Reader check.
-- [ ] Real projects: the large web project's update records and passes; one new faulty line fails; a PR under quota fails; other sealed projects keep their result.
+- [ ] Real projects: the large web project's update records and passes; one new faulty line fails; a PR under quota fails; other sealed projects keep their result → N/A — a sealed-copy run, not a test; the result is in Verification.
+- [ ] Real projects: on each of the 34 sealed projects, the installed updater takes develop and then this branch, and the update PR and empty PR checks, in the harness and in the real CI command, fail on no gate on this branch that passes on develop → N/A — a sealed-copy run, not a test; the per-project table is in Verification.
+- [ ] Real projects: p9's plan step does no more work than develop's, counted in files, opens, folder listings and processes over 3 runs each → N/A — a sealed-copy count, not a test; the table is in Verification.
+- [ ] Real projects: p9's main, updated by its installed updater, holds the waiting mark; its update PR passes the CI check; a one-line UI change fails with the `adopt` line, passes after `adopt` and a commit, and fails on a finding in that line → N/A — a sealed-copy run, not a test; each step is in Verification.
+- [ ] Limits: at most 85 commits; no file in `capture_fresh.TAKING_FILES` changed; setup.py's refusal of an edited shipped file is unchanged; no client name, path, commit or screen text in tracked files → N/A — git commands, not a test: `git rev-list --count`, `git diff --name-only` and `git diff` against develop, results in Verification.
+- [ ] Complete check: the full `check` against develop passes on the final head with this plan at Complete → N/A — the gate itself, not a test; its log is named in Verification.
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: develop 386705e35 (hooks tree `real-projects-1070/he/386705e35`) on the sealed copy of p9, updated by its installed updater c93b42952: the update commits 43 files and its PR check passes (exit 0, 159 s), and the empty PR on top fails (exit 1, 64 s) on old whole-project rule findings, first `Clock in tests`, on lines no PR added (`legacy-debt-logs/rpdev/p9.log`); this is the fault the record removes. On the same copy, develop's setup plan step takes 15 to 26 s over 3 runs and opens 6,886 files (`legacy-debt-logs/planrounds2.log`).
 Execution: One builder, this session. Order: schedule and record, rule debt and #1074, rule text, real-project proof, static gates and timing, one `challenge --local` round.
 
 ## Risks + recovery
