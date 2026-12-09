@@ -537,8 +537,9 @@ def packages_for(
     return selected
 
 
-def shared_for(root: Path, shared: Group, names: set[str]) -> Group:
-    """No package reads the change: documentation keeps the secret scan alone; any other file runs every shared check."""
+def shared_for(root: Path, shared: Group, names: set[str], base: str) -> Group:
+    """No package reads the change: documentation, and a debt record whose shared gate lines did not change, keep the secret scan alone; any other file runs every shared check."""
+    from debt import shared_names
     from plans import is_documentation, is_plan_capture, plan_folders
 
     folders = plan_folders(root)
@@ -546,7 +547,7 @@ def shared_for(root: Path, shared: Group, names: set[str]) -> Group:
         is_documentation(Path(name))
         or is_plan_capture(name, folders)
         or is_workflow(name)
-        for name in names
+        for name in shared_names(root, base, names)
     ):
         return shared_only(shared, names)
     print("No package reads this change; running the shared checks.")
@@ -577,7 +578,7 @@ def affected_groups(
         print("Checking every package: " + selected)
         return groups
     if not selected:
-        return [shared_for(root, groups[-1], names)]
+        return [shared_for(root, groups[-1], names, base)]
     if not dependents:
         print("Pre-push leaves dependents of changed packages to CI.")
         selected = cycle_members(packages, by_path, selected)
