@@ -1,6 +1,7 @@
 """A clean independent review carries to a rebased head when the base gained only Hard Eng files and nothing that the review read."""
 
 import json
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock
@@ -888,4 +889,33 @@ def test_a_review_does_not_carry_when_the_base_changed_another_part_of_a_file_of
     challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
     on_main(branch, {"shared.py": lines.replace("line29 = 29", "line29 = 290")}, "end")
     git(branch, "rebase", "-q", "main")
+    assert not carries(branch, monkeypatch, capsys)
+
+
+def test_a_review_does_not_carry_when_a_rebase_resolved_a_conflict_in_a_file_of_the_change(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    on_main(branch, {"shared.py": "value = 1\nother = 1\n"}, "seed")
+    git(branch, "rebase", "-q", "main")
+    write_parts(branch, {"shared.py": "value = 2\nother = 1\n"})
+    head = commit(branch, "edit value")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (head, point), "codex", ("clean", REVIEW))
+    on_main(branch, {"shared.py": "value = 3\nother = 1\n"}, "base edit")
+    stopped = subprocess.run(
+        ["git", "rebase", "main"],
+        cwd=branch,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert stopped.returncode != 0
+    write_parts(branch, {"shared.py": "value = 4\nother = 1\n"})
+    git(branch, "add", ".")
+    subprocess.run(
+        ["git", "-c", "core.editor=true", "rebase", "--continue"],
+        cwd=branch,
+        capture_output=True,
+        check=True,
+    )
     assert not carries(branch, monkeypatch, capsys)
