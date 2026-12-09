@@ -297,10 +297,14 @@ def in_file(
     shown: str,
     text: str,
     replacement: Callable[[], str],
+    fallback: str,
     folder: Path,
 ) -> str:
-    """The prompt with `shown`, its measured values, replaced by `replacement()` when some reviewer would not read the prompt whole; the values `text` go to `measured.txt` of the folder."""
+    """The prompt with `shown`, its measured values, replaced by `replacement()` when some reviewer would not read the prompt whole, and by `fallback` when that is still too long; the values `text` go to `measured.txt` of the folder."""
     if not shown or not any(too_long(host, prompt) for host in INPUT_BYTES):
         return prompt
     (folder / MEASURED_FILE).write_text(text)
-    return prompt.replace(shown, replacement())
+    swapped = prompt.replace(shown, replacement())
+    if any(too_long(host, swapped) for host in INPUT_BYTES):
+        return prompt.replace(shown, fallback)
+    return swapped

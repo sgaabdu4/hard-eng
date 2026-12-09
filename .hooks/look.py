@@ -579,6 +579,7 @@ def review(
             lambda: (
                 MEASURED_FILE_SECTION + KEYS_SECTION.format(lines=key_lines(frames))
             ),
+            MEASURED_FILE_SECTION,
             folder,
         )
         reviewer, fresh, result, problem, skipped = run_first_reviewer(
