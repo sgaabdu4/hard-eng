@@ -881,18 +881,21 @@ def look_command(root: Path, argv: list[str]) -> int:
         if sent
         else None
     )
-    fresh = with_skipped(fresh, images, digests, keys, skipped, judged_names(lacking))
-    record = combined(images, digests, base, covered, fresh, root)
-    record["head"] = head
-    with_plan(record, rel_plan, plan_digest, decisions)
-    with_owner_lines(
-        record,
-        root,
-        head,
-        digests,
-        plan_rules(root, Path(args.plan), head) if args.plan else None,
-    )
-    with_passes(root, record, head, {d for d in digests if d not in covered}, base)
+    with keeping("records"):
+        fresh = with_skipped(
+            fresh, images, digests, keys, skipped, judged_names(lacking)
+        )
+        record = combined(images, digests, base, covered, fresh, root)
+        record["head"] = head
+        with_plan(record, rel_plan, plan_digest, decisions)
+        with_owner_lines(
+            record,
+            root,
+            head,
+            digests,
+            plan_rules(root, Path(args.plan), head) if args.plan else None,
+        )
+        with_passes(root, record, head, {d for d in digests if d not in covered}, base)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
     path = record_path(root, head, hashes)
     if not kept or record["outcome"] in VERDICT_OUTCOMES:
