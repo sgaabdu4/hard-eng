@@ -82,7 +82,7 @@ FINDING_RULES = {
         ("Design system", "press-style"),
         ("States", "blank-main frame-remount page-loading layout-shift"),
         ("Accessibility", "text-size tap-size contrast link-size label axe"),
-        ("Widths", "overflow wrapped-label clipped-control clipped-chrome"),
+        ("Widths", "overflow wrapped-label clipped-control clipped-chrome short-scroll-box"),
         ("Performance", "fetch-waterfall"),
     )
     for rule in rules.split()
@@ -551,6 +551,11 @@ const reportedChrome = new Set();
 for (const el of document.body.querySelectorAll("*")) {
   if (!visible(el)) continue;
   const s = getComputedStyle(el);
+  if ((s.overflowY === "auto" || s.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 1) {
+    const first = [...el.children].find(visible);
+    const row = first ? first.getBoundingClientRect().height : 0;
+    if (el.clientHeight + 1 < row) found.push({ rule: "short-scroll-box", at: name(el), height: Math.round(el.clientHeight), row: Math.round(row), viewport: [innerWidth, innerHeight] });
+  }
   if (s.position !== "fixed" && s.position !== "sticky") continue;
   const b = el.getBoundingClientRect();
   if (b.height < innerHeight * 0.5 || s.overflowY === "auto" || s.overflowY === "scroll") continue;
