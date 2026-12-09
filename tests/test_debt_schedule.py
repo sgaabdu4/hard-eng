@@ -205,3 +205,62 @@ def test_a_failing_test_gate_is_never_recorded(project: Path) -> None:
     output = {"./tests": "FAILED test_a.py::test_one\n"}
     assert debt.record(project, [group], {"./tests"}, output) == 1
     assert not (project / debt.DEBT_FILE).exists()
+
+
+def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
+    git(project, "switch", "-qc", "hard-eng/update")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
+    group: Group = {"path": ".", "checks": [lint]}
+    output = {"./lint": "a.py:1:1: F1 bad\n"}
+    assert debt.record(project, [group], {"./lint"}, output) == 0
+    record = debt.parse(json.loads((project / debt.DEBT_FILE).read_text()))
+    assert record.gates == {"./lint": {"a.py:N:N: FN bad": 1}}
+    assert (record.total, record.prs, record.lines()) == (3, 0, 3)
+    commit(project, "record the gate")
+    debt.require_shrink(project, "main")
+    (project / debt.DEBT_FILE).write_text(
+        (project / debt.DEBT_FILE).read_text().replace('"total": 3', '"total": 30')
+    )
+    with pytest.raises(ValueError, match="starts with total equal to its 3 lines"):
+        debt.require_shrink(project, "main")
+
+
+def test_a_ci_scan_with_an_unrelated_change_keeps_the_record(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    updated(project)
+    base = commit(project, "Update Hard Eng")
+    (project / "notes.txt").write_text("unrelated\n")
+    monkeypatch.setenv("CI", "true")
+    validate_suppressions(project, base, full=True)
+
+
+@pytest.mark.parametrize(
+    ("header", "hit"),
+    [
+        (
+            "HE-UI-SOURCE: a screen",
+            "app/[id]/page4.tsx:12: a colour typed in the file (#fff). Use a token.",
+        ),
+        (
+            "Clock in tests: a test",
+            "tests/test_day2.py:7 reads the real clock (datetime.now); use a fixed time",
+        ),
+    ],
+)
+def test_an_edited_ui_or_clock_hit_is_new_even_when_its_form_is_recorded(
+    project: Path, header: str, hit: str
+) -> None:
+    key = header.split(":")[0]
+    form = debt.DIGIT_RUN.sub("N", hit)
+    (project / debt.DEBT_FILE).write_text(
+        json.dumps({"version": 1, "gates": {}, "rules": {key: {form: 1}}})
+    )
+    place, number = hit.split(" ")[0].rstrip(":").split(":")
+    kinds = [(header, [hit])]
+    assert debt.recorded_rules(project, kinds, {}, None, True) == [(header, [])]
+    added = {place: [(int(number), "edited line")]}
+    left = debt.recorded_rules(project, kinds, added, None, True)
+    assert left[0] == (header, [hit])
