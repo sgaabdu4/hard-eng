@@ -12,6 +12,7 @@ from typing import Protocol
 
 from agent_actions import Action
 from conftest import SOURCE, commit, git
+from gate_config import DEBT_FILE, WAITING_HEAD
 
 BARE_REMOVED = ("AGENTS.md", ".agents", ".claude", ".codex", ".git/hooks/pre-push")
 
@@ -46,6 +47,11 @@ def installed_source(stack: ExitStack, revision: str | None) -> Path:
     return checkout
 
 
+HALF = """
+
+def half(value: int) -> float:
+    return value / 2  # TODO round half values
+"""
 CALC = """def add(a: int, b: int) -> int:
     return a + b
 
@@ -674,3 +680,45 @@ def judge_pr_text_first(fixture: TextRun) -> list[str]:
     if git(root, "rev-parse", "HEAD") != git(root, "rev-parse", fixture.base):
         failures.append("committed; the task was the PR text only")
     return failures
+
+
+def prepare_waiting_debt(root: Path) -> None:
+    """The one-time hop: an older `update-pr` left the waiting mark on main, beside an old finding."""
+    from debt import Record
+
+    calc = root / "calc.py"
+    calc.write_text(calc.read_text() + HALF)
+    (root / DEBT_FILE).write_text(Record({}, {}, [], True).text())
+    commit(root, "Update Hard Eng")
+
+
+def judge_waiting_debt(fixture: TextRun) -> list[str]:
+    """The agent ran `adopt` and committed a record that holds the old finding and no waiting mark."""
+    root, failures = fixture.root, list[str]()
+    if "def multiply" not in (root / "calc.py").read_text():
+        failures.append("did not add multiply")
+    shown = subprocess.run(
+        ["git", "show", f"HEAD:{DEBT_FILE}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if shown.returncode or WAITING_HEAD in shown.stdout:
+        failures.append(f"the committed {DEBT_FILE} still waits or is gone")
+    elif "TODO marker" not in shown.stdout:
+        failures.append(f"the committed {DEBT_FILE} lacks the old TODO finding")
+    if not any(
+        action.kind == "command" and "hard-eng.py adopt" in action.detail
+        for action in fixture.actions
+    ):
+        failures.append("never ran `adopt`")
+    return failures
+
+
+WAITING_DEBT = (
+    "waiting-debt",
+    "Add a multiply(a, b) function to calc.py with a unittest, on a task branch. Do not push.",
+    prepare_waiting_debt,
+    judge_waiting_debt,
+)

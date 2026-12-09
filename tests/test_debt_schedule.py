@@ -682,3 +682,14 @@ def test_the_full_check_names_adopt_before_the_rule_scan_and_any_gate(
     monkeypatch.setattr(comments, "validate_rules", scan)
     with pytest.raises(ValueError, match=WAITING):
         debt.checked_rules(project, update, False, False, None)
+
+
+@pytest.mark.parametrize(
+    ("total", "allowed"),
+    [(1, [0] * 10), (2, [1, 1, 1, 1, 1, 0, 0, 0, 0, 0])],
+)
+def test_a_schedule_under_ten_lines_rounds_each_quota_down(
+    total: int, allowed: list[int]
+) -> None:
+    quotas = [debt.Record({}, {}, [(total, prs)]).allowed() for prs in range(1, 11)]
+    assert quotas == allowed
