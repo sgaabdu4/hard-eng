@@ -293,6 +293,17 @@ def test_debt_appears_only_with_the_install_and_never_grows(repository: Path) ->
     debt.require_shrink(repository, recorded)
 
 
+def test_a_debt_file_with_no_gate_lines_is_still_refused_after_the_install(
+    repository: Path,
+) -> None:
+    (repository / ".hooks").mkdir()
+    (repository / ".hooks/hard-eng-source.json").write_text("{}")
+    installed = commit(repository, "install")
+    (repository / debt.DEBT_FILE).write_text(json.dumps({"version": 1, "gates": {}}))
+    with pytest.raises(ValueError, match="only the change that installs"):
+        debt.require_shrink(repository, installed)
+
+
 def test_adoption_restarts_with_pyyaml_like_the_check(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:

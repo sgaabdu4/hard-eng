@@ -472,9 +472,9 @@ def refuse_new_debt(root: Path, base: str | None) -> str | None:
 
 def require_shrink(root: Path, base: str | None) -> None:
     """HE-DEBT-SHRINK-ONLY: debt appears only with the install and never grows."""
-    current = load(root)
-    if not current:
+    if not (root / DEBT_FILE).is_file():
         return
+    current = load(root)
     base = refuse_new_debt(root, base)
     before = git_file(root, base, DEBT_FILE) if base is not None else None
     if before is None:
