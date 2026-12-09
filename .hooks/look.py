@@ -46,7 +46,6 @@ from look_records import (
     with_code_decisions,
     with_earlier_fails,
 )
-from look_repair import kept_frames, repaired
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import (
     is_plan_path,
@@ -498,6 +497,7 @@ def review(
     point: str = "",
 ) -> dict[str, object]:
     from look_records import image_keys, shown_line
+    from look_repair import kept_frames, repaired
 
     names = [f"image-{number}.png" for number in range(1, len(images) + 1)]
     record: dict[str, object] = {}
