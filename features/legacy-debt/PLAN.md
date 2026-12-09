@@ -26,6 +26,7 @@ Deliverables: None
 - A release PR that carries an update and counted PRs passes; only a branch whose sole change is the update keeps every `prs`: In scope — "a release PR that carries an update and counted PRs passes"; yes — coordinator, ruling 2 of 9 Dec
 - Each update's lines get their own 10-PR schedule: In scope — "an update late in the schedule asks a tenth of its own lines"; yes — coordinator, ruling 3 of 9 Dec
 - Two PRs from one base, merged with no rebase between them, count as one PR: Later — coordinator, ruling 4 of 9 Dec: accepted as a known slip, since each PR only compares with its own base
+- Plan findings in old plans that a PR does not change: Proposal — no code change, since the check already judges only the plans a PR adds or changes (an unchanged Complete plan is legacy, `plan_runs.py`); the large web project's empty PR stopped on an old plan only because its sealed copy lacked the `origin/<shipping base>` ref, so every plan counted as the branch's own, and with that ref it passes; yes — coordinator, plan-findings ruling of 9 Dec ("pick the one that matches the existing design")
 - A rule that fails during the update plan stops the update with one line naming the rule: In scope — "a rule that fails during the update stops it with its name"; yes — coordinator, ruling 6 of 9 Dec
 
 ## Repository context
