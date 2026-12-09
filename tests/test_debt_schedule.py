@@ -487,6 +487,32 @@ def test_adopt_in_a_first_update_records_gate_lines(project: Path) -> None:
         debt.require_shrink(project, "main")
 
 
+@pytest.mark.parametrize("mark", [False, True])
+def test_a_new_record_beside_other_commits_is_refused(
+    project: Path, capsys: pytest.CaptureFixture[str], mark: bool
+) -> None:
+    git(project, "switch", "-qc", "work")
+    if mark:
+        updated(project)
+    else:
+        install(project, NEW)
+    commit(project, "Update Hard Eng")
+    before = (project / debt.DEBT_FILE).read_text() if mark else None
+    (project / "a.py").write_text("x = 1\n")
+    commit(project, "a change with a new lint finding")
+    lint: Gate = {"name": "lint", "role": "lint", "command": ["ruff"]}
+    group: Group = {"path": ".", "checks": [lint]}
+    output = {"./lint": "a.py:1:1: F1 bad\n"}
+    assert debt.record(project, [group], {"./lint"}, output) == 1
+    assert "holds the Hard Eng update alone" in capsys.readouterr().out
+    path = project / debt.DEBT_FILE
+    assert (path.read_text() if path.exists() else None) == before
+    assert debt.record(project, [group], {"./lint"}, output, update=True) == 0
+    assert debt.parse(json.loads(path.read_text())).gates == {
+        "./lint": {"a.py:N:N: FN bad": 1}
+    }
+
+
 def test_an_update_on_a_counted_branch_starts_a_schedule_for_all_its_lines(
     project: Path,
 ) -> None:
