@@ -37,8 +37,8 @@ Single source: the model name comes from the existing role profile (`role_config
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: The second reader has not run: the task owner starts it on this plan ("I run the second reader on your plan; do not run one yourself."). The baseline test run waits for the task owner's go, since other builders are timing hooks.
+Handoff: Clarification
 Authority: Autonomous — the task owner's brief, "Hand back at about 60 commits if not done." and the standing rulings of 9 Dec in COMMON-BUILDER-RULES.md
 
 ## Acceptance + steps
@@ -74,7 +74,7 @@ N/A — no screen changes; Hard Eng has no app UI.
 Result: Pending
 Evidence: Pending
 E2E: N/A — agent tool commands with no user journey
-Real service: N/A — fake reviewer binaries; no model call is added
+Real service: N/A — the change adds no call to an outside service; the tests start local stand-in programs for the reviewers
 AI calls: N/A — no AI call is added
 Retro: Pending
 
