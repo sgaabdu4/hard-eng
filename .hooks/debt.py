@@ -446,7 +446,6 @@ def recorded_rules(
         for key, found in record.rules.items()
     }
     left: list[tuple[str, list[str]]] = []
-    waiting: list[str] = []
     for header, hits in kinds:
         free = available.get(key := rule_key(header), Counter())
         new = []
@@ -454,20 +453,13 @@ def recorded_rules(
             if key in NEVER_RULES or on_added(hit, places):
                 new.append(hit)
             elif record.pending:
-                waiting.append(hit)
+                continue
             elif free[form := rule_form(hit)]:
                 free[form] -= 1
             else:
                 new.append(hit)
         left.append((header, new))
     if record.pending:
-        if waiting and whole and base is not None and not update_change(root, base):
-            left.append(
-                (
-                    f"HE-DEBT-SHRINK-ONLY: {len(waiting)} old rule findings wait for their record after the Hard Eng update; run {ADOPT} to record them and start their schedule",
-                    waiting[:20],
-                )
-            )
         return left
     gone = [line for found in available.values() for line in found.elements()]
     if gone and whole and not (base is not None and update_change(root, base)):
@@ -670,7 +662,7 @@ def record(
         added = sum(growth(new, before).values())
         new.schedules = (
             added_schedule(new, before)
-            if no_change(root, base) or updating and sole_update(root, base)
+            if not updating or no_change(root, base) or sole_update(root, base)
             else counted_schedules(head or new, before, True, added)[0]
         )
     elif before is not None and base is not None and no_change(root, base):
@@ -914,18 +906,19 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
             return [
                 f"HE-DEBT-SHRINK-ONLY: only a Hard Eng update marks {DEBT_FILE} as waiting; run {ADOPT}"
             ]
-        if full and before.lines() and not no_change(root, base):
-            return [
-                f"HE-DEBT-SHRINK-ONLY: the old findings of the Hard Eng update wait for their record; run {ADOPT} to record them and count this PR"
-            ]
-        return []
+        if no_change(root, base):
+            return []
+        return [
+            f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run {ADOPT} and commit the file, which records the old findings and owes nothing in this PR"
+        ]
     if before is None or base is None:
         return new_file_problems(root, base, current)
     if before.pending and not update_change(root, base):
-        if not full or no_change(root, base):
+        if current.schedules == added_schedule(current, before):
             return []
-        added = sum(growth(current, before).values())
-        return schedule_problems(current, before, True, added)
+        return [
+            f"HE-DEBT-SHRINK-ONLY: the PR that records a waiting {DEBT_FILE} keeps each schedule and starts one for the lines it adds; run {ADOPT}"
+        ]
     grown = growth(current, before)
     if not grown and not (full and schedule_problems(current, before)):
         return []
