@@ -32,6 +32,7 @@ def test_a_near_edge_finding_names_both_elements_both_values_and_the_limit(
     assert first["edges"] == [322, 335]
     assert (first["with"], first["at"]) == ("All", "Row one")
     assert first["limit"] == [2, 16]
+    assert (first["with_selector"], first["selector"]) == ("button", "button")
 
 
 def test_an_accent_colours_finding_names_each_colour_and_an_element_that_shows_it(
@@ -48,7 +49,7 @@ def test_an_accent_colours_finding_names_each_colour_and_an_element_that_shows_i
     assert {"rgb(187, 0, 0)", "rgb(0, 102, 0)", "rgb(0, 0, 187)"} <= {
         item["colour"] for item in which
     }
-    assert all(item["at"] for item in which)
+    assert all(item["at"] and item["selector"] for item in which)
 
 
 def test_a_same_style_finding_names_the_two_lines(
@@ -60,3 +61,4 @@ def test_a_same_style_finding_names_the_two_lines(
     css = "td{padding:4px 0;vertical-align:top}"
     [item] = found(measure_html(tmp_path, site, browser, body, css), "same-style-facts")
     assert item["lines"] == ["Fix the build", "Due Monday"]
+    assert item["selectors"] == ["div", "div"]
