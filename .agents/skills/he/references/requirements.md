@@ -30,7 +30,7 @@ Proof: check
 
 ## HE-DEBT-SHRINK-ONLY
 
-An install or Hard Eng update marks `hard-eng.debt.json` as waiting; old findings outside added lines pass, and the first PR after it fails until `python3 .hooks/hard-eng.py adopt` records the findings that existing code already fails with; that PR owes nothing, and a schedule starts for the lines it adds. Each later PR runs `adopt` and keeps at most each schedule's lines less a tenth per PR since it started, so each batch is gone after 10 PRs; the empty file is deleted, and only a later install or update adds it again. A finding beyond the record, on a line the change adds or edits, or a listed line that is gone fails. Tests, lockfiles, secrets and switched-off checks never carry debt.
+The install change runs `python3 .hooks/hard-eng.py adopt` to record in `hard-eng.debt.json` the findings that existing code already fails with. A Hard Eng update marks the file as waiting; old findings outside added lines pass, and the first PR after it fails until `adopt` records the findings the base already fails with; that PR owes nothing, and a schedule starts for the lines it adds. Each later PR runs `adopt` and keeps at most each schedule's lines less a tenth per PR since it started, so each batch is gone after 10 PRs; the empty file is deleted, and only a later install or update adds it again. A finding beyond the record, on a line the change adds or edits, or a listed line that is gone fails. Tests, lockfiles, secrets and switched-off checks never carry debt.
 
 Proof: check
 

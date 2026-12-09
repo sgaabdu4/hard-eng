@@ -125,6 +125,58 @@ def test_the_pr_that_records_a_waiting_mark_owes_nothing(
     assert "page2.py:3 holds a TODO marker" in refusal(project, update)
 
 
+def test_the_recording_pr_records_no_finding_it_caused(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / "guide").mkdir()
+    (project / "guide/guide.md").write_text("# Guide\n")
+    (project / "README.md").write_text("See guide.md.\n")
+    commit(project, "guide")
+    updated(project)
+    commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "work")
+    (project / "README.md").write_text("No links.\n")
+    commit(project, "drop the link")
+    assert debt.record(project, [], set(), {}) == 0
+    record = debt.load_record(project)
+    assert record is not None
+    assert record.lines() == 2
+    assert "Did not record 1 new findings" in capsys.readouterr().out
+
+
+def test_a_recording_pr_cannot_grow_the_gate_lines(project: Path) -> None:
+    updated(project)
+    update = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "work")
+    assert debt.record(project, [], set(), {}) == 0
+    path = project / debt.DEBT_FILE
+    grown = json.loads(path.read_text())
+    grown["gates"] = {"./lint": {"a.py:N bad": 1}}
+    grown["schedules"] = [{"total": 3, "prs": 0}]
+    path.write_text(json.dumps(grown))
+    with pytest.raises(ValueError, match="keeps each schedule"):
+        debt.require_shrink(project, update)
+
+
+def test_a_release_pr_that_carries_only_the_update_and_its_recording_passes(
+    project: Path,
+) -> None:
+    recorded(project, 10, 10, 0)
+    main = commit(project, "record")
+    git(project, "switch", "-qc", "integration")
+    install(project, NEW)
+    path = project / debt.DEBT_FILE
+    path.write_text(
+        path.read_text().replace('{"version": 1', '{"version": 1, "pending": true')
+    )
+    commit(project, "update")
+    worked(project, 15, [(10, 0), (5, 0)], "record")
+    debt.require_shrink(project, main)
+    worked(project, 16, [(10, 0), (5, 0)], "too-many")
+    with pytest.raises(ValueError, match="HE-DEBT-SHRINK-ONLY"):
+        debt.require_shrink(project, main)
+
+
 def test_after_the_recording_pr_each_pr_owes_a_tenth(project: Path) -> None:
     updated(project)
     update = commit(project, "Update Hard Eng")

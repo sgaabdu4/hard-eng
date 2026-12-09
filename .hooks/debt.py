@@ -652,9 +652,12 @@ def record(
         )
         return 1
     rules = rule_lines(root, base)
-    if limit is not None and not limit.pending:
+    known = None if limit is None or limit.pending else limit.rules
+    if limit is not None and limit.pending and base is not None:
+        known = base_rules(root, base)
+    if known is not None:
         for key, found in rules.items():
-            kept = still_found(limit.rules.get(key, Counter()), found)
+            kept = still_found(known.get(key, Counter()), found)
             left_out[f"rule {key}"] = (found - kept).total()
             rules[key] = kept
     new = Record(gates, {key: found for key, found in rules.items() if found})
@@ -676,6 +679,30 @@ def record(
     if base is None and head is not None:
         print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
     return written(root, new, +left_out)
+
+
+def base_rules(root: Path, base: str) -> dict[str, Counter[str]]:
+    """The rule findings of the base tree, so the PR that records a waiting mark records none that it caused itself."""
+    import tempfile
+
+    worktree = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
+    with tempfile.TemporaryDirectory(prefix="hard-eng-debt-base-") as temporary:
+        tree = Path(temporary) / "base"
+        subprocess.run(
+            [*worktree, "add", "--quiet", "--detach", str(tree), base],
+            cwd=root,
+            capture_output=True,
+            check=True,
+        )
+        try:
+            return rule_lines(tree, None)
+        finally:
+            subprocess.run(
+                [*worktree, "remove", "--force", str(tree)],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            )
 
 
 def added_schedule(new: Record, before: Record) -> list[tuple[int, int]]:
@@ -914,7 +941,8 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     if before is None or base is None:
         return new_file_problems(root, base, current)
     if before.pending and not update_change(root, base):
-        if current.schedules == added_schedule(current, before):
+        grown_gates = [key for key in growth(current, before) if key[:5] != "rule "]
+        if not grown_gates and current.schedules == added_schedule(current, before):
             return []
         return [
             f"HE-DEBT-SHRINK-ONLY: the PR that records a waiting {DEBT_FILE} keeps each schedule and starts one for the lines it adds; run {ADOPT}"
@@ -927,6 +955,8 @@ def shrink_problems(root: Path, base: str | None, full: bool) -> list[str]:
     if update_change(root, base):
         added = sum(grown.values())
         if not sole_update(root, base):
+            if current.schedules == added_schedule(current, before):
+                return []
             return schedule_problems(current, before, True, added) if full else []
         if current.schedules == added_schedule(current, before):
             return []
