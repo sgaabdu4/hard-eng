@@ -1,6 +1,6 @@
 # No silent fails in the static check and the bump job
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no product user journey; these are agent and CI commands.
 ## Sources + coverage
 
 Sources: hard-eng issue #1072, read in full; hard-eng issue #1073 and its comment, read in full; hard-eng issue #887 (the model for #1072), read in full; the task owner's brief for batch 27, read in full; the task owner's rulings on the second reader's round 1, read in full
-Reviewer: Pending
+Reviewer: Round 1 by a second reader at `bd50a2331`, started by the task owner; its rulings 1 to 6 became the rows above: the kept Fallow script and `extends` forms, plan rows for brief lines 16, 18 and 19 and the push token, the no `--no-verify` line, the Bun-only reason, the Proposal each line rests on, and the hook import trace. No reader has read the plan since; it gained the rulings source, those rows and their acceptance lines.
 Deliverables: None
 
 - #1072 `--static` keeps the Dart `dead-code-duplicates` gate, which needs `coverage/lcov.info` from the tests gate, and fails with exit 2: In scope — `--static` leaves out a gate that cannot run without the tests gate's coverage and prints one line naming it
@@ -46,8 +46,8 @@ Single source: `COVERAGE_READERS` names the coverage readers; `needs_coverage` a
 
 ## Decisions + authorization
 
-Blockers: the second reader has not run; the task owner starts it (Reviewer: Pending)
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (audit round 8 thread, 2026-11-11)
 
 ## Acceptance + steps
@@ -59,7 +59,7 @@ Authority: Autonomous — "This codebase is yours: what it's for and how it's bu
 - [x] A failed command in the publish step prints its output → `tests/test_dependency_bump.py::test_a_failed_command_in_the_publish_step_prints_its_output`: a refusing hook makes `git commit` fail; before the fix stderr was empty, after it holds the hook's message, and `publish` still raises `CalledProcessError` with git's exit code (`check_returncode`). The other `run` calls pass as before in `tests/test_dependency_bump.py::test_publish_opens_one_pr_only_when_a_bump_changed_files`.
 - [x] The diff adds no `--no-verify` and no hooks-path override → N/A — a search, not a test: `git diff origin/develop..HEAD -- .hooks tests .github .agents` has no added line with `no-verify`, `hooksPath` or `core.hooks` (exit 1, no hits) at the final head; this plan names them only as rules.
 - [x] Near misses keep their old result → `tests/test_quick_check.py::test_quick_check_runs_only_the_fast_roles_and_plain_check_runs_all`, `tests/test_gate_runner_ci_owned.py::test_full_runs_every_gate_under_a_ci_owned_base`, `tests/test_dependency_bump.py::test_nothing_due_bumps_nothing` and `tests/test_dependency_bump.py::test_publish_opens_one_pr_only_when_a_bump_changed_files` (nothing due opens nothing), unchanged and passing; the new static test also checks that a quick check and a static check with no such gate print nothing new.
-- [x] Logic: no hook gets slower → N/A — timed, not a test. Import trace (`PYTHONPROFILEIMPORTTIME=1`, which the check's restarted Python inherits): the command guard (`polling.py`) loads no changed module; session start loads `ci_jobs` (only its help text changed); the Stop hook loads `scan_findings`; its `check --quick` child loads `ci_jobs`, `freshness`, `gate_runner`, `gate_schedule`, `reports` and `scan_findings`. `fallow_settings` loads only in `--static`, for a Fallow gate. Compiled, importing all changed modules on both sides: the loaded module set is the same (no new module); import self time, median of 60 runs in turns, develop 4,728 µs and this branch 4,831 µs over the changed modules: `fallow_settings` +25 µs (its new functions), `ci_jobs` +71 µs with only a help string changed (noise), the rest within ±12 µs. Wall-clock medians moved 12 ms between runs, so they cannot show a gap this small.
+- [x] Logic: no hook gets slower → N/A — timed, not a test. Import trace (`PYTHONPROFILEIMPORTTIME=1`, which the check's restarted Python inherits): the command guard (`polling.py`) loads no changed module; session start loads `ci_jobs` (only its help text changed); the Stop hook loads `scan_findings`; its `check --quick` child loads `ci_jobs`, `freshness`, `gate_runner`, `gate_schedule`, `reports` and `scan_findings`. `fallow_settings` was already loaded in `check --quick` through `whole_project`, so no hook loads a new module. Compiled, importing all changed modules on both sides: the loaded module set is the same (no new module); import self time, median of 60 runs in turns, develop 4,728 µs and this branch 4,831 µs over the changed modules: `fallow_settings` +25 µs (its new functions), `ci_jobs` +71 µs with only a help string changed (noise), the rest within ±12 µs. Wall-clock medians moved 12 ms between runs, so they cannot show a gap this small.
 
 ## Baseline + execution
 
@@ -77,12 +77,13 @@ N/A — no screen changes; Hard Eng has no app UI.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: Tests: on the rebased head (develop `f30768a5c`), the 115 test files that name a changed module or a reader of the changed names, 5,304 passed on Python 3.15 and 5,303 passed on Python 3.12 (`uv run --frozen --python 3.12`, #1079); `tests/test_updates.py -k react_doctor` 1 passed, `tests/test_agent_hooks.py -k claude_email` 1 passed, `tests/test_gitlab_ci.py` 51 passed (#1081). Earlier: after the rulings round, the 114 test files that name a changed module (`ci_jobs`, `dependency_bump`, `fallow_settings`, `freshness`, `gate_runner`, `gate_schedule`, `reports`, `scan_findings`) or a reader of the changed names (`whole_project`, `command_words`), 5,216 passed; after the last `fallow_settings` change, the 35 files that name `fallow_settings`, `whole_project` or `SETTINGS_FILES` plus `tests/test_quick_check.py`, 1,784 passed. The static check's dead-code gate found a lexer attribute set only for its side effect; the script reader now uses `shlex.split`. Earlier: after review round 1, the 118 test files that name a changed module (`ci_jobs`, `dependency_bump`, `fallow_settings`, `freshness`, `gate_choice`, `gate_runner`, `gate_schedule`, `reports`, `scan_findings`) or `pyproject`, 5,496 passed; before it, 74 files, 3,226 passed. `ruff format` and `ruff check` passed on the changed Python files; Semgrep `performance.yaml` and `python.yaml` on the 8 changed hook files passed at the rulings round. Fallow 3.53.0 with no coverage file, before any change: a scratch clone of develop `56d49ad07` with a JavaScript package from the template gates, packages installed, a commit, and a tested function of cyclomatic complexity 8; `check --static --only-language javascript` ran `dead-code-duplicates` and passed (exit 0). In a bare folder with no packages and no commit, the same function got a CRAP 72 finding, because Fallow did not see the test file. A Fallow config naming a missing coverage file exits 2 with the error on stdout.
-Independent review: `challenge --local`, a fresh Claude session (Codex and agy over their quotas). Round 1 found one fault: a Fallow gate can name coverage in its settings, in a config named with `-c`, or in a package script, and `--static` kept those gates; fixed with failing tests first. Round 2 at `1d12f13c605e`: clean.
+Independent review: `challenge --local`, a fresh Claude session (Codex and agy over their quotas). Round 1 found one fault: a Fallow gate can name coverage in its settings, in a config named with `-c`, or in a package script, and `--static` kept those gates; fixed with failing tests first. Round 2 at `1d12f13c605e`: clean. Round 3 after the rulings found three script test rows in shapes that config loading refuses; they became reachable chained shapes, each checked with `command_words.direct`. The closing round at `4f1c01dff`: clean.
 E2E: N/A — agent and CI commands with no user journey.
 Real service: N/A — no deployed service.
 AI calls: N/A — the change adds no AI call.
+Retro: (1) Escaped bugs on `main`, #1072 and #1073, passed every gate → `tests/test_quick_check.py::test_a_static_check_leaves_out_the_gates_that_need_the_tests_coverage`, `tests/test_report_findings.py::test_a_failed_report_gate_prints_the_tools_error_and_never_other_report_text`, `tests/test_dependency_bump.py::test_a_bump_whose_install_scripts_would_add_a_refusing_hook_still_commits`, `tests/test_dependency_bump.py::test_a_failed_command_in_the_publish_step_prints_its_output`. (2) Review round 1 and the rulings round found Fallow coverage forms kept or left out wrongly; a real `fallow config` run found the parent-folder walk; review round 3 found unreachable script rows → `tests/test_quick_check.py::test_a_static_check_keeps_a_fallow_gate_only_when_it_names_no_coverage_file`. (3) A real Bun run showed the dry run also runs `prepare` → the stub Bun in `tests/test_dependency_bump.py::test_a_bump_whose_install_scripts_would_add_a_refusing_hook_still_commits` installs the hook on the dry run too. (4) A ruff lint finding reached a commit because the commit ran after a failed lint → step: chain lint and commit with `&&`. (5) `reports.py` and `gate_runner.py` went past 1000 lines, and the dead-code gate flagged a lexer attribute → None — the existing file length and dead-code gates caught them at once. (6) The Python 3.12 run had no `pytest-xdist` → step: add `--with pytest-xdist` to the scratch run. (7) The first Complete check refused the Draft plan → step: set the plan fields before the Complete check.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
