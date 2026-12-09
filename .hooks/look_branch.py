@@ -4,10 +4,11 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
-from challenge import branch_reflog
+from challenge import branch_reflog, git_text
 from project_files import keep
 
 HEX = frozenset("0123456789abcdef")
+CHUNK = 2000
 
 
 def on_branch(root: Path, ancestor: str, head: str) -> bool:
@@ -39,15 +40,17 @@ def _asked(root: Path, owners: list[str], head: str) -> dict[str, bool]:
     if len(full) < 2:
         return {**answers, **{owner: on_branch(root, owner, head) for owner in full}}
     try:
-        listed = subprocess.run(
-            ["git", "rev-list", "--ignore-missing", "--stdin"],
-            cwd=root,
-            input="\n".join([*full, f"^{head}"]) + "\n",
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        beyond = set(listed.split())
+        beyond = {
+            commit
+            for start in range(0, len(full), CHUNK)
+            for commit in git_text(
+                root,
+                "rev-list",
+                "--ignore-missing",
+                *full[start : start + CHUNK],
+                f"^{head}",
+            ).split()
+        }
         inside = [owner for owner in full if owner not in beyond]
         checked = (
             subprocess.run(
