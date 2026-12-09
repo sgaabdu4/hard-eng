@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from challenge import branch_reflog, git_text, store
+from challenge import store
 from decision_lines import DECISION_ROUTE
 from look_answer import (
     KIND_TAG,
@@ -18,6 +18,7 @@ from look_answer import (
     part_item,
     with_opening,
 )
+from look_branch import branch_commits, branch_heads, held_by
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
 from look_pictures import Pictures, best_match, matched_name
@@ -197,22 +198,11 @@ def carried_record(
     return carried
 
 
-def branch_heads(root: Path, head: str, ref: str = "") -> set[str]:
-    """The commits that the branch `ref` (default: the checked-out branch) has pointed at since it was made, from its reflog, when `head` is one of them; so a head from before a rebase stays a head of the branch."""
-    heads = {commit for commit, _ in branch_reflog(root, ref)}
-    return heads if head in heads else set()
-
-
-def of_branch(root: Path, commit: str, head: str, heads: set[str]) -> bool:
-    """True for a commit that `head` holds or that the branch of `head` pointed at before a rebase (see `branch_heads`)."""
-    return commit in heads or on_branch(root, commit, head)
-
-
 def branch_records(
     root: Path, head: str, outcomes: tuple[str, ...] = ("clean", "findings")
 ) -> Iterator[tuple[Path, dict[str, object]]]:
     """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
-    heads = branch_heads(root, head)
+    found = []
     for path in _newest_paths(root):
         record = json_record(path)
         owner = record.get("head") if record else None
@@ -220,34 +210,12 @@ def branch_records(
             record is not None
             and record.get("outcome") in outcomes
             and isinstance(owner, str)
-            and of_branch(root, owner, head, heads)
         ):
+            found.append((path, record, owner))
+    held = branch_commits(root, {owner for _, _, owner in found}, head)
+    for path, record, owner in found:
+        if owner in held:
             yield path, record
-
-
-HEX = frozenset("0123456789abcdef")
-
-
-def _held_by(root: Path, owners: set[str], head: str) -> set[str]:
-    """The owners that `head` holds, from one rev-list: an owner is held when it is not listed beyond `head`."""
-    full = {owner for owner in owners if len(owner) in (40, 64) and set(owner) <= HEX}
-    if not full:
-        return full
-    try:
-        beyond = set(
-            git_text(root, "rev-list", "--ignore-missing", *full, f"^{head}").split()
-        )
-        listed = subprocess.run(
-            ["git", "cat-file", "--batch-check"],
-            cwd=root,
-            input="\n".join(full - beyond) + "\n",
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-    except subprocess.CalledProcessError:
-        return {owner for owner in full if on_branch(root, owner, head)}
-    return {line.split()[0] for line in listed.splitlines() if " commit " in line}
 
 
 def _newest_earlier(
@@ -263,7 +231,7 @@ def _newest_earlier(
     if not candidates:
         return []
     owners = {owner for _, owner, _ in candidates}
-    held = _held_by(root, owners, head)
+    held = held_by(root, owners, head)
     if held != owners:
         from push_text import PUSH_REF
 
@@ -662,16 +630,6 @@ def earlier_split(
     head = line.partition(": Fail")[0]
     own = [part for part in kept if part not in stamped]
     return (f"{head}: Fail — {'; '.join(own)} {fix}" if own else ""), failed
-
-
-def on_branch(root: Path, ancestor: str, head: str) -> bool:
-    done = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", ancestor, head],
-        cwd=root,
-        capture_output=True,
-        check=False,
-    )
-    return done.returncode == 0
 
 
 def owner_prefixes() -> tuple[str, ...]:

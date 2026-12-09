@@ -156,7 +156,8 @@ def later_base_commits(
     root: Path, merged: str, base_ref: str, head: str, digests: set[str]
 ) -> tuple[list[str], list[str]]:
     """The commits of the capture and look records of the After images (by digest) that delivered also judges."""
-    from look_records import on_branch, record_heads
+    from look_branch import on_branch
+    from look_records import record_heads
     from ui_proof import browser_record_files
     from update import COMMIT_ID
 

@@ -647,6 +647,7 @@ def test_a_look_record_of_an_ancestor_commit_carries_without_any_reflog_of_the_b
 def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
     tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import look_branch
     import look_records
 
     _, old, rebased = rebased_clean_look(tmp_path, project)
@@ -657,23 +658,23 @@ def test_a_look_record_of_a_pruned_commit_does_not_stop_the_batched_check(
     )
     pruned = valid.with_name("1" * 40 + "-" + valid.stem.rpartition("-")[2] + ".json")
     pruned.write_text(valid.read_text())
-    calls: list[tuple[str, ...]] = []
-    real = look_records.git_text
+    calls: list[list[str]] = []
+    real = look_branch.subprocess.run
 
-    def counting(root: Path, *arguments: str) -> str:
+    def counting(arguments: list[str], *rest: object, **keywords: object) -> object:
         calls.append(arguments)
-        return real(root, *arguments)
+        return real(arguments, *rest, **keywords)  # type: ignore[call-overload]
 
-    monkeypatch.setattr(look_records, "git_text", counting)
+    monkeypatch.setattr(look_branch.subprocess, "run", counting)
 
     def one_merge_base_per_owner(*_: object) -> bool:
         pytest.fail("one merge-base per owner")
 
-    monkeypatch.setattr(look_records, "on_branch", one_merge_base_per_owner)
+    monkeypatch.setattr(look_branch, "on_branch", one_merge_base_per_owner)
     copy = push_copy(tmp_path, project, rebased)
     found = look_records.record_files(copy, rebased, project)
     assert [record["carried_from"] for _, record in found] == [old]
-    assert len([call for call in calls if call[0] == "rev-list"]) == 1
+    assert len([call for call in calls if call[1] == "rev-list"]) == 1
 
 
 def test_the_push_copy_environment_names_the_pushed_local_ref(

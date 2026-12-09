@@ -3,14 +3,9 @@
 from pathlib import Path
 from typing import cast
 
-from look_records import (
-    _same,
-    branch_heads,
-    branch_records,
-    failing_images,
-    of_branch,
-    on_branch,
-)
+from look_branch import branch_commits, held_by
+from look_records import _same, branch_records, failing_images
+from project_files import keeping
 
 NEEDED = 1
 VERDICTS = ("clean", "findings")
@@ -31,13 +26,10 @@ def branch_point(root: Path, head: str) -> str:
 
 def counted(root: Path, head: str, point: str, passes: list[str]) -> int:
     """How many of these passes are reads on this branch: a commit of the branch of `head` (see `of_branch`) that is not `point` or before it."""
-    heads = branch_heads(root, head)
-    on = {
-        commit: of_branch(root, commit, head, heads)
-        and not (point and on_branch(root, commit, point))
-        for commit in set(passes)
-    }
-    return sum(on[commit] for commit in passes)
+    wanted = set(passes)
+    held = branch_commits(root, wanted, head)
+    before = held_by(root, held, point) if point else set()
+    return sum(commit in held and commit not in before for commit in passes)
 
 
 def entry_passes(record: dict[str, object], item: dict[str, object]) -> list[str]:
@@ -130,6 +122,7 @@ def with_cleared(record: dict[str, object], head: str, frames: set[str]) -> None
             item["passes"] = [*passes, head]
 
 
+@keeping("branch")
 def held_back(
     root: Path, head: str, point: str, base: dict[str, object], covered: set[str]
 ) -> set[str]:
@@ -146,6 +139,7 @@ def held_back(
     }
 
 
+@keeping("branch")
 def short_images(root: Path, head: str, point: str, record: dict[str, object]) -> int:
     """How many images of a record have no counted pass."""
     return sum(
@@ -164,6 +158,7 @@ def read_notice(root: Path, head: str, point: str, record: dict[str, object]) ->
         )
 
 
+@keeping("branch")
 def clean_read_problem(
     root: Path,
     head: str,
