@@ -7,9 +7,10 @@ import challenge_carry
 import challenge_host
 import models
 import pytest
-from conftest import fake_cli, git
+from conftest import commit, fake_cli, git
 from test_challenge import big, record_of, small
 from test_challenge_carry import on_main
+from test_quick_dart_analysis import write_parts
 
 LIMITS = "usage limit"
 
@@ -93,3 +94,59 @@ def test_a_later_run_tries_the_other_agents_first_and_their_result_replaces_the_
     assert challenge.challenge(branch, None, None) == 0
     record = challenge_host.finished(branch, head)
     assert (record["reviewer"], "fresh" in record) == ("codex", False)
+
+
+FINDINGS = "src/a.py:3 empty read\nVERDICT: findings"
+
+
+def same_model_findings(branch: Path) -> tuple[str, str]:
+    head = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(
+        branch, (head, point), "claude", ("findings", FINDINGS), "codex exited 1: quota"
+    )
+    return head, point
+
+
+def test_a_same_model_review_of_a_big_change_is_not_an_earlier_review_for_the_next_run(
+    branch: Path,
+) -> None:
+    big(branch)
+    first = same_model_findings(branch)[0]
+    (branch / "extra.py").write_text("value = 5\n")
+    second = commit(branch, "fix")
+    assert challenge.earlier_reviews(branch, second) == []
+    assert challenge.closing_points(challenge.earlier_reviews(branch, second)) == []
+    assert challenge.covered_point(branch, first, second) == (first, None)
+
+
+def test_a_review_by_another_agent_of_a_big_change_is_still_an_earlier_review(
+    branch: Path,
+) -> None:
+    big(branch)
+    first = git(branch, "rev-parse", "HEAD")
+    point = git(branch, "merge-base", "HEAD", "main")
+    challenge.save(branch, (first, point), "codex", ("findings", FINDINGS))
+    (branch / "extra.py").write_text("value = 5\n")
+    second = commit(branch, "fix")
+    assert [found[0] for found in challenge.earlier_reviews(branch, second)] == [first]
+    assert challenge.covered_point(branch, first, second) == (first, point)
+
+
+def test_a_settled_same_model_result_keeps_its_model(branch: Path) -> None:
+    small(branch)
+    first = same_model_findings(branch)[0]
+    write_parts(
+        branch,
+        {
+            "features/x/PLAN.md": (
+                "# Plan\n\n- Review declined: src/a.py:3 empty read :: caller checks\n"
+            )
+        },
+    )
+    head = commit(branch, "decline")
+    settled = challenge_carry.carried(branch, head)
+    assert settled["settled_from"] == first
+    assert (
+        settled["model"] == models.role_config("claude", "reasoning", branch)["model"]
+    )
