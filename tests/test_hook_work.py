@@ -51,9 +51,13 @@ def handle_event(root, event, agent):
     fakework.work()
     return 0
 """
-FAKE_DISPATCHER = """import sys
+FAKE_DISPATCHER = """import os
+import sys
 from pathlib import Path
 
+if os.environ.get("FAKE_DISPATCH_LOG"):
+    with open(os.environ["FAKE_DISPATCH_LOG"], "a") as out:
+        out.write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[1:2] in (["session"], ["stop"]):
     from agent_hooks import handle_event
 
@@ -291,6 +295,50 @@ def test_the_case_clone_path_holds_no_link(
     assert "stop: exit codes base 0 head 0 control 0" in lines, lines
 
 
+@pytest.mark.parametrize(
+    ("entry", "arguments"),
+    [("stop", "check --quick --base"), ("pre-push", "pre-push")],
+)
+def test_the_stop_and_pre_push_entries_run_through_the_dispatcher_script(
+    entry: str,
+    arguments: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = tmp_path / "dispatch.log"
+    monkeypatch.setenv("FAKE_DISPATCH_LOG", str(log))
+    source, base, head = hooks_repository(tmp_path)
+    run_command(capsys, source, case_repository(tmp_path), base, head, "--entry", entry)
+    lines = log.read_text().splitlines()
+    assert lines and all(line.startswith(arguments) for line in lines), lines
+
+
+def test_a_crash_of_the_entry_shows_its_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, base, head = hooks_repository(tmp_path, "import no_such_module")
+    code = hook_work.main(
+        [
+            "--source",
+            str(source),
+            "--case",
+            str(case_repository(tmp_path)),
+            "--base",
+            base,
+            "--head",
+            head,
+            "--case-base",
+            "HEAD~1",
+            *OPTIONS,
+            "--entry",
+            "session",
+        ]
+    )
+    assert code == 1
+    assert "no_such_module" in capsys.readouterr().err
+
+
 def test_uncommitted_hook_edits_are_not_measured(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -305,7 +353,7 @@ def test_uncommitted_hook_edits_are_not_measured(
     assert verdicts(lines)["session"][0] == "yes", lines
 
 
-@pytest.mark.parametrize("entry", ["stop", "pre-push", "session", "guard", "dispatch"])
+@pytest.mark.parametrize("entry", ["stop", "pre-push", "session", "guard"])
 def test_every_entry_runs_on_both_sides_with_the_same_exit_code(
     entry: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
