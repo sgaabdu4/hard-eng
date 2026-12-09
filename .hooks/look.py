@@ -864,6 +864,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     sent = [
         i for i, d in zip(images, digests, strict=True) if d not in covered | skipped
     ]
+    rules = plan_rules(root, Path(args.plan), head) if args.plan else None
     fresh = (
         review(
             sent,
@@ -893,7 +894,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             root,
             head,
             digests,
-            plan_rules(root, Path(args.plan), head) if args.plan else None,
+            rules,
         )
         with_passes(root, record, head, {d for d in digests if d not in covered}, base)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
