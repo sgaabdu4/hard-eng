@@ -22,6 +22,15 @@ def rule_key(header: str) -> str:
     return header.split(":", 1)[0]
 
 
+def never_recorded(key: str, hit: str) -> bool:
+    """A hit about a secret is never old debt: a whole rule about secrets, or an env-config hit that stores one."""
+    from env_config_values import SECRET_FINDINGS
+
+    return key in NEVER_RULES or (
+        key == "HE-ENV-CONFIG" and any(found in hit for found in SECRET_FINDINGS)
+    )
+
+
 def rule_form(hit: str) -> str:
     return neutral(DIGIT_RUN.sub("N", hit))
 
@@ -52,9 +61,12 @@ def rule_lines(root: Path, base: str | None) -> dict[str, Counter[str]]:
     places = added_places(root, base) if base is not None else {}
     lines: dict[str, Counter[str]] = {}
     for header, hits in whole_kinds(root):
-        if (key := rule_key(header)) in NEVER_RULES:
-            continue
-        kept = [DIGIT_RUN.sub("N", hit) for hit in hits if not on_added(hit, places)]
+        key = rule_key(header)
+        kept = [
+            DIGIT_RUN.sub("N", hit)
+            for hit in hits
+            if not on_added(hit, places) and not never_recorded(key, hit)
+        ]
         if kept:
             lines.setdefault(key, Counter()).update(kept)
     return lines
@@ -81,7 +93,7 @@ def recorded_rules(
         free = available.get(key := rule_key(header), Counter())
         new = []
         for hit in hits:
-            if key in NEVER_RULES or on_added(hit, places):
+            if never_recorded(key, hit) or on_added(hit, places):
                 new.append(hit)
             elif record.pending:
                 continue

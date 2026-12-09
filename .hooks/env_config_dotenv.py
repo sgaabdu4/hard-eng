@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from comments import UNOWNED
-from env_config_values import ENV_DIR, has_symlink_component
+from env_config_values import ENV_DIR, TRACKED_LOCAL_ENV, has_symlink_component
 
 DOTENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 DOTENV_BASE_VARIANTS = frozenset(
@@ -153,9 +153,7 @@ def _collect_dotenv_entries(
         base = PurePosixPath(name).name
         low_base = base.lower()
         if is_forbidden_local_dotenv(base):
-            findings.append(
-                f"{name}:1 must stay untracked and gitignored; never commit local env files"
-            )
+            findings.append(f"{name}:1 {TRACKED_LOCAL_ENV}")
         elif is_link and (low_base == ".env" or low_base.startswith(".env.")):
             findings.append(
                 f"{name}:1 is a symlink; remove tracked environment files outside {ENV_DIR}/"
