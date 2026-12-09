@@ -71,6 +71,7 @@ ITEM_KINDS = {
     "far": "whether a control sits far from the text before it in its row: a row wider than the wide-row limit, and a gap over half of it; the claim is that it is far from its text; a control in a page bar or control group, or with text only in another page region before it, has no key, so write no far item for it",
     "weight": "a claim that the element is bolder or lighter than named elements, which opens its note after the tag with bolder than or lighter than; a weight that is only unlike a neighbour is judgement",
     "align": "whether the text is centred in its parent: a claim that it is not (the default), or, when the note after the tag opens with the claim centred, a claim that it is; code only disproves a false claim, so a true one is your reading of DESIGN.md; any other alignment claim is judgement",
+    "line": "a claim that the text sits higher or lower, or is taller or shorter, than named texts of its row, which opens its note after the tag with higher than, lower than, taller than or shorter than",
     "judgement": "anything else: placement, any other alignment or weight claim, line count, wording",
 }
 MEASURED_KINDS = frozenset(ITEM_KINDS) - {"judgement"}

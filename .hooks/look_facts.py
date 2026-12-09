@@ -2,9 +2,10 @@
 
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import NamedTuple
 
+from ui_alignment import ALIGNMENT_LIMITS
 from ui_measure import LIMITS, NO_REACH_CONTROLS
 
 FACT_BYTES = 1500
@@ -232,6 +233,32 @@ def _weights(measured: dict[str, object]) -> dict[str, tuple[str, float]]:
     }
 
 
+def _line_rows(measured: dict[str, object]) -> list[tuple[str, dict[str, object]]]:
+    return _named(
+        [
+            row
+            for row in _rows(measured, "lines")
+            if all(
+                isinstance(row.get(k), int | float) for k in ("base", "top", "bottom")
+            )
+        ],
+        _at,
+    )
+
+
+def line_facts(measured: dict[str, object]) -> list[Fact]:
+    return [
+        Fact(
+            key,
+            True,
+            1,
+            "",
+            f"baseline {_shown(_num(row['base']))}, box {_shown(_num(row['top']))} to {_shown(_num(row['bottom']))}",
+        )
+        for key, row in _line_rows(measured)
+    ]
+
+
 def weight_facts(measured: dict[str, object]) -> list[Fact]:
     return [
         Fact(own, True, 1, "", f"weight {_shown(weight)}")
@@ -288,6 +315,7 @@ FACTS: dict[str, Callable[[dict[str, object]], list[Fact]]] = {
     "tap": tap_facts,
     "far": reach_facts,
     "weight": weight_facts,
+    "line": line_facts,
     "align": align_facts,
     "gap": gap_facts,
     "radius": radius_facts,
@@ -385,6 +413,7 @@ CLAIM_ONLY = {
     "colour": "colour: code does not decide colours, so a colour item is judgement",
     "gap": "gap: code checks only a claim that two neighbours touch, for {count} neighbour pairs; a gap value is not checked against DESIGN.md, so any other gap item is judgement",
     "weight": "weight: code checks only a claim that one element is bolder or lighter than another named element, for {count} text elements; a different weight alone is no fault, so any other weight item is judgement",
+    "line": "line: code checks only a claim that one text sits higher or lower, or is taller or shorter, than other named texts of its row, for {count} texts; any other line item is judgement",
     "radius": "radius: code checks only a claim that corners are square, for {count} elements; a corner radius is not checked against DESIGN.md, so any other radius item is judgement",
 }
 
@@ -529,18 +558,13 @@ WEIGHT_CLAIM = re.compile(
 )
 
 
-def _weight_claim(
-    element: str, measured: dict[str, object], claim: str
-) -> tuple[bool, str] | None:
-    """A claim that an element is bolder or lighter than the elements that open its note (a list joined by commas, `and` or `or`; the list ends at the first other word) is disproved by the first of them it does not beat; a true claim stays with the reviewer."""
-    found = WEIGHT_CLAIM.match(claim.replace("’", "'"))
-    weights = {key: weight for key, (_, weight) in _weights(measured).items()}
-    if not found or element not in weights:
-        return None
-    heavier = found[1].lower() in ("bolder", "heavier")
-    rest = found[2].strip()
+LINE_CLAIM = re.compile(rf"(?i)\s*{LEAD}(higher|lower|taller|shorter)\s+than\b(.*)")
+
+
+def _named_after(rest: str, keys: Iterable[str], element: str) -> list[str]:
+    """The keys that open the text `rest`, as a list joined by commas, `and` or `or`; the list ends at the first other word, and never holds the element itself."""
     named: list[str] = []
-    by_length = sorted(weights, key=len, reverse=True)
+    by_length = sorted(keys, key=len, reverse=True)
     while rest:
         key = next(
             (
@@ -558,7 +582,47 @@ def _weight_claim(
         if not joined:
             break
         rest = rest[len(key) + joined.end() :]
-    for key in named:
+    return named
+
+
+def _line_claim(
+    element: str, measured: dict[str, object], claim: str
+) -> tuple[bool, str] | None:
+    """A claim that a text sits higher or lower, or is taller or shorter, than texts of its row that open its note is disproved by the first of them it does not beat by more than the baseline limit; a true claim stays with the reviewer."""
+    found = LINE_CLAIM.match(claim.replace("’", "'"))
+    rows = dict(_line_rows(measured))
+    if not found or element not in rows:
+        return None
+    word = found[1].lower()
+    limit = ALIGNMENT_LIMITS["baseline_px"]
+    mine = rows[element]
+    for key in _named_after(found[2].strip(), rows, element):
+        other = rows[key]
+        if word in ("higher", "lower"):
+            shift = _num(mine["base"]) - _num(other["base"])
+            beats = shift < -limit if word == "higher" else shift > limit
+            why = f"baseline {_shown(_num(mine['base']))}, not {word} than {key} ({_shown(_num(other['base']))}) by more than {limit} px"
+        else:
+            span = (_num(mine["bottom"]) - _num(mine["top"])) - (
+                _num(other["bottom"]) - _num(other["top"])
+            )
+            beats = span > limit if word == "taller" else span < -limit
+            why = f"box height {_shown(_num(mine['bottom']) - _num(mine['top']))} px, not {word} than {key} ({_shown(_num(other['bottom']) - _num(other['top']))} px) by more than {limit} px"
+        if not beats:
+            return True, why
+    return None
+
+
+def _weight_claim(
+    element: str, measured: dict[str, object], claim: str
+) -> tuple[bool, str] | None:
+    """A claim that an element is bolder or lighter than the elements that open its note (a list joined by commas, `and` or `or`; the list ends at the first other word) is disproved by the first of them it does not beat; a true claim stays with the reviewer."""
+    found = WEIGHT_CLAIM.match(claim.replace("’", "'"))
+    weights = {key: weight for key, (_, weight) in _weights(measured).items()}
+    if not found or element not in weights:
+        return None
+    heavier = found[1].lower() in ("bolder", "heavier")
+    for key in _named_after(found[2].strip(), weights, element):
         beats = (
             weights[element] > weights[key]
             if heavier
@@ -587,6 +651,8 @@ def verdict(
     """Pass (True) or Fail (False) of an item with a measured kind, with the reason; None when code cannot decide it. The element must equal a key of that kind exactly, and every fact of that key must give the same verdict; any other case leaves the item to the reviewer. There is no loose name match, because a wrong match gives a false verdict. A note that states a claim (`square`, `centred`) is compared with the fact in the direction of the claim: a Pass means the claim is disproved."""
     if kind == "weight":
         return _weight_claim(element, measured, claim)
+    if kind == "line":
+        return _line_claim(element, measured, claim)
     if state := claimed_state(kind, claim):
         return STATES[state](element, measured)
     if kind == "align":
