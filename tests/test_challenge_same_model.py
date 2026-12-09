@@ -12,9 +12,12 @@ import challenge_label
 import change_size
 import models
 import pytest
-from conftest import SOURCE, commit, fake_cli, git
+import ship_actions
+from conftest import SOURCE, commit, fake_cli, git, record_challenge
 from test_challenge import big, record_of, small
 from test_challenge_carry import on_main
+from test_pre_push_challenge_and_speed import _complete_branch
+from test_push_check import push_input, stub_snapshot, update_line
 from test_quick_dart_analysis import write_parts
 
 LIMITS = "usage limit"
@@ -190,3 +193,27 @@ def test_importing_challenge_loads_neither_the_label_nor_the_quiet_module() -> N
     assert "challenge" in loaded
     assert "challenge_label" not in loaded
     assert "challenge_quiet" not in loaded
+
+
+def test_pre_push_of_a_big_change_with_answered_findings_loads_no_label_module(
+    tmp_path: Path, completed_plan: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan_text = (
+        completed_plan + "\n- Review declined: app.py:1 leak :: closed by caller\n"
+    )
+    root, base, revision = _complete_branch(
+        tmp_path, completed_plan, plan_text=plan_text
+    )
+    record_challenge(
+        root,
+        revision,
+        base,
+        outcome="findings",
+        output_text="app.py:1 leak\nVERDICT: findings\n",
+    )
+    hard_eng = stub_snapshot(monkeypatch, tmp_path)
+    push_input(monkeypatch, update_line("feature", revision, base))
+    monkeypatch.delitem(sys.modules, "challenge_label", raising=False)
+    assert ship_actions.pre_push(root) == 0
+    hard_eng.assert_called_once()
+    assert "challenge_label" not in sys.modules
