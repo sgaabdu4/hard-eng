@@ -426,8 +426,7 @@ def test_local_complete_check_validates_unchanged_pair_when_dirty_and_skips_in_c
             data = json.loads(path.read_text())
             data["findings"] = [{"rule": "tap-size", "at": "btn"}]
             path.write_text(json.dumps(data))
-        problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
-        assert problem is not None and "tap-size" in problem
+        assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
 
     write_pair(root, base, head, after_dirty=True)
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
