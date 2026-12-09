@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ui_shape import GEOMETRY_LIMITS, GEOMETRY_RULES, MEMO_JS, geometry_script
+from ui_spacing import SIDES
 
 LIMITS = {
     "text_px": 11,
@@ -821,7 +822,7 @@ for (const el of rounded) {
 }
 GEOMETRY_JS
 TELLS_JSFN
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, empty_share: emptyShare, tells, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize) };
 return JSON.stringify({ found, measured });
 })()"""
 
@@ -833,6 +834,7 @@ def measure_script(
         "LIMITS_JSON", json.dumps(LIMITS)
     )
     script = script.replace("ACTIONS_JSON", json.dumps(list(actions)))
+    script = script.replace("PART_SIDES_JSON", json.dumps(list(SIDES)))
     script = script.replace("COLOUR_JSFN", COLOUR_JS)
     script = script.replace("SHOWN_JSFN", SHOWN_JS)
     script = script.replace("DECORATED_JSFN", DECORATED_JS)
