@@ -311,7 +311,11 @@ def verdict_of(answer: str, cites: list[Cite], measured: str) -> tuple[str, str]
 
 
 def ask(
-    root: Path, host: str | None, shown: list[tuple[Path, str, str]], prompt: str
+    root: Path,
+    host: str | None,
+    shown: list[tuple[Path, str, str]],
+    prompt: str,
+    author: str = "",
 ) -> tuple[str, str, str]:
     """The reviewer name, its session digest and its answer; the reviewer must have opened every image."""
     with tempfile.TemporaryDirectory(prefix="hard-eng-dispute-") as temporary:
@@ -319,7 +323,7 @@ def ask(
         for image, frame, _ in shown:
             shutil.copyfile(image, folder / frame)
         reviewer, _, result, why, skipped = run_first_reviewer(
-            host, folder, prompt, root
+            host, folder, prompt, root, author
         )
         if result is None:
             raise ValueError(f"look: dispute {'; '.join([*skipped, why])}")
@@ -705,7 +709,9 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         cites=cites_text(cites),
         measured=measured,
     )
-    reviewer, session, answer = ask(root, args.host, shown, prompt)
+    reviewer, session, answer = ask(
+        root, args.host, shown, prompt, str(record.get("reviewer", ""))
+    )
     verdict, relied = verdict_of(answer, cites, measured)
     decided(record, items, found, verdict, relied)
     entry.update(
