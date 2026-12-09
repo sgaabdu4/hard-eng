@@ -662,3 +662,23 @@ def test_an_update_scan_keeps_the_base_lines_of_the_gates_it_did_not_run(
     commit(project, "Update Hard Eng")
     assert debt.record(project, groups, set(), {}, []) == 0
     assert debt.parse(json.loads((project / debt.DEBT_FILE).read_text())).gates == kept
+
+
+def test_the_full_check_names_adopt_before_the_rule_scan_and_any_gate(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import comments
+
+    def scan(*_: object, **__: object) -> set[str]:
+        raise AssertionError(
+            "the rule scan ran before the waiting mark stopped the check"
+        )
+
+    updated(project)
+    update = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "work")
+    (project / "notes.txt").write_text("one line\n")
+    commit(project, "one line")
+    monkeypatch.setattr(comments, "validate_rules", scan)
+    with pytest.raises(ValueError, match=WAITING):
+        debt.checked_rules(project, update, False, False, None)
