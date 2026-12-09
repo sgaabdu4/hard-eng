@@ -1,5 +1,7 @@
 """`hook-work` runs the real hook command lines of a base tree, a head tree and a control, counts what they do and times them."""
 
+import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -15,6 +17,8 @@ import hook_work
 FAKE_WORK = """
 import json
 import os
+import importlib.util
+import json
 import re
 import subprocess
 import threading
@@ -472,6 +476,24 @@ def test_each_entry_runs_the_command_line_of_the_hook_settings(
     assert line in commands or guards, lines
 
 
+def test_each_entry_names_a_command_line_that_the_hook_settings_or_launcher_holds() -> (
+    None
+):
+    settings = json.loads((SOURCE / ".claude/settings.json").read_text())
+    held = (
+        "\n".join(
+            hook["command"]
+            for groups in settings["hooks"].values()
+            for group in groups
+            for hook in group["hooks"]
+        )
+        + (SOURCE / ".hooks/hook_launchers.py").read_text()
+    )
+    for name, entry in hook_work.ENTRIES.items():
+        script, *arguments = entry.words
+        assert f'{script}"{"".join(f" {word}" for word in arguments)}' in held, name
+
+
 def test_the_hooks_run_from_the_tree_installed_in_their_own_clone(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -625,6 +647,40 @@ def test_a_module_file_added_to_the_hooks_folder_adds_no_call(
     base_calls, head_calls = count_table(lines, "session")["calls"][:2]
     assert head_calls == base_calls, lines
     assert verdicts(lines)["session"][0] == "yes", lines
+
+
+def test_each_run_is_one_fresh_process_and_the_sides_take_turns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = logged_run(tmp_path, capsys, monkeypatch, "session")
+    sides = [
+        "control" if "control" in line.split("cwd=")[1] else line.split(" ")[0]
+        for line in lines
+    ]
+    first, second, *_ = (hook_work.turn(number) for number in range(2))
+    assert sides == [
+        *hook_work.SIDES,
+        *first,
+        *second,
+        *first,
+        *second,
+    ], sides
+
+
+def test_the_installed_hook_modules_keep_their_compiled_files_valid(
+    tmp_path: Path,
+) -> None:
+    source, base, _ = hooks_repository(tmp_path)
+    tree, clone = tmp_path / "tree", tmp_path / "clone"
+    init(clone)
+    (clone / "readme.txt").write_text("one\n")
+    commit(clone, "one")
+    hook_work.extract_tree(source, base, tree)
+    hook_work.install(clone, tree)
+    script = clone / ".hooks/fakework.py"
+    compiled = Path(importlib.util.cache_from_source(str(script)))
+    stamp = int.from_bytes(compiled.read_bytes()[8:12], "little")
+    assert stamp == int(script.stat().st_mtime)
 
 
 def test_no_shipped_hook_file_is_the_hook_work_command() -> None:
