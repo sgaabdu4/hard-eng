@@ -15,13 +15,14 @@ from challenge import (
     reviewers_for,
     without_host_markers,
 )
-from models import cli_flags, too_long, trusted_base_ref
+from models import INPUT_BYTES, cli_flags, too_long, trusted_base_ref
 from process_group import run_in_group
 from project_files import stop_keeping
 
 TIMEOUT_SECONDS = 1800
 LOOK_REVIEWERS = ("claude", "codex", "agy")
 NO_VERDICT = "not done: no verdict: no reviewer opened the pictures"
+MEASURED_FILE = "measured.txt"
 
 
 def command(reviewer: str, folder: Path, root: Path | None = None) -> list[str]:
@@ -288,3 +289,11 @@ def opened_any(
     reviewer: str, result: subprocess.CompletedProcess[str], folder: Path
 ) -> bool:
     return bool(folder_proof(reviewer, result.stdout, folder)[0])
+
+
+def in_file(prompt: str, shown: str, replacement: str, text: str, folder: Path) -> str:
+    """The prompt with `shown`, its measured values, replaced by `replacement` when some reviewer would not read the prompt whole; the values go to `measured.txt` of the folder."""
+    if not shown or not any(too_long(host, prompt) for host in INPUT_BYTES):
+        return prompt
+    (folder / MEASURED_FILE).write_text(text)
+    return prompt.replace(shown, replacement)

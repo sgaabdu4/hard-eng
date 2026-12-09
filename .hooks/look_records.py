@@ -18,10 +18,9 @@ from look_answer import (
     part_item,
     with_opening,
 )
-from look_branch import branch_commits, branch_heads, held_by
 from look_facts import claimed_state, decided_by_code
 from look_facts import verdict as code_verdict
-from look_pictures import Pictures, best_match, matched_name
+from look_pictures import Pictures, best_match, image_inputs, matched_name
 from plans import split_rule_line, usability_rules
 from project_files import json_record, keep
 
@@ -66,7 +65,6 @@ def image_keys(
 ) -> list[str]:
     """One key for each image: its bytes, its ring boxes and measured values, the rules, the design documents, the plan scope and the plan decisions that apply to its screen. A decision counts by its words, not by its place in the plan."""
     import look
-    from look_measured import image_inputs
 
     names = [f"image-{number}.png" for number in range(1, len(digests) + 1)]
     ringed, values, notes = image_inputs(root, names, digests)
@@ -203,6 +201,8 @@ def branch_records(
     root: Path, head: str, outcomes: tuple[str, ...] = ("clean", "findings")
 ) -> Iterator[tuple[Path, dict[str, object]]]:
     """The record files, newest first, of a run on the branch of `head` that ended in one of these outcomes."""
+    from look_branch import branch_commits
+
     found = []
     for path in _newest_paths(root):
         record = json_record(path)
@@ -234,6 +234,8 @@ def _newest_earlier(
     ]
     if not candidates:
         return []
+    from look_branch import branch_heads, held_by
+
     owners = {owner for _, owner, _ in candidates}
     held = held_by(root, owners, head)
     if held != owners:

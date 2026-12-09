@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 import look
-from look_measured import capture_records, measured_of
+from look_pictures import capture_records, measured_of
 from look_reviewer import folder_proof, run_first_reviewer
 from ui_tells import banned_tells, tell_lines
 

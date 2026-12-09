@@ -13,7 +13,6 @@ from look_answer import (
     reviewer_measured_names,
     with_opening,
 )
-from look_branch import held_by
 from look_pictures import Picture, Pictures, same_picture, shown_picture
 from look_records import branch_records
 from plans import split_rule_line
@@ -106,6 +105,8 @@ class Ends:
 
 def read_pictures(root: Path, head: str, point: str, known: Pictures) -> set[Picture]:
     """The pictures that a run on this branch already read: an entry that its own run read, in a clean or findings record of a head after the branch point."""
+    from look_branch import held_by
+
     found: set[Picture] = set()
     records = [record for _, record in branch_records(root, head)]
     before = (
@@ -128,6 +129,8 @@ def clean_commits(
     root: Path, point: str, captures: list[dict[str, object]]
 ) -> set[str]:
     """The commits at the branch point or before it that a clean capture was taken from."""
+    from look_branch import held_by
+
     return held_by(
         root,
         {
