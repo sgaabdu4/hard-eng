@@ -13,6 +13,7 @@ ALIGNMENT_LIMITS = {
     "type_sizes": 9,
     "desktop_px": 1024,
     "card_px": 60,
+    "line_rows": 80,
 }
 ALIGNMENT_RULES = {
     "near-edge": "Alignment",
@@ -227,6 +228,22 @@ for (const items of itemsIn.values()) {
   }
   edgePairs(lefts, "box");
   edgePairs(inners, "text");
+}
+
+for (const el of els) {
+  if (lineRows.length >= AL.line_rows || !(/^(inline-)?(flex|grid)$/.test(info.get(el).s.display) || el.tagName === "TR" || el.getAttribute("role") === "row")) continue;
+  const items = (kids.get(el) || NONE).map((k) => ({ k, t: firstTextOf(k) })).filter((x) => x.t).sort((a, z) => a.t.top - z.t.top);
+  let group = [], bottom = -Infinity;
+  const flush = () => {
+    if (group.length > 1) for (const { k, t } of group) lineRows.push({ at: gist(k), base: px1(t.top + fontOf(t.s).ascent), top: px1(t.top), bottom: px1(t.bottom), group: gist(el) });
+    group = [];
+  };
+  for (const it of items) {
+    if (group.length && it.t.top >= bottom - 0.5) { flush(); bottom = -Infinity; }
+    group.push(it);
+    bottom = Math.max(bottom, it.t.bottom);
+  }
+  flush();
 }
 
 const tables = [...document.querySelectorAll("table,[role=grid]")].filter((t) => info.has(t));

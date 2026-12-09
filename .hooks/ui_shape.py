@@ -67,7 +67,7 @@ const cornerPx = (s, b) => {
     return { px: px1(Math.min(declared, half)), clamped: declared > 0 && declared >= half };
   });
 };
-const box = new Map(), anc = new Map(), shapes = [], seenShapes = new Set(), screenParts = [];
+const box = new Map(), anc = new Map(), shapes = [], seenShapes = new Set(), screenParts = [], lineRows = [];
 let emptyShare = null;
 for (const el of els) {
   const { s, b } = info.get(el);
