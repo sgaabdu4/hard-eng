@@ -5,7 +5,6 @@ from types import ModuleType
 from typing import cast
 
 import pytest
-
 from measure_pages import (
     REPRO_SCALE,
     found,
